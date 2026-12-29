@@ -230,7 +230,7 @@ globalThis.WaffleFootprintWizardUI = (() => {
       {label: "Add to library", run: () => save(false)},
       {label: "Add and place", role: "primary", run: () => save(true)}
     ];
-    const d = WaffleShell.dialog({title: "IPC-7351B footprint wizard", className: "fw-dialog", size: "large", labelWidth: 120, body: [body],
+    const d = WaffleShell.dialog({title: "IPC footprint wizard", className: "fw-dialog", size: "large", labelWidth: 120, body: [body],
       actions: [{label: "Batch…", role: "utility", run: () => { openBatch(ctx, () => d.update({status: ""})); return false; }}, commits[0], commits[1], {label: "Cancel", role: "dismiss"}, commits[2]]});
     ui.shortcut(commits[1].button, "Add to library", "Mod+Enter");
     d.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); commits[1].button.click(); } });
@@ -246,8 +246,8 @@ globalThis.WaffleFootprintWizardUI = (() => {
       families: () => FAMILIES,
       chooseFamily: (id, preset) => { const f = FAMILIES.find(row => row.id === id); if (d.open && f) choose({f, preset}); },
       commands: () => result ? [
-        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC-7351B footprint wizard", run:() => commits[1].button.click()},
-        {key:"cmd:ipc:edit", kind:"command", label:"Open in footprint editor", detail:"IPC-7351B footprint wizard", run:() => commits[0].button.click()}
+        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC footprint wizard", run:() => commits[1].button.click()},
+        {key:"cmd:ipc:edit", kind:"command", label:"Open in footprint editor", detail:"IPC footprint wizard", run:() => commits[0].button.click()}
       ] : []
     });
     buildPresets(); buildFields(); sync(); recompute(true); needModule({id: spec.family});

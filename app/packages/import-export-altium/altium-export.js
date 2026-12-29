@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
-// File › Export › Altium Project (ASCII)… (action "export-altium"). PREVIEW.
+// File › Export › Altium project (ASCII, preview)… (action "export-altium"). PREVIEW.
 //
 // Writes an Altium Designer® project as plain text: a .PrjPcb project file, one ASCII .SchDoc per
 // schematic sheet and one ASCII .PcbDoc per board, in a store-only zip. The record layout

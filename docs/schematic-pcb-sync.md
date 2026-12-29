@@ -1,6 +1,6 @@
 # Schematic ↔ PCB sync and support placement
 
-Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB from schematics** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
+Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB document** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
 
 ![The sync dialog](images/sync-dialog.png)
 

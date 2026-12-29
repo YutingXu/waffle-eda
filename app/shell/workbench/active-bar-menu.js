@@ -43,7 +43,7 @@ globalThis.WaffleActiveBarMenu = (() => {
     fly.className = "nav-menu nav-flyout"; G.WaffleWorkbench?.wholePixels(fly);
     if (rich) fly.dataset.flyout = "widgets";
     fly.setAttribute("role", "menu");
-    fly.setAttribute("aria-label", (button.getAttribute("aria-label") || "Tools") + " tools");
+    fly.setAttribute("aria-label", (button.getAttribute("aria-label") || "More").replace(/ tool$/, "") + " tools");
     for (const row of list) {
       if (row.sep) { fly.append(C.el("hr")); continue; }
       if (row.heading) {

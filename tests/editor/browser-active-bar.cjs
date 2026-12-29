@@ -115,20 +115,20 @@ async function toolbarsPage(browser) {
       r.focus(); r.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true, ...mods}));
     }, {title, key, mods});
     const first = await rows();
-    assert.deepEqual(first.slice(0, 3), ["Select", "Pan", "Separator"]);
+    assert.deepEqual(first.slice(0, 3), ["Select tool", "Pan tool", "Separator"]);
     // Drawing: only the tools drawings show.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-segment")].find(b => b.textContent === "Drawing").click());
     await settle(page);
-    assert.deepEqual(await rows(), ["Select", "Pan", "Separator", "Drawing view", "Dimension", "Note callout", "Table", "Text", "Line", "Separator", "Annotate"]);
+    assert.deepEqual(await rows(), ["Select tool", "Pan tool", "Separator", "Drawing view…", "Linear dimension", "Note callout", "Table…", "Text", "Line", "Separator", "Annotate mode"]);
     await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-segment")].find(b => b.textContent === "Schematic").click());
     await settle(page);
     // Keyboard: Alt+↑ moves Pan above Select, and focus stays on it.
-    await press("Pan", "ArrowUp", {altKey:true}); await settle(page);
+    await press("Pan tool", "ArrowUp", {altKey:true}); await settle(page);
     assert.deepEqual((await stored()).slice(0, 2), ["pan", "select"]);
-    assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title")?.textContent), "Pan");
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title")?.textContent), "Pan tool");
     assert.deepEqual((await visible(page)).slice(0, 2), ["pan", "select"], "the real bar follows at once");
     // Delete removes the focused button.
-    await press("Junction", "Delete"); await settle(page);
+    await press("Place junction", "Delete"); await settle(page);
     assert.equal((await stored()).includes("junction"), false);
     // The row menu moves too (touch and screen-reader users): Move Down, then Move Up.
     const menuMove = (title, label) => page.evaluate(async ({title, label}) => {
@@ -138,9 +138,9 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => b.textContent.startsWith(label)).click();
       await new Promise(r => setTimeout(r, 100));
     }, {title, label});
-    await menuMove("Pan", "Move down");
+    await menuMove("Pan tool", "Move down");
     assert.deepEqual((await stored()).slice(0, 2), ["select", "pan"]);
-    await menuMove("Pan", "Move up");
+    await menuMove("Pan tool", "Move up");
     assert.deepEqual((await stored()).slice(0, 2), ["pan", "select"]);
     // Search adds a command; a separator joins the end.
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
@@ -152,7 +152,7 @@ async function toolbarsPage(browser) {
     // Mouse: drag Zoom in by its handle above Pan.
     const box = await page.evaluate(() => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom in").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan tool").getBoundingClientRect();
       return {x:h.x + h.width / 2, y:h.y + h.height / 2, to:p.y + 2};
     });
     await page.mouse.move(box.x, box.y); await page.mouse.down();
@@ -161,7 +161,7 @@ async function toolbarsPage(browser) {
     // Touch: the same handle with a finger (pointer events from a touch screen).
     await page.evaluate(async () => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom in").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select tool").getBoundingClientRect();
       const ev = (type, y) => h.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:7, pointerType:"touch", isPrimary:true, button:0, buttons:type === "pointerup" ? 0 : 1, clientX:from.x + 4, clientY:y}));
       ev("pointerdown", from.y + 4);
       for (let i = 1; i <= 6; i++) ev("pointermove", from.y + (to.y + to.height - 2 - from.y) * i / 6);
@@ -171,7 +171,7 @@ async function toolbarsPage(browser) {
     assert.deepEqual((await stored()).slice(0, 3), ["pan", "select", "zoom-in"], "a touch drag on the handle reorders");
     // Group: Annotate goes into Measure's flyout through the row's menu (the touch path for grouping).
     await page.evaluate(() => {
-      const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Annotate");
+      const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Annotate mode");
       r.querySelector('[aria-label^="More actions"]').click();
     });
     await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /flyout of previous/.test(b.textContent)));
@@ -253,7 +253,7 @@ async function toolbarsPage(browser) {
     };
     const before = await listeners(), order = await stored();
     const grip = await page.evaluate(() => {
-      const row = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Pan");
+      const row = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Pan tool");
       const h = row.querySelector(".ui-drag-handle").getBoundingClientRect(), to = row.parentElement.lastElementChild.getBoundingClientRect();
       return {x:h.x + h.width / 2, y:h.y + h.height / 2, to:to.y + to.height - 2};
     });

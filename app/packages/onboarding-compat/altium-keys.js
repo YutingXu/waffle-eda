@@ -338,7 +338,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function boardProperties() {
     const p = host.pointer(), ids = host.selection();
     const hit = ids.length ? host.doc().items.find(i => i.id === ids[0]) : p && !host.in3D() && host.pickAt(p);
-    if (!hit) {host.info("Select an object first."); return;}
+    if (!hit) {host.info("Point at an object, or select one first."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     if (!ids.length) host.select([hit.id], hit.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)

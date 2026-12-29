@@ -244,7 +244,7 @@ async function countRows(page){
 }
 async function compileProject(page){
   await selectDoc(page,"power");
-  await menuAction(page,"project","Validate project (ERC)");
+  await menuAction(page,"project","Validate project");
   const messages=page.getByRole("region",{name:"Messages",exact:true});
   await messages.getByText("Unconnected pin R1-1",{exact:true}).waitFor();
   const observed=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.group==="Compiler" && m.check==="unconnectedPins")
@@ -257,7 +257,7 @@ async function compileProject(page){
 }
 async function drc(page,id){
   await selectDoc(page,id);
-  await menuAction(page,"tools","Run design rule check");
+  await menuAction(page,"tools","Design rule check");
   await page.getByRole("region",{name:"Messages",exact:true}).waitFor();
   await page.waitForFunction(id=>globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.documentId===id && m.source==="DRC"),id);
   return page.evaluate(id=>WaffleMessages.messages().filter(m=>m.group==="DRC" && m.documentId===id && m.drc)
@@ -291,7 +291,7 @@ function compareScopeSave(before,after,scope){
 }
 async function ruleEditor(page,source=targetScope){
   await selectDoc(page,"analog");
-  await menuAction(page,"design","Rules…");
+  await menuAction(page,"design","Design rules…");
   const dialog=page.getByRole("dialog",{name:"Rules and constraints"});
   await dialog.waitFor();
   const item=dialog.getByRole("treeitem",{name:/Analog guard threshold/});
@@ -410,7 +410,7 @@ async function incompleteChecks(browser,folder){
     assert.equal(finding.scopeDiagnostic.code,"dimension");
     assert.equal(invalidBoardScope.slice(...finding.scopeDiagnostic.span),"1 V");
     assert.equal(finding.actual,undefined);
-    await selectDoc(page,"power");await menuAction(page,"project","Validate project (ERC)");
+    await selectDoc(page,"power");await menuAction(page,"project","Validate project");
     await page.waitForFunction(()=>globalThis.WaffleMessages?.messages().some(m=>m.group==="Compiler" && m.check==="ruleScope"));
     const failure=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.ruleId==="low-ohms" && m.check==="ruleScope").map(m=>({severity:m.class,description:m.text})));
     assert.equal(failure.length,1);

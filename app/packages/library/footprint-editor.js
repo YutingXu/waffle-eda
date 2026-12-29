@@ -2533,7 +2533,7 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25 mm)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick("Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => {
+      if (fp().wizard && ctx.reopenWizard) list.append(K.button("IPC footprint wizard…", {size: "sm", run: async () => {
         if (!await hist.settle() || ctx.currentDraft?.() === false) return;
         // Discard uses the original definition. A clean or saved draft may
         // still need changes from the symbol editor before the wizard opens.

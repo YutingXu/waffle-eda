@@ -394,7 +394,7 @@ test("Gloss selected and Retrace selected: one undo step, counts, pair tracks le
   const run = (action, ids) => { sel = ids; edits = 0; F.editTracks(action, host, {mode: () => mode}); return text; };
   try {
     // Weak (the default) keeps the deliberate wiggle; strong straightens it. Off has nothing to do.
-    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth pair transitions");
+    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth pair width and gap transitions");
     assert.equal(edits, 0);
     prefs["routing.glossEffort"] = "off";
     assert.match(run("route-gloss", ["w"]), /^Gloss on finish is Off/);
@@ -402,7 +402,7 @@ test("Gloss selected and Retrace selected: one undo step, counts, pair tracks le
     assert.equal(run("route-gloss", ["w"]), "Glossed 1 track");
     assert.equal(edits, 1);
     assert.deepEqual(doc.items[0].points, [[0, 5], [8, 5]]);
-    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential pairs › Smooth pair transitions/);
+    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential pairs › Smooth pair width and gap transitions/);
     // Retrace at the rule's 0.6 mm: walkaround (the last mode) goes round the neighbour; the push preference shoves it.
     mode = "walkaround";
     assert.equal(run("route-retrace", ["t"]), "Retraced 1 track");

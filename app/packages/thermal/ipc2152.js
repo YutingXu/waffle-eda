@@ -4,7 +4,7 @@ if (!globalThis.WaffleJobs && typeof require === "function") require("../../kern
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
-// (Tools › Thermal › Current capacity check, Design › Rules › Current Capacity, MCP current_capacity_check).
+// (Tools › Thermal › Current capacity check, Design › Design rules › Current Capacity, MCP current_capacity_check).
 //
 // Models and sources (read the limits before trusting a number)
 //  * IPC-2152 (2009) "Standard for Determining Current Carrying Capacity in Printed Board Design".

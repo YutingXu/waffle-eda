@@ -334,7 +334,7 @@ globalThis.WaffleNetsTable = (() => {
     if (d.kind !== "pcb") return;
     const apply = () => {
       const next = classColours(rows);
-      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
+      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design › Design rules…"); return;}
       host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
       setOverride(true);
       host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");

@@ -564,7 +564,7 @@ globalThis.WaffleFabProfiles = (() => {
         Waffle.editOrThrow(ctx, () => install(doc, res, project), undefined, [{doc, items: [], fields: true}]);
         ctx.info?.(p.name + " applied · " + res.added.length + (res.added.length === 1 ? " rule type" : " rule types") + (res.templates.length ? " · " + res.templates.length + (res.templates.length === 1 ? " via template" : " via templates") : "") + " · values approximate");
         pick(current);
-        say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
+        say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Design rules.");
       } catch (e) {fail(e);}
       return false;
     }

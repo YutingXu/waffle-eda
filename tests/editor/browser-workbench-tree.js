@@ -324,7 +324,7 @@ async function projectMenuTargets(browser) {
     // Work on the other open project without touching the window that opened it.
     await page.bringToFront();
     await addSecond.press("Enter");
-    await second.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
+    await second.getByRole("menuitem", {name:"Add schematic sheet…", exact:true}).press("Enter");
     const sheet = second.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await sheet.getByRole("textbox").fill("Second project only");
     await sheet.getByRole("button", {name:"Add", exact:true}).click();
@@ -374,7 +374,7 @@ async function projectMenuTargets(browser) {
     const addSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     const askSheet = async () => {
       await addFirst.click();
-      await page.getByRole("menuitem", {name:"Add new schematic…", exact:true}).click();
+      await page.getByRole("menuitem", {name:"Add schematic sheet…", exact:true}).click();
       await addSheet.waitFor();
       assert.equal(await addSheet.count(), 1);
     };

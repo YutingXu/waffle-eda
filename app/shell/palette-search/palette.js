@@ -350,8 +350,7 @@ globalThis.WafflePalette = (() => {
       const recs = KM.table?.().byCommand.get(cmd.id) || [];
       if (!m && recs.length && recs.every(r => /\b(routing|tuning)\b/.test(r.when) && !/!\s*(routing|tuning)\b/.test(r.when))) continue;
       if (m?.hidden && !globalThis.WaffleNavCommon.inScope(m.node?.dataset.scope, k)) continue;
-      // The menu's wording ("…" for dialogs) when the command is on a menu.
-      const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
+      const title = KM.nameOf(cmd, k, true);
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
         previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd),

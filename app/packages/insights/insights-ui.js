@@ -9,7 +9,7 @@
 //     read-only problem card, problem-hover.js). Preferences › Design
 //     Insights › Expand: On hover opens the card after a short delay instead; it closes when the
 //     pointer leaves both marker and card.
-//   - Tools › Next / Previous Insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
+//   - Tools › Design insights › Next / Previous insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
 //     with the keyboard focus on its first button. View › Design insights shows or hides the markers.
 //   - Tools › Design insights › List design insights lists them in the Messages panel, in their own group; choosing a row
 //     goes to it.

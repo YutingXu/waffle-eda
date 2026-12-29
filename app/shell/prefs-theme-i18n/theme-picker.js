@@ -150,7 +150,7 @@ globalThis.WaffleThemePicker = (() => {
     const links = [
       [t("Customise…"), () => { commit(); act("theme-editor"); }, t("Customise current theme…")],
       [t("Import…"), () => { commit(); importFile(); }, t("Import theme…")],
-      [t("Appearance settings…"), () => {
+      [t("Appearance preferences…"), () => {
         commit(); d.addEventListener("close", () => act("theme-preferences"), {once: true}); d.close();
       }]
     ].map(([label, run, title]) => K.button(label, {variant: "quiet", size: "sm", run, title}));

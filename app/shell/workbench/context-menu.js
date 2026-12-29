@@ -53,10 +53,10 @@ globalThis.WaffleContextMenu = (() => {
   // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
   const PROPERTIES = ["Properties", "toggle-right", {borrowed:true, run:showProperties}];
-  const SIMILAR = ["Find similar objects…", "find-similar"];
+  const SIMILAR = ["find-similar"];
   const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}];
-  const CROSS_SELECT = ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}];
-  const COMMENT = ["Add comment", "comment-add", {run:addComment}];
+  const CROSS_SELECT = ["cross-select", {check:() => !!XP()?.crossSelect?.()}];
+  const COMMENT = ["comment-add", {run:addComment}];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -70,8 +70,8 @@ globalThis.WaffleContextMenu = (() => {
   const NET = [
     ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
       run:ctx => globalThis.WaffleLazy.need("WaffleAltiumKeys").then(K => {if (ctx.isCurrent()) K.selectNet(ctx.net);}, e => ctx.host.info(e.message))}],
-    ["Highlight net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
-    ["Net properties", "net-properties", {when:net}],
+    ["highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
+    ["net-properties", {when:net}],
     ["Show net history", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
     ["Run DRC on net", "drc-check-net", {kind:"pcb", when:net, label:ctx => t("ctx.drc_net", {net:ctx.net}),
       run:ctx => {
@@ -84,73 +84,73 @@ globalThis.WaffleContextMenu = (() => {
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
-    ["Delete net copper", "delete-net-copper", {kind:"pcb"}]
+    ["delete-net-copper", {kind:"pcb"}]
   ];
   const ARRANGE = [
-    ["Lock", "lock", {kind:"pcb", when:ctx => !!ctx.item && !ctx.item.locked}],
-    ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item?.locked}],
-    ["Flip to other side", "flip-side", {kind:"pcb"}],
-    ["Rotate selection", "rotate-cw"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]
+    ["lock", {kind:"pcb", when:ctx => !!ctx.item && !ctx.item.locked}],
+    ["unlock", {kind:"pcb", when:ctx => !!ctx.item?.locked}],
+    ["flip-side", {kind:"pcb"}],
+    ["rotate-cw"], ["mirror-x", {kind:"schematic"}], ["mirror-y", {kind:"schematic"}]
   ];
   // The one order of an object's menu: Properties; what only this type has, then finding it and its likes; lock, flip and
   // rotate; the edit commands; its net's commands in a submenu; comment, history and rules. A type states only its own
   // commands and which finding ones apply.
   const objectMenu = (own, find = [FILTER], arrange = ARRANGE) => [
     PROPERTIES, SEP, ...own, SEP, ...find, CROSS_SELECT, SEP, ...arrange,
-    SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"],
+    SEP, ["cut"], ["copy"], ["duplicate"], ["delete"],
     SEP, sub("Net", NET, {when:ctx => net(ctx) && !ctx.item?.cutout}),
     // Git (blame.js): who changed the object under the pointer, every change listed.
-    SEP, COMMENT, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}],
+    SEP, COMMENT, ["object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}],
     ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}]
   ];
   const TYPES = {
     part: objectMenu([
       ["Edit footprint…", "edit-footprint", {kind:"pcb"}],
       ["Edit symbol…", "edit-symbol", {kind:"schematic"}],
-      ["Dynamic connector pins…", "dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
-      sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
-        ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
-      ["Component classes…", "component-classes", {kind:"pcb"}],
-      ["Component stress…", "component-stress"]
+      ["dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
+      sub("Swap", [["swap-components"], ["swap-variant", {kind:"pcb"}], ["swap-variant-pick"],
+        ["swap-library"], ["pin-swap", {when:hasAction}], ["gate-swap", {when:hasAction}]]),
+      ["component-classes", {kind:"pcb"}],
+      ["component-stress"]
     ], [SIMILAR, FILTER, PROBE]),
     track: objectMenu([
-      ["Interactive length tuning", "length-tune", {kind:"pcb"}],
+      ["length-tune", {kind:"pcb"}],
       ["Retune meander", "meander-retune", {kind:"pcb", when:hitMeander, run:runMeander}],
       ["Regenerate meander", "meander-regenerate", {kind:"pcb", when:hitMeander, run:runMeander}],
       ["Remove meander", "meander-remove", {kind:"pcb", when:hitMeander, run:runMeander}],
-      ["Interactive bus routing", "route-bus", {kind:"pcb"}],
-      ["Tune bus group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
-      ["Re-route bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
-      ["Retrace differential pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
-      ["Fence selected…", "fence-selected", {kind:"pcb"}],
-      ["Teardrops…", "teardrops", {kind:"pcb"}],
-      ["Constraint manager…", "constraints"],
-      ["Signal integrity analysis…", "si-analysis", {kind:"pcb"}],
-      ["Timing vision", "timing-vision", {kind:"pcb", check:checked}]
+      ["route-bus", {kind:"pcb"}],
+      ["bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
+      ["bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
+      ["diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
+      ["fence-selected", {kind:"pcb"}],
+      ["teardrops", {kind:"pcb"}],
+      ["constraints"],
+      ["si-analysis", {kind:"pcb"}],
+      ["timing-vision", {kind:"pcb", check:checked}]
     ], [SIMILAR, FILTER]),
     via: objectMenu([
       ["Edit via stack…", "viaStack", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
-      ["Via templates…", "viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
-      ["Interactive bus routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
-      ["Fence selected…", "fence-selected", {kind:"pcb"}]
+      ["viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
+      ["route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
+      ["fence-selected", {kind:"pcb"}]
     ], [SIMILAR, FILTER]),
     pour: objectMenu([
       ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
-      ["Repour all", "repour", {kind:"pcb"}],
+      ["repour", {kind:"pcb"}],
       EDIT_OUTLINE,
       ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
-      ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      ["Subtract polygons from selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      ["Polygon pour manager", "pour-manager", {kind:"pcb"}],
-      ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}]
+      ["polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["pour-manager", {kind:"pcb"}],
+      ["pour-live", {kind:"pcb", check:checked, when:hasAction}]
     ]),
     frame: objectMenu([
       // A frame of a channel group opens that group's card (channels.js), so the entry says so.
       ["Repeat frame as channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.repeatLabel?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id], {frame:true}) ?? "Repeat frame as channels…")}],
       ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}]
     ], [], []),
-    wire: objectMenu([["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}]], [SIMILAR, FILTER, PROBE]),
+    wire: objectMenu([["split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}]], [SIMILAR, FILTER, PROBE]),
     region: objectMenu([EDIT_OUTLINE]),
     object: objectMenu([]),
     marker: [
@@ -165,32 +165,32 @@ globalThis.WaffleContextMenu = (() => {
         const L = globalThis.WaffleLazy;
         if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
       }}],
-      ["Rules…", "rules"], ["Run design rule check", "drc"], ["Clear DRC markers", "drc-clear"],
-      ["DRC markers", "drc-markers", {check:checked}]
+      ["rules"], ["drc"], ["drc-clear"],
+      ["drc-markers", {check:checked}]
     ],
     canvas: [
-      ["Paste", "paste"],
+      ["paste"],
       sub("Place", [
-        ["Component", "library", {kind:"schematic pcb"}], ["Wire", "route", {kind:"schematic"}], ["Net label", "label", {kind:"schematic"}], ["Power port", "sch-power", {kind:"schematic"}],
-        ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic connector", "dynamic-connector", {kind:"schematic"}],
-        ["Text string…", "sch-text", {kind:"schematic"}],
-        ["Track", "route", {kind:"pcb"}], ["Differential pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon pour", "polygon-pour", {kind:"pcb"}], ["Polygon pour cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear dimension", "pcb-dim-linear", {kind:"pcb"}],
-        ["Drawing view…", "drawing-view", {kind:"drawing"}], ["Section view", "drawing-section", {kind:"drawing"}], ["Detail view", "drawing-detail", {kind:"drawing"}],
-        ["Linear dimension", "drawing-dim-linear", {kind:"drawing"}], ["Note callout", "drawing-callout", {kind:"drawing"}], ["Table…", "drawing-table", {kind:"drawing"}],
-        ["Text", "drawing-text", {kind:"drawing"}], ["Line", "drawing-line", {kind:"drawing"}]]),
+        ["library", {kind:"schematic pcb"}], ["route", {kind:"schematic"}], ["label", {kind:"schematic"}], ["sch-power", {kind:"schematic"}],
+        ["sch-port", {kind:"schematic"}], ["junction", {kind:"schematic"}], ["dynamic-connector", {kind:"schematic"}],
+        ["sch-text", {kind:"schematic"}],
+        ["route", {kind:"pcb"}], ["route-diffpair", {kind:"pcb"}], ["via", {kind:"pcb"}],
+        ["polygon-pour", {kind:"pcb"}], ["pcb-pour-cutout", {kind:"pcb"}], ["pcb-fill", {kind:"pcb"}], ["label", {kind:"pcb"}], ["pcb-dim-linear", {whole:true, kind:"pcb"}],
+        ["drawing-view", {kind:"drawing"}], ["drawing-section", {kind:"drawing"}], ["drawing-detail", {kind:"drawing"}],
+        ["drawing-dim-linear", {kind:"drawing"}], ["drawing-callout", {kind:"drawing"}], ["drawing-table", {kind:"drawing"}],
+        ["drawing-text", {kind:"drawing"}], ["drawing-line", {kind:"drawing"}]]),
       sub("View", [
-        WaffleKeymap.documentFitEntry(), ["Fit all objects", "fit-objects"], SEP,
-        ["Board planning mode", "view-planning", {kind:"pcb"}], ["2D layout mode", "view-2d", {kind:"pcb"}], ["3D layout mode", "view-3d", {kind:"pcb"}],
-        ["View configuration…", "view-config", {kind:"pcb"}], ["Layer sets…", "layer-sets", {kind:"pcb", when:hasAction}], SEP,
-        ["Show grid", "grid", {check:checked}], ["Hop-over wire crossings", "sch-hop-overs", {kind:"schematic", check:checked}],
-        ["Unrouted connections", "unrouted", {kind:"pcb", check:checked}], ["DRC markers", "drc-markers", {kind:"pcb", check:checked}],
-        ["Timing vision", "timing-vision", {kind:"pcb", check:checked}], ["Rooms", "rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
+        WaffleKeymap.documentFitEntry(), ["fit-objects"], SEP,
+        ["view-planning", {kind:"pcb"}], ["view-2d", {kind:"pcb"}], ["view-3d", {kind:"pcb"}],
+        ["view-config", {kind:"pcb"}], ["layer-sets", {kind:"pcb", when:hasAction}], SEP,
+        ["grid", {check:checked}], ["sch-hop-overs", {kind:"schematic", check:checked}],
+        ["unrouted", {kind:"pcb", check:checked}], ["drc-markers", {kind:"pcb", check:checked}],
+        ["timing-vision", {kind:"pcb", check:checked}], ["rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
       SEP,
-      ["Select all", "select-all"], ["Filter panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
-      ["Update PCB document…", "eco", {kind:"schematic"}], ["Annotate schematics…", "annotate", {kind:"schematic"}],
-      ["Run design rule check", "drc", {kind:"pcb"}], ["Board shape…", "board-dimensions", {kind:"pcb"}], ["Board cutouts…", "board-cutouts", {kind:"pcb"}],
-      ["Compare with…", "diff-compare-with"],
+      ["select-all", {whole:true}], ["query-panel", {whole:true, check:checked, when:hasAction}], ["navigator-panel", {whole:true, check:checked, when:hasAction}],
+      ["eco", {kind:"schematic"}], ["annotate", {kind:"schematic"}],
+      ["drc", {kind:"pcb"}], ["board-dimensions", {kind:"pcb"}], ["board-cutouts", {kind:"pcb"}],
+      ["diff-compare-with"],
       SEP, COMMENT, CROSS_SELECT, PROPERTIES
     ]
   };
@@ -367,10 +367,11 @@ globalThis.WaffleContextMenu = (() => {
       if (e === SEP) {if (out.length && out.at(-1) !== SEP) out.push(SEP); continue;}
       if (e.sub && e.when && ctx.item !== undefined && !e.when(ctx)) continue;
       if (e.sub) {const items = resolve(e.items, ctx); if (items.some(x => x !== SEP)) out.push({sub:e.sub, items:trim(items)}); continue;}
-      const [label, action, o = {}] = e;
+      // [words, action, options] says it in its own words; [action, options] by the command's one name (WaffleNavCommon.commandName).
+      const own = typeof e[1] === "string", [label, action, o = {}] = own ? e : [null, ...e];
       if (!NC().inScope(o.kind, ctx.kind)) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:ctx.item === undefined || (!o.enabled || o.enabled(ctx)) && (o.borrowed || !ctx.host.refusal?.(action)),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label ?? NC().commandName(action, ctx.kind, o.whole), own, action, run:o.run, worded:!!o.label, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:ctx.item === undefined || (!o.enabled || o.enabled(ctx)) && (o.borrowed || !ctx.host.refusal?.(action)),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -388,7 +389,7 @@ globalThis.WaffleContextMenu = (() => {
   // editor kind. `custom` marks entries that run their own function instead of the action.
   function labels(kind) {
     const ctx = {kind, sel:[], item:undefined}, out = [];
-    const walk = (t, l) => {for (const e of l) if (e !== SEP) {if (e.sub) walk(t, e.items); else out.push({type:t, action:e.action, label:e.label, custom:!!e.run});}};
+    const walk = (t, l) => {for (const e of l) if (e !== SEP) {if (e.sub) walk(t, e.items); else out.push({type:t, action:e.action, label:e.label, own:e.own, custom:!!e.run || e.worded});}};
     for (const [t, list] of Object.entries(TYPES)) walk(t, resolve(list, ctx));
     return out;
   }
@@ -587,7 +588,7 @@ globalThis.WaffleContextMenu = (() => {
   function detach(id, strip) {
     const W = globalThis.WaffleProjectWindowClient;
     if (globalThis.WafflePrefs?.get("butter.windows") !== true || !W || !globalThis.WaffleHost?.workspaceWindow || strip?.id !== "document-tabs") return [];
-    return [["Move to new window", "butter.windows.move-tab-to-new-window", {run:projectAction("WaffleWindowsUI",
+    return [["butter.windows.move-tab-to-new-window", {run:projectAction("WaffleWindowsUI",
       ui => ui.liveSource().run("move-tab-to-new-window", {tab:id}))}], SEP];
   }
   function explorer(host, target, x, y, opts = {}) {
@@ -610,7 +611,7 @@ globalThis.WaffleContextMenu = (() => {
     };
     const compare = fn => projectAction("WaffleDiffView", fn);
     const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
-    const save = [["Save project", "save"], ["Save project as…", "save-as"]];
+    const save = [["save"], ["save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
     // first (doc-tabs.js, lazy), counted in the strip the tab is in.
     const strip = active && doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
@@ -630,26 +631,26 @@ globalThis.WaffleContextMenu = (() => {
       SEP, ...detach(id, strip)] : [];
     const actions = doc ? [...closing,
       ["Open document", "select", active ? {run:() => host.selectDocument(id)} : {keepInactive:true, run:() => host.activateProject?.(projectId, {docId:id})}],
-      ["Rename document…", "rename-document", {run:onDocument("rename-document")}],
+      ["rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
-      ["Compare with…", "diff-compare-with", {run:compare(v => v.open({doc:id}))}],
+      ["diff-compare-with", {run:compare(v => v.open({doc:id}))}],
       ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare with HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
-      ...(doc.kind === "pcb" ? [["Run design rule check", "drc", {run:onDocument("drc")}]]
-        : doc.kind === "schematic" ? [["Validate project (ERC)", "compile", {run:onDocument("compile")}]] : [])
+      ...(doc.kind === "pcb" ? [["drc", {run:onDocument("drc")}]]
+        : doc.kind === "schematic" ? [["compile", {run:onDocument("compile")}]] : [])
     ] : [
       ...(!active ? [["Switch to project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(projectId)}], SEP] : []),
-      ["Validate project", "compile"],
+      ["compile"],
       SEP,
-      sub("Add new to project", [["Schematic sheet…", "add-schematic"], ["PCB layout…", "add-pcb"], ["Drawing…", "add-drawing"]]),
-      ["Add existing to project…", "add-existing"],
+      sub("Add new to project", [["add-schematic"], ["add-pcb"], ["add-drawing"]]),
+      ["add-existing"],
       SEP, ...save, ...reveal,
       SEP, ...projectControl(starter, active ? null : projectId),
       SEP,
-      ["Compare revisions…", "diff-compare"],
+      ["diff-compare"],
       SEP,
-      ["Project options…", "erc"]
+      ["erc"]
     ];
     const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
@@ -660,12 +661,12 @@ globalThis.WaffleContextMenu = (() => {
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
   function projectControl(starter, inactiveId = null) {
     return [
-      ["New project…", "new", {keepInactive:true}],
-      ["Open project…", "open", {keepInactive:true}],
+      ["new", {keepInactive:true}],
+      ["open", {keepInactive:true}],
       SEP,
       inactiveId
-        ? ["Close project", "close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
-        : ["Close project", "close-project", {enabled:() => !starter}]
+        ? ["close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
+        : ["close-project", {enabled:() => !starter}]
     ];
   }
   function projectActions(host, trigger, project, projectId = null) {
@@ -678,13 +679,13 @@ globalThis.WaffleContextMenu = (() => {
     const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
     const add = trigger.dataset.projectMenu === "add";
     const actions = add ? [
-      ["Add new schematic…", "add-schematic"], ["Add new PCB…", "add-pcb"], ["Add drawing…", "add-drawing"],
-      SEP, ["Add existing to project…", "add-existing"],
+      ["add-schematic"], ["add-pcb"], ["add-drawing"],
+      SEP, ["add-existing"],
       SEP, ...projectControl(starter, active ? null : pid),
     ] : [
       ...(!active ? [["Switch to project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
-      ["Validate project", "compile"], ["Project options…", "erc"],
-      ...(importable(host, project, pid) ? [["Import report", "import-report"]] : []),
+      ["compile"], ["erc"],
+      ...(importable(host, project, pid) ? [["import-report"]] : []),
       ...(revealable(host, pid) ? [["Reveal in Finder", "reveal-project"]] : []),
     ];
     const list = resolve(actions, ctx);
@@ -1006,7 +1007,7 @@ globalThis.WaffleContextMenu = (() => {
     if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
     // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.
     const [name, kind = name] = d.title.split(" · ");
-    const rules = {label:"Rules…", role:"utility", run:() => {if (current()) host.act("rules");}};
+    const rules = {label:"Design rules…", role:"utility", run:() => {if (current()) host.act("rules");}};
     S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : [])],
       actions:fixable(v) ? [rules, {label:"Close", role:"dismiss"}, {label:"Fix…", role:"primary", run:() => {if (current()) host.act("drc-fix");}}]
         : [rules, {label:"Close", role:"primary"}]});
@@ -1141,8 +1142,8 @@ globalThis.WaffleContextMenu = (() => {
       preset(50), preset(100, "100% (Actual size)"), preset(200), preset(400), preset(800),
       "-",
       {label:tx(fit), action:fitAction},
-      {label:tx("Fit all objects"), action:"fit-objects"},
-      {label:tx("Zoom to selected object"), action:"camera-zoom-selection", enabled:!h?.refusal?.("camera-zoom-selection")}
+      {label:NC().commandName("fit-objects"), action:"fit-objects"},
+      {label:NC().commandName("camera-zoom-selection"), action:"camera-zoom-selection", enabled:!h?.refusal?.("camera-zoom-selection")}
     ];
   }
   NC()?.ready?.(attach);

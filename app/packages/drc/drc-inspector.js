@@ -213,7 +213,7 @@ globalThis.WaffleDRCInspector = (() => {
     }
     if (v.waived) acts.append(btn("Remove Waiver", () => unwaive(v), "drc-insp-action"));
     else if (v.id || v.otherId || v.copper) acts.append(btn("Waive…", () => waive(v), "drc-insp-action"));
-    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"), btn("Rules…", () => host.act("rules"), "drc-insp-action"));
+    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"), btn("Design rules…", () => host.act("rules"), "drc-insp-action"));
     body.push(acts);
     if (state.fixes) body.push(state.fixes);
     else if (!fixable && !v.waived) body.push(el("p", "No automatic fix for this rule. Move or resize the objects, or waive it if it is acceptable.", "drc-insp-note"));

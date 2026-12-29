@@ -53,7 +53,7 @@ globalThis.WaffleRevisionPanel = (() => {
     };
     async function pickRevisions(){
       await WaffleLazy.need("WaffleGitPicker");
-      const r=await WaffleGitPicker.pickPair({title:"Compare revisions",after:{type:"working"}});if(!r)return;
+      const r=await WaffleGitPicker.pickPair({title:"Compare versions",after:{type:"working"}});if(!r)return;
       const GIT=globalThis.WaffleGit,H=globalThis.WaffleNavHost;
       return load(async(active,begin)=>{
         begin("Reading "+GIT.specLabel(r.before)+"…");

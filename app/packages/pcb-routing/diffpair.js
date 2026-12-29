@@ -926,7 +926,7 @@ globalThis.WaffleDiffPair = (() => {
       if (shrink.text) notes.push(shrink.text);
       if (t.entry) notes.push("Pad entry " + len(t.entry.length) + " uncoupled" + (finite(st.maxUncoupled) ? " (max " + num(st.maxUncoupled) + ")" : "") + (t.entry.width < st.width - 1e-9 ? " · neck-down " + len(t.entry.width) : ""));
       if (r && r.twisted && !globalThis.WafflePinSwap) globalThis.WaffleLazy?.need?.("WafflePinSwap")?.catch?.(e => globalThis.WaffleNavHost?.info?.(e.message));
-      if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Tools › Pin swapping) or cross over on another layer");
+      if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Edit › Swap › Pin swap) or cross over on another layer");
       if (t.pairBad) notes.push("Pair gap " + len(t.pairGap) + " < " + len(t.pairNeed));
       return {preview, centre:t.legs.map(l => l.centre), vias:C.previewVias(st.vias), pushed, hidden,
         status, reached:!!(r && r.reached) && status !== "violation", breakoutOk:!t.fanBad,

@@ -661,9 +661,9 @@ globalThis.WaffleDrawingUI = (() => {
   // Drawings get their own Active Bar tools (index.html, data-scope="drawing") and flyout groups. What the
   // tools show is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
-    "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
-    "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
-    "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
+    "drawing-view": [["drawing-view"], ["drawing-section"], ["drawing-detail"], ["drawing-break"]],
+    "drawing-dim-linear": [["drawing-dim-linear"], ["drawing-dim-radial"], ["drawing-dim-ordinate"]],
+    "drawing-text": [["drawing-text"], ["drawing-line"]]
   };
   let shellBusy = false;
   function shell() {
@@ -818,7 +818,7 @@ globalThis.WaffleDrawingUI = (() => {
     }
     const checks = {board: [["drillSymbols", "Drill symbols", true], ["caption", "Caption", true]], assembly: [["designators", "Designators", true], ["values", "Values", false], ["pads", "Pads", true], ["caption", "Caption", true]],
       isometric: [["caption", "Caption", true]], "drill-table": [["layerPairs", "Show layer pairs", false]], "layer-stack": [["overlay", "Overlay layers", false]],
-      "stackup-legend": [["spans", "Via / backdrill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
+      "stackup-legend": [["spans", "Via / back-drill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
       notes: [["flex", "Flex fabrication notes", false]], section: [["caption", "Caption", true]], detail: [["caption", "Caption", true]]}[v.type] || [];
     for (const [k, label, def] of checks) {
       const c = el("input"); c.type = "checkbox"; c.checked = v.options?.[k] ?? def; c.setAttribute("aria-label", label);

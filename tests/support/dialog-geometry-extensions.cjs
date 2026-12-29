@@ -156,8 +156,8 @@ function cases(page) {
       await target.getByRole("combobox", {name:"Save location"}).selectOption("project");
     }},
     {name:"VS Code shortcut sheet filtered by an assigned key", async open() {
-      await action("cheatsheet");
-      const target = dialog("Keyboard shortcuts");
+      await action("shortcuts");
+      const target = dialog("Shortcut reference");
       await target.getByRole("searchbox", {name:"Filter shortcuts"}).fill("undo");
       await target.getByText("Undo", {exact:true}).first().waitFor();
     }},

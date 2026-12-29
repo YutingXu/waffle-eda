@@ -18,7 +18,7 @@
 //                 (o.targetDelay, ps) or the delay target of its group or rule.
 //   DRC           drc(doc, defs, {R, active, flag, notes}) checks Propagation Delay and Matched
 //                 Delays rules (rules.js calls it).
-//   UI            View → Timing vision colours constrained tracks blue (short), green (ok),
+//   UI            View → Overlays → Timing vision colours constrained tracks blue (short), green (ok),
 //                 red (long) while routing and tuning, or always; a HUD near the cursor shows
 //                 the length or delay against the target with the tolerance band.
 globalThis.WaffleTiming = (() => {

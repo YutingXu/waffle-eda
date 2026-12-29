@@ -159,10 +159,10 @@ async function fixes(browser) {
       return {dialog, buttons: await dialog.locator(".ui-dialog-actions button").allTextContents()};
     };
     const plain = await explain("holeToHole");
-    assert.deepEqual(plain.buttons, ["Rules…", "Close"], "no Fix… for a violation without one");
+    assert.deepEqual(plain.buttons, ["Design rules…", "Close"], "no Fix… for a violation without one");
     await page.keyboard.press("Escape");
     const {dialog: fixable, buttons} = await explain();
-    assert.deepEqual(buttons, ["Rules…", "Close", "Fix…"]);
+    assert.deepEqual(buttons, ["Design rules…", "Close", "Fix…"]);
     await fixable.getByRole("button", {name: "Fix…", exact: true}).click();
     await pop.waitFor();
     await page.keyboard.press("Escape");

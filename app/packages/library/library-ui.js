@@ -614,7 +614,7 @@ globalThis.WaffleLibraryInspector = (() => {
     // `action` names the Library list's keymap command (lazy.js LIST_COMMANDS), so the menu shows its key.
     cmds.push({label: def.symbol ? "Edit symbol" : "Create symbol", action: "library-edit-symbol", run: () => a.editSymbol?.()});
     cmds.push({label: def.footprint ? "Edit footprint" : "Create footprint", action: "library-edit-footprint", run: () => a.editFootprint?.()});
-    if (def.footprint?.wizard) cmds.push({label: "Open in IPC wizard…", run: () => a.openWizard?.()});
+    if (def.footprint?.wizard) cmds.push({label: "IPC footprint wizard…", run: () => a.openWizard?.()});
     cmds.push("-");
     if (a.addFootprint && def.footprint) cmds.push({label: "Add alternate footprint…", run: () => a.addFootprint()});
     if (a.attachPackage && def.symbol && def.footprint) cmds.push({label: "Add package…", run: () => a.attachPackage(true)});
@@ -828,7 +828,7 @@ globalThis.WaffleLibraryInspector = (() => {
       if (!spec.lib) {
         const row = k.el("div", "lib-single-actions");
         row.append(k.button(def.footprint ? "Edit footprint" : "Create footprint", {run: () => spec.actions?.editFootprint?.()}));
-        if (def.footprint?.wizard) row.append(k.button("IPC wizard", {variant: "quiet", run: () => spec.actions?.openWizard?.()}));
+        if (def.footprint?.wizard) row.append(k.button("IPC footprint wizard…", {variant: "quiet", run: () => spec.actions?.openWizard?.()}));
         body.append(row);
       }
       body.append(buildFootprintsSection(def, spec));

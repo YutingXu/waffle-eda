@@ -15,14 +15,15 @@ const LEAVES = /^(?:new|open|save|close|exit|undo|redo|next-project|prev-project
 // Texts that keep millimetres on a mil board, by command.
 const LIBRARY = /./;                                                          // library parts are named, listed and drawn in millimetres
 const PAPER = /^(?:A\d|Letter|Legal|Tabloid|ANSI .) · |^\d+ mm$/, FAB_FILES = /^T\d+ .* × \d+$|\bCPL\b|^Pick and place \(mm\)$/;
+const PARTS = /\d_[\d.]+mm|^PinHeader|^TestPoint|^Net Tie|^Joins two nets/, UNIT = /^Millimetres \(mm\)$/;   // library parts by name, the choice of a unit
 const IN_MM = {
-  "toggle-units":/./, "keyboard-shortcuts":/Toggle units/, shortcuts:/Toggle units/, cheatsheet:/Toggle units/, rules:/^mm$/, "rules-current-capacity":/^mm$/, "preferences general":/^Millimetres \(mm\)$/,   // the choice of a unit
+  "toggle-units":/./, "keyboard-shortcuts":/Toggle units/, shortcuts:/Toggle units/, rules:/^mm$/, "rules-current-capacity":/^mm$/, "preferences general":UNIT, "preferences-page":UNIT,
   "measure-selected":/ mil \([\d.]+ mm\)/, stackup:/ mm (?:·|\().* mil|^[\d.]+ ps\/mm$/, "preferences schematic":/ mil \([\d.]+ mm\)/,   // both units; a delay per length
   "pdn-analysis":/A\/mm²/,                                                    // a current density
   "query-panel":/HoleSize > 0\.3mm/, "design-query-panel":/width < 0\.2 mm/, "diffpair-retrace":/such as 0\.12mm/, "grid-custom":/^e\.g\. /,   // what may be typed
   calculators:/^The IPC-2152 chart method applies/, fabProfiles:/default 4-layer 1\.6 mm build-up/,   // what a standard or a fab publishes
   "footprint-wizard":LIBRARY, "footprint-editor":LIBRARY, "edit-footprint":LIBRARY, "symbol-editor":LIBRARY, "edit-symbol":LIBRARY, "symbol-wizard":LIBRARY, "generic-part":LIBRARY, "generic-connector":LIBRARY,
-  "quick-place":/\d_[\d.]+mm|^PinHeader|^TestPoint|^Net Tie|^Joins two nets/,
+  "quick-place":PARTS, "insert-palette":PARTS,
   "board-shape":/^(?:100 × 100|50 × 50) mm$/, "board-dimensions":/^(?:100 × 100|50 × 50) mm$/, "board-wizard":/^(?:100 × 100|50 × 50) mm$/, panelize:/^Mouse-bite tabs, |^2 mm routed gaps, /,   // named sizes
   print:PAPER, "export-pdf":PAPER, export:/^No layer stack is saved for this board|fixed sheet size/, "export-altium":/fixed sheet size/, "import-dxf":/^(?:100 × 100|50 × 50) mm$/, "export-dxf":/^(?:100 × 100|50 × 50) mm$/, fab:FAB_FILES, "fab-outputs":FAB_FILES,   // paper, a file's own notes, and the files of a fab
   "fab-preset":/^“|\bJLCPCB\b|^FPC, |^(?:0\.8|1\.0|1\.2) mm$|^(?:RS-274X|Excellon|CPL-)/,   // the names of a fab's boards, its own words and its files

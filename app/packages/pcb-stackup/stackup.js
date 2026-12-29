@@ -819,7 +819,7 @@ globalThis.WaffleStackup = (() => {
       for (const bd of usedBds) {
         if (!bd.toLayer || !bdSet.has(bd.side + "|" + bd.toLayer)) continue;
         const ms = bd.side === "top" ? "bottom" : "top", ml = flip(bd.toLayer);
-        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " backdrill pair for the mirrored " + bd.side + " → " + bd.toLayer + " backdrill";
+        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " back-drill pair for the mirrored " + bd.side + " → " + bd.toLayer + " backdrill";
       }
     }
     return null;

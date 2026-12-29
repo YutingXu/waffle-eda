@@ -335,6 +335,14 @@ globalThis.WaffleNavCommon = (() => {
     return (button.dataset.label || [...button.childNodes]
       .filter(node => !/** @type {Element} */ (node).classList?.contains("ui-shortcut")).map(node => node.textContent).join("")).trim();
   }
+  // What a menu, flyout, tool or list calls an action: the command registry's name for it (`whole`: the title, not its short
+  // form), or, for an action that is no keyboard command, the menu bar's own row.
+  function commandName(action, kind = document.body.dataset.kind || "schematic", whole = false) {
+    const K = globalThis.WaffleKeymap, command = K?.forAction?.(action);
+    if (command) return K.nameOf(command, kind, whole);
+    const row = /** @type {HTMLElement | null} */ (document.querySelector('.menubar [data-action="' + action + '"]'));
+    return row ? menuLabel(row) : action;
+  }
   // Change an installed menu item's label, keeping its shortcut hint. Quick Search reads the menu text, so
   // a label it rewrote rebuilds the palette's command list.
   function setMenuLabel(action, text) {
@@ -461,7 +469,7 @@ globalThis.WaffleNavCommon = (() => {
     return false;
   }
   return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, menuLabel, setMenuLabel, setChecked};
+    toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, commandName, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};
 // The PCB List loads from its menu or rail button on first use.

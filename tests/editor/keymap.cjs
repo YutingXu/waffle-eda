@@ -270,7 +270,7 @@ KM.setPreset("altium");
   // Status-bar hints name the new prefixes.
   const hk=[],hh=WaffleEditorKeys.create(()=>{},t=>hk.push(t));
   for(const [k,s,re] of [["r",P,/^Reports · M Measure distance   P Measure primitives   S Measure selected objects   B Bill of materials$/],["u",P,/^Route · .*A Auto route….*U Un-route…/],
-    ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Compile   M Annotate \(comment mode\)$/]]){
+    ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Validate project   M Annotate mode$/]]){
     hh.handle(event(k,{},"canvas"),{...s,documentId:"h"+k});assert.match(hk.at(-1),re);hh.clear();
   }
   // The classic preset keeps R rotate, + zoom and Ctrl+D layer controls; KiCad builds on it.
@@ -388,7 +388,7 @@ KM.setPreset("altium");
     ["Mod+B",pcb,"toggle-left"],["Mod+Alt+B",sch,"toggle-right"],["Mod+J",pcb,"messages"],["Mod+K Mod+S",pcb,"keyboard-shortcuts"],["Mod+K Mod+T",sch,"theme-picker"],
     ["Mod+K Z",pcb,"zen-mode"],["Mod+Shift+O",pcb,"goto-object"],["Mod+Shift+E",sch,"focus-projects"],["Mod+Shift+X",pcb,"focus-extensions"],["Mod+Shift+F",pcb,"find-replace"],
     ["Ctrl+Tab",pcb,"doc-next"],["Ctrl+Shift+Tab",sch,"doc-prev"],["Mod+Alt+Right",pcb,"doc-next"],["Mod+F4",pcb,"close-document"],["F2",sel,"rename-object"],
-    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],[KM.documentFitBinding[0],pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"cheatsheet"],["Mod+Shift+/",sch,"cheatsheet"],
+    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],[KM.documentFitBinding[0],pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"shortcuts"],["Mod+Shift+/",sch,"shortcuts"],
     ["Mod+1",sel,"selmem-store-1"],["Mod+9",sel,"selmem-store-9"]])assert.equal(KM.resolve(k,s),id,"default: "+k);
   assert.equal(KM.resolve("F2",{...pcb,tool:"place",interactive:true}),null,"F2 is free while placing");
   // The VS Code-like preset takes VS Code meanings everywhere.
@@ -397,11 +397,11 @@ KM.setPreset("altium");
     ["Mod+F",pcb,"find"],["Mod+F",sch,"find"],["Ctrl+W",pcb,"close-document"],["Ctrl+W",route,"keep-routing"],["Mod+F4",sch,"close-document"],
     ["Mod+Shift+T",sel,"reopen-document"],["A T",sel,"align-top"],["Mod+J",pcb,"messages"],["Mod+Shift+M",pcb,"messages"],["R P",pcb,"measure-primitives"],
     ["Mod+PageDown",pcb,"doc-next"],["Mod+PageUp",sch,"doc-prev"],["V D",pcb,"fit-document"],["V B",pcb,"flip-board"],["Mod+Alt+F",pcb,"find-replace"],
-    ["Ctrl+H",pcb,"select-net"],["P T",pcb,"route"],["W",pcb,"route"],["J L",pcb,"goto-location"],["Mod+B",sch,"toggle-left"],["Mod+?",pcb,"cheatsheet"],
+    ["Ctrl+H",pcb,"select-net"],["P T",pcb,"route"],["W",pcb,"route"],["J L",pcb,"goto-location"],["Mod+B",sch,"toggle-left"],["Mod+?",pcb,"shortcuts"],
     ["Mod+1",sel,"selmem-store-1"],["Mod+K Mod+T",pcb,"theme-picker"],["+",pcb,"layer-next"],["Q",sch,"toggle-units"]])assert.equal(KM.resolve(k,s),id,"VS Code preset: "+k);
   assert.equal(KM.resolve("Mod+P",{...pcb}),"quick-open");assert.deepEqual(KM.bindingsFor("print"),[],"print stays on File › Print…");
   KM.setPlatform(true);assert.equal(KM.resolve("Meta+W",pcb),"close-document","⌘W closes the document in the VS Code preset");assert.deepEqual(KM.conflicts(),[]);KM.setPlatform(false);
-  for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="cheatsheet","cheat sheet key in "+p);}
+  for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="shortcuts","cheat sheet key in "+p);}
   const D=globalThis.WaffleKeymapPresets.vscodeDecisions;assert.ok(D.length>=30&&D.every(r=>r.length===5),"every VS Code key decision is documented");
   KM.setPreset("altium");
 }
@@ -415,7 +415,7 @@ KM.setPreset("altium");
     KM.setPreset(id);assert.equal(KM.preset(),id);
     for(const mac of [false,true]){KM.setPlatform(mac);assert.deepEqual(KM.conflicts().map(c=>c.message),[],id+" has no conflicts ("+(mac?"Mac":"PC")+")");}
     KM.setPlatform(false);assert.deepEqual(KM.table().errors,[],id+": every binding parses");
-    assert.equal(KM.resolve("Mod+?",P),"cheatsheet","cheat sheet key in "+id);
+    assert.equal(KM.resolve("Mod+?",P),"shortcuts","cheat sheet key in "+id);
   }
   for(const [keys,cid] of KP.modern)assert.ok(KM.command(cid),"Modern binds a real command: "+cid+" ("+keys+")");
   for(const [,cid] of KP.allegro)if(cid)assert.ok(KM.command(cid),"preset binds a real command: "+cid);

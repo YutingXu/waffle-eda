@@ -70,6 +70,8 @@ globalThis.WafflePaletteWords = Object.freeze({
     "export-pdf": "pdf print schematic pdf export documentation",
     "measure": "measure distance ruler",
     "keyboard-shortcuts": "hotkeys key bindings keymap kicad shortcuts preset",
+    "shortcuts": "keyboard cheat sheet hotkeys key list",
+    "library-catalogue": "component catalogue parts browser",
     "preferences": "settings options configuration",
     "teardrops": "teardrop pad neck",
     "panelize": "edit panel panelization board array rails tooling fabrication settings mouse bites v-score",

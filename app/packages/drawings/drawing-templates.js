@@ -308,7 +308,7 @@ globalThis.WaffleDrawingTemplates = (() => {
   const FAB_NOTES = Object.freeze([
     "Board material, copper weights, and finished thickness: see Graphical Stackup Legend.",
     "All dimensions are in millimetres. Hole sizes are finished plated/unplated sizes.",
-    "Drill symbols match the Drill Table. Layer pairs, slots, and backdrills are specified separately.",
+    "Drill symbols match the Drill Table. Layer pairs, slots, and back-drills are specified separately.",
     "Controlled-impedance traces shall meet targets and tolerances per the Impedance Table.",
     "Fabricate per IPC-6012 Class 2 unless otherwise specified. Remove burrs and sharp edges."
   ]);
@@ -360,7 +360,7 @@ globalThis.WaffleDrawingTemplates = (() => {
     },
     {
       version: TEMPLATE_VERSION, id: "fabrication", name: "Fabrication Drawing", builtin: true,
-      description: "Complete PCB fabrication sheet: board view, drill table (pairs/backdrills/slots), graphical stackup legend, impedance table, notes and revisions.",
+      description: "Complete PCB fabrication sheet: board view, drill table (pairs/back-drills/slots), graphical stackup legend, impedance table, notes and revisions.",
       size: "A3", orientation: "landscape",
       titleBlock: {
         style: "waffle",

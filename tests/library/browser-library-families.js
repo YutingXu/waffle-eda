@@ -259,7 +259,7 @@ module.exports = async function libraryFamilies(browser) {
     await canvas.focus();
     await page.keyboard.press("p");
     await page.keyboard.press("c");
-    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component catalogue….
+    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component library….
     await page.waitForFunction(() => document.activeElement?.matches?.(".panel-library input[type=search]"));
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     const place = page.getByRole("dialog", {name: "Component library", exact: true}), query = place.getByRole("searchbox");

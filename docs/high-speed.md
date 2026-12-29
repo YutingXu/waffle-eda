@@ -155,7 +155,7 @@ The Return Path rule checks the reference plane under every track in its scope. 
   stitching via must lie within the distance. When it changes net, a stitching capacitor must
   lie within the capacitor distance.
 
-**Live return-path feedback while routing.** Toggle **View › Return path while routing** (or
+**Live return-path feedback while routing.** Toggle **View › Overlays › Return path while routing** (or
 **Preferences › Routing › Live return-path feedback**) to highlight reference voids (with live Z0
 discontinuity estimates), plane-split crossings and missing layer-change return vias directly on
 the in-progress route preview, with a one-click status-bar action to place a suggested companion

@@ -181,7 +181,7 @@ async function checkTabs(browser) {
     assert.deepEqual(regions(Buffer.from(archive.get(bottom)).toString("utf8")), regions(expectedBottom), "the downloaded Gerber contains the complete bottom copper regions");
     await page.locator(".project-tree > summary").click({button:"right"});
     const choosing = page.waitForEvent("filechooser");
-    await page.getByRole("menuitem",{name:"Add existing to project…"}).click();
+    await page.getByRole("menuitem",{name:"Add existing document to project…"}).click();
     await (await choosing).setFiles(path.join(fixtures,"import/child.kicad_sch"));
     const sheetTab = page.getByRole("tab",{name:/Import Report.*child.kicad_sch/});
     await sheetTab.waitFor();

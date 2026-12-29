@@ -380,7 +380,7 @@ globalThis.WaffleGitPicker = (() => {
       let cursor = -1, result = null, refFilter = null;
       const files = [], tips = new Map(), pending = new Set(), filters = new Map();
       const entries = []; // what the list shows: {spec, node}
-      const d = G.WaffleShell.dialog({title: o.title || (pair ? "Compare revisions" : "Choose a revision"), size: "large", frame: "banded",
+      const d = G.WaffleShell.dialog({title: o.title || (pair ? "Compare versions" : "Choose a revision"), size: "large", frame: "banded",
         height: 640, className: "gp-dialog", toolbar, body: [split], status: statusLine,
         actions: [{label: "Cancel", role: "dismiss"}, ok], initialFocus: () => git ? search : list});
       // Resolves once the dialog has left the document.
@@ -729,11 +729,11 @@ globalThis.WaffleGitPicker = (() => {
     return GIT.compare(before, after, {...o, active});
   }
   async function comparePick(o = {}) {
-    const r = await pickPair({title: o.title || "Compare revisions", before: o.before, after: o.after, base: o.base});
+    const r = await pickPair({title: o.title || "Compare versions", before: o.before, after: o.after, base: o.base});
     if (r) await compareSpecs(r.before, r.after, {mergeBase: r.mergeBase});
   }
   async function compareBranches() {
-    if (!GIT.available()) { await comparePick({title: "Compare two files"}); return; }
+    if (!GIT.available()) { await comparePick({title: "Compare branches"}); return; }
     const r = await GIT.refs();
     const current = r.refs.find(x => x.name === r.ref);
     const spec = x => x && {type: "ref", kind: x.kind, name: x.name, short: x.short, rev: x.revision};

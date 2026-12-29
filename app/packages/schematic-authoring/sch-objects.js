@@ -1215,17 +1215,10 @@ globalThis.WaffleSchObjects = (() => {
   // ------------------------------------------------------------------ editor tools
   // The editor calls command(action, ctx). Interactive placement runs while the editor's
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
-  const COMMANDS = {
-    "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off-sheet connector", "sch-sheet-symbol":"Sheet symbol",
-    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
-    "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
-    "sch-noerc":"Generic no ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
-    "sch-compile-mask":"Compile mask", "sch-blanket":"Blanket", "sch-text":"Text string",
-    "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
-    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronise sheet entries and ports…",
-    "sch-hop-overs":"Hop-over wire crossings"
-  };
-  const handles = a => Object.hasOwn(COMMANDS, a);
+  const COMMANDS = new Set(`power port offsheet sheet-symbol sheet-entry bus bus-entry harness-connector harness-entry signal-harness noerc directive-netclass
+    directive-diffpair directive-rule compile-mask blanket text frame textframe note line rect arc polygon image hierarchy-up hierarchy-down
+    sync-entries hop-overs`.split(/\s+/).map(a => "sch-" + a));
+  const handles = a => COMMANDS.has(a);
   const el=(...args)=>WaffleNavCommon.el(...args), button=(label,fn,cls)=>cls==="sch-entry-remove"?WaffleNavCommon.button(label,fn,cls+" ui-dismiss-glyph ui-dismiss-glyph-small"):WaffleNavCommon.actionButton(label,fn,cls);
   // A Place command loads its tools on demand. Focusing or pointing at the command may prepare them.
   const T = () => globalThis.WaffleSchObjectTools;
@@ -1298,32 +1291,13 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
+  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
-  try {
-    const K = globalThis.WaffleKeymap;
-    for (const [cmd, category, title, edits, needs] of [
-      ["sch-noerc-unused", "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
-      ["sch-directive-netclass", "Place", "Place Net Class directive"],
-      ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
-      ["sch-directive-rule", "Place", "Place PCB Rule directive"],
-      ["sch-compile-mask", "Place", "Place compile mask"],
-      ["sch-blanket", "Place", "Place blanket"],
-      ["sch-harness-connector", "Place", "Place harness connector…"],
-      ["sch-harness-entry", "Place", "Place harness entry"],
-      ["sch-signal-harness", "Place", "Place signal harness"],
-      ["sch-auto-wire", "Place", "Place point-to-point auto-wire"],
-      ["sch-smart-paste", "Edit", "Smart paste between ports, net labels and sheet entries"],
-      ["sch-move-detach", "Edit", "Move selection without dragging attached wires", "", "some"],
-      ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
-      ["sch-sheet-template", "Design", "Sheet templates and title block"]
-    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits, needs});
-  } catch {}
   const N = globalThis.WaffleNavCommon;
   N?.ready(h => h.addLiveTool(WaffleSchObjects.live(h)));
   N?.ready(h => h.registerAction("sch-noerc-unused", () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));

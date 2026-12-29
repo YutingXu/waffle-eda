@@ -1175,7 +1175,10 @@
     globalThis.WaffleBlocks?.cancel();
     return true;
   }
-  function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
+  function toolName(t){
+    const id=t==="sch-place"&&globalThis.WaffleSchObjects?.floating?.()?.action||t,name=WaffleNavCommon.commandName(id,doc().kind,true).replace(/…$/,"");
+    return {"sch-place":"Place object","pcb-draw":"Draw shape",select:"Select",pan:"Pan",paste:"Place copy",place:"Place component"}[t===id?t:""]||name;
+  }
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,picking=null;
   // What a command's pickPoint gives once its project, draft or document is gone.
@@ -1359,7 +1362,7 @@
       get turns(){return canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.
       get stays(){const S=globalThis.WaffleSchPlace;return pcb()||!S?"":S.report(S.transformItems(d,defs,selectedIds,90,undefined,undefined,{trial:true}),90);},
-      get importData(){return !!fileSession.folder?.hasImportIndexes?.()||!!globalThis.WaffleImportReports?.retained().length||!!globalThis.WaffleProjectWindowClient?.isMirror?.();},
+      get importData(){return !!fileSession.folder?.hasImportIndexes?.()||!!globalThis.WaffleImportReports?.retained().length||!!mirrorWorkspace();},
       get textOf(){return pcb()||!fieldSel?"":d.items.find(i=>i.id===fieldSel.id)?.ref||"its component";},
       get corridor(){return corridorHere()||!!d.rooms?.length;},
       get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
@@ -1714,7 +1717,7 @@
     }),e=>info(e.message));
     // The New menu: the four ways to make a component; Manage families… once the catalogue has the project's families.
     const commands=sh=>[{label:"New component…",run:newPart},{label:"Manage families…",enabled:!!sh.manage,run:()=>sh.manage()},
-      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC wizard…",title:"IPC-7351B footprint wizard",run:()=>act("footprint-wizard")}];
+      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC footprint wizard…",title:"IPC-7351B land patterns",run:()=>act("footprint-wizard")}];
     WaffleLazy.need("WaffleCatalogue").then(()=>{
       if(!owner()||dialog?.open)return;
       dialog=WaffleCatalogue.open({commands,onCancel:()=>{swapFootprint=null;},onSearch:renderLibrary});

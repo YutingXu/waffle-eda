@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Start page: new project (blank or from a template), open, recent projects, the example design
 // and an offline Getting Started guide. Shown at launch when no project is open (Preferences › General)
-// and from File › Start page; File › New project opens it on the templates.
+// and from Help › Start page; File › New project opens it on the templates.
 //
 //   WaffleStartPage.open({focus: "templates"|"recent", launch, welcome})  WaffleStartPage.close()
 //   WaffleStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>
@@ -536,7 +536,7 @@ globalThis.WaffleStartPage = (() => {
     const link = (text, fn) => button(text, fn, null, "quiet", "sm");
     const tutorial = link("Your first board · 10 min", () => run("tutorial"));
     learn.append(el("span", "sp-learn-label", "Learn"), tutorial, link("Getting started", openGuide),
-      link("Keyboard shortcuts", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
+      link("Shortcut reference", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
     const welcome = el("div", "sp-welcome");
     const st = el("p", "sp-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     right.append(rightHead, coming, recentSection, templates, learn, welcome, st);

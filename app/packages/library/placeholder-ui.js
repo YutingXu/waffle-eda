@@ -1,5 +1,5 @@
 "use strict";
-// Placeholder components in the editor (lazy, with WaffleGenericPartsUI): Place › Placeholder…, the
+// Placeholder components in the editor (lazy, with WaffleGenericPartsUI): Place › Generic component › Placeholder…, the
 // Placeholder section of the Properties panel and Resolve…, which browses family › chip › package
 // candidates and shows the placeholder's pins beside the real part's with lines joining matched pins.
 // The model work is in placeholder-parts.js.
@@ -43,7 +43,7 @@ globalThis.WafflePlaceholderUI = (() => {
   }
   const packageChoices = (family, params) => [["", "None (symbol only)"], ...PH().FAMILIES[family].packages(PH().FAMILIES[family].params(params)).map(p => [p, p + " (provisional)"])];
 
-  // ------------------------------------------------------------------ Place › Placeholder…
+  // ------------------------------------------------------------------ Place › Generic component › Placeholder…
   function placeDialog(host) {
     let family = "opamp", params = {}, pkg = undefined, def = null, views = null;
     const {d, list, form, preview, status} = U().createPickerDialog("Place placeholder", {
@@ -226,7 +226,7 @@ globalThis.WafflePlaceholderUI = (() => {
   }
   function noneDialog() {
     return WaffleShell.dialog({title: "Resolve placeholder", body: [K().empty({title: "No unresolved placeholders in this design",
-      text: "Place one with Place › Placeholder…, then resolve it here, from its Properties or from Design insights."})]});
+      text: "Place one with Place › Generic component › Placeholder…, then resolve it here, from its Properties or from Design insights."})]});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});

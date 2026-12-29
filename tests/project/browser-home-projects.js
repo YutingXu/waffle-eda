@@ -249,8 +249,8 @@ module.exports = async function homeProjects(browser) {
       await page.locator(".nav-menu-portal").waitFor({state: "detached"});
     }
     for (const [selector, where, want] of [
-      [".project-tree > summary", null, ["Validate project", "Add new to project", "Add existing to project…", "Save project", "Save project as…", "Close project", "Open project…", "Project options…"]],
-      ["#navigator", box => [box.x + box.width / 2, box.y + box.height - 20], ["Add existing to project…", "Close project"]],
+      [".project-tree > summary", null, ["Validate project", "Add new to project", "Add existing document to project…", "Save project", "Save as…", "Close project", "Open…", "Project options…"]],
+      ["#navigator", box => [box.x + box.width / 2, box.y + box.height - 20], ["Add existing document to project…", "Close project"]],
       ["#documents [data-doc]", null, ["Open document", "Rename document…", "Save project"]],
       ["#document-tabs [data-tab]", null, ["Open document", "Rename document…"]]]) {
       assert.deepEqual(await rightClick(selector, where), [true], selector + ": the app's menu, not the browser's");
@@ -279,7 +279,7 @@ module.exports = async function homeProjects(browser) {
       };
       undoUnseen();
       summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
-      await shown("Add existing to project…");
+      await shown("Add existing document to project…");
       H.historyGo(1); undoUnseen();
       summary.closest(".project-entry").querySelector('[data-project-menu="more"]').click();
       await shown("Validate project");
@@ -306,7 +306,7 @@ module.exports = async function homeProjects(browser) {
     const addExisting = async during => {
       await rightClick(".project-tree > summary");
       await menu().waitFor();
-      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add existing to project…"}).click()]);
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add existing document to project…"}).click()]);
       await during?.();
       await chooser.setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
     };

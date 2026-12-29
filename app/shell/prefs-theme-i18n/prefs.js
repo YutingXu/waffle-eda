@@ -420,7 +420,7 @@ globalThis.WafflePrefs = (() => {
     pick.id = "prf-key-preset";
     pick.onchange = () => { try { K.setPreset(pick.value); status((K.presets().find(p => p.id === pick.value)?.title || pick.value) + " keys on."); } catch (e) { status(e.message, true); pick.value = K.preset(); } };
     setting(group(c, "Presets"), "Key preset", pick, {id: pick.id, help: "Changes defaults and keeps your custom shortcuts.", search: "key preset keymap vscode kicad allegro modern mac"});
-    row(group(c, "Cheat sheet"), "keyboard.peekCheatsheet", "Peek the cheat sheet while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
+    row(group(c, "Shortcut reference"), "keyboard.peekCheatsheet", "Peek the shortcut reference while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
     actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", name: "Import VS Code keybindings…"});
@@ -452,7 +452,7 @@ globalThis.WafflePrefs = (() => {
     const g = group(c, "Starter library");
     row(g, "library.starterInNewProjects", "Add the starter library to new projects", "Start with common electronic and mechanical parts.");
     actionRow(g, "This project", "Add starter library", addStarter, {search: "add starter library current project"});
-    links(group(c, "Libraries"), [["Library sources (.atrlib)", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
+    links(group(c, "Libraries"), [["Library sources", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
   }});
   async function addStarter() {
     try {
@@ -809,7 +809,7 @@ globalThis.WafflePrefs = (() => {
   function openStartPage(o = {}) {
     return globalThis.WaffleLazy.need("WaffleStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
   }
-  // File › New from template…: the start page on its templates.
+  // File › New project from template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot

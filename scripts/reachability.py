@@ -156,7 +156,7 @@ async function collect(kind){
       contextMenu.close(false);
     }
   }
-  const active=[];for(const g of Object.values(globalThis.WaffleActiveBarMenu?.GROUPS||{}))for(const [action,label,scope] of g)if(!scope||scope===kind)active.push({action,label});
+  const AB=globalThis.WaffleActiveBar,active=Object.keys(AB?.GROUPS||{}).flatMap(k=>AB.rows(k,kind)).map(r=>({action:r.id,label:r.label}));
   return {menus:menus(),top:topCounts(),palette,keys,bars,context:ctx,ctxLabels,active};
 }
 // "…" audit: run every action that has a "…" label once and record whether a dialog opened.
@@ -319,8 +319,8 @@ def static(fixture=None):
     cm = APP / "shell/workbench/context-menu.js"
     if cm.is_file():
         src = cm.read_text(encoding="utf-8")
-        for m in re.finditer(r'^\s{4}(\w+):\s*\[(.*?)^\s{4}\]', src, re.S | re.M):
-            ctx[m.group(1)] = [a for _, a in re.findall(r'\["([^"]+)",\s*"([\w:-]+)"', m.group(2))]
+        for m in re.finditer(r'^\s{4}(\w+):\s*(?:objectMenu\()?\[(.*?)^\s{4}\]', src, re.S | re.M):
+            ctx[m.group(1)] = re.findall(r'\["(?:[^"]+",\s*")?([\w:-]+)"[,\]]', m.group(2))
     one = {"menus": menus, "top": {}, "palette": [{"action": r["action"], "label": (r["labels"] or [r["action"]])[0], "detail": "", "hint": ""} for r in rows
                                                    if r["menus"] or any(s.startswith(("shell/commands-keymap/keymap.js", "lazy.js")) or "registerCommand" in s for s in r["sources"])],
            "keys": keys, "bars": [], "context": ctx or None}

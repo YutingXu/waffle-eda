@@ -34,9 +34,9 @@ module.exports = async function datasheetsUI(browser) {
     const palette = page.locator("#palette[open]");
     await palette.waitFor();
     await palette.getByRole("combobox").fill(">Datasheet");
-    await palette.locator(".nav-palette-label", {hasText: "Panels: Datasheet"}).waitFor();
+    await palette.locator(".nav-palette-label", {hasText: "Datasheet reader"}).waitFor();
     const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
-    assert.ok(paletteLabels.includes("Panels: Datasheet"));
+    assert.ok(paletteLabels.includes("Datasheet reader"));
     assert.ok(paletteLabels.includes("Open datasheet PDF…"));
     assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
     await page.keyboard.press("Escape");

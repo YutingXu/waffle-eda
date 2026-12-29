@@ -453,7 +453,7 @@ async function firstUseDialogs(browser){
         await page.evaluate(()=>WaffleNavHost.act("redo"));
         assert.equal(await boardGrid(),.4);
         await page.evaluate(()=>WaffleNavHost.act("shortcuts"));
-        const reference=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
+        const reference=page.getByRole("dialog",{name:"Shortcut reference",exact:true});
         await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
         await reference.waitFor({state:"hidden"});
         assert.equal(await page.evaluate(()=>!!globalThis.WafflePCBSelectionInspector),false);
@@ -640,7 +640,7 @@ async function demoProjectWorkflow(browser){
     document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
   await waitForFunction(page,onDrawing);
   await page.locator("#project-name").click({button:"right"});
-  await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+  await waitFor(page.getByRole("menuitem",{name:"Add existing document to project…",exact:true}));
   assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
   await page.keyboard.press("Escape");
   const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});

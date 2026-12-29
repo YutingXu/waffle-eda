@@ -40,7 +40,7 @@ globalThis.WaffleTutorial = (() => {
     "track.altium.lead": "Waffle's default keys follow Altium, and most commands keep their Altium names. The notes point out where Waffle differs.",
     "track.kicad.lead": "The notes give the KiCad name for each step. You can switch to the KiCad-like key map now; the keys in each step follow it.",
     "track.kicad.keys": "Use KiCad-like keys",
-    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customise keyboard shortcuts… switches back.",
+    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Keyboard shortcuts… switches back.",
     "track.altium.keys": "Use Altium keys",
     "card.step": "Step {n} of {total}",
     "card.progress": "Tutorial progress",
@@ -107,7 +107,7 @@ globalThis.WaffleTutorial = (() => {
     "step.erc.wait": "Waiting for an ERC run with no errors.",
     "step.erc.errors": "The last ERC run found {count} errors. Click each in Messages to find it, fix it, and run the check again.",
     "step.erc.errors_one": "The last ERC run found {count} error. Click it in Messages to find it, fix it, and run the check again.",
-    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
+    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options… › Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
     "step.eco.body": "Update PCB document sends the parts and nets to the board. Review the list of changes and choose Execute changes; Waffle then shows the board.",
@@ -154,10 +154,10 @@ globalThis.WaffleTutorial = (() => {
 
     // Menu paths used when there are no menus (headless) or a menu item is hidden.
     "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power port › GND / VCC",
-    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project (ERC)", "menu.eco": "Design › Update PCB document…",
+    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project", "menu.eco": "Design › Update PCB document…",
     "menu.board-wizard": "Design › Board shape › Board wizard…", "menu.arrange-board": "Tools › Component placement › Arrange within board",
-    "menu.route.pcb": "Route › Interactive routing", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
-    "menu.drc": "Tools › Run design rule check", "menu.fab": "File › Fabrication outputs…"
+    "menu.route.pcb": "Route › Route track", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
+    "menu.drc": "Tools › Design rule check", "menu.fab": "File › Fabrication outputs…"
   };
   function t(key, vars) {
     const I = globalThis.WaffleI18n;

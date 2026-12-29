@@ -25,11 +25,11 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+P` | Print… | Always | macOS: Print stays standard. Quick open moves to ⇧⌘O. |
 | `Mod+W` | Close document tab | Always | Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits. |
 | `Mod+Shift+T` | Reopen closed document tab | Always | Safari and browsers: reopen the closed tab. |
-| `Mod+K` | Show all commands (quick search) | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
-| `Mod+Shift+P` | Show all commands (quick search) | Always | VS Code alias for Quick Search. |
-| `F1` | Show all commands (quick search) | Always | Open Quick Search. |
+| `Mod+K` | Show all commands | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
+| `Mod+Shift+P` | Show all commands | Always | VS Code alias for Quick Search. |
+| `F1` | Show all commands | Always | Open Quick Search. |
 | `/` | Quick search… | Always | Search everything (commands, objects, documents). |
-| `Mod+Shift+O` | Quick open (documents and recent files)… | Always | Xcode: Open Quickly. |
+| `Mod+Shift+O` | Quick open… | Always | Xcode: Open Quickly. |
 | `Mod+Z` | Undo | Always | macOS: Undo. |
 | `Mod+Shift+Z` | Redo | Always | macOS: Redo. |
 | `Mod+Y` | Redo | Always | PC fallback: Ctrl+Y redo (⌘Y is free on macOS). |
@@ -38,7 +38,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+C` | Copy | Always | macOS: Copy. |
 | `Mod+V` | Paste | Always | macOS: Paste. |
 | `Mod+Shift+V` | Paste special… | Always | Paste Special (Mac apps use ⇧⌘V for a special paste). |
-| `Mod+Alt+V` | Clipboard history (paste an earlier copy)… | Always | Clipboard history: the visual clipboard. |
+| `Mod+Alt+V` | Clipboard history… | Always | Clipboard history: the visual clipboard. |
 | `Mod+A` | Select all | Always | macOS: Select All. |
 | `Mod+Shift+A` | Deselect all | Always | Deselect (Illustrator, Affinity). |
 | `Mod+D` | Duplicate | Always | Figma, Sketch: Duplicate. |
@@ -51,7 +51,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+Shift+F` | Find and replace text… | Always | VS Code, Xcode: find in project (find and replace across documents). |
 | `Mod+E` | Find similar objects… | Either on boards or on schematics, something selected, not placing | macOS: Use Selection for Find. Here: find objects similar to the selection. |
 | `Mod+L` | Jump to location… | Not placing | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
-| `Mod+L` | Coordinate entry (x X Y, ix, iy)… | While placing | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
+| `Mod+L` | Coordinate entry… | While placing | Safari: the location bar; Xcode: go to line. Idle: jump to a location. While placing or routing: type the next point. |
 | `Mod+G` | Create union from selection | On boards, something selected | Figma, Sketch: Group. Boards: create a union. Waffle has no incremental find, so Find Next has nothing to repeat. |
 | `Mod+Shift+G` | Break union | On boards, something selected | Figma, Sketch: Ungroup (break the union). |
 | `Mod+Shift+L` | Lock selection | On boards, something selected | Figma: Lock. |
@@ -79,8 +79,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `R` | Route | Not placing, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
 | `W` | Route | Not placing, not moving or placing objects | Wire (both editors run the route tool). While routing, W chooses the track width. |
 | `P` | Place component | Not placing | Place a component from the library. |
-| `Shift+P` | Place polygon pour… | On boards, not placing | Boards: polygon pour. Sheets: power port. |
-| `Shift+P` | Place power port… | On schematics, not placing | Boards: polygon pour. Sheets: power port. |
+| `Shift+P` | Place polygon pour | On boards, not placing | Boards: polygon pour. Sheets: power port. |
+| `Shift+P` | Place power port | On schematics, not placing | Boards: polygon pour. Sheets: power port. |
 | `N` | Place label | On schematics, not placing | Sheets: net label. Boards: show unrouted connections. |
 | `N` | Show unrouted connections | On boards, not placing | Sheets: net label. Boards: show unrouted connections. |
 | `T` | Place text string… | On schematics, not placing | Text (sheets: text string; boards: string). |
@@ -92,9 +92,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `U` | Interactive length tuning | On boards, not placing | Length tuning (tune). |
 | `Shift+U` | Interactive diff pair length tuning | On boards, not placing | Differential pair length tuning. |
 | `M` | Measure distance | Not placing | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
-| `Shift+M` | Measure primitives (edge-to-edge clearance) | On boards, not placing | Measure clearance between primitives. |
+| `Shift+M` | Measure primitives | On boards, not placing | Measure clearance between primitives. |
 | `L` | View configuration… | On boards, not placing, unless in 3D view and either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
-| `C` | Annotate mode (comment on objects and areas) | Not placing | Figma: C is comments (annotate mode). |
+| `C` | Annotate mode | Not placing | Figma: C is comments (annotate mode). |
 | `Shift+L` | Lasso select | Not placing | Lasso select. |
 | `G` | Next snap spacing | Always | Next snap grid. |
 | `Shift+G` | Previous snap spacing | Always | Previous snap grid. |
@@ -125,16 +125,16 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+I` | Properties panel | Always | Finder: Get Info. Properties panel. |
 | `Mod+J` | Messages panel | Always | VS Code: toggle the bottom panel (Messages). |
 | `Mod+\` | Split editor / close split | Always | VS Code: split the editor. |
-| `Mod+Alt+\` | Split with counterpart (board or schematic) | Always | Split with the counterpart (board beside its schematic). |
+| `Mod+Alt+\` | Split with counterpart | Always | Split with the counterpart (board beside its schematic). |
 | `` Ctrl+` `` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
 | `Mod+Shift+E` | Focus the projects panel | Always | VS Code: Explorer (Projects). |
 | `Mod+Shift+X` | Show extensions | Always | VS Code: Extensions. |
-| `Ctrl+Tab` | Next document (quick switcher) | Always | Safari: next tab. |
-| `Ctrl+Shift+Tab` | Previous document (quick switcher) | Always | Safari: previous tab. |
-| `Mod+}` | Next document (quick switcher) | Always | Safari, Xcode, Terminal: ⌘} next tab. |
-| `Mod+Shift+]` | Next document (quick switcher) | Always | As ⌘}. |
-| `Mod+{` | Previous document (quick switcher) | Always | Safari, Xcode, Terminal: ⌘{ previous tab. |
-| `Mod+Shift+[` | Previous document (quick switcher) | Always | As ⌘{. |
+| `Ctrl+Tab` | Next document | Always | Safari: next tab. |
+| `Ctrl+Shift+Tab` | Previous document | Always | Safari: previous tab. |
+| `Mod+}` | Next document | Always | Safari, Xcode, Terminal: ⌘} next tab. |
+| `Mod+Shift+]` | Next document | Always | As ⌘}. |
+| `Mod+{` | Previous document | Always | Safari, Xcode, Terminal: ⌘{ previous tab. |
+| `Mod+Shift+[` | Previous document | Always | As ⌘{. |
 | `Mod+1` | Go to document tab 1 | Always | Safari, Chrome: ⌘1…⌘8 go to that tab, ⌘9 to the last. |
 | `Mod+2` | Go to document tab 2 | Always | Tab 2, as ⌘1. |
 | `Mod+3` | Go to document tab 3 | Always | Tab 3, as ⌘1. |
@@ -144,22 +144,22 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+7` | Go to document tab 7 | Always | Tab 7, as ⌘1. |
 | `Mod+8` | Go to document tab 8 | Always | Tab 8, as ⌘1. |
 | `Mod+9` | Go to the last document tab | Always | The last tab (Safari, Chrome). |
-| `Mod+?` | Keyboard cheat sheet (overlay) | Always | macOS Help shortcut: the keyboard cheat sheet. |
-| `Mod+Shift+/` | Keyboard cheat sheet (overlay) | Always | As ⌘?. |
+| `Mod+?` | Shortcut reference | Always | macOS Help shortcut: the shortcut reference. |
+| `Mod+Shift+/` | Shortcut reference | Always | As ⌘?. |
 | `Mod+'` | Next violation | On boards | Xcode: ⌘' next issue (next DRC violation). |
 | `Mod+"` | Previous violation | On boards | Xcode: ⌘" previous issue. |
 | `Mod+Shift+'` | Previous violation | On boards | As ⌘". |
 | `Mod+K` `Mod+T` | Colour theme… | Always | VS Code: color theme. |
 | `Mod+K` `Mod+S` | Keyboard shortcuts… | Always | VS Code: keyboard shortcuts. |
-| `Mod+K` `Mod+Z` | Zen mode (maximise the canvas) | Always | Zen mode (VS Code uses ⌘K Z; here every second key takes ⌘). |
+| `Mod+K` `Mod+Z` | Zen mode | Always | Zen mode (VS Code uses ⌘K Z; here every second key takes ⌘). |
 | `Mod+K` `Mod+U` | Toggle units (mil / mm) | Always | Units (mm / mil). |
 | `Mod+K` `Mod+G` | Choose snap spacing… | Always | Choose the snap grid. |
 | `Mod+K` `Mod+Shift+G` | Toggle visible grid | Always | Show or hide the grid. |
 | `Mod+K` `Mod+R` | Design rules… | Always | Design rules. |
 | `Mod+K` `Mod+L` | Layer stack manager… | On boards | Layer stack manager. |
-| `Mod+K` `Mod+D` | Design rule check… | Always | Design rule check. |
-| `Mod+K` `Mod+E` | Validate project (compile) | Always | Compile (electrical rules). |
-| `Mod+K` `Mod+P` | Update PCB document (ECO)… | Always | Update the PCB from the schematics (ECO). |
+| `Mod+K` `Mod+D` | Design rule check | Always | Design rule check. |
+| `Mod+K` `Mod+E` | Validate project | Always | Compile (electrical rules). |
+| `Mod+K` `Mod+P` | Update PCB document… | Always | Update the PCB from the schematics (ECO). |
 | `Mod+K` `Mod+B` | Bill of materials… | Always | Bill of materials. |
 | `Mod+K` `Mod+A` | Annotate schematics… | On schematics | Annotate schematics. |
 | `Mod+K` `Mod+X` | Cross probe to the other document | Always | Cross probe to the other document. |
@@ -238,7 +238,7 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | ⌃←, ⌃→, ⌃↑, ⌃↓ | Mission Control and Spaces. (So nothing uses ⌘ arrows either: on a PC they would be Ctrl arrows.) |
 | F-keys | Mac keyboards make them media keys; the Allegro-like preset is the function-key profile. |
 | Two-key Altium sequences (P W, T D …) | The point of this preset; rare commands are ⌘K chords or the palette instead. |
-| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection memory and the palette. |
+| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Panels › Selection memory and the palette. |
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |

@@ -103,7 +103,7 @@ module.exports = async function shortcutLabels(browser) {
       const split = page.locator('.editor-tabbar [data-action="split-toggle"]');
       await assertTitle(split, "Split editor right", "split-toggle");
       await assertTitle(toolbar("route"), "Route track", "route");
-      await assertTitle(toolbar("label"), "Place text", "label");
+      await assertTitle(toolbar("label"), "String", "label");
       // Panels are reached from Window › Panels (no icon rail): the Library item shows the panel's shortcut.
       await summary("window").click();
       await menu("window").locator("#sub-window-panels > .submenu-trigger").click();
@@ -172,7 +172,7 @@ module.exports = async function shortcutLabels(browser) {
       });
       await page.keyboard.press("Escape");
       await summary("route").press("ArrowDown");
-      const route = menu("route").getByRole("menuitem", {name: "Interactive routing", exact: true});
+      const route = menu("route").getByRole("menuitem", {name: "Route track", exact: true});
       assert.equal(await route.getAttribute("data-hint"), await hintFor("route"));
       await page.keyboard.press("Escape");
       await summary("window").press("ArrowDown");
@@ -295,8 +295,8 @@ module.exports = async function shortcutLabels(browser) {
       });
       await assertTitle(toolbar("route"), "Route track", "route");
       await page.locator('#document-tabs [data-kind="schematic"]').click();
-      await assertTitle(toolbar("route"), "Draw wire", "route");
-      await assertTitle(toolbar("label"), "Place net label", "label");
+      await assertTitle(toolbar("route"), "Wire", "route");
+      await assertTitle(toolbar("label"), "Net label", "label");
       await summary("tools").press("ArrowRight");
       assert.equal(await summary("reports").evaluate(node => node === document.activeElement), true, "keyboard traversal skips the hidden PCB Route menu");
       await split.click();
@@ -365,7 +365,7 @@ module.exports = async function shortcutLabels(browser) {
       await page.keyboard.press("Escape");
 
       await page.evaluate(() => WaffleNavHost.act("shortcuts"));
-      const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
+      const reference = page.getByRole("dialog", {name:"Shortcut reference", exact:true});
       await reference.waitFor();
       for (const [width, height, columns] of [[1400, 960, 3], [390, 780, 1]]) {
         await page.setViewportSize({width, height});

@@ -260,7 +260,7 @@ function cases(page) {
       name:"Via Templates reached from a selected via",
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
-        await button(target, "Templates…").click();
+        await button(target, "Via templates…").click();
         // A template of the board's own with the longest name and stage badge, and the pad table open.
         const library = dialog(/via templates/i);
         await library.getByRole("treeitem", {name:/filled\+capped/}).click();
@@ -315,7 +315,7 @@ function cases(page) {
     {
       name:"IPC footprint wizard package family choices",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
         // The preset with the widest dimensions, so the tolerance fields show whether they have room for them.
         await family.fill("PLCC-52");
@@ -339,7 +339,7 @@ function cases(page) {
     {
       name:"Nested Batch footprints",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC footprint wizard");
         await button(target, "Batch…").click();
         await dialog("Batch footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
       },

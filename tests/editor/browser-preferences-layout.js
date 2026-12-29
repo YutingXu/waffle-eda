@@ -584,7 +584,7 @@ module.exports = async function preferencesLayout(browser) {
         // lie over the next row.
         await page.evaluate(() => { globalThis.__launched = []; globalThis.__act = WaffleNavHost.act; WaffleNavHost.act = id => { __launched.push(id); return true; }; });
         for (const [route, label, action] of [["extensions", "Open Extensions", "extensions"], ["extensions", "Open AI integration", "mcp"], ["extensions", "Open Scripting console", "scripting-console"],
-          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources (.atrlib)", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
+          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
           await page.evaluate(route => { WafflePrefs.open(route); }, route);
           await dialog.getByRole("button", {name:label, exact:true}).click();
           await page.waitForFunction(action => __launched.at(-1) === action, action);
@@ -660,7 +660,7 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await theme(), preview);
         await kept(preview);
         await page.evaluate(() => WaffleNavHost.act("theme-picker"));
-        await picker.getByRole("button", {name:"Appearance settings…",exact:true}).click();
+        await picker.getByRole("button", {name:"Appearance preferences…",exact:true}).click();
         await picker.waitFor({state:"hidden"});
         await appearance.waitFor();
         await close.click();

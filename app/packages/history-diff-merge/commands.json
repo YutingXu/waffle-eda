@@ -1,6 +1,6 @@
 {
   "commands": [
-    {"command": "history-panel", "title": "History panel (undo steps, local history)", "category": "Window", "order": 3190},
+    {"command": "history-panel", "title": "History panel", "category": "Window", "short": "History", "order": 3190},
     {"command": "revisions", "title": "Board revisions…", "category": "Project", "order": 3580},
     {"command": "revision-release", "title": "Release revision…", "category": "Project"},
     {"command": "revision-new", "title": "Start a new revision…", "category": "Project"},
@@ -13,8 +13,8 @@
     {"command": "object-history", "title": "Show history of this object", "category": "Project", "needs": "history"},
     {"command": "merge-conflicts", "title": "Resolve merge conflicts…", "category": "Project"},
     {"command": "merge-files", "title": "Merge three files…", "category": "Project"},
-    {"command": "git-merge-driver", "title": "Set up Git merge driver…", "category": "Project"},
-    {"command": "diff-compare", "title": "Compare…", "category": "Project"},
+    {"command": "git-merge-driver", "title": "Set up Git merge driver…", "category": "Project", "short": "Set up merge driver"},
+    {"command": "diff-compare", "title": "Compare versions…", "category": "Project"},
     {"command": "diff-compare-with", "title": "Compare with…", "category": "Project"},
     {"command": "history", "title": "History", "category": "Project", "reach": "views", "order": 3780},
     {"command": "history-object", "title": "History of selected object", "category": "Project", "action": "object-history", "needs": "history"}

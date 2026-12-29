@@ -101,7 +101,7 @@ globalThis.WaffleAutoplaceUI = (() => {
         alts.replaceChildren(...result.alternatives.map((a, n) => {
           const s = a.score;
           return K.row({title: a.label, checked: n === 0, run: () => { chosen = n; show(); },
-            detail: "Airwires " + Waffle.units.format(s.wirelength_mm, h.units(), 1) + " · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")});
+            detail: "Airwires " + Waffle.units.format(s.wirelength_mm, h.units(), 1) + " · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + " % (peak " + Math.round(s.peak_density * 100) + " %)" + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")});
         }));
         show();
       } catch (e) { d.update({status: e.message}); }

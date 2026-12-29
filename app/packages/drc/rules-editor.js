@@ -1,5 +1,5 @@
 "use strict";
-// The Rules and Constraints Editor (Design › Rules…, rules-editor.css): the dialog that edits a board's design rules.
+// The Rules and Constraints Editor (Design › Design rules…, rules-editor.css): the dialog that edits a board's design rules.
 // The rule engine is rules.js (WaffleRules), which loads first; workers and the MCP server load only the engine.
 //   WaffleRulesEditor.open(ctx)          the editor, non-modal and one at a time
 //   WaffleRulesEditor.rulesFor(subject)  "Rules for this…": the next open() shows the rules for {net, component, layer} first
@@ -557,7 +557,7 @@ globalThis.WaffleRulesEditor = (() => {
       const builtin=(name,list)=>[name,...list.filter(n=>n.toLowerCase()!==name.toLowerCase())];
       const choices=k=>k==="net"?netList():k==="netclass"?builtin("All Nets",Object.keys(working.netClasses||{})):k==="diffpair"?(working.diffPairs||[]).map(p=>p.name):
         k==="diffpairclass"?builtin("All Differential Pairs",Object.keys(working.diffPairClasses||{})):k==="layer"?[...copperLayers,...otherLayers]:k==="component"?components:k==="componentclass"?builtin("All Components",componentClassNames):k==="signal"?signalNames.signals:k==="tag"?signalNames.tags:[];
-      const empty={signal:"Declare a signal in the Signals panel first.",tag:"Tag a signal or net first.",componentclass:"Create a component class first (Design → Classes…).",component:"This board has no components.",net:"This board has no named nets.",netclass:"Create a net class under Net Classes first.",diffpair:"Define a differential pair under Differential Pairs first.",diffpairclass:"Create a differential pair class first."};
+      const empty={signal:"Declare a signal in the Signals panel first.",tag:"Tag a signal or net first.",componentclass:"Create a component class first (Design → Component classes…).",component:"This board has no components.",net:"This board has no named nets.",netclass:"Create a net class under Net Classes first.",diffpair:"Define a differential pair under Differential Pairs first.",diffpairclass:"Create a differential pair class first."};
       function fill(){
         value.replaceChildren();const k=kind.value,list=choices(k),choice=selected(),current=choice?.kind===k?choice.value:undefined;value.hidden=k==="all"||!choice;
         if(current!=null&&!list.includes(current))value.add(new Option(current+" (not on this board)",current));

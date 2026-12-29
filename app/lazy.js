@@ -280,7 +280,7 @@ globalThis.WaffleLazy = (() => {
     WafflePDFFonts: {scripts: ["shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js"], deps: ["WaffleBase64", "WafflePDF"]},
     WaffleDrawing: {scripts: ["packages/drawings/drawing-fab.js", "packages/drawings/drawing-templates.js", "packages/drawings/drawing-views.js", "packages/drawings/drawing.js"], deps: ["WafflePrint", "WaffleStackup", "WaffleViaStack", "WaffleImpedance", "WaffleZip"]},
     WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing", "WaffleCanvasInput"]},
-    // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
+    // Component classes (Design › Component classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
     WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleUIKit", "WaffleComponentClasses"]},
     WaffleDynamicSymbol: {scripts: ["packages/schematic-authoring/dynamic-symbol.js"], deps: ["WaffleLibrary"]},
@@ -543,7 +543,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleJobs", "WaffleCopperSolver", "WafflePDN"]});
   register("WaffleThermal", {scripts: ["packages/thermal/thermal.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WafflePDN", "WaffleStackup", "WaffleVariants"]});
   register("WaffleThermalView", {scripts: ["packages/thermal/thermal-view.js"], css: ["shell/ui/analysis-panels.css", "packages/thermal/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleJobHost", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
-  // File › Import › Altium project / document… (altium-bridge.js) and schematic Find Similar
+  // File › Import › Altium project or document… (altium-bridge.js) and schematic Find Similar
   // (sch-similar.js plus packages/editor-tools/find-similar-dialog.js; boards still match in pcb-edit.js,
   // so the schematic module loads only for the action on a sheet).
   register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
@@ -703,9 +703,9 @@ globalThis.WaffleLazy = (() => {
   register("WaffleThemeEditor", {scripts: ["shell/prefs-theme-i18n/theme-editor.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
   register("WaffleCommandBar", {scripts: ["packages/editor-tools/command-bar.js"], deps: ["WaffleUIKit"]}, ["command-bar", "escape-done", "escape-cancel"]);
   // VS Code keys (vscode-keys.js): quick open, the Ctrl+Tab switcher, close/reopen document, focus, F2 rename and
-  // the cheat sheet overlay. Prefetched when idle so the document history starts with the session.
+  // the shortcut reference. Prefetched when idle so the document history starts with the session.
   register("WaffleVSKeys", {scripts: ["packages/onboarding-compat/vscode-keys.js"], css: ["packages/onboarding-compat/vscode-keys.css"], deps: ["WaffleUIKit"]}, ["quick-open", "doc-next", "doc-prev", "close-document",
-    "reopen-document", "focus-projects", "rename-object", "shortcuts", "cheatsheet"]);
+    "reopen-document", "focus-projects", "rename-object", "shortcuts"]);
   // Closing document tabs (doc-tabs.js): the tab menu's Close commands and the unsaved-changes prompt; idle-prefetched
   // (editor-demand.js) so each document's saved state is known.
   register("WaffleDocTabs", {scripts: ["shell/navigation/doc-tabs.js"], deps: ["WaffleVSKeys", "WaffleSpatialMotion"]});
@@ -1110,17 +1110,17 @@ globalThis.WaffleLazy = (() => {
   function stubCommands() {
     const K = globalThis.WaffleKeymap;
     if (!K?.registerCommand) return;
-    // Keymap commands of lazy modules, registered here and nowhere else: [id, action, title, category, key, when, edits, needs]
+    // Keymap commands of lazy modules, registered here and nowhere else: [id, action, title, category, key, when, edits, needs, short]
     // (keymap.js has the last two). Each dispatches its editor action, which loads the module through the editor's gate
     // (editor.js lazyGate). A module that is not loaded has no bus and no channel of its own.
     const COMMANDS = {
-      WaffleLibrary: [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null],
+      WaffleLibrary: [["library-panel", "Library panel", "Window", "T L", "Library"], ["library-workspace", "Library workspace tab", "Window", null, "Library tab"],
         ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
-        ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
-        ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
+        ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null, "New / edit footprint"], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y", "New / edit symbol"],
+        ["library-sources", "Library sources…", "Tools", null]].map(([id, t, c, k, short]) => ["library:" + id, id, t, c, k, "", "", undefined, short]),
       WaffleMultichannelUI: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
-        ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
-      WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"],
+        ["multichannel:room-replicate", "room-replicate", "Copy room formats…", "Design", "D M C", "pcb"]],
+      WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic", "", undefined, "Repeat as channels"],
         ["channels:toggle-collapse", "sch-toggle-channel-collapse", "Stack or expand channels", "View", null, "schematic", "",
           ["Select a channel of the group to stack or expand.", () => !!globalThis.WaffleSchChannels?.groupToStack()]]],
       WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
@@ -1150,17 +1150,17 @@ globalThis.WaffleLazy = (() => {
       ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
       ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
       ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
-    for (const [id, action, title, category, key, when, edits, needs] of Object.values(COMMANDS).flat()) {
-      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, needs, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
+    for (const [id, action, title, category, key, when, edits, needs, short] of Object.values(COMMANDS).flat()) {
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, needs, short, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
     }
     for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {
       try { if (!K.command?.(id)) K.registerCommand({id, title, category, action: id, focus, ...extra, defaultKeys: keys}); } catch { /* built in */ }
     }
     const N = globalThis.WaffleNavCommon;
     // What the menu bar's rows of modules that are not loaded show until they are (index.html has the rows).
-    const shown = key => globalThis.WafflePref?.get?.(key, true) !== false;
+    const setting = key => globalThis.WafflePref?.get?.(key, true), shown = key => setting(key) !== false;
     const CHECKED = {"insights-markers": shown("insights.markers"), "drc-online": globalThis.WaffleDRCView?.enabled() ?? true, "timing-vision-live": timingVision().live !== false,
-      "return-path-live": shown("routing.liveReturnPath"), "route-suggest-toggle": shown("routing.suggest"), "pour-live": globalThis.WafflePref?.get?.("pcb.livePours") !== "manual",
+      "return-path-live": shown("routing.liveReturnPath"), "route-suggest-toggle": shown("routing.suggest"), "pour-live": setting("pcb.livePours") !== "manual",
       "drc-markers": toolSettings("atrium-drc-markers").visible !== false};
     for (const [action, on] of Object.entries(CHECKED)) N?.setChecked?.(action, on);
     // When another window switches one of these two, the tool loads here too and shows what is stored.

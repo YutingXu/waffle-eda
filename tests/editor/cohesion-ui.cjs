@@ -30,7 +30,7 @@ async function run() {
     const button = $('#tools [data-action="library"]');
     assert.equal(button.getAttribute("aria-haspopup"), "menu");
     const bar = globalThis.WaffleActiveBar.GROUPS[button.dataset.toolGroup];
-    for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, , scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
+    for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
   });
 
   await test("a panel and a drawing are documents of their own: icon, name and what can be placed", async () => {
@@ -50,6 +50,47 @@ async function run() {
     assert.deepEqual(late, []); assert.equal(document.querySelector(".menubar [data-slot]"), null);
     const titles = [...document.querySelectorAll(".menubar .submenu-trigger")].map(b => b.textContent.trim());
     assert.deepEqual(rows.map(b => b.textContent.trim()).filter(t => /[→»]/.test(t) || titles.some(m => t.startsWith(m + ":"))), []);
+  });
+  await test("one command has one name: menus, flyouts, tools and the paths that texts give read the registry", async () => {
+    const K = globalThis.WaffleKeymap, N = globalThis.WaffleNavCommon, plain = s => s.replace(/…$/, ""), kinds = ["schematic", "pcb", "drawing", "panel"], other = [];
+    const check = (where, action, said, kind) => {
+      const c = K.forAction(action);
+      if (c && ![true, false].some(whole => plain(K.nameOf(c, kind, whole)) === plain(said))) other.push(where + " says “" + said + "” for " + action + ", which is “" + K.nameOf(c, kind, true) + "”");
+    };
+    for (const kind of kinds) {
+      H.selectDocument(H.project().documents.find(d => d.kind === kind)?.id || H.currentId()); await step();
+      if (H.doc().kind === kind) for (const b of document.querySelectorAll(".menubar .menu-items [data-action]:not([data-power-net]):not([data-extension])"))
+        if (N.inScope(b.dataset.scope || b.closest(".submenu")?.dataset.scope, kind)) check("the menu bar", b.dataset.action, N.menuLabel(b), kind);
+      // A row in words of its own does something of its own.
+      for (const row of globalThis.WaffleContextMenu.labels(kind)) if (!row.own || !row.custom) check("the " + kind + " " + row.type + " menu", row.action, row.label, kind);
+      for (const key of Object.keys(globalThis.WaffleActiveBar.GROUPS)) for (const row of globalThis.WaffleActiveBar.rows(key, kind)) check("the flyout " + key, row.id, row.label, kind);
+      if (H.doc().kind === kind) for (const b of document.querySelectorAll("#tools .tool[data-action]:not([data-power-net])"))
+        if (N.inScope(b.dataset.scope, kind)) check("the tool", b.dataset.action, b.getAttribute("aria-label"), kind);
+    }
+    assert.deepEqual([...new Set(other)], []);
+    assert.deepEqual(K.commands().filter(c => c.short?.endsWith("…")).map(c => c.id), [], "a short name takes its “…” from the title");
+    // "Tools › Rule checks › DRC waivers…" in a text is a path of the menu bar. (KiCad's and Altium's own, and a parameter's word, are not.)
+    const fs = require("node:fs"), path = require("node:path"), app = path.join(__dirname, "../../app"), paths = new Set(), tops = [];
+    for (const menu of document.querySelectorAll(".menubar .work-menu")) {
+      const top = menu.querySelector("summary").textContent.trim(); tops.push(top);
+      for (const b of menu.querySelectorAll(".menu-items button")) {
+        const at = [top];
+        for (const sub of [...(function* () { for (let n = b.parentElement.closest(".submenu"); n && menu.contains(n); n = n.parentElement.closest(".submenu")) yield n; })()].reverse()) {
+          const name = sub.querySelector(":scope > .submenu-trigger").textContent.trim(); if (!b.classList.contains("submenu-trigger") || name !== b.textContent.trim()) at.push(name);
+        }
+        const c = b.dataset.action && K.forAction(b.dataset.action);
+        for (const name of [N.menuLabel(b), ...Object.values(c?.titles || {})]) paths.add([...at, plain(name)].join(" › "));
+      }
+    }
+    const foreign = /KiCad|Altium|gerber|export or save as|Edit [›>] Origin|\.epro/i, lost = [];
+    for (const f of fs.readdirSync(app, {recursive: true}).filter(f => /^(shell|packages)\/.*\.js$/.test(f) && !/worker-source|palette-search\/palette\.js/.test(f)))
+      for (const line of fs.readFileSync(path.join(app, f), "utf8").split("\n")) for (const [text] of line.replace(/^\s*\/\/.*/, "").matchAll(/"(?:[^"\\]|\\.)*"/g))
+        for (const m of text.matchAll(new RegExp("\\b(?:" + tops.join("|") + ") (?:[›→»>] [^›→»>\"]+)+", "g"))) {
+          const said = m[0].replace(/ [→»>] /g, " › ").replaceAll("…", ""), steps = said.split(" › ");
+          if (foreign.test(text) && !/^\W*Import|Altium Source Rules/.test(text)) continue;
+          if (![...paths].some(p => { const own = p.split(" › "); return own.every((s, i) => i < steps.length && steps[i].startsWith(s)); })) lost.push(path.basename(f) + ": " + m[0]);
+        }
+    assert.deepEqual(lost, []);
   });
   await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then comment, history and rules", async () => {
     // Listed by the type itself: rows between Properties and the first shared one. A shared row out of place, or an own row after one, breaks it.

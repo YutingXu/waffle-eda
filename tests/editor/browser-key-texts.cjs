@@ -1,7 +1,7 @@
 "use strict";
 // The keys that the texts name: in each key set, in a map with every key moved, with the corner keys exchanged and in the
 // pseudo-locale, each tool is started, the keys in its status line are read, and each one pressed runs the command that the
-// text named. No text shows a raw {id}. Edit > Rotate selection shows the key of what it runs.
+// text named. No text shows a raw {id}. Edit > Rotate clockwise shows the key of what it runs.
 // Run: node tests/editor/browser-key-texts.cjs (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -97,7 +97,7 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts"
     // The menu entry shows the key of what it runs, in the map as it is.
     await keys("moved"); await start("pcb", ["hud"]); await page.locator('.work-menu[data-menu="edit"] > summary').click();
     const [badge, key] = await run(() => { const n = document.querySelector('.work-menu[data-menu="edit"] [data-action="rotate-cw"]'); return [n.dataset.hint, WaffleKeymap.display(WaffleKeymap.hintKey("rotate-cw", "pcb"))]; });
-    assert.ok(key && badge === key, "Rotate selection shows " + badge + ", not " + key);
+    assert.ok(key && badge === key, "Rotate clockwise shows " + badge + ", not " + key);
     const silent = Object.entries(STARTS).flatMap(([kind, list]) => list.map(steps => kind + " " + steps.join(" "))).filter(x => !named.has(x));
     assert.deepEqual(failures, []); assert.deepEqual(silent, [], "these texts name no key"); assert.deepEqual(errors, []);
     console.log("PASS " + pressed + " keys named by the status texts of tools, in " + SETS.length + " key maps, each run the command they are named for.");

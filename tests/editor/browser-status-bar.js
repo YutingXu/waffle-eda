@@ -148,7 +148,7 @@ async function snapGrid(page) {
   const view = page.locator('.menubar [data-menu="view"]');
   await view.locator(":scope > summary").click();
   await view.getByRole("menuitem", {name:"Grids",exact:true}).press("ArrowRight");
-  await view.getByRole("menuitem", {name:"Next snap grid",exact:true}).click();
+  await view.getByRole("menuitem", {name:"Next snap spacing",exact:true}).click();
   assert.equal(await state(),.01);
 
   await page.evaluate(() => WaffleNavCommon.openPalette("search"));
@@ -449,7 +449,7 @@ module.exports = async function statusBar(browser) {
       assert.equal(second.axes[1].left-second.axes[0].right,12);
 
       const grid = bar.locator("#status-grid-menu > summary"), menu = bar.getByRole("menu",{name:"Grid",exact:true});
-      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Show grid",exact:true});
+      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Visible grid",exact:true});
       const gridState = () => bar.locator('#status-grid-menu [data-action="grid"]').getAttribute("aria-checked");
       const pressed = await gridState();
       await grid.hover();

@@ -319,7 +319,7 @@ module.exports = async function multiProject(browser) {
     await menu.waitFor({state: "hidden"});
     await secondDemoEntry.locator('[data-project-menu="add"]').click();
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Add new schematic…", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Add schematic sheet…", exact: true}).click();
     const addSheetDlg = page.getByRole("dialog", {name: "Add schematic sheet", exact: true});
     await addSheetDlg.getByRole("textbox").fill("Aux schematic");
     await addSheetDlg.getByRole("button", {name: "Add", exact: true}).click();

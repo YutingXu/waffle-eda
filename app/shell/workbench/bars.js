@@ -177,16 +177,11 @@ globalThis.WaffleBars = (() => {
     return !!c && (!c.whenTest || ever(c.whenTest, k));
   }
   const groundNet = net => (G.WaffleSchObjects.powerStyleFor(net) || "bar") !== "bar";
-  // The name of an id in a flyout or a list: a built-in group's wording, the menu's, the command's.
-  function name(id, k) {
+  // The name of an id in a flyout or a list: its command's, else its button's.
+  function name(id, k, whole = true) {
     if (id.startsWith("power:")) return id.slice(6);
-    const own = template(id);
-    if (own) return K()?.command(id)?.titles?.[k] || base(own);
-    for (const key of Object.keys(A()?.GROUPS || {})) { const r = A().rows(key, k)?.find(x => x.id === id); if (r) return r.label; }
-    const m = [...D.querySelectorAll('.menubar .menu-items [data-action]:not([data-power-net])')].find(b => b.dataset.action === id);
-    if (m) return C()?.menuLabel(m) || id;
-    const c = K()?.command(id);
-    if (c) return c.titles?.[k] || c.title;
+    const own = C().commandName(id, k, whole);
+    if (own !== id) return own;
     const n = template(id) || extNodes().find(x => idOf(x) === id);
     return n ? base(n) : known.get(id)?.label || id;
   }
@@ -240,7 +235,7 @@ globalThis.WaffleBars = (() => {
   }
   // The text face for a command without an icon: its short title (a macro's name), one line in a
   // wider tool; the full name stays in the tooltip and the accessible name.
-  const short = (id, k) => K()?.command(id)?.short || name(id, k);
+  const short = (id, k) => name(id, k, false);
   function svg(icon) {
     const s = C()?.icon(icon);
     if (s) return s;
@@ -425,7 +420,7 @@ globalThis.WaffleBars = (() => {
   function flyout(button, k) {
     const key = button.dataset.toolGroup;
     if (key === "overflow") return overflowRows(k);
-    if (groups.has(key)) return groups.get(key).filter(id => drawable(id, k)).map(id => ({id, label:name(id, k), run:() => run(id)}));
+    if (groups.has(key)) return groups.get(key).filter(id => drawable(id, k)).map(id => ({id, label:name(id, k, false), run:() => run(id)}));
     if (key === "widgets") return provided(key, k);
     return null;
   }

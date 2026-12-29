@@ -523,7 +523,7 @@ async function shortcuts(page, session, profile, report) {
 
   // The reference is another real surface using the keycap variant of the tooltip.
   await page.evaluate(() => WaffleNavHost.act("shortcuts"));
-  const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
+  const reference = page.getByRole("dialog", {name:"Shortcut reference", exact:true});
   const saveDescription = reference.locator("dt").filter({hasText:/^Save(?: project)?$/i}).first();
   await saveDescription.scrollIntoViewIfNeeded();
   samples.push(await renderedShortcut(saveDescription.locator("xpath=following-sibling::dd[1]").locator(shortcut).first(), "Shortcut reference"));

@@ -409,7 +409,7 @@ globalThis.WaffleClipHistory = (() => {
     if (!d) return "Open a document to paste.";
     if (d.kind === e.kind) return "";
     return quote(e) + " holds " + (e.kind === "pcb" ? "layout (PCB) objects: open a PCB layout to paste it." : "schematic objects: open a schematic sheet to paste it.") +
-      (e.kind === "schematic" && d.kind === "pcb" ? " To bring parts onto a board, use Design › Update PCB." : "");
+      (e.kind === "schematic" && d.kind === "pcb" ? " To bring parts onto a board, use Design › Update PCB document." : "");
   }
   // Make an entry the current clipboard again (and the system clipboard where allowed).
   async function recopy(id, {paste = false} = {}) {

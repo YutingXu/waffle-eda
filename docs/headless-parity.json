@@ -58,7 +58,6 @@
     "add-existing"
    ],
    "labels": [
-    "Add existing to project\u2026",
     "Add existing document to project\u2026"
    ],
    "menus": [
@@ -78,7 +77,6 @@
     "add-pcb"
    ],
    "labels": [
-    "Add new PCB\u2026",
     "Add PCB layout\u2026"
    ],
    "menus": [
@@ -97,7 +95,6 @@
     "add-schematic"
    ],
    "labels": [
-    "Add new schematic\u2026",
     "Add schematic sheet\u2026"
    ],
    "menus": [
@@ -152,7 +149,6 @@
     "align-dialog"
    ],
    "labels": [
-    "Align\u2026",
     "Align objects\u2026"
    ],
    "menus": [
@@ -624,7 +620,7 @@
    "action": "board-dimensions",
    "commands": [],
    "labels": [
-    "Edit dimensions\u2026"
+    "Edit board dimensions\u2026"
    ],
    "menus": [
     "design"
@@ -641,7 +637,6 @@
     "board-edit-vertices"
    ],
    "labels": [
-    "Edit outline vertices",
     "Edit board shape vertices"
    ],
    "menus": [
@@ -801,7 +796,7 @@
    "action": "butter.datasheets.reader",
    "commands": [],
    "labels": [
-    "Datasheet"
+    "Datasheet reader"
    ],
    "menus": [
     "window"
@@ -863,8 +858,7 @@
     "calculators"
    ],
    "labels": [
-    "Calculators",
-    "Calculators (track width, via, impedance, E-series \u2026)"
+    "Calculators"
    ],
    "menus": [
     "tools",
@@ -1367,7 +1361,6 @@
     "changes-since-opened"
    ],
    "labels": [
-    "What changed since last opened",
     "What changed since I last opened"
    ],
    "menus": [
@@ -1380,21 +1373,6 @@
    ],
    "status": "tool",
    "target": "diff_designs"
-  },
-  {
-   "action": "cheatsheet",
-   "commands": [
-    "cheatsheet"
-   ],
-   "labels": [
-    "Keyboard cheat sheet (overlay)"
-   ],
-   "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The key map is per-user; docs/shortcuts.md lists it.",
-   "sources": [
-    "shell/commands-keymap/keymap.js"
-   ],
-   "status": "interactive"
   },
   {
    "action": "check-design",
@@ -1454,8 +1432,7 @@
     "clipboard-picker"
    ],
    "labels": [
-    "Clipboard history\u2026",
-    "Clipboard history (paste an earlier copy)\u2026"
+    "Clipboard history\u2026"
    ],
    "menus": [
     "edit"
@@ -1485,7 +1462,6 @@
     "close-document"
    ],
    "labels": [
-    "Close document",
     "Close document tab"
    ],
    "menus": [
@@ -1597,8 +1573,7 @@
     "command-bar"
    ],
    "labels": [
-    "Coordinate entry\u2026",
-    "Coordinate entry (x X Y, ix, iy)\u2026"
+    "Coordinate entry\u2026"
    ],
    "menus": [
     "edit"
@@ -1617,7 +1592,7 @@
     "command-palette"
    ],
    "labels": [
-    "Show all commands (quick search)"
+    "Show all commands"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
@@ -1670,9 +1645,7 @@
     "comment-mode"
    ],
    "labels": [
-    "Annotate mode",
-    "Annotate",
-    "Annotate mode (comment on objects and areas)"
+    "Annotate mode"
    ],
    "menus": [
     "project",
@@ -1713,7 +1686,6 @@
    ],
    "labels": [
     "Comment pins",
-    "Comments",
     "Show comment pins"
    ],
    "menus": [
@@ -1770,8 +1742,7 @@
     "compile"
    ],
    "labels": [
-    "Validate project (ERC)",
-    "Validate project (compile)"
+    "Validate project"
    ],
    "menus": [
     "project",
@@ -1790,7 +1761,6 @@
     "component-classes"
    ],
    "labels": [
-    "Classes\u2026",
     "Component classes\u2026"
    ],
    "menus": [
@@ -2090,8 +2060,7 @@
     "delete-net-copper"
    ],
    "labels": [
-    "Net",
-    "Delete net copper (un-route net)"
+    "Delete net copper"
    ],
    "menus": [
     "route"
@@ -2230,7 +2199,7 @@
     "diff-compare"
    ],
    "labels": [
-    "Compare\u2026"
+    "Compare versions\u2026"
    ],
    "menus": [
     "project"
@@ -2265,7 +2234,6 @@
     "diffpair-gloss"
    ],
    "labels": [
-    "Smooth pair transitions",
     "Smooth pair width and gap transitions"
    ],
    "menus": [
@@ -2356,8 +2324,7 @@
     "doc-next"
    ],
    "labels": [
-    "Next document",
-    "Next document (quick switcher)"
+    "Next document"
    ],
    "menus": [
     "window"
@@ -2375,7 +2342,7 @@
     "doc-prev"
    ],
    "labels": [
-    "Previous document (quick switcher)"
+    "Previous document"
    ],
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
@@ -2604,8 +2571,7 @@
    "action": "drawing-dim-linear",
    "commands": [],
    "labels": [
-    "Linear dimension",
-    "Dimension"
+    "Linear dimension"
    ],
    "menus": [
     "place",
@@ -2811,8 +2777,7 @@
     "drc"
    ],
    "labels": [
-    "Run design rule check",
-    "Design rule check\u2026"
+    "Design rule check"
    ],
    "menus": [
     "tools"
@@ -3083,8 +3048,7 @@
     "eco"
    ],
    "labels": [
-    "Update PCB document\u2026",
-    "Update PCB document (ECO)\u2026"
+    "Update PCB document\u2026"
    ],
    "menus": [
     "design"
@@ -3120,8 +3084,7 @@
     "erc"
    ],
    "labels": [
-    "Project options (error reporting)\u2026",
-    "Error reporting options\u2026"
+    "Project options\u2026"
    ],
    "menus": [
     "project"
@@ -3405,7 +3368,7 @@
     "export-pcblib"
    ],
    "labels": [
-    "Altium PCB library (.PcbLib)\u2026",
+    "Altium footprint library (.PcbLib)\u2026",
     "Export Altium footprint library (.PcbLib)\u2026"
    ],
    "menus": [
@@ -3444,7 +3407,7 @@
     "export-schlib"
    ],
    "labels": [
-    "Altium schematic library (.SchLib)\u2026",
+    "Altium symbol library (.SchLib)\u2026",
     "Export Altium symbol library (.SchLib)\u2026"
    ],
    "menus": [
@@ -3479,7 +3442,7 @@
     "focus-extensions"
    ],
    "labels": [
-    "Extensions\u2026",
+    "Extensions",
     "Show extensions"
    ],
    "menus": [
@@ -3786,7 +3749,6 @@
     "fit-objects"
    ],
    "labels": [
-    "Fit all objects",
     "Fit objects"
    ],
    "menus": [
@@ -3862,8 +3824,7 @@
     "focus-pane-other"
    ],
    "labels": [
-    "Focus other pane",
-    "Focus other pane (cycle)"
+    "Focus other pane"
    ],
    "menus": [
     "window"
@@ -3999,8 +3960,8 @@
     "gate-swap"
    ],
    "labels": [
-    "Interactive gate swap",
-    "Interactive gate (part) swap"
+    "Gate swap",
+    "Interactive gate swap"
    ],
    "menus": [
     "edit"
@@ -4391,7 +4352,7 @@
     "grid"
    ],
    "labels": [
-    "Show grid",
+    "Visible grid",
     "Toggle visible grid"
    ],
    "menus": [
@@ -4411,7 +4372,6 @@
     "grid-custom"
    ],
    "labels": [
-    "Custom snap grid\u2026",
     "Set custom snap spacing\u2026"
    ],
    "menus": [
@@ -4432,7 +4392,6 @@
     "grid-prev"
    ],
    "labels": [
-    "Next snap grid",
     "Next snap spacing",
     "Previous snap spacing"
    ],
@@ -4453,9 +4412,8 @@
     "grid-picker"
    ],
    "labels": [
-    "Choose snap grid\u2026",
-    "Schematic snap grid",
-    "Choose snap spacing\u2026"
+    "Choose snap spacing\u2026",
+    "Schematic snap grid"
    ],
    "menus": [
     "view",
@@ -4535,7 +4493,7 @@
    ],
    "labels": [
     "History",
-    "History panel (undo steps, local history)"
+    "History panel"
    ],
    "menus": [
     "window"
@@ -4585,7 +4543,7 @@
     "import-altium"
    ],
    "labels": [
-    "Altium project / document\u2026",
+    "Altium project or document\u2026",
     "Import Altium project or document\u2026"
    ],
    "menus": [
@@ -4803,7 +4761,7 @@
    ],
    "labels": [
     "Insert or search\u2026",
-    "Widgets"
+    "Insert or search"
    ],
    "menus": [
     "place",
@@ -4957,7 +4915,6 @@
     "keyboard-shortcuts"
    ],
    "labels": [
-    "Customise keyboard shortcuts\u2026",
     "Keyboard shortcuts\u2026"
    ],
    "menus": [
@@ -5036,7 +4993,6 @@
     "layer-mode"
    ],
    "labels": [
-    "Cycle single-layer mode",
     "Cycle single-layer view"
    ],
    "menus": [
@@ -5396,7 +5352,7 @@
     "library-catalogue"
    ],
    "labels": [
-    "Component catalogue\u2026"
+    "Component library\u2026"
    ],
    "menus": [
     "place"
@@ -5493,8 +5449,7 @@
     "library:library-sources"
    ],
    "labels": [
-    "Library sources (.atrlib)\u2026",
-    "Library sources (.atrlib files)\u2026"
+    "Library sources\u2026"
    ],
    "menus": [
     "design"
@@ -5532,8 +5487,7 @@
     "licenses"
    ],
    "labels": [
-    "Licences and notices\u2026",
-    "Licences"
+    "Licences and notices\u2026"
    ],
    "menus": [
     "help"
@@ -5693,8 +5647,7 @@
     "measure-primitives"
    ],
    "labels": [
-    "Measure primitives",
-    "Measure primitives (edge-to-edge clearance)"
+    "Measure primitives"
    ],
    "menus": [
     "reports"
@@ -6060,7 +6013,6 @@
     "new-from-template"
    ],
    "labels": [
-    "New from template\u2026",
     "New project from template\u2026"
    ],
    "menus": [
@@ -6185,7 +6137,6 @@
     "pan"
    ],
    "labels": [
-    "Pan",
     "Pan tool"
    ],
    "menus": [
@@ -6311,7 +6262,7 @@
     "pcb-arc-3pt"
    ],
    "labels": [
-    "Arc (any angle)",
+    "Arc (3 points)",
     "Place arc (3 points)"
    ],
    "menus": [
@@ -6559,7 +6510,7 @@
    ],
    "labels": [
     "List",
-    "List panel (SCH list / PCB list)"
+    "List panel"
    ],
    "menus": [
     "window"
@@ -6635,8 +6586,7 @@
     "pdn-analysis"
    ],
    "labels": [
-    "PDN analyser\u2026",
-    "PDN analyser (DC voltage drop, current density)\u2026"
+    "PDN analyser\u2026"
    ],
    "menus": [
     "tools"
@@ -6655,8 +6605,7 @@
     "phase-tune-static"
    ],
    "labels": [
-    "Static phase matching",
-    "Static phase matching (pairs in matched-length groups)"
+    "Static phase matching"
    ],
    "menus": [
     "route"
@@ -6675,7 +6624,7 @@
     "pin-swap"
    ],
    "labels": [
-    "Interactive pin swap",
+    "Pin swap",
     "Interactive pin/gate swap"
    ],
    "menus": [
@@ -6813,7 +6762,7 @@
    ],
    "labels": [
     "Polygon pour",
-    "Place polygon pour\u2026"
+    "Place polygon pour"
    ],
    "menus": [
     "place",
@@ -6884,9 +6833,7 @@
     "pour-manager"
    ],
    "labels": [
-    "Polygon pour manager",
-    "Pours",
-    "Polygon pour manager (pours panel)"
+    "Polygon pour manager"
    ],
    "menus": [
     "tools",
@@ -7030,7 +6977,7 @@
    ],
    "labels": [
     "Filter",
-    "Filter panel (query)"
+    "Filter panel"
    ],
    "menus": [
     "window"
@@ -7049,7 +6996,7 @@
     "quick-open"
    ],
    "labels": [
-    "Quick open (documents and recent files)\u2026"
+    "Quick open\u2026"
    ],
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts).",
@@ -7169,7 +7116,6 @@
     "reopen-document"
    ],
    "labels": [
-    "Reopen closed document",
     "Reopen closed document tab"
    ],
    "menus": [
@@ -7394,7 +7340,6 @@
     "room-edit-vertices"
    ],
    "labels": [
-    "Edit room vertices",
     "Edit room shape vertices"
    ],
    "menus": [
@@ -7467,8 +7412,7 @@
     "multichannel:room-replicate"
    ],
    "labels": [
-    "Copy room formats\u2026",
-    "Copy room formats (replicate layout)\u2026"
+    "Copy room formats\u2026"
    ],
    "menus": [
     "design"
@@ -7504,7 +7448,6 @@
     "rooms:rooms-lock"
    ],
    "labels": [
-    "Lock / unlock rooms",
     "Lock or unlock rooms"
    ],
    "menus": [
@@ -7523,7 +7466,6 @@
     "rooms:rooms-show"
    ],
    "labels": [
-    "Rooms",
     "Show rooms"
    ],
    "menus": [
@@ -7574,7 +7516,6 @@
     "rotate-cw"
    ],
    "labels": [
-    "Rotate selection",
     "Rotate clockwise"
    ],
    "menus": [
@@ -7595,8 +7536,6 @@
    ],
    "labels": [
     "Wire",
-    "Track",
-    "Interactive routing",
     "Route track",
     "Route"
    ],
@@ -7720,8 +7659,7 @@
     "route-corridor"
    ],
    "labels": [
-    "Route in corridor",
-    "Toggle routing inside a room or closed shape"
+    "Route in corridor"
    ],
    "menus": [
     "route"
@@ -7773,7 +7711,6 @@
     "route-gloss"
    ],
    "labels": [
-    "Gloss selected",
     "Gloss selected tracks"
    ],
    "menus": [
@@ -7875,7 +7812,6 @@
     "route-retrace"
    ],
    "labels": [
-    "Retrace selected",
     "Retrace selected tracks"
    ],
    "menus": [
@@ -8000,7 +7936,7 @@
    ],
    "labels": [
     "T tabs",
-    "Add T tabs (tabbed routing)"
+    "Add T tabs"
    ],
    "menus": [
     "route"
@@ -8019,7 +7955,7 @@
    ],
    "labels": [
     "Trapezoid tabs",
-    "Add trapezoid tabs (tabbed routing)"
+    "Add trapezoid tabs"
    ],
    "menus": [
     "route"
@@ -8137,8 +8073,7 @@
     "rubber-stamp"
    ],
    "labels": [
-    "Rubber stamp",
-    "Rubber stamp (paste until Escape)"
+    "Rubber stamp"
    ],
    "menus": [
     "edit"
@@ -8172,7 +8107,6 @@
     "rules"
    ],
    "labels": [
-    "Rules\u2026",
     "Design rules\u2026"
    ],
    "menus": [
@@ -8294,7 +8228,7 @@
     "sch-auto-increment"
    ],
    "labels": [
-    "Auto-increment designators and labels",
+    "Auto-increment on placement",
     "Toggle auto-increment on placement"
    ],
    "menus": [
@@ -8310,9 +8244,12 @@
   },
   {
    "action": "sch-auto-wire",
-   "commands": [],
+   "commands": [
+    "sch-auto-wire"
+   ],
    "labels": [
-    "Auto-wire"
+    "Auto-wire",
+    "Place point-to-point auto-wire"
    ],
    "menus": [
     "place"
@@ -8320,21 +8257,26 @@
    "reason": "a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points.",
    "sources": [
     "index.html",
-    "packages/schematic-authoring/auto-wire.js registerAction"
+    "packages/schematic-authoring/auto-wire.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
   {
    "action": "sch-blanket",
-   "commands": [],
+   "commands": [
+    "sch-blanket"
+   ],
    "labels": [
-    "Blanket"
+    "Blanket",
+    "Place blanket"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8384,7 +8326,7 @@
    ],
    "labels": [
     "Calculation\u2026",
-    "Place calculation"
+    "Place calculation\u2026"
    ],
    "menus": [
     "place"
@@ -8413,15 +8355,19 @@
   },
   {
    "action": "sch-compile-mask",
-   "commands": [],
+   "commands": [
+    "sch-compile-mask"
+   ],
    "labels": [
-    "Compile mask"
+    "Compile mask",
+    "Place compile mask"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8443,45 +8389,57 @@
   },
   {
    "action": "sch-directive-diffpair",
-   "commands": [],
+   "commands": [
+    "sch-directive-diffpair"
+   ],
    "labels": [
-    "Differential pair"
+    "Differential pair",
+    "Place differential pair directive"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
   },
   {
    "action": "sch-directive-netclass",
-   "commands": [],
+   "commands": [
+    "sch-directive-netclass"
+   ],
    "labels": [
-    "Net class"
+    "Net class",
+    "Place net class directive"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
   },
   {
    "action": "sch-directive-rule",
-   "commands": [],
+   "commands": [
+    "sch-directive-rule"
+   ],
    "labels": [
-    "PCB rule"
+    "PCB rule",
+    "Place PCB rule directive"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8507,30 +8465,38 @@
   },
   {
    "action": "sch-harness-connector",
-   "commands": [],
+   "commands": [
+    "sch-harness-connector"
+   ],
    "labels": [
-    "Harness connector\u2026"
+    "Harness connector\u2026",
+    "Place harness connector\u2026"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
   },
   {
    "action": "sch-harness-entry",
-   "commands": [],
+   "commands": [
+    "sch-harness-entry"
+   ],
    "labels": [
-    "Harness entry"
+    "Harness entry",
+    "Place harness entry"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8541,8 +8507,7 @@
     "sch-hierarchy-down"
    ],
    "labels": [
-    "Down hierarchy",
-    "Down hierarchy (child sheet)"
+    "Down hierarchy"
    ],
    "menus": [
     "tools"
@@ -8560,8 +8525,7 @@
     "sch-hierarchy-up"
    ],
    "labels": [
-    "Up hierarchy",
-    "Up hierarchy (parent sheet)"
+    "Up hierarchy"
    ],
    "menus": [
     "tools"
@@ -8598,7 +8562,7 @@
     "sch-image"
    ],
    "labels": [
-    "Graphic (image)\u2026",
+    "Image\u2026",
     "Place image\u2026"
    ],
    "menus": [
@@ -8632,16 +8596,20 @@
   },
   {
    "action": "sch-move-detach",
-   "commands": [],
+   "commands": [
+    "sch-move-detach"
+   ],
    "labels": [
-    "Move without wires"
+    "Move without wires",
+    "Move selection without dragging attached wires"
    ],
    "menus": [
     "edit"
    ],
    "reason": "drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8666,9 +8634,12 @@
   },
   {
    "action": "sch-noerc-unused",
-   "commands": [],
+   "commands": [
+    "sch-noerc-unused"
+   ],
    "labels": [
-    "No ERC on unused pins"
+    "No ERC on unused pins",
+    "Place no ERC on unused pins"
    ],
    "menus": [
     "place"
@@ -8676,7 +8647,8 @@
    "reason": "Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.",
    "sources": [
     "index.html",
-    "packages/schematic-authoring/sch-objects.js registerAction"
+    "packages/schematic-authoring/sch-objects.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8706,7 +8678,7 @@
    ],
    "labels": [
     "Off-sheet connector",
-    "Place off-sheet connector\u2026"
+    "Place off-sheet connector"
    ],
    "menus": [
     "place"
@@ -8720,7 +8692,9 @@
   },
   {
    "action": "sch-parameter-manager",
-   "commands": [],
+   "commands": [
+    "sch-parameter-manager"
+   ],
    "labels": [
     "Parameter manager\u2026"
    ],
@@ -8730,7 +8704,8 @@
    "reason": "a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters.",
    "sources": [
     "index.html",
-    "packages/schematic-authoring/parameter-manager.js registerAction"
+    "packages/schematic-authoring/parameter-manager.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8760,7 +8735,7 @@
    ],
    "labels": [
     "Port",
-    "Place port\u2026"
+    "Place port"
    ],
    "menus": [
     "place"
@@ -8785,7 +8760,7 @@
     "VDD",
     "GND power port",
     "VDD power port",
-    "Place power port\u2026"
+    "Place power port"
    ],
    "menus": [
     "place",
@@ -8878,9 +8853,11 @@
   },
   {
    "action": "sch-sheet-template",
-   "commands": [],
+   "commands": [
+    "sch-sheet-template"
+   ],
    "labels": [
-    "Sheet template\u2026"
+    "Sheet templates and title blocks\u2026"
    ],
    "menus": [
     "design"
@@ -8888,30 +8865,38 @@
    "reason": "applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block.",
    "sources": [
     "index.html",
-    "packages/schematic-authoring/sch-templates.js registerAction"
+    "packages/schematic-authoring/sch-templates.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
   {
    "action": "sch-signal-harness",
-   "commands": [],
+   "commands": [
+    "sch-signal-harness"
+   ],
    "labels": [
-    "Signal harness"
+    "Signal harness",
+    "Place signal harness"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
   },
   {
    "action": "sch-smart-paste",
-   "commands": [],
+   "commands": [
+    "sch-smart-paste"
+   ],
    "labels": [
-    "Smart paste\u2026"
+    "Smart paste\u2026",
+    "Smart paste between ports, net labels and sheet entries\u2026"
    ],
    "menus": [
     "edit"
@@ -8919,7 +8904,8 @@
    "reason": "pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries.",
    "sources": [
     "index.html",
-    "packages/editor-tools/paste-special.js registerAction"
+    "packages/editor-tools/paste-special.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9053,7 +9039,6 @@
     "select"
    ],
    "labels": [
-    "Select",
     "Select tool"
    ],
    "menus": [
@@ -9705,8 +9690,7 @@
     "shortcuts"
    ],
    "labels": [
-    "Keyboard shortcuts",
-    "Keyboard shortcut cheat sheet"
+    "Shortcut reference"
    ],
    "menus": [
     "help"
@@ -9776,8 +9760,7 @@
     "simulate"
    ],
    "labels": [
-    "Mixed sim",
-    "Mixed sim (SPICE simulation panel)"
+    "Mixed sim"
    ],
    "menus": [
     "design"
@@ -9796,7 +9779,7 @@
     "simulate-ac"
    ],
    "labels": [
-    "Run AC analysis",
+    "AC analysis",
     "Simulate: AC analysis"
    ],
    "menus": [
@@ -9816,7 +9799,7 @@
     "simulate-dc"
    ],
    "labels": [
-    "Run DC sweep",
+    "DC sweep",
     "Simulate: DC sweep"
    ],
    "menus": [
@@ -9847,7 +9830,7 @@
     "simulate-op"
    ],
    "labels": [
-    "Run operating point",
+    "Operating point",
     "Simulate: operating point"
    ],
    "menus": [
@@ -9867,7 +9850,7 @@
     "simulate-tran"
    ],
    "labels": [
-    "Run transient analysis",
+    "Transient analysis",
     "Simulate: transient analysis"
    ],
    "menus": [
@@ -10098,9 +10081,8 @@
     "split-counterpart"
    ],
    "labels": [
-    "Split with board",
-    "Split with schematic",
-    "Split with counterpart (board or schematic)"
+    "Split with counterpart",
+    "Split with schematic"
    ],
    "menus": [
     "window",
@@ -10138,7 +10120,6 @@
     "split-follow"
    ],
    "labels": [
-    "Follow in other pane",
     "Follow selection in the other pane"
    ],
    "menus": [
@@ -10332,7 +10313,6 @@
     "swap-library"
    ],
    "labels": [
-    "Replace component\u2026",
     "Replace with library part\u2026"
    ],
    "menus": [
@@ -10370,8 +10350,7 @@
     "swap-variant"
    ],
    "labels": [
-    "Next footprint size",
-    "Cycle footprint variant"
+    "Next footprint variant"
    ],
    "menus": [
     "edit"
@@ -10389,7 +10368,7 @@
     "swap-variant-back"
    ],
    "labels": [
-    "Cycle footprint variant backwards"
+    "Previous footprint variant"
    ],
    "menus": [],
    "sources": [
@@ -10441,8 +10420,7 @@
     "symbol-wizard"
    ],
    "labels": [
-    "Symbol wizard\u2026",
-    "Symbol wizard (from a pin table)\u2026"
+    "Symbol wizard\u2026"
    ],
    "menus": [
     "design"
@@ -10644,7 +10622,6 @@
     "theme-preferences"
    ],
    "labels": [
-    "Appearance settings\u2026",
     "Appearance preferences\u2026"
    ],
    "menus": [
@@ -10713,7 +10690,7 @@
    "action": "timing-vision",
    "commands": [],
    "labels": [
-    "Timing vision (length colouring)"
+    "Timing vision"
    ],
    "menus": [
     "view"
@@ -11408,8 +11385,7 @@
     "whats-new"
    ],
    "labels": [
-    "What\u2019s new",
-    "What's new"
+    "What\u2019s new"
    ],
    "menus": [
     "help"
@@ -11460,8 +11436,7 @@
     "zen-mode"
    ],
    "labels": [
-    "Zen mode",
-    "Zen mode (maximise the canvas)"
+    "Zen mode"
    ],
    "menus": [
     "window"
@@ -11628,9 +11603,9 @@
  "summary": {
   "command": 141,
   "headless": 320,
-  "interactive": 348,
+  "interactive": 347,
   "missing": 0,
   "tool": 179,
-  "total": 668
+  "total": 667
  }
 }

@@ -21,11 +21,11 @@
     datasheetInspectorObserver?.disconnect(); datasheetInspectorObserver = null;
     const inspector = G.document?.getElementById("inspector");
     if (!on) {
-      G.WaffleNavCommon?.showMenuRow("butter.datasheets.reader", false);
+      G.WaffleNavCommon.showMenuRow("butter.datasheets.reader", false);
       inspector?.querySelector("[data-butter-datasheet]")?.remove();
       if (G.WaffleDock?.register) {
         if (G.WaffleDock.panels?.().some(p => p.id === "datasheet"))
-          G.WaffleDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
+          G.WaffleDock.register({id:"datasheet", title:"Datasheet reader", area:"right", action:null});
       } else if (Array.isArray(G.WaffleDockPending)) {
         G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "datasheet");
       }
@@ -36,7 +36,7 @@
       G.WaffleNavCommon.showMenuRow("butter.datasheets.reader", true);
       // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
       // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
-      const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
+      const spec = {id:"datasheet", title:"Datasheet reader", area:"right", action:"butter.datasheets.reader"};
       if (G.WaffleDock?.register) G.WaffleDock.register(spec);
       else if (!(G.WaffleDockPending ||= []).some(s => s?.id === "datasheet")) G.WaffleDockPending.push(spec);
       const placeRow = () => {
@@ -93,8 +93,8 @@
 
   function syncViewsPanel() {
     const on = enabled("slides") || enabled("savedViews"), label = enabled("savedViews") ? "Views" : "Slides";
-    G.WaffleNavCommon?.showMenuRow("views-panel", on);
-    G.WaffleNavCommon?.setMenuLabel("views-panel", label);
+    G.WaffleNavCommon.showMenuRow("views-panel", on);
+    G.WaffleNavCommon.setMenuLabel("views-panel", label);
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
     if (G.WaffleDock?.register) {
       if (on || G.WaffleDock.panels().some(p => p.id === "views")) G.WaffleDock.register(spec);

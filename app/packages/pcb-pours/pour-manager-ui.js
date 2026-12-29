@@ -1,5 +1,5 @@
 "use strict";
-// Pours panel (Window › Panels › Pours; Tools › Polygon pours › Polygon pour manager): Altium's
+// Pours panel (Window › Panels › Polygon pour manager; Tools › Polygon pours › Polygon pour manager): Altium's
 // Polygon Pour Manager as a dock panel, non-modal, beside the board. Lazy: nothing here loads or
 // listens until the panel is first opened, and while it is closed a board edit costs nothing.
 //   List     every pour in pour order: name, net, layer, state (Current, Stale, Failed with its
@@ -23,7 +23,7 @@ globalThis.WafflePourManagerUI = (() => {
   const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = I18N.define({
-    "pours.title": "Pours",
+    "pours.title": "Polygon pour manager",
     "pours.repour_all": "Repour All",
     "pours.repour_stale": "Repour Stale",
     "pours.repour_selected": "Repour Selected",

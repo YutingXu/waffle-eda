@@ -209,7 +209,7 @@ function cases(page, profile = "light") {
       await action("drc");
       await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.currentId())?.length > 0);
       await action("drc-explain");
-      await page.locator("dialog[open]").filter({has:page.getByRole("button",{name:"Rules…",exact:true})}).waitFor();
+      await page.locator("dialog[open]").filter({has:page.getByRole("button",{name:"Design rules…",exact:true})}).waitFor();
     }},
     {name:"Open a standalone Waffle library through normal file intake",async open() {
       await restore();

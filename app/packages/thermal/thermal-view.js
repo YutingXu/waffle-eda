@@ -447,7 +447,7 @@ globalThis.WaffleThermalView = (() => {
     list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
     if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
   }
-  // Design › Rules › Current Capacity: the Rules editor, opened on that rule type.
+  // Design › Design rules › Current Capacity: the Rules editor, opened on that rule type.
   function rulesEditor() {
     if (!board()) { H.info("Open a board layout first."); return; }
     H.act("rules");

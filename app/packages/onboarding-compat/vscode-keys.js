@@ -8,7 +8,7 @@
 //   reopen-document   Ctrl/⌘+Shift+T in the VS Code preset
 //   focus-projects    Ctrl/⌘+Shift+E
 //   rename-object     F2: the selection's Designator, label text or Net field in Properties
-//   cheatsheet        Ctrl/⌘+? : a cheat sheet overlay built from the live key map and preset
+//   shortcuts         Ctrl/⌘+? : the shortcut reference, an overlay built from the live key map and preset
 globalThis.WaffleVSKeys = (() => {
   const doc = globalThis.document, KM = () => globalThis.WaffleKeymap;
   // Translatable text (docs/translating.md): each English string is defined once under "keys.<slug>".
@@ -166,7 +166,7 @@ globalThis.WaffleVSKeys = (() => {
     }, 0);
   }
 
-  // ------------------------------------------------------------------ cheat sheet overlay
+  // ------------------------------------------------------------------ shortcut reference
   // The live key map, grouped by context: Single keys (tool letters such as W, R, V, with or without Shift), Global,
   // Schematic, PCB, Routing, Chords (sequences), and Lists, whose keys work in the one list that has the keyboard. A key
   // that another command also has says where it applies, and the keys of a command that apply in other places have a row each.
@@ -179,7 +179,7 @@ globalThis.WaffleVSKeys = (() => {
       const k = K.kinds(rec), g = rec.command.focus ? "Lists" : rec.key.includes(" ") ? "Chords" : /routing|tuning/.test(rec.when + " " + rec.command.when) || rec.command.category === "Routing" ? "Routing"
         : /^(Shift\+)?[A-Z]$/.test(rec.key) ? "Single keys"
         : k.pcb && k.schematic ? "Global" : k.pcb ? "PCB" : "Schematic";
-      const rows = groups.get(g), title = rec.label && g === "Chords" ? rec.command.title : rec.command.titles?.[kind] || rec.command.title;
+      const rows = groups.get(g), title = K.nameOf(rec.command, kind, true);
       const row = rows.get(rec.id) || {id: rec.id, title, keys: new Map()};
       const where = users.get(rec.key).size > 1 ? K.describeWhen(K.contextOf(rec.command.when, rec.when)) || t("Everywhere else") : "";
       row.keys.set(rec.key, (row.keys.get(rec.key) || new Set()).add(where));
@@ -215,13 +215,13 @@ globalThis.WaffleVSKeys = (() => {
       let r; try { r = K.resolve(prefix + " " + L, s); } catch { continue; }
       if (!r) continue;
       const c = r === "prefix" ? null : K.command(r);
-      out.push({id: r, title: r === "prefix" ? t("keys.more") : c?.titles?.[s.kind] || c?.title || r, keys: [prefix + " " + L]});
+      out.push({id: r, title: r === "prefix" ? t("keys.more") : c ? K.nameOf(c, s.kind, true) : r, keys: [prefix + " " + L]});
     }
     return out;
   }
   // The keys that open the sheet close it, but for a sequence and a plain character, which the filter takes as text.
-  const opens = rec => /^(cheatsheet|shortcuts)$/.test(rec.id) && !/ |^(Shift\+)?.$/.test(rec.key);
-  const opener = () => ["cheatsheet", "shortcuts"].flatMap(id => KM().table().byCommand.get(id) || []).find(opens)?.key;
+  const opens = rec => rec.id === "shortcuts" && !/ |^(Shift\+)?.$/.test(rec.key);
+  const opener = () => (KM().table().byCommand.get("shortcuts") || []).find(opens)?.key;
   let cs = null;
   function motionOff() {
     return doc.documentElement.getAttribute("data-motion") === "off";
@@ -230,7 +230,7 @@ globalThis.WaffleVSKeys = (() => {
     if (cs?.d.open) { closeSheet(); return; }
     const K = KM(), d = el("dialog", "kcs-dialog"); d.setAttribute("aria-labelledby", "kcs-title");
     if (motionOff()) d.classList.add("no-motion");
-    const head = el("header", "kcs-head"), h = el("h2", null, t("Keyboard shortcuts")); h.id = "kcs-title";
+    const head = el("header", "kcs-head"), h = el("h2", null, t("Shortcut reference")); h.id = "kcs-title";
     const filter = el("input", "kcs-filter ui-field"); filter.type = "search"; filter.placeholder = t("Filter by command or key"); filter.setAttribute("aria-label", t("Filter shortcuts"));
     const scope = WaffleUIKit.select([["schematic", t("Schematic")], ["pcb", t("PCB layout")]], {
       label: t("Shortcut scope"), value: host?.doc?.()?.kind === "pcb" ? "pcb" : "schematic", onChange: render
@@ -328,7 +328,7 @@ globalThis.WaffleVSKeys = (() => {
     on("quick-open", quickOpen); on("doc-next", () => switcher(1)); on("doc-prev", () => switcher(-1));
     on("close-document", closeDocument); on("reopen-document", reopenDocument); on("focus-projects", focusProjects);
     on("rename-object", rename);
-    for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
+    on("shortcuts", () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
     h.on?.("document", noteDocument);
     // The current document's tab shows while the canvas shows it. A view that covers the canvas may keep it

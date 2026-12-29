@@ -30,7 +30,7 @@ module.exports = async function uxConsistency(browser) {
       await bulk.getByRole("button", {name:"Repour All"}).click();
       const option = pours.getByRole("option", {name:/Isolated test plane/});
       await option.getByText("Empty", {exact:true}).waitFor();
-      assert.equal(await page.locator('[aria-label="Close Pours"]:visible').count(), 1);
+      assert.equal(await page.locator('[aria-label="Close Polygon pour manager"]:visible').count(), 1);
       const more = bulk.getByRole("button", {name:"More pour actions"});
       await more.click();
       const menu = page.getByRole("menu", {name:"More pour actions"});

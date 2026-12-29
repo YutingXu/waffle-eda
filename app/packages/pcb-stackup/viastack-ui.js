@@ -228,7 +228,7 @@ globalThis.WaffleViaStackUI = (() => {
       try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
     };
-    const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
+    const library = K.button("Via templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
       const doc = ctx.doc, vias = selected();
@@ -415,7 +415,7 @@ globalThis.WaffleViaStackUI = (() => {
         row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;}),
         row("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;}),
         ...classes.map(c => row("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];})),
-        ...(classes.length ? [] : [el("p", "Net classes defined in Design › Rules get their own default here.")])));
+        ...(classes.length ? [] : [el("p", "Net classes defined in Design › Design rules get their own default here.")])));
       rail.append(blocks);
       return rail;
     }

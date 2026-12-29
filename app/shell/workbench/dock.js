@@ -50,7 +50,7 @@ globalThis.WaffleDock = (() => {
     {id: "library", title: "Library", match: ".panel-library", area: "right", action: "library-panel"},
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
     {id: "signals", title: "Signals", match: ".panel-signals", area: "right", action: "signals-panel"},
-    {id: "pours", title: "Pours", match: ".panel-pours", area: "right", action: "pour-manager", scope: "pcb"},
+    {id: "pours", title: "Polygon pour manager", match: ".panel-pours", area: "right", action: "pour-manager", scope: "pcb"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
     {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right", action: "clipboard-panel"},
     {id: "history", title: "History", match: '.ui-dock-panel[data-dock="history"]', area: "right", action: "history-panel"},

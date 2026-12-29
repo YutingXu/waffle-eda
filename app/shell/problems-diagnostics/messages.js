@@ -446,7 +446,7 @@ globalThis.WaffleMessages = (() => {
     const find = el("div", null, "ui-search msg-search"); find.dataset.size = "compact"; find.append(WaffleNavCommon.icon("search"), search); globalThis.WaffleUIKit?.adoptSearch(search);
     const locateButton = button("Locate", () => state.view === "problems" ? goTo(selectedMessage()) : locate(selectedMessage()), null, "Show the selected object (double-click a row)");
     const rerun = button("Recompile", () => state.rerun?.(), null, "Compile the project again");
-    const options = button("Options…", () => state.options?.(), null, "Error reporting options");
+    const options = button("Options…", () => state.options?.(), null, "Project options");
     const exportMenu = el("details", null, "msg-export"), exportItems = el("div", null, "msg-export-items ui-menu-buttons");
     const exportSummary = el("summary", "Export");
     exportMenu.append(exportSummary, exportItems);
@@ -784,7 +784,7 @@ globalThis.WaffleMessages = (() => {
     ui.rerun.hidden = !state.rerun; ui.rerun.disabled = busy; ui.options.hidden = !state.options;
     const L = state.labels || {};
     ui.rerun.textContent = L.rerunLabel || "Recompile"; ui.rerun.title = L.rerunTitle || "Compile the project again";
-    ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Error reporting options";
+    ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Project options";
     if (ui.extraFor !== state.actions) {ui.extraFor = state.actions; ui.extra.replaceChildren(...(state.actions || []).map(a => button(a.label, () => a.run(selectedMessage()), null, a.title)));}
     // Only rows in view (plus OVERSCAN) are in the DOM, between two spacer rows.
     // Animate explicit list changes while the grid is visible and unfiltered.
@@ -922,7 +922,7 @@ globalThis.WaffleMessages = (() => {
   // ctx.focusMoved: of the command that asked, when it had steps of its own to wait for (messageContext).
   const focusMoved = ctx => !!(ctx?.focusMoved || globalThis.WaffleNavHost?.focusMoved)?.();
   function show(ctx, {title, group = "Messages", messages:list = [], rerun = null, options = null, rerunLabel = "Recompile", rerunTitle = "Compile the project again",
-    optionsLabel = "Options…", optionsTitle = "Error reporting options", actions = [], onChoose = null, onActivate = null, focus = true, detail = false, status = null, preserve = false} = {}) {
+    optionsLabel = "Options…", optionsTitle = "Project options", actions = [], onChoose = null, onActivate = null, focus = true, detail = false, status = null, preserve = false} = {}) {
     if (ctx) state.ctx = ctx;
     if (title != null) state.title = title;
     // A check group opens Problems, filtered to its domain (Compile: Schematic, DRC and DFM: Layout).

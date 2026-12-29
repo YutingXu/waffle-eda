@@ -122,11 +122,11 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
       classList:{contains:c => classes.has(c), toggle:(c, on) => (on ? classes.add(c) : classes.delete(c), on), add:c => classes.add(c), remove:c => classes.delete(c)},
       getAttribute:k => k in attrs ? attrs[k] : null, setAttribute:(k, v) => { attrs[k] = String(v); }, removeAttribute:k => { delete attrs[k]; }};
   }).filter(t => t.group);
-  const page = {readyState:"loading", addEventListener() {}, body:{dataset:{}},
-    querySelectorAll:sel => tools.filter(t => sel.includes("data-tool-group") ? t.group : t.id)};
+  const page = {readyState:"loading", addEventListener() {}, body:{dataset:{}}, querySelector:() => null,
+    querySelectorAll:sel => sel.includes(".menubar") ? [] : tools.filter(t => sel.includes("data-tool-group") ? t.group : t.id)};
   const saved = {document:globalThis.document, nav:globalThis.WaffleNavCommon, keymap:globalThis.WaffleKeymap};
   globalThis.document = page;
-  globalThis.WaffleNavCommon = {shortcutTitle:(b, title) => { b.title = title; }};
+  globalThis.WaffleNavCommon = {commandName:N.commandName, shortcutTitle:(b, title) => { b.title = title; }};
   delete globalThis.WaffleKeymap;
   require(appFile("shell/workbench/active-bar.js"));
   const A = globalThis.WaffleActiveBar, advertised = {};

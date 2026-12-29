@@ -234,7 +234,7 @@ def render(data):
     w("| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick search… (`>`) |")
     w("| `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |")
     w("| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick search… |")
-    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to… |")
+    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to object…, Jump to location… |")
     w("")
     w("Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. "
       "Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip board on boards "

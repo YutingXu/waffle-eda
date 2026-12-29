@@ -33,7 +33,7 @@ There is one search surface, **Quick search**, with scope tabs (`All`, `Commands
 | `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick search… (`>`) |
 | `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |
 | `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick search… |
-| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to… |
+| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to object…, Jump to location… |
 
 Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip board on boards (Flip board stays on `V` `B` and View › Flip board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search in Insert mode at the pointer (Place › Insert or search…).
 
@@ -75,7 +75,7 @@ VS Code habits that apply to a schematic and PCB editor. The policy, per key: th
 | F2 | Rename symbol | Rename designator or net | Rename designator or net | Opens the Properties field; not while placing. |
 | Mod+= / Mod+- / Mod+0 | Zoom in / out / reset | Zoom in / out / fit | Zoom in / out / fit |  |
 | Mod+N | New file | New project | New project |  |
-| Mod+? (Mod+Shift+/) | Keyboard shortcuts reference | Cheat sheet overlay | Cheat sheet overlay | Also in KiCad-like. Waffle Classic keeps its frozen table (Help menu and palette). |
+| Mod+? (Mod+Shift+/) | Keyboard shortcuts reference | Shortcut reference | Shortcut reference | Also in KiCad-like. Waffle Classic keeps its frozen table (Help menu and palette). |
 | Mod+D | Add next occurrence | Duplicate (Altium) | Duplicate | Not applicable to a canvas; Altium kept. |
 | Mod+L | Expand line selection | View configuration (Altium) | View configuration | Not applicable; Altium kept. |
 | Mod+R | Open recent | Rubber stamp (Altium) | Rubber stamp | Recent files are in Quick open (Mod+P). |
@@ -113,7 +113,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-333 of 528 commands have a default key.
+332 of 541 commands have a default key.
 
 These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
 
@@ -156,8 +156,8 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Find in project… | `Mod+F` | Always |
 | Find and replace text… | `Ctrl+H` | On schematics |
 |  | `Mod+Shift+F` | Always |
-| Rubber stamp (paste until Escape) | `Mod+R` | Always |
-| Clipboard history (paste an earlier copy)… | `Mod+Alt+V` | Always |
+| Rubber stamp | `Mod+R` | Always |
+| Clipboard history… | `Mod+Alt+V` | Always |
 | Rotate anticlockwise | `Space` | Selection can rotate, not routing |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 | Move object | `M` `M` | Always |
@@ -194,7 +194,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Cancel / end current stage | `Escape` | Always |
 | Swap selected components | `T` `W` `S` | Always |
 |  | `Mod+Alt+S` | Always |
-| Cycle footprint variant | `Alt+F` | Always |
+| Next footprint variant | `Alt+F` | Always |
 | Change footprint… | `T` `W` `F` | Always |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Always |
@@ -290,9 +290,9 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 |  | `P` `S` | On boards |
 |  | `L` | Not on boards, not placing, not moving or placing objects, not dragging |
 | Place junction | `P` `J` | On schematics |
-| Place power port… | `P` `O` | On schematics |
-| Place port… | `P` `R` | On schematics |
-| Place off-sheet connector… | `P` `C` | On schematics |
+| Place power port | `P` `O` | On schematics |
+| Place port | `P` `R` | On schematics |
+| Place off-sheet connector | `P` `C` | On schematics |
 | Place sheet symbol… | `P` `S` | On schematics |
 | Place sheet entry | `P` `A` | On schematics |
 | Place bus | `P` `B` | On schematics |
@@ -308,7 +308,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Place image… | `P` `D` `G` | On schematics |
 | Interactive differential pair routing | `P` `I` | On boards |
 |  | `U` `I` | On boards |
-| Place polygon pour… | `P` `G` | On boards |
+| Place polygon pour | `P` `G` | On boards |
 | Place polygon pour cutout | `P` `Y` | On boards |
 | Place pad | `P` `P` | On boards |
 | Place fill | `P` `F` | On boards |
@@ -359,7 +359,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Length tuning: sawtooth rounding − | `[` | While length tuning |
 | Length tuning: sawtooth rounding + | `]` | While length tuning |
 | Gloss selected tracks | `Mod+Alt+G` | On boards |
-| Delete net copper (un-route net) | `U` `U` `N` | On boards |
+| Delete net copper | `U` `U` `N` | On boards |
 | Choose track width… | `Shift+W` | On boards, while routing |
 | Choose via size… | `Shift+V` | On boards, while routing |
 | Un-route all | `U` `U` `A` | On boards |
@@ -448,7 +448,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | 3D: flip board | `F` | On boards, in 3D view |
 | Cycle single-layer view | `Shift+S` | On boards |
 | Show unrouted connections | `N` | On boards, not placing |
-| Show all commands (quick search) | `Mod+Shift+P` | Always |
+| Show all commands | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | `J` `C` | Always |
 |  | `Mod+Shift+O` | Always |
@@ -487,7 +487,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Go to saved view 8 | `J` `8` | Always |
 | Save view 9 | `J` `M` `9` | Always |
 | Go to saved view 9 | `J` `9` | Always |
-| Quick open (documents and recent files)… | `Mod+P` | Always |
+| Quick open… | `Mod+P` | Always |
 | Colour theme… | `Mod+K` `Mod+T` | Always |
 | Saved views: rename view | `F2` | In the Saved views list |
 | Saved views: copy link | `Mod+C` | In the Saved views list |
@@ -508,20 +508,20 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Focus previous pane | `Mod+K` `Left` | Always |
 | Focus next part (side bars, panes, bottom panel) | `F6` | Always |
 | Focus previous part | `Shift+F6` | Always |
-| Zen mode (maximise the canvas) | `Mod+K` `Z` | Always |
+| Zen mode | `Mod+K` `Z` | Always |
 |  | `Alt+F5` | Always |
-| Filter panel (query) | `F12` | Always |
-| List panel (SCH list / PCB list) | `Shift+F12` | Always |
+| Filter panel | `F12` | Always |
+| List panel | `Shift+F12` | Always |
 | Split editor / close split | `Mod+\` | Always |
 | Close split | `Mod+K` `W` | Always |
-| Split with counterpart (board or schematic) | `Mod+Alt+\` | Always |
+| Split with counterpart | `Mod+Alt+\` | Always |
 | Projects panel | `Mod+B` | Always |
 | Properties panel | `Mod+Alt+B` | Always |
 | Messages panel | `Mod+J` | Always |
 | Selection memory panel | `Ctrl+Q` | Always |
-| Next document (quick switcher) | `Ctrl+Tab` | Always |
+| Next document | `Ctrl+Tab` | Always |
 |  | `Mod+Alt+Right` | Always |
-| Previous document (quick switcher) | `Ctrl+Shift+Tab` | Always |
+| Previous document | `Ctrl+Shift+Tab` | Always |
 |  | `Mod+Alt+Left` | Always |
 | Close document tab | `Mod+F4` | Always |
 | Focus the projects panel | `Mod+Shift+E` | Always |
@@ -533,14 +533,14 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Polygon pour manager (pours panel) | `T` `G` `M` | On boards |
+| Polygon pour manager | `T` `G` `M` | On boards |
 | Edit board shape vertices | `D` `S` `E` | On boards |
-| Mixed sim (SPICE simulation panel) | `F9` | On schematics |
+| Mixed sim | `F9` | On schematics |
 | Component classes… | `D` `C` | On boards |
 | Design rules… | `D` `R` | Always |
 | Layer stack manager… | `D` `K` | On boards |
 | Update board from channels | `D` `M` `U` | Always |
-| Copy room formats (replicate layout)… | `D` `M` `C` | On boards |
+| Copy room formats… | `D` `M` `C` | On boards |
 | Move room | `D` `M` `M` | On boards |
 | Fit rooms to components | `D` `M` `F` | On boards |
 
@@ -549,10 +549,10 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Command | Keys | Context |
 | --- | --- | --- |
 | Interactive pin/gate swap | `T` `W` `P` | On boards |
-| Interactive gate (part) swap | `T` `W` `G` | On boards |
+| Interactive gate swap | `T` `W` `G` | On boards |
 | Automatic net/pin optimiser… | `T` `W` `O` | On boards |
 | Teardrops… | `T` `E` | On boards |
-| Up hierarchy (parent sheet) | `T` `H` | On schematics |
+| Up hierarchy | `T` `H` | On schematics |
 | Cross probe to the other document | `T` `C` | Always |
 | Next violation | `F8` | Always |
 | Previous violation | `Shift+F8` | Always |
@@ -560,7 +560,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 |  | `Mod+F8` | Always |
 | Previous design insight | `Alt+Shift+F8` | Always |
 |  | `Mod+Shift+F8` | Always |
-| Design rule check… | `T` `D` | Always |
+| Design rule check | `T` `D` | Always |
 | Repour all polygons | `T` `G` `A` | On boards |
 | Slice polygon pour | `T` `G` `S` | On boards |
 | Combine selected polygons | `T` `G` `C` | On boards |
@@ -577,17 +577,17 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Validate project (compile) | `C` `C` | Always |
-| Update PCB document (ECO)… | `D` `U` | Always |
-| Compare… | `Mod+Alt+C` | Always |
-| Annotate mode (comment on objects and areas) | `C` `M` | Always |
+| Validate project | `C` `C` | Always |
+| Update PCB document… | `D` `U` | Always |
+| Compare versions… | `Mod+Alt+C` | Always |
+| Annotate mode | `C` `M` | Always |
 | History | `Mod+Alt+Z` | Always |
 
 ### Reports
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Measure primitives (edge-to-edge clearance) | `Mod+Shift+M` | On boards |
+| Measure primitives | `Mod+Shift+M` | On boards |
 |  | `R` `P` | On boards |
 | Measure selected objects | `R` `S` | On boards |
 | Bill of materials… | `R` `B` | Always |
@@ -596,10 +596,10 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Keyboard cheat sheet (overlay) | `Mod+?` | Always |
-|  | `Mod+Shift+/` | Always |
-| Keyboard shortcut cheat sheet | `Shift+F1` | Always |
+| Shortcut reference | `Shift+F1` | Always |
 |  | `?` | Always |
+|  | `Mod+?` | Always |
+|  | `Mod+Shift+/` | Always |
 
 ### Extensions
 
@@ -630,7 +630,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Find text… | `Mod+F` | On schematics |
 | Find and replace text… | `Mod+H` | Always |
 |  | `Mod+Alt+F` | Always |
-| Clipboard history (paste an earlier copy)… | — | |
+| Clipboard history… | — | |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 |  | `R` | While moving, selection can rotate |
 | Move object | `M` `M` | Always |
@@ -710,7 +710,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Length tuning: mitre − | `,` | While length tuning |
 | Length tuning: mitre + | `.` | While length tuning |
 | Gloss selected tracks | — | |
-| Delete net copper (un-route net) | — | |
+| Delete net copper | — | |
 | Choose track width… | — | |
 | Choose via size… | — | |
 | Un-route all | — | |
@@ -786,7 +786,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Go to saved view 8 | — | |
 | Save view 9 | — | |
 | Go to saved view 9 | — | |
-| Quick open (documents and recent files)… | — | |
+| Quick open… | — | |
 | Colour theme… | — | |
 
 ### Window (Waffle Classic)
@@ -797,15 +797,15 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Focus previous pane | — | |
 | Focus next part (side bars, panes, bottom panel) | — | |
 | Focus previous part | — | |
-| Zen mode (maximise the canvas) | — | |
-| List panel (SCH list / PCB list) | — | |
+| Zen mode | — | |
+| List panel | — | |
 | Close split | — | |
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
 | Selection memory panel | — | |
-| Next document (quick switcher) | — | |
-| Previous document (quick switcher) | — | |
+| Next document | — | |
+| Previous document | — | |
 | Close document tab | — | |
 | Focus the projects panel | — | |
 | Show extensions | — | |
@@ -815,7 +815,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Mixed sim (SPICE simulation panel) | — | |
+| Mixed sim | — | |
 
 ### Tools (Waffle Classic)
 
@@ -837,15 +837,15 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Validate project (compile) | — | |
-| Compare… | — | |
-| Annotate mode (comment on objects and areas) | — | |
+| Validate project | — | |
+| Compare versions… | — | |
+| Annotate mode | — | |
 
 ### Reports (Waffle Classic)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Measure primitives (edge-to-edge clearance) | `Ctrl+Shift+M` | On boards |
+| Measure primitives | `Ctrl+Shift+M` | On boards |
 | Measure selected objects | — | |
 | Bill of materials… | — | |
 
@@ -853,7 +853,8 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Keyboard cheat sheet (overlay) | — | |
+| Shortcut reference | `Shift+F1` | Always |
+|  | `?` | Always |
 
 ## KiCad-like
 
@@ -883,7 +884,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Find and replace text… | `Mod+H` | Always |
 |  | `Mod+Alt+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
-| Clipboard history (paste an earlier copy)… | — | |
+| Clipboard history… | — | |
 | Rotate anticlockwise | `R` | Not routing |
 |  | `Space` | Selection can rotate, not routing |
 | Rotate clockwise | `Shift+R` | Not routing |
@@ -972,9 +973,9 @@ Only the commands this preset changes are listed (260). Everything else is as in
 |  | `L` | On schematics, not placing, not moving or placing objects, not dragging |
 |  | `P` `S` | On boards |
 | Place junction | `J` | On schematics, not placing |
-| Place power port… | `P` | On schematics, not placing, not moving or placing objects, not dragging |
-| Place port… | `H` | On schematics, not placing, not moving or placing objects, not dragging |
-| Place off-sheet connector… | `Mod+L` | On schematics |
+| Place power port | `P` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place port | `H` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place off-sheet connector | `Mod+L` | On schematics |
 | Place sheet symbol… | `S` | On schematics, not placing, not moving or placing objects, not dragging |
 | Place sheet entry | — | |
 | Place bus | `B` | On schematics, not placing, not moving or placing objects, not dragging |
@@ -990,7 +991,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Place image… | — | |
 | Interactive differential pair routing | `6` | On boards, not routing |
 |  | `P` `I` | On boards |
-| Place polygon pour… | `Alt+Z` | On boards |
+| Place polygon pour | `Alt+Z` | On boards |
 |  | `P` `G` | On boards |
 | Place polygon pour cutout | `Shift+C` | On boards |
 | Place line | `Mod+Shift+L` | On boards |
@@ -1037,7 +1038,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Length tuning: properties | `Mod+L` | While length tuning |
 |  | `Tab` | While length tuning |
 | Gloss selected tracks | — | |
-| Delete net copper (un-route net) | — | |
+| Delete net copper | — | |
 | Choose track width… | `Q` | On boards, while routing |
 | Choose via size… | — | |
 | Un-route all | — | |
@@ -1105,7 +1106,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Cycle single-layer view | `H` | On boards |
 |  | `Shift+S` | On boards |
 | Show unrouted connections | — | |
-| Show all commands (quick search) | `Mod+Shift+P` | Always |
+| Show all commands | `Mod+Shift+P` | Always |
 | Jump to object… | — | |
 | Jump to location… | — | |
 | Highlight net | `` ` `` | Always |
@@ -1143,7 +1144,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Go to saved view 8 | — | |
 | Save view 9 | — | |
 | Go to saved view 9 | — | |
-| Quick open (documents and recent files)… | — | |
+| Quick open… | — | |
 | Colour theme… | — | |
 
 ### Window (KiCad-like)
@@ -1154,15 +1155,15 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Focus previous pane | — | |
 | Focus next part (side bars, panes, bottom panel) | — | |
 | Focus previous part | — | |
-| Zen mode (maximise the canvas) | — | |
-| List panel (SCH list / PCB list) | — | |
+| Zen mode | — | |
+| List panel | — | |
 | Close split | — | |
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
 | Selection memory panel | — | |
-| Next document (quick switcher) | — | |
-| Previous document (quick switcher) | — | |
+| Next document | — | |
+| Previous document | — | |
 | Close document tab | — | |
 | Focus the projects panel | — | |
 | Show extensions | — | |
@@ -1173,20 +1174,20 @@ Only the commands this preset changes are listed (260). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Mixed sim (SPICE simulation panel) | — | |
+| Mixed sim | — | |
 
 ### Tools (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Up hierarchy (parent sheet) | `Alt+Up` | On schematics |
+| Up hierarchy | `Alt+Up` | On schematics |
 |  | `Alt+Backspace` | On schematics |
 | Cross probe to the other document | `T` `C` | Not on schematics |
 | Next violation | `Mod+Shift+F3` | Always |
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
-| Design rule check… | `T` `D` | Not on schematics |
+| Design rule check | `T` `D` | Not on schematics |
 | Repour all polygons | `B` | On boards, not placing, not moving or placing objects, not dragging |
 |  | `T` `G` `A` | On boards |
 | Slice polygon pour | — | |
@@ -1206,17 +1207,17 @@ Only the commands this preset changes are listed (260). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Validate project (compile) | — | |
-| Update PCB document (ECO)… | `F8` | Always |
+| Validate project | — | |
+| Update PCB document… | `F8` | Always |
 |  | `D` `U` | Always |
-| Compare… | — | |
-| Annotate mode (comment on objects and areas) | — | |
+| Compare versions… | — | |
+| Annotate mode | — | |
 
 ### Reports (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Measure primitives (edge-to-edge clearance) | — | |
+| Measure primitives | — | |
 | Measure selected objects | — | |
 | Bill of materials… | — | |
 
@@ -1224,7 +1225,9 @@ Only the commands this preset changes are listed (260). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Keyboard shortcut cheat sheet | `Mod+F1` | Always |
+| Shortcut reference | `Mod+F1` | Always |
+|  | `Mod+?` | Always |
+|  | `Mod+Shift+/` | Always |
 |  | `?` | Always |
 
 ## VS Code-like
@@ -1271,7 +1274,7 @@ Only the commands this preset changes are listed (19). Everything else is as in 
 |  | `J` `C` | Always |
 | Jump to location… | `Mod+G` | Always |
 |  | `J` `L` | Always |
-| Quick open (documents and recent files)… | `Mod+P` | Always |
+| Quick open… | `Mod+P` | Always |
 |  | `Mod+E` | Always |
 
 ### Window (VS Code-like)
@@ -1280,10 +1283,10 @@ Only the commands this preset changes are listed (19). Everything else is as in 
 | --- | --- | --- |
 | Messages panel | `Mod+J` | Always |
 |  | `Mod+Shift+M` | Always |
-| Next document (quick switcher) | `Ctrl+Tab` | Always |
+| Next document | `Ctrl+Tab` | Always |
 |  | `Mod+PageDown` | Always |
 |  | `Mod+Alt+Right` | Always |
-| Previous document (quick switcher) | `Ctrl+Shift+Tab` | Always |
+| Previous document | `Ctrl+Shift+Tab` | Always |
 |  | `Mod+PageUp` | Always |
 |  | `Mod+Alt+Left` | Always |
 | Close document tab | `Mod+W` | Not routing |
@@ -1294,15 +1297,17 @@ Only the commands this preset changes are listed (19). Everything else is as in 
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Measure primitives (edge-to-edge clearance) | `R` `P` | On boards |
+| Measure primitives | `R` `P` | On boards |
 
 ### Help (VS Code-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Keyboard shortcut cheat sheet | `Mod+K` `Mod+H` | Always |
+| Shortcut reference | `Mod+K` `Mod+H` | Always |
 |  | `Shift+F1` | Always |
 |  | `?` | Always |
+|  | `Mod+?` | Always |
+|  | `Mod+Shift+/` | Always |
 
 ## Allegro-like
 
@@ -1315,10 +1320,10 @@ Only the commands this preset changes are listed (21). Everything else is as in 
 | Undo | `F7` | Not routing |
 |  | `Mod+Z` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
+| Rubber stamp | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
-| Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not moving or placing objects, not dragging |
+| Coordinate entry… | `X` | On boards or not placing, not moving or placing objects, not dragging |
 | Rename designator or net | — | |
 | Done (end the current command) | `F6` | Always |
 | Cancel the current command | `F8` | Always |
@@ -1365,7 +1370,7 @@ Only the commands this preset changes are listed (21). Everything else is as in 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Focus next part (side bars, panes, bottom panel) | — | |
-| Filter panel (query) | — | |
+| Filter panel | — | |
 | Properties panel | `F4` | Always |
 |  | `Mod+Alt+B` | Always |
 
@@ -1373,7 +1378,7 @@ Only the commands this preset changes are listed (21). Everything else is as in 
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Mixed sim (SPICE simulation panel) | — | |
+| Mixed sim | — | |
 
 ### Tools (Allegro-like)
 
@@ -1404,7 +1409,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Mirror vertically | `Shift+V` | On schematics, either something selected or while placing or while moving or placing objects |
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
-| Rubber stamp (paste until Escape) | — | |
+| Rubber stamp | — | |
 | Rotate anticlockwise | `R` | Selection can rotate, not routing, either while moving or placing objects or while placing |
 |  | `Mod+R` | Selection can rotate, not routing |
 | Rotate clockwise | `Shift+R` | Selection can rotate, not routing, either while moving or placing objects or while placing |
@@ -1428,7 +1433,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Create union from selection | `Mod+G` | On boards, something selected |
 | Break union | `Mod+Shift+G` | On boards, something selected |
 | Swap selected components | — | |
-| Cycle footprint variant | — | |
+| Next footprint variant | — | |
 | Change footprint… | — | |
 | Replace with library part… | — | |
 | Nudge selection left | `Left` | Canvas focused, something selected, not placing |
@@ -1439,7 +1444,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Nudge selection right ×10 | `Shift+Right` | Canvas focused, something selected, not placing |
 | Nudge selection up ×10 | `Shift+Up` | Canvas focused, something selected, not placing |
 | Nudge selection down ×10 | `Shift+Down` | Canvas focused, something selected, not placing |
-| Coordinate entry (x X Y, ix, iy)… | `Mod+L` | While placing |
+| Coordinate entry… | `Mod+L` | While placing |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
@@ -1492,9 +1497,9 @@ Only the commands this preset changes are listed (271). Everything else is as in
 |  | `T` | On boards, not placing |
 | Place junction | `J` | On schematics, not placing |
 | Select tool | `V` | Not routing |
-| Place power port… | `Shift+P` | On schematics, not placing |
-| Place port… | — | |
-| Place off-sheet connector… | — | |
+| Place power port | `Shift+P` | On schematics, not placing |
+| Place port | — | |
+| Place off-sheet connector | — | |
 | Place sheet symbol… | — | |
 | Place sheet entry | — | |
 | Place bus | `B` | On schematics, not placing |
@@ -1509,7 +1514,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Draw polygon | — | |
 | Place image… | — | |
 | Interactive differential pair routing | `D` | On boards, not placing |
-| Place polygon pour… | `Shift+P` | On boards, not placing |
+| Place polygon pour | `Shift+P` | On boards, not placing |
 | Place polygon pour cutout | — | |
 | Place pad | — | |
 | Place fill | — | |
@@ -1546,7 +1551,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Length tuning: mitre − | `,` | While length tuning |
 | Length tuning: mitre + | `.` | While length tuning |
 | Gloss selected tracks | — | |
-| Delete net copper (un-route net) | — | |
+| Delete net copper | — | |
 | Choose track width… | `W` | On boards, while routing |
 | Un-route all | — | |
 | Un-route connection | — | |
@@ -1603,7 +1608,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Measure distance | `M` | Not placing |
 | View configuration… | `L` | On boards, not placing, unless in 3D view and either something selected or while moving or placing objects |
 | Cycle single-layer view | — | |
-| Show all commands (quick search) | `Mod+K` | Always |
+| Show all commands | `Mod+K` | Always |
 |  | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | — | |
@@ -1634,7 +1639,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Go to saved view 8 | — | |
 | Save view 9 | — | |
 | Go to saved view 9 | — | |
-| Quick open (documents and recent files)… | `Mod+Shift+O` | Always |
+| Quick open… | `Mod+Shift+O` | Always |
 
 ### Window (Modern (Mac))
 
@@ -1644,17 +1649,17 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Focus previous pane | `Mod+K` `Mod+[` | Always |
 | Focus next part (side bars, panes, bottom panel) | — | |
 | Focus previous part | — | |
-| Zen mode (maximise the canvas) | `Mod+K` `Mod+Z` | Always |
-| Filter panel (query) | — | |
-| List panel (SCH list / PCB list) | — | |
+| Zen mode | `Mod+K` `Mod+Z` | Always |
+| Filter panel | — | |
+| List panel | — | |
 | Close split | `Mod+K` `Mod+W` | Always |
 | Properties panel | `Mod+Alt+I` | Always |
 |  | `Mod+I` | Always |
 | Selection memory panel | — | |
-| Next document (quick switcher) | `Ctrl+Tab` | Always |
+| Next document | `Ctrl+Tab` | Always |
 |  | `Mod+}` | Always |
 |  | `Mod+Shift+]` | Always |
-| Previous document (quick switcher) | `Ctrl+Shift+Tab` | Always |
+| Previous document | `Ctrl+Shift+Tab` | Always |
 |  | `Mod+{` | Always |
 |  | `Mod+Shift+[` | Always |
 | Close document tab | `Mod+W` | Always |
@@ -1674,14 +1679,14 @@ Only the commands this preset changes are listed (271). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Polygon pour manager (pours panel) | — | |
+| Polygon pour manager | — | |
 | Edit board shape vertices | — | |
-| Mixed sim (SPICE simulation panel) | — | |
+| Mixed sim | — | |
 | Component classes… | — | |
 | Design rules… | `Mod+K` `Mod+R` | Always |
 | Layer stack manager… | `Mod+K` `Mod+L` | On boards |
 | Update board from channels | — | |
-| Copy room formats (replicate layout)… | — | |
+| Copy room formats… | — | |
 | Move room | — | |
 | Fit rooms to components | — | |
 
@@ -1690,17 +1695,17 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Command | Keys | Context |
 | --- | --- | --- |
 | Interactive pin/gate swap | — | |
-| Interactive gate (part) swap | — | |
+| Interactive gate swap | — | |
 | Automatic net/pin optimiser… | — | |
 | Teardrops… | — | |
-| Up hierarchy (parent sheet) | — | |
+| Up hierarchy | — | |
 | Cross probe to the other document | `Mod+K` `Mod+X` | Always |
 | Next violation | `Mod+'` | On boards |
 | Previous violation | `Mod+"` | On boards |
 |  | `Mod+Shift+'` | On boards |
 | Next design insight | — | |
 | Previous design insight | — | |
-| Design rule check… | `Mod+K` `Mod+D` | Always |
+| Design rule check | `Mod+K` `Mod+D` | Always |
 | Repour all polygons | — | |
 | Slice polygon pour | — | |
 | Combine selected polygons | — | |
@@ -1716,16 +1721,16 @@ Only the commands this preset changes are listed (271). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Validate project (compile) | `Mod+K` `Mod+E` | Always |
-| Update PCB document (ECO)… | `Mod+K` `Mod+P` | Always |
-| Compare… | — | |
-| Annotate mode (comment on objects and areas) | `C` | Not placing |
+| Validate project | `Mod+K` `Mod+E` | Always |
+| Update PCB document… | `Mod+K` `Mod+P` | Always |
+| Compare versions… | — | |
+| Annotate mode | `C` | Not placing |
 
 ### Reports (Modern (Mac))
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Measure primitives (edge-to-edge clearance) | `Shift+M` | On boards, not placing |
+| Measure primitives | `Shift+M` | On boards, not placing |
 | Measure selected objects | — | |
 | Bill of materials… | `Mod+K` `Mod+B` | Always |
 
@@ -1733,7 +1738,8 @@ Only the commands this preset changes are listed (271). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Keyboard shortcut cheat sheet | — | |
+| Shortcut reference | `Mod+?` | Always |
+|  | `Mod+Shift+/` | Always |
 
 ### Extensions (Modern (Mac))
 
@@ -1815,7 +1821,7 @@ Only the commands this preset changes are listed (34). Everything else is as in 
 | Design rules… | — | |
 | Layer stack manager… | — | |
 | Update board from channels | — | |
-| Copy room formats (replicate layout)… | — | |
+| Copy room formats… | — | |
 | Move room | — | |
 | Fit rooms to components | — | |
 
@@ -1823,4 +1829,4 @@ Only the commands this preset changes are listed (34). Everything else is as in 
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Update PCB document (ECO)… | — | |
+| Update PCB document… | — | |
