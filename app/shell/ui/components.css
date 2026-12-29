@@ -373,13 +373,15 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) > :first-child {flex:1 1 auto;min-inline-size:0}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
 :is(.ui-prop-row,.ui-settings-control) > .ui-segmented > .ui-segment,.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;padding-inline:var(--s-6)}
-/* A segmented control that has no room for its words beside its caption goes under it. */
+/* A segmented control that has no room for its words beside its caption goes under it. Its help starts where the value
+   starts, or with the row where that leaves it less than 12em. */
 .ui-prop-row:not([data-stacked]):has(> .ui-segmented) {
   --ui-prop-value:calc(100% - var(--ui-prop-label,42%) - var(--s-8));
   display:flex;flex-wrap:wrap;row-gap:var(--s-2);
   & > :first-child {flex:1 0 var(--ui-prop-label,42%)}
   & > :is(.ui-segmented,.ui-prop-help,.ui-prop-error) {flex:1 0 var(--ui-prop-value)}
-  & > :is(.ui-prop-help,.ui-prop-error) {margin-inline-start:calc(100% - var(--ui-prop-value))}
+  & > :is(.ui-prop-help,.ui-prop-error) {flex-basis:max(var(--ui-prop-value),12em);
+    margin-inline-start:clamp(0px,(var(--ui-prop-value) - 12em) * 999,100% - var(--ui-prop-value))}
 }
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
    cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
