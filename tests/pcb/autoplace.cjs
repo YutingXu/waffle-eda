@@ -11,6 +11,7 @@ require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
+require("../../app/packages/pcb-stackup/stackup.js");
 require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-autorouter/autorouter.js");
 require("../../app/packages/pcb-autorouter/fanout.js");

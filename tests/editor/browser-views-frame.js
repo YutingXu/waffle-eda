@@ -290,12 +290,14 @@ module.exports = async function viewsFrame(browser) {
       if (!R?.staleTeardrops) return {skipped: true};
       let full = 0;
       const real = R.staleTeardrops;
-      globalThis.WaffleRules = {...R, staleTeardrops: (doc, defs, o) => { if (!o?.drops) full++; return real(doc, defs, o); }};
+      const wrapped = {...R, staleTeardrops: (doc, defs, o) => { if (!o?.drops) full++; return real(doc, defs, o); }};
+      globalThis.WaffleRules = wrapped;
+      WaffleKernelHost.provide("rulesEngine", wrapped);
       try {
         h.edit(() => { v.x += .01; }, "Move", [v]); await __frame();
         h.edit(() => { v.x -= .01; }, "Move", [v]);
         return {full};
-      } finally { globalThis.WaffleRules = R; }
+      } finally { globalThis.WaffleRules = R; WaffleKernelHost.provide("rulesEngine", R); }
     });
     assert.ok(settle.skipped || settle.full === 0, "an edit that names its objects reads no teardrop of the board (" + JSON.stringify(settle) + ")");
 

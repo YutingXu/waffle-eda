@@ -1436,3 +1436,4 @@ globalThis.WaffleStackup = (() => {
     policyLimits, profileGeom, profileGeomOpts, compareKey,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});
 })();
+WaffleKernelHost.provide("stackup", globalThis.WaffleStackup);

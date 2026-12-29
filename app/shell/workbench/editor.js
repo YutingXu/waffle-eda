@@ -3970,8 +3970,16 @@
     boardGeometry(root=doc(),defaults){return globalThis.WaffleResolvedGeometry?.readEditor(project,root,defaults)??null;},
     async prepareBoardGeometry(root=doc(),defaults){
       if((root?.kind!=="pcb"&&root?.kind!=="panel")||!project.documents.includes(root))return null;
-      const owner=project;
+      const owner=project,session=PS.capture(navHost);
+      const current=()=>session()&&owner.documents.includes(root);
       const geometry=await WaffleLazy.need("WaffleResolvedGeometry");
+      if(!current())return null;
+      await WaffleLazy.need(root.kind==="panel"?["WaffleJournal","WafflePanel"]:"WaffleJournal");
+      if(!current())return null;
+      if(WaffleGeometryReceipts.requiresRuleQuery(owner,root)){
+        await WaffleLazy.need(["WaffleDesignQuery","WaffleQueryExchange"]);
+        if(!current())return null;
+      }
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,

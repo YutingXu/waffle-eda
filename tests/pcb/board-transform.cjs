@@ -148,8 +148,11 @@ test("a board that cannot take the mirror refuses the flip whole", () => {
   assert.deepEqual(b.doc.items, before);
 });
 test("without the layer stack a flip of copper fails instead of passing unchecked", () => {
-  const b = board(KINDS["inner track"]), stack = globalThis.WaffleStackup; delete globalThis.WaffleStackup;
-  try { assert.throws(() => B.transformPlan(b.doc, b.defs(), ["it"], {mirror: true}), /WaffleStackup/); } finally { globalThis.WaffleStackup = stack; }
+  const b = board(KINDS["inner track"]), stack = globalThis.WaffleStackup;
+  delete globalThis.WaffleStackup;
+  WaffleKernelHost.provide("stackup", null);
+  try { assert.throws(() => B.transformPlan(b.doc, b.defs(), ["it"], {mirror: true}), /layer stack|WaffleStackup/i); }
+  finally { globalThis.WaffleStackup = stack; WaffleKernelHost.provide("stackup", stack); }
 });
 test("mask cover, IPC sides and testpoints change side on a footprint's pads as on free ones", () => {
   const marks = {tent: {top: true}, ipcSides: "top", fabTestpoint: "Top", assyTestpoint: "Both"}, land = {x: 2, y: 0, w: 1, h: 1, drill: .5, angle: 0, shape: "round", layer: "Multi", ...marks};

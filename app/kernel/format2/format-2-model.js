@@ -1,8 +1,9 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.WaffleFormat2Model = (() => {
-  const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
+  const G = globalThis, Host = G.WaffleKernelHost, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
   if (!G.WaffleOrderKeys && typeof require === "function") require("../../shared/encoding-crypto/order-keys.js");
   if (!G.WaffleOrderKeys && typeof importScripts === "function") importScripts("../../shared/encoding-crypto/order-keys.js");
   if (!G.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
@@ -324,7 +325,7 @@ globalThis.WaffleFormat2Model = (() => {
     const declared = data[1].toLowerCase().replace("image/jpg", "image/jpeg");
     let info;
     if (!G.WaffleNotebookImageFormat && typeof importScripts === "function") {
-      try { importScripts("../../packages/notebook-authoring/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
+      try { importScripts("../../shared/parsers/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
     }
     try { info = G.WaffleNotebookImageFormat?.info(raw); } catch { /* Keep the raw legacy payload with unavailable extent. */ }
     const mediaType = IMAGE_MEDIA.has(info?.mediaType) ? info.mediaType : declared;
@@ -2345,9 +2346,10 @@ globalThis.WaffleFormat2Model = (() => {
     assignMissingIds(project);
     adoptSourceCopper(project);
     const credits = new Map(project.library.map(definition => [definition.id, librarySource(definition.source)]));
-    if (!translated && G.WaffleTranslatorProvenance) {
+    const provenanceSvc = !translated ? Host.get("translatorProvenance") : null;
+    if (provenanceSvc) {
       provenance = provenance ? clone(provenance) : {version: 1, notes: []};
-      project = G.WaffleTranslatorProvenance.separate(project, provenance);
+      project = provenanceSvc.separate(project, provenance);
     }
     for (const item of provenance?.fields || []) {
       if (item.type === "library" && !credits.get(item.id)) credits.set(item.id, librarySource(item.values?.source));

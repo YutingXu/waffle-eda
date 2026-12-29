@@ -13,7 +13,8 @@
 // as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
-// @ts-ignore Node loads the board edits with this module.
+// @ts-ignore Node loads the board edits and layer stack with this module.
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;

@@ -5,7 +5,6 @@
   "index.html|catch": 2,
   "index.html|dependency": 1,
   "kernel/collab/collab-crdt.js|catch": 6,
-  "kernel/format2/folder-project-worker.js|catch": 1,
   "kernel/format2/format-2-closure.js|.catch": 1,
   "kernel/format2/format-2-codec.js|catch": 2,
   "kernel/format2/format-2-model.js|catch": 3,

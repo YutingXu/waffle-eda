@@ -113,7 +113,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSchObjectTools: {scripts: ["packages/schematic-authoring/sch-object-tools.js"]},
     WaffleNotebookImages: {scripts:["packages/notebook-authoring/notebook-images.js"]},
     WaffleNotebookForeign: {scripts:["packages/notebook-authoring/notebook-foreign.js"],deps:["WaffleNotebookImages","WaffleSchNoteMarkup"]},
-    WaffleNotebookMedia: {scripts:["packages/notebook-authoring/notebook-image-format.js","packages/notebook-authoring/notebook-media.js"], deps:["WaffleBase64","WaffleWorkerPool"]},
+    WaffleNotebookMedia: {scripts:["shared/parsers/notebook-image-format.js","packages/notebook-authoring/notebook-media.js"], deps:["WaffleBase64","WaffleWorkerPool","WaffleXML"]},
     WaffleDatasheetWorkerSource: {scripts:["datasheet-worker-source.js"]},
     WaffleDatasheets: {scripts:["packages/datasheets/datasheets.js"], deps:["WaffleDatasheetRecord"]},
     WaffleDocsFamily: {scripts:["shell/navigation/docs-family.js"], css:["shell/navigation/docs-family.css"], deps:["WaffleHistoryArtwork"]},

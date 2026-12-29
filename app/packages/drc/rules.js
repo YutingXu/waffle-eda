@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
@@ -4106,6 +4107,7 @@ globalThis.WaffleRules = (() => {
     // The Altium rule conversion (altium-rule-conversion.js) reads these too.
     MIL,TO_MM,TOPOLOGY,checkRule};
 })();
+WaffleKernelHost.provide("rulesEngine", globalThis.WaffleRules);
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model
 // (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js WaffleRules), CommonJS
 // loaders (tests, tools) load them here.

@@ -388,7 +388,8 @@ async function coreSecurityAndFieldsRegressions() {
   const loadedModules = [];
   globalThis.WaffleDFA = {outlineEvidence:()=>({}),record:()=>null};
   delete globalThis.WaffleRules;
-  globalThis.WaffleLazy = {async need(name){ loadedModules.push(name); if (name === "WaffleRules") globalThis.WaffleRules = savedRules; }};
+  const prevRules = WaffleKernelHost.provide("rulesEngine", null);
+  globalThis.WaffleLazy = {async need(name){ loadedModules.push(name); if (name === "WaffleRules") { globalThis.WaffleRules = savedRules; WaffleKernelHost.provide("rulesEngine", savedRules); } }};
   try {
     await Q.prepare("pad near U1 within 1 mm",{project:protoProject,doc:protoBoard,
       geometry:{prepareNear:()=>({ok:true,bounds:[0,0,1,1],matches:()=>true})}});
@@ -397,6 +398,7 @@ async function coreSecurityAndFieldsRegressions() {
     assert.ok(loadedModules.includes("WaffleRules"));
   } finally {
     if (savedRules !== undefined) globalThis.WaffleRules = savedRules; else delete globalThis.WaffleRules;
+    WaffleKernelHost.provide("rulesEngine", prevRules);
     if (savedDFA !== undefined) globalThis.WaffleDFA = savedDFA; else delete globalThis.WaffleDFA;
     if (savedLazy !== undefined) globalThis.WaffleLazy = savedLazy; else delete globalThis.WaffleLazy;
   }

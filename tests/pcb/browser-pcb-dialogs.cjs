@@ -68,8 +68,10 @@ async function teardropDialog(browser) {
     const failed = await page.evaluate(() => {
       const h = WaffleNavHost, real = WaffleTeardrops, count = () => WaffleDiagnostics.failures().javascriptErrors, before = count();
       const track = h.doc().items.find(i => i.kind === "track" && h.doc().items.some(t => t.teardropTrack === i.id));
-      globalThis.WaffleTeardrops = {...real, rebuild() { throw Error("boom"); }};
-      try { h.edit(() => { track.layer = track.layer === "Top" ? "Bottom" : "Top"; }, undefined, [track.id]); } finally { globalThis.WaffleTeardrops = real; }
+      const broken = {...real, rebuild() { throw Error("boom"); }};
+      globalThis.WaffleTeardrops = broken;
+      WaffleKernelHost.provide("teardrops", broken);
+      try { h.edit(() => { track.layer = track.layer === "Top" ? "Bottom" : "Top"; }, undefined, [track.id]); } finally { globalThis.WaffleTeardrops = real; WaffleKernelHost.provide("teardrops", real); }
       return {told: count() - before, left: h.doc().items.filter(t => t.teardropTrack === track.id).length};
     });
     assert.deepEqual(failed, {told: 1, left: 0});

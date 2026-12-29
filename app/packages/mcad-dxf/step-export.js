@@ -1,5 +1,9 @@
 "use strict";
-if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (typeof require === "function") {
+  if (!globalThis.WaffleStackup) require("../pcb-stackup/stackup.js");
+  if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
+  if (!globalThis.WaffleGeometryMaterial) require("../../kernel/geometry/geometry-material.js");
+}
 // 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN)
 // for MCAD, and a triangle mesh for the 3D view. No geometry kernel: the
 // board and every generated body is a prism (closed loops of lines and true

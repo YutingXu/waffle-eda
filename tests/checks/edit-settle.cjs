@@ -50,8 +50,10 @@ function make(seed) {
 function watch(fn) {
   const real = R.staleTeardrops;
   let how = "none";
-  WaffleRules = {...R, staleTeardrops: (doc, defs, o) => { how = o?.drops ? "named" : "all"; return real(doc, defs, o); }};
-  try { return [fn(), how]; } finally { WaffleRules = R; }
+  const wrapped = {...R, staleTeardrops: (doc, defs, o) => { how = o?.drops ? "named" : "all"; return real(doc, defs, o); }};
+  WaffleRules = wrapped;
+  const prev = WaffleKernelHost.provide("rulesEngine", wrapped);
+  try { return [fn(), how]; } finally { WaffleRules = R; WaffleKernelHost.provide("rulesEngine", prev); }
 }
 
 test("a dimension on another dimension goes along with it, wherever the two are in the list", () => {

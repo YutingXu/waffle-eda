@@ -453,13 +453,13 @@ async function main() {
     const read = path => members.get(path), readBatch = paths => paths.map(read);
     const verifyModel = bytes => bytes;
     const expected = await C.verify(root.manifest,read,{readBatch,verifyModel});
-    const sidecars = globalThis.WaffleImportSidecars;
+    const sha256Mod = globalThis.WaffleSHA256;
     const descriptor = Object.getOwnPropertyDescriptor(globalThis,"crypto");
     if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis,"crypto",{value:{subtle:{}},configurable:true});
-    const sha = globalThis.crypto.subtle.digest ? sidecars.sha : async value => F.sha256(value);
+    const sha = globalThis.crypto.subtle.digest ? sha256Mod.bytesAsync : async value => F.sha256(value);
     try {
       let calls = 0;
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         calls++; return sha(value);
       }};
       const options = {readBatch,verifyModel,accelerateDigests:true};
@@ -474,18 +474,18 @@ async function main() {
       assert.deepEqual(await C.verify(root.manifest,read,{...options,readBatch:verifiedModels,proveModels:true,
         verifyModel(){throw Error("Native model proof should leave the model payload in the host");}}),expected);
       assert.equal(calls,2);
-      globalThis.WaffleImportSidecars = {...sidecars, async sha() {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync() {
         calls++; throw Error("Web Crypto unavailable");
       }};
       assert.deepEqual(await C.verify(root.manifest,read,options),expected);
       assert.equal(calls,3);
       const controller = new AbortController();
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         controller.abort(Error("Cancelled during digest")); return sha(value);
       }};
       await assert.rejects(C.verify(root.manifest,read,{...options,signal:controller.signal}), /Cancelled during digest/);
     } finally {
-      globalThis.WaffleImportSidecars = sidecars;
+      globalThis.WaffleSHA256 = sha256Mod;
       if (descriptor) Object.defineProperty(globalThis,"crypto",descriptor);
       else delete globalThis.crypto;
     }

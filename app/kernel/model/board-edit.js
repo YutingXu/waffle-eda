@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // Board edits: turn, flip and place objects, lock them, join them in unions, and what must be put right after any
 // edit of a board. The editor, the 3D view, the importers and the headless commands all run them from here.
@@ -16,14 +17,18 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../geome
 // Whenever the original changes (library edit, update from library, swap), the mirror is
 // regenerated in place under the same id (refreshMirrors, run after every editor edit by
 // settle and before fab output by the editor), so bottom-side parts never plot stale pads.
-// @ts-ignore Node loads the layer stack, which says what a flip swaps, with this module.
-if (!globalThis.WaffleStackup && typeof require === "function") require("../../packages/pcb-stackup/stackup.js");
 globalThis.WaffleBoardEdit = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const A = () => globalThis.Waffle;
   const INNER = /^Inner \d+$/;
   const usesInner = fp => [...(fp?.pads || []), ...(fp?.shapes || [])].some(p => INNER.test(p.layer || "") ||
     INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
-  const innerCount = (doc, defs) => WaffleStackup.copperLayers(doc, defs).filter(l => INNER.test(l)).length;
+  const stackup = () => {
+    const S = Host.get("stackup");
+    if (!S) throw Error("Layer stack support is required for board flips.");
+    return S;
+  };
+  const innerCount = (doc, defs) => stackup().copperLayers(doc, defs).filter(l => INNER.test(l)).length;
   const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
   const isBottom = part => part?.layer === "Bottom";
 
@@ -186,7 +191,7 @@ globalThis.WaffleBoardEdit = (() => {
   function mirrorProblem(doc, defs, items) {
     const copper = items.filter(i => i.kind !== "part" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "") || i.fromLayer || i.backdrill), vias = copper.filter(i => i.kind === "via");
     if (!copper.length) return null;
-    return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
+    return stackup().mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
       spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
   // Turns the attached model of a part over with it. One placed by hand goes along. Any other goes where the other side's
@@ -340,21 +345,23 @@ globalThis.WaffleBoardEdit = (() => {
   function followPlan(doc, project, defs, o) {
     const out = {changed: [], removed: [], stale: [], rebuilt: []};
     if (doc?.kind !== "pcb") return out;
-    const G = globalThis, lookup = defs || new Map(project.library.map(d => [d.id, d])), edited = editedNow(doc, project, o);
+    const lookup = defs || new Map(project.library.map(d => [d.id, d])), edited = editedNow(doc, project, o);
     const gone = new Set(staleDrops(doc, lookup, edited, o?.wide).filter(t => !A().locks.is(t)).map(t => t.id));
+    const td = Host.get("teardrops");
     if (gone.size) {
       const rest = [], drops = [];
       // (One that remembers its settings waits where it is while the code that makes it again is not here.)
-      for (const i of doc.items) if (!gone.has(i.id) || i.teardropStyle && !G.WaffleTeardrops) rest.push(i); else { out.stale.push(i.id); if (i.teardropStyle) drops.push(i); }
+      for (const i of doc.items) if (!gone.has(i.id) || i.teardropStyle && !td) rest.push(i); else { out.stale.push(i.id); if (i.teardropStyle) drops.push(i); }
       // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
-      if (drops.length) try { out.changed = G.WaffleTeardrops.rebuild({...doc, items: rest}, lookup, drops, {project}).add; } catch (e) { o?.report?.(e); }
+      if (drops.length) try { out.changed = td.rebuild({...doc, items: rest}, lookup, drops, {project}).add; } catch (e) { o?.report?.(e); }
       out.rebuilt = out.changed.map(i => i.id);
       const made = new Set(out.rebuilt);
       out.removed = out.stale.filter(id => !made.has(id));
     }
     out.changed.push(...dimensionsBehind(doc, edited, out.changed));
-    if (o?.designators?.length && G.WaffleDesignators) {
-      const to = new Map(G.WaffleDesignators.relayout(doc, lookup, o.designators, {project}).moves.map(m => [m.id, m.designator]));
+    const des = o?.designators?.length ? Host.get("designators") : null;
+    if (des) {
+      const to = new Map(des.relayout(doc, lookup, o.designators, {project}).moves.map(m => [m.id, m.designator]));
       if (to.size) for (const i of doc.items) if (to.has(i.id)) out.changed.push({...i, designator: {...to.get(i.id)}});
     }
     return out;
@@ -394,7 +401,7 @@ globalThis.WaffleBoardEdit = (() => {
     // (without one, the count is read from the objects): the mirrors stand as the last settle left them.
     const named = pcb && o && namedBy(o.touched, doc), M = pcb && mirrorsAt.get(doc);
     if (!(named && !named.wide && M && M.project === project && M.library === project.library && M.stackup === doc.stackup)) {
-      const fixed = pcb && !!WaffleStackup.stored(doc);
+      const fixed = pcb && !!Host.get("stackup")?.stored(doc);
       // (Without mirrors nothing asks for the count, which reads the whole board when no stackup is stored.)
       if (project.library.some(d => d?.mirrorOf)) out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
       if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
@@ -509,7 +516,7 @@ globalThis.WaffleBoardEdit = (() => {
     return {now, members, wide: named.wide, byId: {get: id => now.has(id) ? now.get(id) ?? undefined : H.byId.get(id)}};
   }
   function staleDrops(doc, lookup, edited, wide) {
-    const stale = globalThis.WaffleRules?.staleTeardrops;
+    const stale = Host.get("rulesEngine")?.staleTeardrops;
     if (!stale) return [];
     if (!edited) return stale(doc, lookup);
     const {now, members, byId} = edited, check = new Set(), drops = [];
@@ -524,7 +531,7 @@ globalThis.WaffleBoardEdit = (() => {
   // New rows for the dimensions that are not where their objects are. rows: what the plan has changed so far. A dimension
   // may stand on another one: that one is placed first.
   function dimensionsBehind(doc, edited, rows) {
-    const follow = globalThis.WafflePCBDraw?.followDimension, planned = new Map(rows.map(r => [r.id, r]));
+    const follow = Host.get("pcbDraw")?.followDimension, planned = new Map(rows.map(r => [r.id, r]));
     if (!follow) return [];
     let dims, byId;
     if (edited) {

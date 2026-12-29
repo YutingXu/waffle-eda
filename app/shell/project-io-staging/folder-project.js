@@ -124,7 +124,7 @@ globalThis.WaffleFolderProject = (() => {
   // gone(error), if it is given, hears that the worker is lost, and closes this; else its requests fail with that error.
   function workerIO(gone, copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
-    const worker = source ? globalThis.WaffleWorkerPool.blobWorker(copperSource + source) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
+    const worker = source ? globalThis.WaffleWorkerPool.blobWorker(copperSource + source) : globalThis.WaffleWorkerPool.script("shell/loader-workers/folder-project-worker.js");
     if (!worker) throw Error("The project worker could not start.");
     const requests = new Map();
     let seq = 0, failed;

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Format-specific spelling only. Evaluation, units, case comparison, bindings and three-valued
 // logic belong to WaffleDesignQuery. The source map is transient and never enters a rule.
 globalThis.WaffleQueryExchange = (() => {
@@ -485,8 +486,10 @@ globalThis.WaffleQueryExchange = (() => {
     } catch (e) {if (!e.code) throw e; return {ok:false,diagnostics:[e],map:[]};}
   }
   const reader=Object.freeze({parse,tokenize,print,quote,names:NAMES,QueryError,limits:{length:MAX_LENGTH,tokens:MAX_TOKENS,depth:MAX_DEPTH}});
-  return Object.freeze({reader,fromClassic:(text,opts)=>lower(text,false,opts),fromAltium:(text,opts)=>lower(text,true,opts),
+  const exported = Object.freeze({reader,fromClassic:(text,opts)=>lower(text,false,opts),fromAltium:(text,opts)=>lower(text,true,opts),
     toAltium,originalSpan,translateResult,nativeInput,layerKey,kinds,fields,bools,relations,sourceFields,sourceKinds,sourceRelations,
     altiumText,byValue});
+  WaffleKernelHost.provide("queryExchange", exported);
+  return exported;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleQueryExchange;
