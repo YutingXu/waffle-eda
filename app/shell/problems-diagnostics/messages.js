@@ -411,6 +411,16 @@ globalThis.WaffleMessages = (() => {
   const ICONS = {};
   const iconFor = cls => (ICONS[cls] || (ICONS[cls] = icon(cls))).cloneNode(true);
   function button(text, fn, cls, title) {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;}
+  // What stands above the list (displayedNote).
+  function buildNotice() {
+    const notice = el("div", null, "ui-notice msg-notice"), noticeDot = el("span", null, "ui-dot"), noticeText = el("div", null, "ui-notice-text"),
+      noticeActs = el("div", null, "ui-notice-actions"),
+      noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button");
+    noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = "sm";
+    noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
+    noticeText.id = "msg-notice-text"; notice.setAttribute("role", "note"); notice.setAttribute("aria-labelledby", noticeText.id);
+    return {notice, noticeDot, noticeText, noticeActs};
+  }
   function build() {
     panel = el("section", null, "msg-panel"); panel.setAttribute("role", "region"); panel.setAttribute("aria-label", "Messages");
     // Mod+P with the focus in Messages prints the listed messages (editor.js printTarget).
@@ -509,12 +519,7 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
-    const notice = el("div", null, "ui-notice msg-notice"), noticeDot = el("span", null, "ui-dot"), noticeText = el("div", null, "ui-notice-text"),
-      noticeActs = el("div", null, "ui-notice-actions"),
-      noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button");
-    noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = "sm";
-    noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
-    noticeText.id = "msg-notice-text"; notice.setAttribute("role", "note"); notice.setAttribute("aria-labelledby", noticeText.id);
+    const {notice, noticeDot, noticeText, noticeActs} = buildNotice();
     const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
     line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
     panel.append(grip, head, notice, grid, foot);
