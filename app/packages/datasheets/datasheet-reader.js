@@ -912,9 +912,10 @@ globalThis.WaffleDatasheetReader = (() => {
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
     ]));
     const copy = K.button("Copy PNG", {disabled: true});
+    const sendAgent = K.button("Send to Agent", {variant: "quiet", disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
     // The ×, Escape and a press outside the reader's pages close the popover.
-    const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [copy, place], onClose: () => {
+    const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [sendAgent, copy, place], onClose: () => {
       done({disarm: true});
       (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
     }});
@@ -978,8 +979,10 @@ globalThis.WaffleDatasheetReader = (() => {
       const mm = r.physical ? r.physical.map((v, i) => Math.round(v * (region[i + 2] - region[i]) / 1e6 * 25.4 / 72)) : null;
       meta.replaceWith(K.statusLine("Page " + page + (mm ? " · " + mm[0] + " × " + mm[1] + " mm" : "") + " · keeps its page link"));
       copy.disabled = false;
+      sendAgent.disabled = false;
       place.disabled = !canPlace;
       position();
+      sendAgent.onclick = () => void sendSnipToAgent(o, page, region, art, done);
 
       copy.onclick = async () => {
         try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.WaffleToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
@@ -1021,6 +1024,31 @@ globalThis.WaffleDatasheetReader = (() => {
       (canPlace ? place : copy).focus();
     } catch (error) {
       if (!closed) { meta.replaceWith(K.statusLine(error.message, {tone: "danger"})); position(); }
+    }
+  }
+
+  async function sendSnipToAgent(o, page, region, art, done) {
+    const current = G.WaffleProjectSession.capture(host, {document: false});
+    try {
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = 32; thumbCanvas.height = 32;
+      thumbCanvas.getContext("2d").drawImage(art, 0, 0, 32, 32);
+      const thumb = thumbCanvas.toDataURL("image/png");
+      thumbCanvas.width = thumbCanvas.height = 1;
+      const askUI = await G.WaffleLazy.need("WaffleAskUI");
+      if (!current()) return;
+      const slug = String(o.ref.title || o.ref.id).replace(/\s+/g, "_").slice(0, 48);
+      done({disarm: true});
+      await askUI.open({
+        attachment: {
+          kind: "datasheet", token: "@datasheet:" + slug + ":p" + page,
+          label: (o.ref.title || "Datasheet") + " p." + page,
+          thumb, datasheetId: o.ref.id, page, region,
+          summary: "Datasheet snip from " + (o.ref.title || o.ref.id) + " page " + page
+        }
+      });
+    } catch (error) {
+      host.info(error.message);
     }
   }
 

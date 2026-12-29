@@ -341,6 +341,8 @@ commands:[
 ["messages","Messages panel","Window",{"reach":"views"}],
 ["agent-toggle","Agent workbench","Window",{"reach":"views"}],
 ["agent-mode-toggle","Toggle EDA / Agent view","Window",{"reach":"views"}],
+["agent-new-thread","New Agent thread","Window",{"reach":"views"}],
+["agent-snip-region","Snip canvas region for Agent","Window",{"reach":"views"}],
 ["rules","Design rules…","Design",{"short":"Design rules"}],
 ["stackup","Layer stack manager…","Design"],
 ["drc","Design rule check…","Tools"],

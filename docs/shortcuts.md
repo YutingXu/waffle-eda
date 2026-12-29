@@ -113,7 +113,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-334 of 528 commands have a default key.
+334 of 530 commands have a default key.
 
 These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
 

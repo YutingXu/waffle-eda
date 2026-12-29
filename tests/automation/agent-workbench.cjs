@@ -22,12 +22,18 @@ require("../../app/shared/parsers/ndjson-stream.js");
 require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
+require("../../app/packages/ai-assistant/agent-artifact.js");
+require("../../app/packages/ai-assistant/agent-store.js");
+require("../../app/packages/ai-assistant/agent-snip.js");
 require("../../app/shell/workbench/dock.js");
 
 const NDJSON = globalThis.WaffleNDJSONStream;
 const Adapters = globalThis.WaffleCLIAdapters;
 const Bridge = globalThis.WaffleAgentBridge;
 const Overlay = globalThis.WaffleAgentOverlay;
+const Artifact = globalThis.WaffleAgentArtifact;
+const Store = globalThis.WaffleAgentStore;
+const Snip = globalThis.WaffleAgentSnip;
 const Dock = globalThis.WaffleDock;
 const Proposal = globalThis.WaffleProposal;
 
@@ -543,6 +549,179 @@ require("../support/async-suite.cjs")(async () => {
     const snip = JSON.parse(Adapters.mcpSnippet({platform: "macos", mcpServerPath: "/opt/waffle/mcp/server.py"}));
     assert.equal(snip.mcpServers.waffle.command, "python3");
     assert.deepEqual(snip.mcpServers.waffle.args, ["/opt/waffle/mcp/server.py"]);
+  }
+
+  // ---- 9. WaffleAgentArtifact: zero-network CSP, defense-in-depth stripping, theme sync, fenced extraction, probe validation
+  {
+    assert.ok(Artifact.CSP_POLICY.includes("default-src 'none'"));
+    assert.ok(Artifact.CSP_POLICY.includes("connect-src 'none'"));
+    assert.ok(Artifact.CSP_POLICY.includes("frame-src 'none'"));
+    assert.ok(Artifact.CSP_POLICY.includes("base-uri 'none'"));
+
+    const evilHtml = '<head><base href="https://evil.test/"><meta http-equiv="refresh" content="0;url=https://evil.test"><script src="https://evil.test/x.js"></script><link rel="stylesheet" href="https://evil.test/a.css"></head><body><button data-probe-ref="U3">U3</button></body>';
+    const doc = Artifact.buildDocument({title: "Power Budget", html: evilHtml}, {instanceId: "wa-test-1", placement: "inline"});
+    assert.ok(doc.includes('http-equiv="Content-Security-Policy"'), "injects CSP meta tag");
+    assert.ok(!doc.includes("https://evil.test/x.js"), "strips external script tags");
+    assert.ok(!doc.includes("https://evil.test/a.css"), "strips external stylesheet links");
+    assert.ok(!/<base\b/i.test(doc), "strips base tags");
+    assert.ok(!/http-equiv="refresh"/i.test(doc), "strips meta refresh tags");
+    assert.ok(doc.includes("--background:") && doc.includes("--chart-1:") && doc.includes("themechange"), "injects live semantic theme vars and themechange hook");
+    assert.ok(doc.includes("wa-test-1"), "embeds per-instance nonce for postMessage origin/instance binding");
+
+    assert.throws(() => Artifact.normalizeSpec({html: ""}), /required/i);
+    assert.throws(() => Artifact.normalizeSpec({html: "x".repeat(Artifact.MAX_HTML_BYTES + 10)}), /limit/i);
+
+    const prose = 'Here is the loss breakdown:\n```waffle-artifact {"title":"Loss chart","placement":"inline"}\n<div>Chart</div>\n```\nCheck U3.';
+    const extracted = Artifact.extractFencedArtifacts(prose);
+    assert.equal(extracted.artifacts.length, 1);
+    assert.equal(extracted.artifacts[0].title, "Loss chart");
+    assert.equal(extracted.artifacts[0].placement, "inline");
+    assert.ok(!extracted.text.includes("waffle-artifact") && extracted.text.includes("Check U3."));
+
+    assert.deepEqual(Artifact.validateProbeTarget({ref: "U3", net: "VIN", bounds: [1, 2, 3, 4], label: "Buck IC"}), {
+      ref: "U3", net: "VIN", label: "Buck IC", bounds: [1, 2, 3, 4]
+    });
+    assert.equal(Artifact.validateProbeTarget({}), null);
+    assert.equal(Artifact.validateProbeTarget({bounds: [NaN, 0, 1, 1]}), null);
+    assert.equal(Artifact.validateProbeTarget("bad"), null);
+  }
+
+  // ---- 10. WaffleAgentStore: scoped persistence, Set/proposal/artifact round-trip, working-turn cleanup, retention
+  {
+    Store.clearMemory();
+    const scopeA = Store.scopeKey({project: {id: "proj-A", revisions: {activeDraftId: "draft-1"}}});
+    const scopeB = Store.scopeKey({project: {id: "proj-A", revisions: {activeDraftId: "draft-2"}}});
+    assert.notEqual(scopeA, scopeB, "different drafts have distinct scope keys");
+
+    const t1 = Store.createThreadRecord(scopeA, {draftText: "unsent note", trustMode: "review"});
+    t1.turns = [
+      {
+        prompt: "Check @U3 thermal dissipation",
+        provider: "local:claude-code", providerLabel: "Claude Code (Local)", kind: "local",
+        status: "answered", context: "Main.wpcb",
+        result: {status: "answered", text: "Looks good", citations: [], proposal: {format: "atrium-ai", version: 2, ops: [{op: "set", id: "p1"}]}},
+        proposal: "pending", proposalBaseRevision: 7, enabledOps: new Set([0]),
+        artifacts: [{id: "a1", title: "Thermal map", placement: "inline", html: "<div>ok</div>"}]
+      },
+      {prompt: "Interrupted turn", status: "working", provider: "local:claude-code", providerLabel: "Claude Code (Local)", kind: "local"}
+    ];
+    await Store.saveThread(t1);
+    const listA = await Store.listThreads(scopeA);
+    const listB = await Store.listThreads(scopeB);
+    assert.equal(listA.length, 1);
+    assert.equal(listB.length, 0, "threads are isolated per project/draft");
+    assert.equal(listA[0].title, "Check @U3 thermal dissipation");
+    assert.equal(listA[0].draftText, "unsent note");
+    assert.ok(listA[0].turns[0].enabledOps instanceof Set && listA[0].turns[0].enabledOps.has(0), "hydrates enabledOps Set");
+    assert.equal(listA[0].turns[0].artifacts[0].title, "Thermal map");
+    assert.equal(listA[0].turns[1].status, "failed");
+    assert.equal(listA[0].turns[1].code, "cancelled", "working turn serializes safely as cancelled");
+
+    await Store.deleteThread(t1.id);
+    assert.equal((await Store.listThreads(scopeA)).length, 0);
+  }
+
+  // ---- 11. WaffleAgentSnip: pure region intersection & unit formatting
+  {
+    const project = makeProject();
+    const doc = project.documents[0];
+    const hit = Snip.intersectRegion(doc, new Map(), [38, 18, 44, 24]);
+    assert.deepEqual(hit.parts, ["U3"]);
+    assert.ok(hit.itemIds.includes("p1"));
+    const wide = Snip.intersectRegion(doc, new Map(), [0, 0, 50, 30]);
+    assert.ok(wide.parts.includes("U3") && wide.parts.includes("R1"));
+    assert.ok(wide.nets.includes("USB_DP") && wide.nets.includes("GND"));
+    assert.equal(Snip.formatBoundsLabel([0, 0, 10, 5], "mm"), "Snip 10×5 mm");
+    assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
+  }
+
+  // ---- 12. WaffleAgentBridge Phase 3: live analysis, datasheets, render_artifact, @datasheet & #query
+  {
+    const project = makeProject({
+      datasheets: {"ds-1": {id: "ds-1", title: "TPS5430 Buck Regulator", pages: 28, asset: true}},
+      queries: [{name: "Power nets", expression: "InNet('VIN')"}]
+    });
+    const host = {
+      project: () => project,
+      doc: () => project.documents[0],
+      revision: () => 1,
+      selection: () => [],
+      defs: () => new Map()
+    };
+    const events = [];
+    const session = Bridge.createSession(host, {
+      trustMode: () => "read",
+      onEvent: ev => events.push(ev),
+      spiceSim: async payload => ({analysis: payload.analysis, nodes: {VIN: 12.0, VOUT: 5.0}})
+    });
+
+    // All new Phase 3 tools are read-only and listed in Read mode
+    const listed = (await session.handleRequest({jsonrpc: "2.0", id: 1, method: "tools/list"})).result.tools.map(t => t.name);
+    for (const name of ["run_drc", "run_erc", "si_analysis", "pdn_analyze", "thermal_analyze", "stress_check", "spice_sim",
+      "datasheet_list", "datasheet_outline", "datasheet_search", "datasheet_read_text", "datasheet_read_table", "datasheet_snip_image", "render_artifact"]) {
+      assert.ok(listed.includes(name), "Read mode exposes " + name);
+      assert.equal(Bridge.isToolAllowed(name, "read"), true);
+    }
+
+    // render_artifact emits artifact_created and enforces validation
+    const artRes = await session.handleRequest({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: {name: "render_artifact", arguments: {title: "Bode Plot", html: "<svg></svg>", placement: "inline"}}
+    });
+    assert.equal(artRes.result.structuredContent.rendered, true);
+    assert.equal(events.find(e => e.type === "artifact_created")?.artifact?.title, "Bode Plot");
+    const badArt = await session.handleRequest({
+      jsonrpc: "2.0", id: 3, method: "tools/call",
+      params: {name: "render_artifact", arguments: {title: "Empty", html: "   "}}
+    });
+    assert.equal(badArt.error.code, -32602);
+
+    // spice_sim via host hook
+    const spiceRes = await session.handleRequest({
+      jsonrpc: "2.0", id: 4, method: "tools/call",
+      params: {name: "spice_sim", arguments: {analysis: "op"}}
+    });
+    assert.equal(spiceRes.result.structuredContent.nodes.VOUT, 5.0);
+
+    // datasheet_list & reader-backed tools with 32 KiB cap and invalid region rejection
+    const dsList = await session.handleRequest({jsonrpc: "2.0", id: 5, method: "tools/call", params: {name: "datasheet_list", arguments: {}}});
+    assert.equal(dsList.result.structuredContent.count, 1);
+    const prevDS = globalThis.WaffleDatasheets;
+    let closedCount = 0;
+    try {
+      globalThis.WaffleDatasheets = {
+        loadFor: () => null,
+        createReader: async () => ({
+          outline: async () => [{title: "Pin Configuration", page: 4}],
+          search: async ({query}) => ({nextPage: 0, matches: [{page: 4, excerpt: "Found " + query}]}),
+          text: async () => ({fields: [{text: "A".repeat(40000), endLine: true}]}),
+          table: async () => ({rows: [["1", "BOOT", "Bootstrap"]], partial: false}),
+          snip: async () => ({png: new Uint8Array([137, 80, 78, 71])}),
+          close: () => { closedCount++; }
+        })
+      };
+      const outRes = await session.handleRequest({jsonrpc: "2.0", id: 6, method: "tools/call", params: {name: "datasheet_outline", arguments: {id: "ds-1"}}});
+      assert.equal(outRes.result.structuredContent.outline[0].page, 4);
+      const txtRes = await session.handleRequest({jsonrpc: "2.0", id: 7, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4}}});
+      assert.equal(txtRes.result.structuredContent.truncated, true, "caps datasheet text at 32 KiB");
+      assert.ok(txtRes.result.structuredContent.text.length <= 32 * 1024);
+      const tblRes = await session.handleRequest({jsonrpc: "2.0", id: 8, method: "tools/call", params: {name: "datasheet_read_table", arguments: {id: "ds-1", page: 4}}});
+      assert.equal(tblRes.result.structuredContent.rows[0][1], "BOOT");
+      const snipRes = await session.handleRequest({jsonrpc: "2.0", id: 9, method: "tools/call", params: {name: "datasheet_snip_image", arguments: {id: "ds-1", page: 4}}});
+      assert.equal(snipRes.result.structuredContent.byteLength, 4);
+      assert.equal(closedCount, 4, "every reader call closes its reader in finally");
+      const badReg = await session.handleRequest({jsonrpc: "2.0", id: 10, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4, region: [500, 500, 100, 100]}}});
+      assert.equal(badReg.error.code, -32602, "rejects inverted datasheet region");
+    } finally {
+      if (prevDS === undefined) delete globalThis.WaffleDatasheets; else globalThis.WaffleDatasheets = prevDS;
+    }
+
+    // @datasheet and #query completions
+    const dsMentions = Bridge.mentionCandidates("TPS5430", {project, doc: project.documents[0]});
+    assert.ok(dsMentions.some(m => m.kind === "datasheet" && m.datasheetId === "ds-1"));
+    const qCands = Bridge.queryCandidates("VIN", {project, doc: project.documents[0]});
+    assert.ok(qCands.some(q => q.token === "#InNet('VIN')"), "includes saved project queries");
+    assert.ok(qCands.some(q => q.token === "#VIN"), "offers typed query expression");
   }
 
   console.log("agent-workbench ok");

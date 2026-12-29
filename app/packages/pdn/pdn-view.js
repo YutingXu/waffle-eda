@@ -103,7 +103,17 @@ globalThis.WafflePDNView = (() => {
         status.setAttribute("aria-live", "polite");
         const footStart = el("div", null, "ui-split-foot-start");
         const msgs = button("Send to messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
-        footStart.append(msgs, status);
+        const askAgent = button("Ask Agent", () => {
+          const cur = owner.isCurrent;
+          globalThis.WaffleLazy.need("WaffleAskUI").then(UI => {
+            if (!cur()) return;
+            const n = netSetup();
+            const prompt = "Review the PDN analysis for rail " + (n?.net || "active rail") + (status.textContent ? " (" + status.textContent.trim() + ")" : "") + " and suggest improvements.";
+            void UI.open({prompt, attachment: n?.net ? {kind: "net", token: "@" + n.net, label: "@" + n.net, icon: "netlabel", docId: board()?.id || null, net: n.net} : null});
+          }, err => H.info?.(err.message));
+        }, "ui-button", "Open Agent Workbench with this PDN summary");
+        askAgent.dataset.variant = "quiet";
+        footStart.append(msgs, askAgent, status);
         const actions = el("div", null, "ui-split-foot-end");
         const runAll = button("Analyse all rails", () => analyseSystem(), "ui-button", "Solve all enabled rails together with upstream stages and shared ground");
         const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net, series parts, return net and AC impedance");

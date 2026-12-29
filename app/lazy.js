@@ -360,7 +360,11 @@ globalThis.WaffleLazy = (() => {
     WaffleCLIAdapters: {scripts: ["packages/ai-assistant/cli-adapters.js"], deps: ["WaffleAgentBridge"]},
     WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"]},
     WaffleAgentBridge: {scripts: ["packages/ai-assistant/agent-mcp-bridge.js"], deps: ["WaffleProposal"]},
-    WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleNDJSONStream", "WaffleCLIAdapters", "WaffleAgentOverlay", "WaffleAgentBridge"]},
+    WaffleAgentArtifact: {scripts: ["packages/ai-assistant/agent-artifact.js"], deps: ["WaffleUIKit", "WaffleToolSurface"]},
+    WaffleAgentStore: {scripts: ["packages/ai-assistant/agent-store.js"]},
+    WaffleAgentSnip: {scripts: ["packages/ai-assistant/agent-snip.js"], deps: ["WaffleAgentOverlay"]},
+    WaffleAgentAccessUI: {scripts: ["packages/ai-assistant/agent-access-ui.js"], deps: ["WaffleUIKit", "WaffleIntelUI"]},
+    WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleNDJSONStream", "WaffleCLIAdapters", "WaffleAgentOverlay", "WaffleAgentBridge", "WaffleAgentArtifact", "WaffleAgentStore", "WaffleAgentSnip", "WaffleAgentAccessUI"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-footprint.js", "packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleKiCadRecords", "WaffleKiCadCopper", "WaffleSexpr", "WaffleSchematicOutput", "WaffleDesignQueryParser", "WaffleRules", "WaffleMaskOpenings", "WafflePCBDraw", "WaffleZip", "WafflePCBTextRich", "WafflePolygonPour"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
@@ -722,7 +726,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePinSwap"], "pin-swap", "gate-swap", "swap-optimise");
   on(["WafflePanel"], "panelize");
   on(["WaffleAI"], "mcp");
-  on(["WaffleAskUI"], "agent-toggle", "agent-mode-toggle");
+  on(["WaffleAskUI"], "agent-toggle", "agent-mode-toggle", "agent-new-thread", "agent-snip-region");
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
   on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQueryView"], "rules", "import-rules");

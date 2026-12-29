@@ -47,7 +47,8 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.net_highlight_one": "Highlighting net {net}. One net is highlighted at a time, so {rest} is not.",
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
-    "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
+    "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})",
+    "ctx.ask_agent": "Ask Agent about {target}…"
   }) || ((k, a) => k + " " + Object.values(a || {}).join(" "));
   const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
@@ -60,7 +61,7 @@ globalThis.WaffleContextMenu = (() => {
   const SHEET_TURN = [["Rotate selection", "rotate-cw"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Git (blame.js): who changed the object under the pointer, every change listed.
-  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
+  const TAIL = [SEP, ["Ask Agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => t("ctx.ask_agent", {target:ctx.item?.ref || ctx.net || "selection"}), run:askAgent}], ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -325,6 +326,21 @@ globalThis.WaffleContextMenu = (() => {
     } catch (error) { ctx.host.info(error.message); }
   }
   // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
+  async function askAgent(ctx) {
+    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
+    if (!globalThis.WaffleAskUI && L?.modules?.().includes("WaffleAskUI")) await L.need("WaffleAskUI");
+    if (!ctx.isCurrent()) return;
+    const UI = globalThis.WaffleAskUI;
+    if (!UI?.open) return;
+    const item = ctx.item, ref = item?.ref || ctx.net || (item ? item.kind + ":" + String(item.id).slice(-4) : "");
+    const attachment = ref ? {
+      kind: item?.kind === "part" ? "part" : ctx.net ? "net" : "item",
+      token: "@" + ref, label: "@" + ref,
+      icon: item?.kind === "part" ? "chip" : ctx.net ? "netlabel" : "locate",
+      docId: ctx.doc?.id || null, itemId: item?.id || null, net: ctx.net || null
+    } : null;
+    ctx.host.afterWait(focusMoved, () => { void UI.open({attachment, focusMoved}); });
+  }
   async function addComment(ctx) {
     const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");

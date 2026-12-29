@@ -1,0 +1,537 @@
+"use strict";
+// Interactive Sandboxed HTML Artifacts for the Agent Workbench (WaffleAgentArtifact).
+// Renders offline-first, zero-network interactive visualizations inline in the transcript
+// (flush transparent layout, auto-height <= 450px narrow / 720px wide) or in a dedicated
+// tearable WaffleToolSurface pane, with live Waffle theme token synchronization and
+// validated spatial canvas cross-probing via window.waffleArtifact.probe(...).
+// Pure helpers (buildDocument, normalizeSpec, extractFencedArtifacts, validateProbeTarget)
+// run headless without DOM access.
+globalThis.WaffleAgentArtifact = (() => {
+  const G = globalThis;
+  const MAX_HTML_BYTES = 256 * 1024;
+  const MAX_TITLE = 120;
+  const MAX_LABEL = 120;
+  const MAX_ID = 120;
+  const MIN_HEIGHT = 56;
+  const INLINE_CAP_NARROW = 450;
+  const INLINE_CAP_WIDE = 720;
+  const CSP_POLICY = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'"
+  ].join("; ");
+
+  const mounted = new Map();
+  let offTheme = null, offMessage = null, paneHandle = null, paneArtifact = null, paneBody = null, paneTitleEl = null, paneHost = null, idSeq = 0;
+
+  function utf8Bytes(str) {
+    let bytes = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) bytes += 1;
+      else if (c < 0x800) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) { bytes += 4; i++; }
+      else bytes += 3;
+    }
+    return bytes;
+  }
+
+  function nextInstanceId() {
+    if (G.crypto?.getRandomValues) {
+      const buf = new Uint8Array(12);
+      G.crypto.getRandomValues(buf);
+      return "wa-" + Array.from(buf, b => b.toString(16).padStart(2, "0")).join("");
+    }
+    return "wa-" + (++idSeq) + "-" + Math.random().toString(36).slice(2, 12);
+  }
+
+  function clampStr(v, max) {
+    return typeof v === "string" ? v.replace(/[\r\n\t]+/g, " ").trim().slice(0, max) : "";
+  }
+
+  function escapeAttr(str) {
+    return String(str).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function sanitizeHtml(raw) {
+    if (typeof raw !== "string") return "";
+    // Defense-in-depth alongside CSP: strip <base>, meta refresh/CSP overrides, and external script/link src/href.
+    return raw
+      .replace(/<base\b[^>]*>/gi, "")
+      .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:refresh|content-security-policy)["']?[^>]*>/gi, "")
+      .replace(/<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|ws:|wss:)[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/<link\b[^>]*\bhref\s*=\s*["']?\s*(?:https?:|\/\/|file:)[^>]*>/gi, "");
+  }
+
+  function normalizeSpec(raw) {
+    if (!raw || typeof raw !== "object") throw Error("Artifact specification must be an object.");
+    const html = typeof raw.html === "string" ? raw.html.trim() : "";
+    if (!html) throw Error("Artifact html is required.");
+    if (utf8Bytes(html) > MAX_HTML_BYTES) {
+      throw Error("Artifact HTML exceeds the " + Math.round(MAX_HTML_BYTES / 1024) + " KiB limit.");
+    }
+    const placement = raw.placement === "pane" ? "pane" : "inline";
+    const title = clampStr(raw.title, MAX_TITLE) || "Interactive visual";
+    const summary = clampStr(raw.summary, 240);
+    const kind = clampStr(raw.kind, 40) || "html";
+    const height = Number.isFinite(raw.height) ? Math.max(MIN_HEIGHT, Math.min(INLINE_CAP_WIDE, Math.round(raw.height))) : null;
+    return {
+      id: clampStr(raw.id, 64) || ("art-" + (++idSeq) + "-" + Date.now().toString(36)),
+      title, summary, kind, placement, html, height
+    };
+  }
+
+  // Extract ```waffle-artifact ...``` blocks from assistant prose so API and CLI models alike
+  // can emit interactive visuals without requiring custom markup tags.
+  function extractFencedArtifacts(text) {
+    if (typeof text !== "string" || !text.includes("```")) return {text: String(text || ""), artifacts: []};
+    const artifacts = [];
+    const re = /```(?:waffle-artifact|html-artifact)([^\n]*)\n([\s\S]*?)```/gi;
+    const cleaned = text.replace(re, (full, metaRaw, body) => {
+      const html = String(body || "").trim();
+      if (!html || utf8Bytes(html) > MAX_HTML_BYTES) return full;
+      let title = "", placement = "inline", summary = "";
+      const meta = String(metaRaw || "").trim();
+      if (meta.startsWith("{") && meta.endsWith("}")) {
+        try {
+          const parsed = JSON.parse(meta);
+          if (parsed && typeof parsed === "object") {
+            title = clampStr(parsed.title, MAX_TITLE);
+            if (parsed.placement === "pane") placement = "pane";
+            summary = clampStr(parsed.summary, 240);
+          }
+        } catch { /* silent: optional-cache */ }
+      } else if (meta) {
+        const tm = /title="([^"]+)"/i.exec(meta) || /title=([^\s]+)/i.exec(meta);
+        if (tm) title = clampStr(tm[1], MAX_TITLE);
+        if (/\bplacement=pane\b/i.test(meta) || /\bpane\b/i.test(meta)) placement = "pane";
+      }
+      if (!title) {
+        const h = /<title>([^<]{1,120})<\/title>/i.exec(html) || /<h[1-3][^>]*>([^<]{1,120})<\/h[1-3]>/i.exec(html);
+        if (h) title = clampStr(h[1], MAX_TITLE);
+      }
+      try {
+        artifacts.push(normalizeSpec({title: title || "Interactive visual", summary, placement, html}));
+        return "";
+      } catch {
+        // silent: probe
+        return full;
+      }
+    }).replace(/\n{3,}/g, "\n\n").trim();
+    return {text: cleaned, artifacts};
+  }
+
+  // Read live Waffle CSS tokens from the host document and map to standard semantic artifact tokens.
+  function readThemeTokens(targetDoc = G.document) {
+    const fallbackDark = {
+      "--app": "#1d1d1d", "--panel": "#303030", "--raised": "#464646", "--line": "#474747",
+      "--ink": "#e2e2e2", "--muted": "#b9b9b9", "--faint": "#a9a9a9", "--accent": "#0a84ff",
+      "--primary": "#0974e0", "--on-primary": "#ffffff", "--success": "#9fe0b0",
+      "--warning": "#f0c46a", "--error": "#ffa29e", "--info": "#7cc2ff", "--insight": "#b7a2ff",
+      "--font-ui": "system-ui, -apple-system, sans-serif", "--mono": "ui-monospace, monospace"
+    };
+    const root = targetDoc?.documentElement;
+    const cs = root && G.getComputedStyle ? G.getComputedStyle(root) : null;
+    const themeAttr = root?.getAttribute("data-theme") || "dark";
+    const dark = themeAttr !== "light" && themeAttr !== "paper";
+    const get = name => cs?.getPropertyValue(name)?.trim() || fallbackDark[name] || "";
+    const app = get("--app"), panel = get("--panel"), raised = get("--raised");
+    const line = get("--line"), ink = get("--ink"), muted = get("--muted"), faint = get("--faint");
+    const accent = get("--accent"), primary = get("--primary"), onPrimary = get("--on-primary");
+    const success = get("--success") || get("--ok-ink"), warning = get("--warning"), error = get("--error") || get("--danger");
+    const info = get("--info"), insight = get("--insight");
+    const fontUi = get("--font-ui") || fallbackDark["--font-ui"];
+    const mono = get("--mono") || fallbackDark["--mono"];
+    return {
+      dark,
+      vars: {
+        "--background": app,
+        "--content": panel,
+        "--surface": panel,
+        "--card": raised,
+        "--sidebar": panel,
+        "--border": line,
+        "--card-border": line,
+        "--foreground": ink,
+        "--muted-foreground": muted,
+        "--placeholder": faint,
+        "--code-foreground": ink,
+        "--primary": primary || accent,
+        "--primary-foreground": onPrimary || "#ffffff",
+        "--secondary": raised,
+        "--secondary-foreground": ink,
+        "--accent": accent,
+        "--link": get("--accent-text") || accent,
+        "--success": success,
+        "--warning": warning,
+        "--error": error,
+        "--info": info,
+        "--chart-1": accent,
+        "--chart-2": success,
+        "--chart-3": warning,
+        "--chart-4": error,
+        "--chart-5": insight,
+        "--chart-6": info,
+        "--font-ui": fontUi,
+        "--font-mono": mono,
+        // Native Waffle aliases so widgets authored with Waffle tokens work too.
+        "--app": app, "--panel": panel, "--raised": raised, "--line": line,
+        "--ink": ink, "--muted": muted, "--mono": mono
+      }
+    };
+  }
+
+  function themeCssBlock(theme) {
+    const entries = Object.entries(theme.vars || {}).map(([k, v]) => k + ":" + v + ";").join("");
+    return ":root{color-scheme:" + (theme.dark ? "dark" : "light") + ";" + entries + "}";
+  }
+
+  // Compact, offline-first utility & base styling inside the sandboxed frame.
+  function baseStyleSheet(placement) {
+    const bg = placement === "pane" ? "var(--background)" : "transparent";
+    const pad = placement === "pane" ? "14px 16px" : "0";
+    return [
+      "*,*::before,*::after{box-sizing:border-box}",
+      "html,body{margin:0;padding:0;min-width:0;background:" + bg + ";color:var(--foreground);font:13px/1.45 var(--font-ui);-webkit-font-smoothing:antialiased}",
+      "body{padding:" + pad + ";overflow-x:hidden}",
+      "h1,h2,h3,h4,p{margin:0}",
+      "code,pre,.mono,.tabular{font-family:var(--font-mono);font-variant-numeric:tabular-nums}",
+      "svg,canvas,img{max-width:100%}",
+      "table{width:100%;border-collapse:collapse;font-size:12px}",
+      "th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--card-border)}",
+      "th{color:var(--muted-foreground);font-weight:600;font-size:12px}",
+      "button,input,select{font:inherit;color:inherit}",
+      "button{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer}",
+      "button:hover{border-color:var(--accent)}",
+      "input[type=range]{accent-color:var(--primary);max-width:100%}",
+      ".wa-card{background:var(--card);border:1px solid var(--card-border);border-radius:8px;padding:10px 12px}",
+      ".wa-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}",
+      ".wa-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}",
+      ".wa-muted{color:var(--muted-foreground);font-size:12px}",
+      ".wa-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}",
+      ".wa-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--surface)}",
+      ".wa-probe{cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}",
+      ".wa-probe:hover{color:var(--accent)}"
+    ].join("\n");
+  }
+
+  function bootstrapScript(instanceId, placement) {
+    const idJson = JSON.stringify(instanceId);
+    const isInline = placement !== "pane";
+    return [
+      "(function(){",
+      "var ID=" + idJson + ",lastH=0,raf=0;",
+      "function post(msg){try{parent.postMessage(msg,'*');}catch(e){}}",
+      "function measure(){",
+      "  raf=0;",
+      "  if(!" + (isInline ? "true" : "false") + ")return;",
+      "  var b=document.body,d=document.documentElement;",
+      "  if(!b)return;",
+      "  var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,d?d.offsetHeight:0));",
+      "  if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post({type:'waffle-artifact-resize',instanceId:ID,height:h});}",
+      "}",
+      "function schedule(){if(!raf)raf=requestAnimationFrame(measure);}",
+      "window.waffleArtifact=Object.freeze({",
+      "  probe:function(target){if(target&&typeof target==='object')post({type:'waffle-artifact-probe',instanceId:ID,target:target});},",
+      "  resize:schedule",
+      "});",
+      "window.addEventListener('message',function(ev){",
+      "  var m=ev&&ev.data;if(!m||m.type!=='waffle-artifact-theme'||!m.vars)return;",
+      "  var r=document.documentElement;if(!r)return;",
+      "  var ks=Object.keys(m.vars);",
+      "  for(var i=0;i<ks.length;i++)r.style.setProperty(ks[i],m.vars[ks[i]]);",
+      "  r.style.colorScheme=m.dark?'dark':'light';",
+      "  r.classList.toggle('dark',!!m.dark);r.classList.toggle('light',!m.dark);",
+      "  window.dispatchEvent(new CustomEvent('themechange',{detail:{dark:!!m.dark}}));",
+      "});",
+      "document.addEventListener('click',function(ev){",
+      "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
+      "  if(!el)return;",
+      "  var ref=el.getAttribute('data-probe-ref')||el.getAttribute('data-waffle-probe')||'';",
+      "  var net=el.getAttribute('data-probe-net')||'';",
+      "  var docId=el.getAttribute('data-probe-doc')||'';",
+      "  if(ref||net)window.waffleArtifact.probe({ref:ref||undefined,net:net||undefined,documentId:docId||undefined,label:el.getAttribute('data-probe-label')||undefined});",
+      "});",
+      "if(typeof ResizeObserver==='function'){",
+      "  var ro=new ResizeObserver(schedule);",
+      "  if(document.body)ro.observe(document.body);else document.addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);schedule();});",
+      "}",
+      "window.addEventListener('load',schedule);",
+      "document.addEventListener('DOMContentLoaded',schedule);",
+      "})();"
+    ].join("\n");
+  }
+
+  function buildDocument(spec, {instanceId = "wa-preview", theme = null, placement = null} = {}) {
+    const norm = normalizeSpec(spec);
+    const mode = placement || norm.placement || "inline";
+    const t = theme || readThemeTokens();
+    const cleaned = sanitizeHtml(norm.html);
+    const headInject = [
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(CSP_POLICY) + '">',
+      "<style id=\"waffle-artifact-theme\">" + themeCssBlock(t) + "\n" + baseStyleSheet(mode) + "</style>",
+      "<script>" + bootstrapScript(instanceId, mode) + "<\/script>"
+    ].join("\n");
+    const themeClass = t.dark ? "dark" : "light";
+    if (/<head\b[^>]*>/i.test(cleaned)) {
+      let out = cleaned.replace(/<head\b([^>]*)>/i, "<head$1>\n" + headInject);
+      if (/<html\b[^>]*>/i.test(out)) {
+        out = out.replace(/<html\b([^>]*)>/i, (m, attrs) => /\bclass\s*=/i.test(attrs) ? m : '<html class="' + themeClass + '"' + attrs + ">");
+      }
+      return out;
+    }
+    if (/<html\b[^>]*>/i.test(cleaned)) {
+      return cleaned.replace(/<html\b([^>]*)>/i, '<html class="' + themeClass + '"$1><head>\n' + headInject + "\n</head>");
+    }
+    return '<!DOCTYPE html><html class="' + themeClass + '"><head>\n' + headInject + "\n</head><body>\n" + cleaned + "\n</body></html>";
+  }
+
+  function validateProbeTarget(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out = {};
+    const ref = clampStr(raw.ref, MAX_ID);
+    const net = clampStr(raw.net, MAX_ID);
+    const itemId = clampStr(raw.itemId || raw.id, MAX_ID);
+    const documentId = clampStr(raw.documentId || raw.docId, MAX_ID);
+    const label = clampStr(raw.label, MAX_LABEL);
+    if (ref) out.ref = ref;
+    if (net) out.net = net;
+    if (itemId) out.itemId = itemId;
+    if (documentId) out.documentId = documentId;
+    if (label) out.label = label;
+    if (Array.isArray(raw.bounds) && raw.bounds.length === 4 && raw.bounds.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e6)) {
+      out.bounds = raw.bounds.slice();
+    }
+    if (!out.ref && !out.net && !out.itemId && !out.bounds) return null;
+    return out;
+  }
+
+  // ------------------------------------------------------------------ live DOM host & theme sync
+  function pruneDisconnected() {
+    for (const [id, rec] of [...mounted.entries()]) {
+      if (!rec.iframe?.isConnected) mounted.delete(id);
+    }
+    if (!mounted.size) {
+      offTheme?.(); offTheme = null;
+      offMessage?.(); offMessage = null;
+    }
+  }
+
+  function pushThemeToAll() {
+    pruneDisconnected();
+    for (const rec of mounted.values()) {
+      const t = readThemeTokens(rec.iframe.ownerDocument);
+      try {
+        rec.iframe.contentWindow?.postMessage({type: "waffle-artifact-theme", vars: t.vars, dark: t.dark}, "*");
+      } catch { /* silent: best-effort-cleanup */ }
+    }
+  }
+
+  function ensureListeners() {
+    if (typeof G.addEventListener !== "function") return;
+    if (!offTheme) {
+      const onTheme = () => pushThemeToAll();
+      G.addEventListener("atrium-theme", onTheme);
+      offTheme = () => G.removeEventListener("atrium-theme", onTheme);
+    }
+    if (!offMessage) {
+      const onMsg = ev => {
+        const data = ev?.data;
+        if (!data || typeof data !== "object" || typeof data.instanceId !== "string") return;
+        const rec = mounted.get(data.instanceId);
+        if (!rec || !rec.iframe?.isConnected || ev.source !== rec.iframe.contentWindow) return;
+        if (data.type === "waffle-artifact-resize" && rec.placement === "inline") {
+          const h = Number(data.height);
+          if (!Number.isFinite(h) || h <= 0) return;
+          const narrow = (rec.iframe.clientWidth || 360) < 520;
+          const cap = narrow ? INLINE_CAP_NARROW : INLINE_CAP_WIDE;
+          const clamped = Math.max(MIN_HEIGHT, Math.min(cap, Math.ceil(h)));
+          rec.iframe.style.height = clamped + "px";
+          if (rec.overflowNote) rec.overflowNote.hidden = h <= cap + 8;
+        } else if (data.type === "waffle-artifact-probe") {
+          const target = validateProbeTarget(data.target);
+          if (!target) return;
+          if (rec.guard && !rec.guard()) return;
+          rec.onProbe?.(target);
+        }
+      };
+      G.addEventListener("message", onMsg);
+      offMessage = () => G.removeEventListener("message", onMsg);
+    }
+  }
+
+  function createIframe(spec, {doc = G.document, placement = "inline", onProbe = null, guard = null, overflowNote = null} = {}) {
+    const instanceId = nextInstanceId();
+    const iframe = doc.createElement("iframe");
+    iframe.className = placement === "pane" ? "agent-artifact-frame agent-artifact-frame-pane" : "agent-artifact-frame";
+    iframe.setAttribute("sandbox", "allow-scripts");
+    iframe.setAttribute("referrerpolicy", "no-referrer");
+    iframe.setAttribute("title", spec.title || "Interactive visual");
+    iframe.setAttribute("loading", "eager");
+    if (placement === "inline") {
+      iframe.style.height = (spec.height || 220) + "px";
+    }
+    const theme = readThemeTokens(doc);
+    iframe.srcdoc = buildDocument(spec, {instanceId, theme, placement});
+    mounted.set(instanceId, {iframe, placement, onProbe, guard, overflowNote});
+    ensureListeners();
+    return {iframe, instanceId};
+  }
+
+  function defaultProbe(target) {
+    const h = G.WaffleNavHost;
+    if (!h || !target) return;
+    const project = h.project?.(), activeDoc = h.doc?.();
+    const doc = target.documentId ? project?.documents?.find(d => d.id === target.documentId) : activeDoc;
+    if (!doc) return;
+    let itemIds = [];
+    if (target.itemId) {
+      itemIds = [target.itemId];
+    } else if (target.ref) {
+      const hit = (doc.items || []).find(i => i.kind === "part" && i.ref === target.ref);
+      if (hit) itemIds = [hit.id];
+    }
+    const label = target.label || (target.ref ? "Artifact · " + target.ref : target.net ? "Artifact · net " + target.net : "Artifact");
+    G.WaffleAgentOverlay?.setInspectionHalo?.({
+      docId: doc.id, itemIds, net: target.net || null, bounds: target.bounds || null, label, followAgent: true
+    });
+    if (itemIds.length && G.WaffleIntelUI?.probe) {
+      G.WaffleIntelUI.probe({documentId: doc.id, id: itemIds[0]}, {focus: false});
+    }
+  }
+
+  function downloadHtml(spec) {
+    const html = buildDocument(spec, {placement: "pane"});
+    const safeName = (spec.title || "artifact").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artifact";
+    const h = G.WaffleNavHost;
+    if (h?.exportFile) {
+      Promise.resolve(h.exportFile(safeName + ".html", html)).then(ok => {
+        if (ok) h.info?.("Exported " + safeName + ".html");
+      }, err => h.info?.(err.message));
+      return;
+    }
+    const blob = new Blob([html], {type: "text/html;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const a = G.document.createElement("a");
+    a.href = url; a.download = safeName + ".html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function copyHtml(spec) {
+    const clip = G.navigator?.clipboard;
+    if (clip?.writeText) {
+      clip.writeText(spec.html).then(
+        () => G.WaffleNavHost.info("Copied artifact HTML."),
+        () => G.WaffleNavHost.info("Unable to write to the clipboard.")
+      );
+    }
+  }
+
+  function renderInline(rawSpec, {doc = G.document, onProbe = defaultProbe, guard = null} = {}) {
+    const K = G.WaffleUIKit;
+    const spec = normalizeSpec(rawSpec);
+    const wrap = K.el("div", "agent-artifact", null, doc);
+    wrap.dataset.artifactId = spec.id;
+    const head = K.el("div", "agent-artifact-head", null, doc);
+    const title = K.el("span", "agent-artifact-title", spec.title, doc);
+    const actions = K.el("div", "agent-artifact-actions", null, doc);
+    const expandBtn = K.iconButton("popout", "Open in pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+    const copyBtn = K.button("Copy HTML", {variant: "quiet", size: "sm", doc, run: () => copyHtml(spec)});
+    actions.append(copyBtn, expandBtn);
+    head.append(title, actions);
+
+    const overflowNote = K.el("div", "agent-artifact-overflow", null, doc);
+    overflowNote.hidden = true;
+    overflowNote.append(
+      K.el("span", "agent-artifact-overflow-text", "Tall visual — open in pane for full view.", doc),
+      K.button("Open in pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})})
+    );
+
+    if (spec.placement === "pane") {
+      const openBtn = K.button("Open visual pane", {variant: "primary", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+      const note = K.notice({
+        tone: "info", title: spec.title,
+        text: spec.summary || "Full-height interactive visual ready in the artifact pane.",
+        actions: [openBtn], doc
+      });
+      wrap.append(note);
+      return wrap;
+    }
+
+    const {iframe} = createIframe(spec, {doc, placement: "inline", onProbe, guard, overflowNote});
+    wrap.append(head, iframe, overflowNote);
+    return wrap;
+  }
+
+  function paintPane({onProbe = defaultProbe, guard = null} = {}) {
+    if (!paneBody || !paneArtifact) return;
+    const d = paneBody.ownerDocument;
+    if (paneTitleEl) paneTitleEl.textContent = paneArtifact.title;
+    const {iframe} = createIframe(paneArtifact, {doc: d, placement: "pane", onProbe, guard});
+    paneBody.replaceChildren(iframe);
+  }
+
+  async function openPane(rawSpec, {onProbe = defaultProbe, guard = null} = {}) {
+    const h = G.WaffleNavHost, K = G.WaffleUIKit;
+    const spec = normalizeSpec(rawSpec);
+    paneArtifact = spec;
+    const cmd = G.WaffleProjectSession.command(h, {live: true});
+    const next = await G.WaffleShell.openTool({
+      id: "agent-artifact",
+      title: spec.title,
+      className: "agent-artifact-surface",
+      scope: "any",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      tearable: true,
+      defaultSize: {w: 720, h: 560},
+      minSize: {w: 340, h: 280},
+      isCurrent: cmd.isCurrent,
+      build(ctx) {
+        const d = ctx.doc();
+        const bar = K.el("div", "agent-artifact-pane-bar", null, d);
+        paneTitleEl = K.el("span", "agent-artifact-title", spec.title, d);
+        const btns = K.el("div", "agent-artifact-actions", null, d);
+        btns.append(
+          K.button("Copy HTML", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && copyHtml(paneArtifact)}),
+          K.button("Export HTML…", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && downloadHtml(paneArtifact)})
+        );
+        bar.append(paneTitleEl, btns);
+        paneBody = K.el("div", "agent-artifact-pane-body", null, d);
+        const content = K.el("div", "agent-artifact-pane-root", null, d);
+        content.append(bar, paneBody);
+        paneHost = ctx;
+        paintPane({onProbe, guard});
+        return {content};
+      },
+      onReuse() {
+        paintPane({onProbe, guard});
+        return true;
+      },
+      onClose() {
+        paneHandle = null; paneBody = null; paneTitleEl = null; paneHost = null;
+        pruneDisconnected();
+      }
+    });
+    paneHandle = next;
+    return next;
+  }
+
+  function closePane() { paneHandle?.close?.(); }
+
+  return Object.freeze({
+    CSP_POLICY, MAX_HTML_BYTES, INLINE_CAP_NARROW, INLINE_CAP_WIDE,
+    normalizeSpec, extractFencedArtifacts, readThemeTokens, buildDocument,
+    validateProbeTarget, renderInline, openPane, closePane, pushThemeToAll
+  });
+})();
