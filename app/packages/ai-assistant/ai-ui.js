@@ -846,7 +846,7 @@ globalThis.WaffleAskUI = (() => {
       text: entry.finalText || turn.streamText, hasStaged, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
-    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent Workbench: " + entry.adapter.label}) : null;
+    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent workbench: " + entry.adapter.label}) : null;
     settleTurn(turn, {
       ok: true,
       result: {
@@ -982,7 +982,7 @@ globalThis.WaffleAskUI = (() => {
 
   function renderLocalCliAccessSection() {
     const snippet = Adapters ? Adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = smBtn("Copy external MCP config", () => copyText(snippet, "Copied external MCP config snippet (mcp/server.py)."));
+    const copyBtn = smBtn("Copy external MCP config", () => copyText(snippet, "Copied external MCP config."));
     if (!state?.desktopAgent) {
       return K.section("Local CLI agents", {actions: [copyBtn]},
         K.notice({tone: "info", title: "Desktop app only.",

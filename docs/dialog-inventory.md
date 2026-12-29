@@ -38,7 +38,7 @@ Design rule check results appear in the Messages dock. The Dock surface inventor
 
 ## Tool surfaces
 
-Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
@@ -56,6 +56,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/peec/peec-view.js | tool | 1 | PEEC layout parasitics |
 | app/packages/si/si.js | tool | 1 | Signal integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
+| app/packages/ai-assistant/ai-ui.js | tool | 1 | Agent |
 
 ## Shared shell workflows
 
