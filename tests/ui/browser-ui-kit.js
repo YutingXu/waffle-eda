@@ -1291,7 +1291,7 @@ async function migrationGaps(page) {
   await page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit");
     window.menuButton = K.menuButton("Export", [{label:"Report (HTML)", title:"Every change with its before and after.", run() {}}, {label:"Patch", run() {}},
-      {label:"Gerber", title:"Gerber", run() {}}]);
+      {label:"Gerber", title:"Gerber", run() {}}, {label:"Signal, plane, ".repeat(5) + "signal", run() {}}]);
     // The mark works only on menu entries: a button whose tooltip repeats its whole label stays quiet with it.
     window.marked = K.button("Apply"); window.marked.dataset.tooltip = "Apply"; window.marked.dataset.tooltipDescribe = "";
     window.menuDialog = WaffleShell.dialog({title:"Export", body:[window.menuButton, window.marked], actions:[{label:"Close", role:"dismiss"}]});
@@ -1299,6 +1299,8 @@ async function migrationGaps(page) {
   await page.evaluate(() => window.menuButton.click());
   const entry = page.locator(".nav-menu-item", {hasText:"Report (HTML)"}), plain = page.locator(".nav-menu-item", {hasText:"Patch"});
   await entry.waitFor();
+  // A label too long for its menu ends in "…" inside it; it never runs past the menu's edge.
+  const pastMenu = await page.locator(".nav-menu").first().evaluate(menu => menu.scrollWidth - menu.clientWidth);
   const tip = () => page.evaluate(() => { const t = [...document.querySelectorAll(".ui-tooltip")].find(n => n.getBoundingClientRect().width && getComputedStyle(n).visibility !== "hidden" && getComputedStyle(n).display !== "none"); return t?.textContent || ""; });
   await entry.hover(); await page.waitForTimeout(900); const hovered = await tip();
   await plain.hover(); await page.waitForTimeout(900); const plainHover = await tip();
@@ -1309,7 +1311,7 @@ async function migrationGaps(page) {
   const description = await entry.getAttribute("aria-description");
   await page.keyboard.press("Escape");
   await page.evaluate(() => window.marked.focus()); await page.waitForTimeout(900); const markedFocus = await tip();
-  out.menuTips = {hovered, plainHover, sameHover, sameDescription, markedFocus, keyed, description};
+  out.menuTips = {pastMenu, hovered, plainHover, sameHover, sameDescription, markedFocus, keyed, description};
   await page.evaluate(() => window.menuDialog.close()); await page.mouse.move(0, 0);
   return out;
 }
@@ -2177,7 +2179,7 @@ async function libraryParts(browser, touch) {
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
         lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0, noticeCode:12},
-        menuTips:{hovered:tip, plainHover:"", sameHover:"", sameDescription:null, markedFocus:"", keyed:"Report (HTML) | " + tip, description:tip}},
+        menuTips:{pastMenu:0, hovered:tip, plainHover:"", sameHover:"", sameDescription:null, markedFocus:"", keyed:"Report (HTML) | " + tip, description:tip}},
         "the migrations' defects and options (items 14 and 18 to 32)");
     }
     assert.deepEqual(await enterInNumber(page), {form:{ran:1, open:false}, formNoDefault:{ran:0, open:true}, noForm:{ran:0, open:true}},
@@ -3080,7 +3082,7 @@ function checkNativeActionButtons() {
   const root = path.join(__dirname, "../..");
   const retired = [
     "app/packages/pdn/pdn-view.js", "app/packages/thermal/thermal-view.js", "app/packages/si/si.js", "app/packages/stress/stress.js",
-    "app/shell/project-io-staging/release-ui.js", "app/packages/fab-outputs/fab-profiles.js", "app/packages/pcb-stackup/stackup-ui.js"
+    "app/shell/project-io-staging/release-ui.js", "app/packages/fab-outputs/fab-profiles-ui.js", "app/packages/pcb-stackup/stackup-ui.js"
   ];
   for (const file of retired) {
     const source = fs.readFileSync(path.join(root, file), "utf8");

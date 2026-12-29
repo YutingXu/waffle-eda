@@ -3453,8 +3453,7 @@
     "design"
    ],
    "sources": [
-    "index.html",
-    "packages/fab-outputs/fab-presets.js registerAction"
+    "index.html"
    ],
    "status": "tool",
    "target": "apply_fab_preset"
@@ -7151,8 +7150,8 @@
     "tools"
    ],
    "sources": [
+    "packages/pcb-pours/polygon-pour-ui.js registerAction",
     "packages/pcb-pours/polygon-pour.js menuItem",
-    "packages/pcb-pours/polygon-pour.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",

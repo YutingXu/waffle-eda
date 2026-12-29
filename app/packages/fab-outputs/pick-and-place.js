@@ -1405,7 +1405,7 @@ globalThis.WafflePickAndPlace = (() => {
             size: "sm", doc: domDoc,
             run: () => { state.overrides.splice(idx, 1); renderRules(); renderPreview(); }
           });
-          list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
+          list.append(K.toolbar([K.toolbarField("Match", matchSel), patField, "|", K.toolbarField("Rotation", offField), K.toolbarField("Mode", modeSel), "|", K.toolbarField("Centroid", centroidSel), delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
     }

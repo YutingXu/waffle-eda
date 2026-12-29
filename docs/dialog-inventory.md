@@ -19,7 +19,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel-ui.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
-| app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
+| app/packages/pcb-pours/polygon-pour-ui.js | shell | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
 | app/packages/drc/rules-editor.js | modal | 1 | Rules and Constraints Editor |
@@ -147,8 +147,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/review/review-comments-ui.js | shell | 1 | Add comment to a review |
 | app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
 | app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
-| app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |
-| app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
+| app/packages/fab-outputs/fab-profiles-ui.js | shell | 1 | Fab profiles (Design › Fab profiles… and Apply fab profile…) |
 | app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
 | app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
 | app/packages/fab-outputs/print-ui.js | shell | 1 | Print and Export PDF |

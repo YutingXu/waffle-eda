@@ -1,6 +1,6 @@
 "use strict";
 
-// The output dialogs on the one builder (Export PDF, Print, Apply fab profile, Fab profiles, Fabrication outputs,
+// The output dialogs on the one builder (Export PDF, Print, Fab profiles, Fabrication outputs,
 // Export 3D model, Export Altium project, the IDX notices, Open Altium project): each primary does its own work and
 // no other, Cancel and Escape write nothing, Enter in a field starts no export, and a picked row keeps the focus.
 // Every export answers an edit that lands in it, a cancelled save and a failed one alike (WaffleProjectSession.exportCheck, attempt).
@@ -308,15 +308,15 @@ module.exports = async function outputDialogs(browser) {
     await board(); await VIEWS.close();
     console.log("PASS a changed choice during an export stays said; another tab, document or selection does not stop one");
 
-    // Apply fab profile: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
+    // Fab profiles: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
     const revision = () => page.evaluate(() => WaffleNavHost.revision());
     await run("fab-preset");
     d = top();
     await d.locator("table").first().waitFor();
-    const second = d.getByRole("option").nth(1);
+    const second = d.locator(".ui-manager-side").getByRole("option").nth(1);
     await second.focus();
     await page.keyboard.press("Enter");
-    assert.equal(await d.getByRole("option", {selected: true}).textContent(), await d.getByRole("option").nth(1).textContent());
+    assert.equal(await d.locator(".ui-manager-side").getByRole("option", {selected: true}).textContent(), await d.locator(".ui-manager-side").getByRole("option").nth(1).textContent());
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-selected")), "true", "the picked row keeps the focus");
     await page.keyboard.press("Space");
     // Each vendor group is one list and one tab stop (main had no arrow keys here; every row was a stop): ↓ moves the
@@ -325,7 +325,7 @@ module.exports = async function outputDialogs(browser) {
     await page.keyboard.press("ArrowDown");
     const third = await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent);
     await page.keyboard.press("Enter");
-    assert.equal(await d.getByRole("option", {selected: true}).locator(".ui-row-title").textContent(), third, "↓ then Enter picks the next row");
+    assert.equal(await d.locator(".ui-manager-side").getByRole("option", {selected: true}).locator(".ui-row-title").textContent(), third, "↓ then Enter picks the next row");
     let before = await revision();
     await foot(d).getByRole("button", {name: "Cancel"}).click();
     await closed();
@@ -347,28 +347,21 @@ module.exports = async function outputDialogs(browser) {
     await closed();
     assert.notEqual(await revision(), before, "Apply profile applies");
     assert.equal(await page.evaluate(() => WaffleNavHost.doc().fabPreset.id), "jlcpcb-2l");
-    console.log("PASS Apply fab profile: rows pick by key and keep the focus; Cancel applies nothing, Apply profile applies");
+    console.log("PASS Fab profiles: rows pick by key and keep the focus; Cancel applies nothing, Apply profile applies");
 
-    // Fab profiles: Enter in the Rules select applies nothing; Apply profile applies and keeps the dialog open.
+    // The other command opens the same window: the profile in use is chosen and there is nothing to apply. Enter in the
+    // Rules list applies nothing; a profile without a layer stack applies its rules.
     await run("fabProfiles");
     d = top();
     await d.locator("table").first().waitFor();
     before = await revision();
+    assert.equal(await foot(d).getByRole("button", {name: "Applied"}).isDisabled(), true);
     await d.getByRole("combobox", {name: "How to apply"}).press("Enter");
     await page.keyboard.press("Escape").catch(() => {});
     await settle();
     if (!await d.isVisible()) { await run("fabProfiles"); d = top(); await d.locator("table").first().waitFor(); }
-    assert.equal(await revision(), before, "Enter in the Rules select applies nothing");
-    // The board check sits at the footer's start, neutral, and stays beside a command's message.
-    const boardCheck = d.locator(".ui-split-foot-start > .ui-status-line").first();
-    assert.match(await boardCheck.textContent(), /board/);
-    assert.equal(await boardCheck.getAttribute("data-tone"), null, "the board check is neutral");
-    assert.equal(await d.getByRole("combobox", {name: "How to apply"}).inputValue(), "replace");
-    const checked = await boardCheck.textContent();
-    await foot(d).getByRole("button", {name: "Apply profile"}).click();
-    await d.getByRole("status").filter({hasText: /^Applied\./}).waitFor();
-    assert.notEqual(await revision(), before, "Apply profile applies");
-    assert.match(await boardCheck.textContent(), /board/, "the board check stays after Apply: " + checked);
+    assert.equal(await revision(), before, "Enter in the Rules list applies nothing");
+    assert.equal(await d.getByRole("combobox", {name: "How to apply"}).inputValue(), "merge");
     await page.keyboard.press("Escape");
     await closed();
 
@@ -380,7 +373,7 @@ module.exports = async function outputDialogs(browser) {
     assert.ok(edited.traces > 0 && edited.drills > 0);
     assert.notDeepEqual(original.opening, edited.opening);
     assert.deepEqual(edited.opening, [1.75, 1.75], "JLCPCB zero mask expansion on the 1.75 mm pad");
-    console.log("PASS Fabrication outputs after both profile applications: ZIP contains copper, drills and updated mask");
+    console.log("PASS Fabrication outputs after the profile is applied: ZIP contains copper, drills and updated mask");
 
     await run("fabProfiles");
     await d.locator("table").first().waitFor();
@@ -398,7 +391,7 @@ module.exports = async function outputDialogs(browser) {
     assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog")), "the focus stays in the dialog after Delete");
     await page.keyboard.press("Escape");
     await closed();
-    console.log("PASS Fab profiles: Enter applies nothing, Apply profile applies and stays open, the board check stays, a named or deleted profile keeps the focus on a row");
+    console.log("PASS Fab profiles: Enter applies nothing, a profile in use has nothing to apply, a named or deleted profile keeps the focus on a row");
 
     // With two boards, choosing the other one renames the dialog after it: Fabrication outputs and Export 3D model.
     await page.evaluate(async () => {

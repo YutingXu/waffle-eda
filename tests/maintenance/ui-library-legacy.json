@@ -6,7 +6,6 @@
   "dialog | app/packages/drc/rules-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/library-panel-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/onboarding-compat/vscode-keys.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-pours/polygon-pour-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/prefs.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/workbench/start-page.js |  | hand-built <dialog>": 1

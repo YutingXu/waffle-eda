@@ -14,7 +14,6 @@
   "app/packages/editor-tools/logo-creator.js": 2,
   "app/packages/editor-tools/paste-special.js": 1,
   "app/packages/editor-tools/signals-panel-ui.js": 1,
-  "app/packages/fab-outputs/fab-presets.js": 1,
   "app/packages/fab-outputs/ipc356.js": 1,
   "app/packages/fab-outputs/pick-and-place.js": 1,
   "app/packages/fab-outputs/print.js": 1,

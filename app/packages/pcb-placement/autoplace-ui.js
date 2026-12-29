@@ -114,7 +114,6 @@ globalThis.WaffleAutoplaceUI = (() => {
     return d;
   }
 
-  const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
     const cmd = WaffleProjectSession.command(h);
     const PL = globalThis.WafflePlanePlanner;
@@ -122,7 +121,7 @@ globalThis.WaffleAutoplaceUI = (() => {
     const K = await WaffleLazy.need("WaffleUIKit");
     let planned;
     try { await PL.ready(); if (!cmd.isCurrent()) return null; planned = PL.plan(cmd.doc, cmd.defs, {project: cmd.project}); } catch (e) { h.info?.(e.message); return null; }
-    const layers = [...new Set(planned.assignments.map(a => a.layer))], color = l => LAYER_COLORS[Math.max(0, layers.indexOf(l)) % LAYER_COLORS.length];
+    const {color} = globalThis.WafflePCBAppearance;
     const rows = planned.assignments.map(a => {
       const swatch = K.dot(); swatch.style.setProperty("--swatch", color(a.layer));
       return K.checkbox(a.layer + " · " + a.net + (a.region === "local" ? " (local)" : ""), {checked: !a.exists, disabled: !!a.exists, meta: swatch,

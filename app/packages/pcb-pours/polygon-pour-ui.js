@@ -6,6 +6,16 @@ globalThis.WafflePolygonPourUI=(()=>{
     apply,pourOutcome,repouredText,repourHint,repour:solve,onFill,affected,svgPath,defaultNet,copperBefore}=globalThis.WafflePolygonPour,{pourOrder}=globalThis.WafflePCBPours;
   const finite=Number.isFinite,appearance=()=>globalThis.WafflePCBAppearance;
 
+  // The names of a pour's settings and of their choices: the Pours panel (pour-manager-ui.js) uses them too.
+  const word=(globalThis.WaffleI18n||{define:m=>k=>m[k]}).define({
+    "pours.f.name":"Name","pours.f.net":"Net","pours.f.layer":"Layer","pours.f.order":"Pour order","pours.f.clearance":"Clearance",
+    "pours.f.board_edge":"Board edge","pours.f.connect":"Connect pads","pours.f.connect_vias":"Connect vias","pours.f.fill":"Fill mode",
+    "pours.f.dead":"Remove dead copper","pours.f.island_area":"Min island area","pours.f.necks":"Min neck width",
+    "pours.f.arc":"Arc approximation","pours.f.min_prim":"Min primitive length","pours.f.rules":"Rules","pours.f.off":"Off",
+    "pours.fill.solid":"Solid","pours.fill.hatched":"Hatched","pours.fill.outline":"Outline",
+    "pours.style.auto":"Auto","pours.style.relief":"Relief connect","pours.style.direct":"Direct connect","pours.style.none":"No connect",
+    "pours.no_net":"No net"
+  });
   // ---------------------------------------------------------------- dialog
   function el(tag,attrs={},...kids){
     const n=document.createElement(tag);
@@ -47,133 +57,90 @@ globalThis.WafflePolygonPourUI=(()=>{
     const S=settings(base);
     const fmt=v=>A?.units?A.units.value(v,unit):+(+v).toFixed(4);
     const parse=t=>A?.units?A.units.parse(t,unit):Number(t);
-    const fields=new Map();
-    const length=(key,label,opts={})=>{
-      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:opts.blank&&S[key]==null?"":fmt(S[key]??0),placeholder:opts.placeholder||"","aria-label":label,"aria-description":unit});
-      fields.set(key,{input,kind:"length",label,blank:opts.blank});
-      return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:unit})));
+    const K=globalThis.WaffleUIKit,fields=new Map();
+    // A field and its caption are one library property row; its unit is inside the field.
+    const typed=(key,kind,label,value,more)=>{
+      const box=K.field({value,label,...more}),input=box.matches("input")?box:box.querySelector("input");
+      input.inputMode="decimal";if(more?.unit)input.setAttribute("aria-description",more.unit);
+      fields.set(key,{input,kind,label,blank:more?.placeholder!=null});return K.propRow(label,box);
     };
-    const number=(key,label,area)=>{
-      const suffix=area?unit+"²":undefined;
-      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:String(area?A.units.fromMm2(+S[key],unit):+(+S[key]).toFixed(6)),"aria-label":label,"aria-description":suffix||undefined});
-      fields.set(key,{input,kind:area?"area":"number",label});
-      if(!suffix)return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),input);
-      return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:suffix})));
+    // placeholder: what an empty field stands for.
+    const length=(key,label,placeholder)=>typed(key,"length",label,placeholder!=null&&S[key]==null?"":fmt(S[key]??0),{unit,placeholder});
+    const choice=(key,label,options,onChange=refresh)=>{
+      const input=K.select(options,{value:String(S[key]),label,onChange});fields.set(key,{input,kind:"choice",label});return K.propRow(label,input);
     };
-    const choice=(key,label,options,cls="")=>{
-      const select=el("select",{class:"ui-field","aria-label":label});
-      for(const [v,t] of options)select.add(new Option(t,String(v)));
-      select.value=String(S[key]);fields.set(key,{input:select,kind:"choice",label,options});
-      return el("label",{class:"ui-prop-row pp-field"+(cls?" "+cls:"")},el("span",{text:label}),select);
+    const segments=(key,label,options,onChange=refresh)=>{
+      const group=K.segmented(options,{value:String(S[key]),label,onChange});
+      fields.set(key,{input:{get value(){return group.querySelector("[aria-checked=true]").value;},set value(v){group.select(v);}},kind:"choice",label});
+      return K.propRow(label,group);
     };
-    const segChoice=(key,label,options,onChange)=>{
-      let cur=String(S[key]);
-      const grp=el("div",{class:"ui-segmented",role:"radiogroup","aria-label":label});
-      const btns=options.map(([v,t])=>{
-        const b=el("button",{class:"ui-segment",type:"button",role:"radio","aria-checked":String(String(v)===cur),text:t});
-        b.onclick=()=>{cur=String(v);btns.forEach(([val,btn])=>{btn.setAttribute("aria-checked",String(String(val)===cur));btn.tabIndex=String(val)===cur?0:-1;});onChange?.();};
-        b.tabIndex=String(v)===cur?0:-1;grp.append(b);return [v,b];
-      });
-      fields.set(key,{input:{get value(){return cur;},set value(v){cur=String(v);btns.forEach(([val,btn])=>{btn.setAttribute("aria-checked",String(String(val)===cur));btn.tabIndex=String(val)===cur?0:-1;});}},kind:"choice",label,options});
-      return el("div",{class:"ui-prop-row pp-field"},el("span",{text:label}),grp);
-    };
-    const check=(key,label)=>{
-      const input=el("input",{class:"ui-checkbox",type:"checkbox",checked:!!S[key]});fields.set(key,{input,kind:"bool",label});
-      return el("label",{class:"ui-checkbox-row pp-check"},input,el("span",{text:label}));
+    const check=(key,label,onChange=refresh)=>{
+      const row=K.checkbox(label,{checked:!!S[key],onChange});fields.set(key,{input:row.querySelector("input"),kind:"bool",label});return row;
     };
     const nets=netNames(ctx.doc,ctx.defs);if(S.net&&!nets.includes(S.net))nets.unshift(S.net);
-    const name=el("input",{class:"ui-field",type:"text",value:S.name||"","aria-label":"Name",placeholder:"Polygon"});
+    const name=K.field({value:S.name||"",label:word("pours.f.name"),placeholder:"Polygon"});
     const preview=el("div",{class:"pp-preview","aria-label":"Pour preview"});
-    const previewBadge=el("span",{class:"ui-overlay-label"});
-    const status=el("p",{class:"pp-status",role:"status"});
-    const layerDot=el("span",{class:"ui-dot"});
-    const setLayerSwatch=l=>{const c=appearance()?.color?.(l);if(c)layerDot.style.setProperty("--swatch",c);else layerDot.style.removeProperty("--swatch");};
-    setLayerSwatch(S.layer);
-    const layerLabel=el("span",{text:WaffleLayers.name(S.layer)||S.layer});
-    const layerBadge=el("span",{class:"ui-badge"},layerDot,layerLabel);
-    const netBadge=el("span",{class:"ui-badge","data-tone":S.net?"accent":undefined,text:S.net||"No Net"});
-    const orderSub=el("span",{class:"pp-order-sub",text:"Order #"+S.pourIndex});
-    const safe=fn=>()=>{try{fn();}catch(e){status.textContent=e.message||String(e);status.dataset.kind="error";}};
-    const refresh=()=>safe(()=>run(read()))();
+    const previewBadge=K.overlayLabel(""),status=el("p",{class:"pp-status",role:"status"}),problem=el("div",{class:"pp-problem"});
+    // One notice says what is wrong: a value that cannot be used, or what the engine warns of.
+    const tell=(tone,text)=>problem.replaceChildren(...text?[K.notice({tone,text,live:true})]:[]);
+    const layerDot=K.dot(),layerLabel=el("span"),layerBadge=el("span",{class:"ui-badge"},layerDot,layerLabel),netBadge=K.badge("");
+    const showWhere=()=>{
+      const l=fields.get("layer").input.value,n=fields.get("net").input.value,c=appearance()?.color?.(l);
+      layerLabel.textContent=WaffleLayers.name(l)||l;if(c)layerDot.style.setProperty("--swatch",c);else layerDot.style.removeProperty("--swatch");
+      netBadge.textContent=n||word("pours.no_net");if(n)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;
+    };
+    const safe=fn=>()=>{try{return fn();}catch(e){tell("danger",e.message||String(e));return false;}};
+    function refresh(){safe(()=>{run(read());})();}
     // Per-pad decisions grouped by style, with the reason and an override.
     let overrides={...S.connectOverrides};
-    const connectView=el("details",{class:"pp-connect",open:true});
-    const STYLE_NAMES={direct:"Direct connect",relief:"Relief connect",none:"No connect"};
+    const connectView=el("div"),STYLE_NAMES={direct:word("pours.style.direct"),relief:word("pours.style.relief"),none:word("pours.style.none")};
+    let connectOpen=true;
     function showConnections(list){
       const counts={direct:0,relief:0,none:0};for(const d of list)counts[d.style]++;
-      const summary=el("summary",{class:"pp-conn-summary ui-disclosure-marker"},
-        el("strong",{text:"Pad Connections"}),
-        el("span",{class:"ui-badge","data-tone":counts.direct?"accent":undefined,text:counts.direct+" direct"}),
-        el("span",{class:"ui-badge",text:counts.relief+" relief"}),
-        ...(counts.none?[el("span",{class:"ui-badge",text:counts.none+" none"})]:[]),
-        ...(Object.keys(overrides).length?[el("span",{class:"ui-badge","data-tone":"warning",text:Object.keys(overrides).length+" overridden"})]:[]),
-        el("span",{class:"pp-conn-hint",text:"Per-pad overrides"}));
-      WaffleUI.labelBy(summary.firstElementChild,connectView,summary);
-      connectView.replaceChildren(summary);
-      if(!list.length){connectView.append(el("p",{class:"pp-note",text:fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."}));return;}
-      const table=el("table",{class:"ui-table pp-table"}),head=el("tr");
-      WaffleUI.labelBy(summary.firstElementChild,table);
-      for(const h of ["Pad","Kind","Why","Spokes","Override"])head.append(el("th",{text:h}));
-      const tbody=el("tbody");table.append(el("thead",{},head),tbody);
-      let shown=0;
-      for(const style of ["direct","relief","none"]){
-        const group=list.filter(d=>d.style===style);if(!group.length)continue;
-        tbody.append(el("tr",{class:"pp-group"},el("th",{colSpan:5,text:STYLE_NAMES[style]+" ("+group.length+")"})));
-        for(const d of group){
-          if(++shown>400)break;
-          const sel=el("select",{class:"ui-field","aria-label":"Override for "+d.label});
-          for(const [v,t] of [["","Default"],["relief","Relief"],["direct","Direct"],["none","No connect"]])sel.add(new Option(t,v));
-          sel.value=overrides[d.key]||"";
-          sel.onchange=safe(()=>{if(sel.value)overrides[d.key]=sel.value;else delete overrides[d.key];run(read());});
-          // The reason over its detail line: the hint, if any, and where the style comes from.
-          const detail=el("span",{class:"ui-row-detail"},el("span",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
-          if(d.hint)detail.prepend(d.hint+" · ");
-          const why=el("td",{class:"pp-why"},el("span",{class:"ui-row-text"},el("span",{class:"ui-row-title",text:d.reason}),detail));
-          const tr=el("tr",{},el("td",{class:"pp-pad",text:d.label}),el("td",{text:{th:"TH pad",smd:"SMD pad",via:"Via"}[d.kind]}),why,
-            el("td",{class:"pp-num",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},el("label",{class:"ui-field-row"},sel)));
-          if(d.source==="override")tr.dataset.override="";
-          tbody.append(tr);
+      const changed=Object.keys(overrides).length,rows=[];
+      const fill=()=>{
+        if(!list.length)return K.empty({text:fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."});
+        for(const style of ["direct","relief","none"]){
+          const group=list.filter(d=>d.style===style);if(!group.length)continue;
+          rows.push(el("tr",{class:"pp-group"},el("th",{colSpan:5,text:STYLE_NAMES[style]+" · "+group.length})));
+          for(const d of group){
+            if(rows.length>400)break;
+            const sel=K.select([["","Default"],["relief","Relief"],["direct","Direct"],["none","No connect"]],{value:overrides[d.key]||"",label:"Override for "+d.label,
+              onChange:v=>{if(v)overrides[d.key]=v;else delete overrides[d.key];refresh();}});
+            // The reason over its detail line: the hint, if any, and where the style comes from.
+            const source={auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source];
+            rows.push(el("tr",{},el("td",{text:d.label}),el("td",{text:{th:"TH pad",smd:"SMD pad",via:"Via"}[d.kind]}),
+              el("td",{},el("span",{class:"ui-row-text"},el("span",{class:"ui-row-title",text:d.reason}),el("span",{class:"ui-row-detail",text:(d.hint?d.hint+" · ":"")+source}))),
+              el("td",{class:"is-number",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},sel)));
+          }
         }
-      }
-      connectView.append(el("div",{class:"pp-table-wrap"},table));
-      if(shown>400)connectView.append(el("p",{class:"pp-note",text:"Showing the first 400 pads."}));
+        return el("div",{class:"pp-table-wrap"},el("table",{class:"ui-table pp-table"},
+          el("thead",{},el("tr",{},...["Pad","Kind","Why","Spokes","Override"].map((h,i)=>el("th",{class:i===3?"is-number":null,text:h})))),el("tbody",{},...rows)));
+      };
+      const body=fill();
+      connectView.replaceChildren(K.section("Pad connections",{collapsible:true,open:connectOpen,note:rows.length>400?"Showing the first 400 pads.":undefined,actions:[
+        K.badge(counts.direct+" direct",counts.direct?"accent":undefined),K.badge(counts.relief+" relief"),
+        ...counts.none?[K.badge(counts.none+" none")]:[],...changed?[K.badge(changed+" overridden","warning")]:[]]},body));
+      connectView.firstElementChild.addEventListener("toggle",e=>{connectOpen=e.currentTarget.open;});
     }
-    const section=(title,...rows)=>el("section",{class:"ui-section pp-section"},el("div",{class:"ui-section-head"},el("h3",{class:"ui-section-title",text:title})),el("div",{class:"pp-rows"},...rows));
-    const pair=(a,b)=>el("div",{class:"pp-inline-2"},a,b);
-    let fillMode=S.fillMode||"solid";
-    const fillModes=[["solid","Solid (Copper)"],["hatched","Hatched (Tracks)"],["outline","Outline Only"]];
-    const fillSeg=el("div",{class:"ui-segmented pp-fill-seg",role:"radiogroup","aria-label":"Fill mode"});
-    const solidOnlyRows=[
-      pair(number("islandAreaThreshold","Min island",true),length("neckWidth","Remove necks",{blank:true,placeholder:"Off"})),
-      pair(length("arcApproximation","Arc approx."),length("minPrimLength","Min primitive"))
-    ];
-    const hatchTrackRow=length("hatchWidth","Track width");
-    const hatchPitchRow=length("hatchPitch","Grid size");
-    const hatchAngleWrap=el("div",{class:"pp-inline-2"},segChoice("hatchAngle","Hatch angle",[[45,"45°"],[90,"90°"],[0,"0°"]],refresh));
-    const hatchRows=el("div",{class:"pp-rows pp-hatch-rows"},pair(hatchTrackRow,hatchPitchRow),hatchAngleWrap);
+    const pair=(...rows)=>el("div",{class:"pp-pair"},...rows);
+    // The rows that only one fill mode uses.
+    const solidRows=[typed("islandAreaThreshold","area",word("pours.f.island_area"),String(A.units.fromMm2(+S.islandAreaThreshold,unit)),{unit:unit+"²"}),
+      length("neckWidth",word("pours.f.necks"),word("pours.f.off")),length("arcApproximation",word("pours.f.arc")),length("minPrimLength",word("pours.f.min_prim"))];
+    const trackRow=length("hatchWidth","Track width"),hatchRows=[length("hatchPitch","Grid size"),segments("hatchAngle","Hatch angle",[[45,"45°"],[90,"90°"],[0,"0°"]])];
+    const fillMode=()=>fields.get("fillMode").input.value;
     const syncFillMode=()=>{
-      for(const [m,b] of fillBtns){b.setAttribute("aria-checked",String(fillMode===m));b.tabIndex=fillMode===m?0:-1;}
-      for(const r of solidOnlyRows)r.hidden=fillMode!=="solid";
-      hatchRows.hidden=fillMode==="solid";
-      hatchPitchRow.hidden=fillMode!=="hatched";
-      hatchAngleWrap.hidden=fillMode!=="hatched";
+      const mode=fillMode();
+      for(const r of solidRows)r.hidden=mode!=="solid";
+      trackRow.hidden=mode==="solid";
+      for(const r of hatchRows)r.hidden=mode!=="hatched";
     };
-    const fillBtns=fillModes.map(([m,label])=>{
-      const b=el("button",{class:"ui-segment",type:"button",role:"radio","aria-checked":String(fillMode===m),text:label});
-      b.onclick=()=>{fillMode=m;syncFillMode();refresh();};fillSeg.append(b);return [m,b];
-    });
-    const head=el("header",{class:"pp-head"},
-      el("h2",{class:"ui-dialog-title",text:"Polygon pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
-    const layerRow=choice("layer","Layer",copperLayers(ctx.doc,ctx.defs).map(l=>[l,WaffleLayers.name(l)]));
-    const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
-    const orderRow=number("pourIndex","Pour order","");
-    const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
-    const deadCopperRow=check("removeDeadCopper","Remove dead copper");
+    const fillRow=segments("fillMode",word("pours.f.fill"),["solid","hatched","outline"].map(m=>[m,word("pours.fill."+m)]),()=>{syncFillMode();refresh();});
     // Internal plane (powerPlane), on a Plane-type inner layer (or the layer an imported plane is on):
     // antipads and thermals start at the drill. A plane with reliefs of its own (pad, via; Altium's)
     // uses them at 45°, so the relief rows show and edit those and the angle row hides; without them
     // it uses the rows' pour reliefs.
-    const planeRow=check("powerPlane","Internal plane"),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
+    const planeRow=check("powerPlane","Internal plane",()=>{syncPlane();refresh();}),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
     const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null;
     const planeOK=()=>{const l=fields.get("layer").input.value;return !!S.powerPlane&&l===S.layer||planeLayer(ctx.doc,l,ctx.defs);};
     let planeShown=false;
@@ -183,37 +150,21 @@ globalThis.WafflePolygonPourUI=(()=>{
       if(show!==planeShown)for(const [k,g] of Object.entries(RELIEF)){const f=fields.get(k),v=show?planeGroup[g]:S[k];f.input.value=f.kind==="length"?fmt(v):String(v);}
       planeShown=show;angleRow.hidden=show;
     };
-    const padStyleRow=choice("connectStyle","Pads",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]]);
-    const viaStyleRow=choice("viaConnectStyle","Vias",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]]);
-    const angleRow=segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh);
-    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=WaffleLayers.name(v);syncPlane();refresh();});
-    fields.get("powerPlane").input.addEventListener("change",()=>{syncPlane();refresh();});
-    fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
-    fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
-    for(const k of ["pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle"])fields.get(k).input.addEventListener("change",refresh);
-    const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon pour"},
-      head,
-      el("div",{class:"pp-body ui-dialog-body"},
-        el("div",{class:"pp-left"},
-          el("div",{class:"pp-preview-wrap"},preview,status),
-          section("Properties",
-            el("label",{class:"ui-prop-row pp-field"},el("span",{text:"Name"}),name),
-            layerRow,planeRow,netRow,orderRow),
-          section("Net Options",
-            pourOverRow,
-            deadCopperRow)),
-        el("div",{class:"pp-right"},
-          section("Fill Mode",
-            fillSeg,
-            pair(length("clearance","Clearance",{blank:true,placeholder:"Rules"}),length("boardClearance","Board edge")),
-            ...solidOnlyRows,
-            hatchRows),
-          section("Thermal Relief & Connections",
-            pair(padStyleRow,viaStyleRow),
-            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]],refresh),angleRow),
-            pair(length("reliefConductorWidth","Spoke width"),length("reliefAirGap","Air gap")))),
-        connectView));
-    syncFillMode();syncPlane();
+    const styles=order=>order.map(k=>[k,word("pours.style."+k)]),angleRow=segments("reliefAngle","Angle",[[90,"90°"],[45,"45°"]]);
+    const settingsView=el("div",{class:"pp-columns"},
+      el("div",{},el("div",{class:"pp-figure"},preview,status,problem),
+        K.section("Properties",{},K.propRow(word("pours.f.name"),name),
+          choice("layer",word("pours.f.layer"),copperLayers(ctx.doc,ctx.defs).map(l=>[l,WaffleLayers.name(l)]),()=>{showWhere();syncPlane();refresh();}),planeRow,
+          choice("net",word("pours.f.net"),[["",word("pours.no_net")],...nets.map(n=>[n,n])],()=>{showWhere();refresh();}),
+          typed("pourIndex","number",word("pours.f.order"),String(+(+S.pourIndex).toFixed(6)))),
+        K.section("Net options",{},choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]),
+          check("removeDeadCopper",word("pours.f.dead")))),
+      el("div",{},
+        K.section("Fill",{},fillRow,pair(length("clearance",word("pours.f.clearance"),word("pours.f.rules")),length("boardClearance",word("pours.f.board_edge")),...solidRows,trackRow,...hatchRows)),
+        K.section("Thermal relief and connections",{},
+          pair(choice("connectStyle",word("pours.f.connect"),styles(["auto","relief","direct","none"])),choice("viaConnectStyle",word("pours.f.connect_vias"),styles(["auto","direct","relief","none"])),
+            length("reliefConductorWidth","Spoke width"),length("reliefAirGap","Air gap"),segments("reliefEntries","Spokes",[[2,"2"],[4,"4"]]),angleRow))));
+    syncFillMode();syncPlane();showWhere();
     fields.get("pourOverSameNet").input.value=String(!!S.pourOverSameNet);
     function read(){
       const out={name:name.value.trim()};
@@ -245,13 +196,13 @@ globalThis.WafflePolygonPourUI=(()=>{
         out.powerPlane=plane;
       }else out.powerPlane=undefined;
       if(out.reliefConductorWidth<=0&&out.connectStyle==="relief")throw Error("Spoke width must be greater than zero.");
-      if(out.arcApproximation<=0)throw Error("Arc approx. must be greater than zero.");
+      if(out.arcApproximation<=0)throw Error("Arc approximation must be greater than zero.");
       if(out.clearance===null)out.clearance=undefined;
       out.connectOverrides=Object.keys(overrides).length?{...overrides}:undefined;
-      out.fillMode=fillMode;out.hatchAngle=+out.hatchAngle;
-      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Remove necks needs a width up to "+A.units.format(5,unit)+".");
-      if(out.fillMode==="outline"&&!(out.hatchWidth>0))throw Error("Outline Only needs a Track width above zero.");
-      if(out.fillMode==="hatched"&&!(out.hatchWidth>0&&out.hatchWidth<out.hatchPitch))throw Error("Hatch Track width must be above zero and below the Grid size.");
+      out.hatchAngle=+out.hatchAngle;
+      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Min neck width needs a width up to "+A.units.format(5,unit)+".");
+      if(out.fillMode==="outline"&&!(out.hatchWidth>0))throw Error("An outline needs a track width above zero.");
+      if(out.fillMode==="hatched"&&!(out.hatchWidth>0&&out.hatchWidth<out.hatchPitch))throw Error("The hatch track width must be above zero and below the grid size.");
       return out;
     }
     function draft(values){
@@ -277,23 +228,22 @@ globalThis.WafflePolygonPourUI=(()=>{
       const r=Math.max(b[2]-b[0],b[3]-b[1])*.006+.05;
       for(const d of decisions){if(!d.at)continue;const c=document.createElementNS(ns,"circle");
         c.setAttribute("cx",String(d.at[0]));c.setAttribute("cy",String(d.at[1]));c.setAttribute("r",String(r));c.setAttribute("class","pp-mark pp-"+d.style);svg.append(c);}
-      previewBadge.textContent=p.layer+" · "+(p.fillMode==="hatched"?"Hatched":p.fillMode==="outline"?"Outline":"Solid");
+      previewBadge.textContent=p.layer+" · "+word("pours.fill."+(p.fillMode||"solid"));
       preview.replaceChildren(svg,previewBadge);
     }
     function run(values){
       const p=draft(values),stats={},{doc}=ctx;
       const regions=pour(doc,ctx.defs,p,{project:ctx.project,unit,poured:copperBefore(doc,p),stats});
       showPreview(regions,p,stats.connections||[]);showConnections(stats.connections||[]);
-      status.textContent=regions.length+" region"+(regions.length===1?"":"s")+" · "+(stats.deadIslands||0)+" dead island"+(stats.deadIslands===1?"":"s")+" removed · "+Math.round(stats.ms||0)+" ms";
-      if(stats.warning){status.textContent+=" · Warning: "+stats.warning;status.dataset.kind="warning";}else delete status.dataset.kind;
+      const removed=stats.deadIslands||0;
+      status.textContent=regions.length+" region"+(regions.length===1?"":"s")+" · "+removed+" dead island"+(removed===1?"":"s")+" removed";
+      tell("warning",stats.warning);
       return regions;
     }
-    const button=(text,fn,variant)=>{const b=el("button",{class:"ui-button",type:"button",text});if(variant)b.dataset.variant=variant;b.onclick=safe(fn);return b;};
-    dlg.append(el("div",{class:"pp-foot"},
-      button("Preview",()=>run(read())),
-      el("div",{class:"ui-dialog-actions pp-foot-actions"},
-        button("Cancel",()=>dlg.close()),
-        button("Pour",()=>{
+    const d=globalThis.WaffleShell.dialog({title:"Polygon pour",size:"large",labelWidth:120,className:"polygon-pour-dialog",badges:[layerBadge,netBadge],body:[settingsView,connectView],actions:[
+      {label:"Preview",role:"utility",run:()=>{refresh();return false;}},
+      {label:"Cancel",role:"dismiss"},
+      {label:"Pour",role:"primary",default:false,run:safe(()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           if(!unchanged())throw Error("The polygon pour changed. Reopen its properties.");
@@ -312,17 +262,13 @@ globalThis.WafflePolygonPourUI=(()=>{
             only=affected(doc,[item.id],defs);
             result=apply(doc,defs,{project:ctx.project,only});
           },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
-          if(accepted===false)return;
+          if(accepted===false)return false;
           const n=pourOutcome(result).regions;
           const warn=Object.values(result?.stats?.polygons||{}).map(x=>x.warning).filter(Boolean);
-          ctx.info?.(repouredText(result,"Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):"")));
-          dlg.close();
-        },"primary"))));
-    dlg.addEventListener("close",()=>dlg.remove(),{once:true});
-    document.body.append(dlg);
+          ctx.info?.(repouredText(result,"Polygon poured · "+n+" region"+(n===1?"":"s")+(warn.length?" · Warning: "+warn.join(" "):"")));
+        })}]});
     refresh();
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction:false}); dlg.showModal();
-    return dlg;
+    return d;
   }
 
   // Opens it on the board in front of host: o = {polygon}, or {outline, layer} for a new pour.
@@ -365,7 +311,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
     if(!r)return;
-    const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
+    const name=p=>p.name||((p.net||word("pours.no_net"))+" on "+p.layer),more=only.length-picked.length;
     host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
   }
   if(typeof document!=="undefined")WaffleNavCommon.ready(host=>host.registerAction("repour-selected",()=>repourSelected(host)));
@@ -381,5 +327,5 @@ globalThis.WafflePolygonPourUI=(()=>{
     open(Object.assign(ctx, {unit: project.units, layer, outline: doc.outline.map(p => [...p])}));
   }
 
-  return Object.freeze({open,openOn,command,repour,finishPours,repourSelected});
+  return Object.freeze({word,open,openOn,command,repour,finishPours,repourSelected});
 })();

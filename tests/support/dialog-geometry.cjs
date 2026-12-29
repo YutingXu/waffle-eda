@@ -277,10 +277,9 @@ const CUT_LEFTOVERS = {
     ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
     ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
-    ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
+    ["Fab profiles · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
     ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
-    ["Panelize", "Check against", "a long option; its tooltip shows it in full"],
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
   ],
   docks:[
@@ -657,6 +656,9 @@ function measureParts(root) {
     const margin = parseFloat(getComputedStyle(empty).marginInlineStart), inset = empty.getBoundingClientRect().left - margin - pane.getBoundingClientRect().left - pane.clientLeft;
     result.push({kind:"empty state off the content edge", label:empty.textContent.trim().slice(0, 40), actual:inset > .5 ? margin : 8 - margin, expected:0});
   }
+  // Several messages are the lines of one notice (docs/ui-library.md, Notice), not notices one on another.
+  for (const notice of root.querySelectorAll(".ui-notice + .ui-notice")) if (visible(notice))
+    result.push({kind:"notices stacked", label:notice.textContent.trim().slice(0, 40), actual:1, expected:0});
   return result;
 }
 const partGaps = scope => scope.evaluate(measureParts);

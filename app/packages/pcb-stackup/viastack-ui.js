@@ -24,7 +24,7 @@ globalThis.WaffleViaStackUI = (() => {
     const node = el("div", null, "ui-split-workspace vs-editor"), side = el("div", null, "ui-workspace-controls"), blocks = el("div");
     const stage = el("div", null, "ui-workspace-stage");
     const stageChip = K.badge("");
-    const well = el("div", null, "ui-cad-well vs-section", {"data-face":"paper"}), metrics = el("div", null, "ui-stat-grid vs-metrics"), msgs = el("div", null, "vs-msgs", {"aria-live":"polite"});
+    const well = el("div", null, "ui-cad-well vs-section", {"data-face":"paper"}), metrics = el("div", null, "ui-stat-grid vs-metrics"), msgs = el("div", null, null, {"aria-live":"polite"});
     stage.append(K.section("Cross-section", {actions:[stageChip]}, well, metrics), msgs);
     if (opt.header) blocks.append(opt.header);
     side.append(blocks); node.append(side, stage);
@@ -63,10 +63,18 @@ globalThis.WaffleViaStackUI = (() => {
         metric("Aspect ratio", Number.isFinite(r.aspect) ? r.aspect.toFixed(2) + ":1" : "—", r.aspect > r.maxAspect + EPS),
         metric("Annular ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
         metric("Barrel", u.fmt(r.depth), false));
-      const tone = {error:"danger", warning:"warning", info:"info"};
-      const notes = r.messages.map(m => K.notice({tone:tone[m.level] || m.level, text:Waffle.units.told(m, "text", u.unit)}));
-      if (!r.messages.some(m => m.level !== "info")) notes.unshift(K.notice({tone:"success", text:"No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1)."}));
-      msgs.replaceChildren(...notes);
+      // One notice, the most severe first; what is said of several layers is said once and lists them.
+      const tone = {error:"danger", warning:"warning", info:"info"}, levels = Object.keys(tone), said = new Map();
+      for (const m of r.messages) {
+        const text = Waffle.units.told(m, "text", u.unit), [before, after] = m.layer ? text.split(" on " + m.layer + " ") : [text], key = JSON.stringify([m.level, before, after]);
+        if (!said.has(key)) said.set(key, {level:m.level, before, after, layers:[]});
+        if (after != null) said.get(key).layers.push(m.layer);
+      }
+      const lines = [...said.values()].sort((a, b) => levels.indexOf(a.level) - levels.indexOf(b.level));
+      const words = lines.map(m => m.after == null ? m.before : m.before + " on " + new Intl.ListFormat("en-GB").format(m.layers) + " " + m.after);
+      const clean = !lines.some(m => m.level !== "info");
+      if (clean) words.unshift("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).");
+      msgs.replaceChildren(K.notice({tone:clean ? "success" : tone[lines[0].level], ...(words.length > 1 ? {items:words} : {text:words[0]})}));
       table();
     }
     // Dimensions and span.

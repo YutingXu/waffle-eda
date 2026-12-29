@@ -137,7 +137,10 @@ globalThis.WaffleStackupUI = (() => {
     if (start.derived) {const b = K.badge("Default stack", "accent"); b.title = "Default stack · not yet saved with this board"; badges.unshift(b);}
     const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…", size:"sm"});
     const presetsBtn = K.menuButton("Presets", () => view ? [1, 2].map(n => ({label:"Flex · " + n + " layer" + (n > 1 ? "s" : "") + " (" + sharedRows(n).map(keyOfRow).join(", ") + ")", run:() => useFlexPreset(n)}))
-      : PRESETS.map(p => ({label:p.label, run:() => usePreset(p.id)})), {title:"Apply a preset stack"});
+      : PRESETS.map(p => {
+        const [count, order] = p.label.split(" · "), planes = p.kinds.filter(k => k === "Plane").length;
+        return {label:count + (planes ? " · " + WaffleI18n.plural(planes, "plane") : ""), title:order, run:() => usePreset(p.id)};
+      }), {title:"Apply a preset stack"});
     const TABS = [["stackup", "Stackup"], ["vias", "Via types"], ["impedance", "Impedance"], ["regions", "Board regions"]];
     const panels = Object.fromEntries(TABS.map(([id]) => [id, el("div", null, "stk-panel stk-panel-" + id)]));
     // Each tab's commands sit on the dialog's toolbar band; the band shows the front tab's.
@@ -1222,19 +1225,14 @@ globalThis.WaffleStackupUI = (() => {
     // Impedance tab: profiles (Altium's Impedance tab), solved live from the edited stack.
     const TYPE_LABEL = {single:"Single-ended", diff:"Differential", cpw:"Coplanar (CPWG)", "cpw-diff":"Coplanar differential"};
     const QUALITY_LABEL = {fast:"Fast", normal:"Normal", fine:"Fine"};
-    const impList = el("div", null, "ui-list stk-imp-list", {role:"listbox", "aria-label":"Impedance profiles"});
-    const impMain = el("div", null, "stk-imp-main");
-    // The per-layer table and the cross-section span the whole tab under the profile list and form.
-    const impWide = el("div", null, "stk-imp-wide");
-    const newType = K.select(Object.entries(TYPE_LABEL), {label:"New profile type"});
-    const addBtn = button("Add profile · Single-ended", () => addProfile(newType.value), "", "Add an impedance profile of the type chosen on the left", {variant:"quiet", size:"sm"});
-    newType.onchange = () => {addBtn.textContent = "Add profile · " + TYPE_LABEL[newType.value];};
-    const delProfile = button("Delete profile", () => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance();}, "", "Delete the selected profile", {variant:"quiet", size:"sm"});
-    tools.impedance.push(newType, addBtn, sep(), delProfile);
-    const impBody = el("div", null, "stk-imp");
-    const impSide = el("div", null, "stk-imp-side"); impSide.append(impList);
-    impBody.append(impSide, impMain, impWide);
-    panels.impedance.append(impBody, K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.")));
+    let impList = el("div");
+    const impAdd = WaffleNavCommon.actionMenu(K.iconButton("plus", "Add profile", {size:"sm"}), Object.entries(TYPE_LABEL).map(([type, label]) => K.button(label, {run:() => addProfile(type)})));
+    const impDelete = K.iconButton("delete", "Delete profile", {size:"sm", run:() => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance(); if (!profile) impMain.querySelector("button").focus();}});
+    const impSide = el("div", null, "ui-manager-side"), impMain = el("div", null, "ui-manager-detail");
+    impSide.append(K.section("Profiles", {quiet:true, actions:[impDelete, impAdd]}, impList));
+    const impPane = el("div", null, "ui-manager-main"); impPane.append(impMain);
+    panels.impedance = el("div", null, "ui-split-manager stk-imp"); panels.impedance.append(impSide, impPane);
+    const impAbout = K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile."));
 
     // Dialog-local 2D field solver caches and async worker orchestrator.
     const fieldMemo = new Map();   // fieldSignature -> packed field result
@@ -1512,6 +1510,8 @@ globalThis.WaffleStackupUI = (() => {
       const H = band.reduce((s, l) => s + hOf(l), 0) + 34, out = svg("svg", {viewBox:"0 0 " + W + " " + H, class:"stk-xsec", role:"img", "aria-label":"Cross-section of " + p.name + " on " + g.key});
       const diff = p.type.includes("diff"), cop = p.type.startsWith("cpw"), w = v.width, s = v.gap || 0, gg = v.ground || 0;
       const span = (diff ? 2 * w + s : w) + (cop ? 2 * (gg + w * 1.2) : 3 * w), sx = (W - X0 - 20) / span, cx = X0 + (W - X0 - 20) / 2;
+      // The dimensions go over every band, the ones drawn after the signal layer too.
+      const dims = [];
       let y = 14;
       for (const l of band) {
         const h = hOf(l), signal = layers.indexOf(l) === at, ref = l.key && (l.key === g.refTop || l.key === g.refBottom);
@@ -1524,55 +1524,59 @@ globalThis.WaffleStackupUI = (() => {
           const left = diff ? cx - (s / 2 + w) * sx : cx - w / 2 * sx;
           trace(left, w * sx); if (diff) trace(cx + s / 2 * sx, w * sx);
           if (cop) {const gx = (diff ? (s / 2 + w + gg) : (w / 2 + gg)) * sx; out.append(svg("rect", {x:X0, y, width:cx - gx - X0, height:t, class:"stk-x-plane"}), svg("rect", {x:cx + gx, y, width:W - 20 - cx - gx, height:t, class:"stk-x-plane"}));}
-          out.append(svg("text", {x:left + w * sx / 2, y:y - 3, class:"stk-x-dim", "text-anchor":"middle"}, "W " + show(w)));
-          if (diff) out.append(svg("text", {x:cx, y:y + t + 11, class:"stk-x-dim", "text-anchor":"middle"}, "S " + show(s)));
-          if (cop) out.append(svg("text", {x:cx + (diff ? (s / 2 + w + gg / 2) : (w / 2 + gg / 2)) * sx, y:y + t + 11, class:"stk-x-dim", "text-anchor":"middle"}, "G " + show(gg)));
+          dims.push(svg("text", {x:left + w * sx / 2, y:y - 3, class:"stk-x-dim", "text-anchor":"middle"}, "W " + show(w)));
+          if (diff) dims.push(svg("text", {x:cx, y:y + t + 11, class:"stk-x-dim", "text-anchor":"middle"}, "S " + show(s)));
+          if (cop) dims.push(svg("text", {x:cx + (diff ? (s / 2 + w + gg / 2) : (w / 2 + gg / 2)) * sx, y:y + t + 11, class:"stk-x-dim", "text-anchor":"middle"}, "G " + show(gg)));
         }
         y += h;
       }
-      out.append(svg("text", {x:W - 20, y:H - 6, class:"stk-x-dim", "text-anchor":"end"}, g.structure === "stripline" ? "H1 " + show(g.h1) + " · H2 " + show(g.h2) + " · T " + show(g.t) : "H " + show(g.h) + " · T " + show(g.t) + (g.cover ? " · cover " + show(g.cover.t) : "")));
+      out.append(...dims, svg("text", {x:W - 20, y:H - 6, class:"stk-x-dim", "text-anchor":"end"}, g.structure === "stripline" ? "H1 " + show(g.h1) + " · H2 " + show(g.h2) + " · T " + show(g.t) : "H " + show(g.h) + " · T " + show(g.t) + (g.cover ? " · cover " + show(g.cover.t) : "")));
       return out;
     }
-    function paintImpedance(opts = {}) {
-      impList.replaceChildren();
-      for (const p of profiles) {
-        // A library list row: the profile, then its type and target as the detail.
-        const b = el("button", null, "ui-row stk-imp-item"), text = el("span", null, "ui-row-text"); b.type = "button";
-        b.onclick = () => {if (profile !== p) {profile = p; profileRow = null; fieldRun = null; cancelFieldSolve(); paintImpedance();}};
-        b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(p === profile));
-        text.append(el("span", p.name, "ui-row-title"), el("span", TYPE_LABEL[p.type] + " · " + p.target + " Ω ±" + p.tolerance + " %", "ui-row-detail"));
-        b.append(text);
-        if (p.solver === "field-solver") b.append(el("span", "2D", "ui-badge ui-row-meta", {"data-tone":"accent", title:"2D Field Solver"}));
-        impList.append(b);
-      }
-      impMain.replaceChildren(); impWide.replaceChildren();
+    // Its fields write to the chosen profile. The solve is asked for apart from the drawing, which may wait for what is being typed.
+    function paintImpedance({skipAutoSolve = false, immediate = false} = {}) {
+      K.redraw(panels.impedance, drawImpedance, () => [profile?.id || "", profile]);
+      if (!skipAutoSolve && profile?.solver === "field-solver") scheduleFieldSolve(profile, {mode:"field", immediate});
+    }
+    function drawImpedance() {
+      const rows = profiles.map(p => {
+        const solver = p.solver === "field-solver" ? K.badge("2D", "accent") : null;
+        if (solver) solver.title = "2D field solver";
+        const row = K.row({title:p.name, detail:p.target + " Ω ±" + p.tolerance + " % · " + TYPE_LABEL[p.type], meta:solver, selected:p === profile});
+        row.dataset.key = p.id;
+        return row;
+      });
+      const shownList = impList;
+      impList = K.list(rows, {label:"Impedance profiles", followFocus:true, onSelect:row => {
+        if (profile.id === row.dataset.key) return;
+        profile = profiles.find(p => p.id === row.dataset.key); profileRow = null; cancelFieldSolve(); paintImpedance();
+        impList.querySelector("[aria-selected=true]").focus();
+      }});
+      impList.classList.add("ui-manager-side-list"); shownList.replaceWith(impList);
+      impMain.replaceChildren();
       solverStatusNode = null;
-      impSide.hidden = !profiles.length; delProfile.disabled = !profile;
+      impSide.hidden = !profiles.length;
       if (!profile) {impMain.append(K.empty({title:"No impedance profiles yet", text:"Add one, then point Width or Differential pairs routing rules at it.", centred:true,
-        actions:[K.button("Add profile", {size:"sm", run:() => addProfile(newType.value)})]})); return;}
+        actions:[K.button("Add profile", {size:"sm", run:() => addProfile("single")})]})); return;}
       let st = null;
-      try {st = draft();} catch (error) {impMain.append(el("p", "Fix the layer stack to calculate impedance: " + error.message, "stk-warn")); return;}
+      try {st = draft();} catch (error) {impMain.append(K.notice({tone:"danger", title:"Fix the layer stack to calculate impedance", text:error.message})); return;}
       const p = profile, isField = p.solver === "field-solver", quality = SOLVER_QUALITIES.includes(p.solverQuality) ? p.solverQuality : "normal";
-      const form = el("div", null, "stk-imp-form");
-      const field = (label, input, suffix) => {const f = el("label", null, "stk-field"); input.classList.add("ui-field"); f.append(el("span", label)); const box = el("span", null, "stk-field-box"); box.append(input); if (suffix) box.append(el("span", suffix, "stk-unit")); f.append(box); return f;};
-      const name = el("input", null, "stk-text", {type:"text", "aria-label":"Profile name"}); name.value = p.name;
-      name.onchange = () => {p.name = name.value.trim().slice(0, 80) || p.name; changed(); paintImpedance();};
-      const type = el("select", null, "stk-select", {"aria-label":"Profile type"});
-      for (const [k, v] of Object.entries(TYPE_LABEL)) option(type, k, v, k === p.type);
-      type.onchange = () => {p.type = type.value; changed(); paintImpedance();};
-      const num = (value, label, set, lo, hi, u) => {const i = el("input", null, "stk-num", {type:"text", inputmode:"decimal", "aria-label":label});i.dataset.numericUnit=u;i.value = String(value);
-        i.onchange = () => {const x = Number(i.value); if (!(x >= lo && x <= hi)) {say(label + ": enter a value from " + lo + " to " + hi + ".", "error"); i.value = String(value); return;} set(x); say(""); changed(); paintImpedance();}; return i;};
-      const stackSel = el("select", null, "stk-select", {"aria-label":"Substack"});
-      for (const s of substacks(st)) option(stackSel, s.id, s.name, s.id === (p.stack || "main"));
-      stackSel.onchange = () => {if (stackSel.value === "main") delete p.stack; else p.stack = stackSel.value; changed(); paintImpedance();};
-      const dispSel = el("select", null, "stk-select", {"aria-label":"Dielectric dispersion"});
-      for (const [dk, dl] of [["", "Layer default"], ["djordjevic-sarkar", "Djordjevic-Sarkar"], ["table", "Tabular"], ["static", "Static"]]) option(dispSel, dk, dl, (p.dispersion || "") === dk);
-      dispSel.onchange = () => {if (!dispSel.value) delete p.dispersion; else p.dispersion = dispSel.value; changed(); paintImpedance();};
-      form.append(field("Name", name), field("Type", type), field("Target", num(p.target, "Target impedance in ohms", x => {p.target = x;}, 1, 1000,"Ω"), "Ω"),
-        field("Tolerance", num(p.tolerance, "Tolerance in percent", x => {p.tolerance = x;}, 0, 100,"%"), "%"),
-        field("Freq", num(p.freq ?? 1, "Evaluation frequency in GHz", x => {p.freq = x;}, 0.001, 1000, "GHz"), "GHz"),
-        field("Dispersion", dispSel), field("Substack", stackSel));
-      impMain.append(form);
+      const edited = () => {changed(); paintImpedance();};
+      const num = (caption, value, unit, label, set, lo, hi) => {
+        const box = K.field({value, unit, label}), i = box.querySelector("input"); i.inputMode = "decimal"; i.dataset.numericUnit = unit;
+        i.onchange = () => {const x = Number(i.value); if (!(x >= lo && x <= hi)) {say(label + ": enter a value from " + lo + " to " + hi + ".", "error"); i.value = String(value); return;} set(x); say(""); edited();};
+        return K.propRow(caption, box);
+      };
+      const name = K.field({value:p.name, label:"Profile name"}), pairs = (...rows) => {const box = el("div", null, "stk-imp-form"); box.append(...rows); return box;};
+      name.onchange = () => {p.name = name.value.trim().slice(0, 80) || p.name; edited();};
+      impMain.append(K.section("Profile", {}, pairs(K.propRow("Name", name),
+        K.propRow("Type", K.select(Object.entries(TYPE_LABEL), {value:p.type, label:"Profile type", onChange:v => {p.type = v; edited();}})),
+        num("Target", p.target, "Ω", "Target impedance in ohms", x => {p.target = x;}, 1, 1000),
+        num("Tolerance", p.tolerance, "%", "Tolerance in percent", x => {p.tolerance = x;}, 0, 100),
+        num("Frequency", p.freq ?? 1, "GHz", "Evaluation frequency in GHz", x => {p.freq = x;}, 0.001, 1000),
+        K.propRow("Dispersion", K.select([["", "Layer default"], ["djordjevic-sarkar", "Djordjevic-Sarkar"], ["table", "Tabular"], ["static", "Static"]],
+          {value:p.dispersion || "", label:"Dielectric dispersion", onChange:v => {if (v) p.dispersion = v; else delete p.dispersion; edited();}})),
+        K.propRow("Substack", K.select(substacks(st).map(s => [s.id, s.name]), {value:p.stack || "main", label:"Substack", onChange:v => {if (v === "main") delete p.stack; else p.stack = v; edited();}})))));
 
       const cleaned = (st.impedanceProfiles || []).find(x => x.id === p.id), sub = substacks(st).find(s => s.id === (p.stack || "main")) || substacks(st)[0];
       const subKeys = sub.layers.filter(isCopper).map(l => l.key), subRows = subKeys.map(k => copperRows()[copperRows().findIndex(r => keyOfRow(r) === k)]).filter(Boolean);
@@ -1593,53 +1597,40 @@ globalThis.WaffleStackupUI = (() => {
         if (on && isField && !(entry.width > 0) && v && !v.error && v.solver === "field-solver" && !v.stale && v.width > 0) autoSolvedCount++;
       }
 
-      // Solver control bar (Altium-style solver & quality selector + actions + live status).
-      const solverBar = el("div", null, "stk-toolbar stk-solver-bar", {role:"toolbar", "aria-label":"Impedance solver options"});
-      const solverSeg = segmented("Impedance solver", [
+      // The solver, its quality and its commands; what it is doing is the section's status.
+      solverStatusNode = el("div", null, "ui-status-line stk-solver-status", {role:"status", "aria-live":"polite"});
+      const rerun = mode => {fieldRun = null; cancelFieldSolve(); solveProfileField(p, {mode, force:true});}, solver = [], commands = [];
+      solver.push(K.propRow("Model", segmented("Impedance solver", [
         ["closed-form", "Closed-form", "Fast analytical quasi-static models"],
-        ["field-solver", "2D Field Solver", "Graded-mesh 2D finite-volume Laplace field solver"]
+        ["field-solver", "2D field solver", "Graded-mesh 2D finite-volume Laplace field solver"]
       ], isField ? "field-solver" : "closed-form", next => {
         if (next === "field-solver") {p.solver = "field-solver"; if (!SOLVER_QUALITIES.includes(p.solverQuality)) p.solverQuality = "normal";}
         else delete p.solver;
         fieldRun = null; changed(); paintImpedance({immediate:true});
-      });
-      solverBar.append(el("span", "Solver", "stk-label"), solverSeg);
+      })));
       if (isField) {
-        const qualSeg = segmented("Field solver quality", [
-          ["fast", "Fast", "Coarser graded mesh (~10 ms/layer)"],
-          ["normal", "Normal", "Balanced accuracy (~20–100 ms/layer)"],
-          ["fine", "Fine", "High-resolution mesh (~150–800 ms/layer)"]
-        ], quality, next => {
+        solver.push(K.propRow("Quality", segmented("Field solver quality", [["fast", "Fast", "Coarser graded mesh"], ["normal", "Normal", "Balanced accuracy"], ["fine", "Fine", "High-resolution mesh"]], quality, next => {
           p.solverQuality = next; fieldRun = null; changed(); paintImpedance({immediate:true});
-        });
-        const reSolveBtn = button("Re-solve", () => {fieldRun = null; cancelFieldSolve(); solveProfileField(p, {mode:"field", force:true});}, "", "Re-run the 2D field solver for every enabled layer", {size:"sm", ariaLabel:"Re-solve"});
-        const applyBtn = button("Apply solved widths", () => applySolvedWidths(p, st, cleaned, subRows), "", "Lock the 2D field-solved widths into the layer table", {size:"sm", ariaLabel:"Apply solved widths"});
-        applyBtn.disabled = solving || !autoSolvedCount;
-        solverBar.append(el("span", null, "stk-sep"), el("span", "Quality", "stk-label"), qualSeg, el("span", null, "stk-sep"), reSolveBtn, applyBtn);
-      } else {
-        const cmpBtn = button("Compare 2D", () => {fieldRun = null; cancelFieldSolve(); solveProfileField(p, {mode:"compare", force:true});}, "", "Compare each enabled layer against the 2D field solver", {size:"sm", ariaLabel:"Compare 2D"});
-        solverBar.append(el("span", null, "stk-sep"), cmpBtn);
-      }
-      solverStatusNode = el("div", null, "ui-status-line stk-solver-status", {role:"status", "aria-live":"polite"});
+        })));
+        commands.push(K.button("Re-solve", {size:"sm", title:"Re-run the 2D field solver for every enabled layer", run:() => rerun("field")}),
+          K.button("Apply solved widths", {size:"sm", title:"Lock the 2D field-solved widths into the layer table", disabled:solving || !autoSolvedCount, run:() => applySolvedWidths(p, st, cleaned, subRows)}));
+      } else commands.push(K.button("Compare 2D", {size:"sm", title:"Compare each enabled layer against the 2D field solver", run:() => rerun("compare")}));
       if (activeRun && activeRun.text) setSolverStatus(activeRun.text, activeRun.tone, solving);
       else if (isField && needsFieldSolve) setSolverStatus("2D field solve queued…", "", true);
       else if (isField) setSolverStatus("2D field · " + QUALITY_LABEL[quality], "success", false);
-      solverBar.append(solverStatusNode);
-      impMain.append(solverBar);
-
-      if (activeRun && activeRun.notice) {
-        const notice = el("div", activeRun.notice, "ui-notice stk-solver-notice", {"data-tone":activeRun.tone || "danger", role:"alert"});
-        impMain.append(notice);
-      }
+      if (activeRun?.notice) solver.push(K.notice({tone:activeRun.tone || "danger", text:activeRun.notice, live:true}));
+      impMain.append(K.section("Solver", {actions:[solverStatusNode, ...commands]}, ...solver));
 
       const t = el("table", null, "ui-table stk-table stk-imp-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
       const fHeader = round(cleaned?.freq ?? p.freq ?? 1, 4);
-      for (const h of ["On", "Layer", "Reference above", "Reference below", "Width", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @" + fHeader + " GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
+      for (const [h, title] of [["On"], ["Layer"], ["Width"], diff && ["Gap"], cop && ["Ground gap"], [diff ? "Zdiff" : "Z0"], ["Delay"], !(diff && cop) && ["Loss", "Loss @" + fHeader + " GHz"]].filter(Boolean)) th.append(el("th", h, null, {scope:"col", ...title ? {title} : null}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb);
       let shown = null, shownCmp = null;
+      if (!subRows.includes(profileRow)) profileRow = subRows.find(r => p.layers.get(r)?.enabled !== false && p.layers.has(r)) || null;
+      const showLayer = r => {profileRow = r; paintImpedance({skipAutoSolve:true});};
       for (const r of subRows) {
         const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false, tr = el("tr", null, "stk-row");
-        tr.setAttribute("aria-selected", String(r === profileRow));
+        tr.dataset.key = key; tr.setAttribute("aria-selected", String(r === profileRow));
         const v = resolved.get(r) || null;
         const fErr = isField && v?.fieldSig ? fieldErrors.get(v.fieldSig) || null : null;
         const cKey = !isField && v && !v.error && v.geom ? compareKey(v, quality) : null;
@@ -1649,47 +1640,28 @@ globalThis.WaffleStackupUI = (() => {
           (isField && v?.fieldSig && (activeRun?.pendingSigs?.has(v.fieldSig) || (v.stale && !fErr && (!v.error || v.unreachable)))) ||
           (!isField && cKey && activeRun?.pendingSigs?.has(cKey))
         );
-        if (on && !profileRow) profileRow = r;
         if (r === profileRow && v && !v.error && !fErr) {shown = v; shownCmp = cmp;}
-        tr.onclick = e => {if (profileRow !== r && !["INPUT", "SELECT", "BUTTON"].includes(e.target.tagName)) {profileRow = r; paintImpedance({skipAutoSolve:true});}};
-        const box = el("input", null, null, {type:"checkbox", "aria-label":"Use " + r.layer.name});
+        tr.tabIndex = r === profileRow ? 0 : -1;
+        tr.onclick = e => {if (profileRow !== r && !["INPUT", "SELECT", "BUTTON"].includes(e.target.tagName)) showLayer(r);};
+        tr.onkeydown = e => {
+          const next = e.target === tr && {ArrowDown:1, ArrowUp:-1}[e.key], to = next && subRows[subRows.indexOf(r) + next];
+          if (next) e.preventDefault();
+          if (to) {showLayer(to); impMain.querySelector(".stk-imp-table [aria-selected=true]")?.focus();}
+        };
+        const box = el("input", null, "ui-checkbox", {type:"checkbox", "aria-label":"Use " + r.layer.name});
         box.checked = on; box.onchange = () => {if (box.checked) p.layers.set(r, {...(entry || {}), enabled:true, etch:entry?.etch || 0}); else p.layers.delete(r); profileRow = r; changed(); paintImpedance();};
-        const c0 = el("td"); c0.append(box); tr.append(c0, el("td", r.layer.name + " (" + key + ")"));
-        const refs = [0, 1].map(side => {
-          const s = el("select", null, "stk-select", {"aria-label":(side ? "Reference below " : "Reference above ") + r.layer.name});
-          option(s, "auto", "Adjacent"); option(s, "none", "None");
-          const idx = subKeys.indexOf(key);
-          for (const k of side ? subKeys.slice(idx + 1) : subKeys.slice(0, idx)) {const rr = copperRows().find(x => keyOfRow(x) === k); option(s, String(rr.uid), rr.layer.name);}
-          const cur = entry?.reference ? entry.reference[side] : undefined;
-          s.value = cur === undefined ? "auto" : cur === null ? "none" : String(cur.uid);
-          s.disabled = !on;
-          s.onchange = () => {
-            const val = x => x === "auto" ? undefined : x === "none" ? null : copperRows().find(rr => String(rr.uid) === x);
-            const pick = [refsSel[0].value, refsSel[1].value];
-            if (pick.every(x => x === "auto")) delete entry.reference;
-            else {
-              const adj = globalThis.WaffleImpedance?.geometry?.(sub.layers, key);
-              const auto = adj ? [adj.refTop, adj.refBottom].map(k => k ? copperRows().find(rr => keyOfRow(rr) === k) : null) : [null, null];
-              entry.reference = pick.map((x, i) => x === "auto" ? auto[i] : val(x));
-            }
-            changed(); paintImpedance();
-          };
-          const td = el("td"); td.append(s); tr.append(td); return s;
-        });
-        const refsSel = refs;
+        const c0 = el("td"), model = el("span", null, "ui-row-detail"), named = el("span", null, "ui-row-text"), c1 = el("td"); c0.append(box);
+        // The layer over its model: what the row's values come from.
+        named.append(el("span", r.layer.name + " (" + key + ")", "ui-row-title"), model); c1.append(named); tr.append(c0, c1);
         const lenInput = (f, label, placeholder) => {
           const box = K.field({value:entry?.[f] > 0 ? show(entry[f]) : "", unit, label:label + " " + r.layer.name, placeholder, disabled:!on}), i = box.querySelector("input");
           i.inputMode = "decimal"; i.dataset.unit = unit;
           i.onchange = () => {const s = i.value.trim(); if (!s) delete entry[f]; else {const x = parse(s); if (!(x > 0 && x <= 100)) {say(label + ": enter a length.", "error"); return;} entry[f] = round(x);} say(""); changed(); paintImpedance();};
           const td = el("td"); td.append(box); tr.append(td);
         };
-        lenInput("width", "Width", v?.solved && v.width ? show(v.width) : "auto");
+        lenInput("width", "Width", v?.solved && v.width ? show(v.width) : "Auto");
         if (diff) lenInput("gap", "Gap", v?.gap ? show(v.gap) : "");
         if (cop) lenInput("ground", "Ground gap", v?.ground ? show(v.ground) : "");
-        const etch = el("input", null, "stk-num", {type:"text", inputmode:"decimal", "aria-label":"Etch factor " + r.layer.name}); etch.value = entry?.etch ? String(entry.etch) : ""; etch.placeholder = "none"; etch.disabled = !on;
-        etch.onchange = () => {const x = Number(etch.value || 0); if (!(x >= 0 && x <= 100)) {say("Etch factor: enter 0 (rectangular) to 100.", "error"); return;} entry.etch = x; changed(); paintImpedance();};
-        const te = el("td"); te.append(etch); tr.append(te);
-
         const errText = fErr || v?.error && A.units.told(v, "error", unit) || null;
         const R = v?.result, ok = !fErr && v && !v.error && R;
         const cellState = errText && !isPending ? "error" : isPending || (isField && v?.stale) ? "stale" : null;
@@ -1697,46 +1669,56 @@ globalThis.WaffleStackupUI = (() => {
         const zc = markCell(el("td", ok ? R.z.toFixed(1) + "\u00a0Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
         if (errText) zc.title = errText;
         tr.append(zc);
-        if (diff) tr.append(markCell(el("td", ok && Number.isFinite(R.zodd) && Number.isFinite(R.zeven) ? R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) : ""), cellState));
-        tr.append(
-          markCell(el("td", ok && Number.isFinite(R.eeff) ? R.eeff.toFixed(3) : ""), cellState),
-          markCell(el("td", ok && Number.isFinite(R.delay) ? R.delay.toFixed(2) + " ps/mm" : ""), cellState),
-          markCell(el("td", ok && Number.isFinite(R.loss?.total) ? (R.loss.total * 1000).toFixed(1) + " dB/m" : ""), cellState)
-        );
-        const mc = markCell(el("td", null, errText && !isPending ? "stk-warn" : "stk-muted"), cellState);
-        if (isPending) {
-          mc.textContent = isField ? "Solving 2D…" : "Comparing 2D…";
-        } else if (errText) {
-          mc.textContent = errText;
-          mc.title = errText;
-        } else if (ok) {
-          mc.append(el("span", R.model));
-          if (v.solver === "field-solver" && Number.isFinite(v.deltaPct)) {
-            mc.append(el("span", " (" + fmtDelta(v.deltaPct) + ")", "stk-imp-delta"));
-          } else if (cmp && v.z > 0) {
-            const cmpDelta = (cmp.z - v.z) / v.z * 100;
-            mc.append(el("span", " · 2D " + cmp.z.toFixed(1) + " Ω (" + fmtDelta(cmpDelta) + ")", "stk-imp-delta"));
-          } else if (cErr) {
-            mc.append(el("span", " · 2D err", "stk-warn"));
-            mc.title = cErr;
-          }
+        tr.append(markCell(el("td", ok && Number.isFinite(R.delay) ? R.delay.toFixed(2) + " ps/mm" : ""), cellState));
+        if (!(diff && cop)) tr.append(markCell(el("td", ok && Number.isFinite(R.loss?.total) ? (R.loss.total * 1000).toFixed(1) + " dB/m" : ""), cellState));
+        if (errText && !isPending) model.classList.add("stk-warn");
+        if (isPending) model.textContent = isField ? "Solving 2D…" : "Comparing 2D…";
+        else if (errText) model.textContent = model.title = errText;
+        else if (ok) {
+          model.textContent = R.model;
+          if (v.solver === "field-solver" && Number.isFinite(v.deltaPct)) model.append(" (" + fmtDelta(v.deltaPct) + ")");
+          else if (cmp && v.z > 0) model.append(" · 2D " + cmp.z.toFixed(1) + " Ω (" + fmtDelta((cmp.z - v.z) / v.z * 100) + ")");
+          else if (cErr) {model.append(" · the 2D comparison failed"); model.title = cErr;}
         }
-        tr.append(mc);
+        if (!model.textContent) model.remove();
         tb.append(tr);
       }
-      impWide.append(t);
+      impMain.append(K.section("Layers", {}, t));
+      const entry = profileRow && p.layers.get(profileRow), layerParts = [];
+      if (entry && entry.enabled !== false) {
+        // The references and the etch factor of the layer chosen in the table.
+        const r = profileRow, key = keyOfRow(r), at = subKeys.indexOf(key), other = k => copperRows().find(x => keyOfRow(x) === k);
+        const refs = [0, 1].map(side => {
+          const cur = entry.reference?.[side];
+          return K.select([["auto", "Adjacent"], ["none", "None"], ...(side ? subKeys.slice(at + 1) : subKeys.slice(0, at)).map(k => [other(k).uid, other(k).layer.name])],
+            {value:cur === undefined ? "auto" : cur === null ? "none" : cur.uid, label:(side ? "Reference below " : "Reference above ") + r.layer.name, onChange:() => {
+              const pick = refs.map(s => s.value);
+              if (pick.every(x => x === "auto")) delete entry.reference;
+              else {
+                const adj = globalThis.WaffleImpedance?.geometry?.(sub.layers, key), auto = adj ? [adj.refTop, adj.refBottom].map(k => k ? other(k) : null) : [null, null];
+                entry.reference = pick.map((x, i) => x === "auto" ? auto[i] : x === "none" ? null : copperRows().find(rr => String(rr.uid) === x));
+              }
+              edited();
+            }});
+        });
+        const etch = K.field({value:entry.etch ? String(entry.etch) : "", placeholder:"None", label:"Etch factor " + r.layer.name}); etch.inputMode = "decimal";
+        etch.onchange = () => {const x = Number(etch.value || 0); if (!(x >= 0 && x <= 100)) {say("Etch factor: enter 0 (rectangular) to 100.", "error"); return;} entry.etch = x; edited();};
+        layerParts.push(pairs(K.propRow("Reference above", refs[0]), K.propRow("Reference below", refs[1]), K.propRow("Etch factor", etch)));
+      }
       if (shown) {
         const xs = el("div", null, "stk-xsec-wrap"); xs.append(crossSection(sub, p, shown));
-        const facts = el("dl", null, "stk-imp-values"), row = (k, val) => facts.append(el("dt", k), el("dd", val));
+        const facts = el("div", null, "stk-imp-values"), row = (k, val) => facts.append(K.propRow(k, val));
         const R = shown.result;
         row("Width range for ±" + p.tolerance + " %", show(shown.minWidth) + " – " + show(shown.maxWidth) + " " + unit);
         if (shown.window < p.tolerance) row("DRC warns outside ±" + round(shown.window, 2) + " %", show(shown.warnMinWidth) + " – " + show(shown.warnMaxWidth) + " " + unit);
         if (diff) row("Gap range", show(shown.minGap) + " – " + show(shown.maxGap) + " " + unit);
+        if (diff && Number.isFinite(R.zodd) && Number.isFinite(R.zeven)) row("Zodd / Zeven", R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) + " Ω");
+        if (Number.isFinite(R.eeff)) row("Effective Dk (εeff)", R.eeff.toFixed(3));
         if (Number.isFinite(R.zcommon)) row("Zcommon", R.zcommon.toFixed(1) + " Ω");
         const lc = R.loss?.conductor ?? R.loss?.alpha_c, ld = R.loss?.dielectric ?? R.loss?.alpha_d;
         if (Number.isFinite(lc) && Number.isFinite(ld)) {
           const fRow = round(R.loss?.fGHz ?? R.loss?.freq ?? cleaned?.freq ?? p.freq ?? 1, 4);
-          row("Loss @" + fRow + " GHz", (lc * 1000).toFixed(2) + " conductor + " + (ld * 1000).toFixed(2) + " dielectric dB/m");
+          row("Loss @" + fRow + " GHz", ((lc + ld) * 1000).toFixed(2) + " dB/m (" + (lc * 1000).toFixed(2) + " conductor + " + (ld * 1000).toFixed(2) + " dielectric)");
         }
         if (shown.solver === "field-solver") {
           if (shown.closedForm && Number.isFinite(shown.deltaPct)) {
@@ -1749,11 +1731,11 @@ globalThis.WaffleStackupUI = (() => {
             row("Kb / Kf", (R.kb * 100).toFixed(2) + " % / " + (R.kf * 100).toFixed(2) + " %" + (Number.isFinite(R.kfPsPerMm) ? " (" + R.kfPsPerMm.toFixed(3) + " ps/mm)" : ""));
           }
           if (R.mesh) {
-            row("Mesh", R.mesh.nx + " × " + R.mesh.ny + " · " + R.mesh.iterations + " iters" + (Number.isFinite(R.ms) ? " · " + R.ms + " ms" : ""));
+            row("Mesh", R.mesh.nx + " × " + R.mesh.ny + " · " + R.mesh.iterations + " iterations");
           }
         } else if (shownCmp && shown.z > 0) {
           const cmpDelta = (shownCmp.z - shown.z) / shown.z * 100;
-          row("2D Field Solver", shownCmp.z.toFixed(1) + " Ω (" + fmtDelta(cmpDelta) + " vs closed-form · εeff " + shownCmp.eeff.toFixed(3) + " · " + shownCmp.delay.toFixed(2) + " ps/mm)");
+          row("2D field solver", shownCmp.z.toFixed(1) + " Ω (" + fmtDelta(cmpDelta) + " vs closed-form · εeff " + shownCmp.eeff.toFixed(3) + " · " + shownCmp.delay.toFixed(2) + " ps/mm)");
           if (Number.isFinite(shownCmp.c) && Number.isFinite(shownCmp.l)) {
             row("C / L (2D)", shownCmp.c.toFixed(4) + " pF/mm · " + shownCmp.l.toFixed(3) + " nH/mm");
           }
@@ -1761,16 +1743,14 @@ globalThis.WaffleStackupUI = (() => {
             row("Kb / Kf (2D)", (shownCmp.kb * 100).toFixed(2) + " % / " + (shownCmp.kf * 100).toFixed(2) + " %");
           }
           if (shownCmp.mesh) {
-            row("Mesh (2D)", shownCmp.mesh.nx + " × " + shownCmp.mesh.ny + " · " + shownCmp.mesh.iterations + " iters" + (Number.isFinite(shownCmp.ms) ? " · " + shownCmp.ms + " ms" : ""));
+            row("Mesh (2D)", shownCmp.mesh.nx + " × " + shownCmp.mesh.ny + " · " + shownCmp.mesh.iterations + " iterations");
           }
         }
         if (Array.isArray(R.warnings) && R.warnings.length) row("Note", R.warnings.join(" "));
-        xs.append(facts); impWide.append(xs);
+        layerParts.push(xs, facts);
       }
-
-      if (!opts.skipAutoSolve && isField && needsFieldSolve) {
-        scheduleFieldSolve(p, {mode:"field", immediate:!!opts.immediate});
-      }
+      if (layerParts.length) impMain.append(K.section(profileRow.layer.name, {}, ...layerParts));
+      impMain.append(impAbout);
     }
 
     // Board regions tab: the regions, bend lines and stiffeners.

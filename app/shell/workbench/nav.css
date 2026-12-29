@@ -159,6 +159,9 @@ dialog [hidden] + .palette-insert-launch {display:none}
   background:var(--panel);color:var(--ink);border-top:1px solid var(--app);font-size:var(--fs-12)}
 .pl-panel[hidden] {display:none}
 .pl-head input {padding:0 6px}
+.pl-set {display:flex;align-items:center;gap:var(--s-6);max-inline-size:100%}
+.pl-set > :is(select,input) {min-inline-size:0}
+.pl-set[hidden] {display:none}
 .pl-apply {white-space:nowrap}
 .pl-grid {flex:1 1 auto;min-height:0;overflow:auto;outline-offset:-2px}
 .pl-grid:focus-visible {outline:1px solid var(--focus)}
