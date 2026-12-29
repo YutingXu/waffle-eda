@@ -362,7 +362,7 @@ namespace Waffle.Windows
                     var errT = new Thread(() => stderr = Drain(p.StandardError.BaseStream, req.Cap, ref errTrunc));
                     outT.Start(); errT.Start();
                     bool timedOut = !p.WaitForExit(req.TimeoutMs);
-                    if (timedOut) { Kill(p); p.WaitForExit(5000); }
+                    if (timedOut) { KillProcessTree(p, 5000); p.WaitForExit(5000); }
                     outT.Join(5000); errT.Join(5000);
                     truncated = outTrunc || errTrunc;
                     var files = new List<object>(); long budget = req.Cap;
