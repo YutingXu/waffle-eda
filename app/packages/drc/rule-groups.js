@@ -143,7 +143,7 @@ globalThis.WaffleRuleGroups = (() => {
     return {set: s, rules: added.length};
   }
   function importText(rules, text, fileName = "", o = {}) {
-    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded.");
     return RS.importText(text, fileName).map(set => addSet(rules, set, o));
   }
   // One set (its rules, with the classes their scopes name) in the rule-set file format.
@@ -155,7 +155,7 @@ globalThis.WaffleRuleGroups = (() => {
     return {name: s.name, ...(s.description ? {description: s.description} : {}), source: "board-rule-set", rules: R().normalize(out)};
   }
   function exportText(rules, names) {
-    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded.");
     return RS.exportText((Array.isArray(names) ? names : [names]).map(n => exportSet(rules, n)));
   }
   // Run fn on a working copy of the board rules; store the result normalised and checked.
@@ -187,7 +187,7 @@ globalThis.WaffleRuleGroups = (() => {
         case "assign": return {moved: assign(r, a.rules || [], a.name), to: a.name};
         case "import": return {imported: importText(r, a.text, a.file_name || "", {enabled: a.enabled}).map(x => ({name: x.set.name, rules: x.rules}))};
         case "add_library": {
-          const RS = globalThis.WaffleRuleSets || fail("Library rule sets need rule-sets.js."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
+          const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
           const x = addSet(r, set, {name: a.new_name, enabled: a.enabled}); return {added: x.set.name, rules: x.rules};
         }
         default: fail("Unknown operation " + op + ".");
@@ -199,20 +199,8 @@ globalThis.WaffleRuleGroups = (() => {
 
   // ---------------------------------------------------------------- dialog section
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  // A rule's constraints in the rule sets' tables: R().constraintLabel's "key value · key value" with the sets' short
-  // words (Min, Max, Pref, Disallowed), two lines at most with the whole text as the tooltip (rule-sets.css).
-  function formatConstraint(r, unit) {
-    const raw = R().constraintLabel(r, unit);
-    if (raw === "No attributes") return el("span", "All nets routed", "rset-type");
-    const clean = raw
-      .replace(/\bMinimum\s+\w+\s+(?=[\d.-])/gi, "Min ")
-      .replace(/\bMaximum\s+\w+\s+(?=[\d.-])/gi, "Max ")
-      .replace(/\bPreferred\s+\w+\s+(?=[\d.-])/gi, "Pref ")
-      .replace(/\bAllow short circuit No\b/gi, "Disallowed")
-      .replace(/\bAllow short circuit Yes\b/gi, "Allowed")
-      .replace(/\bTopology /gi, "");
-    return el("span", clean, "rset-constraint", {title: clean});
-  }
+  // A rule's constraints in the rule sets' tables, as the Rules editor lists them.
+  const formatConstraint = (r, unit) => { const text = R().constraintLabel(r, unit); return el("span", text, "rset-constraint", {title: text}); };
   // o: {ctx, kit, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step;
   // kit is WaffleUIKit, which the dialog loaded.
   function section(o) {

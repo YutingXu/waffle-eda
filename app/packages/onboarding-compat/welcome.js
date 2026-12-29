@@ -376,7 +376,7 @@ globalThis.WaffleWelcome = (() => {
     b.append(group("Mouse and navigation", false,
         radios("mouse", "", "Mouse wheel", [{value: "zoom", title: "Wheel zooms", help: "A notched wheel zooms; Shift+wheel scrolls sideways"}, {value: "altium", title: "Wheel scrolls", help: "As in Altium: " + mod + "+wheel zooms"}], "wl-row"),
         ...fields(select("mouse", "zoomAt", "Zoom towards", [["pointer", "The pointer"], ["centre", "The centre of the view"]]), check("mouse", "invertZoom", "Invert the zoom direction")),
-        note("Preferences › Mouse and Camera has the zoom speed, camera animation and edge scrolling.")),
+        note("Preferences › Mouse and camera has the zoom speed, camera animation and edge scrolling.")),
       preview("What the mouse does", facts(() => [
         ["Wheel", value("mouse") === "altium" ? "Scrolls the view up and down" : "Zooms at the " + (value("mouse", "zoomAt") === "centre" ? "centre" : "pointer")],
         [keyed("{mod}+wheel", keys), "Zooms"], [keyed("{shift}+wheel", keys), "Scrolls sideways"], ["Right-drag", "Pans (a right-click without moving opens the menu)"],

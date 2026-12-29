@@ -19,6 +19,8 @@ globalThis.WaffleGroupLibraryUI = (() => {
     "group.naming.pair": "Pair spelling",
     "group.naming.bus": "Bus spelling",
     "group.naming.case": "Capitalisation",
+    "group.naming.case.upper": "Capitals (USB_DP)",
+    "group.naming.case.mixed": "Mixed (Usb_Dp)",
     "group.naming.forget": "Forgotten styles",
     "group.naming.lone": "Lone _N suffix",
     "group.naming.lone.low": "Active low",
@@ -227,7 +229,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       "never.kinds": t("group.naming.never.kinds")
     };
     const add = (key, value) => rows.push(K().propRow(labels[key], String(value)));
-    for (const [key, value] of Object.entries(c.keep || {})) add(key, value.id || value);
+    for (const [key, value] of Object.entries(c.keep || {})) add(key, key === "case" ? (value.id || value) === "upper" ? t("group.naming.case.upper") : t("group.naming.case.mixed") : value.id || value);
     if (c.forget?.length) add("forget", c.forget.map(k => labels[k]).join(", "));
     for (const field of ["stems", "never"]) for (const [key, values] of Object.entries(c[field] || {})) add(field + "." + key, values.join(", "));
     if (c.loneN) add("lone", t(c.loneN === "pair" ? "group.naming.lone.pair" : "group.naming.lone.low"));

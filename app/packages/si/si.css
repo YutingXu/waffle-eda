@@ -15,8 +15,6 @@
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
 .si-table-wrap {flex:1 1 0;overflow:auto;min-height:0}
 .si-row {cursor:default}
-.si-row:hover td {background:var(--hover)}
-.si-row[aria-selected="true"] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
 .si-row:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .si-detail-col {inline-size:100%;max-inline-size:0;color:var(--muted)}
 .si-empty-wrap {flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:var(--s-24)}

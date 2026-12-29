@@ -1217,6 +1217,13 @@ globalThis.WafflePickAndPlace = (() => {
     return label;
   }
 
+  // The same in a person's words, for the preview; the files keep the short form.
+  function ruleWords(rule) {
+    if (rule.source === "component") return "Set on the component";
+    const from = {"job-override": "This export", "project-override": "This project", "profile-override": "Fab profile"}[rule.source] || "Assembler profile";
+    return rule.note || from + ": " + ({ref: "reference", mpn: "MPN", value: "value", footprint: "footprint"}[rule.match] || rule.match) + " " + rule.pattern;
+  }
+
   function rulesSummary(rules) {
     if (!Array.isArray(rules) || !rules.length) return "";
     return rules.map(ruleSummary).filter(Boolean).join(" + ");
@@ -1439,7 +1446,7 @@ globalThis.WafflePickAndPlace = (() => {
             fixed(r.cam[1], 3) + " mm",
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
-            r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
+            (r.rotationRules?.length ? r.rotationRules : r.rotationRule ? [r.rotationRule] : []).map(ruleWords).join(", then ") || "—"
           ];
           for (let i = 0; i < cells.length; i++) {
             const td = domDoc.createElement("td");

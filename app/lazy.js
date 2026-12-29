@@ -390,7 +390,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationHelpers: {scripts: ["packages/calculations/calculation-helpers.js"], deps: ["WafflePreferredValues"]},
     WaffleCalculationRecords: {scripts: ["kernel/records/calculation-records.js"], deps: ["WaffleNoteFields"]},
     WaffleCalculationActions: {scripts: ["packages/calculations/calculation-actions.js"], deps: ["WaffleCalculationCore", "WaffleNoteFields"]},
-    WaffleCalculationChecks: {scripts: ["packages/calculations/calculation-checks.js"], deps: ["WaffleCalculationRecords", "WaffleDesignQueryRecord", "WaffleFindings"]},
+    WaffleCalculationChecks: {scripts: ["packages/calculations/calculation-checks.js"], css: ["packages/calculations/calculation-checks.css"], deps: ["WaffleCalculationRecords", "WaffleDesignQueryRecord", "WaffleFindings"]},
     WaffleNumericFields: {scripts: ["packages/calculations/numeric-fields.js"], deps: ["WaffleCalculations"]},
     WaffleCalculationWorkerSource: {scripts: ["calculation-worker-source.js"]},
     WaffleCalculationDesign: {scripts: ["packages/calculations/calculation-graph.js", "packages/calculations/calculation-design.js"],
@@ -513,7 +513,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleImpedanceChecks", {scripts: ["packages/impedance/impedance-checks.js"], deps: ["WaffleSI"]}); // impedance window, neck-down, reference
   // Design Insights; prefetched when idle (below).
   register("WaffleInsights", {scripts: ["packages/insights/insights.js", "packages/insights/insights-pcb.js", "packages/insights/insights-sch.js", "packages/insights/insights-intent.js"], deps: ["WaffleLandContours", "WaffleNetIntent", "WaffleEditSummary"]});
-  register("WaffleInsightsUI", {scripts: ["packages/insights/insights-ui.js"], css: ["packages/insights/insights.css"], deps: ["WaffleInsights", "WaffleChecks", "WaffleDesignWorker", "WaffleLayer"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
+  register("WaffleInsightsUI", {scripts: ["packages/insights/insights-ui.js"], css: ["packages/insights/insights.css"], deps: ["WaffleInsights", "WaffleChecks", "WaffleDesignWorker", "WaffleLayer", "WaffleUIKit"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
   register("WaffleRelated", {scripts: ["packages/library/related-parts.js"], deps: []}, ["related-components"]);
   register("WaffleFieldSolver", {scripts: ["packages/impedance/field-solver.js"], deps: ["WaffleWorkerPool", "WaffleImpedance"]});
   register("WaffleStress", {scripts: ["packages/stress/stress.js"], css: ["shell/ui/analysis-panels.css", "packages/stress/stress.css"], deps: ["WaffleNetIntent", "WaffleVariants", "WaffleUIKit", "WaffleElectricalMaterial"]}, ["component-stress"]);
@@ -825,6 +825,11 @@ globalThis.WaffleLazy = (() => {
       const all = closure(n).flatMap(d => MODULES[d]?.scripts || []), at = all.indexOf(file);
       return at >= 0 && at < all.indexOf(src);
     }));
+  // Said as a person reads it; `part`, and the console, name the script or the module.
+  const unloaded = (part, unknown) => {
+    globalThis.console?.warn("Not loaded: " + part);
+    return Object.assign(Error("Part of Waffle " + (unknown ? "is not available in this build." : "did not load. Try again, or restart Waffle.")), {part});
+  };
   function script(src) {
     if (scripts.has(src)) return scripts.get(src);
     const p = new Promise((resolve, reject) => {
@@ -836,7 +841,7 @@ globalThis.WaffleLazy = (() => {
         else { done.add(src); broken.delete(src); }
         resolve();
       };
-      s.onerror = () => { letGo(src, s); reject(Error("Couldn't load " + src + ".")); };
+      s.onerror = () => { letGo(src, s); reject(unloaded(src)); };
       (d.head || d.body).append(s);
     });
     scripts.set(src, p);
@@ -869,7 +874,7 @@ globalThis.WaffleLazy = (() => {
   }
   function load(n, measure = true) {
     const m = MODULES[n];
-    if (!m) return globalThis[n] != null ? Promise.resolve(globalThis[n]) : Promise.reject(Error(n + " is not available in this build."));
+    if (!m) return globalThis[n] != null ? Promise.resolve(globalThis[n]) : Promise.reject(unloaded(n, true));
     const pending = loads.get(n);
     if (pending) {
       // If ordinary demand joins a diagnostics request, measure only the ordinary demand's wait.
@@ -885,7 +890,7 @@ globalThis.WaffleLazy = (() => {
       if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
       return Promise.resolve(globalThis[n]);
     }
-    if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
+    if (!doc()?.createElement) return Promise.reject(unloaded(n));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
     // Told when all of its files have ended, so that a request made then starts afresh.
     flight.promise = Promise.allSettled([...files.map(script), ...(m.css || []).map(sheet)]).then(ends => {
@@ -893,7 +898,7 @@ globalThis.WaffleLazy = (() => {
       if (missing(m).length) {
         lost.add(n);
         flight.span?.end("failed");
-        throw ends.find(end => end.status === "rejected")?.reason || Error(n + " did not load.");
+        throw ends.find(end => end.status === "rejected")?.reason || unloaded(n);
       }
       lost.delete(n);
       if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
@@ -943,7 +948,7 @@ globalThis.WaffleLazy = (() => {
     })).then(ends => {
       const failed = ends.find(end => end.status === "rejected");
       if (failed) throw failed.reason;
-      const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
+      const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw unloaded(n, !MODULES[n]); return globalThis[n]; });
       return Array.isArray(names) ? out : out[0];
     });
   }
@@ -1094,7 +1099,7 @@ globalThis.WaffleLazy = (() => {
   function files(names = Object.keys(MODULES)) {
     const out = [];
     for (const n of closure(names)) {
-      if (!MODULES[n]) throw Error(n + " has no entry in lazy.js.");
+      if (!MODULES[n]) throw Error(n + " is not a module.");
       for (const s of MODULES[n].scripts) if (!out.includes(s)) out.push(s);
     }
     return out;

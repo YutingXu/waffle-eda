@@ -149,7 +149,7 @@ function cases(page, profile = "light") {
         await button(target, "Close").waitFor();
         await button(target, "Try again").waitFor();
         // The body says what failed, as History could not open does.
-        assert.match(await target.getByRole("alert").textContent(), /diff-view\.js/);
+        assert.match(await target.getByRole("alert").textContent(), /did not load/);
       } finally {
         await restoreLoader.evaluate(restore => restore());
         await restoreLoader.dispose();

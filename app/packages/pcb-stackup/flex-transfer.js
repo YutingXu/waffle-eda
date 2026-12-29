@@ -52,7 +52,7 @@ globalThis.WaffleFlexTransfer = (() => {
   // the user decides, in one step each. (The history worker reads boards without the stack's owner or notes.)
   function importNotes(doc, library, tool) {
     const out = [], layers = doc.stackup && !doc.stackup.main?.flex && globalThis.WaffleStackup ? WaffleStackup.flexMaterials(doc.stackup) : [];
-    if (layers.length) out.push("The layer stack has flex materials (" + layers.join(", ") + "), but " + tool + " files do not say that a board is flex. If this one is, turn on Flex for the stack in the Layer Stack Manager");
+    if (layers.length) out.push("The layer stack has flex materials (" + layers.join(", ") + "), but " + tool + " files do not say that a board is flex. If this one is, turn on Flex for the stack in the Layer stack manager");
     const found = new Map(), names = doc.layerNames || {}, called = l => names[l] ? "\"" + names[l] + "\" (" + l + ")" : l;
     const drawn = new Set(Object.keys(names).filter(l => DRAWN.test(names[l])));
     const see = o => {

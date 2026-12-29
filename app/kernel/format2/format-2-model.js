@@ -1487,7 +1487,7 @@ globalThis.WaffleFormat2Model = (() => {
     // @ts-ignore Standalone CommonJS format tests use the same codec.
     if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
       if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleZip) require(m);
-    return G.WaffleFormat2Models || fail("Load the chunk pack codec (format-2-models.js).");
+    return G.WaffleFormat2Models || fail("Load the chunk pack codec.");
   }
   function revisionPackRef(value) {
     const ref = assetRef(value);
@@ -1687,7 +1687,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (n > (stored.length - at) * 1032) damaged();
     if (n > PACK_READ) fail("A revision chunk pack is larger than this Waffle reads.");
     const Z = G.WaffleZip;
-    if (!Z?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js).");
+    if (!Z?.inflate || !Z?.crc32) fail("Load the chunk pack codec.");
     let raw;
     try { raw = Z.inflate(stored.subarray(at, -8), n, n, true); } catch { /* silent: probe (the stream is the answer) */ damaged(); }
     if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) damaged();

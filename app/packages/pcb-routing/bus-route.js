@@ -34,7 +34,7 @@ globalThis.WaffleBusRoute = (() => {
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
-  const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router (router.js).");
+  const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router.");
   const MAX = 64, EPS = 1e-6, SQ2 = Math.SQRT2, SLACK = 5e-5;   // SLACK: lanes sit this far outside the exact gap (survives rounding)
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const plen = pts => (globalThis.WaffleGeometry?.polylineLength || RT().core.pathLength)(pts);

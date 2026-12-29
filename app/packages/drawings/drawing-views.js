@@ -81,7 +81,7 @@ globalThis.WaffleDrawingViews = (() => {
   // Everything a drawing reads from a board, in board millimetres (Y down).
   function geometry(project, board, options = {}) {
     const F = globalThis.WaffleFabOutputs, Ah = A();
-    if (!F) throw Error("Drawings need the fabrication outputs module (fab-outputs.js).");
+    if (!F) throw Error("Drawings need the fabrication outputs module.");
     const model = F.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined);
     const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
     let cutouts = [], arcs = [];
@@ -104,7 +104,7 @@ globalThis.WaffleDrawingViews = (() => {
       .map(list => ({id: list[0].stack, name: list[0].stackName, flex: list[0].flex, layers: list[0].layers, copper: list[0].copper, thickness: list[0].thickness, regions: list.map(g => g.name)}));
     // Drill hits grouped by finished size, plating, layer pair, slots and backdrills.
     const FAB = globalThis.WaffleDrawingFab;
-    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module (drawing-fab.js).");
+    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module.");
     const {holes, backdrills, drill, backdrillGroups, stacked} = FAB.analyzeDrills(model, board, stack);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
     const parts = [];

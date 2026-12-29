@@ -332,7 +332,7 @@ globalThis.WaffleXSignals = (() => {
     const E = L();
     const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
-    if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
+    if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine."); return; }
     routingIndex ??= E.routingIndex(doc, defs);
     const options = {routingIndex, ...(project ? {project} : null)}, parts = routingIndex.parts, cache = new Map();
     const run = x => { if (!cache.has(x.name)) { let r; try { r = E.xSignalLength(doc, defs, x, options); } catch (e) { r = {unrouted: true, reason: e.message}; } cache.set(x.name, r); } return cache.get(x.name); };

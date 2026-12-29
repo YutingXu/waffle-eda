@@ -3749,7 +3749,7 @@ globalThis.WafflePolygonPour=(()=>{
       regions.map(r=>[has(r),r.points]),fastHasher(true))};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
-    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer stack manager.":"";
   // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
   function regionsWarning(doc,defs,options={},list=polygons(doc)){
     const B=boardRegions(doc,defs);

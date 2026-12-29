@@ -365,7 +365,7 @@ globalThis.WaffleThemePicker = (() => {
     };
     canvasSet.append(fc, field(t("PCB background"), colorControl(t("PCB background"), "pcbBackground")),
       field(t("Schematic workspace"), colorControl(t("Schematic workspace"), "schBackground")),
-      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), WaffleNavCommon.shortcutParts(t("Layer colours come from the theme; View Configuration[ ({view-config})] overrides them per layer."), {}, {kind:"pcb"})));
+      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), WaffleNavCommon.shortcutParts(t("Layer colours come from the theme; View configuration[ ({view-config})] overrides them per layer."), {}, {kind:"pcb"})));
     const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
     page.append(...[themes, osSet, accentSet, layout, canvasSet].map(card => card.parentElement), st);
     for (const f of page.querySelectorAll(".thp-group")) f.dataset.search = f.textContent.toLowerCase();

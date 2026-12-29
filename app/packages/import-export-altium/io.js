@@ -26,7 +26,7 @@ globalThis.WaffleAltiumIO = (() => {
     if(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){
       try{return {stepText:new TextDecoder("utf-8",{fatal:true}).decode(bytes)};}catch{/* silent: probe (not UTF-8 text: kept as bytes below) */}
     }
-    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleZip.");
+    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text needs the ZIP reader.");
     return {zlib:globalThis.WaffleZip.stepZlib(bytes)};
   }
   function read(name,bytes,options = {}) {
@@ -161,12 +161,12 @@ globalThis.WaffleAltiumIO = (() => {
       const inflator = globalThis.WaffleZip?.inflateZlib;
       const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
       if (raw[0] === 2 && isZlibAt(1)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
       }
       if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
       if (isZlibAt(0)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw, 256 * 1048576, false, "IntLib stream");
       }
       return raw;

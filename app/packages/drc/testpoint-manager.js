@@ -7,8 +7,8 @@ if (!globalThis.WaffleMoreRules && typeof require === "function") require("./mor
 globalThis.WaffleTestpointManager = (() => {
   const G = globalThis;
   const fail = m => { throw Error(m); };
-  const R = () => G.WaffleRules || fail("Design rules (rules.js) are not loaded.");
-  const MR = () => G.WaffleMoreRules || fail("More rules (more-rules.js) are not loaded.");
+  const R = () => G.WaffleRules || fail("Design rules are not loaded.");
+  const MR = () => G.WaffleMoreRules || fail("More rules are not loaded.");
   const EPS = () => R().kit?.EPS ?? 1e-5;
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);

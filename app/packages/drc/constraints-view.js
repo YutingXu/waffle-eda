@@ -763,7 +763,7 @@ globalThis.WaffleConstraintsView = (() => {
       // DFA
       const D = globalThis.WaffleDFA, r = dfaRule(Mo.set, false);
       const head2 = el("div", null, "cm-dfa-head");
-      if (!D) { matrix.replaceChildren(el("p", "The DFA module (dfa.js) is not loaded.", "cm-hint")); return; }
+      if (!D) { matrix.replaceChildren(el("p", "The DFA module is not loaded.", "cm-hint")); return; }
       if (!r) {
         // No rule yet: the library's empty state; Add DFA rule is secondary (a live-editing tool has no primary).
         const add = button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); });

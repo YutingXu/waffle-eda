@@ -805,7 +805,7 @@ globalThis.WafflePanel = (() => {
   }
   // Both panel representations need the layout and the source boards in their own coordinates.
   function prepare(project, ref, options = {}) {
-    if (!F()) fail("Fabrication outputs (fab-outputs.js) are not loaded.");
+    if (!F()) fail("Fabrication outputs are not loaded.");
     const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
     const G = layout(project, doc, defs, options);
     requireSources(G.errors);
@@ -947,7 +947,7 @@ globalThis.WafflePanel = (() => {
     for (const w of warnings) note("Panel: " + w.message);
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
-    if (!shape) note("Panel profile: only the outer frame was plotted (board-shape.js is not loaded).");
+    if (!shape) note("Panel profile: only the outer frame was plotted, because the board shape module is not loaded.");
     const pdoc = {...base.doc, id: doc.id, name: doc.name};
     delete pdoc.origin;
     // Which copper the boards plot (fab-outputs.js copperText): every instance's, combined.
@@ -1263,7 +1263,7 @@ globalThis.WafflePanel = (() => {
       if (!placedPours.has(inst.board)) {
         let regions = [];
         try {
-          if (artwork) { const c = (F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
+          if (artwork) { const c = (F() || fail("Fabrication outputs are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
           else if (!options.canvas && F()?.pourStatus) {
             const st = F().pourStatus(inst.board, defs, project);
             regions = st === "current" ? WaffleCopper.regions(inst.board)
@@ -1365,7 +1365,7 @@ globalThis.WafflePanel = (() => {
     return {project:{...project, library:[...defs.values()], documents}, doc};
   }
   function step(project, ref, options = {}) {
-    const S = globalThis.WaffleSTEP || fail("3D export (step-export.js) is not loaded.");
+    const S = globalThis.WaffleSTEP || fail("3D export is not loaded.");
     const {project:flat, doc} = stepInput(project, panelOf(project, ref), options);
     const r = S.build(flat, doc, options);
     return {...r, name: r.name.replace(/^[^.]*/, baseName(doc.name))};
@@ -1655,7 +1655,7 @@ globalThis.WafflePanel = (() => {
       "Bends:               " + (R.bends.length ? R.bends.length + (R.bends.some(b => b.dynamic) ? ", flexed in use (dynamic)" : ", static") : "none")];
   }
   function orderNotes(project, ref, options = {}) {
-    const Fo = F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.");
+    const Fo = F() || fail("Fabrication outputs are not loaded.");
     const doc = ref == null ? A().boardSelection(project, {}).board : A().findDocument(project, ref);
     if (!doc) fail(plain(ref) ? "Choose a document in this project." : "The project has no document " + ref + ".");
     let panel = null, board = doc;
@@ -1763,9 +1763,9 @@ globalThis.WafflePanel = (() => {
   function ui() {
     if (panelUI()) return Promise.resolve(panelUI());
     const L = globalThis.WaffleLazy;
-    if (!L?.need) return Promise.reject(Error("The panel editor (panel-ui.js) did not load."));
+    if (!L?.need) return Promise.reject(Error("The panel editor did not load."));
     L.register?.(UI_GLOBAL, {scripts: ["packages/panelize/panel-ui.js"], css: ["packages/panelize/panel.css"]});
-    return L.need(UI_GLOBAL).then(() => panelUI() || Promise.reject(Error("The panel editor (panel-ui.js) did not load.")));
+    return L.need(UI_GLOBAL).then(() => panelUI() || Promise.reject(Error("The panel editor did not load.")));
   }
   function open(host, options = {}) {
     if (panelUI()) return panelUI().open(host, options);

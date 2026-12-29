@@ -25,10 +25,6 @@ globalThis.WaffleRulesEditor = (() => {
     function paint(){buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.textContent===get())));}
     box.append(...buttons);paint();return {node:box,paint};
   }
-  function field(label,control,note){
-    const l=el("label",null,"rules-field");control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");l.append(el("span",label,"rules-field-label"),control);
-    if(note)l.append(el("small",note,"rules-note"));return l;
-  }
   const keyOf=s=>s.kind+":"+(s.category||s.type||s.id||s.what||"");
 
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
@@ -43,6 +39,11 @@ globalThis.WaffleRulesEditor = (() => {
     if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
+    // A library property row; unit: a number's unit, inside its box.
+    function field(label,control,{note=null,unit=null}={}){
+      if(control.matches?.("input,select"))control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");
+      return K.propRow(label,unit?WaffleNavCommon.measure(control,unit):control,{help:note});
+    }
     let {project}=ctx;
     const D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
@@ -130,7 +131,7 @@ globalThis.WaffleRulesEditor = (() => {
     const head=K.toolbar(["->",K.menuButton("Open",[{label:"Constraint manager…",run:()=>act("constraints")},{label:"Rule sets…",run:()=>act("rule-sets")},
       {label:"Signals panel",run:()=>act("signals-panel")}]),units.node],{label:"Rules and constraints"});
     head.classList.add("rules-head");
-    const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");
+    const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");pane.dataset.labelWidth="160";
     const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules…";treeSearch.setAttribute("aria-label","Filter rules");
     let treeQuery="";
     const treeFindWrap=el("div",null,"rules-tree-find");
@@ -211,7 +212,7 @@ globalThis.WaffleRulesEditor = (() => {
     const place=(r,position)=>placeRule(working.list,r,position);
     // The keyboard goes to what is chosen: the pane now shows another thing than the button that chose it was in.
     function select(s){
-      sel=s;feedback.textContent="";paintTree();paintPane();
+      sel=s;status.textContent=feedback.textContent="";paintTree();paintPane();
       [...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
     }
 
@@ -316,7 +317,7 @@ globalThis.WaffleRulesEditor = (() => {
       if(sel.kind==="newer")return newerView();
       sourcesView();
     }
-    function ruleTable(rules,{type,order}={}){
+    function ruleTable(rules,{type=null,order=null}={}){
       const table=el("table",null,"ui-table rules-table rules-list"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
       for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number rules-priority-col"],["Enabled","rules-col-center rules-enabled-col"],...(type?[["Type","rules-type-col"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order","rules-order-col"]]:[])]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
@@ -536,7 +537,7 @@ globalThis.WaffleRulesEditor = (() => {
       form.append(field("Name",name),field("Comment",comment),field("Enabled",enabled),
         ...(working.ruleSets?.length?[field("Rule set",(()=>{const s=el("select");s.setAttribute("aria-label","Rule set");for(const g of working.ruleSets)s.add(new Option(g.name+(g.enabled===false?" (disabled)":""),g.name));
           s.value=working.ruleSets.find(g=>g.name.toLowerCase()===ruleSetOf(r).toLowerCase())?.name||DEFAULT_RULE_SET;s.onchange=()=>{if(s.value.toLowerCase()==="default")delete r.set;else r.set=s.value;paintTree();};return s;})())]:[]),
-        field("Priority",el("span",r.priority+" of "+count,"rules-value")),...v3Fields(r));
+        field("Priority",r.priority+" of "+count),...v3Fields(r));
       pane.append(form);
       const scopes=t.two?[scopeEditor(r,"scope","Where the first object matches"),scopeEditor(r,"scope2","Where the second object matches")]:[scopeEditor(r,"scope","Where the object matches")];
       const warn=el("p",null,"ui-notice rules-scope-warning");warn.dataset.tone="warning";warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
@@ -631,29 +632,29 @@ globalThis.WaffleRulesEditor = (() => {
         catch(e){if(had)obj[key]=before;else delete obj[key];target(false);return bad(Waffle.units.told(e,"message",unit));}
         target(false);input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";show();
       };
-      const wrap=el("span",null,"rules-length");wrap.append(input,el("span",unit,"rules-unit"));return wrap;
+      input.classList.add("ui-field");return WaffleNavCommon.measure(input,unit);
     }
     function constraintsEditor(r){
       const t=TYPES[r.type],fs=el("fieldset",null,"rules-constraints"),grid=el("div",null,"rules-form"),extras=[];
       fs.append(el("legend","Constraints"));
-      if(!t.fields.length){fs.append(el("p","This rule has no values. Every net in scope is checked.","rules-help"));return fs;}
+      if(!t.fields.length){fs.append(el("p","This rule has no values to set. Everything in its scope is checked.","rules-help"));return fs;}
       for(const f of t.fields){
-        if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?"Used by routing tools. Not checked.":null));
-        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"ps",min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
+        if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?{note:"Used by routing tools. Not checked."}:{}));
+        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
           n.onchange=()=>{const t=n.value.trim(),had=own(r,f.key),before=r[f.key],v=!t?null:Number(t);
             if(v==null)r[f.key]=null;else r[f.key]=v;
             try{checkField(f,v,f.label);checkRanges(r);}
             catch(e){if(had)r[f.key]=before;else delete r[f.key];n.value=before==null?"":String(before);n.setAttribute("aria-invalid","true");n.dataset.numericError=e.message;return report(e);}
             n.removeAttribute("aria-invalid");delete n.dataset.numericError;feedback.textContent="";};
-          grid.append(field(f.label,n));}
-        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"V"});
-          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n));}
-        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"A",min:0,max:1000});
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit});
+          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:0,max:1000});
           n.onchange=()=>{const v=Number(n.value.trim()||0);if(!Number.isFinite(v)||v<0||v>1000){n.value=String(r[f.key]??0);return report(Error(f.label+" must be a current from 0 to 1000 A."));}r[f.key]=v;feedback.textContent="";};
-          grid.append(field(f.label,n,"0 uses the Net currents or Class currents in the rule file, if any."));}
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
         else if(f.kind==="bool"&&f.optional){
           const c=el("select");for(const [label,value] of [["Unspecified",""],["Yes","true"],["No","false"]])c.add(new Option(label,value));
           c.value=r[f.key]==null?"":String(r[f.key]);c.setAttribute("aria-label",f.label);
@@ -663,21 +664,17 @@ globalThis.WaffleRulesEditor = (() => {
         else if(f.kind==="choice"){const s=el("select");s.setAttribute("aria-label",f.label);for(const [k,label] of f.options)s.add(new Option(label,k));s.value=String(r[f.key]);
           s.onchange=()=>{r[f.key]=f.options.find(([k])=>String(k)===s.value)[0];};grid.append(field(f.label,s));}
         else if(f.kind==="integer"){
-          const n=el("input");n.type="number";n.min=String(f.min);n.max=String(f.max);n.step="1";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
+          const n=el("input");n.type="number";n.min=String(f.min);n.max=String(f.max);n.step="1";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+(f.unit?" ("+f.unit+")":""));
           numberField(n,r,[f.key],{unit:"",min:f.min,max:f.max,integer:true});
           n.onchange=()=>{const v=Number(n.value);if(!Number.isInteger(v)||v<f.min||v>f.max){n.value=String(r[f.key]);return report(Error(f.label+" must be a whole number from "+f.min+" to "+f.max+"."));}r[f.key]=v;feedback.textContent="";};
-          grid.append(field(f.label,n));
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));
         }
-        else if(f.kind==="profile")grid.append(field(f.label,profileSelect(r,f),"Min, preferred and max come from the stack-up profile on each layer."));
-        else if(f.kind==="layers")extras.push(layersEditor(r,f));
+        else if(f.kind==="profile")grid.append(field(f.label,profileSelect(r,f),{note:"Min, preferred and max come from the stack-up profile on each layer."}));
+        else if(f.kind==="layers")grid.append(field(f.label,layersEditor(r,f)));
         else if(f.kind==="connectTable")extras.push(connectTable(r,f));
         else if(f.kind==="dfaMatrix")extras.push(el("p",WaffleI18n.plural((r[f.key]||[]).length, "package pair")+". Edit the matrix in Design → Constraint manager → DFA.","rules-help"));
         else if(f.kind==="clearanceMatrix")extras.push(clearanceMatrix(r,f));
         else if(f.kind==="layerTable"&&(!f.optional||r[f.key]&&Object.keys(r[f.key]).length))extras.push(layerTable(r,f));
-      }
-      for(const extra of extras){
-        const label=extra.querySelector(".rules-field-label");
-        if(label)WaffleUI.nameTables(extra,label);
       }
       fs.append(grid,...extras);
       // A new minimum clearance shows at once in the matrix's empty cells.
@@ -688,8 +685,8 @@ globalThis.WaffleRulesEditor = (() => {
     // or a lower-triangular grid of gaps; an empty cell uses the minimum clearance.
     const SHORT={track:"Track",arc:"Arc",smd:"SMD",th:"TH",via:"Via",fill:"Fill",poly:"Poly",region:"Region",text:"Text",hole:"Hole"};
     function clearanceMatrix(r,f){
-      const box=el("div",null,"rules-matrix-box"),mode=el("div",null,"rules-units ui-segmented"),note=el("small",null,"rules-note");
-      const wrap=el("div",null,"rules-table-wrap rules-matrix-wrap"),table=el("table",null,"rules-matrix ui-matrix");
+      const box=el("div"),mode=el("div",null,"ui-segmented"),row=field(f.label,mode,{note:" "}),note=row.lastElementChild;
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-matrix ui-matrix");
       mode.setAttribute("role","group");mode.setAttribute("aria-label",f.label);wrap.append(table);
       let stash=r.objects?{...r.objects}:{};
       const single=button("Single value for all",()=>use(false),"ui-segment"),perKind=button("Per object kind",()=>use(true),"ui-segment");
@@ -697,7 +694,8 @@ globalThis.WaffleRulesEditor = (() => {
       function use(on){
         if(on===!!r.objects)return;
         if(on)r.objects={...stash};else{stash={...r.objects};r.objects=null;}
-        status.textContent=on?"Per object kind: set a cell to override the minimum clearance for that pair.":"Single value: the minimum clearance applies to every pair."+(Object.keys(stash).length?" Switch back before closing to keep the "+WaffleI18n.plural(Object.keys(stash).length, "cell value")+".":"");
+        const kept=on?0:Object.keys(stash).length;
+        status.textContent=kept?"Switch back before closing to keep the "+WaffleI18n.plural(kept, "cell value")+".":"";
         paint();(on?perKind:single).focus();
       }
       function cellInput(a,b){
@@ -734,7 +732,7 @@ globalThis.WaffleRulesEditor = (() => {
         table.append(thead,tbody);
       }
       box.refresh=paint;
-      box.append(el("span",f.label,"rules-field-label"),mode,note,wrap);paint();
+      box.append(row,wrap);WaffleUI.nameTables(box,row.firstElementChild);paint();
       return box;
     }
     function profileSelect(r,f){
@@ -743,15 +741,14 @@ globalThis.WaffleRulesEditor = (() => {
       for(const p of list.filter(p=>f.profileTypes.includes(p.type)))s.add(new Option(p.name+" · "+p.target+" Ω "+(p.type.includes("diff")?"differential":"single-ended"),p.id));
       if(r.impedanceProfile&&!list.some(p=>p.id===r.impedanceProfile))s.add(new Option(r.impedanceProfile+" (not in the stack-up)",r.impedanceProfile));
       s.value=r.impedanceProfile||"";
-      if(!list.length)s.title="Define profiles in the Layer Stack Manager, Impedance tab.";
+      if(!list.length)s.title="Define profiles in the Impedance tab of the Layer stack manager.";
       s.onchange=()=>{r.impedanceProfile=s.value||null;};
       return s;
     }
     function layersEditor(r,f){
       const box=el("div",null,"rules-checks");box.setAttribute("role","group");box.setAttribute("aria-label",f.label);
-      box.append(el("span",f.label,"rules-field-label"));
       for(const layer of [...new Set([...copperLayers,...r.excluded])]){
-        const c=el("input"),l=el("label",null,"rules-check");c.type="checkbox";c.checked=!r.excluded.includes(layer);
+        const c=el("input",null,"ui-checkbox"),l=el("label",null,"rules-check");c.type="checkbox";c.checked=!r.excluded.includes(layer);
         c.onchange=()=>{r.excluded=c.checked?r.excluded.filter(x=>x!==layer):[...r.excluded,layer];};
         l.append(c,el("span",layerLabel(layer)));box.append(l);
       }
@@ -760,7 +757,7 @@ globalThis.WaffleRulesEditor = (() => {
     // Polygon Connect Style rows for through-hole pads, SMD pads and vias. An
     // empty cell inherits the rule value.
     function connectTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody");
       const fields=CONNECT_KEYS.map(k=>TYPES.polygonConnect.fields.find(x=>x.key===k));
       for(const h of ["Object",...fields.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -789,8 +786,7 @@ globalThis.WaffleRulesEditor = (() => {
         tbody.append(tr);
       }
       wrap.append(table);
-      const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value. Rows apply to through-hole pads, surface-mount pads and vias respectively.","rules-note"),wrap);
-      return box;
+      return K.section(f.label,{quiet:true,level:4,note:"Leave a cell empty to use the rule value."},wrap);
     }
     function disclosure(title,cls){
       const box=el("details",null,cls),summary=el("summary",title);
@@ -814,7 +810,7 @@ globalThis.WaffleRulesEditor = (() => {
     // Net currents (A) used by Auto spoke sizing. Class currents are set under Net Classes.
     function currentsEditor(){
       const fs=el("fieldset",null,"rules-scope rules-currents"),list=el("div",null,"rules-form");
-      fs.append(el("legend","Net currents"),el("small","Amperes each net carries. Auto widens relief spokes to carry it and treats 0.5 A or more as a power net.","rules-note"));
+      fs.append(el("legend","Net currents"),el("p","The current each net carries. Auto widens relief spokes to carry it and treats 0.5 A or more as a power net.","rules-help"));
       const currents=working.netCurrents||(working.netCurrents={});
       function paint(){
         list.replaceChildren();
@@ -822,18 +818,19 @@ globalThis.WaffleRulesEditor = (() => {
           const amps=el("input");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.value=String(currents[net]);amps.setAttribute("aria-label","Current of "+net+" in amperes");
           amps.onchange=()=>{const v=Number(amps.value);if(!(v>0)||v>10000){amps.value=String(currents[net]);return report(Error("Enter a current between 0 and 10000 A."));}currents[net]=v;feedback.textContent="";};
           const remove=button("Remove",()=>{delete currents[net];paint();});remove.setAttribute("aria-label","Remove current of "+net);
-          const row=el("span",null,"rules-length");row.append(amps,el("span","A","rules-unit"),remove);list.append(field(net,row));
+          amps.classList.add("ui-field");list.append(field(net,K.fieldWith(WaffleNavCommon.measure(amps,"A"),remove)));
         }
-        const pick=el("select"),amps=el("input");pick.setAttribute("aria-label","Net");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.placeholder="A";amps.setAttribute("aria-label","Current in amperes");
+        const pick=el("select"),amps=el("input");pick.setAttribute("aria-label","Net");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.setAttribute("aria-label","Current in amperes");
         for(const n of netList().filter(n=>!own(currents,n)))pick.add(new Option(n,n));
         const add=button("Add",()=>{const v=Number(amps.value);if(!pick.value)return report(Error("This board has no other named nets."));
           if(!(v>0)||v>10000)return report(Error("Enter a current between 0 and 10000 A."));setOwn(currents,pick.value,v);feedback.textContent="";paint();});
-        const row=el("span",null,"rules-length");row.append(pick,amps,add);list.append(field("Add net",row));
+        pick.classList.add("ui-field");amps.classList.add("ui-field");
+        const row=K.fieldWith(pick,WaffleNavCommon.measure(amps,"A"));row.append(add);list.append(field("Add net",row));
       }
       paint();fs.append(list);return fs;
     }
     function layerTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody");
       const keys=f.keys,labels=keys.map(k=>TYPES[r.type].fields.find(x=>x.key===layerValueKey(r.type,k)));
       for(const h of ["Layer",...labels.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -850,8 +847,7 @@ globalThis.WaffleRulesEditor = (() => {
         tbody.append(tr);
       }
       wrap.append(table);
-      const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value shown in grey.","rules-note"),wrap);
-      return box;
+      return K.section(f.label,{quiet:true,level:4,note:"Leave a cell empty to use the rule value shown in grey."},wrap);
     }
 
     // Altium source rules: browse, copy a minimum, or convert whole records.
@@ -1011,14 +1007,14 @@ globalThis.WaffleRulesEditor = (() => {
       const x=extras.get(r.id)||{},out=[],sev=el("select");sev.setAttribute("aria-label","Severity");
       for(const [v,label] of [["",severityWord("error")+" (default)"],...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]])sev.add(new Option(label,v));
       sev.value=x.severity||"";sev.onchange=()=>{const y={...(extras.get(r.id)||{})};if(sev.value)y.severity=sev.value;else delete y.severity;extras.set(r.id,y);};
-      out.push(field("Severity",sev,"Off turns the rule off; Warning and Hint report without failing the check."));
+      out.push(field("Severity",sev,{note:"Off turns the rule off; Warning and Hint report without failing the check."}));
       if(allBoards.length>1){
         const box=el("div",null,"rules-boards"),now=allBoards.filter(b=>P.appliesToBoard(x,b.id)).map(b=>b.id);
         for(const b of allBoards){const l=el("label"),c=el("input");c.type="checkbox";c.checked=now.includes(b.id);c.disabled=b===doc;
           c.onchange=()=>{const y={...(extras.get(r.id)||{})},set=new Set(allBoards.filter(b=>P.appliesToBoard(y,b.id)).map(b=>b.id));y.exceptBoards=null;if(c.checked)set.add(b.id);else set.delete(b.id);set.add(doc.id);
             y.boards=allBoards.map(q=>q.id).filter(id=>set.has(id));if(y.boards.length===allBoards.length)delete y.boards;extras.set(r.id,y);};
           l.append(c," "+b.name);box.append(l);}
-        out.push(field("Boards",box,"The boards this rule applies to."));
+        out.push(field("Boards",box,{note:"The boards this rule applies to."}));
       }
       return out;
     }
@@ -1080,8 +1076,8 @@ globalThis.WaffleRulesEditor = (() => {
         return;
       }
       const documentId=sel.kind==="calculation-sheet"?sel.id:null;
-      if(!documentId)pane.append(el("h2",C.t("calculations.rules.title")));
-      C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,showDefaults:!documentId,
+      pane.append(el("h3",documentId?project.documents.find(x=>x.id===documentId)?.name:C.t("calculations.rules.title")));
+      C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,kit:K,
         onEdit:safe(target=>C.focus(globalThis.WaffleNavHost,target))});
     }
     async function loadRuleFile(f){

@@ -35,7 +35,7 @@ globalThis.WafflePCBText = (() => {
   function richText(must = false) {
     const R = globalThis.WafflePCBTextRich;
     if (R) return R;
-    if (must) throw Error("pcb-text-rich.js is not loaded.");
+    if (must) throw Error("The rich text module is not loaded.");
     if (!richRequested && globalThis.WaffleLazy) { richRequested = true; WaffleLazy.need("WafflePCBTextRich").catch(() => { richRequested = false; }); }
     return null;
   }

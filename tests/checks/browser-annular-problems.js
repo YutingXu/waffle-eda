@@ -170,7 +170,7 @@ async function run(browser, {mcp = false} = {}) {
     for (const row of expected(data)) await verifyTarget(page, data, row);
     await page.evaluate(() => WaffleNavHost.act("toggle-units"));
     await runCheckDesign(page);
-    await visibleRows(page).filter({hasText:/1\.575mil < 3\.937mil.*rule Control via ring applied/}).waitFor();
+    await visibleRows(page).filter({hasText:/1\.575 mil < 3\.937 mil.*rule Control via ring applied/}).waitFor();
     await page.evaluate(() => WaffleNavHost.act("toggle-units"));
 
     assert.ok(await page.evaluate(({partId, viaId}) => {

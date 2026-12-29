@@ -29,7 +29,7 @@
 .msg-export > summary::after {content:"▾";margin-left:4px;font-size:var(--fs-10);color:var(--muted)}
 .msg-export-items {position:fixed;z-index:7;padding:4px;min-width:150px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--chrome);box-shadow:var(--elev-2)}
 .msg-export-items button {display:block;width:100%;text-align:left;padding:4px 8px;color:var(--ink)}
-.msg-grid {flex:1;min-height:0;overflow:auto;outline:none;container-type:inline-size}
+.msg-grid {flex:1;min-height:0;overflow:auto;outline:none;container-type:inline-size;--msg-row:max(20px,var(--row-h-min))}
 :root[data-focus-nav=keys] .msg-grid:focus-visible {box-shadow:inset 0 0 0 1px var(--focus)}
 /* The keyboard focus can rest on the selected row (Show in Messages, the arrow keys): its ring, inside the row. */
 .msg-grid tbody tr[data-no]:focus {outline:none}
@@ -40,12 +40,12 @@
 .msg-grid th[aria-sort=ascending] button::after {content:" ▴"}
 .msg-grid th[aria-sort=descending] button::after {content:" ▾"}
 .msg-grid th[aria-sort=ascending] button,.msg-grid th[aria-sort=descending] button {color:var(--ink)}
-.msg-grid td {height:20px;padding:0 6px;border-bottom:1px solid var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.msg-grid td {height:var(--msg-row);padding:0 6px;border-bottom:1px solid var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
 .msg-grid td.msg-col-time,.msg-grid td.msg-col-no {font-size:var(--fs-11);font-variant-numeric:tabular-nums;color:var(--muted)}
 .msg-grid td.msg-col-no {text-align:right}
 .msg-grid td.msg-col-class {display:flex;align-items:center;gap:4px}
 .msg-grid td.msg-col-document,.msg-grid td.msg-col-source {color:var(--muted)}
-.msg-grid.msg-with-pairs tr[data-no] td {height:max(24px,var(--ctl-h))}
+.msg-grid.msg-with-pairs tr[data-no] {--msg-row:max(24px,var(--ctl-h),var(--row-h-min))}
 .msg-net-pair-line {display:flex;align-items:center;gap:8px}
 .msg-net-pair span {min-width:0;overflow:hidden;text-overflow:ellipsis}
 .msg-pair-toggle {flex:none;min-height:max(24px,var(--ctl-h));font-size:var(--fs-11)}
@@ -86,15 +86,6 @@
 .erc-matrix tbody tr[data-group-start] > th,.erc-matrix tbody tr[data-group-start] > td {padding-block-start:var(--s-6)}
 .erc-legend {display:flex;flex-wrap:wrap;gap:var(--s-16);color:var(--muted);font-size:var(--fs-11)}
 .erc-legend span {display:inline-flex;align-items:center;gap:var(--s-6)}
-
-.erc-calc-sheet {margin-block-start:var(--s-12)}
-.erc-calc-sheet:first-of-type {margin-block-start:0}
-.erc-calc-sheet-title {margin:0 0 var(--s-6);font:600 var(--fs-12)/18px var(--font-ui);color:var(--muted)}
-.erc-calc-table {inline-size:100%}
-.erc-calc-table td:first-child {inline-size:48px}
-.erc-calc-table td:nth-child(3) {inline-size:112px}
-.erc-calc-table td:last-child {inline-size:1%;white-space:nowrap}
-.erc-predicate {font:var(--fs-11)/1.4 var(--mono);color:var(--ink)}
 
 @container (max-width:560px) {
   .erc-body {flex-direction:column}

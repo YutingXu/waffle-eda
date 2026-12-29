@@ -30,7 +30,7 @@
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleRelease = (() => {
   const VERSION = 1, MAX_RECORDS = 200, MAX_FILES = 2000;
-  const J = () => globalThis.WaffleOutputJobs || fail("Release needs output-jobs.js.");
+  const J = () => globalThis.WaffleOutputJobs || fail("The output jobs module is not loaded.");
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };

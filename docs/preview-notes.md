@@ -52,7 +52,7 @@ With a saved `.waffle-ai` file beside your project, MCP clients can inspect it u
 
 **Keep or copy the whole project folder**, including the `.waffle` manifest, sheets, boards, libraries, models, `assets/` and the hidden `.waffle/` directory when present. The manifest alone contains only part of the project. For a design from Waffle 1.x, re-import its original EDA project, such as the Altium or KiCad source.
 
-**Browser saves.** Browsers with writable file handles can remember the destination. A permission that identifies only the current import is labelled **Remember while this import is open**. A download-only browser offers a separate file or ZIP and asks again on the next Save.
+**Browser saves.** Browsers with writable file handles can remember the destination. A permission that identifies only the current import is labelled **Remember until this window is closed**. A download-only browser offers a separate file or ZIP and asks again on the next Save.
 
 **Welcome → Recover unsaved work…** and **File → Recover…** list local recovery snapshots. Welcome progress belongs to your app profile. Recent lists can reveal project names and paths, and recovery screens can show unsaved designs. Review screenshots and settings exports for private information before sharing them.
 

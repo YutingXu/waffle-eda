@@ -1082,7 +1082,7 @@ globalThis.WaffleCollision3D = (() => {
   //             hasStepMesh, stepResult, stepMatrix, geometry ("step"|"prism"|"box")}.
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, A = globalThis.WaffleGeometry.affine3D, t0 = now();
-    if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
+    if (!S) throw Error("Component clearance needs the 3D geometry module.");
     nextGeneration();
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const m = S.model(projectOf(doc, defs, o.project), doc, {holes: folded, vias: false, copper: false, silk: false, bodyEnvelopes: o.mode === "authored", fold: folded ? t : 0, variant: o.variant});
@@ -1712,7 +1712,7 @@ globalThis.WaffleCollision3D = (() => {
 
   function drc(doc, defs, {rules, least, flag, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
     if (!rules?.length) return;
-    if (!globalThis.WaffleSTEP) { notes?.push?.("Component clearance needs the 3D geometry module (step-export.js)."); return; }
+    if (!globalThis.WaffleSTEP) { notes?.push?.("Component clearance needs the 3D geometry module."); return; }
     const hasBends = !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const foldedT = foldProgress > 0 ? Math.min(1, +foldProgress) : 1;
     const passes = [{t: 0, rules: rules.filter(r => r.fold !== "folded" || !hasBends)}];
@@ -1743,7 +1743,7 @@ globalThis.WaffleCollision3D = (() => {
   // explicit componentClearance rule (mirrors WaffleRooms.drc).
   function drcEnclosure(doc, defs, {least, flag, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
     if (!hasEnclosure(doc, {enclosure})) return null;
-    if (!globalThis.WaffleSTEP) { notes?.push?.("Enclosure clearance needs the 3D geometry module (step-export.js)."); return null; }
+    if (!globalThis.WaffleSTEP) { notes?.push?.("Enclosure clearance needs the 3D geometry module."); return null; }
     const {enc, missing} = resolveEnclosure(doc, {enclosure});
     if (!enc) {
       if (missing) notes?.push?.("Enclosure \"" + missing + "\" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance.");

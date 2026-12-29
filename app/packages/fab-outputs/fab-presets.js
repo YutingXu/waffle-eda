@@ -213,7 +213,7 @@ globalThis.WaffleFabPresets = (() => {
     if (before.substacks?.length || before.regions?.length > 1)
       return {ok: false, skipped: true, problems: [flexible(p)
         ? "The board has rigid-flex substacks or regions. This preset is one flexible stack, not a rigid-flex build, so it leaves the board's layer stack alone."
-        : "The board has rigid-flex substacks or regions: the preset leaves its layer stack alone. Apply the stack-up in the Layer Stack Manager."], changes: []};
+        : "The board has rigid-flex substacks or regions: the preset leaves its layer stack alone. Apply the stack-up in the Layer stack manager."], changes: []};
     const layers = stackLayers(p), cu = layers.filter(S.isCopper);
     cu.forEach((l, i) => { const was = i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : S.keyAt(i, cu.length); if (oldKeys.includes(was)) l.source = was; });
     const presetProfiles = profilesFor(p, layers), ours = new Set(presetProfiles.map(x => x.id));

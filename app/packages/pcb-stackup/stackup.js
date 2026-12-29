@@ -1363,7 +1363,7 @@ globalThis.WaffleStackup = (() => {
   const pairDelay = (doc, key, width, gap, defs, profile) => delay(doc, key, width, defs, {gap, profile});
 
   // ---- Rigid-flex (rigid-flex.js) ----
-  const RF = () => globalThis.WaffleRigidFlex || (() => {throw Error("Rigid-flex support (rigid-flex.js) is not loaded.");})();
+  const RF = () => globalThis.WaffleRigidFlex || (() => {throw Error("Rigid-flex support is not loaded.");})();
   const regions = doc => RF().regions(doc);
   const splitRegion = (doc, line, opts) => RF().splitRegion(doc, line, opts);
   const assignStack = (doc, regionId, stackId, defs) => RF().assignStack(doc, regionId, stackId, defs);

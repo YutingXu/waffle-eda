@@ -237,9 +237,9 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   // ---- more SOT-23 style gull-wing packages (built-in SOT-23 generator). JEDEC TO-236, MO-178 (SOT-23-5/6),
   // MO-193 (TSOT), EIAJ SC-70 (SOT-323/353/363), SOT-23-8.
   add(fam("sotx", "SOT-23-8, TSOT-23, SC-70 (SOT-323 / 353 / 363)", "SMD", {
-    "SOT-23-8": {pins: 8, pitch: .65, L: R(2.6, 3), T: R(.3, .6), W: R(.22, .38), D: R(2.8, 3), E: R(1.5, 1.7), H: 1.45, source: "JEDEC MO-178BA (lead length and width as in KiCad sot.yaml)", flag: "Lead span 2.60–3.00 not checked against MO-178 (KiCad uses 2.80 BSC)."},
-    "TSOT-23-5": {pins: 5, pitch: .95, L: R(2.6, 3), T: R(.3, .6), W: R(.3, .5), D: R(2.8, 3), E: R(1.5, 1.7), H: 1, source: "JEDEC MO-193AB (lead length and width as in KiCad tsot.yaml)", flag: "Lead span 2.60–3.00 not checked against MO-193 (KiCad uses 2.80 BSC)."},
-    "TSOT-23-6": {pins: 6, pitch: .95, L: R(2.6, 3), T: R(.3, .6), W: R(.3, .5), D: R(2.8, 3), E: R(1.5, 1.7), H: 1, source: "JEDEC MO-193AA (lead length and width as in KiCad tsot.yaml)", flag: "Lead span 2.60–3.00 not checked against MO-193 (KiCad uses 2.80 BSC)."},
+    "SOT-23-8": {pins: 8, pitch: .65, L: R(2.6, 3), T: R(.3, .6), W: R(.22, .38), D: R(2.8, 3), E: R(1.5, 1.7), H: 1.45, source: "JEDEC MO-178BA (lead length and width as in KiCad's library)", flag: "Lead span 2.60–3.00 mm not checked against MO-178 (KiCad uses 2.80 mm BSC)."},
+    "TSOT-23-5": {pins: 5, pitch: .95, L: R(2.6, 3), T: R(.3, .6), W: R(.3, .5), D: R(2.8, 3), E: R(1.5, 1.7), H: 1, source: "JEDEC MO-193AB (lead length and width as in KiCad's library)", flag: "Lead span 2.60–3.00 mm not checked against MO-193 (KiCad uses 2.80 mm BSC)."},
+    "TSOT-23-6": {pins: 6, pitch: .95, L: R(2.6, 3), T: R(.3, .6), W: R(.3, .5), D: R(2.8, 3), E: R(1.5, 1.7), H: 1, source: "JEDEC MO-193AA (lead length and width as in KiCad's library)", flag: "Lead span 2.60–3.00 mm not checked against MO-193 (KiCad uses 2.80 mm BSC)."},
     "SOT-323 (SC-70-3)": {pins: 3, pitch: .65, L: R(2, 2.2), T: R(.15, .45), W: R(.3, .4), D: R(1.8, 2.2), E: R(1.15, 1.35), H: R(.8, 1.1), source: "NXP SOT323 (SC-70)"},
     "SOT-353 (SC-70-5)": {pins: 5, pitch: .65, L: R(2, 2.25), T: R(.15, .46), W: R(.15, .3), D: R(1.85, 2.25), E: R(1.15, 1.35), H: R(.8, 1.1), source: "NXP SOT353-1 (SC-88A, JEDEC MO-203)"},
     "SOT-363 (SC-70-6)": {pins: 6, pitch: .65, L: R(2, 2.2), T: R(.15, .45), W: R(.2, .3), D: R(1.8, 2.2), E: R(1.15, 1.35), H: R(.8, 1.1), source: "NXP SOT363 (SC-88)"}
@@ -322,12 +322,12 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   // "lead inside" span KiCad's PLCC generator uses; the lands are computed from L and S (no T).
   const PLCC = (pins, perY, perX, Ly, Lx, Dy, Dx, H, Sx, Sy, src, flag) => ({style: "PLCC", pins, perY, perX, pitch: 1.27, L: Lx, L2: Ly, S: Sx, S2: Sy, W: R(.33, .53), E: Dx, D: Dy, H,
     source: src, ...(flag ? {flag} : {})});
-  const MS018 = "JEDEC MS-018 (NXP SOT261-2 PLCC28; Microsemi PLCC44/68/84 as in KiCad plcc_jLead_definitions.yaml)";
+  const MS018 = "JEDEC MS-018 (NXP SOT261-2 PLCC28; Microsemi PLCC44/68/84 as in KiCad's library)";
   const MS018D = "eD/eE derived from the MS-018 pattern (body − 1.09 mm ± 0.51), not read from a drawing; check the datasheet.";
   add(fam("jlead", "J-lead: PLCC and SOJ", "SMD", {
     "PLCC-20": PLCC(20, 5, 5, R(9.78, 10.03), R(9.78, 10.03), R(8.89, 9.04), R(8.89, 9.04), R(4.2, 4.57), R(7.37, 8.38), R(7.37, 8.38), MS018, MS018D),
     "PLCC-28": PLCC(28, 7, 7, R(12.32, 12.57), R(12.32, 12.57), R(11.43, 11.58), R(11.43, 11.58), R(4.19, 4.57), R(9.91, 10.92), R(9.91, 10.92), "NXP SOT261-2 (JEDEC MS-018)"),
-    "PLCC-32": PLCC(32, 9, 7, R(14.86, 15.11), R(12.32, 12.57), R(13.89, 14.05), R(11.35, 11.51), R(3.12, 3.56), R(9.91, 10.92), R(12.47, 13.49), "JEDEC MS-016AE (Microchip doc0015, as in KiCad plcc_jLead_definitions.yaml)"),
+    "PLCC-32": PLCC(32, 9, 7, R(14.86, 15.11), R(12.32, 12.57), R(13.89, 14.05), R(11.35, 11.51), R(3.12, 3.56), R(9.91, 10.92), R(12.47, 13.49), "JEDEC MS-016AE (Microchip doc0015, as in KiCad's library)"),
     "PLCC-44": PLCC(44, 11, 11, R(17.4, 17.65), R(17.4, 17.65), R(16.51, 16.66), R(16.51, 16.66), R(4.2, 4.57), R(14.99, 16), R(14.99, 16), MS018),
     "PLCC-52": PLCC(52, 13, 13, R(19.94, 20.19), R(19.94, 20.19), R(19.05, 19.2), R(19.05, 19.2), R(4.2, 5.08), R(17.53, 18.54), R(17.53, 18.54), MS018, MS018D),
     "PLCC-68": PLCC(68, 17, 17, R(25.02, 25.27), R(25.02, 25.27), R(24.13, 24.28), R(24.13, 24.28), R(4.2, 5.08), R(22.61, 23.62), R(22.61, 23.62), MS018),
@@ -406,12 +406,12 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   const SO = (pins, pitch, L, T, W, D, E, H, src, o = {}) => ({style: pitch === 1.27 && !o.sop ? "SOIC" : "SOP", pins, pitch, L, T, W, D, E, H, source: src, ...o.extra});
   // SOIC keeps the JEDEC ranges (KiCad's JEDEC-cited soic.yaml); NXP's SO drawings (SOT96-1, SOT109-1,
   // SOT163-1, SOT137-1, SOT136-1) lie within them. TSSOP and MSOP use NXP's MO-153 / 3 × 3 drawings.
-  const MS012 = (pins, D, sot) => SO(pins, 1.27, R(5.8, 6.2), R(.4, 1.27), R(.31, .51), D, R(3.8, 4), 1.75, "JEDEC MS-012 (as cited in KiCad soic.yaml); NXP " + sot + " lies within");
+  const MS012 = (pins, D, sot) => SO(pins, 1.27, R(5.8, 6.2), R(.4, 1.27), R(.31, .51), D, R(3.8, 4), 1.75, "JEDEC MS-012 (as cited in KiCad's library); NXP " + sot + " lies within its limits");
   const MS013 = (pins, D, sot) => SO(pins, 1.27, R(10, 10.65), R(.4, 1.27), R(.31, .51), D, R(7.4, 7.6), 2.65, "JEDEC MS-013; lead span and body as NXP " + sot);
   const MO150 = (pins, D) => SO(pins, .65, R(7.4, 8.2), R(.55, .95), R(.22, .38), D, R(5, 5.6), 2, "JEDEC MO-150 (SSOP 5.3 mm)", {extra: {flag: UNVERIFIED}});
   const MO153 = (pins, D, sot, L = R(6.2, 6.6), T = R(.5, .75)) => SO(pins, .65, L, T, R(.19, .3), D, R(4.3, 4.5), 1.2, "NXP " + sot + " (JEDEC MO-153); height MO-153 A max 1.20");
-  const MO187 = (pins, pitch) => pitch === .5 ? SO(pins, .5, R(4.8, 5), R(.4, .7), R(.15, .23), R(2.9, 3.1), R(2.9, 3.1), 1.1, "NXP SOT552-1 (3 × 3 mm, 0.5 pitch)")
-    : SO(pins, .65, R(4.7, 5.1), R(.4, .7), R(.25, .45), R(2.9, 3.1), R(2.9, 3.1), 1.1, "NXP SOT505-1 (3 × 3 mm, 0.65 pitch)");
+  const MO187 = (pins, pitch) => pitch === .5 ? SO(pins, .5, R(4.8, 5), R(.4, .7), R(.15, .23), R(2.9, 3.1), R(2.9, 3.1), 1.1, "NXP SOT552-1 (3 × 3 mm, 0.5 mm pitch)")
+    : SO(pins, .65, R(4.7, 5.1), R(.4, .7), R(.25, .45), R(2.9, 3.1), R(2.9, 3.1), 1.1, "NXP SOT505-1 (3 × 3 mm, 0.65 mm pitch)");
   const EPX = (o, D, E, flag) => ({...o, EP: {D, E}, pasteCoverage: .6, thermalVias: {drill: .3, pitch: 1.2, pad: .7}, flag});
   add(fam("sop", "SOP: SOIC, SSOP, QSOP, TSSOP, MSOP, VSSOP, TSOP I / II (+ exposed pad)", "SMD", {
     "SOIC-16": MS012(16, R(9.8, 10), "SOT109-1"), "SOIC-8 EP": EPX(MS012(8, R(4.8, 5), "SOT96-1"), R(3.1, 3.5), R(2.2, 2.6), "Exposed pad size varies by maker. " + RECALLED),
@@ -421,7 +421,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     "QSOP-24": SO(24, .635, R(5.8, 6.2), R(.4, 1.27), R(.2, .3), R(8.55, 8.75), R(3.8, 4), 1.75, "JEDEC MO-137 (QSOP)", {extra: {flag: UNVERIFIED}}),
     "TSSOP-8": MO153(8, R(2.9, 3.1), "SOT530-1", R(6.3, 6.5), R(.5, .7)), "TSSOP-16": MO153(16, R(4.9, 5.1), "SOT403-1"), "TSSOP-24": MO153(24, R(7.7, 7.9), "SOT355-1"),
     "TSSOP-28": MO153(28, R(9.6, 9.8), "SOT361-1"),
-    "TSSOP-38 0.5": SO(38, .5, R(6.2, 6.6), R(.45, .75), R(.17, .27), R(9.6, 9.8), R(4.3, 4.5), 1.2, "JEDEC MO-153 (0.5 pitch)", {extra: {flag: UNVERIFIED}}),
+    "TSSOP-38 0.5": SO(38, .5, R(6.2, 6.6), R(.45, .75), R(.17, .27), R(9.6, 9.8), R(4.3, 4.5), 1.2, "JEDEC MO-153 (0.5 mm pitch)", {extra: {flag: UNVERIFIED}}),
     "TSSOP-20 EP": EPX(MO153(20, R(6.4, 6.6), "SOT360-1"), R(3.8, 4.2), R(2.2, 2.6), "Exposed pad size varies by maker (TI PowerPAD PWP). " + RECALLED),
     "MSOP-8": MO187(8, .65), "MSOP-10": MO187(10, .5), "VSSOP-8": MO187(8, .65), "VSSOP-10": MO187(10, .5),
     "MSOP-8 EP": EPX(MO187(8, .65), R(1.7, 1.9), R(1.5, 1.8), "Exposed pad size varies by maker. " + RECALLED),
@@ -973,7 +973,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         ctx.fp.pads.push(...f.pads); ctx.fp.shapes.push(...f.shapes);
         ctx.fp.courtyard = f.courtyard;
         if (!ctx.height && f.height) ctx.fp.height = f.height;
-        return {name: f.name, prefix: def.prefix, ipc: {sources: ["connector-gen.js (" + (f.ipc?.standard || "parametric connector") + ")"], hole: f.pads.find(p => p.drill > 0)?.drill ?? null}};
+        return {name: f.name, prefix: def.prefix, ipc: {sources: [f.ipc?.standard || "Parametric connector"], hole: f.pads.find(p => p.drill > 0)?.drill ?? null}};
       }});
   }
 

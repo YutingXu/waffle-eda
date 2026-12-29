@@ -13,7 +13,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 //   WafflePourManager.repour(doc, defs, ids|null, o)-> WafflePolygonPour.apply result
 globalThis.WafflePourManager = (() => {
   const G = globalThis;
-  const PP = () => G.WafflePolygonPour || fail("The polygon pour engine (polygon-pour.js) is not loaded.");
+  const PP = () => G.WafflePolygonPour || fail("The polygon pour engine is not loaded.");
   const fail = m => { throw Waffle.units.refusal(m); };
   const STYLES = ["relief", "direct", "none", "auto"], FILLS = ["solid", "hatched", "outline"];
   // Editable fields: key -> [polygon field, kind]. "minWidth" is Altium's Min Prim Length;

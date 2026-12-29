@@ -222,7 +222,7 @@ globalThis.WaffleExtensionRegistry = (() => {
     const X = deps.extensions();
     const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
     const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
-    const urlInput = K.field({type: "url", value: config().url, placeholder: "https://example.org/atrium-extensions.json", label: "Registry URL"});
+    const urlInput = K.field({type: "url", value: config().url, placeholder: "https://example.org/extensions.json", label: "Registry URL"});
     urlInput.spellcheck = false;
     const indexInput = el("input"), pkgInput = el("input");
     indexInput.type = pkgInput.type = "file"; indexInput.hidden = pkgInput.hidden = true;

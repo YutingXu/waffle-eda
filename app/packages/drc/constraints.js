@@ -26,7 +26,7 @@
 //   WaffleConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
 // The Constraint manager tool is constraints-view.js (WaffleConstraintsView.open(ctx)).
 globalThis.WaffleConstraints = (() => {
-  const R = () => globalThis.WaffleRules || fail("Design rules (rules.js) are not loaded.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are not loaded.");
   const fail = m => { throw Error(m); };
   const EPS = 1e-6, C0 = 0.299792458, DK = 4.2, MARK = "ECSet template";
   const clone = v => JSON.parse(JSON.stringify(v));

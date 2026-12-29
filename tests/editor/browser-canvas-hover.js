@@ -234,7 +234,7 @@ async function insightOverlap(page) {
   await page.mouse.move(point.x, point.y);
   // The hidden card keeps the earlier card's buttons: focus the close button once the card is open again.
   await page.locator(selectors.insight).waitFor();
-  await page.locator(selectors.insight + " .insight-close").focus();
+  await page.locator(selectors.insight + " .ui-close").focus();
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".insight-card")), true, "the passive Insight's close button takes the focus");
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true,

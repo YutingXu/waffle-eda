@@ -285,7 +285,7 @@ globalThis.WaffleDiffModel = (() => {
     m.run = async (r = {}) => {
       const D = globalThis.WaffleDiff;
       const t0 = Date.now();
-      if (typeof D?.compareAsync !== "function") throw Error("The design comparison engine (diff.js) is not loaded.");
+      if (typeof D?.compareAsync !== "function") throw Error("The design comparison engine is not loaded.");
       // A missing Git file is an empty comparison side. The Git reader already validated each present file.
       const res = await D.compareAsync(P0, P1, {geometry: true, validate: !o.missingSide}, r.active || (() => true));
       if (!res || (r.active && !r.active())) return null;

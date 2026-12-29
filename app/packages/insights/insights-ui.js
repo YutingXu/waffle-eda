@@ -34,8 +34,6 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.dismiss": "Dismiss",
     "insights.ui.dismiss_all": "Dismiss all of this kind",
     "insights.ui.learn": "Learn more",
-    "insights.ui.learn_less": "Less",
-    "insights.ui.close": "Close",
     "insights.ui.dismissed": "Insight dismissed for this project. Undo brings it back.",
     "insights.ui.muted": "“{title}” hidden for this project. Preferences › Design insights shows them again.",
     "insights.ui.none": "No design insights on this document.",
@@ -482,10 +480,6 @@ globalThis.WaffleInsightsUI = (() => {
 
   // ---------------------------------------------------------------- the card
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(doc, tag, cls, text);
-  function button(text, fn, cls = "insight-btn", variant = "secondary") {
-    const b = el("button", "ui-button " + cls, text); b.type = "button"; b.dataset.variant = variant; b.dataset.size = "sm";
-    b.addEventListener("click", ev => { ev.stopPropagation(); fn(ev); }); return b;
-  }
   function ensureCard() {
     if (card) return card;
     card = el("div", "insight-card ui-popover"); card.hidden = true; card.setAttribute("role", "dialog");
@@ -498,6 +492,8 @@ globalThis.WaffleInsightsUI = (() => {
     doc.body.append(card);
     return card;
   }
+  // Where the keyboard starts: the Fix, or Dismiss where there is none.
+  const first = () => card.querySelector('[data-action="fix"]') || card.querySelector('[data-action="dismiss"]');
   function openCard(ins, pane, {pinned: pin = false, focus = false} = {}) {
     if (!ins) return;
     if (pin) canvasHover.dismiss();
@@ -508,37 +504,37 @@ globalThis.WaffleInsightsUI = (() => {
     card.hidden = false;
     globalThis.WaffleLayer.placed(card, () => place(cardFor, cardPane));
     globalThis.WaffleSurfaceMotion?.popover(card, true);
-    if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+    if (focus) first().focus({preventScroll: true});
     host.invalidate?.();
   }
   // What the card shows of an insight. The buttons act on cardFor, the insight the card shows now.
   const face = x => JSON.stringify([x.severity, x.title, messageOf(x), x.why, x.learnMore || "", x.fix ? fixLabel(x) : null]);
   function fillCard(ins, {learn: learnOpen = false} = {}) {
-    const head = el("div", "insight-head"), mark = el("span", "insight-mark"); mark.dataset.severity = ins.severity; mark.setAttribute("aria-hidden", "true");
-    const title = el("strong", "insight-title", ins.title); title.id = "insight-card-title";
-    const sev = el("span", "insight-sev", G.WaffleI18n.text(G.WaffleFindings.SEVERITY.hint.word, "messages"));
-    const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.dataset.action = "close"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
-    close.setAttribute("aria-label", t("insights.ui.close")); close.title = t("insights.ui.close");
-    head.append(mark, title, sev, close);
-    const msg = el("p", "insight-msg", messageOf(ins)), why = el("p", "insight-why", ins.why);
-    const learn = el("p", "insight-learn", ins.learnMore); learn.hidden = !(learnOpen && ins.learnMore); learn.id = "insight-card-learn";
-    const actions = el("div", "insight-actions");
-    const act = (name, fn, text, cls, variant) => { const b = button(text, () => { if (cardFor) fn(cardFor); }, cls, variant); b.dataset.action = name; return b; };
+    const K = G.WaffleUIKit, body = [el("p", "insight-msg", messageOf(ins)), el("p", "ui-prop-help", ins.why)];
+    const act = (name, fn, text, variant) => {
+      const b = K.button(text, {size: "sm", variant, run: ev => { ev.stopPropagation(); if (cardFor) fn(cardFor); }});
+      b.dataset.action = name; return b;
+    };
+    const actions = [act("mute", mute, t("insights.ui.dismiss_all")), act("dismiss", dismiss, t("insights.ui.dismiss"))];
     if (ins.fix) {
-      const fix = act("fix", applyFix, fixLabel(ins), "insight-btn insight-fix", "primary");
+      const fix = act("fix", applyFix, fixLabel(ins), "primary");
+      fix.classList.add("insight-fix");
       const show = on => { card.dataset.preview = on ? "1" : ""; host.invalidate?.(); };
       fix.addEventListener("pointerenter", () => show(true)); fix.addEventListener("pointerleave", () => show(false));
       fix.addEventListener("focus", () => show(true)); fix.addEventListener("blur", () => show(false));
-      actions.append(fix);
+      actions.push(fix);
     }
-    actions.append(act("dismiss", dismiss, t("insights.ui.dismiss")), act("mute", mute, t("insights.ui.dismiss_all")));
     if (ins.learnMore) {
-      const more = act("learn", () => { learn.hidden = !learn.hidden; more.textContent = t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"); more.setAttribute("aria-expanded", String(!learn.hidden)); place(cardFor, cardPane); }, t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"), "insight-btn insight-link", "quiet");
-      more.setAttribute("aria-expanded", String(!learn.hidden)); more.setAttribute("aria-controls", learn.id);
-      actions.append(more);
+      const learn = K.section(t("insights.ui.learn"), {collapsible: true, open: learnOpen, note: ins.learnMore});
+      learn.classList.add("insight-learn"); learn.querySelector("summary").dataset.action = "learn";
+      learn.addEventListener("toggle", () => { if (learn.isConnected) place(cardFor, cardPane); });
+      body.push(learn);
     }
-    card.replaceChildren(head, msg, why, learn, actions);
-    card.setAttribute("aria-labelledby", title.id);
+    // The library's popover makes the parts; the card that holds them stays, with its place and its pointer.
+    const made = K.popover({title: ins.title, badge: K.badge(G.WaffleI18n.text(G.WaffleFindings.SEVERITY.hint.word, "messages"), "insight"),
+      body, actions, onClose: () => closeCard({focus: true})});
+    card.replaceChildren(...made.childNodes);
+    card.setAttribute("aria-labelledby", made.getAttribute("aria-labelledby"));
     card.dataset.severity = ins.severity; card.dataset.preview = "";
   }
   // A pass replaced the open insight with a new object of the same key. A card that says the same
@@ -551,10 +547,10 @@ globalThis.WaffleInsightsUI = (() => {
     if (changed && card && !card.hidden) {
       const focused = card.contains(doc.activeElement) ? doc.activeElement.dataset.action || "" : null;
       const preview = card.dataset.preview === "1" && focused !== "fix";
-      fillCard(ins, {learn: !card.querySelector(".insight-learn")?.hidden});
+      fillCard(ins, {learn: !!card.querySelector(".insight-learn")?.open});
       if (preview && ins.fix) card.dataset.preview = "1";
       place(ins, cardPane);
-      if (focused != null) (card.querySelector(`[data-action="${focused}"]`) || card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+      if (focused != null) (card.querySelector(`[data-action="${focused}"]`) || first()).focus({preventScroll: true});
     }
     host.invalidate?.();
   }

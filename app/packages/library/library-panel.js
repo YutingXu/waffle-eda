@@ -1218,8 +1218,8 @@ globalThis.WaffleLibrary = (() => {
   }
   function readLibraryFile(text, fileName = "", onEntry) {
     let data;
-    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file (.atrlib JSON)."); }
-    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file (format atrium-library, version 1).");
+    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file. Choose an .atrlib file."); }
+    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file, or it comes from a newer Waffle.");
     const warnings = [], defs = [], ids = new Set(), removed = [];
     for (const [index,raw] of data.defs.entries()) {
       const def = scrub(raw, removed);
@@ -1281,15 +1281,17 @@ globalThis.WaffleLibrary = (() => {
     }
     return {added, removed, moved, resized};
   }
-  function landChanges(change) {
-    const {before, pad, fields} = change, text = [];
-    if (fields.includes("w") || fields.includes("h")) text.push("size " + before.w + "×" + before.h + " → " + pad.w + "×" + pad.h);
-    for (const k of fields) if (k !== "w" && k !== "h") {
-      const label = k.replace(/[A-Z]/g, s => " " + s.toLowerCase());
-      const pretty = v => v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
-      text.push(label + " " + pretty(padValue(before, k)) + " → " + pretty(padValue(pad, k)));
-    }
-    return text;
+  // A land field's value as a person reads it.
+  function landValue(p, k) {
+    const v = padValue(p, k);
+    return v == null ? "default" : typeof v === "object" ? stable(v) : typeof v === "boolean" ? v ? "yes" : "no"
+      : typeof v !== "number" ? String(v) : /angle$/i.test(k) ? v + "°" : k === "roundRectRatio" ? +(v * 100).toFixed(2) + "%" : v + " mm";
+  }
+  // What changed on a land, as [what, before, after]: its size as one pair, then each other field.
+  function landChanges({before, pad, fields}) {
+    const size = p => p.w + " × " + p.h + " mm", others = fields.filter(k => k !== "w" && k !== "h");
+    return [...(others.length < fields.length ? [["size", size(before), size(pad)]] : []),
+      ...others.map(k => [k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(before, k), landValue(pad, k)])];
   }
   function modelChange(a, b) {
     const sig = d => {
@@ -1350,7 +1352,7 @@ globalThis.WaffleLibrary = (() => {
       for (const p of changes.added) out.push(label(p) + " added");
       for (const p of changes.removed) out.push(label(p) + " removed");
       for (const {before, pad} of changes.moved) out.push(label(pad) + " moved " + before.x + "," + before.y + " → " + pad.x + "," + pad.y);
-      for (const changed of changes.resized) for (const field of landChanges(changed)) out.push(label(changed.pad) + " " + field);
+      for (const changed of changes.resized) for (const [what, was, now] of landChanges(changed)) out.push(label(changed.pad) + " " + what + " " + was + " → " + now);
       if (stable(fa.shapes || []) !== stable(fb.shapes || [])) out.push("footprint graphics changed (" + (fa.shapes || []).length + " → " + (fb.shapes || []).length + ((fb.shapes || []).length === 1 ? " shape)" : " shapes)"));
       if ((fa.height ?? null) !== (fb.height ?? null)) out.push("height " + fmt(fa.height) + " → " + fmt(fb.height));
     }

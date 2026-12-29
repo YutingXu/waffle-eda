@@ -59,7 +59,7 @@ globalThis.WaffleCreepage = (() => {
     "creepage.mains": "mains",
     "creepage.why": "Copper at different voltages needs a minimum distance through air (clearance) and along the board surface (creepage), or the gap can flash over or track under dirt and humidity. Mains circuits need reinforced insulation from anything a user can touch.",
     "creepage.learn": "Hint voltages come from confirmed tags and signals, power ports, mains connectors, regulator outputs and net names. A regulator can give a nominal output voltage or a feedback-divider estimate. Each hint includes its voltage source. Distances follow the board's Creepage Distance rule (Design › Rules › Electrical), or IEC 62368-1 with pollution degree 2, material group IIIb, overvoltage category II and reinforced insulation from mains to other circuits. A wide enough cutout extends the path along the board surface. Confirmed working voltages can be checked by DRC.",
-    "creepage.note.module": "Creepage checks need the rules geometry kit (WaffleRules.kit)."
+    "creepage.note.module": "Creepage checks need the rules module."
   });
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const lower = s => String(s).toLowerCase();

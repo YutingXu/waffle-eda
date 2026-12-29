@@ -246,7 +246,7 @@ globalThis.WaffleRooms = (() => {
   // The rooms that the island of each wanted track or via lies wholly in (a pad by its centre).
   function islandRooms(doc, defs, project, rooms, boxes, wanted) {
     const C = globalThis.WaffleConnectivity;
-    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module (connectivity.js).");
+    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module.");
     const byId = new Map(doc.items.map(i => [i.id, i])), out = new Map();
     for (const group of C.islands(doc, defs, {project, pours:false})) {
       if (!group.some(e => wanted.has(e.id))) continue;

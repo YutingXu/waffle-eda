@@ -179,7 +179,7 @@ globalThis.WaffleZClearance = (() => {
   }
   function check(doc, defs, rules) {
     const R = globalThis.WaffleRules;
-    if (!R?.drc) throw Error("Z-axis clearance needs the rules module (rules.js).");
+    if (!R?.drc) throw Error("Z-axis clearance needs the rules module.");
     return R.drc(doc, defs, rules ?? R.stored(doc) ?? R.defaults(), {types: ["zClearance"], limit: 5000}).violations.filter(v => v.type === "zClearance");
   }
   // Overlay: a ring and a cross-section tag at each violation, in world coordinates.

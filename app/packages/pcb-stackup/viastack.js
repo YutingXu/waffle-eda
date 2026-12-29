@@ -787,7 +787,7 @@ globalThis.WaffleViaStack = (() => {
         const r = first("layerPairs", o);
         if (r && r.enforce !== false) {
           if (!st.ok) flag(r, {id:v.id, title, what:"Layer pair", detail:st.reason, at});
-          else if (st.kind !== "through" && st.stored && !st.defined) flag(r, {id:v.id, title, what:"Layer pair", detail:L(a) + "–" + L(b) + " is not a drill pair of the layer stack (Layer Stack Manager › Via Types)", at});
+          else if (st.kind !== "through" && st.stored && !st.defined) flag(r, {id:v.id, title, what:"Layer pair", detail:L(a) + "–" + L(b) + " is not a drill pair of the layer stack (Layer stack manager › Via types)", at});
         }
       }
       if (!hv) continue;

@@ -16,7 +16,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     Object.freeze({
       key: "adaptive.timing",
       label: "Interaction timing and speculation",
-      help: "Measure drag pause-before-release and settle timing to run cancelable work ahead of commit.",
+      help: "Learn how long you pause before a drop, so that checks and pours can start before you let go.",
       keywords: "drag pause release settle speculative"
     }),
     Object.freeze({
@@ -248,7 +248,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
       const A = active("clear");
       if (!A) return;
       try {
-        if (!await globalThis.WaffleShell.confirm("The timing measured on this device, workflow habits, naming priors and registered adaptive domains are forgotten. Your preferences and projects are kept.",
+        if (!await globalThis.WaffleShell.confirm("The timing measured on this device, workflow habits, naming habits and everything else Waffle learned are forgotten. Your preferences and projects are kept.",
           {title: "Clear all learned data?", scope: "app", confirmLabel: "Clear all learned data", danger: true}) || disposed) return;
         A.clear("all", {includeDomains: true});
         refresh();
@@ -257,7 +257,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
         if (disposed) return;
         status(e.message, true);
       }
-    }, {help: "Clear all locally learned timing, workflow habits, and registered adaptive domains.", search: "clear all learned data reset"});
+    }, {help: "Forget all timing and workflow habits learned on this device.", search: "clear all learned data reset"});
 
     // Zero-leak reactive subscriptions: unsubscribe on disconnect, dialog close, or discarded search probe.
     let stopAdaptive = null;

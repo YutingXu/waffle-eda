@@ -147,6 +147,7 @@ case $step in
     run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
     # shellcheck disable=SC2086
     run "counted nouns" node tests/support/ratchet.cjs $ratchet_flag tests/maintenance/counted-nouns.cjs
+    run "raw words" node tests/maintenance/raw-words.cjs
     run "startup-budget --static" zsh scripts/startup-budget.sh --static
     run "compat-guard --check" python3 scripts/compat-guard.py --check
     run "independent native format reader" python3 tests/formats/format-2-independent-reader.py

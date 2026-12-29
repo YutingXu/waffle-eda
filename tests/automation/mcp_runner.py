@@ -97,7 +97,7 @@ class BoardRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample(temp)
             for missing, message in (("calculators", "Track widths need the calculators module"),
-                                     ("ipc2152", "The IPC-2152 module (ipc2152.js) is not loaded.")):
+                                     ("ipc2152", "The IPC-2152 module is not loaded.")):
                 with self.subTest(missing=missing):
                     server = Server(path)
                     server.board_runner = BoardRunner("jsc")

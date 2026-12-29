@@ -689,7 +689,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const H = globalThis.WaffleHost, info = await H.folderConflict({grant});
       const paths = new Set(info.paths), rows = [], K = await globalThis.WaffleLazy.need("WaffleUIKit");
       const message = document.createElement("p");
-      message.textContent = "Compare the saved transaction with the files on disk and choose a version for each path.";
+      message.textContent = "These files changed on disk after your last save. Choose the version to keep for each file.";
       // What went wrong (a choice missing, an export or the apply failed) is the footer's status.
       let dialog;
       const say = (text,tone) => dialog.update({status:K.statusLine(text,{tone})});
@@ -710,12 +710,12 @@ globalThis.WaffleFolderProjectUI = (() => {
       // Each path is one row: the version to keep, the merged records when the user writes them, and an export of
       // each side that exists, stacked in the value column.
       for (const member of info.plan.filter(row => paths.has(row.path))) {
-        const choose = K.select([["","Choose a version"],["external","Keep disk version"],["staged","Use saved transaction"],
-          ...(/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path) ? [["merged","Enter merged records"]] : [])],{label:member.path});
+        const choose = K.select([["","Choose a version"],["external","Keep disk version"],["staged","Use your saved version"],
+          ...(/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path) ? [["merged","Enter a merged version"]] : [])],{label:member.path});
         const merged = K.el("textarea","ui-field");
-        merged.setAttribute("aria-label","Merged records for " + member.path); merged.hidden = true; merged.spellcheck = false; merged.rows = 3;
+        merged.setAttribute("aria-label","Merged version of " + member.path); merged.hidden = true; merged.spellcheck = false; merged.rows = 3;
         choose.onchange = () => { merged.hidden = choose.value !== "merged"; };
-        const exports = [["external","Export disk file",member.current],["staged","Export saved file",member.desired]].filter(([, , exists]) => exists)
+        const exports = [["external","Export disk version",member.current],["staged","Export your saved version",member.desired]].filter(([, , exists]) => exists)
           .map(([side,text]) => K.button(text,{size:"sm",run:() => download(member,side).catch(error => say(label(error),"danger"))}));
         const value = K.el("div","external-choice"), sides = K.el("div","external-exports");
         sides.append(...exports);
@@ -727,7 +727,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       dialog = globalThis.WaffleShell.dialog({scope:"app", title:"Resolve external changes",labelWidth:120,body:[message,...rows.map(r => r.row)],
         actions:[{label:"Cancel",role:"dismiss"},{label:"Apply choices",role:"primary",async run() {
           if (rows.some(r => !r.choose.value || r.choose.value === "merged" && !r.merged.value.trim())) {
-            say("Choose one version for each path."); return false;
+            say("Choose one version for each file."); return false;
           }
           const choices = rows.map(({member,choose,merged}) => ({path:member.path,current:member.current,use:choose.value,
             ...(choose.value === "merged" ? {text:merged.value} : {})}));

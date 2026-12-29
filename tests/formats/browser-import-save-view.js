@@ -159,7 +159,7 @@ async function check(browser, theme, touch = false) {
       assert.equal(await reasons.locator("div").count(),0);
       await reasons.locator("summary",{hasText:"More details (1)"}).press("Enter");
       await reasons.getByText("×2 Layer C",{exact:true}).waitFor({state:"visible"});
-      assert.equal(await report.getByRole("checkbox",{name:"Remember while this import is open"}).count(),allowed?1:0);
+      assert.equal(await report.getByRole("checkbox",{name:"Remember until this window is closed"}).count(),allowed?1:0);
       await page.keyboard.press("Escape");
       assert.deepEqual(await page.evaluate(()=>result),{proceed:false,remember:false});
     }
@@ -279,9 +279,9 @@ async function firstImport(browser, theme, touch=false) {
     assert.ok(counts.totals[0]>0,"the real export keeps design features");
     const group = name => report.locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
     const kept = group("Kept"), converted = group("Converted"), lost = group("Lost");
-    const omitted = "Only the primary board file was requested.";
+    const omitted = "This export has the board file only.";
     const keepout = "Keepout objects became KiCad keep-out rule areas.";
-    assert.deepEqual(await lost.locator(".ui-row-title").allTextContents(),["Rule companion"]);
+    assert.deepEqual(await lost.locator(".ui-row-title").allTextContents(),["Rules file"]);
     assert.deepEqual(await lost.locator(".ui-row-detail").allTextContents(),[omitted]);
     assert.equal(counts.totals[2],2);
     const keepoutRow = converted.locator(".ui-row").filter({has:page.getByText("Keepout",{exact:true})});
@@ -290,7 +290,7 @@ async function firstImport(browser, theme, touch=false) {
     assert.equal(await converted.getByText(omitted,{exact:true}).count(),0);
     assert.equal(await converted.getByText("Component",{exact:true}).count(),0);
     assert.equal(await kept.locator(".ui-row").filter({has:page.getByText("Component",{exact:true})}).locator(".ui-row-meta").textContent(),"×3");
-    assert.deepEqual(await page.evaluate(reason=>importSaveWriterKinds.find(row=>row.kind==="Rule companion")
+    assert.deepEqual(await page.evaluate(reason=>importSaveWriterKinds.find(row=>row.kind==="Rules file")
       .references.filter(ref=>ref.reason===reason).map(({status,count})=>({status,count})),omitted),[{status:"dropped",count:1},{status:"dropped",count:1}]);
     const visibleTotal=await report.evaluate(dialog=>{
       const total=dialog.querySelector(".ui-section-head .ui-count").getBoundingClientRect();

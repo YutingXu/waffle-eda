@@ -587,8 +587,8 @@ globalThis.WaffleTiming = (() => {
     if (active("relativeDelay")) {
       const relRules = R.byType.relativeDelay || [];
       if (relRules.some(r => isXsDep(r.scopePlan) || isXsDep(r.scope2Plan))) {
-        if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module (xsignals.js).");
-        else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine (length-tuning.js).");
+        if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module.");
+        else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine.");
       }
       for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing, filterNets})) {
         flag(r, violation);

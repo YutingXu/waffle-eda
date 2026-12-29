@@ -19,8 +19,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // Pure and DOM-free: runs identically in the editor, Node, and headless MCP.
 globalThis.WaffleLayoutTransplant = (() => {
   const A = () => globalThis.Waffle || fail("Waffle model is not loaded.");
-  const P = () => globalThis.WafflePlacement || fail("WafflePlacement is not loaded.");
-  const R = () => globalThis.WaffleRooms || fail("WaffleRooms is not loaded.");
+  const P = () => globalThis.WafflePlacement || fail("The placement module is not loaded.");
+  const R = () => globalThis.WaffleRooms || fail("The rooms module is not loaded.");
   const ST = () => globalThis.WaffleStackup || null;
   const PCB_TYPES = new Set(["part", "track", "via", "pad", "polygon", "graphic", "label"]);
   const COPPER_KINDS = new Set(["track", "via", "polygon", "pad"]);
@@ -1020,7 +1020,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // whose result was not needed is not.
     const warnings = [];
     const report = (check, why) => warnings.push(check + " did not run: " + (why?.message || why) + ".");
-    if (!S) report("Stack-up and impedance comparison", "WaffleStackup is not loaded");
+    if (!S) report("Stack-up and impedance comparison", "The layer stack module is not loaded");
 
     // 1. Compare source vs target stackup on every mapped copper layer (dielectric height & copper weight).
     const srcCopperByKey = new Map((sourceStack?.copper || []).map(c => [c.key, c]));
@@ -1106,7 +1106,7 @@ globalThis.WaffleLayoutTransplant = (() => {
           // The plan decides a row only when no impedance was measured; otherwise it adds the recommended width.
           let planned = null;
           try {
-            if (!IP?.plan) fail("WaffleImpedancePlan is not loaded");
+            if (!IP?.plan) fail("The impedance planning module is not loaded");
             planned = IP.plan(targetStack, {target: entry.spec.target, kind: entry.spec.kind, structure: entry.spec.structure,
               tolerance: entry.spec.tolerance, layers: [dstLayer]}, {limits: S?.fabLimits?.(targetDoc)});
           } catch (err) { if (actualZ == null) report("Impedance planning", err); }
@@ -1149,7 +1149,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     let currentChecked = 0;
     const effRules = globalThis.WaffleRules?.effective?.(targetDoc, targetProject) || targetProject.rules;
     const hasCurrentRules = (effRules?.list || []).some(r => r.type === "currentCapacity" && r.enabled !== false);
-    if ((Object.keys(currents).length || hasCurrentRules) && !IPC?.check) report("IPC-2152 current capacity", "WaffleIPC2152 is not loaded");
+    if ((Object.keys(currents).length || hasCurrentRules) && !IPC?.check) report("IPC-2152 current capacity", "The IPC-2152 module is not loaded");
     else if (Object.keys(currents).length || hasCurrentRules) {
       try {
         const seenRows = new Set();
@@ -1187,7 +1187,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // 4. Real-copper Signal Integrity verification via WaffleSI (reference-plane voids, split crossings, return-path vias).
     let siSummary = {checked: false, nets: 0, reference_voids: 0, return_path_issues: 0, diff_pair_issues: 0, items: []};
     const SI = globalThis.WaffleSI;
-    if (plan.transplantedNets.size && !SI?.analyze) report("Signal integrity", "WaffleSI is not loaded");
+    if (plan.transplantedNets.size && !SI?.analyze) report("Signal integrity", "The signal integrity module is not loaded");
     else if (plan.transplantedNets.size) {
       try {
         const rep = SI.analyze(targetDoc, defs, {project: targetProject, nets: [...plan.transplantedNets]});
@@ -1269,7 +1269,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const isV2 = ab?.format === "waffle-block" && ab.version === 2;
     const isV1 = ab?.format === "atrium-block" && ab.version === 1;
     if ((!isV2 && !isV1) || !Array.isArray(ab.items)) {
-      fail("Invalid Waffle layout block (expected format waffle-block v2 or legacy atrium-block v1).");
+      fail("This is not a Waffle layout block, or it comes from a newer Waffle.");
     }
     if ((isV1 || isV2) && globalThis.WaffleBlocks?.validate && ab.size) WaffleBlocks.validate(ab);
     if (isV2 && Array.isArray(ab.layersUsed) && Array.isArray(ab.nets) && ab.stackup && ab.counts) {

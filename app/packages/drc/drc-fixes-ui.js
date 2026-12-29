@@ -197,7 +197,7 @@ globalThis.WaffleDRCFixesUI = (() => {
       b.setAttribute("aria-label", "Fix: " + LABEL[m.drc.type]);
       b.onclick = e => { e.stopPropagation(); const r = b.getBoundingClientRect(); globalThis.WaffleDRCMarkers?.zoom?.(host, m.drc); if (!offer(host, m.drc, {x: r.left, y: r.bottom, trigger: b})) host.info("No automatic fix applies to this violation."); };
       b.ondblclick = e => e.stopPropagation();
-      tr.querySelector(".msg-col-text")?.prepend(b);
+      tr.querySelector(".msg-col-text")?.append(b);
     }
   }
   function attach(h) {

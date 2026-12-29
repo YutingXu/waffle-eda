@@ -9,24 +9,32 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
   // A failure about the whole action goes to the footer status; the dialog stays open.
   const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
 
+  // Entries that share a label told apart in words: by the first of value, description, part number, pins and the parts
+  // that use them which differs between all of them (one may have none), else by their order in the library. -> Map of ID to words.
+  function told(defs, labels, project) {
+    const out = new Map(), groups = new Map(), pins = d => d.symbol?.pins?.length || d.footprint?.pads?.length;
+    for (const d of defs) { const label = labels.get(d.id); if (!groups.has(label)) groups.set(label, []); groups.get(label).push(d); }
+    const ways = [d => d.value, d => d.description, d => d.parameters?.MPN, d => pins(d) && WaffleI18n.plural(pins(d), "pin"), d => {
+      const refs = [...new Set(WaffleLibrary.usage(project, d.id).map(u => u.item.ref).filter(Boolean))].sort(compare);
+      return refs.length ? "used by " + refs.slice(0, 3).join(", ") + (refs.length > 3 ? " and " + (refs.length - 3) + " more" : "") : "not used";
+    }];
+    for (const twins of groups.values()) if (twins.length > 1) {
+      const words = ways.map(way => twins.map(d => way(d) || "")).find(all => new Set(all).size === all.length) || twins.map((_, k) => k + 1 + " of " + twins.length);
+      twins.forEach((d, k) => out.set(d.id, words[k]));
+    }
+    return out;
+  }
+
   // A search by name or package over the eligible definitions, shown as a select (choose) or as a picker list of rows
   // (a press, Enter or Space picks, a double-click runs onPick). At most 80 are offered; the search narrows the rest.
-  function picker(defs, {placeholder, label, prompt, list: rows = false, onSelect, onPick}) {
+  function picker(defs, {project, placeholder, label, prompt, list: rows = false, onSelect, onPick}) {
     const search = K().search({placeholder});
     // Over a list, the search spans the body, apart from the captioned fields under it.
     if (rows) search.dataset.uiFieldColumn = "picker search";
     const labels = new Map(defs.map(d => [d.id, componentLabel(d)]));
     const sorted = defs.slice().sort((a, b) => compare(labels.get(a.id), labels.get(b.id)));
     const byId = new Map(defs.map(d => [d.id, d]));
-    const nameCounts = new Map();
-    for (const def of sorted) {
-      const key = labels.get(def.id);
-      nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
-    }
-    const optionLabel = id => {
-      const key = labels.get(id);
-      return nameCounts.get(key) > 1 ? key + " · " + id : key;
-    };
+    const apart = told(defs, labels, project), optionLabel = id => [labels.get(id), apart.get(id)].filter(Boolean).join(" · ");
     const select = rows ? null : K().select([], {label});
     const list = rows ? K().list([], {label, fixed: true, onSelect: row => choose(row.dataset.key), search: search.input}) : null, none = rows ? K().empty({text: "No matching entries"}) : null;
     let chosen = "";
@@ -38,10 +46,10 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       onSelect(selected());
     }
     // The name (with its package where the footprint's name does not say it) as the title, the footprint as the detail,
-    // and the ID where two rows would read alike.
+    // and what tells it apart where two rows would read alike.
     function row(def) {
       const pkg = packageOf(def), land = def.footprint?.name || "";
-      const detail = (land || pkg || (def.symbol ? "Symbol only" : "Footprint only")) + (nameCounts.get(labels.get(def.id)) > 1 ? " · " + def.id : "");
+      const detail = (land || pkg || (def.symbol ? "Symbol only" : "Footprint only")) + (apart.get(def.id) ? " · " + apart.get(def.id) : "");
       const r = K().row({title: def.name + (pkg && pkg !== land ? " · " + pkg : ""), detail, icon: def.footprint ? "chip" : "schematic", selected: def.id === chosen});
       r.dataset.key = def.id;
       r.addEventListener("dblclick", () => onPick?.());
@@ -139,7 +147,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       draft.members.set(def.id, membership.get(def.id)?.part || def.name); refresh();
       entries.lastElementChild?.querySelector("input")?.focus();
     }});
-    const addPicker = picker(defs, {placeholder: "Filter components", label: "Component", prompt: "Choose a component", onSelect: def => { add.disabled = !def; }});
+    const addPicker = picker(defs, {project: owner, placeholder: "Filter components", label: "Component", prompt: "Choose a component", onSelect: def => { add.disabled = !def; }});
     // The component is the caption column, so the chip model fields stand on the dialog's value column.
     const table = K().el("table", "ui-table"), head = K().el("thead"), heads = K().el("tr");
     table.dataset.caption = "";
@@ -214,7 +222,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       }
       validity();
     }
-    const assetPicker = picker(assets, {placeholder: selectFootprint ? "Filter footprints" : "Filter symbols", label: selectFootprint ? "Footprints" : "Symbols",
+    const assetPicker = picker(assets, {project: owner, placeholder: selectFootprint ? "Filter footprints" : "Filter symbols", label: selectFootprint ? "Footprints" : "Symbols",
       list: true, onSelect: inspect, onPick: () => commit.button?.click()});
     name.oninput = validity;
     assetPicker.refresh();

@@ -24,7 +24,7 @@ globalThis.WaffleMultiRoute = (() => {
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
-  const RT = () => globalThis.WaffleRouter || fail("Multi-routing needs the router (router.js).");
+  const RT = () => globalThis.WaffleRouter || fail("Multi-routing needs the router.");
   const MAX = 32;
 
   function plan(board, defs, o = {}) {

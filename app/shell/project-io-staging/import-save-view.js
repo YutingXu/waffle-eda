@@ -16,7 +16,7 @@ globalThis.WaffleImportSaveView = (() => {
     "import_save.lost": "Lost",
     "import_save.more_details": "More details ({count})",
     "import_save.remember": "Remember for this project",
-    "import_save.remember_session": "Remember while this import is open",
+    "import_save.remember_session": "Remember until this window is closed",
     "import_save.export": "Export",
     "import_save.portable_question": "Download “{name}” as a Waffle project ZIP?",
     "import_save.portable_detail": "This browser can’t save into a project folder, so the project downloads as one ZIP file. Open the ZIP in Waffle to keep working, or unzip it into a folder.",

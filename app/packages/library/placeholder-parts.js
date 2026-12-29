@@ -183,7 +183,7 @@ globalThis.WafflePlaceholders = (() => {
   }
   function make(n) {
     const F = FAMILIES[n.family], p = n.params;
-    if (!SW()?.build || !W()?.generate) fail("Placeholders need the Symbol Wizard and the footprint wizard (symbol-wizard.js, footprint-wizard.js).");
+    if (!SW()?.build || !W()?.generate) fail("Placeholders need the Symbol Wizard and the footprint wizard.");
     const rows = numbered(F, p, n.package);
     const units = Math.max(0, ...rows.map(r => r.unit));
     const gates = units > 1 || (p.power === "separate" && units >= 1 && n.family !== "mcu");
