@@ -46,6 +46,7 @@
 .asm-foot {position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-block-size:var(--chrome-row-height);padding-inline:var(--s-8);border-block-start:1px solid var(--line);background:var(--surface)}
 .asm-foot-actions {display:flex;align-items:center;gap:var(--s-4);flex:none}
 .asm-table {table-layout:fixed}
+.asm-page[data-view=variants] th {inline-size:104px}
 .asm-conn-table th:nth-child(1),.asm-conn-table th:nth-child(2),.asm-conn-table th:nth-child(4),.asm-conn-table th:nth-child(5) {inline-size:15%}
 .asm-conn-table th:nth-child(3) {inline-size:14%}
 .asm-conn-table th:nth-child(6),.asm-conn-table th:nth-child(7) {inline-size:13%}
@@ -131,7 +132,7 @@
     grid-template-rows:minmax(0,3fr) 1px minmax(0,1fr);
   }
   .asm-3d-unplaced {inline-size:150px}
-  .asm-scroll .asm-table :is(th,td):is(:nth-child(2),:nth-child(5)) {display:none}
+  .asm-scroll .asm-conn-table :is(th,td):is(:nth-child(2),:nth-child(5)) {display:none}
   .asm-scroll .asm-conn-table th:nth-child(1),.asm-scroll .asm-conn-table th:nth-child(4) {inline-size:21%}
   .asm-scroll .asm-conn-table th:nth-child(3),.asm-scroll .asm-conn-table th:nth-child(6) {inline-size:20%}
   .asm-scroll .asm-conn-table th:nth-child(7) {inline-size:18%}

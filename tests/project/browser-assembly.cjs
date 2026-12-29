@@ -1586,6 +1586,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(narrowRects.noticeH, 0, "Blocker 1 / M2: No persistent diagnostic banner stealing vertical height");
     assert.ok(narrowRects.detBottom <= narrowRects.sideTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-side top (${narrowRects.sideTop})`);
     assert.ok(narrowRects.detBottom <= narrowRects.footTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-foot top (${narrowRects.footTop})`);
+    // Every variant has its column. What does not fit is scrolled to.
+    await page.locator(".asm .ui-tab", {hasText: "Variants"}).click();
+    await page.waitForSelector("[data-view=variants] .asm-table");
+    assert.deepEqual(await page.evaluate(() => { const box = document.querySelector("[data-view=variants] .asm-scroll"); return [[...box.querySelectorAll("th")].filter(h => h.getBoundingClientRect().width < 60).map(h => h.textContent), box.scrollWidth > box.clientWidth]; }), [[], true]);
     await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
     await page.waitForSelector(".asm-3d canvas");
     await page.waitForTimeout(150);
