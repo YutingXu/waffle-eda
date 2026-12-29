@@ -745,8 +745,10 @@ globalThis.WaffleRouteSuggest = (() => {
     }
     return E().suggest(doc, defs, {alternatives: true, shove: true, budgetMs: 400, ...q, bias}, {project, revision: o.revision});
   }
-  if (globalThis.document) setTimeout(() => { if (host()) install(); else globalThis.WaffleNavCommon?.ready?.(install); }, 0);
   registerCommands();
-  return Object.freeze({visible, tabAccepts, accept, cycle, dismiss, toggle, tipRows, probe, paint, debug, suggestFor, install, learned, registerCommands, current: () => current(),
+  const api = Object.freeze({visible, tabAccepts, accept, cycle, dismiss, toggle, tipRows, probe, paint, debug, suggestFor, install, learned, registerCommands, current: () => current(),
     stopWorker, _state: S, _build: q => build(q)});
+  // At once: a command that loaded this module runs as soon as it is here.
+  if (globalThis.document) globalThis.WaffleNavCommon?.ready?.(install);
+  return api;
 })();

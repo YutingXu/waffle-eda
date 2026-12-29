@@ -1173,13 +1173,16 @@ globalThis.WaffleLazy = (() => {
     }
     const N = globalThis.WaffleNavCommon;
     // What the menu bar's rows of modules that are not loaded show until they are (index.html has the rows).
-    const setting = key => globalThis.WafflePref?.get?.(key, true), shown = key => setting(key) !== false;
-    const CHECKED = {"insights-markers": shown("insights.markers"), "drc-online": globalThis.WaffleDRCView?.enabled() ?? true, "timing-vision-live": timingVision().live !== false,
-      "return-path-live": shown("routing.liveReturnPath"), "route-suggest-toggle": shown("routing.suggest"), "pour-live": setting("pcb.livePours") !== "manual",
-      "drc-markers": toolSettings("atrium-drc-markers").visible !== false};
-    for (const [action, on] of Object.entries(CHECKED)) N?.setChecked?.(action, on);
-    // When another window switches one of these two, the tool loads here too and shows what is stored.
+    const show = rows => { for (const [action, on] of Object.entries(rows)) N?.setChecked?.(action, on); };
+    // Those that show a preference follow it when another window changes it.
+    const setting = key => globalThis.WafflePref?.legacyValue?.(key), shown = key => setting(key) !== false;
+    const followed = () => show({"insights-markers": shown("insights.markers"), "return-path-live": shown("routing.liveReturnPath"),
+      "route-suggest-toggle": shown("routing.suggest"), "pour-live": setting("pcb.livePours") !== "manual"});
+    followed();
+    show({"drc-online": globalThis.WaffleDRCView?.enabled() ?? true, "timing-vision-live": timingVision().live !== false, "drc-markers": toolSettings("atrium-drc-markers").visible !== false});
     globalThis.addEventListener?.("storage", ({key}) => {
+      if (key === "atrium.prefs") followed();
+      // When another window switches one of these two, the tool loads here too and shows what is stored.
       const name = {"atrium-timing-vision": "WaffleTiming", "atrium-drc-markers": "WaffleDRCMarkers"}[key], H = globalThis.WaffleNavHost;
       if (name && !has(name)) need(name).then(() => H.invalidate(), e => H.info(e.message));
     });
