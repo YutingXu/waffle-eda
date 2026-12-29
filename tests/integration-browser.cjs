@@ -653,7 +653,7 @@ async function demoProjectWorkflow(browser){
   const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
   await sheet.click({button:"right"});
   await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-  assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+  assert.equal(await page.getByRole("menuitem",{name:/^Validate project/}).getAttribute("data-menu-action"),"compile");
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
   for(const panel of ["nets","library"]){

@@ -993,7 +993,7 @@ globalThis.__uiProbes = (() => {
       const m = menu ? await until(2000, ctxMenu) : (await wait(400), ctxMenu());
       const native = (await post("nativeMenus")).filter(Boolean);
       const entries = m ? [...m.querySelectorAll(".nav-menu-item")].map(b => b.textContent.replace(/\s+/g, " ").trim()) : [];
-      const want = menu === "project" ? ["Validate project", "Add existing to project…", "Save project as…", "Close project", "Project options…"]
+      const want = menu === "project" ? ["Validate project", "Add existing document to project…", "Save as…", "Close project", "Project options…"]
         : menu === "document" ? ["Open document", "Rename document…", "Save project"]
         : menu === "tab" ? ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all", "Close saved documents", "Open document", "Rename document…"] : [];
       const ok = !native.length && (menu ? !!m && want.every(w => entries.some(e => e.startsWith(w))) : !m);

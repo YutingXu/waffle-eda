@@ -22,7 +22,7 @@ Any saved Waffle project can hold a product assembly — either a project dedica
 
 Connections join published **interfaces** (connectors or pad groups) rather than raw pad numbers, so moving or updating a footprint on a board keeps every connection intact.
 
-- **On a board project:** open any PCB, optionally select the connector or pads, and choose **Tools › Publish interface…**. Name the interface, tick its contacts, optionally assign **roles** (for example `power`, `ground`, `spi_mosi`) and mark which contacts are **required**, then click **Publish**. This works directly from the board editor without opening the Assembly tab and applies in one undo step.
+- **On a board project:** open any PCB, optionally select the connector or pads, and choose **Tools › Publish interface of this board…**. Name the interface, tick its contacts, optionally assign **roles** (for example `power`, `ground`, `spi_mosi`) and mark which contacts are **required**, then click **Publish**. This works directly from the board editor without opening the Assembly tab and applies in one undo step.
 - **On a sub-product:** inside a product that installs other boards, choose **Add › Publish connector…** (or open **Contacts…**) and pick an installed board and one of its interfaces. Parent products connect to that published connector without naming boards inside the module.
 - **For an already-released board without interfaces:** choose **Contacts…** on that board's source in the product to store a fallback contact list inside the product (never modifying the child).
 
