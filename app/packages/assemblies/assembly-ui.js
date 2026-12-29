@@ -414,13 +414,18 @@ globalThis.WaffleAssemblyUI = (() => {
   // These only look. A dialog that could save nothing does not open.
   const READS = new Set(["assembly", "assembly-build-numbers", "assembly-release", "assembly-releases"]);
 
+  const running = new Set(); // a second press while a command still reads what its dialog shows does nothing
+
   async function run(host, id, of) {
+    if (running.has(id)) return;
+    running.add(id);
     try {
       const tab = await open(host), refused = tab && !READS.has(id) && refusal(host, tab.state);
       if (refused) throw Error(refused);
       if (tab && COMMANDS[id]) await COMMANDS[id](tab, of);
     }
     catch (error) { if (error?.name !== "AbortError") host.info(error.message); }
+    finally { running.delete(id); }
   }
 
   G.WaffleNavCommon.ready(host => {

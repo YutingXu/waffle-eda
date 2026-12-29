@@ -954,7 +954,7 @@ globalThis.WaffleAssemblyView = (() => {
 
   // ------------------------------------------------------------------ Top Bar, Foot & 3D helpers
   function paintTopBar(topBar, tab) {
-    const {model, productVariants, variant, build, reading} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
+    const {model, productVariants, variant, build} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
     const hasContent = model.sources.size > 0 || model.instances.size > 0 || model.parts.size > 0;
     const addCtrl = hasContent ? K.menuButton(t("assembly.add_menu"), [
       {label: t("assembly.add"), run: () => tab.command("assembly-add-board")},
@@ -966,7 +966,7 @@ globalThis.WaffleAssemblyView = (() => {
     const items = [
       addCtrl,
       K.button(t("assembly.connect"), {size: "sm", disabled: ro || model.instances.size < 2, run: () => tab.command("assembly-connect")}),
-      K.button(t("assembly.refresh"), {size: "sm", variant: "quiet", disabled: !!reading, run: () => tab.refresh({compare: true})}),
+      K.button(t("assembly.refresh"), {size: "sm", variant: "quiet", run: () => tab.refresh({compare: true})}),
       K.menuButton(t("assembly.export"), exportMenuItems(tab))
     ];
     if ((tab.host.project().releases || []).some(r => r?.build?.format === "waffle-build-1")) items.push(K.button(t("assembly.releases"), {size: "sm", variant: "quiet", run: () => tab.command("assembly-releases")}));
@@ -979,7 +979,7 @@ globalThis.WaffleAssemblyView = (() => {
       const prodStep = inlineNumber({stepper: true, key: "bar-products", value: typeof build === "number" ? build : 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.products"), host: tab.host, commit: n => tab.set({build: n})});
       items.push(K.toolbarField(t("assembly.products"), prodStep));
     }
-    items.push(K.button(t("assembly.release"), {size: "sm", variant: "primary", disabled: !!reading || !model.instances.size, run: () => tab.command("assembly-release")}));
+    items.push(K.button(t("assembly.release"), {size: "sm", variant: "primary", disabled: !model.instances.size, run: () => tab.command("assembly-release")}));
     K.keepFocus(topBar, () => topBar.replaceChildren(...K.toolbar(items, {label: t("assembly.actions_label")}).childNodes));
   }
 

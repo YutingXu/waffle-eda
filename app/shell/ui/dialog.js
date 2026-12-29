@@ -577,6 +577,9 @@ globalThis.WaffleUI = (() => {
         if (!dlg || modals.has(dlg)) return;
         const from = event.relatedTarget;
         const state = {from, parent:from?.closest?.("dialog[open]") || modalStacks.get(d)?.at(-1), escaped:false};
+        // A document view can draw its controls again while the dialog is open: the opener is then the one in its place.
+        const view = from?.closest?.(".doc-view");
+        if (view) state.place = G.WaffleUIKit?.placeOf(view, from);
         modals.set(dlg, state);
         // A later press can remove its own row, leaving focus on the body. Its focus is no longer
         // ours to restore, even when the press came before the queued close event (#653).
@@ -586,6 +589,7 @@ globalThis.WaffleUI = (() => {
           const closedAt = state.closedAt ?? presses;
           (winOf(d).requestAnimationFrame || requestAnimationFrame)(() => {
             if (dlg.open || closedAt !== presses) return;
+            if (state.place && !available(state.from)) state.from = state.place.find() || state.from;
             const current = d.activeElement;
             const modal = current?.closest?.("dialog:modal");
             if (modal || d.querySelector("dialog:modal")) {

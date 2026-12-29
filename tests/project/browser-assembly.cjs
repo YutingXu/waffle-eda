@@ -1356,10 +1356,15 @@ require("../support/async-suite.cjs")(async () => {
       const undo = () => page.evaluate(() => WaffleNavHost.act("undo"));
       const focusedText = () => page.evaluate(() => document.activeElement?.textContent.trim());
 
-      // Escape gives the keyboard back to the button that opened the dialog.
-      for (const [button, text] of [[page.locator(".asm .asm-bar button", {hasText: "Connect…"}), "Connect…"], [detail.locator("button", {hasText: "Edit…"}), "Edit…"]]) {
-        await button.click(); await dlg.waitFor(); await page.keyboard.press("Escape"); await closed();
-        await page.waitForFunction(text => document.activeElement?.textContent.trim() === text, text).catch(async () => assert.equal(await focusedText(), text));
+      // Escape gives the keyboard back to the button that opened the dialog, also when the tab was drawn again meanwhile. A second press opens no second dialog.
+      const barButton = text => page.locator(".asm .asm-bar button", {hasText: text}), focusOn = text => page.waitForFunction(text => document.activeElement?.textContent.trim() === text, text).catch(async () => assert.equal(await focusedText(), text));
+      const rename = name => page.evaluate(({id, name}) => WaffleAssemblyUI.current().edit([{op: "set", id, values: {name}}]), {id: before.W5.run, name});
+      for (const [button, text] of [[barButton("Connect…"), "Connect…"], [detail.locator("button", {hasText: "Edit…"}), "Edit…"], [barButton("Release…"), "Release…"]]) {
+        await button.focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await dlg.first().waitFor();
+        assert.equal(await dlg.count(), 1);
+        await rename("W5 again"); await page.waitForFunction(() => /W5 again/.test(document.querySelector(".asm .asm-side").textContent));
+        await page.keyboard.press("Escape"); await closed(); await focusOn(text);
+        await undo(); await page.waitForFunction(() => !/W5 again/.test(document.querySelector(".asm .asm-side").textContent));
       }
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
