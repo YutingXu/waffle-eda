@@ -27,7 +27,7 @@ async function pours(browser) {
     const h = WaffleNavHost, d = h.doc(), P = WafflePolygonPour;
     d.items.push(P.make([[1, 1], [39, 1], [39, 29], [1, 29]], {net: "A1", layer: "Top", name: "Top pour"}),
       P.make([[2, 2], [38, 2], [38, 28], [2, 28]], {net: "B2", layer: "Top", name: "Second pour"}));
-    WaffleUndoStore.record(h.project());
+    WaffleJournal.record(h.project());
   }});
   try {
     const panel = ".panel-pours";
@@ -88,7 +88,7 @@ const routingBoard = async () => {
   d.items.push({id: "br3", kind: "part", ref: "R3", def: "std-r", value: "10k", x: 18, y: 5, angle: 0, layer: "Top", pinNets: {1: "A1", 2: "B2"}},
     {kind: "track", id: "busA", net: "A2", layer: "Top", width: .25, points: [[4, 22], [16, 22]]}, {kind: "track", id: "busB", net: "B1", layer: "Top", width: .25, points: [[4, 23], [12, 23]]});
   WaffleSignalsPanel.actions.makeDiff(p, d, {nets: ["A2", "B1"], name: "PAIR"});
-  WaffleUndoStore.record(p);
+  WaffleJournal.record(p);
 };
 
 async function routing(browser) {
@@ -126,7 +126,7 @@ async function routing(browser) {
     await page.evaluate(() => WaffleNavHost.act("length"));
     await page.locator(len).waitFor();
     await step(page, "length: target from longest", () => press(page, "Target from longest", len));
-    await page.evaluate(() => { delete WaffleNavHost.doc().lengthTuning; WaffleUndoStore.record(WaffleNavHost.project()); });
+    await page.evaluate(() => { delete WaffleNavHost.doc().lengthTuning; WaffleJournal.record(WaffleNavHost.project()); });
     await step(page, "length: set group targets", () => press(page, "Set group targets", len));
     await closeDialogs(page);
     await step(page, "static phase matching", () => page.evaluate(() => WaffleNavHost.act("phase-tune-static")));
@@ -147,9 +147,9 @@ async function routing(browser) {
       await page.waitForFunction(n => WaffleNavHost.doc().items.length > n, n);
     });
     // A route suggestion (computed here, as the worker does it) is accepted as copper.
-    await step(page, "accept a route suggestion", () => page.evaluate(() => {
+    await step(page, "accept a route suggestion", () => page.evaluate(async () => {
       const h = WaffleNavHost; h.setTool("route");
-      const S = WaffleRouteSuggest._state, w = h.connections().airwires.find(w => w.net === "A1");
+      const S = WaffleRouteSuggest._state, w = (await h.readConnections()).airwires.find(w => w.net === "A1");
       const q = {net: w.net, from: w.from, to: w.to, fromLayer: "Top"};
       S.result = WaffleRouteSuggest.suggestFor(h.doc(), h.defs(), q, {project: h.project(), revision: h.revision()});
       S.query = {...q, doc: h.doc(), rev: h.revision()}; S.index = 0; S.key = "driver";

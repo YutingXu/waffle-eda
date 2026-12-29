@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/kernel/transactions/commit.js");
 require("../../app/shell/workbench/editor-demand.js");
 
 const listeners = new Map(), hostEvents = new Map(), loaded = [], queue = [];
@@ -13,7 +14,7 @@ globalThis.document = {
 };
 globalThis.WafflePower = {visible: () => shown, efficient: () => efficient, onChange(fn) {listeners.set("power", fn);}};
 const sheet = {id:"s", kind: "schematic", items: []}, board = {id:"b", kind: "pcb", items: []};
-const project = {documents: [sheet, board]};
+const project = {documents: [sheet, board], library: []};
 let view = sheet, displayed = [sheet];
 const host = {
   project: () => project, doc: () => view,

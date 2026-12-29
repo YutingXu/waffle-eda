@@ -290,7 +290,9 @@ globalThis.WaffleMacrosUI = (() => {
     });
   }
   async function run(m, {stepwise = false} = {}) {
-    const h = host(), current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
+    const h = host();
+    h.putMoveBack?.();
+    const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
     const owner = ownerOfPanel();
     const values = await parameters(m);
     if (!values || !owner() || !current()) return;

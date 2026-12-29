@@ -27,7 +27,21 @@ async function probeAll(options) {
   window.requestAnimationFrame = cb => {RQ.push(cb); return RQ.length;}; window.cancelAnimationFrame = () => {};
   const flushRAF = () => {for (let k = 0; k < 5 && RQ.length; k++) for (const cb of RQ.splice(0)) cb(performance.now());};
   const H = () => WaffleNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
-  const pixels = () => g2().getImageData(0, 0, cv().width, cv().height).data;
+  const flush = () => {
+    const I = H().view().internals?.(), GPU = globalThis.WaffleCanvasGPU;
+    if (GPU?.hasView?.(I)) GPU.finish(I);
+    g2().getImageData(0, 0, 1, 1);
+  };
+  const pixels = () => {
+    const I = H().view().internals?.(), GPU = globalThis.WaffleCanvasGPU;
+    if (GPU?.hasView?.(I)) GPU.finish(I);
+    const composite = GPU?.composite?.(I);
+    if (composite) {
+      try { return composite.getContext("2d").getImageData(0, 0, composite.width, composite.height).data; }
+      finally { composite.width = composite.height = 1; }
+    }
+    return g2().getImageData(0, 0, cv().width, cv().height).data;
+  };
   // The last frame against a full repaint of exactly the same inputs (the captured render call with
   // board-layer reuse off): the count of differing bytes, 0 when the reuse is exact.
   let lastRender = null;
@@ -50,7 +64,7 @@ async function probeAll(options) {
   };
   const pct = (a, p) => {const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))].toFixed(2);};
   const stat = a => a.length ? {p50: pct(a, .5), p95: pct(a, .95), p99: pct(a, .99)} : null;
-  const frame = fn => {const t = performance.now(); fn(); flushRAF(); g2().getImageData(0, 0, 1, 1); return +(performance.now() - t).toFixed(2);};
+  const frame = fn => {const t = performance.now(); fn(); flushRAF(); flush(); return +(performance.now() - t).toFixed(2);};
   const scr = w => {const b = cv().getBoundingClientRect(), s = H().view().worldToScreen(w); return [s[0] + b.left, s[1] + b.top];};
   const pev = (type, [x, y], o = {}) => cv().dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", ...o}));
   const wheel = (x, y, o) => cv().dispatchEvent(new WheelEvent("wheel", {clientX: x, clientY: y, bubbles: true, cancelable: true, deltaMode: 0, ...o}));
@@ -80,6 +94,9 @@ async function probeAll(options) {
   await settle(300);
   H().edit(() => PP.apply(H().doc(), H().defs(), {project: H().project()}));
   act("fit"); await settle(2500);
+  const gpuStatus = globalThis.WaffleCanvasGPU?.status?.(H().view().internals?.());
+  checks.renderer = gpuStatus?.renderer || "2d";
+  if (gpuStatus?.reason) checks.rendererReason = gpuStatus.reason;
   checks.items = H().doc().items.length; checks.heapLoadedMB = heap();
   // DRC markers are drawn by drc-markers.js (budgeted with it); here they are hidden.
   if (options.markers === false) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());

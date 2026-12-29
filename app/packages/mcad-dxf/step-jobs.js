@@ -65,10 +65,10 @@ globalThis.WaffleSTEPJobs = (() => {
   function unpacked(asset) {
     if (!asset.zlib || typeof DecompressionStream === "function") return asset;
     const {zlib, ...rest} = asset;
-    try { return {...rest, stepText: WaffleImportFormats.stepText(asset)}; } catch (error) { return {...rest, fault: error.message}; } // silent: probe, the worker says why of this body
+    try { return {...rest, stepText: WaffleZip.stepText(asset)}; } catch (error) { return {...rest, fault: error.message}; } // silent: probe, the worker says why of this body
   }
   function textOf(asset) {
-    try { return asset.stepText || asset.zlib && WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe, then the page cannot read it either
+    try { return asset.stepText || asset.zlib && WaffleZip.stepText(asset); } catch { return null; } // silent: probe, then the page cannot read it either
   }
   const inflight = new Map();
   function load(text) {

@@ -8,13 +8,16 @@
 # Each interaction is timed from input to the next painted frame (rAF, then the next task), and
 # reported as p50 / p95 / p99 with the synchronous handler time and the long tasks (over 50 ms,
 # PerformanceObserver "longtask" and "long-animation-frame") that start within the interaction.
-# Chrome runs with the frame-rate limit and vsync off, so nothing is capped at 60 Hz and a sample is
-# the work, not the wait for vsync. The run fails when a p95 exceeds its budget (ms, below) or an
-# interaction that must not block has a long task. Override a budget with BUDGET_<NAME>=ms, with the
-# name upper-cased and "-" as "_" (BUDGET_MENU_OPEN=20).
+# The measured display refresh rate (refreshHz / frameMs) is reported; when headless Chrome paces
+# rAF at a fixed refresh interval rather than running uncapped, one-frame (16 ms) paint budgets are
+# floored at one measured frame plus 3 ms scheduling overhead while sync95 remains gated at 16 ms.
+# The run fails when a p95 exceeds its budget (ms, below) or an interaction that must not block has
+# a long task. Override a budget with BUDGET_<NAME>=ms, with the name upper-cased and "-" as "_"
+# (BUDGET_MENU_OPEN=20).
 #
 # Usage: scripts/perf-ui.sh [--json] [--skip-if-no-browser]
 # Env: CHROME=/path/to/chrome  APP=/path/to/app  RUNS=1 (median of RUNS browser launches)  REPS=1
+#      GPU=1 leaves the GPU on (GPU raster, and the GPU renderer where the editor picks it; default is CPU raster)
 # Exit status: 0 within budget, 1 over budget, 2 no browser or the probe failed (0 with --skip-if-no-browser
 # when no browser is found).
 root=${0:A:h:h}
@@ -44,8 +47,10 @@ open(tmp + "/ui.html", "w").write(h)
 def run_once():
     s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
     prof = tmp + "/prof"; subprocess.run(["rm", "-rf", prof])
-    proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files", "--disable-gpu",
-        *(os.environ.get("CHROME_FLAGS", "--disable-frame-rate-limit --disable-gpu-vsync").split()), "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+    gpu = os.environ.get("GPU", "") not in ("", "0")
+    extra_flags = os.environ.get("CHROME_FLAGS", "--disable-frame-rate-limit --disable-gpu-vsync" if gpu else "").split()
+    proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
+        *([] if gpu else ["--disable-gpu"]), *extra_flags, "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         "--user-data-dir=" + prof, "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=1",
         "file://" + tmp + "/ui.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -86,35 +91,53 @@ metrics = {}
 for k in results[0]["metrics"]:
     rs = [r["metrics"][k] for r in results if k in r["metrics"]]
     metrics[k] = {q: med([x[q] for x in rs]) for q in rs[0]}
-# p95 budgets (ms, input to next paint) on an M-series Mac, headless Chrome, CPU raster. Interactions that
+checks = results[-1]["checks"]; errors = results[-1]["errors"] + results[-1]["pageErrors"]
+refresh_hz = checks.get("refreshHz")
+frame_ms = round(1000.0 / refresh_hz, 2) if isinstance(refresh_hz, (int, float)) and refresh_hz > 0 else None
+vsync_limited = refresh_hz is not None and refresh_hz < 180
+# p95 budgets (ms, input to next paint) on an M-series Mac, headless Chrome. Interactions that
 # redraw the 25.6k board in the same frame (selection, tab switch, theme, sash) carry that frame's cost.
 B = {"menu-open": 16, "menu-close": 16, "context-menu": 50, "palette-open": 33, "palette-type-command": 16, "palette-close": 16,
      "quick-open-type": 16, "props-single": 50, "props-5k": 80, "props-clear": 50, "messages-show-5k": 33, "messages-close": 16,
      "messages-scroll": 16, "messages-arrow": 16, "messages-filter": 16, "messages-sort": 33, "tree-switch-sheet": 33,
      "navigator-toggle": 33, "navigator-filter": 16, "prefs-open": 33, "prefs-page": 16, "prefs-search": 16, "dialog-close": 33,
      "library-open": 33, "tab-to-schematic": 33, "tab-to-pcb": 120, "sash-drag": 16, "sash-release": 60, "theme-switch": 100}
-B = {k: float(os.environ.get("BUDGET_" + k.upper().replace("-", "_"), v)) for k, v in B.items()}
+B_eff = {}
+overridden = set()
+for k, v in B.items():
+    env_key = "BUDGET_" + k.upper().replace("-", "_")
+    if env_key in os.environ:
+        B_eff[k] = float(os.environ[env_key])
+        overridden.add(k)
+    elif vsync_limited and frame_ms is not None and v <= 16:
+        B_eff[k] = max(float(v), round(frame_ms + 3.0, 1))
+    else:
+        B_eff[k] = float(v)
 # Interactions that must not produce a long task at all (they are on the typing / scrolling path).
 NO_LONG = {"menu-open", "menu-close", "palette-type-command", "quick-open-type", "messages-scroll", "messages-arrow", "messages-filter",
            "navigator-filter", "prefs-page", "sash-drag"}
 fail = []
-for k, lim in B.items():
+for k, lim in B_eff.items():
     m = metrics.get(k)
     if not m: fail.append("%s: no measurement" % k); continue
     if m["p95"] is not None and m["p95"] > lim: fail.append("%s p95 %.2f ms > %g ms" % (k, m["p95"], lim))
+    if vsync_limited and k not in overridden and B[k] <= 16 and m.get("sync95") is not None and m["sync95"] > B[k]:
+        fail.append("%s sync95 %.2f ms > %g ms" % (k, m["sync95"], B[k]))
     if k in NO_LONG and m["longTasks"] > 0 and os.environ.get("ALLOW_LONG") != "1": fail.append("%s: %d long task(s), longest %d ms" % (k, m["longTasks"], m["longMaxMs"]))
-checks = results[-1]["checks"]; errors = results[-1]["errors"] + results[-1]["pageErrors"]
 if errors: fail.append("%d page error(s)" % len(errors))
 if checks.get("startPageClosed") is False: fail.append("a dialog stayed open after setup")
 if checks.get("messagesRowsInDom") and checks["messagesRowsInDom"] > 400: fail.append("Messages renders %d rows for 5,000 messages (not virtualised)" % checks["messagesRowsInDom"])
-if asjson: print(json.dumps({"interactions": metrics, "checks": checks, "budgets": B, "failed": fail, "errors": errors, "env": results[-1]["env"]}, indent=2))
+gpu_on = os.environ.get("GPU", "") not in ("", "0")
+if asjson: print(json.dumps({"interactions": metrics, "checks": checks, "budgets": B_eff, "baseBudgets": B, "refreshHz": refresh_hz, "frameMs": frame_ms, "vsyncLimited": vsync_limited, "renderer": checks.get("renderer", "2d"), "failed": fail, "errors": errors, "env": results[-1]["env"]}, indent=2))
 else:
-    print("UI-shell interactions, 25.6k board + %d documents, headless Chrome, frame limit off; ms input -> next paint (median of %d run%s)"
-          % (checks.get("documents", 0), runs, "" if runs == 1 else "s"))
+    mode = "GPU (%s)" % checks.get("renderer", "2d") if gpu_on else "CPU raster"
+    hz = "%s Hz / %s ms frame" % (refresh_hz, frame_ms) if refresh_hz else "refresh unknown"
+    print("UI-shell interactions, 25.6k board + %d documents, headless Chrome (%s, %s); ms input -> next paint (median of %d run%s)"
+          % (checks.get("documents", 0), mode, hz, runs, "" if runs == 1 else "s"))
     print("  %-22s %4s %8s %8s %8s %8s %7s %6s   %s" % ("interaction", "n", "p50", "p95", "p99", "sync95", "long", "loaf", "budget p95"))
     for k, m in metrics.items():
         print("  %-22s %4d %8.2f %8.2f %8.2f %8.2f %7s %6d   %s" % (k, m["n"], m["p50"], m["p95"], m["p99"], m["sync95"],
-              "%d/%d" % (m["longTasks"], m["longMaxMs"]), m["loafs"], ("%g" % B[k]) if k in B else "-"))
+              "%d/%d" % (m["longTasks"], m["longMaxMs"]), m["loafs"], ("%g" % B_eff[k]) if k in B_eff else "-"))
     print("  checks: " + ", ".join("%s=%s" % kv for kv in checks.items()))
     if errors: print("  page errors:", errors[:10])
     print("FAIL: " + "; ".join(fail) if fail else "PASS all UI budgets")

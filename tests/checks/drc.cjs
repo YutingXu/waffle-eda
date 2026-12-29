@@ -645,9 +645,12 @@ lengths=R.netLengths(board([...items,via("vx","D2",4,2)],{thickness:1.6}),defs);
 close(lengths.get("D2").length,4);close(lengths.get("D2").viaLength,0);assert.equal(lengths.get("D2").vias,1);
 lengths=R.netLengths(board([...items,via("vx","D2",4,2),down("b1","D2",4,2)],{thickness:1.6}),defs,{viaHeights:false});
 close(lengths.get("D2").length,4.4,"via_heights:false leaves the barrel out");
-globalThis.WaffleStackup={thickness:()=>2};
+const mockStackup = {thickness:()=>2};
+globalThis.WaffleStackup=mockStackup;
+const prevStackup = WaffleKernelHost.provide("stackup", mockStackup);
 close(R.netLengths(board([via("v","N",0,0),track("a","N",[[0,0],[1,0]]),down("b","N",0,0,1)],{thickness:1.6}),defs).get("N").length,4,"WaffleStackup.thickness wins over board.thickness");
 delete globalThis.WaffleStackup;
+WaffleKernelHost.provide("stackup", prevStackup);
 const blind={...via("bv","N",0,0),fromLayer:"Top",toLayer:"Inner 1"};
 close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0],[0,1]],.2,"Inner 1"),track("i","X",[[0,0],[1,0]],.2,"Inner 2")],{thickness:1.5}),defs).get("N").viaLength,.5,"blind via spans one of three layer gaps");
 
@@ -722,10 +725,11 @@ const started=Date.now();out=R.drc(board(dense),defs,base,{types:["clearance","w
 const ms=Date.now()-started;
 assert.ok(ms<8000,"dense board took "+ms+" ms");assert.ok(out.total>0);
 {
-  // A back-drilled via has no land beyond its stop layer: DRC clearance and the short check agree.
+  // A back-drilled via has no land beyond its stop layer, only the bore: DRC clearance and the short check agree.
   require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/pcb-stackup/viastack.js");
   const drilled={...via("v","A",0,0,.8,.3),fromLayer:"Top",toLayer:"Bottom",backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.2}};
-  assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
+  assert.deepEqual(run([drilled,track("b","B",[[0,.36],[2,.36]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
+  assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations.map(v=>[v.type,v.what]),[["clearance","Hole clearance"]]);
   assert.deepEqual(run([drilled,track("t","B",[[0,0],[2,0]])],base,{types:["clearance","short"]}).violations.map(v=>v.type).sort(),["clearance","short"]);
 }
 // A directional rule (an object against a set of references): the object answers to the highest-priority

@@ -11,7 +11,7 @@
 // Runs under Node and under the JSC shim (scripts/test-jsc.sh).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
+  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-formats", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
 const file = (name, text) => ({name, bytes: enc.encode(text)});

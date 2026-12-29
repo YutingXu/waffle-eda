@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // The lazy read bridge used by the editor, palette and frozen output consumers.
 // Authored calculations and edits are owned by WaffleCalculationSheet.
 globalThis.WaffleCalculations = (() => {
@@ -180,7 +181,7 @@ globalThis.WaffleCalculations = (() => {
   function session(project, host) {
     let s = sessions.get(project);
     if (!s) {
-      s = {model: design().create(project, host ? G.WaffleUndoStore : null), listeners: new Set(), ready: new Map()};
+      s = {model: design().create(project, host ? G.WaffleJournal : null), listeners: new Set(), ready: new Map()};
       sessions.set(project, s);
     }
     if (host) attach(host);
@@ -211,7 +212,8 @@ globalThis.WaffleCalculations = (() => {
 
   function notify(s, project, host) {
     s.generation = ++generation;
-    if (host?.project?.() === project) G.WaffleChecks?.scheduler?.plan?.("erc", {now:true});
+    // (the live ERC, once it is loaded, reads the calculated values)
+    if (host?.project?.() === project && G.WaffleFollow?.clients().includes("erc")) WaffleFollow.plan("erc", {now:true});
     for (const fn of s.listeners) {
       try { fn(s.revision); } catch (e) { G.console?.error?.(e); }
     }
@@ -611,8 +613,10 @@ globalThis.WaffleCalculations = (() => {
   const syncRules = project => G.WaffleCalculationChecks?.syncRules(project);
   const stats = () => pool?.stats() || {started: 0, jobs: 0, local: 0, workerMs: 0};
 
-  return Object.freeze({acceptsPaletteText, hasBlocks, bindSource, fieldExpression, evaluate, evaluateSnapshot, evaluateExpressionSnapshot,
+  const exported = Object.freeze({acceptsPaletteText, hasBlocks, bindSource, fieldExpression, evaluate, evaluateSnapshot, evaluateExpressionSnapshot,
     knownSnapshot, generationOf, peek, listen, answer, resolvePaletteAnswer, applyPaletteAnswer, evaluateExtensionFunction,
     validateExtensionFunctions, syncRules, stats});
+  WaffleKernelHost.provide("calculationEvaluator", exported);
+  return exported;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculations;

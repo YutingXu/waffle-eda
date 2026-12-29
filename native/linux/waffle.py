@@ -47,8 +47,8 @@ class _LazyModule:
     def __delattr__(self, attr): delattr(self._load(), attr)
 
 
-webbrowser, git_head, external_tools, folder_project, import_export, notebook_media, self_update = (
-    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media", "self_update")
+webbrowser, git_head, external_tools, agent_tools, folder_project, import_export, notebook_media, self_update = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "agent_tools", "folder_project", "import_export", "notebook_media", "self_update")
 )
 _LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
                    "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
@@ -1390,6 +1390,8 @@ def question(Gtk, window, text, detail, accept):
 
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--mcp-stdio":
+        return agent_tools.run_mcp_stdio()
     parser = argparse.ArgumentParser(prog="waffle", description="Open the offline Waffle EDA electronics editor.")
     parser.add_argument("project", type=project_path, nargs="?", help="Waffle project to open")
     parser.add_argument("--browser", action="store_true", help="launch the browser edition")
@@ -2089,6 +2091,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
     external_store, external_runner = external_tools.Store(support), external_tools.Runner()
+    agent_store = agent_tools.Store(support)
+    def emit_agent_event(event):
+        def deliver():
+            if closed or editor is None:
+                return False
+            editor.run_javascript("globalThis.__waffleAgentEvent?.(" + json.dumps(event, ensure_ascii=True) + ");", None, None, None)
+            return False
+        GLib.idle_add(deliver)
+    agent_runner = agent_tools.Runner(
+        agent_store, emit_agent_event,
+        host_mcp_cmd=[sys.executable, os.path.abspath(__file__), "--mcp-stdio"],
+    )
     renderer_failed = False
     restart = EditorRestart()
     closed = False
@@ -2724,20 +2738,31 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     def ask(text, detail, accept):
         return question(Gtk, window, text, detail, accept)
 
-    def choose_external(request):
-        tool_id, name, path = str(request.get("toolId") or ""), str(request.get("name") or "")[:80], request.get("path")
-        if not external_tools.TOOL_ID.match(tool_id):
-            raise ValueError("Invalid external tool.")
+    def choose_binary(request, *, id_key, id_pattern, invalid_msg, is_executable, not_found_msg, confirm_title, confirm_button, picker_title, save):
+        item_id, name, path = str(request.get(id_key) or ""), str(request.get("name") or "")[:80], request.get("path")
+        label = name or item_id
+        if not id_pattern.match(item_id):
+            raise ValueError(invalid_msg)
         if isinstance(path, str):
-            if not external_tools.executable(path):
-                raise ValueError("That program was not found.")
-            if not ask("Use this program for " + (name or tool_id) + "?", path, "Use"):
-                return None
-            return external_store.choose(tool_id, name, path)
-        panel = dialog(Gtk.FileChooserAction.OPEN, "Choose " + (name or tool_id), "Choose")
+            if not is_executable(path):
+                raise ValueError(not_found_msg)
+            return save(item_id, name, path) if ask(confirm_title(label), path, confirm_button) else None
+        panel = dialog(Gtk.FileChooserAction.OPEN, picker_title(label), "Choose")
         chosen = panel.get_filename() if panel.run() == Gtk.ResponseType.ACCEPT else None
         panel.destroy()
-        return external_store.choose(tool_id, name, chosen) if chosen else None
+        return save(item_id, name, chosen) if chosen else None
+
+    def choose_external(request):
+        return choose_binary(request, id_key="toolId", id_pattern=external_tools.TOOL_ID,
+            invalid_msg="Invalid external tool.", is_executable=external_tools.executable,
+            not_found_msg="That program was not found.", confirm_title=lambda l: "Use this program for " + l + "?",
+            confirm_button="Use", picker_title=lambda l: "Choose " + l, save=external_store.choose)
+
+    def choose_agent(request):
+        return choose_binary(request, id_key="agentId", id_pattern=agent_tools.AGENT_ID,
+            invalid_msg="Invalid local CLI id.", is_executable=agent_tools.executable,
+            not_found_msg="That local CLI binary was not found.", confirm_title=lambda l: "Pin local CLI binary for " + l + "?",
+            confirm_button="Pin", picker_title=lambda l: "Choose " + l + " CLI binary", save=agent_store.choose)
 
     def run_external(request_id, run):
         req = external_tools.check_run(run)
@@ -3212,6 +3237,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if action == "externalCancel":
             external_runner.cancel(str(request.get("runId") or ""))
             return
+        if action == "agentCancel":
+            agent_runner.cancel(str(request.get("turnId") or ""))
+            return
+        if action == "agentMcpReply":
+            agent_runner.mcp_reply(str(request.get("requestId") or ""), request.get("response"))
+            return
         if action == "foreignCloseReviewed":
             expected = closing["foreign"]
             if expected is not None and request.get("importId") == expected:
@@ -3423,6 +3454,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             elif action == "externalRun":
                 run_external(request["id"], request.get("run"))
                 return
+            elif action == "agentList":
+                value = agent_store.listing("linux", os.path.abspath(__file__))
+            elif action == "agentProbe":
+                value = agent_tools.probe(request.get("paths"))
+            elif action == "agentForget":
+                value = agent_store.forget(str(request.get("agentId") or ""))
+            elif action == "agentChoose":
+                value = choose_agent(request)
+            elif action == "agentStart":
+                value = agent_runner.start(request.get("spec"))
+            elif action == "agentSend":
+                value = agent_runner.send_stdin(str(request.get("turnId") or ""), str(request.get("text") or ""))
             elif action in ("lanStart", "lanHost", "lanStop", "lanBrowse"):
                 request_id = request["id"]
                 def lan_work(action=action, request=request):
@@ -4082,6 +4125,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             close_all_tool_windows()
             project_open.finished(False)
             lan.stop()   # a reloaded page has no session to share
+            agent_runner.stop_all()
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
             power.push(force=True)
@@ -4191,6 +4235,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         save_to_close.abandon()
         finish_update_save(False)
         lan.stop()
+        agent_runner.stop_all()
         collab_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
         release_project()
         if launch_failed:
@@ -4273,6 +4318,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         collab_queue.shutdown(wait=True)
         # A previously queued lanStart may still have been running when the window closed.
         lan.stop()
+        agent_runner.stop_all()
         library_queue.shutdown(wait=False, cancel_futures=True)
         windows.pop(window, None)
         # Pending Git delivery closures can outlive the window. Drop the native references here

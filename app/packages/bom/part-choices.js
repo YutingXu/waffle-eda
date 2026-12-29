@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Persistent ranked part choices: multiple MPNs per component/part with ranking, status,
 // supplier SKU metadata, primary parameter sync, and shared compact editor.
 globalThis.WafflePartChoices = (() => {
@@ -229,6 +230,10 @@ globalThis.WafflePartChoices = (() => {
     return wrap;
   }
 
+  WaffleKernelHost.when("model", W => W.registerValidator("partChoices", {
+    definition(d, {invalid}) { if (d.partChoices != null) try { validate(d.partChoices); } catch { throw invalid(); } },
+    item(i, _d, {invalid}) { if (i.kind === "part" && i.partChoices != null) try { validate(i.partChoices); } catch { throw invalid(); } }
+  }), "validator:partChoices");
   return Object.freeze({
     MAX, STATUSES, STATUS_LABELS, STATUS_TONES,
     validate, normalise, stored, resolve, primary, usable, syncPrimaryParams,

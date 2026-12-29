@@ -42,7 +42,7 @@ panelModel();
 
 function panelCompilation(){
   require("../../app/kernel/transactions/undo-store.js");
-  const A=Waffle,N=WaffleNavigatorPanel,H=WaffleHierarchy,U=WaffleUndoStore;
+  const A=Waffle,N=WaffleNavigatorPanel,H=WaffleHierarchy,U=WaffleUndoStore, J = WaffleJournal;
   const p=A.project("Navigator test",[A.clone(WaffleParts.catalogue.find(d=>d.id==="std-r"))]);
   const [top]=p.documents,child=A.sheet("schematic","Sensor"),[def]=p.library;
   const part={id:"sensor-r",kind:"part",def:def.id,ref:"R1",value:"10k",x:0,y:0};
@@ -57,16 +57,16 @@ function panelCompilation(){
   let compiles=0;
   H.compileCached=(...args)=>{compiles++;return compile(...args);};
   function verify(expected,change){
-    const at=compiles,model=N.model(p,defs,cache,U);
+    const at=compiles,model=N.model(p,defs,cache,J);
     assert.equal(compiles-at,expected,change);
     assert.deepEqual(model,N.model(p,defs),change+" matches fresh compile");
     return model;
   }
-  function edit(fn){const before=U.mark(p);fn();U.checkpoint(history,future,before);U.record(p);}
+  function edit(fn){const before=U.mark(p);fn();U.checkpoint(history,future,before);J.record(p);}
   const jump=direction=>U.jump(history,future,U.mark(p),direction);
   const component=model=>model.parts.find(row=>row.id===part.id);
   try {
-    U.record(p);
+    J.record(p);
     const first=verify(1,"first open");
     assert.ok(first.nets.find(net=>net.name==="SENSE").pins.some(row=>row.partId===part.id));
     edit(()=>{part.value="Revised sensor";part.comment="Review";});
@@ -102,9 +102,9 @@ function panelCompilation(){
     verify(1,"sheet removed");
     jump(-1);verify(1,"sheet removal undone");
 
-    child.items[0].value="Pending sensor";U.touch(p);
+    child.items[0].value="Pending sensor";J.touch(p);
     assert.equal(component(verify(1,"unrecorded edit")).detail,"Pending sensor · Signal chain");
-    U.record(p);verify(1,"journal caught up");
+    J.record(p);verify(1,"journal caught up");
     console.log("PASS Navigator reuses compiled nets for comments, undo and redo with fresh-build parity");
   } finally {H.compileCached=compile;U.reset();}
 }
@@ -112,7 +112,7 @@ panelCompilation();
 
 function sharedHierarchyWork() {
   for (const name of ["multichannel", "erc"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-  const A=Waffle, N=WaffleNavigatorPanel, H=WaffleHierarchy, U=WaffleUndoStore, E=WaffleERC;
+  const A=Waffle, N=WaffleNavigatorPanel, H=WaffleHierarchy, U=WaffleUndoStore, J = WaffleJournal, E=WaffleERC;
   const p=WaffleParts.example(), [main]=p.documents, child=A.sheet("schematic", "Child");
   const wire={kind:"wire", id:"child-wire", points:[[0,0],[12,0]]};
   const label={kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0};
@@ -125,28 +125,28 @@ function sharedHierarchyWork() {
   A.nearSegment=(...args)=>{segments++;return near(...args);};
   WaffleMultichannel.decorate=(...args)=>{instances++;return decorate(...args);};
   try {
-    U.record(p);
+    J.record(p);
     const erc=E.run(p,{cache:ercCache});
     assert.ok(segments>0);
     assert.equal(instances,1,"cold ERC and hierarchy compile share one instance traversal");
     instances=segments=0;
-    const first=N.model(p,defs,navCache,U);
+    const first=N.model(p,defs,navCache,J);
     assert.deepEqual([segments,instances],[0,0],"opening Navigator reuses the committed ERC topology and instances");
-    assert.equal(N.model(p,defs,navCache,U).nets,first.nets);
+    assert.equal(N.model(p,defs,navCache,J).nets,first.nets);
     assert.deepEqual([segments,instances],[0,0],"unchanged refresh does not walk the hierarchy again");
     const before=U.mark(p), history=[], future=[];
-    wire.points=[[0,0],[8,0]];U.checkpoint(history,future,before);U.record(p,{doc:child,items:[wire]});
+    wire.points=[[0,0],[8,0]];U.checkpoint(history,future,before);J.record(p,{doc:child,items:[wire]});
     const changed=E.run(p,{cache:ercCache});
     assert.notEqual(changed.hierarchy,erc.hierarchy);
     instances=segments=0;
-    const next=N.model(p,defs,navCache,U);
+    const next=N.model(p,defs,navCache,J);
     assert.notEqual(next.nets,first.nets);
     assert.deepEqual([segments,instances],[0,0],"Navigator reuses the new topology without rebuilding the untouched sheet");
     assert.equal(H.compileCached(p,{defs}),changed.hierarchy);
     const rename = text => {
       const before=U.mark(p);
-      label.text=text;U.checkpoint(history,future,before);U.record(p,{doc:child,items:[label]});
-      return N.model(p,defs,navCache,U);
+      label.text=text;U.checkpoint(history,future,before);J.record(p,{doc:child,items:[label]});
+      return N.model(p,defs,navCache,J);
     };
     const workerCache=new Map(), viewArgs={query:"",expanded:[],collapsed:[],schematicsReady:true};
     const workerBefore=N.workerView(p,defs,changed.hierarchy,viewArgs,workerCache,1);
@@ -290,7 +290,7 @@ multichannelPinCounterpart();
 async function panelEdits(parseHTML) {
   const {window,document}=parseHTML('<html><body><aside id="navigator"></aside></body></html>');
   for(const module of ["annotate","undo-store","nav-common"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
-  const N=WaffleNavigatorPanel,U=WaffleUndoStore,p=WaffleParts.example(),[main]=p.documents;
+  const N=WaffleNavigatorPanel,U=WaffleUndoStore, J = WaffleJournal,p=WaffleParts.example(),[main]=p.documents;
   const hidden=Waffle.sheet("schematic","Hidden sheet"),part=main.items.find(i=>i.ref==="R1");
   part.value="Review sensor AA";
   const other={...part,id:"hidden-part",link:"hidden-link",ref:"R?",value:"Review sensor AB"};
@@ -303,12 +303,12 @@ async function panelEdits(parseHTML) {
     registerAction(){},info(){},canvas:()=>null,focusMoved:()=>false,on:(name,callback)=>events.set(name,callback)});
   const edit=(fn,commit=true)=>{
     const before=U.mark(p,{current:main.id});fn();U.checkpoint(history,future,before);
-    if(commit)U.record(p);else U.touch(p);
+    if(commit)J.record(p);else J.touch(p);
     events.get("change")();
   };
   const snapshot=rows=>rows.map(({entry,_k,...row})=>row);
   try {
-    U.record(p);N.toggle(true);
+    J.record(p);N.toggle(true);
     const search=document.querySelector('.navp-tools input');
     const expectFresh=async()=>{
       const expected=snapshot(N.flatten(N.model(p,defs),{query:search.value})), deadline=performance.now()+2000;

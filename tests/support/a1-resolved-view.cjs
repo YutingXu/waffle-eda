@@ -354,12 +354,12 @@ async function exerciseResolvedView(request) {
       const removed = wire();
       edit(()=>board.items.splice(board.items.indexOf(removed),1),"Delete moved wire",[removed]);
       const deleted=take(project,board), deletedToken=deleted.revision;
-      const beforeUndo=WaffleUndoStore.documentVersions(board,project,true);
+      const beforeUndo=WaffleJournal.documentVersions(board,project,true);
       equal(deleted.changes(movedToken).bounds,[newBox],"delete invalidates the old extent");
       equal(deleted.owner(key),undefined,"delete removes the owner");
       await host.historyGo(-1);
       const undoDelete=take(project,board), undoDeleteToken=undoDelete.revision;
-      const afterUndo=WaffleUndoStore.documentVersions(board,project,true);
+      const afterUndo=WaffleJournal.documentVersions(board,project,true);
       const deleteUndoDamage=undoDelete.changes(deletedToken);
       equal(deleteUndoDamage.bounds,[newBox],"undo delete restores the moved extent "+JSON.stringify({beforeUndo,afterUndo}));
       await host.historyGo(-1);

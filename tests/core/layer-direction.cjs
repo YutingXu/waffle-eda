@@ -22,7 +22,7 @@ const LAYERS = ["shared", "kernel", "shell", "packages"], ENFORCED = ["shared", 
 const layerOf = file => LAYERS.indexOf(file.split("/")[0]); // -1: a script at the app root, in no layer
 const PATH = /^(?:\.{0,2}\/)*(?:app\/)?((?:shared|kernel|shell|packages)\/[\w./?=-]*)$/;
 // Globals a later layer also defines, with the reason.
-const REDEFINED = {WaffleUndoStore: "workers that keep no undo put an inert one in its place"};
+const REDEFINED = {};
 
 // The globals a parsed script defines: G.WaffleX = …, var WaffleX, function WaffleX. A const is the script's own.
 const defines = tok => tok.filter((t, k) => t.t === "id" && GLOBAL.test(t.v) &&

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Interactive Bus Routing (Route › Interactive bus routing, P M; MCP route_bus). Lazy: app/lazy.js loads it with the
 // router on the first use of "route-bus" (or the older "route-multi"). A whole memory byte lane or address/command group
 // is routed as one ribbon that follows the cursor like a single track. See docs/bus-routing.md.
@@ -1110,6 +1110,18 @@ globalThis.WaffleBusRoute = (() => {
         cur.set(k, want); if (j != null) cur.set(j, have);
         const a = padNet.get(have), b = padNet.get(want); padNet.set(have, b); padNet.set(want, a);
       }
+      const CH = globalThis.WaffleSchChannels;
+      if (plans.length && o.project && CH?.swapPeers) {
+        for (const p of plans) {
+          const canSwapPeer = peer => {
+            const pd = defs?.get ? defs.get(peer.def) : defs?.[peer.def];
+            const libD = pd?.mirrorOf && !pd.symbol ? (defs?.get ? defs.get(pd.mirrorOf) : defs?.[pd.mirrorOf]) || pd : pd;
+            return p.pairs.every(([a, b]) => PS.peers(libD, a).includes(String(b)));
+          };
+          const check = CH.swapPeers(o.project, board, defs, p, {canSwapPeer, throwOnRefusal: false});
+          if (check?.refused) return {refused: check.refused};
+        }
+      }
       return plans;
     }
     // While a finished bus lands on swapped pads, the world carries the swapped pad nets (restored on undo or commit).
@@ -1404,6 +1416,7 @@ globalThis.WaffleBusRoute = (() => {
           memByLane.forEach((k, s) => { want[k] = dest[padsByAcross[s]]; });
           const multiLoad = loads().length > 1;
           const plans = opt.swap === false || multiLoad ? null : swapPlans(dest, want.map(d => d.pad));
+          if (plans?.refused) return {ok: false, crossing: true, message: plans.refused};
           if (!plans) return {ok: false, crossing: true, message: multiLoad
             ? "The destination pins on " + (dest[0].ref || "this load") + " are in a different order; intermediate fly-by loads do not swap pins because later loads share the nets. Reorder the bus at its start."
             : "The destination pins are in a different order; the bus would cross. Reorder the bus at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
@@ -2090,10 +2103,11 @@ globalThis.WaffleBusRoute = (() => {
         const swapped = [...byPart].some(([id, pn]) => { const part = d.items.find(i => i.id === id); return part && Object.keys(pn).every(k => part.pinNets?.[k] === pn[k]); });
         if (swapped && PS?.backAnnotate && P.documents.some(x => x.kind === "schematic")) try {
           // Back-annotation says what it wrote (the list it fills): the board's sync record and the sheets.
+          // backAnnotate settles any single-sheet channel groups and keeps linked channel footprints in step.
           const touched = [];
           if (host.derive) host.derive(() => PS.backAnnotate(P, d, null, touched), {touched});
           else host.edit(() => PS.backAnnotate(P, d, null, touched), undefined, () => touched);
-        } catch { /* the board keeps the swap */ }
+        } catch (e) { host.info?.(e.message); }
       };
       return plan;
     };
@@ -2273,7 +2287,7 @@ globalThis.WaffleBusRoute = (() => {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
     const project = host.project?.();
-    const undoById = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId;
+    const undoById = globalThis.WaffleJournal?.documentItems?.(d, project)?.byId;
     let liveIds = null, partMap = null;
     if (undoById) {
       partMap = {get: id => { const it = undoById.get(id); return it?.kind === "part" ? it : undefined; }};

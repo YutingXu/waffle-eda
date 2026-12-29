@@ -8,7 +8,7 @@
   "enabledByDefault": true,
   "description": "Run operating point, DC sweep, AC and transient test benches with the built-in solver or your own ngspice or LTspice installation. Probe nets on the schematic, plot waveforms and review model coverage. Save benches and model assignments with the project through reviewed proposals.",
   "main": "main.js",
-  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.coverage", "onCommand:spice.modelWizard", "onCommand:spice.parseVendor", "onCommand:spice.suggestPins"],
+  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.powerLoss", "onCommand:spice.coverage", "onCommand:spice.modelWizard", "onCommand:spice.parseVendor", "onCommand:spice.suggestPins"],
   "permissions": ["read:project", "outputs:write", "ui:panel", "ui:command", "propose:edits", "ui:decorations", "run:external"],
   "worker": "dedicated",
   "timeoutMs": 120000,
@@ -73,6 +73,38 @@
         "examples": [
           [{"analysis": "op", "netlist": "* Voltage divider\nV1 in 0 DC 5\nR1 in out 1k\nR2 out 0 1k\n.end"}]
         ]
+      },
+      {
+        "command": "spice.powerLoss",
+        "title": "Steady-state power loss (SPICE, programmatic)",
+        "description": "Integrate per-device steady-state power dissipation from the latest transient simulation or from a provided netlist + transient options.",
+        "argsSchema": {
+          "type": "array",
+          "maxItems": 1,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "netlist": {"type": "string"},
+                "bench": {"type": "string"},
+                "engine": {"enum": ["auto", "builtin", "ngspice-wasm", "ngspice", "ltspice"]},
+                "tstep": {"type": ["number", "string"]},
+                "tstop": {"type": ["number", "string"]},
+                "tstart": {"type": ["number", "string"]},
+                "tmax": {"type": ["number", "string"]},
+                "method": {"enum": ["trap", "be"]},
+                "uic": {"type": "boolean"},
+                "startS": {"type": ["number", "string"]},
+                "endS": {"type": ["number", "string"]},
+                "tailFraction": {"type": "number", "minimum": 0.001, "maximum": 1},
+                "cycles": {"type": "integer", "minimum": 1, "maximum": 10000},
+                "periodS": {"type": ["number", "string"]},
+                "includeSources": {"type": "boolean"}
+              }
+            }
+          ]
+        }
       },
       {
         "command": "spice.coverage",

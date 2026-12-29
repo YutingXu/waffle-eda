@@ -237,24 +237,23 @@ test("a linked KiCad model is asked for, checked, and re-evaluated when dropped 
   assert.deepEqual([hit.later, hit.lacking, hit.violations.length], [0, [], 1]);
 });
 
-test("live-pour-client learn() never posts stale model bytes after mid-read dropLinks()", async () => {
-  require(appFile("live-pour-client.js"));
-  const posted = [];
-  const fakeWorker = {postMessage(msg) { posted.push(msg); }, terminate() {}, addEventListener() {}, removeEventListener() {}};
-  const client = WaffleLivePourClient.create(() => fakeWorker, () => ({}), () => {});
+test("a check of the whole board never sends STEP files read before the folder of the models changed", async () => {
+  for (const m of ["faults", "job-host", "finding-table", "live-pour-client"]) require(appFile(m + ".js"));
+  const {doc, project, defs, journal} = page([{def: "plain", x: 14, y: 10}], [CLEAR]), key = "${KIPRJMOD}/parts/stale.step", posted = [];
+  const worker = {terminate() {}, postMessage(message) {
+    posted.push(message);
+    if (message.type === "drc") queueMicrotask(() => worker.onmessage({data: {type: "result", id: message.id, result: {}}}));
+  }};
+  const client = WaffleLivePourClient.create(() => worker, value => value);
   let calls = 0;
-  await client.learn(async () => {
-    calls++;
-    if (calls === 1) {
-      // Simulate folder change dropping links while read() is still in flight.
-      client.dropLinks();
-      return [{key: "${KIPRJMOD}/parts/stale.step", stamp: "old/1", bytes: new Uint8Array([1, 2, 3])}];
-    }
-    return [{key: "${KIPRJMOD}/parts/stale.step", stamp: "new/2", bytes: new Uint8Array([4, 5, 6])}];
-  });
-  const modelMsgs = posted.filter(m => m.type === "models").flatMap(m => m.rows);
-  assert.ok(!modelMsgs.some(r => r.stamp === "old/1"), "stale pre-dropLinks bytes must never be posted to worker");
-  assert.ok(modelMsgs.some(r => r.stamp === "new/2"), "post-dropLinks fresh bytes are posted");
+  await client.check(doc, defs, project, journal, () => true, {operation: "batch", models: async () => {
+    if (++calls > 1) return [{key, stamp: "new/2", bytes: new Uint8Array([4, 5, 6])}];
+    client.dropLinks();
+    return [{key, stamp: "old/1", bytes: new Uint8Array([1, 2, 3])}];
+  }});
+  client.close();
+  assert.deepEqual(posted.filter(m => m.type === "models").flatMap(m => m.rows).map(r => r.drop ? r.key : r.stamp), ["${", "new/2"]);
+  assert.ok(posted.findIndex(m => m.type === "models") < posted.findIndex(m => m.type === "drc"));
   assert.equal(calls, 2);
 });
 

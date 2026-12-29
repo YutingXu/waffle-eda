@@ -2,7 +2,7 @@
 // Component Clearance while a board is edited, on the page. The board's worker judges the bodies (drc-bodies.js); this asks it
 // to once the board's other findings are current, publishes what it found, and reads the 3D models that it went without, in the
 // background (part-models.js send). Loaded by the online check's first reply that says that a board has bodies to judge.
-// Owns its own per-board WeakMap state and exposes narrow read/control hooks to drc-view.js (ready for WaffleFollow).
+// Owns its own per-board WeakMap state and exposes narrow read/control hooks to drc-view.js.
 globalThis.WaffleDRCBodiesLive = (() => {
   const t = globalThis.WaffleI18n.define({
     "drc.bodies.checking": "Checking 3D bodies…",
@@ -14,7 +14,6 @@ globalThis.WaffleDRCBodiesLive = (() => {
   });
   const EMPTY = Object.freeze([]);
   let view = null, states = new WeakMap(), fitCache = new WeakMap();
-  const scheduler = () => globalThis.WaffleChecks.scheduler;
   const stateFor = d => { let s = states.get(d); if (!s) states.set(d, s = {bodies: null, reading: null, stopRead: null}); return s; };
   // The parts of a board that are not fitted. A schematic says that too, and the board's stamp does not move with it.
   function unfitted(d, project = view.project()) {
@@ -28,7 +27,7 @@ globalThis.WaffleDRCBodiesLive = (() => {
     fitCache.set(d, {project, others, value});
     return value;
   }
-  // Pure read token for a board's 3D body check (WaffleFollow reads() contract: comparable with ===, no side effects).
+  // What a check of a board's bodies reads, as a version (WaffleFollow reads).
   function reads(d) {
     const wants = view?.wants?.(d);
     if (!wants) return "";
@@ -53,17 +52,11 @@ globalThis.WaffleDRCBodiesLive = (() => {
     for (const d of docs || []) states.get(d)?.stopRead?.();
     states = new WeakMap(); fitCache = new WeakMap();
   }
-  // Guarded plan(): only plans when attached and registered (safe under WaffleFollow, which throws on unknown IDs).
-  function plan() {
-    if (!view) return;
-    const S = scheduler();
-    if (S?.clients && !S.clients().includes("drc-bodies")) return;
-    S?.plan?.("drc-bodies");
-  }
+  const plan = () => { if (view) WaffleFollow.plan("drc-bodies"); };
   function attach(v) {
     if (view) return;
     view = v;
-    scheduler().client({id: "drc-bodies", owner: "drc-bodies", key: d => "drc-bodies:" + d.id, phase: () => "idle", unrecorded: "sync",
+    WaffleFollow.client({id: "drc-bodies", owner: "drc", key: d => "drc-bodies:" + d.id, unrecorded: "sync",
       delay: () => WafflePower.efficient() ? 2000 : 100,
       enabled: view.enabled, docs: view.boards, reads, due: d => due(d) && view.idle(d),
       *start(d) {

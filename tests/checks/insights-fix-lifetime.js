@@ -6,7 +6,7 @@ for (const file of ["model", "parts", "sch-objects", "hierarchy", "multichannel"
   "net-intent-index", "signals", "insights", "insights-sch", "insights-intent", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../schematic/sch-bench-project.js");
 
-const I = WaffleInsights, U = WaffleUndoStore, X = WaffleNetIntentIndex;
+const I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal, X = WaffleNetIntentIndex;
 const engine = I.engine(), checks = ["netTypo", "nameSuggestion", "retainProbe"];
 const {project} = makeAtriumSchBenchProject({sheets: 15, cells: 2, channels: 2});
 const sheets = project.documents.filter(d => d.kind === "schematic").slice(1, 13);
@@ -31,7 +31,7 @@ function populate() {
   const item = sheets[0].items.find(i => i.id === "miss-0");
   for (const doc of sheets) {
     item.x += .1;
-    U.record(project, {doc: sheets[0], items: [item]});
+    J.record(project, {doc: sheets[0], items: [item]});
     const pass = engine.update(project, doc, defs, null, {checks, prefs: false});
     while (!pass.next().done) {}
   }
@@ -47,10 +47,10 @@ function exerciseActions() {
   const host = {project: () => project, edit(fn, label) {
     const before = U.mark(project);
     const result = fn();
-    U.checkpoint(history, future, before, label); U.touch(project);
+    U.checkpoint(history, future, before, label); J.touch(project);
     return result;
   }};
-  const go = n => { assert.ok(U.jump(history, future, U.mark(project), n)); U.touch(project); };
+  const go = n => { assert.ok(U.jump(history, future, U.mark(project), n)); J.touch(project); };
   const misses = () => sheets.map(d => d.items.find(i => i.id.startsWith("miss-")).text);
   const originalNames = misses(), originalSignals = JSON.stringify(project.signals);
   const oldName = doc.name;

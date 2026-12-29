@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 
-from board_runner import HERE, _node_major, _node_sandbox_flags, _run_child, resolve, safe_which, sandbox_env
+from board_runner import HERE, TranslationCancelled, _node_major, _node_sandbox_flags, _run_child, resolve, safe_which, sandbox_env
 
 MAX_EXTENSION_BYTES = 32 * 1024 * 1024
 ALLOWED_TEXT_SUFFIXES = frozenset({".js", ".json", ".jsonc", ".md", ".txt"})
@@ -22,6 +22,7 @@ HOST_MODULES = (
     "extension-manifests",
     "extension-bundled",
     "extensions",
+    "extension-jobs",
     "extension-widgets",
     "model",
     "parts",
@@ -58,6 +59,9 @@ HOST_MODULES = (
     "multichannel",
     "rooms",
     "blocks",
+    "teardrops",  # with the next two, the code of what follows an edit (WaffleCommit)
+    "channels",
+    "dynamic-symbol",
 )
 
 
@@ -156,7 +160,10 @@ def run_host(automation, op, payload, project_bytes, *, document_id=None, mode=N
     }
     head_bytes = json.dumps(req, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     command = [node, *_node_sandbox_flags(node, memory, allow_child_process=True), str(HERE / "extension-host.cjs")]
-    text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory, env=sandbox_env())
+    try:
+        text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", cancel_event=getattr(server, "import_cancellation", None), memory=memory, env=sandbox_env())
+    except TranslationCancelled:
+        raise ToolError("Extension command cancelled.", "cancelled") from None
     head_line, _, body = text.partition("\n")
     try:
         reply = json.loads(head_line)

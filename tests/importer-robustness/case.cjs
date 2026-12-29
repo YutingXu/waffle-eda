@@ -29,7 +29,7 @@ globalThis.location = {href: "http://localhost/index.html"};
 globalThis.WaffleDiagnostics = {performance: null};
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
-  "io", "translator-table", "translator-registry", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
+  "io", "translator-table", "translator-registry", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "board-shape", "board-shape-sources", "sexpr", "import-formats", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
   "library-import-altium", "import-link", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 function diagnostic(message) {

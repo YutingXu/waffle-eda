@@ -6,12 +6,13 @@
 // types, every field. A rule edit on the 25.6k-object perf board costs at most 10 ms (it was a full check).
 // Run: scripts/test-jsc.sh drc-certs-online   (or node tests/checks/drc-certs-online.cjs)
 const assert = require("node:assert/strict");
-if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+const {now, cpuNow, checkThroughput} = require("../analysis/timing-check.js");
+if (!globalThis.performance) globalThis.performance = {now};
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "drc-certs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
-const V = WaffleDRCView, R = WaffleRules, X = R.kit, now = () => performance.now();
+const V = WaffleDRCView, R = WaffleRules, X = R.kit;
 const key = v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]));
 const clone = x => JSON.parse(JSON.stringify(x));
 // Shorts are compared as the online engine always kept them: per sub-board (a short's detail names the
@@ -129,36 +130,42 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
     scans++;
     return receipts.boardItemBounds(...args);
   }};
-  const timed = (E, label) => {
+  const timed = (E, label, clock = cpuNow) => {
     const before = scans;
     let at = 1, rules = base;
     E.update(doc, defs, rules, {from: null, to: at, ids: null, items: null, outer: "o", pours: 0});
     let built = 0;
-    if (label === "store") {const t = now(); drain(E.buildStore()); built = now() - t; assert.ok(E.store(), "the store is built");}
+    if (label === "store") {const t = clock(); drain(E.buildStore()); built = clock() - t; assert.ok(E.store(), "the store is built");}
     const ms = [];
+    let check22 = null;
     for (const g of gaps) {
       rules = clone(rules); rules.list.find(x => x.type === "clearance").gap = g;
-      const t = now(), r = E.update(doc, defs, rules, {from: at, to: at + 1, ids: new Set(), items: new Map(), outer: "o", pours: 0}); ms.push(now() - t); at++;
+      const t = clock(), r = E.update(doc, defs, rules, {from: at, to: at + 1, ids: new Set(), items: new Map(), outer: "o", pours: 0}); ms.push(clock() - t); at++;
       if (label === "store") assert.equal(r.mode, "rules");
-      if (g === .22) same(r.violations, doc, defs, rules, E.types(), label + " gap " + g);
+      if (g === .22) check22 = {violations: r.violations, rules};
     }
+    same(check22.violations, doc, defs, check22.rules, E.types(), label + " gap 0.22");
     assert.equal(scans,before+1,"rule-only edits keep the initial physical bounds");
     ms.sort((a, b) => a - b);
-    return {median: ms[ms.length >> 1], max: ms[ms.length - 1], built};
+    const median = ms[ms.length >> 1];
+    return {ms: median, median, max: ms[ms.length - 1], built};
   };
   // "before": the engine without a store re-runs Clearance over the board (only the type whose rules changed);
   // before rule-only changes were scoped, every rule edit was a full check of every type (about 200 ms here).
-  let before, after;
-  try {
-    before = timed(V.online(), "full");
-    after = timed(V.online(), "store");
-  } finally {
-    globalThis.WaffleGeometryReceipts = receipts;
-  }
   // (A full check reports at most 5,000 results per rule; the store reports them all, so the comparison
   // above is at a gap with fewer.)
   const limit = typeof process !== "undefined" && process.versions?.node ? 10 : 30; // JSC shim timing is coarser
-  assert.ok(after.median <= limit, "a Clearance rule edit on the perf board takes " + after.median.toFixed(2) + " ms (budget " + limit + " ms)");
+  let before, after;
+  try {
+    before = timed(V.online(), "full");
+    after = checkThroughput(
+      clock => timed(V.online(), "store", clock),
+      "a Clearance rule edit on the perf board took",
+      limit
+    );
+  } finally {
+    globalThis.WaffleGeometryReceipts = receipts;
+  }
   console.log("ok - perf board (25.6k objects, netted): a Clearance rule edit " + before.median.toFixed(1) + " ms (Clearance over the board) → " + after.median.toFixed(2) + " ms median, " +
     after.max.toFixed(2) + " ms max with the store (built in " + after.built.toFixed(0) + " ms of idle work)");
 }

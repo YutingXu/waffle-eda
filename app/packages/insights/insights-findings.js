@@ -26,7 +26,13 @@ globalThis.WaffleInsightsFindings = (() => {
     grows: /\.hint\./, checks: () => [...CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: checkOf(c)}))
       .filter(c => !CHECKS.some(h => h.id === c.id))],
     title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
-    run({project, defs, request}, d) { const I = G.WaffleInsights; return I && request.hints !== false ? {raw: I.analyze(project, d, defs).insights} : null; },
+    run({project, defs, request}, d) {
+      const I = G.WaffleInsights;
+      if (!I || request.hints === false) return null;
+      const r = I.analyze(project, d, defs);
+      return {raw: r.insights, notes: (r.notes || []).map(n => d.name + ": " + n),
+        diagnostics: (r.errors || []).map(message => ({code: "engine-failed", engine: "insights", document_id: d.id, message: d.name + ": insights: " + message}))};
+    },
     // A dismissed hint is kept with the insights (project.insights), not as a waiver.
     waive(project, v, {note, date}) {
       const I = G.WaffleInsights;

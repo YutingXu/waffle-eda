@@ -17,7 +17,7 @@ const assert = require("node:assert/strict");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
-const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -61,20 +61,20 @@ function makeProject() {
 }
 // A small editor over the undo store, as editor.js uses it, and the editor's insights client.
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 function client(ed, docOf, efficient = false) {
   const e = I.engine();
   return {
     pass(o = {}) {
-      return drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, skipHeavy: efficient && !o.heavy}));
+      return drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, skipHeavy: efficient && !o.heavy}));
     }, engine: e};
 }
 const full = (ed, doc) => I.analyze(ed.project, doc, defs, {}).insights;

@@ -177,8 +177,9 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
 // ---- display LOD: ring simplification (pcb-pours.js) -------------------------------------------------
 {
   globalThis.TextDecoder ??= class { decode() { return ""; } };
-  require("../../app/packages/pcb-pours/pcb-pours.js");
-  const P = globalThis.WafflePCBPours;
+  require("../../app/kernel/geometry/pcb-pours.js");
+  require("../../app/shell/canvas-host/pour-paint.js");
+  const P = globalThis.WafflePourPaint;
   // A circle of 400 vertices (r = 1 mm) and a 4-vertex square.
   const circle = new Float64Array(800);
   for (let i = 0; i < 400; i++) { circle[2 * i] = Math.cos(i / 400 * 2 * Math.PI); circle[2 * i + 1] = Math.sin(i / 400 * 2 * Math.PI); }

@@ -96,6 +96,15 @@ Outputs are written to `<project>-outputs/<kind>/` beside the project, or to `<p
 
 Editing tools accept `mode` and `source_sha256`. `mode` is `proposal` (default) or, with `--allow-write`, `write`. `annotate` and `stackup_propose` also accept `plan`, which reports the changes without writing anything. `plan` is the default for `annotate`. `source_sha256` refuses the call unless the saved file still has that revision.
 
+What hangs on an edited object follows in the same edit, whichever tool, command, script or extension makes it, as in the editor:
+
+- An attached dimension moves with what it measures, and a teardrop is made again or removed.
+- The copper of a removed polygon goes with it.
+- The linked channels of a Master channel take over its change. An edit of a linked channel becomes its override, and removing an object from one unlinks it.
+- A dynamic connector fits its symbol to the wires that reach it.
+
+The answer names objects as they are after that. `notes` says what else happened, such as a channel that was unlinked or a dimension that was already out of place before the edit. It is in `untrusted_design_text`, or in the command's `result`. A locked object can follow an edit, but an edit that changes a locked object itself is refused.
+
 | Tool | Arguments | Effect |
 | --- | --- | --- |
 | `annotate` | `order`, `action` (`update`, `annotate`, `reset-all`, `reset-duplicates`), `matching`, `location`, `back_annotate`, paging | Numbers schematic designators and renames linked PCB footprints. |
@@ -205,7 +214,7 @@ These tools draw schematics and boards. Each one is an edit: by default each cal
 | `add_wire` | `points` (`[[x, y], ...]`), or `from` and `to` (`{"designator", "pin"}` or `{"x", "y"}`) with optional `via` corners; `net`, `sheet`, `snap`, `allow_join` | Draws a wire. A pin-to-pin wire is orthogonal and tries the other elbow before it gives up. A wire that would pass over another pin, wire end, label or port is refused unless `allow_join`. Junctions are added where a wire ends on another wire. |
 | `add_net_label` | `text`, `x` and `y` or `at` (`{"designator", "pin"}`), `rotation`, `net_class`, `diff_pair`, `sheet` | Places a net label. `net_class` and `diff_pair` are directives that `update_pcb` turns into net classes and differential pairs (`…_P` / `…_N`). |
 | `add_power_port` | `net`, `x` and `y` or `at`, `style`, `direction`, `sheet` | Places a power port. Ground-like names get the ground symbol. |
-| `update_pcb` | `document_id`, `scope`, `direction` (`pcb`, `schematic`), `dry_run`, `remove_extras`, `rooms`, `only`, `exclude`, `failed_only`, paging | The engineering change order (Update PCB Document): adds footprints for new parts beside the board edge, changes designators, comments, footprints and parameters, and adds, renames and removes nets. `dry_run` validates on a copy. `direction: "schematic"` back-annotates. |
+| `update_pcb` | `document_id`, `scope`, `direction` (`pcb`, `schematic`), `dry_run`, `remove_extras`, `remove_rooms`, `rooms`, `only`, `exclude`, `failed_only`, paging | The engineering change order (Update PCB Document): adds footprints for new parts beside the board edge, changes designators, comments, footprints and parameters, adds, renames and removes nets, and optionally removes rooms whose channel is gone (`remove_rooms`). `dry_run` validates on a copy. `direction: "schematic"` back-annotates. |
 | `set_board_outline` | `rect` (`[x0, y0, x1, y1]`), `points`, or `contour` (lines/arcs); optional `cutouts` (polygons, `{rect}`, or line/arc contours), `document_id`, `replace_cutouts` | Sets the board outline and/or internal cutouts (pass `cutouts` alone to preserve the existing outer outline). |
 | `move_component` | `component` (designator or ID), `x`, `y` or `dx`, `dy`, `rotation`, `document_id` | Moves or rotates a footprint. Locked footprints are refused. |
 | `delete_items` | `ids`, `designators` (with `document_id` or `all_documents`) or `where` (with `document_id`; optional `expect_count`), `mode` | Deletes objects. Locked objects are refused. `mode: "plan"` lists what would be removed without writing. |

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../geometry-graphics/stroke-font.js");
 // WafflePDF: a small, dependency-free vector PDF writer. Pages are display lists
 // in PDF points, Y down; print.js adds the recording CanvasRenderingContext2D
 // (WafflePDF.recorder) that turns the editor's own renderer into such lists,
@@ -104,7 +105,9 @@ globalThis.WafflePDF = (() => {
   }
   // Characters outside WinAnsi (Ω, ≤, Greek…) draw as outlined stroke glyphs.
   const G = .7 / 6, GADV = .62;
-  const strokeGlyph = ch => globalThis.WafflePCBText?.glyph?.(ch) || null;
+  const strokeGlyph = ch => WaffleStrokeFont.glyph(ch) || null;
+  let mathHandler = null;
+  const useMath = handler => { const prev = mathHandler; mathHandler = handler || null; return prev; };
   // Embedded Unicode font (pdf-fonts.js registers DejaVu Sans). While one is set, text in every
   // family is measured and written with it: runs carry glyph IDs (g) and font key U (UB bold).
   let embedded = null;
@@ -212,8 +215,9 @@ globalThis.WafflePDF = (() => {
       const rgb = op.c.slice(0, 3).map(C3).join(" ");
       alpha(op.a);
       if (op.k === "math") {
+        if (!mathHandler) throw Error("Math PDF renderer is not registered.");
         set("f", rgb, rgb + " rg");
-        WaffleMathPDF.content(op,res,out,utf16);
+        mathHandler.content(op,res,out,utf16);
         continue;
       }
       if (op.k === "t") {
@@ -339,6 +343,27 @@ globalThis.WafflePDF = (() => {
     for (let i = 0; i < bytes.length; i++) h = h.map((v, k) => Math.imul(v ^ bytes[i] ^ k, 0x01000193) >>> 0);
     return h.map(v => v.toString(16).padStart(8, "0")).join("");
   }
+  function writeOutlines(tree, alloc, objs, ref, dest) {
+    const items = (tree || []).filter(t => t && t.title != null);
+    if (!items.length) return "";
+    const root = alloc();
+    const level = (list, parent) => {
+      const nums = list.map(() => alloc());
+      let visible = 0;
+      list.forEach((t, i) => {
+        const kids = (t.children || []).filter(c => c && c.title != null);
+        const sub = kids.length ? level(kids, nums[i]) : null, d = t.page != null ? dest(t) : null;
+        objs[nums[i] - 1] = "<< /Title " + utf16(String(t.title)) + " /Parent " + ref(parent) + (i ? " /Prev " + ref(nums[i - 1]) : "") +
+          (i < list.length - 1 ? " /Next " + ref(nums[i + 1]) : "") + (sub ? " /First " + ref(sub.first) + " /Last " + ref(sub.last) + " /Count " + (t.open ? sub.count : -kids.length) : "") +
+          (d ? " /Dest " + d : "") + " >>";
+        visible += 1 + (sub && t.open ? sub.count : 0);
+      });
+      return {first: nums[0], last: nums.at(-1), count: visible};
+    };
+    const top = level(items, root);
+    objs[root - 1] = "<< /Type /Outlines /First " + ref(top.first) + " /Last " + ref(top.last) + " /Count " + top.count + " >>";
+    return " /Outlines " + ref(root) + " /PageMode /UseOutlines";
+  }
   function document(info = {}) {
     const pages = [], files = new Map();
     let tree = null;
@@ -406,7 +431,10 @@ globalThis.WafflePDF = (() => {
         }
         const fonts = [...res.font].sort().map(k => {
           const n = alloc();
-          if (k === "M") objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,WaffleMathPDF.font(),res.math.glyphs);
+          if (k === "M") {
+            if (!mathHandler) throw Error("Math PDF renderer is not registered.");
+            objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,mathHandler.font(),res.math.glyphs);
+          }
           else objs[n - 1] = k === "U" ? type0(res.glyphs, alloc, objs, stream, ref) : "<< /Type /Font /Subtype /Type1 /BaseFont /" + BASE[k] + " /Encoding /WinAnsiEncoding >>";
           return "/" + k + " " + ref(n);
         });
@@ -431,27 +459,7 @@ globalThis.WafflePDF = (() => {
           (gs.length ? " /ExtGState << " + gs.join(" ") + " >>" : "") + (xobj.length ? " /XObject << " + xobj.join(" ") + " >>" : "") + " >>";
         objs[PAGES - 1] = "<< /Type /Pages /Kids [" + ids.map(i => ref(i[0])).join(" ") + "] /Count " + pages.length + " >>";
         // Outline (bookmarks): nested {title, page, x, y, open, children}.
-        let outlines = "";
-        const items = (tree || []).filter(t => t && t.title != null);
-        if (items.length) {
-          const root = alloc();
-          const level = (list, parent) => {
-            const nums = list.map(() => alloc());
-            let visible = 0;
-            list.forEach((t, i) => {
-              const kids = (t.children || []).filter(c => c && c.title != null);
-              const sub = kids.length ? level(kids, nums[i]) : null, d = t.page != null ? dest(t) : null;
-              objs[nums[i] - 1] = "<< /Title " + utf16(String(t.title)) + " /Parent " + ref(parent) + (i ? " /Prev " + ref(nums[i - 1]) : "") +
-                (i < list.length - 1 ? " /Next " + ref(nums[i + 1]) : "") + (sub ? " /First " + ref(sub.first) + " /Last " + ref(sub.last) + " /Count " + (t.open ? sub.count : -kids.length) : "") +
-                (d ? " /Dest " + d : "") + " >>";
-              visible += 1 + (sub && t.open ? sub.count : 0);
-            });
-            return {first: nums[0], last: nums.at(-1), count: visible};
-          };
-          const top = level(items, root);
-          objs[root - 1] = "<< /Type /Outlines /First " + ref(top.first) + " /Last " + ref(top.last) + " /Count " + top.count + " >>";
-          outlines = " /Outlines " + ref(root) + " /PageMode /UseOutlines";
-        }
+        const outlines = writeOutlines(tree, alloc, objs, ref, dest);
         const groups = entries.map(l=>l.ref).join(" "), off = entries.filter(l=>!l.visible).map(l=>l.ref).join(" ");
         const oc = groups ? " /OCProperties << /OCGs ["+groups+"] /D << /Name (Layers) /BaseState /ON /Order ["+groups+"] /OFF ["+off+"] >> >>" : "";
         const attachments = [...files.keys()].sort().map(name => {
@@ -489,7 +497,13 @@ globalThis.WafflePDF = (() => {
   }
 
   // recorder() and svg() are added by print.js.
-  return {deflate, document, finish, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
+  const api = {deflate, document, finish, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
     registerTypeface,
-    useFont, get embeddedFont() { return embedded; }, tiles, shift, counts};
+    useFont, get embeddedFont() { return embedded; }, useMath, tiles, shift, counts};
+  const pendingHooks = globalThis[Symbol.for("waffle.pdfHooks")];
+  if (Array.isArray(pendingHooks)) {
+    delete globalThis[Symbol.for("waffle.pdfHooks")];
+    for (const hook of pendingHooks) hook(api);
+  }
+  return api;
 })();

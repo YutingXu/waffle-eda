@@ -100,9 +100,12 @@ globalThis.WaffleHistorySession = (() => {
     function restore(args, fork = false) {
       const project = check(), receipt = receipts.get(args.receipt);
       if (!receipt) throw Error("Prepare a fresh history preview before restoring.");
+      const read = receipt.target.live ? receipt.baseline : receipt.target, brought = U().viewState(read)?.project();
+      const code = brought && G.WaffleLazy?.forContent(project, brought);
+      if (code) return code.then(() => restore(args, fork));
       const result = G.WaffleHistoryEdits.reviewedRestore(host, U(), {
         keep:fork, project, mark:{fileSession:file}, baseline:receipt.baseline,
-        read:receipt.target.live ? receipt.baseline : receipt.target, stale:() => check() !== project,
+        read, stale:() => check() !== project,
         plan:receipt.reviewed, label:fork ? "Fork history" : "Restore history", anchor:receipt.target});
       if (result.cancelled) { receipts.delete(args.receipt); throw Error("This history line changed. Prepare a fresh preview."); }
       if (result.failed) throw result.failed;
@@ -133,7 +136,7 @@ globalThis.WaffleHistorySession = (() => {
           revision++;
           return true;
         } catch (error) {
-          U().record(project); U().rollback(mark); throw error;
+          G.WaffleJournal.record(project); U().rollback(mark); throw error;
         }
       },
       historyGo(steps) {

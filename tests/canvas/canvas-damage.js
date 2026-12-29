@@ -2,7 +2,7 @@
 // The exact composed pixels of the retained 2D frame versus a fresh independent view. Open
 // canvas-damage.html, or run it with headless Chrome --dump-dom --disable-accelerated-2d-canvas.
 globalThis.waffleCanvasDamage = async function () {
-  const A = Waffle, U = WaffleUndoStore, original = WaffleCanvasFast;
+  const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, original = WaffleCanvasFast;
   const trace = new WeakMap(), cases = [], failures = [];
   const efficient = WafflePower.mode();
   WafflePower.setMode("always");
@@ -28,12 +28,12 @@ globalThis.waffleCanvasDamage = async function () {
   const load = (doc, defs, position = camera, drawing = opts, verified = false) => {
     const p = project(doc, defs), canvas = surface(), view = WaffleCanvas.create(canvas), history = [], future = [];
     U.reset(verified ? p : null);
-    if (!verified) U.sync(p);
+    if (!verified) J.sync(p);
     view.restoreCamera(position); view.render(doc, defs, drawing);
     function edit(change) {
       const before = U.mark(p);
       change(); U.checkpoint(history, future, before);
-      U.record(p); WaffleCanvas.edited();
+      J.record(p); WaffleCanvas.edited();
     }
     function undo(n) { U.jump(history, future, U.mark(p), n); WaffleCanvas.edited(); }
     return {doc, defs, canvas, view, edit, undo, drawing, history, future};
@@ -541,7 +541,7 @@ globalThis.waffleCanvasPourEpoch = function () {
       cases.push({name,...info});
       if (!pass) failures.push(name);
     };
-    const version = P.lod.version;
+    const lod = WafflePourPaint.lod, version = lod.version;
     const scenes = [["PCB stored rings",board,16,true], ["Schematic",sheet,4,false], ["PCB low LOD",board,4,false]];
     const states = scenes.map(([name,doc,k,flipped]) => {
       const scene = here(doc,k,flipped);
@@ -552,14 +552,14 @@ globalThis.waffleCanvasPourEpoch = function () {
     });
     const I = states[0].scene.view.internals(), keyOf = WaffleCanvasFast.keyOf;
     const overview = keyOf(I,board,defs,opts,[]);
-    const keyAt = P.lod.keyAt;
+    const keyAt = lod.keyAt;
     const withoutAccessor = () => {
-      try { delete P.lod.keyAt; return keyOf(I,board,defs,opts); }
-      finally { P.lod.keyAt = keyAt; }
+      try { delete lod.keyAt; return keyOf(I,board,defs,opts); }
+      finally { lod.keyAt = keyAt; }
     };
     const older = withoutAccessor();
-    for (let n=0; n<24 && jobs.length && P.lod.version===version; n++) jobs.shift()({timeRemaining:() => 12});
-    check("A real low-LOD pour finishes in idle", P.lod.version>version, {versionBefore:version,versionAfter:P.lod.version});
+    for (let n=0; n<24 && jobs.length && lod.version===version; n++) jobs.shift()({timeRemaining:() => 12});
+    check("A real low-LOD pour finishes in idle", lod.version>version, {versionBefore:version,versionAfter:lod.version});
     check("2D overview and older pour APIs keep the publication epoch", changed(overview,keyOf(I,board,defs,opts,[])) &&
       changed(older,withoutAccessor()), {});
     scenes.forEach(([name,doc,k,flipped], i) => {

@@ -186,7 +186,7 @@ globalThis.WaffleMacros = (() => {
         }
         if (ops?.length) {
           const plan = P.guarded(scope.project, step.command, ops);
-          await P.ready(plan);
+          await P.ready(plan, scope.project);
           const prepared = P.prepare(scope.project, plan, G.Waffle.validate);
           scope = {...scope, project:prepared.project};
           // Independent item sets preserve document membership and item order.
@@ -311,8 +311,13 @@ globalThis.WaffleMacros = (() => {
 
   async function runStepwise(input, {approve} = {}) {
     if (typeof approve !== "function") fail("write_not_allowed", "The editor must approve each planned change.");
-    const host = G.WaffleNavHost, project = host.project();
-    const snapshot = () => G.WaffleProjectSession.capture(host, {document:true, revision:true});
+    const host = G.WaffleNavHost;
+    host.putMoveBack?.();
+    const project = host.project();
+    const snapshot = () => {
+      const keep = G.WaffleProjectSession.capture(host, {document:true, revision:true});
+      return () => keep() && !host.drag?.()?.before;
+    };
     let current = snapshot();
     const selection = input.selection ?? host.selection(), documentId = input.documentId ?? host.currentId();
     const macro = await editorMacro(input), steps = [];

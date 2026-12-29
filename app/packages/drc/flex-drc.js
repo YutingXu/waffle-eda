@@ -64,7 +64,9 @@ globalThis.WaffleFlexDRC = (() => {
   const PAST = 0.03, BESIDE = 0.01, TAPER = 0.855;
   function teardrops(R, {geo, first, flag, pairs}) {
     const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;}, {box, boxesMeet} = RF().geometry, joints = [], told = new Map(), on = [];
-    const lands = geo.copper.filter(f => (f.kind === "pad" || f.kind === "via") && flexAt(f.at));
+    // (The wall of a drill without a land takes no teardrop.)
+    const landed = (f, g) => !f.wall || f.kind === "via" && g.copperIndex.has(f.span[0]) && WaffleResolvedLand.geometry(f.item, layerKey(f.span[0])) !== null;
+    const lands = geo.copper.filter(f => { const g = (f.kind === "pad" || f.kind === "via") && flexAt(f.at); return g && landed(f, g); });
     if (!lands.length) return;
     // The lands by place, at most 64 cells across the largest: most track ends lie on none.
     const grid = globalThis.WaffleGeometry.boxGrid(lands.reduce((m, {box:b}) => Math.max(m, (b[2] - b[0]) / 64, (b[3] - b[1]) / 64), 0.5));

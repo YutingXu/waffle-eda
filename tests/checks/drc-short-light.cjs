@@ -12,7 +12,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-appearance", "net-ties", "viastack", "connectivity", "connectivity-live", "rules",
   "undo-store", "edit-summary", "query", "theme", "query-view", "problem-marks", "drc-markers"]) require(P.appFile(m + ".js"));
-const A = Waffle, U = WaffleUndoStore, L = WaffleConnectivityLive, R = WaffleRules, Q = WaffleQuery, V = WaffleQueryView, M = WaffleDRCMarkers;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, L = WaffleConnectivityLive, R = WaffleRules, Q = WaffleQuery, V = WaffleQueryView, M = WaffleDRCMarkers;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -47,13 +47,13 @@ function board(r, count) {
   return {project, W, H, F, track, via, part};
 }
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
     // (touched: the objects of the board the edit changed, added or removed)
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, {doc: project.documents[0], items: touched}); U.sync(project); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); U.sync(project); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, {doc: project.documents[0], items: touched}); J.sync(project); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); J.sync(project); return true; }
   };
 }
 // A host as the editor gives the Filter and the DRC view.
@@ -75,7 +75,7 @@ function hostOf(ed, defs) {
 }
 // The light of finding v chosen afresh: shapesOf the copper its island has now, and the ops of paths of them.
 function freshLight(d, defs, v) {
-  const copper = L.copperOf(d, defs, U, v);
+  const copper = L.copperOf(d, defs, J, v);
   assert.ok(copper, "the pass is of the board as it is");
   const byId = new Map(d.items.map(i => [i.id, i])), ids = new Set(), subs = [];
   for (const e of copper) { const item = byId.get(e.id); if (!item) continue; if (item.kind !== "part") ids.add(e.id); else if (e.at && e.box.every(Number.isFinite)) subs.push({id: e.id, at: e.at, w: e.box[2] - e.box[0], h: e.box[3] - e.box[1], ownerId: e.id}); }
@@ -90,12 +90,12 @@ function run(label, seed, count, steps) {
   const r = rng(seed), {project, W, H, F, track, via, part} = board(r, count), defs = new Map([[r2.id, r2]]);
   const ed = editor(project), host = hostOf(ed, defs);
   V.attach(host);
-  const pass = () => L.inspect(ed.project.documents[0], defs, U, {project: ed.project});
+  const pass = () => L.inspect(ed.project.documents[0], defs, J, {project: ed.project});
   let conn = pass();
   const found = R.shortFindings(ed.project.documents[0], defs, R.defaults(), conn).filter(x => !x.subject.bridge);
   assert.ok(found.length, label + ": the board has a short");
   // The finding with the most copper.
-  const sizes = found.map(v => L.copperOf(ed.project.documents[0], defs, U, v).length);
+  const sizes = found.map(v => L.copperOf(ed.project.documents[0], defs, J, v).length);
   const v = found[sizes.indexOf(Math.max(...sizes))];
   M.lightShort(host, v);
   flush();
@@ -110,7 +110,7 @@ function run(label, seed, count, steps) {
   };
   compare(0, "chosen");
   // Objects on the island, and those far from it (beyond the fill).
-  const island = () => new Set(L.copperOf(doc(), defs, U, v).map(e => e.id));
+  const island = () => new Set(L.copperOf(doc(), defs, J, v).map(e => e.id));
   const far = () => { const ids = island(); return doc().items.filter(i => i.kind !== "part" && !ids.has(i.id) && (i.points ? i.points[0][0] : i.x) > W * F + 3); };
   const ops = [
     ["move a track", () => { const t = pick(r, doc().items.filter(i => i.kind === "track")); ed.edit(() => { t.points = t.points.map(q => [q[0] + (r() - .5), q[1] + (r() - .5)]); }, [t]); }],

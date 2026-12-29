@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Z-axis clearance (rigid-flex and HDI): copper of different nets on two copper layers must be
 // at least the rule's distance apart in 3D, through the dielectric between them. The vertical

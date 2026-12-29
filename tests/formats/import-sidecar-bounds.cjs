@@ -4,7 +4,7 @@
 // names the limit; and a project whose record cannot be read still opens without it, keeping the record and its
 // original in every copy.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const name of ["model","source-file","sexpr","revisions","zip","shared/encoding-crypto/vendor/zipjs-deflate",
+for (const name of ["model","source-file","revisions","zip","shared/encoding-crypto/vendor/zipjs-deflate",
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
   "import-sidecars","project-archive","folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const installed = [];

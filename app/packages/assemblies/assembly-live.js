@@ -3,8 +3,7 @@
 // Loaded ONLY when a project has an assembly.* row (never interface.* alone).
 // Hard Condition 4: opening a product reads NO child until the Assembly tab, Check Design, release gate,
 // or MCP asks. Before the first read, status() reports "Assembly not checked" (never "0 problems").
-// After activation, edits follow through WaffleChecks.scheduler (narrow follow() boundary for WaffleFollow),
-// publishing "assembly" (contacts/cables/supplies) and "assembly-space" (clearance/poses/lengths) layers.
+// After activation, edits follow through WaffleFollow, publishing "assembly" (contacts/cables/supplies) and "assembly-space" (clearance/poses/lengths) layers.
 globalThis.WaffleAssemblyLive = (() => {
   const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, AF = G.WaffleAssemblyFindings;
   const Jobs = G.WaffleAssemblyJobs, PS = G.WaffleProjectSession;
@@ -54,7 +53,7 @@ globalThis.WaffleAssemblyLive = (() => {
   function assemblyStamp(project) {
     if (!hasRows(project)) return null;
     const variant = activeVariantId(project);
-    const U = G.WaffleUndoStore;
+    const U = G.WaffleJournal;
     const outer = U?.outer && U.root?.() === project && !U.unrecorded?.() ? U.outer() : null;
     const c = state.stampCache;
     if (outer != null && c && c.project === project && c.outer === outer && c.variant === variant) return c.stamp;
@@ -230,12 +229,6 @@ globalThis.WaffleAssemblyLive = (() => {
     }
   }
 
-  // Narrow scheduler boundary (WaffleChecks.scheduler today; portable to WaffleFollow.client when it lands).
-  function follow(spec) {
-    return K.scheduler.client(spec);
-  }
-  const plan = (id, o) => K.scheduler.plan(id, o);
-
   function contactsDue(project) {
     if (!state.activated || !hasRows(project)) return false;
     if (state.project !== project) return false;
@@ -254,10 +247,10 @@ globalThis.WaffleAssemblyLive = (() => {
 
   function attach(h) {
     host = h;
-    follow({
-      id: "assembly",
+    WaffleFollow.client({
+      id: "assembly", owner: "assembly",
       key: () => "assembly:contacts",
-      phase: () => "idle",
+      reads: assemblyStamp,
       delay: () => G.WafflePower.efficient() ? 1500 : 120,
       enabled: () => state.activated,
       docs: () => { const p = h.project?.(); return p && hasRows(p) ? [p] : []; },
@@ -277,15 +270,15 @@ globalThis.WaffleAssemblyLive = (() => {
             return null;
           }
           publishContacts(p, res.ans.report, res.stamp);
-          plan("assembly-space");
+          WaffleFollow.plan("assembly-space");
           return res.ans;
         } finally { ac.abort(); }
       }
     });
-    follow({
-      id: "assembly-space",
+    WaffleFollow.client({
+      id: "assembly-space", owner: "assembly",
       key: () => "assembly:space",
-      phase: () => "idle",
+      reads: assemblyStamp,
       delay: () => G.WafflePower.efficient() ? 2000 : 100,
       enabled: () => state.activated,
       docs: () => { const p = h.project?.(); return p && hasRows(p) ? [p] : []; },

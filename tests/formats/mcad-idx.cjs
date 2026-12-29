@@ -1111,7 +1111,7 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   cube.library[0].footprint.bodies3d = [{type: "extruded", sourceRecord: "c", side: "Top", rings: [[[-2, -1], [2, -1], [2, 1], [-2, 1]]], minZ: 0, maxZ: 3}];
   cube.documents[0].items = cube.documents[0].items.filter(i => i.id === "pR1").map(i => ({...i, x: 0, y: 0, angle: 0}));
   const scene = WaffleSTEP.model(cube, cube.documents[0], {}), stepText = WaffleSTEP.step({...scene, board: {...scene.board, bodies: []}}, {}), top = WaffleSTEP.extentOf(stepText)[5];
-  const saved = text => ({sha256: WaffleSHA256.text(text), byteLength: new TextEncoder().encode(text).length}), other = stepText + "\n", packed = text => WaffleImportFormats.stepZlib(new TextEncoder().encode(text)), changed = () => MC.changesSince(d, MC.snapshot(p, d)).changed;
+  const saved = text => ({sha256: WaffleSHA256.text(text), byteLength: new TextEncoder().encode(text).length}), other = stepText + "\n", packed = text => WaffleZip.stepZlib(new TextEncoder().encode(text)), changed = () => MC.changesSince(d, MC.snapshot(p, d)).changed;
   const asset = {id: "m", file: "cube.step", stepText}, part = () => MC.snapshot(p, d).index.get("pR1");
   Object.assign(p.library[0].footprint, {bodyModels: [asset], bodies3d: [{type: "step", modelId: "m", sourceRecord: "s", side: "Top", rings: [[[-.1, -.1], [.1, -.1], [.1, .1]]], minZ: 0, maxZ: .254, at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]}]});
   assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);

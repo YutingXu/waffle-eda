@@ -7,7 +7,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
-  "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "board-edit",
+  "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "stackup", "board-edit",
   "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text", "hierarchy"
 ]) require(appFile(mod));
 
@@ -1681,7 +1681,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.ok(close(rU.bodies3d[0].dz, 0.75, 1e-4));
     const rAsset = re.documents[0].bodyModels.find(m => m.id === nonCollidingId);
     assert.equal(rAsset?.file, "fp-native-added.step");
-    assert.equal(WaffleImportFormats.stepText(rAsset), fpStepText);
+    assert.equal(WaffleZip.stepText(rAsset), fpStepText);
   }
 
   // (2) Colliding modelId (matches existing board model in models/data) with footprintModel: true:
@@ -1719,7 +1719,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(rOrig?.zlib, existing.zlib, "existing board model payload preserved untouched");
     const rNew = re.documents[0].bodyModels.find(m => m.id === rA.bodies3d[0].modelId);
     assert.equal(rNew?.file, "fp-native-added.step");
-    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+    assert.equal(WaffleZip.stepText(rNew), fpStepText);
   }
 
   // (3) Inherited fp.bodies3d (no standoff edit) with colliding modelId also mints fresh modelId and embeds fp payload.
@@ -1741,7 +1741,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.notEqual(rC.bodies3d[0].modelId, existing.id);
     const rNew = re.documents[0].bodyModels.find(m => m.id === rC.bodies3d[0].modelId);
     assert.equal(rNew?.file, "fp-native-added.step");
-    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+    assert.equal(WaffleZip.stepText(rNew), fpStepText);
   }
 
   // (4) Removing the sole board owner of a colliding doc.bodyModels entry while adding a footprintModel: true part
@@ -1770,7 +1770,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(re.documents[0].bodyModels.find(m => m.id === victimModelId), undefined, "removed part's old model dropped");
     const rNew = re.documents[0].bodyModels.find(m => m.id === rD.bodies3d[0].modelId);
     assert.equal(rNew?.file, "fp-native-added.step");
-    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+    assert.equal(WaffleZip.stepText(rNew), fpStepText);
   }
   console.log("PASS binary source-copy handles added footprintModel: true parts (non-colliding, colliding+dedup, inherited, and removal)");
 }

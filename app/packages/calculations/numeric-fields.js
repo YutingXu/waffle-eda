@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Numeric control values use the notebook evaluator. Authored live expressions are keyed by
 // object identity and field path. The materialised number stays in the field's native units.
 globalThis.WaffleNumericFields = (() => {
@@ -646,6 +647,8 @@ globalThis.WaffleNumericFields = (() => {
     }
   }
 
+  G.WaffleCommit?.follower({id: "numeric-fields", title: "Typed formulas", stage: "value", settle: work => { capture(work.project); }});
+
   // Commits still running: a commit with its answer at hand finishes before commit() returns, so a press that
   // leaves the field can tell whether the value has landed (lazy.js holds the press until it has).
   const controls=new WeakMap(),pointerDocuments=new WeakSet(),flight=new Set();
@@ -1023,8 +1026,10 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,entering,isReplay,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  const exported = Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,entering,isReplay,attached,commitField,finishEdits,inFlight,pressed,hasRejected,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});
+  WaffleKernelHost.when("tableData", T => T.registerNumericFields(exported), "numericFields");
+  return exported;
 })();

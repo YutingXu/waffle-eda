@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleImportFormats && typeof require === "function") require("../../shared/parsers/sexpr.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // IDF 3.0 (Intermediate Data Format) board (.emn) and library (.emp) files: the fallback for MCAD
 // tools without IDX. DOM-free; needs WaffleMCAD (and WaffleIDX for component body outlines).
 //
@@ -184,7 +184,7 @@ globalThis.WaffleIDF = (() => {
       const pts = [recs[0].p];
       for (let i = 1; i < recs.length; i++) {
         const a = recs[i - 1].p, b = recs[i].p, th = recs[i].ang;
-        const k = Math.abs(th) > 1e-9 && G.WaffleImportFormats.geom.chordCircle(a, b, th);
+        const k = Math.abs(th) > 1e-9 && G.WaffleGeometry.chordCircle(a, b, th);
         if (k) pts.push(...project(k.c, k.r, k.start, th, 2, 1024));
         pts.push(b);
       }
@@ -198,7 +198,7 @@ globalThis.WaffleIDF = (() => {
   function contourOf(l) {
     if (l.circle) return [G.WaffleBoardShape.arc([l.circle.c[0], -l.circle.c[1]], l.circle.d / 2, 0, 360, true)];
     const P = down(l.recs.map(r => r.p));
-    return M().contourOf(P.slice(1).map((b, i) => ({a: P[i], b, arc: G.WaffleImportFormats.geom.arcFromChord(P[i], b, l.recs[i + 1].ang)})));
+    return M().contourOf(P.slice(1).map((b, i) => ({a: P[i], b, arc: G.WaffleGeometry.arcFromChord(P[i], b, l.recs[i + 1].ang)})));
   }
   function read(emn, emp, trace) {
     const S = sections(emn), head = S.find(s => s.tag === "HEADER");

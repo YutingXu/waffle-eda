@@ -343,7 +343,7 @@ globalThis.WaffleInspectorHost = (() => {
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
-      stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
+      stamp = facts && G.WaffleJournal?.trackOverview?.(d, project, aside ? aside.stamp : shown,
         [h.unit(), G.WaffleBoardShape, G.WaffleComponentClasses, G.WaffleRooms,
           h.pcbEdit(), JSON.stringify(G.WafflePCBEdit?.filters?.pcb), ...facts],
         aside ? true : reuseOverview && !panel.querySelector("details[open]:not(.intel-links)"));
@@ -566,7 +566,20 @@ globalThis.WaffleInspectorHost = (() => {
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));
       }
       if (!item && pcb && G.WaffleBoardShape && d.outline.length) {
-        disclosure(panel, "Board shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, lastInfo: navHost.lastInfo, pickPoint: h.pickPoint}, {compact: true}); });
+        disclosure(panel, "Board shape", s => {
+          s.classList.add("bsh-section");
+          const ctx = {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, lastInfo: navHost.lastInfo, pickPoint: h.pickPoint};
+          const ui = WaffleLazy.pending("WaffleBoardShapeUI") ? null : G.WaffleBoardShapeUI;
+          if (ui) ui.properties(s, ctx, {compact: true});
+          else {
+            s.replaceChildren();
+            const current = WaffleProjectSession.capture(navHost, {document: true});
+            WaffleLazy.need("WaffleBoardShapeUI").then(
+              U => { if (s.isConnected !== false && current()) U.properties(s, ctx, {compact: true}); },
+              e => { if (s.isConnected !== false && current()) h.info?.(e.message); }
+            );
+          }
+        });
       }
       if (pcb) {
         documentControls(panel, "Layers", (ui, s) => ui.layers(s, {d, defs, view: h.view(), hidden: h.hidden(), availableCopper, btn, el, toggle(k, prune) {

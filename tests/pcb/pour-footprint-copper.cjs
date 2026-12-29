@@ -100,26 +100,32 @@ test("Remove Dead Copper keeps a pour for a part's copper only where that copper
   }
 });
 
+// The board as its file has it from a build that signed with version 5.
+function signBefore(doc, inputs) {
+  Object.assign(doc.pcbDrawing, {pourSignatures: {pour: inputs}, pourSignatureVersion: 5});
+  doc.items[0].copperBasis.inputs = inputs;
+}
+
 test("copper from before reads stale round a pad's own tab and over Multi copper, and nowhere else", () => {
   // The signatures of these boards while a pour cleared the tab.
   const before = {A: "5:05b5fab31d25ceb9", OTHER: "5:cdd9a5aa64e1e758"};
   for (const net of ["A", "OTHER"]) {
     const b = board("tab", net);fill(b);
-    b.doc.pcbDrawing.pourSignatures = {pour: before[net]};b.doc.items[0].copperBasis.inputs = before[net];
+    signBefore(b.doc, before[net]);
     assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), net === "A" ? ["pour"] : [], net);
   }
   // Copper on Multi was not read: a pour on any layer that filled over it.
   const multi = {Top: "5:ee62370008b3b0a2", Bottom: "5:6ca2c847d074dbc3"}, unreadMulti = {farTop: "5:cc61d81d48022111", farBottom: "5:09608adafaa051b0",
     bareTop: "5:ff4c02931ad29ca9", bareBottom: "5:e5524d3460d1a108"};
   for (const layer of ["Top", "Bottom"]) {
-    const b = board("multi", "A", 0, layer), before = {pour: multi[layer]};fill(b);
-    b.doc.pcbDrawing.pourSignatures = before;b.doc.items[0].copperBasis.inputs = before.pour;
+    const b = board("multi", "A", 0, layer);fill(b);
+    signBefore(b.doc, multi[layer]);
     assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), ["pour"], "a Multi line on the pad, poured on " + layer);
     // One it does not reach, and a line that draws nothing.
     for (const unread of ["far", "bare"]) {
       const c = board("multi", "OTHER", 0, layer), shape = c.project.library.at(-1).footprint.shapes[0];
       if (unread === "far") c.doc.items[0].points = rect(1, 1, 14, 14); else shape.width = 0;
-      fill(c);const signed = c.doc.pcbDrawing.pourSignatures.pour;
+      const signed = P.polygonSignatures(c.doc, c.defs, {project: c.project, signatureVersion: 5}).pour;
       assert.equal(signed, unreadMulti[unread + layer], unread + " " + layer);
     }
   }
@@ -138,10 +144,10 @@ test("copper that came with the board stays current, films are made of it, and a
       delete b.doc.items[0].clearance;
     }
     fill(b);
-    const drawing = b.doc.pcbDrawing, here = {...drawing.pourSignatures}, came = {pour: before[kind][+queried]};
+    const drawing = b.doc.pcbDrawing, here = {...drawing.pourSignatures}, late = P.polygonSignatures(b.doc, b.defs, {...options, signatureVersion: 5}).pour, came = {pour: before[kind][+queried]};
     for (const r of drawing.pours) r.source = "altium";
-    drawing.pourSignatures = {...came};b.doc.items[0].copperBasis.inputs = came.pour;
-    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, options), came, what);
+    signBefore(b.doc, came.pour);
+    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, {...options, signatureVersion: 5}), came, what);
     assert.deepEqual(P.stale(b.doc, b.defs, options), [], what);
     const films = P.outputCopper(b.doc, b.defs, {...options, solve: true});
     assert.equal(films.state, "current", what);
@@ -151,22 +157,22 @@ test("copper that came with the board stays current, films are made of it, and a
     fill(b);
     assert.ok(b.doc.pcbDrawing.pours.every(r => r.source === undefined));
     assert.deepEqual(b.doc.pcbDrawing.pourSignatures, here, what + ": poured here");
-    assert.notEqual(here.pour, came.pour, what);
+    assert.notEqual(late, came.pour, what);
     assert.deepEqual(P.stale(b.doc, b.defs, options), []);
   }
 });
 
 test("the joins read while an edit of the footprint is not yet recorded are not kept once it is put back", () => {
-  const b = board("tab", "A"), [part] = b.doc.items.filter(i => i.id === "part"), [shape] = b.project.library.at(-1).footprint.shapes, points = shape.points, tracker = globalThis.WaffleUndoStore;
+  const b = board("tab", "A"), [part] = b.doc.items.filter(i => i.id === "part"), [shape] = b.project.library.at(-1).footprint.shapes, points = shape.points, tracker = globalThis.WaffleJournal;
   let editing = true;
-  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => editing};
+  globalThis.WaffleJournal = {libraryVersion: () => 1, unrecorded: () => editing};
   try {
     const net = () => WaffleLandContours.partShapes(part, b.defs, b.doc)[0].net || null;
     shape.points = rect(2, -.4, 3, .4);
     assert.equal(net(), null);
     shape.points = points;editing = false;
     assert.equal(net(), "A");
-  } finally { globalThis.WaffleUndoStore = tracker; }
+  } finally { globalThis.WaffleJournal = tracker; }
 });
 test("a saved board's joined tab is current, and a pad that changes net makes its tab's pour stale", () => {
   const b = board("chain", "A");fill(b);

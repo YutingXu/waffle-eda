@@ -1,21 +1,28 @@
 "use strict";
 // The job table and its trace (app/kernel/jobs/jobs.js, app/kernel/trace/trace.js): what each decision is, that a job
-// ends once however it ends, and that both files name nothing of a page, a worker or a clock that calls back. The
+// ends once however it ends, and that both files, and the commit of an edit (app/kernel/transactions/commit.js), name
+// nothing of a page, a worker or a clock that calls back. The
 // suite runs with every timer and Promise.then removed, in Node and under JavaScriptCore. Workers are in
 // tests/workers/job-host.cjs.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {scan} = require("../support/app-scripts.cjs");
 
-// ---- What the two files may name -------------------------------------------------------------
+// ---- What the kernel's files may name --------------------------------------------------------
 {
   const BANNED = /^(?:(?:set|clear)(?:Timeout|Interval|Immediate)|(?:request|cancel)(?:AnimationFrame|IdleCallback)|queueMicrotask|Promise|async|await|then|scheduler|(?:Message|Broadcast)Channel|MessagePort|postMessage|(?:Shared|Service)?Worker|importScripts|document|window|self|navigator|location|(?:local|session)Storage|indexedDB|caches|fetch|XMLHttpRequest|process)$/;
-  const names = src => [...new Set(scan(src).filter((t, k, all) => t.t === "id" && (BANNED.test(t.v) || /^Waffle/.test(t.v) && !/^Waffle(?:Jobs|Trace)$/.test(t.v)) &&
+  const names = (src, own = /^Waffle(?:Jobs|Trace|Follow|Faults|Holdings)$/) => [...new Set(scan(src).filter((t, k, all) => t.t === "id" && (BANNED.test(t.v) || /^Waffle/.test(t.v) && !own.test(t.v)) &&
     all[k + 1]?.v !== ":").map(t => t.v))];
   assert.deepEqual(names("setTimeout(f); G.Worker; WafflePrefs.get(); async () => { await 1; }; x.then(f); // document\n say('window'); WaffleTrace.open(); ({worker: 1})"),
     ["setTimeout", "Worker", "WafflePrefs", "async", "await", "then"], "the check sees what it should");
-  for (const file of ["jobs/jobs.js", "trace/trace.js"])
+  for (const file of ["jobs/jobs.js", "jobs/follow.js", "trace/trace.js", "faults/faults.js", "holdings/holdings.js"])
     assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel", file), "utf8"))), [], file + " stays free of the page, workers and timers");
+  // (The journal still names the modules layer-direction-baseline.json lists; its timers are its owner's, undo-store.js.)
+  for (const file of ["journal/journal.js", "journal/fixed-journal.js"])
+    assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel", file), "utf8"))).filter(n => !/^Waffle/.test(n)), [], file + " stays free of the page, workers and timers");
+  // (WaffleBoardEdit is the kernel's own settle of a board. A package's follower names itself to the commit.)
+  assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel/transactions/commit.js"), "utf8")),
+    /^Waffle(?:Commit|Revision(?:Record|Store)|Proposal|BoardEdit)?$/), [], "the commit names the kernel alone");
 }
 
 const kept = {}, GONE = ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "queueMicrotask"];

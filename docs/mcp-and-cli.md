@@ -90,6 +90,8 @@ declare a signal, ECO, plan impedance, route one net, autoroute the rest, check,
 
 ## Review and apply changes
 
+An edit made by a tool, a script or an extension takes along what hangs on the changed objects, as an edit in the editor does: attached dimensions, teardrops, linked channels and dynamic connectors. A proposal lists those changes too, and the answer has `notes` about them.
+
 By default, editing tools write a proposal file, `<project>-<tool>-<random>.waffle-ai`, beside the saved project. To apply one:
 
 1. Open **Project → AI integration → Review proposal** in the editor.

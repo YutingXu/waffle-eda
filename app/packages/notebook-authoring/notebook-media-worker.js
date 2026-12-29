@@ -1,6 +1,6 @@
 "use strict";
 // Worker pool supplies the application's package root. Input contains verified bytes, never a URL.
-importScripts(new URL("packages/notebook-authoring/notebook-image-format.js",self.notebookPackageRoot).href);
+importScripts(new URL("shared/parsers/notebook-image-format.js",self.notebookPackageRoot).href);
 self.onmessage=async ({data:{id,task}})=>{
   try {
     const bytes=new Uint8Array(task.bytes);

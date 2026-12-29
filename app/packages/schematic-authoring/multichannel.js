@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Multichannel design: one schematic sheet instantiated several times, each instance a
 // channel with its own designators, nets, board footprints and room.
 //
@@ -50,31 +52,6 @@ globalThis.WaffleMultichannel = (() => {
         const tag = doc.channelGroups.slice(0, k).some(g => g.prefix === group.prefix) ? " (group " + (k + 1) + ")" : "";
         for (const channel of group.channels || []) out.push({doc, group, channel, name:doc.name + " " + channel.label + tag});
       });
-    }
-    return out;
-  }
-
-  // The inline channel groups an edit made outside the editor leaves out of step. The editor keeps a
-  // group's linked channels in step with its Master as part of every edit (channels.js, settle). Most MCP
-  // edits, scripts and merges do not run that step, and a later edit in the editor compares with the design
-  // as it then is, so it never copies the change over. changes: [{document, id, value?}], the items an edit
-  // set or removed by id, and the items it added (value: the new item).
-  // -> [{document, group, sheet, master, channels: [linked labels], edited: [labels of the channels changed]}]
-  function unsettled(project, changes) {
-    const out = [], at = i => Array.isArray(i?.points) ? i.points[0] : [i?.x, i?.y];
-    for (const doc of project?.documents || []) {
-      if (doc.kind !== "schematic" || !Array.isArray(doc.channelGroups) || !doc.channelGroups.length) continue;
-      const mine = changes.filter(c => c.document === doc.id);
-      if (!mine.length) continue;
-      const byId = new Map(doc.items.map(i => [i.id, i])), ids = new Set(mine.map(c => c.id));
-      const inside = (frame, p) => !!frame && p?.[0] >= frame.x && p[0] <= frame.x + frame.w && p[1] >= frame.y && p[1] <= frame.y + frame.h;
-      for (const group of doc.channelGroups) {
-        const tied = (group.channels || []).filter(c => c.role === "master" || c.role === "linked"), master = tied.find(c => c.role === "master");
-        if (!master || tied.length < 2) continue;
-        const edited = tied.filter(c => c.frameId && ids.has(c.frameId) || Object.values(c.members || {}).some(id => ids.has(id)) ||
-          mine.some(m => m.value && inside(byId.get(c.frameId), at(m.value))));
-        if (edited.length) out.push({document:doc.id, group:group.id, sheet:doc.name, master:master.label, channels:tied.filter(c => c !== master).map(c => c.label), edited:edited.map(c => c.label)});
-      }
     }
     return out;
   }
@@ -816,8 +793,13 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, unsettled, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};
+  WaffleKernelHost.provide("multichannel", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("multichannel", {
+    project(p, {lenient}) { if (p.multichannel != null) validate(p.multichannel, lenient); }
+  }), "validator:multichannel");
+  return exported;
 })();

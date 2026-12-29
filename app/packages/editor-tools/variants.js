@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Assembly variants (Altium Variant Management, KiCad 10 design variants).
 //
 // Data (saved in the project; validated by Waffle.variants):
@@ -616,9 +617,11 @@ globalThis.WaffleVariants = (() => {
     return false;
   }
 
-  return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
+  const exported = Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
     signature, displayPair, displayItem, displayDef, modelDef, alternates, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, LIMIT,
     // for the dialog and the status bar (variants-ui.js)
     FIELDS, uniqueName, entryOf, natural, mayBeDnp});
+  WaffleKernelHost.provide("variants", exported);
+  return exported;
 })();

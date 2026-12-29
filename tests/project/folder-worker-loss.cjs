@@ -10,7 +10,7 @@ const path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
+for (const name of ["i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
   require(paths.appFileFrom(app, name + ".js"));
 const {nextFiles, sha} = require("../support/folder-host-rules.cjs");
 const {shelf} = require("./folder-drafts.cjs");
@@ -26,7 +26,7 @@ let live = 0, started = 0, deadly = null;
 const script = WaffleWorkerPool.script;
 WaffleWorkerPool.script = name => {
   const inner = script(name), last = new Map(), ops = new Map();
-  if (name !== "kernel/format2/folder-project-worker.js") return inner;
+  if (name !== "shell/loader-workers/folder-project-worker.js") return inner;
   let ended = false;
   live++; started++;
   const end = () => { if (!ended) { ended = true; live--; return inner.terminate(); } };
@@ -734,7 +734,7 @@ checks["a folder that cannot be read during a restart fails the step, and the ne
 
 require("../support/async-suite.cjs")(async () => {
   const {warn} = console, unhandled = [];
-  console.warn = (...args) => { if (!/project worker is replaced/.test(args[0])) warn(...args); };
+  console.warn = (...args) => { if (!/^A background worker was lost \(project worker\)/.test(args[0])) warn(...args); };
   process.on("unhandledRejection", error => unhandled.push(error));
   try {
     const project = Waffle.project("Loss"), layout = project.documents.find(d => d.kind === "pcb");

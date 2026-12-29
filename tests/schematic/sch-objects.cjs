@@ -410,12 +410,14 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
 
   // #2: harnessconnector Pin side & Add entry each fit the connector once.
   const {p, sch} = blank("Inspector regressions");
-  const prevHarness = globalThis.WaffleSchHarness;
+  const prevHarness = globalThis.WaffleSchHarness, prevHarnessSlot = WaffleKernelHost.get("harness");
   let fits = 0;
-  globalThis.WaffleSchHarness = {
+  const mockHarness = {
     oppositeSide: s => s === "right" ? "left" : "right",
     hotspots: () => [], netSources: () => [], fitConnector() { fits++; }, reflow() {}
   };
+  globalThis.WaffleSchHarness = mockHarness;
+  WaffleKernelHost.provide("harness", mockHarness);
   try {
     const hc = {id:"hc1", kind:"harnessconnector", x:0, y:0, w:10, h:10, side:"right", harnessType:"SPI", entries:[]};
     const {fields, buttons} = inspectSheet(p, sch, defsFor(p), hc);
@@ -424,6 +426,7 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
     assert.deepEqual([fits, hc.side, hc.entries.length], [2, "left", 1]);
   } finally {
     if (prevHarness === undefined) delete globalThis.WaffleSchHarness; else globalThis.WaffleSchHarness = prevHarness;
+    WaffleKernelHost.provide("harness", prevHarnessSlot);
   }
 
   // #3: directive rule delete filters by rule identity rather than stale closure index.

@@ -3,13 +3,14 @@
 // release gate, catalogue search/facets, obsolete placement blocking (UI + API + MCP),
 // placed obsolete part preservation with ERC/DRC/BOM/health/inspector warnings, and group-library compatibility.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
-  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-kicad", "library-sources",
+  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-formats", "import-kicad", "library-sources",
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
-  "symbol-wizard", "sch-objects", "sch-author", "query-fields", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
+  "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "headless-keeper", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
   "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
   "legacy-command-contract", "edit-selection", "commands-headless", "palette-actions"
 ]) {

@@ -80,9 +80,9 @@ globalThis.WaffleRoutePlanner = (() => {
     }
     return out;
   }
-  function scopeAirwires(doc, defs, nets) {
+  function scopeAirwires(doc, defs, nets, project) {
     const C = globalThis.WaffleConnectivity || fail("Connectivity is unavailable in this build.");
-    const all = C.inspect(doc, defs).airwires;
+    const all = C.inspect(doc, defs, undefined, project ? {project} : undefined).airwires;
     return nets ? all.filter(a => nets.has(a.net)) : all;
   }
 
@@ -160,7 +160,7 @@ globalThis.WaffleRoutePlanner = (() => {
     const layers = AR.boardLayers(doc, defs);
     const strategy = AR.STRATEGIES.find(s => s.id === (o.strategy || (layers.length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + o.strategy + ". Strategies: " + AR.STRATEGIES.map(s => s.id).join(", ") + ".");
     const limit = Math.min(LIMITS.maxTimeMs, Math.max(500, o.timeLimitMs ?? LIMITS.timeMs));
-    const before = scopeAirwires(doc, defs, nets);
+    const before = scopeAirwires(doc, defs, nets, o.project);
     const report = {strategy: strategy.id, layers: o.layers || layers, groups: [], fanout: null, connections: before.length, routed: 0, unrouted: [], tracks: 0, vias: 0, ms: 0, notes: []};
     if (nets) for (const n of nets) if (!before.some(a => a.net === n) && !doc.items.some(i => i.net === n || (i.kind === "part" && Object.values(i.pinNets || {}).includes(n)))) report.notes.push("A requested net is not on this board.");
     if (!before.length) { report.ms = Math.round(now() - t0); report.notes.push("Nothing to route: every connection in scope is already routed."); return report; }
@@ -185,7 +185,7 @@ globalThis.WaffleRoutePlanner = (() => {
     for (const [id, label] of GROUPS) {
       const list = g[id];
       if (!list.length) continue;
-      const open = scopeAirwires(doc, defs, new Set(list));
+      const open = scopeAirwires(doc, defs, new Set(list), o.project);
       const row = {group: id, label, nets: list.length, connections: open.length, routed: 0, failed: 0, ms: 0};
       report.groups.push(row);
       if (!open.length) continue;
@@ -195,7 +195,7 @@ globalThis.WaffleRoutePlanner = (() => {
       const rest = active.slice(active.indexOf(id)).reduce((s, k) => s + weights[k], 0) + 0.15;
       const ms = Math.max(200, left * weights[id] / rest);
       const t1 = now();
-      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: new Set(list)}, layers: o.layers, fanout: false, router: {...router, timeLimit: ms}});
+      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: new Set(list)}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: ms}});
       AR.apply(doc, plan);
       const r = plan.report || {};
       row.routed = r.routed || 0; row.failed = (r.failures || []).length; row.ms = Math.round(now() - t1);
@@ -203,22 +203,22 @@ globalThis.WaffleRoutePlanner = (() => {
       for (const n of r.notes || []) if (!report.notes.includes(n)) report.notes.push(n);
     }
     // Completion: everything still open, all nets together.
-    let open = scopeAirwires(doc, defs, nets);
+    let open = scopeAirwires(doc, defs, nets, o.project);
     if (open.length && o.completion !== false && seqLimit - (now() - t0) > 300) {
       const t1 = now(), names = new Set(open.map(a => a.net));
-      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, router: {...router, timeLimit: Math.max(300, seqLimit - (now() - t0))}});
+      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: Math.max(300, seqLimit - (now() - t0))}});
       AR.apply(doc, plan);
       const r = plan.report || {};
       for (const f of r.failures || []) lastReason.set(f.net + "|" + (f.fromLabel || "") + "|" + (f.toLabel || ""), f.reason);
       report.groups.push({group: "completion", label: "Completion (all open connections)", nets: names.size, connections: open.length, routed: r.routed || 0, failed: (r.failures || []).length, ms: Math.round(now() - t1)});
-      open = scopeAirwires(doc, defs, nets);
+      open = scopeAirwires(doc, defs, nets, o.project);
     }
     report.method = "priority";
     if (open.length && joint && limit - (now() - t0) > 500) {
       const t1 = now(), alt = {...doc, items: JSON.parse(fanned)}, names = new Set(before.map(a => a.net));
-      const plan = AR.routeBoard(alt, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, router: {...router, timeLimit: Math.max(500, limit - (now() - t0))}});
+      const plan = AR.routeBoard(alt, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: Math.max(500, limit - (now() - t0))}});
       AR.apply(alt, plan);
-      const left = scopeAirwires(alt, defs, nets), r = plan.report || {};
+      const left = scopeAirwires(alt, defs, nets, o.project), r = plan.report || {};
       report.groups.push({group: "joint", label: "All nets together (negotiated)", nets: names.size, connections: before.length, routed: r.routed || 0, failed: (r.failures || []).length, ms: Math.round(now() - t1)});
       if (left.length < open.length) {
         doc.items = alt.items; open = left; report.method = "joint";

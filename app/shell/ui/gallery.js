@@ -52,16 +52,27 @@ globalThis.WaffleUIGallery = (() => {
       m.append(item("Cut", "Mod+X"), item("Copy", "Mod+C"), item("Paste", "Mod+V", true), k.el("hr"), item("Properties…"));
       return m;
     };
-    // A long job in a surface's footer (K.jobProgress): Run starts one that lasts eight seconds.
+    // A job that lasts eight seconds.
+    const checksJob = () => {
+      let finish = null, tell = () => {}, done = 0;
+      const total = 8, timer = setInterval(() => { if (++done < total) tell(); else finish("Checks finished"); }, 1000), ended = new Promise(resolve => { finish = resolve; });
+      ended.then(() => clearInterval(timer));
+      return {done: ended, cancel: () => finish("Checks cancelled"), subscribe: fn => { tell = () => fn({done, total}); tell(); }};
+    };
+    // A long job in a surface's footer (K.jobProgress).
     const jobFooter = () => {
       const foot = k.el("div", "ui-split-foot"), start = k.el("div", "ui-split-foot-start"), end = k.el("div", "ui-split-foot-end"), status = k.statusLine("Ready to run"), run = b("Run Checks", {run: () => {
-        let finish = null, tell = null, done = 0;
-        const total = 8, job = {done: new Promise(resolve => { finish = resolve; }), cancel: () => finish("Checks cancelled"), subscribe: fn => { tell = () => fn({done, total}); tell(); }};
-        const back = k.jobProgress(status, job, () => "Checking nets", run), timer = setInterval(() => { if (++done < total) tell(); else finish("Checks finished"); }, 1000);
+        const job = checksJob(), back = k.jobProgress(status, job, () => "Checking nets", run);
         run.disabled = true;
-        job.done.then(text => { clearInterval(timer); run.disabled = false; status.querySelector(".ui-status-text").textContent = text; back(run); });
+        job.done.then(text => { run.disabled = false; status.querySelector(".ui-status-text").textContent = text; back(run); });
       }});
       start.append(status); end.append(run); foot.append(start, end); foot.style.inlineSize = "100%"; return foot;
+    };
+    // The same in the status bar (K.statusJob).
+    const jobBar = () => {
+      const bar = k.el("div", "statusbar"), said = k.el("span", null, "Ready");
+      bar.append(said); bar.style.inlineSize = "100%";
+      return [bar, b("Run in Status Bar", {run: () => k.statusJob(checksJob(), () => "Checking nets", said)})];
     };
     // The problem marker card (problem-hover.js): severity dot, title, one line, the objects and small actions.
     const problemCard = () => {
@@ -351,6 +362,10 @@ globalThis.WaffleUIGallery = (() => {
       family("chip", "Chips", "22 px, control radius; hairline off, raised neutral fill on. Never a pill or an accent fill.",
         specimen("Toggle", k.chip("Parts", {onToggle: () => {}, pressed: true}), k.chip("Wires", {onToggle: () => {}}), k.chip("Labels", {onToggle: () => {}})),
         specimen("Token", k.chip("net:GND", {onRemove: () => {}}), k.chip("layer:Top", {onRemove: () => {}}), k.chip("bad:value", {invalid: true})),
+        specimen("With icon or thumbnail",
+          k.chip("@U3", {icon: "chip", onOpen: () => {}, onRemove: () => {}}),
+          k.chip("Region snip", {icon: "snip", onRemove: () => {}}),
+          k.chip("Board crop", {thumb: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="2" fill="#2d6cdf"/><path d="M3 11 7 7l3 3 3-4" fill="none" stroke="#ffffff" stroke-width="1.5"/></svg>'), onRemove: () => {}})),
         specimen("States", disabled(k.chip("Disabled", {onToggle: () => {}})), focusDemo(k.chip("Focused", {onToggle: () => {}})))),
       family("badge", "Badges, counts and dots", "Status ink on its tint. Counts use tabular figures.",
         specimen("Badges", k.badge("Draft"), k.badge("Ready", "success"), k.badge("Stale", "warning"), k.badge("Failed", "danger"), k.badge("Beta", "info"), k.badge("Linked", "accent"), WaffleNavCommon.elWithAttributes("span", "Applied", "ui-badge", {"data-outline": ""})),
@@ -521,7 +536,7 @@ globalThis.WaffleUIGallery = (() => {
           w.append(svg, k.overlayLabel("U3")); return w; }))),
       family("progress", "Progress and spinners", "A bar when progress is measurable, a spinner for a short unmeasured wait.",
         specimen("Determinate", k.progress({value: .4, label: "Exporting ODB++"})), specimen("Indeterminate", k.progress({label: "Reading datasheet"})),
-        specimen("A long job in a footer", jobFooter()), specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
+        specimen("A long job in a footer", jobFooter()), specimen("A long job in the status bar", ...jobBar()), specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
       family("thumb", "Thumbnails", "Pages, slides, history steps and views; current has the accent ring.",
         specimen("Tiles", k.el("div", "ui-thumbs ui-gallery-thumbs")),
         specimen("Printed pages", pageArt, pageZoom, k.thumb({label: "Sheet 1", face: "print", art: art("1.414 / 1")})),
@@ -533,9 +548,12 @@ globalThis.WaffleUIGallery = (() => {
       family("commit-graph", "Commit graph", "Proposed (History). Lanes for branches and merges on one canvas beside a virtual list; uncommitted work is dashed. Lane colours are identity hues, never status tones.",
         specimen("Branches, a merge and uncommitted work", k.el("div", "ui-gallery-graph ui-list")),
         specimen("Icons (proposed)", k.iconButton("history", "History"), k.iconButton("branch", "Branch"), k.iconButton("more", "More actions"))),
-      family("steps", "Steps", "An ordered list of work with each step's state (macros, jobs).",
+      family("steps", "Steps", "An ordered list of work with each step's state (macros, jobs, agent tools).",
         specimen("Replay", k.steps([{title: "Select net GND", state: "done", result: "12 objects"}, {title: "Set width 0.3 mm", state: "running", result: "Applying"},
-          {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}]))),
+          {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}])),
+        specimen("With detail", k.steps([
+          {title: "Inspect component U3", state: "done", result: "14 pins", detail: "inspect_component({component_id: \"U3\"})\n→ STM32G474 (42.1, 18.4 mm)", open: true},
+          {title: "Run DRC", state: "done", result: "0 errors", detail: "run_drc() → 0 violations"}]))),
       family("diff", "Before and after", "Proposed and previewed changes.",
         specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")),
         specimen("New value", k.diff(null, "0.20 mm")),

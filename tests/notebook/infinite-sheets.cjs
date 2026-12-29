@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","spatial","sch-appearance","sch-objects","pcb-appearance","canvas","edit-selection","undo-store","hierarchy","navigator-panel","minimap"])
   require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A=Waffle, S=WaffleSchObjects, P=WaffleSchAppearance, U=WaffleUndoStore;
+const A=Waffle, S=WaffleSchObjects, P=WaffleSchAppearance, U=WaffleUndoStore, J = WaffleJournal;
 const defs=new Map([["symbol",{id:"symbol",name:"Symbol",symbol:{pins:[{number:"1",x:-1,y:0},{number:"2",x:1,y:0}],shapes:[]}}]]);
 const project=A.project("Frame test",[...defs.values()]), doc=project.documents[0];
 const makeFrame=(id,x,y,w,h,text=id)=>({...S.make("frame",[x,y],{w,h,text}),id});
@@ -50,12 +50,12 @@ delete doc.sheet.titleBlock;
 const move=WaffleEditSelection.translation(doc,defs,[frame,nested,inside],{query:b=>view.query(doc,defs,b)});
 assert.equal(new Set(move.affected).size,move.affected.length,"overlapping or selected members move once");
 const history=[],future=[],state=JSON.stringify(doc.items);
-const mark=U.mark(project);move.apply(-30,45);U.checkpoint(history,future,mark);U.record(project,{doc,items:move.affected});WaffleCanvas.edited(false);
+const mark=U.mark(project);move.apply(-30,45);U.checkpoint(history,future,mark);J.record(project,{doc,items:move.affected});WaffleCanvas.edited(false);
 assert.deepEqual([nested.x,nested.y],[-120,5]);assert.deepEqual(inside.points,[[-126,-1],[-120,-1]]);
 assert.deepEqual([peer.x,peer.y],[-100,-50]);assert.deepEqual(lead.points.at(-1),[20,-30]);assert.deepEqual(lead.points[0],[-79,15]);
 bounds();
 for(const n of [-1,1,-1]){
-  assert.ok(U.jump(history,future,U.mark(project),n));U.record(project);WaffleCanvas.edited(false);bounds();
+  assert.ok(U.jump(history,future,U.mark(project),n));J.record(project);WaffleCanvas.edited(false);bounds();
   if(n===-1)assert.equal(JSON.stringify(doc.items),state);
 }
 const alone=WaffleEditSelection.translation(doc,defs,[frame],{frameOnly:true});assert.deepEqual(alone.affected,[frame]);

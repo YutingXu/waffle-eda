@@ -4,6 +4,7 @@
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops", "sch-author"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
 const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, T = WaffleTeardrops;
@@ -130,6 +131,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 {
   const {appFile} = require("../support/app-source-paths.cjs");
   require(appFile("legacy-command-contract.js"));
+  require(appFile("kernel/transactions/proposal.js"));require(appFile("kernel/transactions/commit.js"));require(appFile("headless-keeper.js"));
   require(appFile("shell/commands-keymap/commands-headless.js"));
   const project = A.project("Find Similar");
   const doc = board(project);
@@ -257,7 +259,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   {
     const cut = A.clone(d), project = {library: [], documents: [cut]};
     cut.lengthTuning = {version: 1, meanders: [{id: "m1", source: {trackId: "t1"}}, {id: "m2", source: {trackId: "t2"}}]};
-    WaffleSchAuthor.deleteItems(project, {document: cut.id, ids: ["t1"]});
+    WaffleCommit.run(WaffleHeadlessKeeper.inPlace(project, WaffleProposal.changedDocuments), () => WaffleSchAuthor.deleteItems(project, {document: cut.id, ids: ["t1"]}));
     assert.ok(!cut.items.some(i => i.id === "t1" || i.teardropTrack === "t1"));
     assert.deepEqual(cut.lengthTuning.meanders.map(m => m.id), ["m2"]);
   }
@@ -770,7 +772,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 // the undo store and the native format, which other blocks run without).
 {
   for (const m of ["undo-store", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const U = WaffleUndoStore, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
+  const U = WaffleUndoStore, J = WaffleJournal, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
   const make = () => {
     const proj = A.project("rb", []), d = board(proj), defs = new Map();
     d.outline = [[0, 0], [30, 0], [30, 30], [0, 30]];
@@ -941,14 +943,16 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     d.items.push({id: "v", kind: "via", x: 0, y: 0, diameter: 1, drill: .4, net: "A", layer: "Multi"}, {id: "t", kind: "track", points: [[0, 0], [8, 0]], width: .2, layer: "Top", net: "A"});
     T.apply(d, T.plan(d, new Map(), {}));
     const drops = d.items.filter(T.isTeardrop).map(i => i.id), start = JSON.stringify(d.items), told = []; assert.ok(drops.length);
-    globalThis.WaffleTeardrops = {...T, rebuild() { throw Error("boom"); }};
+    const broken = {...T, rebuild() { throw Error("boom"); }};
+    globalThis.WaffleTeardrops = broken;
+    WaffleKernelHost.provide("teardrops", broken);
     try {
       for (const o of [{report: e => told.push(e.message)}, undefined]) {
         d.items = JSON.parse(start); d.items.find(i => i.id === "v").x = 3;
         const r = B.settle(d, proj, undefined, o);
         assert.deepEqual([r.teardrops, r.rebuilt, d.items.filter(T.isTeardrop).length], [drops, [], 0]);
       }
-    } finally { globalThis.WaffleTeardrops = T; }
+    } finally { globalThis.WaffleTeardrops = T; WaffleKernelHost.provide("teardrops", T); }
     assert.deepEqual(told, ["boom"]);
   }
   { // A rebuilt teardrop keeps the fields plan does not set (its union, a name).
@@ -999,8 +1003,8 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     const {proj, d, at, item} = make(), old = at("t1", "p1"), before = A.clone(old.points);
     const history = [], future = [], mark = U.mark(proj);
     let followed;
-    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; ({followed} = B.settle(d, proj)); });
-    U.record(proj, {doc: d, items: [item("t1"), ...followed]}); U.checkpoint(history, future, mark);
+    J.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; ({followed} = B.settle(d, proj)); });
+    J.record(proj, {doc: d, items: [item("t1"), ...followed]}); U.checkpoint(history, future, mark);
     const rebuiltPoints = A.clone(at("t1", "p1").points);
     assert.equal(history.length, 1, "one undo step for the edit and the rebuild");
     assert.deepEqual(rebuiltPoints, fresh(d, "t1", "p1").points, "the rebuilt shape sits at the moved end");

@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","parts","undo-store","stackup","viastack","query","net-intent","signals","rules","xsignals","impedance","timing-vision","connectivity","topology","length-tuning","router","multi-route","bus-route"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const U = WaffleUndoStore, B = WaffleBusRoute, R = WaffleRouter, L = WaffleLength;
+const U = WaffleUndoStore, J = WaffleJournal, B = WaffleBusRoute, R = WaffleRouter, L = WaffleLength;
 const {d: board, defs} = makeWaffleBenchmarkBoard();
 const project = {format: "atrium", version: 1, name: "Sixteen lanes", library: [...defs.values()], documents: [board]};
 board.outline[0][0] = board.outline[3][0] = -60;
@@ -18,9 +18,9 @@ let reads = 0;
 board.items = new Proxy(board.items,{get(a,k,r){if(typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(a,k,r);}});
 const history=[], future=[], near=[-50,9.5], dest=[-8,9.5];
 let rev=0;
-U.touch(project); U.sync(project);
-const edit = fn => { const mark = U.mark(project,{}); fn(); U.checkpoint(history,future,mark); U.touch(project); U.sync(project); rev++; };
-const undo = () => { U.jump(history,future,U.mark(project,{}),-1); U.touch(project); U.sync(project); rev++; };
+J.touch(project); J.sync(project);
+const edit = fn => { const mark = U.mark(project,{}); fn(); U.checkpoint(history,future,mark); J.touch(project); J.sync(project); rev++; };
+const undo = () => { U.jump(history,future,U.mark(project,{}),-1); J.touch(project); J.sync(project); rev++; };
 const options = () => ({project,revision:rev,layer:"Top",width:.15,gap:.2,corner:"45",mode:"walkaround",moveBudgetMs:50});
 function sample(d, options, click = true) {
   const m = B.membersNear(d,defs,nets,near,options);

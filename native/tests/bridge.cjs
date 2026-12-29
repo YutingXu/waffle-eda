@@ -337,6 +337,22 @@ async function main() {
   // No payload can name the request id or action: every request's id is a fresh number, its action the method's.
   const numbered=calls.filter(c=>"id" in c);
   assert.ok(numbered.every(c=>typeof c.id==="number"),"request ids are numbers");
+  // Local CLI agent bridge surface (Phase 2) — verified before numeric request-id invariant below
+  assert.equal(host.agentAvailable,true);
+  const aList=host.agentList();assert.equal(calls.at(-1).action,"agentList");reply({platform:"macos",executable:"/Waffle",tools:{}});assert.equal((await aList).platform,"macos");
+  const aProbe=host.agentProbe([1,null,...Array.from({length:20},(_,i)=>"/bin/a"+i)]);assert.equal(calls.at(-1).paths.length,16);reply(["/bin/a0"]);assert.deepEqual(await aProbe,["/bin/a0"]);
+  const aChoose=host.agentChoose({id:"claude-code",name:"Claude Code",path:"/opt/homebrew/bin/claude"});assert.equal(calls.at(-1).agentId,"claude-code");reply({path:"/opt/homebrew/bin/claude",sha256:"0".repeat(64)});assert.equal((await aChoose).path,"/opt/homebrew/bin/claude");
+  const aPick=host.agentChoose({id:"codex",name:"Codex"});assert.equal("path" in calls.at(-1),false);reply(null);assert.equal(await aPick,null);
+  const aForget=host.agentForget("claude-code");assert.equal(calls.at(-1).agentId,"claude-code");reply(true);assert.equal(await aForget,true);
+  const aStart=host.agentStart({turnId:"t1",agentId:"claude-code",args:[]});assert.equal(calls.at(-1).action,"agentStart");reply({turnId:"t1",started:true});assert.equal((await aStart).started,true);
+  const aSend=host.agentSend("t1","hi\n");assert.equal(calls.at(-1).action,"agentSend");assert.equal(calls.at(-1).text,"hi\n");reply(true);assert.equal(await aSend,true);
+  host.agentMcpReply("t1:1",{jsonrpc:"2.0",id:1,result:{ok:true}});assert.equal(calls.at(-1).action,"agentMcpReply");assert.equal(calls.at(-1).requestId,"t1:1");
+  host.agentCancel("t1");assert.equal(calls.at(-1).action,"agentCancel");assert.equal(calls.at(-1).turnId,"t1");
+  const received=[];const off=host.onAgentEvent(ev=>received.push(ev));
+  window.__waffleAgentEvent({type:"stdout",turnId:"t1",text:"hi\n"});
+  off();
+  window.__waffleAgentEvent({type:"exit",turnId:"t1",code:0});
+  assert.deepEqual(received,[{type:"stdout",turnId:"t1",text:"hi\n"}]);
   assert.equal(new Set(numbered.map(c=>c.id)).size,numbered.length,"request ids are unique");
   const stray=host.writeSelection({id:"clip-7",action:"open",summary:"x",data:"{}"});
   assert.equal(calls.at(-1).action,"writeSelection");assert.equal(typeof calls.at(-1).id,"number");reply(true);assert.equal(await stray,true);

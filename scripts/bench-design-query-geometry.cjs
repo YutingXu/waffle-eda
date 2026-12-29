@@ -9,7 +9,7 @@ for (const name of ["kernel/model/model","packages/library/parts","kernel/model/
 require(path.join(root,"app/packages/query/design-query.js"));
 require(path.join(root,"tests/pcb/dense-board.js"));
 
-const Q = WaffleDesignQuery, I = WaffleDesignQueryIndex, K = WaffleRules.kit, U = WaffleUndoStore;
+const Q = WaffleDesignQuery, I = WaffleDesignQueryIndex, K = WaffleRules.kit, U = WaffleUndoStore, J = WaffleJournal;
 const anchorAt = 80 * 160 + 76;
 const optionsOf = ({project,doc}, revision = 1) => ({project,documentId:doc.id,revision});
 const fixture = () => {
@@ -128,7 +128,7 @@ async function edits(board,lane,original) {
     await request(board,lane,0,original,1);
     const before = U.mark(project);
     anchor.x += 7.31; anchor.y -= 4.27;
-    U.checkpoint(history,future,before,"Move the nearby anchor"); U.record(project,{doc,items:[anchor]});
+    U.checkpoint(history,future,before,"Move the nearby anchor"); J.record(project,{doc,items:[anchor]});
     const moved = oracle(board,lane.kind)(lane.radius(0));
     assert.notDeepEqual(moved,original);
     await request(board,lane,0,moved,2);

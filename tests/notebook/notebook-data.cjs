@@ -35,6 +35,6 @@ const record=N.describe(media,media.documents[0],pin);
 assert.equal(record.text,"Test pin");assert.deepEqual(record.fields,[]);
 assert.equal(N.describe(media,media.documents[0],{...pin,richText:N.textBody("Rich pin")}).text,"Rich pin");
 const optional={documents:[{items:[{kind:"textframe",widget:{type:"todo"}},{kind:"textframe",calculation:{}},{kind:"textframe",ink:{}}]}]};
-assert.deepEqual(N.required([p]),[]);assert.deepEqual(N.required([p,optional]).map(m=>m.name),["WaffleCalculations","WaffleSheetWidgets","WaffleMarkup"]);
-assert.deepEqual(N.required([optional])[1].files,["shared/engineering-constants/preferred-values","packages/calculators/calculators","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","shell/extension-host/extension-widget-declarations","shell/extension-host/extension-widgets"]);
+assert.deepEqual(N.contentKinds([p]),[]);assert.deepEqual(N.contentKinds([p,optional]),["calculation","widget","markup"]);
+assert.deepEqual(N.contentKinds([{documents:[{items:[{kind:"textframe",widget:{type:"table",state:{tableVersion:1}}}]}]}]),["table","widget"]);
 console.log("PASS notebook field projections, grouped Compare and History, equation sources, MCP pagination and unsafe links");

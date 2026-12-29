@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // WaffleCanvasFast: frame-time shortcuts for the board canvas (lazy; prefetched when the editor is
 // first idle, so canvas.js stays small at startup). Every shortcut gives the pixels of a full repaint;
 // until this loads, canvas.js simply repaints everything.
@@ -144,7 +145,7 @@ globalThis.WaffleCanvasFast = (() => {
   // applies, with this fill.
   // A Repour All reveal (pour-anim.js) applies too: pcb-pours.js paintWith.
   function paintPour(ctx, region, viewport) {
-    const P = globalThis.WafflePCBPours, alt = P?.lodRings?.(ctx, region);
+    const PP = globalThis.WafflePourPaint, alt = PP?.lodRings?.(ctx, region);
     const rings = pourRings(region, viewport, alt);
     if (!rings) return false;
     // A Path2D like the whole region's (points in model space, transformed when filled), so a ring
@@ -154,8 +155,8 @@ globalThis.WaffleCanvasFast = (() => {
       for (const xy of rings) { path.moveTo(xy[0], xy[1]); for (let i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]); }
       ctx.fill(path, "evenodd");
     };
-    if (P?.paintWith) P.paintWith(ctx, region, fill);
-    else if (!P?.paintHook?.(ctx, region, fill)) fill();
+    if (PP?.paintWith) PP.paintWith(ctx, region, fill);
+    else if (!globalThis.WafflePCBPours?.displaySlot?.()?.paint?.(ctx, region, fill)) fill();
     return true;
   }
 
@@ -197,7 +198,7 @@ globalThis.WaffleCanvasFast = (() => {
     const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs) : null;
     const airwires = pcb && opts.showUnrouted && !opts.transientGeometry ? I.connectivity : null;
     const labels = globalThis.WaffleNavHost?.units?.() + (pcb ? "" : new Date().toDateString());
-    const lod = pcb ? globalThis.WafflePCBPours?.lod : null, scale = v[2] * v[6];
+    const lod = pcb ? globalThis.WafflePourPaint?.lod : null, scale = v[2] * v[6];
     // The camera-independent gesture key still needs the global epoch. For an unrotated
     // backing at a known camera, match the device-pixel scale of the pour painter's transform.
     const detail = lod && Number.isFinite(scale) && scale !== 0 ? lod.keyAt?.(Math.sqrt(scale * scale)) : undefined;
@@ -270,7 +271,7 @@ globalThis.WaffleCanvasFast = (() => {
       if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs);
     }
     const key = keyOf(I, doc, defs, opts, undefined, frame), sel = selOf(opts);
-    const view = pourView(doc), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
+    const view = pourView(doc, frame), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
     if (!copper) return false;
     if (resized) {
       // Only the view's size changed: the camera, the presentation, the selection and the copper are the copy's.
@@ -293,12 +294,12 @@ globalThis.WaffleCanvasFast = (() => {
     return true;
   }
   const sameSet = (a, b) => { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; };
-  // The poured copper a board frame shows, and the boxes where it changed since a copy (pcb-pours.js
+  // The poured copper a board frame shows, and the boxes where it changed since a copy (pour-paint.js
   // view, viewDamage); null: repaint the whole frame.
-  const pourView = doc => doc.kind === "pcb" ? globalThis.WafflePCBPours?.view?.(WaffleCopper.regions(doc)) ?? null : null;
+  const pourView = (doc, frame) => doc.kind === "pcb" ? globalThis.WafflePourPaint?.view?.(frame ? frame.pours || [] : WaffleCopper.regions(doc)) ?? null : null;
   function pourDamage(a, b, k) {
     if (!a && !b) return [];
-    return a && b ? globalThis.WafflePCBPours.viewDamage(a, b, k) : null;
+    return a && b ? globalThis.WafflePourPaint?.viewDamage?.(a, b, k) ?? null : null;
   }
   function restoreState(ctx, entry) {
     for (const n in entry.state) ctx[n] = entry.state[n];
@@ -516,7 +517,7 @@ globalThis.WaffleCanvasFast = (() => {
     if (old && old.under !== under) freeUnder(old);
     for (const e of s.copies.values()) freeUnder(e);
     // The key is taken after drawing: drawing may have settled the airwires or the pour state.
-    s.copies.set(doc, {canvas: copy, key: key || keyOf(I, doc, defs, opts, undefined, frame), pourView: pourView(doc), rev: c.rev, pending: null, maxCount: count, minCount: count, sel: selOf(opts), state,
+    s.copies.set(doc, {canvas: copy, key: key || keyOf(I, doc, defs, opts, undefined, frame), pourView: pourView(doc, frame), rev: c.rev, pending: null, maxCount: count, minCount: count, sel: selOf(opts), state,
       dash: ctx.getLineDash?.() || [], hits: 0, at: now(), lod: I.lodUsed, order: I.orderUsed, under});
     while (s.copies.size > 2) { const k = s.copies.keys().next().value; free(s.copies.get(k)); s.copies.delete(k); }
   }

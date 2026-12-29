@@ -42,12 +42,13 @@ globalThis.WaffleWindowedTable = () => ({
   rows: () => [],
   rowHeight: () => 22
 });
+let summaryFn = () => [], classColoursFn = () => ({}), colorsFn = () => ({});
 globalThis.WaffleNetsPanel = {
   PALETTE: ["#e00"],
-  summary: () => [],
+  summary: (...a) => summaryFn(...a),
   filterRows: rows => rows,
-  classColours: () => ({}),
-  colors: () => ({}),
+  classColours: (...a) => classColoursFn(...a),
+  colors: (...a) => colorsFn(...a),
   override: () => false,
   setOverride() {},
   ensureSchematicProject: () => null
@@ -189,6 +190,35 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(workerCalls.length, 1, "nets-table does not retry while dragging");
   dragState = null;
   WaffleNetsTable.toggle(host, false);
+
+  // ---- 3c. WaffleNetsTable: Colour by class on a PCB waits for boardRead when the table is still empty ----
+  {
+    const pcbDoc = {id: "b1", kind: "pcb", name: "Board 1", items: []};
+    const origDoc = host.doc;
+    let conn = null, resolveRead, edits = 0;
+    host.doc = () => pcbDoc;
+    host.connections = () => conn;
+    host.readConnections = () => new Promise(r => { resolveRead = r; });
+    host.edit = fn => { edits++; fn(); };
+    summaryFn = () => [{name: "VCC", cls: "Power", nodes: 2}];
+    classColoursFn = list => list.some(r => r.cls) ? {VCC: "#e00"} : {};
+    colorsFn = d => d.netColors || {};
+    infos.length = 0;
+    WaffleNetsTable.toggle(host, true);
+    assert.deepEqual(WaffleNetsTable.rows(), [], "table is empty while board connectivity is reading");
+    const byClassBtn = propertiesRoot.querySelectorAll("button").find(b => b.textContent === "Colour by class");
+    assert.ok(byClassBtn, "Colour by class button exists");
+    byClassBtn.onclick();
+    assert.deepEqual(infos, [], "does not falsely report no net classes before boardRead settles");
+    conn = {nets: [{name: "VCC"}], airwires: [], shorts: []};
+    resolveRead(conn);
+    await flush();
+    assert.equal(edits, 1, "applies class colours once boardRead settles");
+    assert.deepEqual(pcbDoc.netColors, {VCC: "#e00"});
+    assert.deepEqual(infos, ["Coloured 1 net by class"]);
+    WaffleNetsTable.toggle(host, false);
+    host.doc = origDoc; summaryFn = () => []; classColoursFn = () => ({}); colorsFn = () => ({});
+  }
 
   // ---- 4. WaffleNavigatorPanel: worker-initiated AbortError retries and populates rows ----
   workerCalls = [];

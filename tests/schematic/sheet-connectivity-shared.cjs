@@ -3,18 +3,18 @@ const assert = require("node:assert/strict");
 for (const name of ["model","parts","spatial","sch-objects","hierarchy","multichannel","rules","project-rules","component-match",
   "component-classes","eco","erc","insights","insights-sch","nav-common","crossprobe","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 require("./sch-bench-project.js");
-const A=Waffle, U=WaffleUndoStore, H=WaffleHierarchy, X=WaffleCrossProbe, E=WaffleERC, I=WaffleInsights;
+const A=Waffle, U=WaffleUndoStore, J = WaffleJournal, H=WaffleHierarchy, X=WaffleCrossProbe, E=WaffleERC, I=WaffleInsights;
 let project=makeAtriumSchBenchProject({sheets:6,cells:3,channels:2}).project, revision=0, dragged=null, active=null;
 const history=[], future=[], cache=new WeakMap(), time=new Date(0);
 const definitions=p=>new Map(p.library.map(d=>[d.id,d]));
 let defs=definitions(project);
 const host={project:()=>project,doc:()=>active,defs:()=>defs,drag:()=>dragged,revision:()=>revision,
   registerAction(){},on(){},addRenderer(){}};
-globalThis.WaffleNavHost=host; X.attach(host);
+globalThis.WaffleNavHost=host; WaffleKernelHost.provide("editor", host); X.attach(host);
 const ids=project.documents.filter(d=>d.kind==="schematic").map(d=>d.id);
 const sheet=id=>project.documents.find(d=>d.id===id);
-function edit(fn,hint) {const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); U.record(project,hint); revision++; defs=definitions(project);}
-function go(n) {assert.ok(U.jump(history,future,U.mark(project),n)); project=U.root(); U.record(project); revision++; defs=definitions(project);}
+function edit(fn,hint) {const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); J.record(project,hint); revision++; defs=definitions(project);}
+function go(n) {assert.ok(U.jump(history,future,U.mark(project),n)); project=J.root(); J.record(project); revision++; defs=definitions(project);}
 function content(h) {
   return {scope:h.effective, nets:h.nets.map(n=>[n.name,n.conflict,n.pins.map(p=>[p.ref,p.part.id,p.pin.number,p.pin.at])]),
     maps:[...h.byInstance].map(([id,v])=>[id,[...v.byPin],[...v.byWire]]), issues:h.issues.map(x=>[x.kind,x.text])};
@@ -38,7 +38,7 @@ function check(label) {
 // and while an edit waits to be recorded. Its revision says how long that holds, and nobody else is given it.
 const compiled=()=>H.compileCached(project,{defs,host}), separately=()=>{const copy=A.clone(project);return content(H.compile(copy,{defs:definitions(copy)}));};
 function unrecorded(label) {
-  assert.equal(U.hierarchyVersion(project),null,"control: not recorded, "+label);
+  assert.equal(J.hierarchyVersion(project),null,"control: not recorded, "+label);
   const once=compiled(); assert.deepEqual(content(once),separately(),label);
   assert.equal(compiled(),once,label+": compiled once"); assert.notEqual(H.compileCached(project,{defs}),once,label+": not shared with others");
   assert.ok(H.sheetNets(project,sheet(ids[2]),defs,host).byPin,label+": a sheet's nets");
@@ -67,9 +67,9 @@ check("transform");
 edit(()=>{label.text="RENAMED_NET";},{doc:s,items:[label]}); check("rename");
 {
   const recorded=compiled(), mark=U.mark(project);
-  label.text="WAITING"; U.checkpoint(history,future,mark); U.touch(project); revision++;
+  label.text="WAITING"; U.checkpoint(history,future,mark); J.touch(project); revision++;
   const waiting=unrecorded("an edit that waits to be recorded"); assert.notEqual(waiting,recorded);
-  U.record(project,{doc:s,items:[label]}); assert.notEqual(compiled(),waiting,"recorded: compiled for its versions"); check("recorded after a wait");
+  J.record(project,{doc:s,items:[label]}); assert.notEqual(compiled(),waiting,"recorded: compiled for its versions"); check("recorded after a wait");
 }
 edit(()=>{s.sourceName="Imported.SchDoc";},{doc:s,items:[]}); check("source net naming");
 const sym=project.documents[0].items.find(i=>i.kind==="sheetsymbol");
@@ -105,7 +105,7 @@ assert.equal(A.sheetEntry(project,s,defs),null);check("live drag preview");
 U.rollback(dragged.before,{doc:s,items:[part]}); dragged=null;
 check("cancel drag");
 const committedErc=cache.get(project), pin=defs.get(part.def).symbol.pins[0], electrical=pin.electrical, oldX=part.x;
-U.duringEdit(()=>{
+J.duringEdit(()=>{
   part.x+=20;pin.electrical=electrical===2?1:2;
   assert.equal(A.sheetEntry(project,s,defs,host),null);check("mid-transaction");
   part.x=oldX;pin.electrical=electrical;
@@ -116,8 +116,8 @@ const previous=project;
 edit(()=>{project=A.clone(project);project.documents.find(d=>d.id===s.id).items.find(i=>i.id===label.id).text="REPLACED";});
 check("replacement with reused ids");assert.equal(A.sheetEntry(project,previous.documents[0],defs),null);
 go(-1);check("undo replacement");go(1);check("redo replacement");
-const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],sheetChanged:()=>false}, journal={store:U,settle:false};
-const first=U.recordedChanges(current), initial=engine.update(project,current,defs,journal,checkOpts);
+const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],sheetChanged:()=>false}, journal={store:J,settle:false};
+const first=J.recordedChanges(current), initial=engine.update(project,current,defs,journal,checkOpts);
 while (!initial.next().done) {}
 const old=engine.state(current.id), onSheet=current.items.find(i=>i.kind==="netlabel");
 edit(()=>{onSheet.text="INTERRUPTED";},{doc:current,items:[onSheet]});

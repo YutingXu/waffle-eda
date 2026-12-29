@@ -600,7 +600,7 @@ globalThis.WaffleSymbolWizard = (() => {
     const bytes = async () => file.arrayBuffer ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(await file.text());
     const text = async () => file.text ? file.text() : new TextDecoder().decode(await bytes());
     if (lower.endsWith(".kicad_sym")) {
-      if (!globalThis.WaffleSexpr && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
+      if (!globalThis.WaffleSexpr && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSexpr");
       return {kind: "library", symbols: kicadSymbols(await text())};
     }
     if (lower.endsWith(".schlib") || lower.endsWith(".schdoc")) {

@@ -60,8 +60,8 @@ function erc(html) {
 }
 // .xlsx (Office Open XML): shared strings and the first worksheet's cells, as text per row.
 function bom(bytes) {
-  if (!globalThis.WaffleImportFormats) require(require("./app-source-paths.cjs").appFile("sexpr.js"));
-  const Z = globalThis.WaffleImportFormats;
+  if (!globalThis.WaffleZip) require(require("./app-source-paths.cjs").appFile("zip.js"));
+  const Z = globalThis.WaffleZip;
   const files = Z.unzip(bytes), text = n => files.has(n) ? new TextDecoder("utf-8").decode(files.get(n)) : "";
   const strings = [...text("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => entity([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join("")));
   const rows = [];

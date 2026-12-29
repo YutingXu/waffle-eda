@@ -1,15 +1,16 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./resolved-land.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
-
-if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
 
 // Solder-mask openings have a physical face and an authored policy. Every
 // consumer settles that policy against the Gerber output settings, else DEFAULTS.
 globalThis.WaffleMaskOpenings = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const FACES = Object.freeze(["Top", "Bottom"]);
   const DEFAULTS = Object.freeze({maskExpansion:.1016,pasteExpansion:0,tentVias:true,overrideExpansions:false});
 
-  const PCB = globalThis.WafflePCBAppearance, L = globalThis.WaffleResolvedLand;
+  const L = globalThis.WaffleResolvedLand;
   const padFaces = (layer, drill, copper) => FACES.includes(layer) ? [layer] :
     layer === "Multi" || drill > 0 && !copper ? FACES : [];
   const padLand = (item, face) => L.geometry(item, face) ??
@@ -36,7 +37,7 @@ globalThis.WaffleMaskOpenings = (() => {
     return {...g,angle,...(mirror&&g.poly?{poly:g.poly.map(([x,y])=>[-x,y])}:null)};
   }
   function rulesFor(board, project, kind = "solder") {
-    const R = globalThis.WaffleRules;
+    const R = Host.get("rulesEngine");
     if (!R?.maskRuleResolver) return null;
     const stored = project?.rules || board?.rules ? R.stored(board, project) : null;
     // The rule engine synthesizes its generic mask default for a v1 or
@@ -64,7 +65,7 @@ globalThis.WaffleMaskOpenings = (() => {
 
   function via(item, parent, face, rules, span) {
     const side = sideOf(face);
-    const VS = globalThis.WaffleViaStack, diameter = item.diameter || item.w;
+    const VS = Host.get("viaStack"), diameter = item.diameter || item.w;
     if (!(diameter > 0)) return null;
     const [from, to] = span || VS?.spanOf(item) || [item.fromLayer || "Top", item.toLayer || "Bottom"];
     if (from !== face && to !== face) return null;
@@ -93,7 +94,7 @@ globalThis.WaffleMaskOpenings = (() => {
   // copper opens the faces it opens on a board of one stack: its hole goes through. `cover`, for a reader of all that is
   // open over copper: also where the region has a coverlay and no mask, as [face, face, true]. The coverlay opens for the
   // land of the face as drawn (rigid-flex.js coverlayOpenings), and its film is written there.
-  const regionOf=(regions,item,parent)=>regions&&regions.regionAt(PCB.padCenter(item,parent));
+  const regionOf=(regions,item,parent)=>regions&&regions.regionAt(L.padCenter(item,parent));
   function facesIn(region,item,parent,cover=false){
     const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),copper=WaffleLayers.index(layer)>=0,faces=via?FACES:padFaces(layer,item.drill,copper);
     if(!region)return faces.map(face=>[face,face]);
@@ -146,14 +147,14 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   function rulesForView(doc,project){
-    return {mask:rulesFor(doc,project),paste:globalThis.WaffleRules?.expansionResolver?.(doc,"paste",{project})};
+    return {mask:rulesFor(doc,project),paste:Host.get("rulesEngine")?.expansionResolver?.(doc,"paste",{project})};
   }
 
   function collect({item,doc,project,defs,defaults,layers,landRules,emit,nominal}){
     if(!item)return;
     const part=item.kind==="part"?item:null;
     if(!part&&item.kind!=="pad"&&item.kind!=="via")return;
-    const pads=part?PCB.readDefinition(defs,part.def,doc,part)?.footprint?.pads:[item];
+    const pads=part?L.readDefinition(defs,part.def,doc,part)?.footprint?.pads:[item];
     if(!pads?.length)return;
     const policy={...DEFAULTS,...defaults};
     const regions=WaffleLayers.regionsOf(doc),rules=landRules??rulesForView(doc,project),copper=layers.filter(l=>l.kind==="copper").map(l=>l.name);
@@ -162,7 +163,7 @@ globalThis.WaffleMaskOpenings = (() => {
       return {kind:"flash",aperture:C.aperture(land),at,clockwiseDegrees:angle,mirrorLocalX:mirror};
     }
     for(let i=0;i<pads.length;i++){
-      const p=pads[i],member=part?["pad",String(i)]:[],roleLayer=WaffleLayers.padLayer(part,p),net=PCB.padNet(p,part)||null;
+      const p=pads[i],member=part?["pad",String(i)]:[],roleLayer=WaffleLayers.padLayer(part,p),net=L.padNet(p,part)||null;
       const source=L.geometry(p);
       if(source)nominal(member,flash(source,part));
       const here=WaffleLayers.holeLayers(p,part,doc,regions);

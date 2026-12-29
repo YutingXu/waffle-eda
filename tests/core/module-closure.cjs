@@ -88,12 +88,14 @@ const ELSEWHERE = {
   "locales/en.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
   "locales/en-XA.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
   "shell/prefs-theme-i18n/i18n-dom.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
-  "packages/ai-assistant/ai-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/macros/macros-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/query/query-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/slides-views/links-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/collab-ui/collab-pair.js": "collab-presence.js registers the live-session renderers in a loop",
 };
+
+// Reads in a function that only a host without a page calls, which loads the code itself.
+const HEADLESS = {"kernel/runtime/atrium-api.js|WaffleHeadlessKeeper": "headless(): the MCP server's script process and the tests load the keeper"};
 
 const {eager, EAGER, modulesOf, defined, readsIn, scripts, exportsOf, memberCalls} = closure(), off = offPage();
 let parsed = 0;
@@ -112,6 +114,7 @@ for (const f of scripts) {
     // A guarded read takes another path; one of a global no app script defines can only ever take it.
     if (r.use !== "deref" && defined.has(r.name) || r.loaded || available(r.name)) continue;
     const key = f + "|" + r.name;
+    if (HEADLESS[key]) continue;
     found.set(key, [...found.get(key) || [], r.line]);
   }
   for (const c of memberCalls(f)) { const key = f + "|" + c.name + "." + c.member; found.set(key, [...found.get(key) || [], c.line]); }
@@ -153,19 +156,19 @@ assert.deepEqual(unseen, [], "\n" + unseen.join("\n"));
 const stale = Object.keys(ELSEWHERE).filter(f => !noContext.includes(f) || off.has(f));
 assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no longer exist: remove them");
 
-// ---- The workers of a release and of the Assembly tab ------------------------------------------
+// ---- The workers of the design (a release, extensions' engine calls) and of the Assembly tab ------
 // Each runs the scripts of its lists and nothing else, where require() is not there to load a missing one.
 {
   // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
   const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
-    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
-    "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX"]);
+    "WaffleProjectSession", "WaffleJournal", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
+    "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX", "WaffleFollow", "WaffleECOView"]);
   require("../../app/translator-worker-modules.js");
   const lists = globalThis.WaffleTranslatorWorkerModules;
-  for (const listed of [lists.release, [...lists["assembly-jobs"], ...lists["assembly-fit"]], [...lists["assembly-jobs"], ...lists["assembly-release"]]]) {
+  for (const listed of [lists.design, [...lists["assembly-jobs"], ...lists["assembly-fit"]], [...lists["assembly-jobs"], ...lists["assembly-release"]]]) {
     const loaded = new Set(listed.flatMap(f => [...definedBy(f)]));
     const absent = listed.flatMap(f => readsIn(f).list.filter(r => r.use === "deref" && !loaded.has(r.name) && !PAGE.has(r.name)).map(r => "app/" + f + ":" + r.line + " dereferences " + r.name));
-    assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to the dependencies of release-jobs or of the assembly modules in mcp/board_runner.py, or its global to PAGE if no output reaches the line.");
+    assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to the dependencies of design-jobs or of the assembly modules in mcp/board_runner.py, or its global to PAGE if no output reaches the line.");
   }
 }
 

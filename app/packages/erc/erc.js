@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Compile Project / Electrical Rules Check. Checks every schematic sheet in the
 // project; erc-ui.js (WaffleERCUI) shows the result in Messages and edits the options. Its settings are the ERC rules of the project rule book
 // (project-rules.js, project.rules): the unscoped erc<Check> rules set each check's report mode,
@@ -1116,6 +1117,8 @@ globalThis.WaffleERC = (() => {
   }
 
   // The dialog (erc-ui.js) also uses MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey and hasCalculations.
-  return {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps,
+  const exported = {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps,
     pinType, pinClashes, voltageRange, clash: supplyClash, alike: supplyAlike, compatibleSupply, supplies, hasCalculations, loadCalculations, prepareCalculations, offGrid, offGridWarning};
+  WaffleKernelHost.provide("erc", exported);
+  return exported;
 })();

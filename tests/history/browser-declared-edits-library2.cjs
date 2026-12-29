@@ -45,14 +45,14 @@ async function setup() {
   void linked;
   b.items.push({id: "bu1", kind: "part", ref: "CB1", def: "upd-c", value: "1k", x: 10, y: 18, angle: 0, pinNets: {}},
     {id: "bu2", kind: "part", ref: "CB2", def: "upd-c", value: "1k", x: 26, y: 8, angle: 0, pinNets: {}});
-  WaffleUndoStore.record(p);   // this setup makes no edits: what it wrote goes in before flip() declares its own change
+  WaffleJournal.record(p);   // this setup makes no edits: what it wrote goes in before flip() declares its own change
   WaffleBoardEdit.flip(b, p, ["bu2"]);
   const block = WaffleBlocks.capture(b, new Map(p.library.map(d => [d.id, d])), [6, 6], [14, 14], "Corner");
   block.library[0].footprint.name = "R_0603_block"; block.id = "block-1";
   p.layoutBlocks = [block];
   await h.replaceProject(p, {force: true, dirty: false});
   h.selectDocument("board"); h.setTool("select"); h.view().fit(b, h.defs()); h.redraw();
-  WaffleUndoStore.record(p); WaffleUndoStore.prime();
+  WaffleJournal.record(p); WaffleUndoStore.prime();
 }
 
 async function flips(page) {
@@ -101,7 +101,7 @@ async function mirrors(page) {
     h.edit(() => { def.footprint.pads[0].w += 0.05; }, "Pad", [{library: [def]}]);
   }));
   // The original changed outside an edit: Bill of Materials refreshes the stale mirror first.
-  await page.evaluate(() => { const p = WaffleNavHost.project(); p.library.find(d => d.id === "def-f2").footprint.pads[0].h += 0.05; WaffleUndoStore.record(p); });
+  await page.evaluate(() => { const p = WaffleNavHost.project(); p.library.find(d => d.id === "def-f2").footprint.pads[0].h += 0.05; WaffleJournal.record(p); });
   await step(page, "stale mirrors refreshed before an output", async () => { await act(page, "bom"); await page.waitForTimeout(200); });
   await page.keyboard.press("Escape");
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });

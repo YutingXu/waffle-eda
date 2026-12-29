@@ -1,5 +1,9 @@
 # Performance history travels through Actions artifacts. Only successful default-branch
-# ancestor runs supply baselines. The same-repository gate matches the self-hosted CI jobs.
+# ancestor runs supply baselines. Runs on the dedicated self-hosted Mac so baselines stay in one
+# hardware cohort (scripts/ci/performance.py); enable automatically with repository variable
+# MACOS_RUNNER=true, or trigger by hand with workflow_dispatch. The same-repository `if:` filters
+# unmodified fork PRs; see docs/ci.md#security for the GitHub approval setting required when any
+# self-hosted runner is registered on a public repository.
 name: Performance
 
 on:
@@ -19,8 +23,10 @@ concurrency:
 
 jobs:
   performance:
-    name: Performance (macOS arm64)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Performance (self-hosted macOS arm64)
+    if: >-
+      (vars.MACOS_RUNNER == 'true' || github.event_name == 'workflow_dispatch') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64, atrium]
     timeout-minutes: 40
     permissions:
@@ -42,8 +48,8 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/waffle-performance/node/bin" >> "$GITHUB_PATH"
       - name: Prepare generated editor assets
         run: |
-          scripts/ci/install-rust.sh
-          python3 scripts/prepare-assets.py
+          cargo=$(CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh)
+          CARGO="$cargo" CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" python3 scripts/prepare-assets.py
       - name: Check the performance gate
         timeout-minutes: 2
         run: python3 -m unittest discover -s scripts/ci -p 'test_performance.py'

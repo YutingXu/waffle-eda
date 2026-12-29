@@ -8,6 +8,7 @@
 //   * so does copper round a text whose ink moved on the board though its own outline did not change;
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
+//   * a field that mirrors the box of its text is another signature, in the earlier versions too;
 //   * a saved project's copper stays current where its text shows a field of another document;
 //   * a field of a part in the hand is read again once the drag is given up;
 //   * a mention of a part's pin, which only notes show, is printed as written whatever modules are loaded;
@@ -16,7 +17,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "query",
   "hierarchy", "calculation-intent", "calculation-core", "note-fields", "query-fields", "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "undo-store"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore;
+const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const GAP = .3, only = process.argv[2]; // (a case's name runs that case alone)
 let passed = 0;
@@ -72,6 +73,18 @@ const chip = {id: "chip", name: "Chip", parameters: {}, footprint: {name: "Chip"
   shapes: [{kind: "text", layer: "Top", x: -4, y: 0, angle: 0, size: 1.4, text: ".Designator"}]}};
 const part = (id, x, y, more) => ({id, kind: "part", def: "chip", ref: "U1", value: "10k", x, y, angle: 0, layer: "Top", pinNets: {}, ...more});
 
+test("another project name whose box is the mirror image of the first: every version of the signature sees it", () => {
+  const b = board([label("text", 0, 3, "{project.name}", {justify: "bottom-right"})]), row = find(b, "text");
+  b.doc.outline = rect(-60, -40, 60, 40);
+  find(b, "top").points = rect(-58, -38, 58, 38);
+  const left = name => { b.project.name = name; return Math.min(...ink(b, "text", "Top").flatMap(([p, q, r]) => [p[0] - r, q[0] - r])); };
+  row.x = -(left("Power") + left("Power state")) / 2;
+  assert.ok(left("Power") > 1 && Math.abs(left("Power") + left("Power state")) < 1e-9);
+  for (const signatureVersion of [4, 5, 6]) {
+    const [now, then] = ["Power", "Power state"].map(name => { b.project.name = name; return P.polygonSignatures(b.doc, b.defs, {project: b.project, signatureVersion}).top; });
+    assert.notEqual(now, then);
+  }
+});
 test("a pour keeps its clearance from the plotted ink of every text on its copper, and takes no more", () => {
   T.setGlyphSource(glyphs);
   const b = board([
@@ -89,20 +102,26 @@ test("a pour keeps its clearance from the plotted ink of every text on its coppe
   T.setGlyphSource(null);
 });
 
+// The board as its file has it from a build that signed with version 5.
+function signBefore(b, inputs) {
+  Object.assign(b.doc.pcbDrawing, {pourSignatures: {...inputs}, pourSignatureVersion: 5});
+  for (const id in inputs) find(b, id).copperBasis.inputs = inputs[id];
+}
+
 test("copper from before reads stale where a text reaches it, and every other pour keeps its signature", () => {
   // ("off" runs away from the bottom pour, 7 mm beside it)
   const b = board([label("text", 10, 10, "WWWWWWWWWW"), label("off", 47, 10, "WWWWWWWWWW", {layer: "Bottom", mirrored: false}), {id: "via", kind: "via", layer: "Multi", net: "A", x: 20, y: 20, diameter: .8, drill: .4}]);
   fill(b);
   // The signatures the engine gave this board while it cleared the guessed box.
-  const before = {"top": "5:926956917f662679", "bottom": "5:714b4a411796af0f", "apart": "5:2aeedba6e63bffe2"}, now = b.doc.pcbDrawing.pourSignatures;
+  const before = {"top": "5:926956917f662679", "bottom": "5:714b4a411796af0f", "apart": "5:2aeedba6e63bffe2"}, now = P.polygonSignatures(b.doc, b.defs, {project: b.project, signatureVersion: 5});
   assert.equal(now.bottom, before.bottom);assert.equal(now.apart, before.apart);
-  b.doc.pcbDrawing.pourSignatures = {...before};
-  for (const id in before) find(b, id).copperBasis.inputs = before[id];
+  signBefore(b, before);
   assert.deepEqual(stale(b), ["top"]);
   assert.equal(P.outputCopper(b.doc, b.defs, {project: b.project, solve: false}).state, "pending", "no film is made of it");
   // The same copper when it came with the board (source) is not this engine's: it is current, and films are made of it.
   const {pours} = b.doc.pcbDrawing;
   for (const r of pours) r.source = "altium";
+  signBefore(b, before);
   assert.deepEqual(stale(b), []);
   const films = P.outputCopper(b.doc, b.defs, {project: b.project, solve: true});
   assert.equal(films.state, "current");assert.ok(films.regions.every((r, n) => r === pours[n]));
@@ -131,7 +150,7 @@ test("a text turned to stay upright makes the pour stale where its ink moves, an
 test("a field that shows something else makes the pour stale, and undo makes it current again", () => {
   const b = board([label("shows", 6, 8, "=C1.Value"), label("named", 6, 20, ".Revision"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30)], [chip]);
   b.project.parameters = {Revision: "A"};
-  const back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  const back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); J.record(b.project); };
   U.reset();U.mark(b.project);
   assert.equal(T.projectItem(find(b, "named"), b.project, null, b.doc).text, "A");
   edit(() => fill(b));
@@ -202,15 +221,14 @@ test("a pour that both a one-layer pad's hole and a text reach needs one fill, a
   for (const queried of [false, true]) for (const build of ["neither", "hole"]) {
     const b = drilledBoard(queried), options = {project: b.project}, what = build + (queried ? " under a query's rule" : ""), old = before[build][+queried];
     fill(b);
-    // (The query's rule asks more of net A, and so of the wall of its hole, which no build before asked: barrels.cjs.)
-    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, late = build === "hole" && !queried ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
-    const sign = to => { drawing.pourSignatures = {...to}; for (const id in to) find(b, id).copperBasis.inputs = to[id]; };
-    for (const id in old) assert.equal(here[id] === old[id], !late.includes(id), what + ": the signature of " + id);
-    sign(old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
+    // (The wall of the hole has no land on the inner layer: a pour by it needs a fill once, barrels.cjs.)
+    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, words = () => P.polygonSignatures(b.doc, b.defs, {...options, signatureVersion: 5}), signed = words(), late = ["bottom", "inner", "beside"];
+    for (const id in old) assert.equal(signed[id] === old[id], !late.includes(id), what + ": the signature of " + id);
+    signBefore(b, old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
     // Copper that came with the board is current with the signatures it was adopted with, which no build's words changed.
     for (const r of drawing.pours) r.source = "altium";
-    sign(before.neither[+queried]);
-    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, options), before.neither[+queried], what + ": imported");
+    signBefore(b, before.neither[+queried]);
+    assert.deepEqual(words(), before.neither[+queried], what + ": imported");
     assert.deepEqual(stale(b), [], what + ": imported");
     assert.equal(P.outputCopper(b.doc, b.defs, {...options, solve: true}).state, "current");
     fill(b);assert.deepEqual(b.doc.pcbDrawing.pourSignatures, here);assert.deepEqual(stale(b), [], what + ": once");
@@ -222,7 +240,7 @@ test("a pour that both a one-layer pad's hole and a text reach needs one fill, a
 });
 
 test("a field that shows nothing now, on a part with such a hole, is signed alike by the kept signing and a full one", () => {
-  const b = drilledBoard(true), back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  const b = drilledBoard(true), back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); J.record(b.project); };
   U.reset();U.mark(b.project);edit(() => fill(b));
   const kept = () => I.signedKept(b.doc, b.defs, b.project).signatures, full = () => P.polygonSignatures(b.doc, b.defs, {project: b.project}), poured = {...b.doc.pcbDrawing.pourSignatures};
   assert.deepEqual(kept(), poured);
@@ -281,7 +299,7 @@ test("a preference that letters text another way makes its pour stale without an
   require(appFile("sch-appearance.js"));
   const b = board([label("bar", 6, 8, "\\RESET")]), options = {project: b.project}, back = [], forward = [];
   U.reset();U.mark(b.project);U.checkpoint(back, forward, U.mark(b.project));
-  const repour = () => { P.apply(b.doc, b.defs, options); U.record(b.project); };
+  const repour = () => { P.apply(b.doc, b.defs, options); J.record(b.project); };
   try {
     repour();repour();clears(b, "bar");
     for (const single of [false, true]) {
@@ -302,12 +320,12 @@ test("the canvas asks again whether the copper is current when its text prints s
   const {state} = P, mode = P.live.mode();
   P.live.setMode("manual");U.reset();U.mark(project);
   try {
-    for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "stale"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "stale"],
-      ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "stale"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
-      P.apply(doc, defs, {project});U.record(project);view.invalidate(doc, []);
+    for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "partial"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "partial"],
+      ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "partial"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
+      P.apply(doc, defs, {project});J.record(project);view.invalidate(doc, []);
       assert.equal(shown(), "source", "filled before " + what);
-      change();U.record(project);
-      assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "stale", what);
+      change();J.record(project);
+      assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "partial", what);
     }
   } finally { P.live.setMode(mode);WaffleSchAppearance.singleNegation(true, true);U.reset(); }
 });
@@ -328,12 +346,13 @@ test("a field shown on copper is refused without the modules that read it, and r
   for (const name of ["WaffleNoteFields", "WaffleQueryFields"]) {
     const module = globalThis[name], lettering = T.lettering();
     globalThis[name] = undefined;
+    const prevSlot = name === "WaffleQueryFields" ? WaffleKernelHost.provide("queryFields", null) : null;
     try {
       assert.notEqual(T.lettering(), lettering);
       assert.notEqual(read(), "Top");
       assert.throws(() => fill(b), /modules that read the field .* are not loaded/, name);
       fill(plain);clears(plain, "text");
-    } finally { globalThis[name] = module; }
+    } finally { globalThis[name] = module; if (name === "WaffleQueryFields") WaffleKernelHost.provide("queryFields", prevSlot); }
     assert.equal(read(), "Top", name);
     fill(b);clears(b, "field");
   }
@@ -347,13 +366,14 @@ test("a short field whose value reaches a pour far from it is cleared there", ()
 test("what a field shows of a part in the hand is not kept: the drag is given up", () => {
   const b = board([label("place", 4, 10, "{C1.X}"), part("cap", 50, 20, {ref: "C1"})], [chip]), cap = find(b, "cap"), shown = () => T.projectItem(find(b, "place"), b.project, null, b.doc).text;
   U.reset();U.mark(b.project);
+  const prevEditor = WaffleKernelHost.get("editor");
   try {
-    cap.x = 31.5;globalThis.WaffleNavHost = {drag: () => ({before: {}})};
+    cap.x = 31.5;const dragHost = {drag: () => ({before: {}})}; globalThis.WaffleNavHost = dragHost; WaffleKernelHost.provide("editor", dragHost);
     assert.equal(shown(), "31.5");
-    cap.x = 50;globalThis.WaffleNavHost = undefined;
+    cap.x = 50;globalThis.WaffleNavHost = undefined; WaffleKernelHost.provide("editor", null);
     assert.equal(shown(), "50", "as the films print it");
     fill(b);clears(b, "place");
-  } finally { globalThis.WaffleNavHost = undefined;U.reset(); }
+  } finally { globalThis.WaffleNavHost = undefined; WaffleKernelHost.provide("editor", prevEditor); U.reset(); }
 });
 test("a mention on copper is printed as written, also once a notebook has loaded the mentions", () => {
   const mentioned = {...chip, id: "pins", symbol: {pins: [{number: "1", name: "SDA", x: 0, y: 0}], shapes: []}};
@@ -364,13 +384,14 @@ test("a mention on copper is printed as written, also once a notebook has loaded
   fill(b);
   const signed = b.doc.pcbDrawing.pourSignatures.top, copper = JSON.stringify(b.doc.pcbDrawing.pours);
   assert.equal(shown(), "{@C1.SDA} 1u");
+  const prevMentions = WaffleKernelHost.get("mentions");
   try {
     for (const m of ["link-record", "mentions"]) require(appFile(m + ".js"));
     assert.equal(WaffleNoteFields.resolveInlineText("{@C1.SDA}", b.project, b.doc), "@C1.1", "a note shows the pin");
     assert.equal(shown(), "{@C1.SDA} 1u");
-    find(b, "pin").x += 1;U.record(b.project);fill(b);clears(b, "pin");
-    find(b, "pin").x -= 1;U.record(b.project);fill(b);clears(b, "pin");
+    find(b, "pin").x += 1;J.record(b.project);fill(b);clears(b, "pin");
+    find(b, "pin").x -= 1;J.record(b.project);fill(b);clears(b, "pin");
     assert.equal(b.doc.pcbDrawing.pourSignatures.top, signed);assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), copper);
-  } finally { globalThis.WaffleMentions = alone;U.reset(); }
+  } finally { globalThis.WaffleMentions = alone; WaffleKernelHost.provide("mentions", prevMentions); U.reset(); }
 });
 console.log(passed + " pour-copper-text tests passed");

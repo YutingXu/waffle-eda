@@ -105,7 +105,7 @@ const zAt = (layers, key, refs, w, extra) => I.solve({...I.geometry(layers, key,
   assert.equal(P.plan(st, {profile: "fixed"}, {suggestions: false}).layers[0].suggestions, undefined);
 
   // The public command must not turn that fixed row into use_layer advice.
-  require("../../mcp/headless.js");
+  require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
   const project = Waffle.project("Width plan"), doc = project.documents.find(d => d.kind === "pcb");
   doc.stackup = st;
   const mcp = (op, args, payload) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload));

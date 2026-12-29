@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 require("../../app/kernel/format2/source-file.js");
 require("../../app/kernel/records/table-data.js");
 require("../../app/kernel/transactions/undo-store.js");
-const T=WaffleTableData,U=WaffleUndoStore;
+const T=WaffleTableData,U=WaffleUndoStore, J = WaffleJournal;
 
 let loads=0,workers=0;
 const lazy=globalThis.WaffleLazy,worker=globalThis.Worker;
@@ -32,11 +32,11 @@ try{
     T.clearReplacedNumericTargets(p,docId,o,state(),next);
     o.widget={...o.widget,state:next};
     U.checkpoint(history,future,before,"Edit table");
-    U.touch(p,{doc:p.documents[0],items:[o]});
+    J.touch(p,{doc:p.documents[0],items:[o]});
   }
   function jump(delta){
     assert(U.jump(history,future,snap(),delta));
-    p=U.root();U.touch(p);
+    p=J.root();J.touch(p);
   }
   function units(nextUnit){
     return {...state(),columns:state().columns.map(c=>c.id===c1?{...c,unit:nextUnit}:c)};

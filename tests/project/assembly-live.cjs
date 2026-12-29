@@ -10,6 +10,7 @@
 //   6. open() / resolveTarget() handles mate/run/instance/3D/variants and deleted-board "This board is no longer in the product."
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+const page = require("../support/follow.cjs").page({runs: true});
 const D = require("../support/assembly-demo.cjs");
 const readerFactory = require("../support/assembly-reader.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -83,9 +84,9 @@ require("../support/async-suite.cjs")(async () => {
     prod.waivers = {version: 1, list: [asmWaiver]};
 
     const host = makeHost(prod);
-    K.scheduler.reset();
+    page.jobs.clear();
     K.clear();
-    K.scheduler.attach(host);
+    WaffleFollowHost.attach(host);
     // Warm stamp once before drag starts, then drag across 30 frames with 400 DRC violations.
     const adapted = new Set();
     const drcAdapter = Object.assign(x => { adapted.add(x); return WaffleDRCFindings.fromDRC(x, board.id); }, {doc: board.id, tally: WaffleDRCFindings.tally});
@@ -138,7 +139,7 @@ require("../support/async-suite.cjs")(async () => {
 
     try {
       // Re-attach checks/live to our test host
-      K.scheduler.reset();
+      page.jobs.clear();
       K.clear();
       WaffleAssemblyLive.reset(prod);
       // Hard Condition 4: opening a product reads NO child and reports "Assembly not checked"
@@ -245,7 +246,7 @@ require("../support/async-suite.cjs")(async () => {
     };
     globalThis.WaffleAssemblySource = Object.freeze({open: () => { openedFresh++; return makeClosableReader(); }});
     try {
-      K.scheduler.reset();
+      page.jobs.clear();
       K.clear();
       WaffleAssemblyLive.reset(prod);
       await WaffleAssemblyLive.check({host, isCurrent: () => false});

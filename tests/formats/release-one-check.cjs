@@ -16,7 +16,7 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
 // adds to its findings.
 const check = WaffleRules.checkBoard, pours = WaffleDRCPours;
 let runs = 0, during = () => {};
-globalThis.WaffleDRCPours = {...pours, verify: (doc, defs, rules, o) => { runs++; during(o); return pours.verify(doc, defs, rules, o); }};
+globalThis.WaffleDRCPours = {...pours, steps: (doc, defs, rules, o) => { runs++; during(o); return pours.steps(doc, defs, rules, o); }};
 const counted = async make => { runs = 0; const result = await make(); return {result, runs}; };
 const bytes = out => JSON.stringify([out.record, out.files.map(f => [f.name, J.sha256(f.data)])]);
 const force = {date, force: true};
@@ -251,13 +251,14 @@ require("../support/async-suite.cjs")(async () => {
   {
     const NOT_READ = {
       "the check itself, or applied by each reader": "WaffleRules WaffleDRCWaivers",
-      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
+      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WafflePourPaint WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
       "edits and routes": "WaffleBoardShapeAuthoring WaffleBoardShapeEditing WafflePinSwap WaffleRouteSuggest WafflePCBEdit WaffleDesignators WaffleDesignatorPlan WaffleTeardrops",
       "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",
       "the same answer, kept up to date": "WaffleConnectivityLive",
       "WafflePartModels.changes() counts its changes, which unrecorded() has": "WaffleKiCadModels",
-      "import, export and tables": "WaffleBase64 WaffleSHA256 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
+      "loads the change journal, which the list has by its own name": "WaffleUndoStore",
+      "import, export and tables": "WaffleBase64 WaffleSHA256 WaffleXML WaffleZip WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };
     require(appFile("lazy"));
     const lazy = new Set(WaffleLazy.modules()), known = new Set([...WaffleRules.readModules, ...Object.values(NOT_READ).flatMap(s => s.split(" "))]);

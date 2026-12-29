@@ -252,9 +252,11 @@ try {
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.
 require("../../app/kernel/transactions/undo-store.js");
 {
-  const U = WaffleUndoStore, previous = globalThis.WaffleIdle, jobs = new Map();
+  const U = WaffleUndoStore, J = WaffleJournal, previous = globalThis.WaffleIdle, jobs = new Map();
   let id = 0;
-  globalThis.WaffleIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  const mockIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  globalThis.WaffleIdle = mockIdle;
+  const prevSched = U.scheduler(mockIdle);
   function canvasView() {
     const artwork = [];
     const ctx = new Proxy({}, {get:(target, key)=>target[key] ?? ((...args)=>artwork.push([key,...args]))});
@@ -300,8 +302,8 @@ require("../../app/kernel/transactions/undo-store.js");
       const before = U.mark(model);
       mutate();
       U.checkpoint(history,future,before,label);
-      U.touch(model);
-      assert.equal(U.recordedChanges(board,opening.seq).ids,null,"the test holds the journal open");
+      J.touch(model);
+      assert.equal(J.recordedChanges(board,opening.seq).ids,null,"the test holds the journal open");
       WaffleCanvas.edited(false);
       compare(label);
     };
@@ -316,17 +318,18 @@ require("../../app/kernel/transactions/undo-store.js");
     change("reorder an unchanged object in place",()=>{board.items.splice(0,1);board.items.splice(2,0,first);});
     assert.ok(U.jump(history,future,U.mark(model),-2));
     WaffleCanvas.edited(false);
-    assert.equal(JSON.stringify(U.root()),afterFirst,"Undo restores the complete project state");
+    assert.equal(JSON.stringify(J.root()),afterFirst,"Undo restores the complete project state");
     assert.equal(prepared.view.hit(board,defs,[1.25,1],opts),first,"Undo immediately restores direct picking");
     compare("undo two unscoped edits");
     assert.ok(U.jump(history,future,U.mark(model),-1));
     WaffleCanvas.edited(false);
-    assert.equal(JSON.stringify(U.root()),original);
+    assert.equal(JSON.stringify(J.root()),original);
     assert.equal(prepared.view.hit(board,defs,[5.25,1],opts),last,"the final Undo immediately restores picking");
     compare("undo the initial edit");
     prepared.view.onRepaint(null);
   } finally {
     U.reset();
+    U.scheduler(prevSched);
     globalThis.WaffleIdle = previous;
   }
 }
@@ -383,7 +386,7 @@ try {
 
 // The layer order drives retained 2D repaints and GPU compositing. Pin the
 // first visible encounter for tied ranks and compare it with full drawing.
-require("../../app/packages/pcb-pours/pcb-pours.js");
+require("../../app/kernel/geometry/pcb-pours.js");
 require("../../app/shell/canvas-host/canvas-board-batches.js");
 {
   const previousPath = globalThis.Path2D;

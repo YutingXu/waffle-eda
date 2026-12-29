@@ -4,17 +4,20 @@
 // connectivity are the ones of the layer's own key. A file that names its layers so opens unchanged, and what was
 // signed over those names (stored copper, waivers, a release) still holds.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const path = require("node:path"), app = path.join(__dirname, "../../app");
 const {appFile, appFileFrom} = require("../support/app-source-paths.cjs");
 globalThis.performance ??= {now: () => Date.now()};
+require("../support/follow.cjs").page({runs: true});
 require("../support/native-cad.cjs");
 require(path.join(app, "translator-worker-modules.js"));
 for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(appFileFrom(app, name));
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "parts", "spatial", "undo-store",
   "sch-objects", "wire-edit", "edit-selection", "sch-place", "pcb-edit", "zip", "vectorize", "pcb-text-rich", "pcb-text", "bom", "fab-outputs", "connectivity", "drc",
-  "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
+  "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "commit", "headless-keeper", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
   "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance",
-  "layer-sets", "saved-views", "rule-sets", "generic-definitions", "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
+  "layer-sets", "saved-views", "rule-sets", "generic-definitions", "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-formats", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
+require("../support/api-calls.cjs");
 const F = WaffleFormat2, M = WaffleFormat2Model, A = Waffle, L = WaffleLayers, P = WafflePolygonPour, copy = v => JSON.parse(JSON.stringify(v));
 
 // Every key the board below uses, with names it goes by. A round takes the same place of every row.
@@ -322,6 +325,14 @@ async function main() {
     assert.deepEqual(P.stale(d, defs, {project: p}), []); assert.equal(P.inspectCopper(d, defs, {project: p}).state, "current");
     move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
   });
+  check("so does that of version 5 as files hold it, for one signing over the names", () => {
+    const old = earlier(.22), {p: before, d: was} = old, inputs = P.polygonSignatures(was, old.defs, {project: before, signatureVersion: 5}).pour;
+    const row = was.items.find(i => i.id === "pour"); row.copperBasis = {...row.copperBasis, inputs};
+    delete was.pcbDrawing.pourSignatures; delete was.pcbDrawing.pourSignatureVersion;
+    const p = opened(old), d = boardOf(p), defs = defsOf(p);
+    assert.equal(passes(() => assert.deepEqual(P.stale(d, defs, {project: p}), [])), 1);
+    move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
+  });
   check("an edit does not sign the board over its names again", () => {
     const edits = (d, look) => { for (let k = 0; k < 4; k++) { move(d, 5 + k / 4); look(k); } };
     // Copper this session filled, and filled again after each edit, here and as the refill worker does. (Not covered: the
@@ -359,15 +370,15 @@ async function main() {
     assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 0);
   });
   check("and so does one made in the editor, which keeps its verdict on the board between edits", () => {
-    const p = opened(earlier(.31)), d = boardOf(p), defs = defsOf(p), options = {project: p}, U = WaffleUndoStore, mode = P.live.mode();
+    const p = opened(earlier(.31)), d = boardOf(p), defs = defsOf(p), options = {project: p}, U = WaffleUndoStore, J = WaffleJournal, mode = P.live.mode();
     let revision = 1;
     const host = {project: () => p, doc: () => d, defs: () => defs, revision: () => revision, derive: fn => fn()};
     const width = (id, value) => {
       const before = U.mark(p), n = d.items.findIndex(i => i.id === id), item = d.items[n] = {...d.items[n], width: value};
-      U.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); U.sync(p); revision++;
+      J.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); J.sync(p); revision++;
     };
     const stale = () => P.inspectCopper(d, defs, options).stale;
-    U.reset(); U.mark(p); P.live.setMode("manual"); P.live.attach(host); globalThis.WaffleNavHost = host;
+    U.reset(); U.mark(p); P.live.setMode("manual"); WaffleFollowHost.attach(host); P.live.attach(host); globalThis.WaffleNavHost = host;
     try {
       const own = d.items.find(i => i.id === "a").width;
       width("a", own + .1); assert.deepEqual(stale(), ["pour"]);
@@ -491,7 +502,8 @@ async function main() {
       ready(p);
       withLayers(keysOnly, () => {
         P.apply(d, defs, {project: p, reuse: false});
-        if (signatureVersion === 4) { d.pcbDrawing.pourSignatures = P.polygonSignatures(d, defs, {project: p, signatureVersion}); d.pcbDrawing.pourSignatureVersion = 4; for (const i of d.items) delete i.copperBasis; }
+        Object.assign(d.pcbDrawing, {pourSignatures: P.polygonSignatures(d, defs, {project: p, signatureVersion}), pourSignatureVersion: signatureVersion});
+        for (const i of d.items) delete i.copperBasis;
       });
       const q = opened({p}), b = boardOf(q), own = defsOf(q);
       // The gap above the track, where the hole around it ends: the rule asks for 1 mm, the one below it for .2.

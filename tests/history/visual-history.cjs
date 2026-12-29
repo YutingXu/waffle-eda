@@ -4,21 +4,21 @@ require("../../app/shared/encoding-crypto/uuid-v7.js");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
 require("../../app/packages/history-diff-merge/history-edits.js");
-const U=WaffleUndoStore, E=WaffleHistoryEdits;
+const U=WaffleUndoStore, J = WaffleJournal, E=WaffleHistoryEdits;
 const copy=x=>JSON.parse(JSON.stringify(x));
 const p={format:"atrium",version:1,name:"Bench",library:[],documents:[
   {...Waffle.sheet("schematic","Power"),id:"s",items:[{id:"u",kind:"label",text:"U1",x:0,y:0,value:"A"}]},
   {...Waffle.sheet("pcb","Board"),id:"b",items:[{id:"r",kind:"label",text:"R1",x:2,y:0}]}]};
 const h=[],f=[],doc=p.documents[0], board=p.documents[1], item=doc.items[0];
 const host={project:()=>p,docById:key=>p.documents.find(d=>d.id===key),edit(fn,label){
-  const mark=U.mark(p); fn(); U.checkpoint(h,f,mark,label); U.record(p); return true;
+  const mark=U.mark(p); fn(); U.checkpoint(h,f,mark,label); J.record(p); return true;
 }};
 const initial=copy(p);
 host.edit(()=>{item.x=5;doc.name="Supply";},"Move U1");
 const first=copy(p);
 host.edit(()=>{item.value="B";doc.items.push({id:"t",kind:"label",text:"Filter",x:5,y:0});},"Label filter");
 const second=copy(p);
-U.peerPatch(p,()=>{item.y=17;item.value="Peer";board.items[0].x=18;U.record(p);});
+J.peerPatch(p,()=>{item.y=17;item.value="Peer";board.items[0].x=18;J.record(p);});
 let emitted=0;const off=U.onAuthored(()=>emitted++);
 const v=U.viewState(h[0]), basic=v.project();
 assert.deepEqual(basic,initial);
@@ -67,7 +67,7 @@ for(let i=0;i<90;i++) {
   if(i%4===0 && d.items[0])d.items[0].text="V"+i;
   d.items.push({id:"i"+i,kind:"label",text:"N"+i,x:i});
   if(i%10===0)bench.documents.push({id:"pcb"+i,kind:"pcb",items:[],name:"Board "+i});
-  U.checkpoint(local,redo,mark,"Change "+i);U.record(bench);
+  U.checkpoint(local,redo,mark,"Change "+i);J.record(bench);
 }
 for(let i=0;i<marks.length;i++) {
   assert.deepEqual(U.viewState(marks[i]).project(),expected[i],"incremental/full snapshot at "+i);
@@ -78,7 +78,7 @@ const now=copy(bench);
 U.jump(local,redo,U.mark(bench),-12);
 assert.deepEqual(U.project(redo[0]),now);
 const other=U.mark(bench);
-bench.name="Alternate path";U.checkpoint(local,redo,other,"Branch");U.record(bench);
+bench.name="Alternate path";U.checkpoint(local,redo,other,"Branch");J.record(bench);
 assert.deepEqual(U.project(U.branches().at(-1).trees.at(-1)),now);
 console.log("PASS 90 mixed structural/field edits, redo and alternate tip match independent full snapshots");
 
@@ -86,14 +86,14 @@ console.log("PASS 90 mixed structural/field edits, redo and alternate tip match 
 U.reset(bench);const reviewed=U.reviewMark(bench), edited=bench.documents[0].items[0];
 const desired=copy(bench);desired.documents[0].items[0].text="earlier author";
 const receipt=E.plan(bench,desired),old=edited.text;
-edited.text="subsequent";U.record(bench);edited.text=old;U.record(bench);
+edited.text="subsequent";J.record(bench);edited.text=old;J.record(bench);
 const decision=E.restore({project:()=>bench},receipt,"Restore",U.sinceReview(reviewed));
 assert.equal(decision.applied,0);assert.equal(edited.text,old);
 
 const forked={name:"A",library:[],documents:[]},line=[],ahead=[];
 U.reset(forked);
 function writeName(name){
-  const mark=U.mark(forked);forked.name=name;U.checkpoint(line,ahead,mark,name);U.record(forked);
+  const mark=U.mark(forked);forked.name=name;U.checkpoint(line,ahead,mark,name);J.record(forked);
 }
 writeName("B");writeName("C");writeName("D");
 U.jump(line,ahead,U.mark(forked),-1);writeName("E");
@@ -109,7 +109,7 @@ const branched=Waffle.project("Anchored"), sheet=branched.documents[0], past=[],
 sheet.items.push({id:"a",kind:"label",text:"A",x:0,y:0},{id:"b",kind:"label",text:"B",x:0,y:0});
 U.reset(branched);
 const branchEdit=change=>{
-  const mark=U.mark(branched); change(); U.checkpoint(past,next,mark); U.record(branched);
+  const mark=U.mark(branched); change(); U.checkpoint(past,next,mark); J.record(branched);
 };
 const move=(index,key,value)=>branchEdit(()=>{sheet.items[index][key]=value;});
 move(1,"y",5);
@@ -159,7 +159,7 @@ assert.deepEqual(branched,newTip);
     edit(change,label,touched) {
       const mark=U.mark(q);
       change();U.checkpoint(past,future,mark,label);
-      U.record(q,typeof touched==="function"?touched():touched);
+      J.record(q,typeof touched==="function"?touched():touched);
       revision++;
       return true;
     }
@@ -168,17 +168,17 @@ assert.deepEqual(branched,newTip);
     const prior=item.widget.state, next=T.change(prior,row.id,column.id,patch);
     const apply=()=>{item.widget={...item.widget,state:next};};
     const hints=[T.cellUndoScope(doc,item,prior,next)];
-    if(peer) U.peerPatch(q,()=>{apply();U.record(q,hints);});
+    if(peer) J.peerPatch(q,()=>{apply();J.record(q,hints);});
     else host.edit(apply,"Edit table cell",hints);
   }
   const content=(row,column)=>T.get(item.widget.state,row.id,column.id)?.content?.text;
   cell(r0,c0,{content:literal("Alice edit")});
   const alice=copy(q), beforeAlice=past[0], afterAlice=U.live(revision);
   assert.deepEqual(U.viewState(beforeAlice).project(),initial,"the table snapshot replays exactly");
-  const snapshots=U.stats().tableSnapshots;
+  const snapshots=J.stats().tableSnapshots;
   const label=WaffleHistoryPanel.label(beforeAlice,afterAlice);
   assert.equal(label.label,"Edit table cell");assert.equal(label.count,1);
-  assert.equal(U.stats().tableSnapshots,snapshots,"the timeline label needs no serialized table");
+  assert.equal(J.stats().tableSnapshots,snapshots,"the timeline label needs no serialized table");
   const art=WaffleVisualHistory.affected(label,doc.id);
   assert.deepEqual(art.before[0].widget.state,initial.documents[0].items[0].widget.state);
   assert.deepEqual(art.after[0].widget.state,alice.documents[0].items[0].widget.state);
@@ -203,11 +203,11 @@ assert.deepEqual(branched,newTip);
   assert.deepEqual(U.project(branch.trees.at(-1)),restored,"table cells at a retained fork match a full snapshot");
   assert.equal(content(r1,c0),"Fork edit");
   const beforeAppend=U.viewState(past.at(-1)).project(), withAppend=item.widget.state;
-  const compact=U.stats().tableCells;
+  const compact=J.stats().tableCells;
   assert.equal(E.restore(host,E.plan(q,beforeAppend),"Restore empty cell").applied,1);
   assert.equal(content(r1,c0),undefined);
   assert.equal(T.get(withAppend,r1.id,c0.id).content.text,"Fork edit");
-  assert.equal(U.stats().tableCells,compact+1,"clearing the added cell is another compact edit");
+  assert.equal(J.stats().tableCells,compact+1,"clearing the added cell is another compact edit");
   assert.ok(U.jump(past,future,U.mark(q),-1));
   assert.equal(content(r1,c0),"Fork edit");
 
@@ -231,9 +231,9 @@ assert.deepEqual(branched,newTip);
     wanted.x+=1;
     wanted.widget.state=T.change(wanted.widget.state,r0.id,c0.id,{content:literal("Reviewed earlier content")});
     const review=E.plan(q,expected), baseline=U.reviewMark(q);
-    const peer=state=>U.peerPatch(q,()=>{
+    const peer=state=>J.peerPatch(q,()=>{
       item.widget={...item.widget,state};
-      U.record(q,{doc,items:[item]});
+      J.record(q,{doc,items:[item]});
     });
     peer(T.axis(current,axis,0,1,false));
     const recreated=T.axis(item.widget.state,axis,0,1,true,()=>current[axis][0].id);
@@ -256,7 +256,7 @@ assert.deepEqual(branched,newTip);
   const target=copy(project);
   target.documents.find(d=>d.id===board.id).items=[{...via,x:25},{...pour,copperBasis:{inputs:"at 25",contours:"poured at 25"}}];
   const plan=E.plan(project,target), baseline=U.reviewMark(project), before=U.mark(project);
-  pour.copperBasis={inputs:"at 20",contours:"poured at 20"};U.record(project);
+  pour.copperBasis={inputs:"at 20",contours:"poured at 20"};J.record(project);
   const host={project:()=>project,docById:()=>board,edit(fn){fn();return true;}};
   // The refill's own record is no edit: a step reads as what the user did.
   const label=()=>WaffleHistoryPanel.summarize(U.changes(before,U.mark(project))).label;
@@ -264,9 +264,9 @@ assert.deepEqual(branched,newTip);
   assert.deepEqual(E.restore(host,plan,"Restore",U.sinceReview(baseline)),{applied:1,preserved:1});
   assert.equal(via.x,25);
   assert.deepEqual(pour.copperBasis,{inputs:"at 20",contours:"poured at 20"});
-  U.record(project);
+  J.record(project);
   assert.equal(label(),"Move via");
-  via.x=20;pour.points=pour.points.map(([x,y])=>[x+1,y]);U.record(project);
+  via.x=20;pour.points=pour.points.map(([x,y])=>[x+1,y]);J.record(project);
   assert.equal(label(),"Move pour");
 }
 
@@ -331,7 +331,7 @@ for (const size of [12,3000]) {
     documents:[{...Waffle.sheet("pcb","Board"),id:"b",items:Array.from({length:size},(_,k)=>({id:"i"+k,kind:"label",text:"L"+k,x:k,y:0}))}]};
   const hist=[],fut=[];
   const qhost={project:()=>q,docById:key=>q.documents.find(d=>d.id===key),undoSteps:()=>({history:hist,future:fut}),
-    edit(fn,label,touched){const mark=U.mark(q);fn();U.checkpoint(hist,fut,mark,label);U.record(q,typeof touched==="function"?touched():touched);return true;}};
+    edit(fn,label,touched){const mark=U.mark(q);fn();U.checkpoint(hist,fut,mark,label);J.record(q,typeof touched==="function"?touched():touched);return true;}};
   const shuffle=list=>{const at=new Set();while(at.size<Math.min(2+rnd(5),list.length))at.add(rnd(list.length));
     const places=[...at].sort((a,b)=>a-b),objs=places.map(i=>list[i]);
     for(let i=objs.length-1;i>0;i--){const j=rnd(i+1);[objs[i],objs[j]]=[objs[j],objs[i]];}
@@ -346,17 +346,17 @@ for (const size of [12,3000]) {
       else if(c===1)shuffle(earlier.library);
       else if(c===2){shuffle(d.items);d.items[rnd(d.items.length)].x+=1;earlier.library[rnd(size)].name="N"+s;}
       else{shuffle(d.items);d.items.splice(rnd(d.items.length),0,{id:"n"+s,kind:"label",text:"New",x:-s,y:1});}
-      const before=JSON.stringify(q),stats=U.stats(),result=E.restore(qhost,E.plan(copy(q),earlier),"Restore order");
+      const before=JSON.stringify(q),stats=J.stats(),result=E.restore(qhost,E.plan(copy(q),earlier),"Restore order");
       assert.ok(result.applied>0,"step "+s+": restored");
       assert.equal(JSON.stringify(q),JSON.stringify(earlier),"step "+s+": the earlier order is back");
-      const now=U.stats();
+      const now=J.stats();
       assert.equal(now.full-stats.full,0,"step "+s+": recorded from its declaration");
       assert.equal(now.missed-stats.missed,0,"step "+s+": declared everything it changed");
       if(c<3)assert.equal(now.told-stats.told,now.structure-stats.structure,"step "+s+": the reorder is read from the objects it moved");
       const after=JSON.stringify(q);
-      U.jump(hist,fut,U.mark(q),-1);U.touch(q,undefined,true);U.sync();
+      U.jump(hist,fut,U.mark(q),-1);J.touch(q,undefined,true);J.sync();
       assert.equal(JSON.stringify(q),before,"step "+s+": undo");
-      U.jump(hist,fut,U.mark(q),1);U.touch(q,undefined,true);U.sync();
+      U.jump(hist,fut,U.mark(q),1);J.touch(q,undefined,true);J.sync();
       assert.equal(JSON.stringify(q),after,"step "+s+": redo");
     }
     assert.equal(U.stats().mismatch,0);

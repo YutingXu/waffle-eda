@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../geometry-graphics/geometry.js");
 // The KiCad codec the importers (import-kicad.js, library-import-kicad.js) and the writers (kicad-export.js,
 // kicad-footprint.js, kicad-schematic.js, kicad-library-export.js) share: records, string escapes, angles,
 // layer names, parametric pads, pin types and styles, and the UUIDs of written objects.
@@ -27,7 +28,7 @@ globalThis.WaffleKiCadRecords = (() => {
   const n360 = a => ((a % 360) + 360) % 360 + 0;
   const normAngle = a => { const v = n360(a); return (v > 180 ? v - 360 : v) + 0; };
   // KiCad angles turn counter-clockwise on screen; Waffle's turn clockwise.
-  const waffleAngleToKiCadStr = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n(n360(-(Number(a) || 0)));
+  const waffleAngleToKiCadStr = a => WaffleGeometry.ccwAngle(a);
   // KiCad library symbols are Y-up; Waffle symbols are Y-down.
   const symPointFromKiCad = p => [r4(p[0]), r4(-p[1])];
   const symPointToKiCad = p => [r4(p[0]), r4(-p[1])];
@@ -312,12 +313,12 @@ globalThis.WaffleKiCadRecords = (() => {
   // The UUID an object's own record keeps: its key when that is "kicad/" and a UUID, else null.
   const keyUuid = key => /^kicad\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key) ? key.slice(6) : null;
   // The middle point to write for an arc from a to b through m, given as written (round: a point to the
-  // numbers written for it). A reader fits the arc through the three written points (WaffleImportFormats
+  // numbers written for it). A reader fits the arc through the three written points (WaffleGeometry
   // arcFrom3, as import-kicad.js trackArc), and its middle, written again, can differ in the last digit.
   // The point written is one the next round trip finds again: the fitted middle that returns to itself,
   // or the least of the middles a round trip cycles through.
   function settledMid(a, m, b, round) {
-    const from3 = globalThis.WaffleImportFormats?.geom?.arcFrom3, W = globalThis.Waffle, start = round(a), end = round(b);
+    const from3 = globalThis.WaffleGeometry?.arcFrom3, W = globalThis.Waffle, start = round(a), end = round(b);
     const key = p => p[0] + " " + p[1], seen = [];
     let mid = round(m);
     while (from3 && W?.arcPoint && seen.length < 8) {

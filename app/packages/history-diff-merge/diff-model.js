@@ -416,18 +416,26 @@ globalThis.WaffleDiffModel = (() => {
       return pos + SEVERITY_LABEL[c.severity] + ", " + STATUS_LABEL[c.status].toLowerCase() + ". " + (c.sentence || c.name) + (c.docName ? ". On " + c.docName : "") + (c.layer ? ", layer " + c.layer : "") + ".";
     };
     // DRC delta: violations new in "after" and fixed since "before", per board both sides have. skipped: the boards
-    // left out for their size; failed: those whose check failed on either side.
-    m.drcDelta = async ({active = () => true, limit = 9000} = {}) => {
+    // left out for their size; failed: those whose check failed on either side. checkBoard (optional): async
+    // off-thread board check runner supplied by a page caller; headless callers run WaffleRules.checkBoard in-process.
+    m.drcDelta = async ({active = () => true, limit = 9000, checkBoard = o.checkBoard} = {}) => {
       const R = globalThis.WaffleRules;
-      if (typeof R?.drc !== "function") return null;
+      if (!checkBoard && typeof R?.drc !== "function") return null;
       const out = {added: [], fixed: [], boards: 0, skipped: [], failed: []};
+      const run = async (doc, defs, P) => {
+        try {
+          if (checkBoard) return await checkBoard(doc, defs, P, active);
+          const r = R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {project: P});
+          await idle();
+          return r;
+        } catch { return null; }
+      };
       for (const d of m.docs) {
         if (d.kind !== "pcb" || d.side !== "both") continue;
         const s = m.sides(d.id);
         if (s.before.items.length + s.after.items.length > limit) { out.skipped.push(d.name); continue; }
-        const run = (doc, defs, P) => { try { return R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
-        const r0 = run(s.before, defs0, P0); await idle(); if (!active()) return null;
-        const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
+        const r0 = await run(s.before, defs0, P0); if (!active()) return null;
+        const r1 = await run(s.after, defs1, P1); if (!active()) return null;
         if (!r0 || !r1) { out.failed.push(d.name); continue; }
         out.boards++;
         const titleOf = v => globalThis.Waffle.units.told(v, "title", o.unit) || v.type;

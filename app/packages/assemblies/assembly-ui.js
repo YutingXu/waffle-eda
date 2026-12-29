@@ -294,8 +294,7 @@ globalThis.WaffleAssemblyUI = (() => {
       lastModelKey = nextKey;
       loader.invalidate();
       // The open Assembly tab drives refresh directly; cancel queued background live passes so the reader never runs duplicates.
-      G.WaffleChecks?.scheduler?.cancel?.("assembly");
-      G.WaffleChecks?.scheduler?.cancel?.("assembly-space");
+      for (const id of WaffleFollow.clients()) if (id === "assembly" || id === "assembly-space") WaffleFollow.cancel(id);
       const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
       const variantChanged = (nextVariant?.id ?? null) !== (state.variant?.id ?? null);
       const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;

@@ -24,7 +24,7 @@ globalThis.WaffleLinksDesktop = (() => {
   function currentIndex(id) {
     const editor = G.WaffleNavHost, project = editor?.project();
     if (!enabled() || project?.id !== id) return null;
-    const folder = editor.folderProject(), undo = G.WaffleUndoStore;
+    const folder = editor.folderProject(), undo = G.WaffleUndoStore, journal = G.WaffleJournal;
     if (cached?.editor !== editor || cached.project !== project || cached.folder !== folder || cached.undo !== undo) {
       clearIndex();
       const entry = cached = {editor, project, folder, undo, invalid:true, subscriptions:[]};
@@ -41,7 +41,7 @@ globalThis.WaffleLinksDesktop = (() => {
           // Undo publishes the restored records before the editor advances its revision.
           const stamp = revision(editor);
           if (entry.restored && detail?.source === "undo") entry.revision = stamp;
-          else if (entry.revision !== stamp && !undo?.unrecorded()) entry.invalid = true;
+          else if (entry.revision !== stamp && !journal?.unrecorded()) entry.invalid = true;
           entry.restored = false;
         }),
         editor.on?.("replace", clearIndex),
@@ -60,7 +60,7 @@ globalThis.WaffleLinksDesktop = (() => {
           }
         }));
     }
-    if (!cached.invalid && undo?.root() === project && undo.unrecorded()) undo.sync(project);
+    if (!cached.invalid && journal?.root() === project && journal.unrecorded()) journal.sync(project);
     const stamp = revision(editor);
     if (cached.invalid || cached.revision !== stamp) {
       cached.index = L.fromProject(project, cached.index);
@@ -80,8 +80,8 @@ globalThis.WaffleLinksDesktop = (() => {
     if (complete && entry && entry.editor === editor && entry.project === project && !entry.invalid &&
         editor.project() === project && entry.folder === editor.folderProject() &&
         Number.isFinite(entry.revision) && entry.revision === revision(editor) && !editor.editInProgress?.() && covered(editor)) {
-      const undo = entry.undo;
-      if (undo && !undo.unrecorded() && (undo.root() === project || undo.verifiedDocumentVersion(editor.doc?.()) != null) &&
+      const journal = G.WaffleJournal;
+      if (entry.undo && !journal.unrecorded() && (journal.root() === project || journal.verifiedDocumentVersion(editor.doc?.()) != null) &&
           entry.index.matchesDocuments(project)) {
         const found = targets.map(target => L.resolveFromOwner(project, target, entry.index));
         if (found.every(Boolean)) return found;

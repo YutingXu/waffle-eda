@@ -97,6 +97,7 @@
     {"command": "layout-schematic", "title": "Layout: Schematic capture", "category": "Window"},
     {"command": "layout-pcb", "title": "Layout: PCB routing", "category": "Window"},
     {"command": "layout-review", "title": "Layout: Review", "category": "Window"},
+    {"command": "layout-agent", "title": "Layout: Agent", "category": "Window"},
     {"command": "layout-auto", "title": "Switch layout by document kind", "category": "Window"},
     {"command": "whats-new", "title": "What's new", "category": "Help", "order": 3030},
     {"command": "nets-panel", "title": "Nets panel", "category": "Window", "order": 3140},

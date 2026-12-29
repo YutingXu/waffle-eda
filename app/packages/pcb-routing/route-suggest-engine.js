@@ -136,7 +136,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     if (!(extra > 0.05)) return pts;
     const C = RT().core;
     let out = pts.map(p => [p[0], p[1]]), need = extra;
-    const gap = Math.max(2 * hw + (ctx.clr[C.NONET + 4] || 0.2), 4 * hw);
+    const gap = Math.max(2 * hw + (ctx.clr[C.NONET + C.NET0] || 0.2), 4 * hw);
     for (let pass = 0; pass < 6 && need > 0.05; pass++) {
       let best = -1, bestL = 0;
       for (let i = 1; i < out.length; i++) { const L = dist(out[i - 1], out[i]); if (L > bestL) { bestL = L; best = i; } }

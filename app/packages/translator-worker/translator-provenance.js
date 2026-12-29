@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Only the 1.x compatibility boundary restores source records. Object IDs survive edits and
 // reordering; removing a placed part or a document must never resurrect it on export.
 globalThis.WaffleTranslatorProvenance = (() => {
@@ -8,7 +9,30 @@ globalThis.WaffleTranslatorProvenance = (() => {
     item: ["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"],
     library: ["sourceName", "source"]
   };
-  const clone = value => JSON.parse(JSON.stringify(value));
+  function clone(value, key = "", unwrapped = false) {
+    if (!unwrapped && value !== null && typeof value === "object" && typeof value.toJSON === "function") value = value.toJSON(key);
+    if (value instanceof Number || value instanceof String || value instanceof Boolean) value = value.valueOf();
+    if (value === null || typeof value !== "object") return typeof value === "number" ? (!Number.isFinite(value) ? null : value === 0 ? 0 : value) : value;
+    if (Array.isArray(value)) {
+      const n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let v = value[i];
+        if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(String(i));
+        out[i] = v === undefined || typeof v === "function" || typeof v === "symbol" ? null : clone(v, "", true);
+      }
+      return out;
+    }
+    const out = {}, keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      let v = value[k];
+      if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(k);
+      if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+      if (k === "__proto__") Object.defineProperty(out, k, {value: clone(v, "", true), writable: true, enumerable: true, configurable: true});
+      else out[k] = clone(v, "", true);
+    }
+    return out;
+  }
   const referenceFields = new Set(["id", "def", "defId", "sheet", "sheetId", "docId", "documentId", "document_id",
     "entryDocument", "projectId", "itemId", "objectId", "partId", "entityId", "signalId", "parameterId", "blockId",
     "board", "part", "room", "polygon", "sourcePour", "sourceTrack", "trackId", "partnerTrackId", "targetId", "parentId"]);
@@ -500,5 +524,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
       return stock.get(id)!==current;
     };
   }
-  return Object.freeze({adoptIdentities, adoptVariantIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
+  const exported = Object.freeze({adoptIdentities, adoptVariantIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
+  WaffleKernelHost.provide("translatorProvenance", exported);
+  return exported;
 })();

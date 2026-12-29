@@ -644,4 +644,247 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   assert.equal(P.trackSharedViolation(seen, repSG, vSup), false, "supply-net violation is never suppressed");
 }
 
+// ---- 13. #858: MCP pdn_analyze solves all enabled rails (>8) in single-rail and multi-stage modes
+{
+  const defs10 = new Map([
+    ["p2", def("p2", [rect(1, 0, 0, 1, 1), rect(2, 0, 4, 1, 1)])],
+    ["reg", def("reg", [rect(1, 0, 0, 1, 1), rect(2, 0, 4, 1, 1), rect(3, 2, 0, 1, 1)])]
+  ]);
+  const items = [];
+  const netList = ["5V", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "1V8", "1V2"];
+  const volts = [5, 3.3, 3.3, 3.3, 3.3, 3.3, 3.3, 3.3, 1.8, 1.2];
+  for (let i = 0; i < netList.length; i++) {
+    const net = netList[i], y = 4 + i * 8, isBuck = net === "1V8";
+    items.push(part("j" + i, isBuck ? "REG9" : "J" + (i + 1), isBuck ? "reg" : "p2", 10, y, isBuck ? {1: net, 2: "GND", 3: "5V"} : {1: net, 2: "GND"}));
+    items.push(part("u" + i, "U" + (i + 1), "p2", 40, y, {1: net, 2: "GND"}));
+    items.push({id: "ts" + i, kind: "track", net, layer: "Top", width: 1, points: [[10, y], [40, y]]});
+    items.push({id: "tg" + i, kind: "track", net: "GND", layer: "Top", width: 1, points: [[10, y + 4], [40, y + 4]]});
+    if (i > 0) items.push({id: "tgb" + i, kind: "track", net: "GND", layer: "Top", width: 1, points: [[10, 4 + (i - 1) * 8 + 4], [10, y + 4]]});
+  }
+  items.push({id: "tin9", kind: "track", net: "5V", layer: "Top", width: 1, points: [[12, 4], [12, 4 + 8 * 8]]});
+  const doc10 = board(items, twoLayer(), [[0, 0], [50, 0], [50, 90], [0, 90]]);
+  doc10.pdn = P.normalize({
+    temperature: T, minPitch: .25,
+    nets: netList.map((net, i) => ({
+      net, voltage: volts[i], source: {ref: net === "1V8" ? "REG9" : "J" + (i + 1)},
+      loads: [{ref: "U" + (i + 1), current: net === "1V8" ? 2.0 : 1.0}], returnNet: "GND",
+      ...(net === "1V8" ? {upstream: {net: "5V", ref: "REG9", topology: "buck", efficiency: 0.90}} : {})
+    }))
+  });
+  const host10 = {project: () => ({documents: [doc10], library: [...defs10.values()]}), board: () => doc10, defsOf: () => defs10};
+  const single10 = P.headless({}, host10);
+  assert.equal(single10.saved_setups, 10);
+  assert.deepEqual(single10.results.map(r => r.net), netList, "single-rail headless analyses all 10 saved rails without silent truncation");
+  const inline10 = P.headless({setups: doc10.pdn.nets.map(n => ({net: n.net, voltage: n.voltage, source: n.source, loads: n.loads, return_net: n.returnNet}))}, host10);
+  assert.equal(inline10.results.length, 10, "inline setups >8 are all solved");
+  const ms10 = P.headless({multi_stage: true}, host10);
+  const sys10 = P.analyzeSystem(doc10, defs10, doc10.pdn, {autoUpstream: true});
+  assert.equal(ms10.results.length, 10, "multi_stage headless solves all 10 rails");
+  assert.equal(ms10.shared_grounds[0].rails.length, 10, "shared GND covers all 10 rails");
+  const r5Ms = ms10.results.find(r => r.net === "5V"), r5Sys = sys10.rails.find(r => r.setup.net === "5V").report;
+  // REG9 input current = (1.8 * 2.0) / (0.9 * 5.0) = 0.8 A -> 5V total current = 1.0 + 0.8 = 1.8 A.
+  near(r5Ms.current, 1.8, 1e-4, "rail #9 (1V8) propagates 0.8 A upstream into rail #1 (5V)");
+  near(r5Ms.loads.find(l => l.ref === "U1").drop_v, r5Sys.loads.find(l => l.ref === "U1").drop, 1e-6, "multi_stage headless matches analyzeSystem exactly");
+}
+
+// ---- 14. #853: Multi-supply shared return uses per-supply superposition for drops, vias, density, and coupled thermal
+{
+  for (const m of ["thermal", "rules", "ipc2152"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const pads3 = [rect(1, 0, 0, 2, 2), rect(2, 0, 6, 2, 2)];
+  const defs3 = new Map([["c", def("c", pads3)]]);
+  const pl = (ref, x, y, pinNets) => part(ref, ref, "c", x, y, pinNets);
+  const tr = (id, net, width, points, layer = "Top") => ({id, kind: "track", net, layer, width, points});
+  // Exact #853 3-supply board: 5V (1 A, J1), 3V3 (1.5 A, J2), 1V8 (1.5 A, J3) sharing GND with a 1 mm branch gl + a 0.3 mm via on gl.
+  const mkThree = (withVia = false) => {
+    const items = [
+      pl("J1", 10, 10, {1: "5V", 2: "GND"}), pl("U1", 60, 10, {1: "5V", 2: "GND"}),
+      pl("J2", 10, 22, {1: "3V3", 2: "GND"}), pl("U2", 60, 22, {1: "3V3", 2: "GND"}),
+      pl("J3", 10, 34, {1: "1V8", 2: "GND"}), pl("U3", 60, 34, {1: "1V8", 2: "GND"}),
+      tr("s5", "5V", 3, [[10, 10], [60, 10]]), tr("s3", "3V3", 3, [[10, 22], [60, 22]]), tr("s18", "1V8", 3, [[10, 34], [60, 34]]),
+      tr("g", "GND", 4, [[10, 16], [60, 16]]),
+      ...(withVia
+        ? [tr("gl_a", "GND", 1, [[10, 16], [5, 16], [5, 22]]), {id: "v_gl1", kind: "via", net: "GND", x: 5, y: 22, diameter: .6, drill: .3}, tr("gl_b", "GND", 1, [[5, 22], [5, 28], [10, 28]], "Bottom"), {id: "v_gl2", kind: "via", net: "GND", x: 10, y: 28, diameter: 1.6, drill: 1.2}]
+        : [tr("gl", "GND", 1, [[10, 16], [5, 16], [5, 28], [10, 28]])]),
+      tr("gb", "GND", 4, [[10, 28], [10, 40]]),
+      tr("gr", "GND", 4, [[60, 16], [65, 16], [65, 28], [60, 28]]), tr("gu", "GND", 4, [[60, 28], [60, 40]])
+    ];
+    const d = board(items, twoLayer(), [[0, 0], [70, 0], [70, 50], [0, 50]]);
+    d.pdn = P.normalize({
+      temperature: T, minPitch: .25,
+      nets: [
+        {id: "r5", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1}], returnNet: "GND", maxDropPct: 3, maxDensity: 60},
+        {id: "r3", net: "3V3", voltage: 3.3, source: {ref: "J2"}, loads: [{ref: "U2", current: 1.5}], returnNet: "GND", maxDropPct: 3, maxDensity: 60},
+        {id: "r18", net: "1V8", voltage: 1.8, source: {ref: "J3"}, loads: [{ref: "U3", current: 1.5}], returnNet: "GND", maxDropPct: 3, maxDensity: 60}
+      ]
+    });
+    return d;
+  };
+  const d3 = mkThree(false);
+  const sys = P.analyzeSystem(d3, defs3, d3.pdn);
+  const byNet = Object.fromEntries(sys.rails.map(r => [r.setup.net, r]));
+  // Drops reflect each supply's own return path (1V8 > 70 mV fails 3% limit, 3V3 ~70 mV, 5V ~32 mV).
+  assert.ok(byNet["1V8"].report.loads[0].drop > 0.070, "1V8 drop reflects shared 1 mm branch return (" + (byNet["1V8"].report.loads[0].drop * 1000).toFixed(1) + " mV)");
+  assert.equal(byNet["1V8"].report.loads[0].status, "fail", "1V8 fails 3% drop limit once returns are not shorted at 0 V");
+  assert.ok(byNet["3V3"].report.loads[0].drop > 0.065, "3V3 drop reflects shared 1 mm branch return (" + (byNet["3V3"].report.loads[0].drop * 1000).toFixed(1) + " mV)");
+  near(byNet["5V"].report.loads[0].drop, 0.0323, 0.05, "5V drop unchanged (~32.3 mV)");
+  // Each supply carries only its own return current (not shorted to J1).
+  for (const [net, ref, wantI] of [["5V", "J1", -1], ["3V3", "J2", -1.5], ["1V8", "J3", -1.5]]) {
+    const r = byNet[net].ret, srcIdx = r.meta.terms.findIndex(t => t.kind === "source" && t.ref === ref);
+    assert.ok(srcIdx >= 0, net + " return has its own source " + ref);
+    near(r.terms[srcIdx].i, wantI, 1e-3, ref + " carries its own return current " + wantI + " A");
+    // Per-rail voltage reference anchors own supply return pin at 0 V and matches load ret voltage.
+    const pkSrc = r.meta.padOfTerm[srcIdx];
+    assert.ok(Math.abs(r.meta.voltage - r.pads[pkSrc].u[0]) < 1e-6, net + " overlay voltage is 0 V at its own supply " + ref);
+    const ldIdx = r.meta.terms.findIndex(t => t.kind === "sink");
+    const pkLd = r.meta.padOfTerm[ldIdx];
+    near(r.meta.voltage - r.pads[pkLd].u[0], byNet[net].report.loads[0].ret, 1e-5, net + " overlay voltage at load matches report ret");
+  }
+  // Peak density on shared GND exceeds 60 A/mm² limit and agrees with currentsOf.
+  const gndDen = byNet["1V8"].report.density.find(d => d.net === "GND");
+  assert.ok(gndDen.jMax > 80 && gndDen.status === "fail", "GND peak density reflects 3 A in 1 mm branch (" + gndDen.jMax + " A/mm²)");
+  assert.ok(sys.violations.some(v => v.kind === "pdn-density" && v.net === "GND"), "shared GND density violation emitted");
+  // Via on shared branch gl carries 3.0 A in BOTH analyzeSystem and IPC-2152 (no longer 0 A).
+  const d3Via = mkThree(true);
+  const sysVia = P.analyzeSystem(d3Via, defs3, d3Via.pdn);
+  const pdnVia = sysVia.rails[0].report.vias.find(v => v.id === "v_gl1");
+  const ipcVia = WaffleIPC2152.check(d3Via, defs3, {source: "pdn", max_rise: 10}).rows.find(r => r.id === "v_gl1");
+  assert.ok(pdnVia && ipcVia, "v_gl1 present in both PDN and IPC-2152");
+  near(pdnVia.current, 3.0, 0.02, "PDN shared-branch via carries 3.0 A");
+  near(pdnVia.current, ipcVia.current, 1e-3, "PDN via current matches IPC-2152");
+  assert.equal(pdnVia.status, "fail", "PDN flags overloaded shared-branch via");
+  assert.equal(ipcVia.ok, false, "IPC-2152 flags overloaded shared-branch via");
+  // Headless multi_stage and coupled thermal history[0].worstDropV agree with analyzeSystem.
+  const hl3 = P.headless({multi_stage: true}, {project: () => ({documents: [d3], library: [...defs3.values()]}), board: () => d3, defsOf: () => defs3});
+  near(hl3.results.find(r => r.net === "1V8").loads[0].drop_v, byNet["1V8"].report.loads[0].drop, 1e-6, "headless multi_stage matches analyzeSystem");
+  const cpl = WaffleThermal.analyze(d3, defs3, {pitch: 1, includeParts: false, coupled: true, maxCoupledIter: 2}, {});
+  const unc = WaffleThermal.analyze(d3, defs3, {pitch: 1, includeParts: false, coupled: false}, {});
+  near(cpl.coupled.history[0].worstDropV, byNet["1V8"].report.loads[0].drop, 1e-3, "coupled thermal history[0].worstDropV matches per-supply superposition drop");
+  near(cpl.coupled.history[0].pdnPowerW, unc.report.summary.pdnPower, 1e-3, "coupled thermal history[0].pdnPowerW matches uncoupled pdnPower");
+  // Split GND: cutting gl disconnects J2 & J3 from their loads -> 3V3 and 1V8 fail retOpen while 5V still passes.
+  const dSplit = mkThree(false);
+  dSplit.items = dSplit.items.filter(i => i.id !== "gl");
+  const sysSplit = P.analyzeSystem(dSplit, defs3, dSplit.pdn);
+  const spBy = Object.fromEntries(sysSplit.rails.map(r => [r.setup.net, r.report]));
+  assert.equal(spBy["5V"].loads[0].status, "ok", "5V passes when its own GND path is intact");
+  assert.equal(spBy["3V3"].loads[0].retOpen, true, "3V3 detects open return to its own supply J2");
+  assert.equal(spBy["1V8"].loads[0].retOpen, true, "1V8 detects open return to its own supply J3");
+  assert.ok(sysSplit.violations.some(v => v.kind === "pdn-open" && v.ref === "U2"), "3V3 open-return violation emitted");
+
+  // Negative-rail return-drop signs: single-root all-negative cascade, two setups on -5V, single-root mixed-sign cascade & bipolar, and multi-supply all-negative.
+  const defsNeg = new Map([
+    ["c2", def("c2", [rect(1, 0, 0, 1, 1), rect(2, 0, 10, 1, 1)])],
+    ["reg3", def("reg3", [rect(1, 0, 0, 1, 1), rect(2, 0, 5, 1, 1), rect(3, 0, 10, 1, 1)])]
+  ]);
+  const rSeg1 = len => RHO * len / (0.4 * tTop);
+  // 14a. Single-root all-negative cascade (-5V -> LDO U2 -> -3.3V on GND): return drop adds to supply drop (positive).
+  {
+    const doc = board([
+      part("j1", "J1", "c2", 0, 0, {1: "N5V", 2: "GND"}),
+      part("u2", "U2", "reg3", 20, 0, {1: "N5V", 2: "N3V3", 3: "GND"}),
+      part("u3", "U3", "c2", 40, 5, {1: "N3V3", 2: "GND"}),
+      tr("t5", "N5V", 0.4, [[0, 0], [20, 0]]),
+      tr("t3", "N3V3", 0.4, [[20, 5], [40, 5]]),
+      tr("tg", "GND", 0.4, [[0, 10], [20, 10], [40, 15]])
+    ]);
+    const sysNeg = P.analyzeSystem(doc, defsNeg, P.normalize({
+      temperature: T,
+      nets: [
+        {id: "n5", net: "N5V", voltage: -5, source: {ref: "J1"}, loads: [], returnNet: "GND"},
+        {id: "n3", net: "N3V3", voltage: -3.3, source: {ref: "U2"}, loads: [{ref: "U3", current: 1.0}], returnNet: "GND",
+          upstream: {net: "N5V", ref: "U2", topology: "ldo", iq: 0}}
+      ]
+    }));
+    const rN3 = sysNeg.rails.find(r => r.setup.net === "N3V3").report;
+    const ld = rN3.loads[0], supDrop = -3.3 - ld.supply;
+    assert.ok(ld.ret > 0.01, "single-root all-negative cascade return drop is positive (" + ld.ret + " V)");
+    near(ld.drop, supDrop + ld.ret, 1e-5, "single-root all-negative cascade adds return drop to supply drop");
+  }
+  // 14b. Single-root two setups on -5V sharing root J1 on GND: both setups have positive return drop adding to supply drop.
+  {
+    const doc = board([
+      part("j1", "J1", "c2", 0, 0, {1: "N5V", 2: "GND"}),
+      part("u1", "U1", "c2", 20, 0, {1: "N5V", 2: "GND"}),
+      part("u2", "U2", "c2", 40, 0, {1: "N5V", 2: "GND"}),
+      tr("t5", "N5V", 0.4, [[0, 0], [20, 0], [40, 0]]),
+      tr("tg", "GND", 0.4, [[0, 10], [20, 10], [40, 10]])
+    ]);
+    const sysTwoNeg = P.analyzeSystem(doc, defsNeg, P.normalize({
+      temperature: T,
+      nets: [
+        {id: "a", net: "N5V", voltage: -5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1.0}], returnNet: "GND"},
+        {id: "b", net: "N5V", voltage: -5, source: {ref: "J1"}, loads: [{ref: "U2", current: 1.0}], returnNet: "GND"}
+      ]
+    }));
+    for (const rr of sysTwoNeg.rails) {
+      const ld = rr.report.loads[0], supDrop = -5 - ld.supply;
+      assert.ok(ld.ret > 0.01, "two -5V setups on one root have positive return drop (" + ld.ref + ": " + ld.ret + " V)");
+      near(ld.drop, supDrop + ld.ret, 1e-5, "two -5V setups add return drop to supply drop");
+    }
+    const ld1 = sysTwoNeg.rails.find(r => r.id === "a").report.loads[0], ld2 = sysTwoNeg.rails.find(r => r.id === "b").report.loads[0];
+    near(ld1.ret, 2.0 * rSeg1(19), 1e-3, "U1 return drop carries both 1 A negative loads on shared segment");
+    near(ld2.ret, 2.0 * rSeg1(19) + 1.0 * rSeg1(19), 1e-3, "U2 return drop carries shared + outer segment");
+  }
+  // 14c. Single-root mixed-sign cascade (+5V -> inverting buck U2 -> -3.3V on GND): return currents oppose on shared trunk.
+  {
+    const doc = board([
+      part("j1", "J1", "c2", 0, 0, {1: "5V", 2: "GND"}),
+      part("u2", "U2", "reg3", 20, 0, {1: "5V", 2: "N3V3", 3: "GND"}),
+      part("u5", "U5", "c2", 30, 0, {1: "5V", 2: "GND"}),
+      part("u3", "U3", "c2", 40, 5, {1: "N3V3", 2: "GND"}),
+      tr("t5", "5V", 0.4, [[0, 0], [20, 0], [30, 0]]),
+      tr("t3", "N3V3", 0.4, [[20, 5], [40, 5]]),
+      tr("tg", "GND", 0.4, [[0, 10], [20, 10], [30, 10], [40, 15]])
+    ]);
+    const sysMix = P.analyzeSystem(doc, defsNeg, P.normalize({
+      temperature: T,
+      nets: [
+        {id: "p5", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U5", current: 1.0}], returnNet: "GND"},
+        {id: "n3", net: "N3V3", voltage: -3.3, source: {ref: "U2"}, loads: [{ref: "U3", current: 1.0}], returnNet: "GND",
+          upstream: {net: "5V", ref: "U2", topology: "buck", efficiency: 0.88}}
+      ]
+    }));
+    const ld5 = sysMix.rails.find(r => r.setup.net === "5V").report.loads.find(l => l.ref === "U5");
+    const ld3 = sysMix.rails.find(r => r.setup.net === "N3V3").report.loads[0];
+    // On [0..20] of GND, J1 collects 1 A (U5) + I_in (U2), raising GND at U5; on [20..40], U3 draws 1 A out of GND.
+    assert.ok(ld5.ret > 0, "mixed-sign cascade +5V load sees positive ground rise (" + ld5.ret + " V)");
+    const sysNegOnly = P.analyzeSystem(doc, defsNeg, P.normalize({
+      temperature: T,
+      nets: [
+        {id: "p5", net: "5V", voltage: 5, source: {ref: "J1"}, loads: [], returnNet: "GND"},
+        {id: "n3", net: "N3V3", voltage: -3.3, source: {ref: "U2"}, loads: [{ref: "U3", current: 1.0}], returnNet: "GND",
+          upstream: {net: "5V", ref: "U2", topology: "buck", efficiency: 0.88}}
+      ]
+    }));
+    const ld3Only = sysNegOnly.rails.find(r => r.setup.net === "N3V3").report.loads[0];
+    assert.ok(ld3Only.ret > 0, "inverting regulator with no +5V load has positive return drop (" + ld3Only.ret + " V)");
+    assert.ok(ld3.ret < ld3Only.ret, "+5V load raises GND toward U3, reducing -3.3V return drop (" + ld3.ret + " vs " + ld3Only.ret + ")");
+  }
+  // 14d. Multi-supply all-negative (-5V on J1 and -3.3V on J2 sharing GND): both return drops are positive and add to supply drop.
+  {
+    const doc = board([
+      part("j1", "J1", "c2", 0, 0, {1: "N5V", 2: "GND"}),
+      part("j2", "J2", "c2", 0, 20, {1: "N3V3", 2: "GND"}),
+      part("u1", "U1", "c2", 30, 0, {1: "N5V", 2: "GND"}),
+      part("u2", "U2", "c2", 30, 20, {1: "N3V3", 2: "GND"}),
+      tr("t5", "N5V", 0.4, [[0, 0], [30, 0]]),
+      tr("t3", "N3V3", 0.4, [[0, 20], [30, 20]]),
+      tr("tg", "GND", 0.4, [[0, 10], [30, 10]]),
+      tr("tgl", "GND", 0.4, [[0, 10], [0, 30]]),
+      tr("tgr", "GND", 0.4, [[30, 10], [30, 30]])
+    ]);
+    const sysMultiNeg = P.analyzeSystem(doc, defsNeg, P.normalize({
+      temperature: T,
+      nets: [
+        {id: "n5", net: "N5V", voltage: -5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1.0}], returnNet: "GND"},
+        {id: "n3", net: "N3V3", voltage: -3.3, source: {ref: "J2"}, loads: [{ref: "U2", current: 1.0}], returnNet: "GND"}
+      ]
+    }));
+    for (const rr of sysMultiNeg.rails) {
+      const ld = rr.report.loads[0], supDrop = rr.setup.voltage - ld.supply;
+      assert.ok(ld.ret > 0.01, "multi-supply all-negative rail " + rr.setup.net + " has positive return drop (" + ld.ret + " V)");
+      near(ld.drop, supDrop + ld.ret, 1e-5, "multi-supply all-negative rail " + rr.setup.net + " adds return drop to supply drop");
+    }
+  }
+}
+
 console.log("pdn-multistage-ac tests passed");

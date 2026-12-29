@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
@@ -138,7 +138,8 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
   const DX = [1, -1, 0, 0, 1, 1, -1, -1], DY = [0, 0, 1, -1, 1, -1, 1, -1];
   function dirOf(dx, dy) { for (let d = 0; d < 8; d++) if (DX[d] === Math.sign(dx) && DY[d] === Math.sign(dy)) return d; return -1; }
 
-  function* route(job) {
+  // alive(): called while one long search goes on, between two steps.
+  function* route(job, alive) {
     const T0 = now(), opt = job.options || {};
     const L = job.layers.length, nets = job.nets, NN = nets.length;
     const stats = {expansions: 0, searches: 0, passes: [], iterations: 0};
@@ -516,6 +517,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         stamp[node] = closed;
         if (tmap.has(node)) { found = node; break; }
         if (++expanded > maxExp) break;
+        if (alive && (expanded & 65535) === 0) alive();
         const gn = gcost[node], l = (node / N2) | 0, cell = node - l * N2, x = cell % W, y = (cell / W) | 0, pd = dirs[node] < 8 ? dirs[node] : 8;
         const sc = l * 8;
         for (let d = 0; d < 8; d++) {
@@ -1339,11 +1341,12 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
 
   // Run a job synchronously (tests, workers).
   function runSync(job, onProgress) {
-    const it = route(job);
+    let last = null;
+    const it = route(job, onProgress && (() => onProgress(last)));
     for (;;) {
       const s = it.next();
       if (s.done) return s.value;
-      if (onProgress) onProgress(s.value);
+      if (onProgress) onProgress(last = s.value);
     }
   }
   return {route, runSync, geometry: {coreDist, shapeDist, ptCore, box, inside, ptSeg2, segSeg2, bucketIndex}};

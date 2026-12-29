@@ -107,6 +107,8 @@ globalThis.WaffleDropEditor = (() => {
         check();
         if (!isPlaceableDef(result?.def, host.project())) throw Error(obsoleteMessage(result?.def, host.project()));
         if (!G.Waffle.geometries(result?.def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
+        await L.forPart(host.project(),doc.kind,result.def);
+        check();
         return editPlan(()=>place(host,doc,target.point,result.def,result.lib));
       },
       "scope-rule": () => command("butter.drop.scope-rule",{...args,ruleId:target.id,netId:source.id}),
@@ -171,6 +173,8 @@ globalThis.WaffleDropEditor = (() => {
     if (candidates.length !== 1) throw Error(candidates.length ? "Open the library and drag a single component onto the canvas." :
       "The library has no component for this editor.");
     if (!isPlaceableDef(candidates[0], host.project())) throw Error(obsoleteMessage(candidates[0], host.project()));
+    await L.forPart(host.project(),doc.kind,candidates[0]);
+    check();
     return editPlan(()=>place(host,doc,point,candidates[0],library));
   }
 

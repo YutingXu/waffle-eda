@@ -7,6 +7,7 @@ let refuse = () => false;
 const page = threads.install({refuse: text => refuse(text)});
 const {setTimeout: wait} = globalThis;
 globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, ms >= 1000 ? ms / 40 : ms, ...rest); // 4 s and 15 s of patience in 0.1 s and 0.375 s
+require("../../app/kernel/model/layers.js"); // (A job carries what the page found out of the copper of an earlier build.)
 require("../../app/shell/loader-workers/worker-pool.js");
 require("../../app/kernel/jobs/jobs.js");
 const spans = [];
@@ -152,6 +153,16 @@ require("../support/async-suite.cjs")(async () => {
   }
   { // a session: one worker for its runs, told once what they all read
     const inits = w => w.asked.filter(m => m.type === "init").map(m => m.part), from = page.started.length, workers = () => page.started.slice(from);
+    // Two parts are on their way at a time, and the request goes once the worker has them all.
+    for (const parts of [[1, 2, 3], [1], []]) {
+      const said = [], made = {postMessage(m) { said.push(m.type + (m.part ?? "")); this.id = m.id; }, terminate() {}}, hear = data => made.onmessage({data: {id: made.id, ...data}});
+      const pair = H.open({init: () => parts, worker: {make: () => made}}), run = pair.run("told", [1]), all = parts.map(n => "init" + n);
+      for (let k = 0; !made.onmessage && k < 50; k++) await new Promise(give => setTimeout(give, 2));
+      hear({type: "ready"});
+      for (let k = 0; k < parts.length; k++) { assert.deepEqual(said, all.slice(0, k + 2)); hear({type: "more"}); }
+      assert.deepEqual(said, [...all, "solve"]);
+      hear({type: "result", value: {x: 1}}); assert.deepEqual((await settled(run)).value, [1]); pair.close();
+    }
     let name = "a", took = [];
     const s = H.open({init: function* () { for (const part of [name, "b", "c"]) took.push(yield part); }});
     assert.deepEqual((await settled(s.run("told", [1, 2], {revision: 4}))), {value: ["a,b,c:1", "a,b,c:2"], revision: 4});
@@ -174,6 +185,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(inits(page.started.at(-1)), ["again", "b", "c"]);
     // An init that fails, on either side, fails the run with its own words.
     s.fresh(); name = "bad"; assert.equal((await settled(s.run("told", [1, 2]))).error, "No room.", "also when its body tolerates a failed solve"); assert.equal(page.alive(), 0, "a worker told half is not kept");
+    const end = H.open({init: () => ["a", "b", "bad"]}); assert.equal((await settled(end.run("told", [1, 2]))).error, "No room.", "also when it is the last part that fails"); assert.equal(page.alive(), 0); end.close();
     const moved = H.open({init: function* () { yield "a"; throw Error("The design changed."); }});
     assert.equal((await settled(moved.run("told", [1]))).error, "The design changed."); assert.equal(page.alive(), 0); moved.close();
     name = "a"; const last = s.run("told", [1, 2]); s.close(); assert.equal((await settled(last)).cancelled, true);
