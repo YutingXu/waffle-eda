@@ -876,6 +876,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // Lock and presence sidecars (CollabLocks, HostState.swift): their own queue, so a slow share never delays a save.
     private let locks = CollabLocks()
     private let lan = LanRelay()   // same-network sessions (LanRelay.swift): listens only while shared
+    private let agentTools = AgentTools()   // local CLI agents + --mcp-stdio relay (AgentTools.swift)
     private let collabQueue = DispatchQueue(label: "org.waffle.collab")
     private var openRecentMenu: NSMenu?
     private let sourceTypes = Set(["schdoc", "pcbdoc"])
@@ -943,6 +944,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         attachEditorWebView()
         captionLayoutObserver = window.observe(\.contentLayoutRect) { [weak self] _, _ in self?.updateCaptionInsets() }
         loadEditor()
+        agentTools.setEventSink { [weak self] ev in
+            DispatchQueue.main.async { self?.sendAgentEvent(ev) }
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         watchPower()
@@ -1393,6 +1397,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func finishWindowWrites() {
+        agentTools.stopAll(wait: true)
         collabQueue.sync {}
     }
 
@@ -1415,6 +1420,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
         }
         lan.stop()
+        agentTools.stopAll()
         webProcessAvailable = false
         abandonCloseSave()
         captionLayoutObserver = nil
@@ -1746,6 +1752,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if web === webView {
             closeAllToolWindows()
+            agentTools.stopAll(wait: false)
             (webView as? EditorWebView)?.inputLog.stop()
         }
     }
@@ -1782,6 +1789,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         // A project's main window that was closed while its other windows stay open (windowShouldClose).
         if workspaceGroup != nil, !window.isVisible, !window.isMiniaturized { window.orderFront(nil) }
         lan.stop()
+        agentTools.stopAll(wait: false)
         webProcessAvailable = false
         initialPageReady = false
         probeOutstanding = false
@@ -2967,6 +2975,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                                 in:nil,in:.page,completionHandler:nil)
     }
 
+    private func sendAgentEvent(_ event: [String: Any]) {
+        guard initialPageReady, webProcessAvailable else { return }
+        web?.callAsyncJavaScript("globalThis.__waffleAgentEvent?.(event);", arguments: ["event": event],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
     private func notifyWorkspaceWriterUnavailable() {
         guard let group = workspaceGroup, group.writer === self else { return }
         for peer in Self.editors where peer !== self && peer.workspaceGroup === group {
@@ -3617,6 +3631,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             if let runId = request["runId"] as? String { ExternalTools.shared.cancel(runId) }
             return
         }
+        if action == "agentCancel" {
+            if let turnId = request["turnId"] as? String { _ = agentTools.cancel(turnId) }
+            return
+        }
+        if action == "agentMcpReply" {
+            if let reqId = request["requestId"] as? String { _ = agentTools.mcpReply(reqId, response: request["response"]) }
+            return
+        }
         guard let id = request["id"] as? Int, currentRequest(id) else { return }
         switch action {
         case "butterDropTake": takeTypedDrop(id,request)
@@ -3689,6 +3711,18 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             do { try ExternalTools.shared.forget(request["toolId"] as? String ?? ""); reply(id, true) } catch { reply(id, error: error.localizedDescription) }
         case "externalToolChoose": chooseExternal(id, request)
         case "externalRun": runExternal(id, request["run"])
+        case "agentList": reply(id, agentTools.listing())
+        case "agentProbe": reply(id, agentTools.probe(request["paths"]))
+        case "agentForget":
+            do { try agentTools.forget(request["agentId"] as? String ?? ""); reply(id, true) } catch { reply(id, error: error.localizedDescription) }
+        case "agentChoose": chooseAgent(id, request)
+        case "agentStart":
+            do {
+                guard let spec = request["spec"] as? [String: Any] else { reply(id, error: "Invalid agent turn request."); return }
+                reply(id, try agentTools.start(spec))
+            } catch { reply(id, error: error.localizedDescription) }
+        case "agentSend":
+            reply(id, agentTools.sendStdin(request["turnId"] as? String ?? "", text: request["text"] as? String ?? ""))
         case "lanStart":
             lan.start(room: request["room"] as? String ?? "", salt: request["salt"] as? String ?? "", name: request["name"] as? String ?? "") { result in
                 DispatchQueue.main.async { switch result { case .success(let v): self.reply(id, v); case .failure(let e): self.reply(id, error: e.localizedDescription) } }
@@ -4007,34 +4041,56 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
-    // run:external (ExternalTools.swift): the user picks the program or confirms a detected path, and
-    // approves it per extension version before its first run (any undeclared argument asks again).
-    private func chooseExternal(_ id: Int, _ request: [String: Any]) {
-        let tool = request["toolId"] as? String ?? "", name = String((request["name"] as? String ?? "").prefix(80))
-        let label = name.isEmpty ? tool : name
+    // Shared native binary confirmation / file-picker dialog for ExternalTools and AgentTools.
+    private func chooseBinary(_ id: Int, _ request: [String: Any], idKey: String, validId: (String) -> Bool,
+                              invalidIdError: String, isExecutable: (String) -> Bool, notFoundError: String,
+                              confirmTitle: (String) -> String, confirmButton: String, pickerMessage: (String) -> String,
+                              save: @escaping (String, String, String) throws -> Any) {
+        let itemId = request[idKey] as? String ?? "", name = String((request["name"] as? String ?? "").prefix(80))
+        let label = name.isEmpty ? itemId : name
         let store = { (path: String) in
-            do { self.reply(id, try ExternalTools.shared.choose(tool, name: name, path: path)) } catch { self.reply(id, error: error.localizedDescription) }
+            do { self.reply(id, try save(itemId, name, path)) } catch { self.reply(id, error: error.localizedDescription) }
         }
-        guard ExternalTools.matches(ExternalTools.toolPattern, tool) else { reply(id, error: "Invalid external tool."); return }
+        guard validId(itemId) else { reply(id, error: invalidIdError); return }
         if let path = request["path"] as? String {
-            guard ExternalTools.executable(path) != nil else { reply(id, error: "That program was not found."); return }
+            guard isExecutable(path) else { reply(id, error: notFoundError); return }
             let alert = NSAlert()
-            alert.messageText = "Use this program for " + label + "?"
+            alert.messageText = confirmTitle(label)
             alert.informativeText = path
-            alert.addButton(withTitle: "Use")
+            alert.addButton(withTitle: confirmButton)
             alert.addButton(withTitle: "Cancel")
-            alert.beginSheetModal(for: window) { $0 == .alertFirstButtonReturn ? store(path) : self.reply(id) }
+            alert.beginSheetModal(for: window) {
+                guard self.currentRequest(id) else { return }
+                $0 == .alertFirstButtonReturn ? store(path) : self.reply(id)
+            }
             return
         }
         let panel = NSOpenPanel()
-        panel.message = "Choose the " + label + " program"
+        panel.message = pickerMessage(label)
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         panel.beginSheetModal(for: window) { response in
+            guard self.currentRequest(id) else { return }
             if response == .OK, let url = panel.url { store(url.path) } else { self.reply(id) }
         }
+    }
+
+    private func chooseExternal(_ id: Int, _ request: [String: Any]) {
+        chooseBinary(id, request, idKey: "toolId", validId: { ExternalTools.matches(ExternalTools.toolPattern, $0) },
+                     invalidIdError: "Invalid external tool.", isExecutable: { ExternalTools.executable($0) != nil },
+                     notFoundError: "That program was not found.", confirmTitle: { "Use this program for " + $0 + "?" },
+                     confirmButton: "Use", pickerMessage: { "Choose the " + $0 + " program" },
+                     save: { try ExternalTools.shared.choose($0, name: $1, path: $2) })
+    }
+
+    private func chooseAgent(_ id: Int, _ request: [String: Any]) {
+        chooseBinary(id, request, idKey: "agentId", validId: { AgentTools.matches(AgentTools.agentIdPattern, $0) },
+                     invalidIdError: "Invalid local CLI id.", isExecutable: { AgentTools.executable($0) != nil },
+                     notFoundError: "That local CLI binary was not found.", confirmTitle: { "Pin local CLI binary for " + $0 + "?" },
+                     confirmButton: "Pin", pickerMessage: { "Choose the " + $0 + " CLI binary" },
+                     save: { try self.agentTools.choose($0, name: $1, path: $2) })
     }
 
     private func runExternal(_ id: Int, _ value: Any?) {
@@ -4578,6 +4634,10 @@ private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUID
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--folder-mcp" {
     exit(runFolderMCP(CommandLine.arguments[2]))
+}
+
+if CommandLine.arguments.dropFirst().first == "--mcp-stdio" {
+    exit(AgentTools.runMcpStdio())
 }
 
 if CommandLine.arguments.dropFirst().first == "--waffle-update-worker" {

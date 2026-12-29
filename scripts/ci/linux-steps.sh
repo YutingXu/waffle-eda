@@ -169,7 +169,7 @@ case $step in
     run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
     run "native/tests/lan_relay.py" python3 native/tests/lan_relay.py --target linux
     run "native/tests/project_journal.py" env WAFFLE_SKIP_WINDOWS=1 python3 native/tests/project_journal.py
-    for t in git_head host_state source_copies external_tools power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
+    for t in git_head host_state source_copies external_tools agent_tools power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py

@@ -61,11 +61,35 @@ def _text(value, limit):
 
 def executable(path):
     """True for an absolute path to a regular executable file (not a folder)."""
+    if not isinstance(path, str) or not path or "\0" in path or len(path) >= 4096:
+        return False
     try:
         p = Path(path)
         return p.is_absolute() and p.is_file() and os.access(p, os.X_OK)
     except (OSError, ValueError):
         return False
+
+
+def write_private_json(path, data, indent=1, atomic=True):
+    """Write JSON to a 0o600 file (atomically via temp-file + replace when atomic=True)."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=indent).encode("utf-8")
+    dest = target.with_suffix(target.suffix + ".tmp") if atomic else target
+    fd = os.open(str(dest), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+            f.flush()
+    except Exception:
+        if atomic:
+            try:
+                os.unlink(str(dest))
+            except OSError:
+                pass
+        raise
+    if atomic:
+        os.replace(str(dest), str(target))
 
 
 class Store:
@@ -86,11 +110,7 @@ class Store:
                 "approvals": [a for a in approvals if isinstance(a, str)][:2000]}
 
     def _write(self, data):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        write_private_json(self.path, data, indent=1, atomic=True)
 
     def listing(self):
         with self.lock:

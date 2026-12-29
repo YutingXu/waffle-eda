@@ -97,9 +97,10 @@
   const random = wk && channel === wk ? window.crypto?.getRandomValues?.bind(window.crypto) : undefined;
   const bytes = Uint8Array, hex = "0123456789abcdef";
   const untimedRequests = new Set(["supportDiagnostics", "inputDiagnostics", "crashHistory", "macShortcutGlyphs",
-    "recentFiles", "folderStatus", "folderLocalState", "recalledImportExport", "notebookDropTarget", "notebookDropCancel"]);
+    "recentFiles", "folderStatus", "folderLocalState", "recalledImportExport", "notebookDropTarget", "notebookDropCancel",
+    "agentList", "agentProbe", "agentSend"]);
   const dialogRequests = new Set(["open", "pick", "chooseProjectFolder", "chooseLibraryFolder", "externalToolChoose",
-    "folderPickAsset", "folderResolve", "nativeMemberExportCopy", "installProjectArchive", "folderConvertSibling",
+    "agentChoose", "folderPickAsset", "folderResolve", "nativeMemberExportCopy", "installProjectArchive", "folderConvertSibling",
     "reselectImportSave", "importSaveChoice", "writeImportExport", "export", "exportBinaryCopy", "printPDF"]);
   let next = window.__waffleBridgeRequestBase || 0;
   function request(action, payload = {}, verificationNonce, measure = true) {
@@ -429,6 +430,7 @@
     if (message.type === "waffleLink") return window.__waffleOpenLink(message.url);
     if (message.type === "workspaceWindow") return window.__waffleWorkspaceEvent(message.event);
     if (message.type === "toolWindow") return window.__waffleToolWindowEvent(message.event);
+    if (message.type === "agentEvent") return dispatchAgentEvent(message.event);
     if (message.type === "lanSocket") return lanSocketEvent(message);
     if (message.type === "copyNativeDocuments") {
       if (typeof message.error === "string") return globalThis.WaffleNavHost?.info(message.error);
@@ -475,6 +477,15 @@
     else if (m.event === "close") { lanSockets.delete(m.socket); s.open = false; s.onclose?.(); }
   }
   window.__waffleFolderChanged = detail => window.dispatchEvent(new CustomEvent("folderChanged", {detail}));
+  const probePaths = paths => Array.isArray(paths) ? paths.filter(p => typeof p === "string").slice(0, 16) : [];
+  const choosePayload = (key, o) => ({[key]: String(o?.id ?? ""), name: String(o?.name ?? "").slice(0, 80), ...(typeof o?.path === "string" ? {path: o.path} : {})});
+  const agentListeners = new Set();
+  function dispatchAgentEvent(ev) {
+    for (const fn of [...agentListeners]) {
+      try { fn(ev); } catch (error) { queueMicrotask(() => { throw error; }); }
+    }
+  }
+  window.__waffleAgentEvent = dispatchAgentEvent;
   const GIT_QUERIES = new Set(["createBranch","refs","status","log","fileLog","projectLog","projectBlobs","folderRevisions","read","mergeBase","blameLog","patches","installMergeDriver","mergeDriverPlan","lfsStatus","lfsLocks","lfsLock","lfsUnlock","commitPlan","commitStaged"]);
   const sourceOps = new Set(["projectLog", "projectBlobs", "sourceRevision", "sourceLog"]);
   const historyFiles = new WeakMap();
@@ -995,16 +1006,28 @@
     },
     linkRecentProjects(projectId){return request("linkRecentProjects",{projectId});},
     async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true})).map(makeFile);},
-    // run:external (app/external-tools.js): programs the user chose in a native picker, or a detected path
-    // they confirmed in a native dialog. The page names a tool id, never a program path to run; the host
-    // keeps the paths, asks once per program and extension with the exact command, and runs it without a
-    // shell in a temporary folder (native/external_tools.py, native/macos/ExternalTools.swift).
+    // run:external (app/external-tools.js) and local CLI agents (native/agent_tools.py, AgentTools.swift, AgentTools.cs):
+    // isolated stores, native binary confirmation, no shell.
     externalToolList(){return request("externalToolList");},
-    externalToolProbe(paths){return request("externalToolProbe",{paths:Array.isArray(paths)?paths.filter(p=>typeof p==="string").slice(0,16):[]});},
-    externalToolChoose(o){return request("externalToolChoose",{toolId:String(o?.id||""),name:String(o?.name||"").slice(0,80),...(typeof o?.path==="string"?{path:o.path}:{})});},
-    externalToolForget(id){return request("externalToolForget",{toolId:String(id)});},
+    externalToolProbe(paths){return request("externalToolProbe",{paths:probePaths(paths)});},
+    externalToolChoose(o){return request("externalToolChoose",choosePayload("toolId",o));},
+    externalToolForget(id){return request("externalToolForget",{toolId:String(id??"")});},
     externalRun(run){return request("externalRun",{run:JSON.parse(JSON.stringify(run))});},
-    externalCancel(runId){channel.postMessage(JSON.stringify({action:"externalCancel",runId:String(runId)}));return true;},
+    externalCancel(runId){send(stringify({action:"externalCancel",runId:String(runId??"")}));return true;},
+    agentAvailable: true,
+    agentList(){return request("agentList");},
+    agentProbe(paths){return request("agentProbe",{paths:probePaths(paths)});},
+    agentChoose(o){return request("agentChoose",choosePayload("agentId",o));},
+    agentForget(id){return request("agentForget",{agentId:String(id??"")});},
+    agentStart(spec){return request("agentStart",{spec:spec??null});},
+    agentSend(turnId,text){return request("agentSend",{turnId:String(turnId??""),text:String(text??"")});},
+    agentCancel(turnId){send(stringify({action:"agentCancel",turnId:String(turnId??"")}));return true;},
+    agentMcpReply(requestId,response){send(stringify({action:"agentMcpReply",requestId:String(requestId??""),response}));return true;},
+    onAgentEvent(fn){
+      if(typeof fn!=="function")return ()=>{};
+      agentListeners.add(fn);
+      return ()=>{agentListeners.delete(fn);};
+    },
     aiCredential(operation, provider){return request("aiCredential",{operation,provider});},
     // macOS and Linux issue opaque grants from their folder pickers. Every path below is relative.
     ...(!webview ? {

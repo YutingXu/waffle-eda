@@ -60,7 +60,7 @@ if [[ ${HARNESS_UPDATE_BUILD:-} == 1 ]]; then
 fi
 compile_harness() {
   xcrun swiftc -swift-version 5 -target "$1-apple-macos13.0" -module-cache-path $OUT/cache \
-  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $updater $H/update.swift $H/screen.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
+  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/AgentTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $updater $H/update.swift $H/screen.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
   $H/memory-probes.swift $H/gpu-restart.swift $OUT/main.swift -o "$2"
 }
 if [[ ${HARNESS_UPDATE_BUILD:-} == 1 ]]; then

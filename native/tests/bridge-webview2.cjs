@@ -529,6 +529,15 @@ async function main() {
   assert.equal(load().window.WaffleHost.mcpServerPath, undefined);
   assert.equal(load({mcpServerPath: "C:\\Waffle\\mcp\\server.py"}).window.WaffleHost.mcpServerPath, "C:\\Waffle\\mcp\\server.py");
   assert.equal(load({top: false, mcpServerPath: "C:\\Waffle\\mcp\\server.py"}).window.WaffleHost, undefined);
+  // WebView2 agentEvent routing through chrome.webview messages
+  const agentEvents = [];
+  const offAgent = api.onAgentEvent(ev => agentEvents.push(ev));
+  host({type: "agentEvent", event: {type: "mcp_request", turnId: "t1", requestId: "t1:1", message: {jsonrpc: "2.0", id: 1, method: "initialize"}}});
+  assert.equal(agentEvents.length, 1);
+  assert.equal(agentEvents[0].requestId, "t1:1");
+  offAgent();
+  host({type: "agentEvent", event: {type: "exit", turnId: "t1", code: 0}});
+  assert.equal(agentEvents.length, 1, "unsubscribed listener stops receiving agentEvent");
   await notebookDrops();
   await performanceBoundaries();
   console.log("Passed GTK/WebView2 launch and WebView2 bridge, including ownership of delayed native drops.");
