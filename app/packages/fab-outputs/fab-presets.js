@@ -369,13 +369,16 @@ globalThis.WaffleFabPresets = (() => {
       fail("This fab plan no longer matches the board. Preview the changes again.");
   }
   const definitions = project => new Map((project?.library || []).map(d => [d.id, d]));
+  // A board has the records of one choice: a fab profile that is not made from this preset goes when the preset is applied,
+  // as another house's preset goes with a profile (fab-profiles.js record).
+  const ofAnother = (doc, p) => { const F = globalThis.WaffleFabProfiles, id = doc.fabProfile?.id; return !!id && (F ? F.get(id)?.preset?.id : id) !== p.id; };
   function plan(project, doc, id, o = {}) {
     const p = typeof id === "string" ? get(id) : id;
     if (!p) fail("Unknown fab preset " + id + ".");
     if (!project || doc?.kind !== "pcb") fail("Choose a board layout in this project.");
     const defs = o.defs || definitions(project);
     const rules = rulesPlan(project, doc, p, o.unit, o.mode), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p, o.unit);
-    const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record);
+    const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record) && !ofAnother(doc, p);
     const noop = rules.same && (!stack || !stack.ok || stack.same) && recordSame;
     return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p, stack, o.unit), unverified: unverified(p), noop,
       summary: summaryOf(rules, stack, recordSame)}, o.unit);
@@ -425,8 +428,7 @@ globalThis.WaffleFabPresets = (() => {
     const moved = pl.stack?.ok && !pl.stack.same ? ST().apply(doc, defs, pl.stack.result, touched) : 0;
     doc.fabPreset = pl.record;
     touched?.push({doc, items: [], fields: true});
-    const F = globalThis.WaffleFabProfiles;
-    if (doc.fabProfile && F && !F.get(doc.fabProfile.id)) delete doc.fabProfile;
+    if (ofAnother(doc, pl.preset)) delete doc.fabProfile;
     return {changed: true, summary: pl.summary, preset: pl.preset.id, moved};
   }
   // The board's recorded preset against the loaded data: {recorded, current, outdated, plan} or null.

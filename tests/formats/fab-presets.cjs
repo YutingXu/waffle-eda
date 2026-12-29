@@ -108,6 +108,21 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   assert.ok(unbound.rules);
   assert.throws(() => F.install(detached, unbound, q), /plan/);
 }
+// One choice of a fab at a time: a preset, a variant without a profile of its own and a plain profile each take the others' records away,
+// and what the DFM check and the layer stack read of them.
+{
+  const p = sample(), doc = boardOf(p), F = WaffleFabProfiles, defs = defsOf(p);
+  const ids = () => [doc.fabPreset?.id, doc.fabProfile?.id, FP.limits(doc)?.preset];
+  const profile = id => { F.install(doc, F.applyProfile(doc, id, {project: p}), p); return ids(); }, preset = id => { FP.apply(p, doc, id, {defs}); return ids(); };
+  assert.deepEqual(preset("jlcpcb-4l"), ["jlcpcb-4l", undefined, "jlcpcb-4l"]);
+  assert.deepEqual(profile("jlcpcb-4l"), ["jlcpcb-4l", "jlcpcb-4l", "jlcpcb-4l"], "a preset keeps the profile made from it");
+  assert.deepEqual(preset("jlcpcb-4l-3313"), ["jlcpcb-4l-3313", undefined, "jlcpcb-4l-3313"]);
+  assert.deepEqual(profile("oshpark-2l"), [undefined, "oshpark-2l", undefined]);
+  assert.deepEqual(preset("jlcpcb-4l-3313"), ["jlcpcb-4l-3313", undefined, "jlcpcb-4l-3313"]);
+  // A board of an older version with the records of two is not on either.
+  doc.fabProfile = {id: "oshpark-2l"};
+  assert.equal(FP.plan(p, doc, "jlcpcb-4l-3313", {defs}).noop, false); assert.equal(F.recorded(doc, F.get("oshpark-2l"), []).limits, false);
+}
 // A stack edit must still be legal at commit, even if the stack itself did not change.
 for (const source of ["track", "footprint"]) {
   const p = sample(), doc = boardOf(p), id = "jlcpcb-2l";

@@ -318,7 +318,8 @@ globalThis.WaffleFabProfiles = (() => {
     microviaDrill:p.microviaDrill ?? null, annularRing:p.annularRing, edgeClearance:p.edgeClearance ?? null,
     blind:!!p.blind, buried:!!p.buried, microvia:!!p.microvia, viaInPad:!!p.viaInPad, backdrill:!!p.backdrill});
   const templatesOf = (board, p) => (board.viaTemplates?.list || []).filter(t => String(t.id).startsWith("fab-" + p.id + "-"));
-  // A profile's via templates and its limits, on the board.
+  const otherPreset = (board, p) => !!board.fabPreset && board.fabPreset.id !== p.preset?.id;
+  // A profile's via templates and its limits, on the board, in place of another house's preset.
   function record(board, p, templates) {
     const VS = globalThis.WaffleViaStack;
     if (VS && templates.length) {
@@ -328,12 +329,13 @@ globalThis.WaffleFabProfiles = (() => {
       if (!lib.defaults.via || !VS.find(board, lib.defaults.via)) lib.defaults.via = templates[0].id;
     }
     board.fabProfile = limitsOf(p);
+    if (otherPreset(board, p)) delete board.fabPreset;
     return board;
   }
   // Whether the board has them already: {limits, templates}.
   function recorded(board, p, templates) {
     const has = templatesOf(board, p), same = (a, b) => Object.keys(b).every(k => JSON.stringify(a?.[k] ?? null) === JSON.stringify(b[k] ?? null));
-    return {limits:same(board.fabProfile, limitsOf(p)), templates:!templates.length || has.length === templates.length && templates.every((t, i) => same(has[i], t))};
+    return {limits:same(board.fabProfile, limitsOf(p)) && !otherPreset(board, p), templates:!templates.length || has.length === templates.length && templates.every((t, i) => same(has[i], t))};
   }
 
   // ---------------------------------------------------------------- comparing a board

@@ -147,7 +147,9 @@ globalThis.WaffleFabProfilesUI = (() => {
     if (ctx.isCurrent?.() === false) return null;
     const unit = Waffle.units.normal(ctx.project?.units), view = detailView(ctx, K, unit);
     const recorded = P().update(ctx.project, doc, {defs: ctx.defs});
-    let list = items(), current = list.find(x => x.preset && x.preset.id === doc.fabPreset?.id) || list.find(x => x.profile && x.profile.id === doc.fabProfile?.id) || list[0];
+    // The one in use: the preset, or on a board that has only the fab profile of one, that.
+    const applied = x => ctx.doc.fabPreset ? x.preset?.id === ctx.doc.fabPreset.id : !!x.profile && x.profile.id === F().get(ctx.doc.fabProfile?.id)?.id;
+    let list = items(), current = list.find(applied) || list[0];
     let plan = null;
     const say = text => d.update({status: text || null}), fail = e => d.update({status: K.statusLine(e.message, {tone: "danger"})});
 
@@ -198,8 +200,6 @@ globalThis.WaffleFabProfilesUI = (() => {
     body.append(side, main);
     const selectedRow = () => lists.querySelector(".ui-row[aria-selected=true]"), focusRow = () => selectedRow()?.focus({preventScroll: true});
     const tier = p => { const t = val(p.costTier) || "base"; return t === "base" ? "Lowest-cost options" : t === "extra" ? "Extra-cost option" : "Standard option"; };
-    // A board of an older version may carry only the fab profile of a preset.
-    const applied = x => x.preset && ctx.doc.fabPreset?.id === x.preset.id || !!x.profile && ctx.doc.fabProfile?.id === x.profile.id;
     // Each group is a K.list picker (its keys: one tab stop, arrows, Enter or Space or a press picks).
     function paintList() {
       const groups = new Map();
