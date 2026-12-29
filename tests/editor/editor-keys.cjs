@@ -27,7 +27,7 @@ key("v");key("d");assert.equal(last(),"fit-document");
 key("m");key("m");assert.equal(last(),"move-object");
 const pcb={...state,documentId:"b",kind:"pcb"};
 key("p");key("t",{},pcb);assert.equal(last(),"move-object","editor switch clears pending command");
-assert.match(hints.at(-1),/^Tools · R Length tuning   I Diff pair tuning   G Polygon pours…   W Swap…/,"T opens the Tools sequence on boards");key("Escape",{},pcb);assert.equal(last(),"prefix-cancel");
+assert.match(hints.at(-1),/^Tools · R Interactive length tuning   I Interactive diff pair length tuning   G Polygon pours…   W Swap…/,"T opens the Tools sequence on boards");key("Escape",{},pcb);assert.equal(last(),"prefix-cancel");
 for(const [prefix,k,a] of [["p","v","via"],["p","t","route"],["p","c","library"],["p","s","label"],["d","r","rules"],["v","f","fit-objects"]]){
   key(prefix,{},pcb);key(k,{},pcb);assert.equal(last(),a);
 }

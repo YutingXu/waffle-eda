@@ -1,6 +1,6 @@
 "use strict";
 
-// File › Export › Altium Project. The worker returns the actual ASCII design files;
+// File › Export › Altium project. The worker returns the actual ASCII design files;
 // the editor only presents the review and packages their original encoded bytes.
 globalThis.WaffleAltiumProjectExport = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);

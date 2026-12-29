@@ -4,6 +4,12 @@ globalThis.WaffleNavCommon = (() => {
   const A = () => globalThis.Waffle;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
 
+  // data-scope on a menu row or a tool: the kinds of document it serves, separated by spaces. Without one it serves all.
+  const inScope = (scope, kind) => !scope || !kind || scope.split(" ").includes(kind);
+  // What a kind of document is called, and its icon: the tabs, the project tree, Quick search, the spoken document kind.
+  const DOCUMENT_KINDS = {schematic: ["Schematic", "#i-schematic"], pcb: ["Board layout", "#i-board"], panel: ["Panel", "#i-panel"], drawing: ["Drawing", "#i-drawing"]};
+  const documentName = kind => DOCUMENT_KINDS[kind]?.[0] || kind, documentIcon = kind => DOCUMENT_KINDS[kind]?.[1] || "#i-schematic";
+
   // DOM
   function elementIn(doc, tag, text, cls, classFirst = false) {
     const node = doc.createElement(tag);
@@ -155,7 +161,7 @@ globalThis.WaffleNavCommon = (() => {
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
   function syncPaletteScopes(d) {
-    const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || (d.dataset.mode === "insert" ? "insert" : "");
+    const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || "";
     for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
       tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === scope));
     }
@@ -175,7 +181,7 @@ globalThis.WaffleNavCommon = (() => {
     d.dataset.mode = entryMode;
     d.toggleAttribute("data-palette-commands",entryMode === "command");
     const scopes = new Set(["find", "files", "library"]);
-    const scoped = scopes.has(entrance) ? entrance : "";
+    const scoped = insert ? "insert" : scopes.has(entrance) ? entrance : "";
     if (scoped) d.dataset.paletteScope = scoped; else delete d.dataset.paletteScope;
     syncPaletteScopes(d);
     const v = globalThis.visualViewport;
@@ -190,9 +196,7 @@ globalThis.WaffleNavCommon = (() => {
       v.addEventListener("scroll",d.fitPaletteViewport);
     }
     d.fitPaletteViewport?.();
-    input.value = insert || scoped || entryMode === "command" ? "" : entrance;
-    const clearBtn = d.querySelector(".nav-palette-clear");
-    if (clearBtn) clearBtn.hidden = !input.value;
+    input.value = scoped || entryMode === "command" ? "" : entrance;
     if (!d.open) d.showModal();
     else input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length, input.value.length);
@@ -202,7 +206,7 @@ globalThis.WaffleNavCommon = (() => {
     else {
       const earlyScope = new AbortController();
       const clear = event => {
-        if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope && d.dataset.mode !== "insert") return;
+        if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope) return;
         if (event.type === "keydown" && (event.key !== "Backspace" || input.value)) return;
         event.preventDefault();
         d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
@@ -217,19 +221,12 @@ globalThis.WaffleNavCommon = (() => {
         })) event.stopPropagation();
         else clear(event);
       }, options);
-      input.addEventListener("input", () => {
-        if (clearBtn) clearBtn.hidden = !input.value;
-      }, options);
-      clearBtn?.addEventListener("click", () => {
-        if (!d.open || d.paletteRequest !== request) return;
-        input.value = ""; clearBtn.hidden = true; input.focus({preventScroll:true});
-      }, options);
+      d.querySelector(".nav-palette-close")?.addEventListener("click", () => d.close(), options);
       d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
         const tab = event.target.closest?.("[data-palette-filter]");
         if (!tab || !d.open || d.paletteRequest !== request) return;
         const next = tab.dataset.paletteFilter;
         if (input.value && /^[@>:]/.test(input.value)) input.value = input.value.slice(1).trimStart();
-        if (clearBtn) clearBtn.hidden = !input.value;
         d.toggleAttribute("data-palette-commands", next === "commands");
         if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
         d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
@@ -330,36 +327,21 @@ globalThis.WaffleNavCommon = (() => {
   }
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
 
-  // Install menu items once into an existing menu (by data-menu), after an anchor action if given.
-  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false, checked = false} = {}) {
-    if (!hasDOM()) return null;
-    const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
-    if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
-    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
-    // Hidden at once on another kind of document: the command palette lists what is not hidden.
-    const kind = document.body.dataset.kind;
-    if (scope) { b.dataset.scope = scope; b.hidden = !!kind && scope !== kind; }
-    if (checkable) {
-      const state = String(!!checked);
-      b.dataset.checkable = "true";
-      b.setAttribute("aria-checked", state);
-      b.dataset.checked = state;
-    }
-    // integ-slot: index.html names a home for known items (<i data-slot>) inside the menu
-    // structure (submenus); the item takes the slot's short label. A slot in another menu
-    // (Window › Panels for the status-bar Panels menu) receives a copy.
-    const slot = document.querySelector('.menubar [data-slot="' + action + '"]');
-    if (slot && slot.closest(".work-menu") === list.closest(".work-menu")) {if (slot.dataset.label) b.textContent = slot.dataset.label; slot.before(b); return b;}
-    if (slot && !slot.parentElement.querySelector(':scope > [data-action="' + action + '"]')) {const copy = b.cloneNode(true); if (slot.dataset.label) copy.textContent = slot.dataset.label; slot.before(copy);}
-    const anchor = after && list.querySelector('[data-action="' + after + '"]');
-    const nodes = separator ? [el("hr"), b] : [b];
-    if (scope && separator) nodes[0].dataset.scope = scope;
-    if (anchor) anchor.after(...nodes); else list.append(...nodes);
-    return b;
+  // index.html lays the whole menu bar out. A row of a feature that can be off is hidden there until the feature is on.
+  function showMenuRow(action, on) {
+    if (hasDOM()) for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) b.hidden = !on;
   }
   function menuLabel(button) {
     return (button.dataset.label || [...button.childNodes]
       .filter(node => !/** @type {Element} */ (node).classList?.contains("ui-shortcut")).map(node => node.textContent).join("")).trim();
+  }
+  // What a menu, flyout, tool or list calls an action: the command registry's name for it (`whole`: the title, not its short
+  // form), or, for an action that is no keyboard command, the menu bar's own row.
+  function commandName(action, kind = document.body.dataset.kind || "schematic", whole = false) {
+    const K = globalThis.WaffleKeymap, command = K?.forAction?.(action);
+    if (command) return K.nameOf(command, kind, whole);
+    const row = /** @type {HTMLElement | null} */ (document.querySelector('.menubar [data-action="' + action + '"]'));
+    return row ? menuLabel(row) : action;
   }
   // Change an installed menu item's label, keeping its shortcut hint. Quick Search reads the menu text, so
   // a label it rewrote rebuilds the palette's command list.
@@ -486,8 +468,8 @@ globalThis.WaffleNavCommon = (() => {
     });
     return false;
   }
-  return {crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, floatNotice, rowHeight, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
+  return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+    toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, commandName, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};
 // The PCB List loads from its menu or rail button on first use.

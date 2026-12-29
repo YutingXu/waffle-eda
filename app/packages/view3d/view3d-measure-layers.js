@@ -1244,7 +1244,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
       if (bdBuf.i.length) {
         parts.push({
-          name: "Backdrill clearance bores",
+          name: "Back-drill clearance bores",
           kind: "backdrill-bore",
           side: "Multi",
           color: BACKDRILL_BORE_COLOR.slice(),

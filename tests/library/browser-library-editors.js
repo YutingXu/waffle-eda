@@ -2,7 +2,7 @@
 // The Library's editors and generators through their real dialogs (lib-editors): each main action does its own job,
 // an editor shows its unsaved mark in all four forms (footprint and symbol editor, as a dialog and as a document tab),
 // and every way of leaving an editor with unsaved changes asks the app's save question once, while a clean editor
-// leaves without asking: the dialog's Cancel and Escape, the tab's × and Escape, Re-open in IPC wizard… and a project
+// leaves without asking: the dialog's Cancel and Escape, the tab's × and Escape, IPC footprint wizard… and a project
 // switch with an editor tab open. Node: node tests/library/browser-library-editors.js
 
 const assert = require("node:assert/strict");
@@ -30,7 +30,7 @@ module.exports = async function libraryEditors(browser) {
     // b3-16: Add to library and Add and place each commit once, with their own place flag.
     for (const [label, place] of [["Add to library", false], ["Add and place", true]]) {
       await page.evaluate(() => WaffleFootprintWizardUI.open({commit: record}));
-      const wizard = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
+      const wizard = page.getByRole("dialog", {name: "IPC footprint wizard"});
       await wizard.getByRole("button", {name: label, exact: true}).click();
       await wizard.waitFor({state: "detached"});
       assert.deepEqual((await commits()).map(c => c.place), [place], `${label} commits with place ${place}`);
@@ -189,16 +189,16 @@ module.exports = async function libraryEditors(browser) {
       assert.deepEqual(await commits(), [], `${what}: nothing was saved`);
     }
 
-    // Re-open in IPC wizard… on a wizard footprint: clean goes at once; dirty asks first, and Save saves before it goes.
+    // IPC footprint wizard… on a wizard footprint: clean goes at once; dirty asks first, and Save saves before it goes.
     const wizardDef = await page.evaluate(() => { const d = WaffleFootprintWizard.generate(WaffleFootprintWizard.defaults("gullwing", "SOIC-8")); d.id = Waffle.id(); return d; });
     for (const dirty of [false, true]) {
       await page.evaluate(def => { window.ed = WaffleFootprintEditor.open({def, library: [], commit: record, reopenWizard: d => commits.push({reopened: d.name})}); }, wizardDef);
       if (dirty) await touch();
-      await page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
+      await page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "IPC footprint wizard…", exact: true}).click();
       if (dirty) { await question.waitFor(); assert.equal(await asked(), 1); await answer("Save"); }
       await page.waitForFunction(() => !ed.dialog.open);
       const done = await commits();
-      assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `Re-open in IPC wizard… ${dirty ? "after Save" : "clean"}`);
+      assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `IPC footprint wizard… ${dirty ? "after Save" : "clean"}`);
       await page.evaluate(() => document.querySelector("dialog.fw-dialog[open]")?.close());
     }
     // A clean handoff uses the latest symbol metadata. Batch creates independent
@@ -209,9 +209,9 @@ module.exports = async function libraryEditors(browser) {
       window.ed = WaffleLibraryPanelUI.openFootprintEditor(ctx, def);
       WaffleLibraryPanelUI.commitDef(ctx, {...def, description: "Edited on the symbol tab"});
     }, wizardDef);
-    const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
+    const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "IPC footprint wizard…", exact: true}).click();
     await reopen();
-    const ipc = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
+    const ipc = page.getByRole("dialog", {name: "IPC footprint wizard"});
     await ipc.getByRole("button", {name: "Batch…"}).click();
     const batch = page.getByRole("dialog", {name: "Batch footprints"});
     await batch.getByRole("textbox", {name: "Footprint specs (CSV)"}).fill("family,preset,id\nchip,0805," + wizardDef.id + "\ngullwing,SOIC-8," + wizardDef.id);

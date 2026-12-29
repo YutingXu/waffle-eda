@@ -175,7 +175,7 @@ function makeFabProject() {
   assert(tab.head.includes("Details"), "drill table includes Details column for slots/backdrills");
   assert.equal(tab.rows.length, G.drill.length + G.backdrillGroups.length, "drill table renders primary + backdrill rows");
   assert(tab.rows.some(r => /slot/.test(r[1]) && /45°/.test(r[6])), "slot dimensions and angle appear in table");
-  assert(tab.rows.some(r => /Backdrill \(Bottom\)/.test(r[3]) && /Stop L2/.test(r[6]) && /stub ≤0\.20 mm/.test(r[6]) && /depth/.test(r[6])),
+  assert(tab.rows.some(r => /Back-drill \(Bottom\)/.test(r[3]) && /Stop L2/.test(r[6]) && /stub ≤0\.20 mm/.test(r[6]) && /depth/.test(r[6])),
     "backdrill stop layer, stub, and depth appear in table");
   assert(tab.foot[4].includes("+2 BD"), "footer counts primary holes and backdrills");
 }
@@ -449,7 +449,7 @@ function makeFabProject() {
   assert(svg.includes('<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 1190.55 841.89">'), "A3 landscape SVG via WafflePDF.svg");
   assert(svg.includes("DRILL TABLE"), "SVG contains Drill Table");
   assert(svg.includes("L1-L4") && svg.includes("L1-L2") && svg.includes("L2-L3"), "SVG contains layer pairs");
-  assert(svg.includes("Backdrill (Bottom)") && svg.includes("Stop L2"), "SVG contains backdrill details");
+  assert(svg.includes("Back-drill (Bottom)") && svg.includes("Stop L2"), "SVG contains backdrill details");
   assert(svg.includes("slot"), "SVG contains slotted holes");
   assert(svg.includes("GRAPHICAL STACKUP LEGEND"), "SVG contains Graphical Stackup Legend");
   assert(svg.includes("0.5 oz") && svg.includes("1 oz"), "SVG contains copper weights");
@@ -626,10 +626,10 @@ function makeFabProject() {
   // Drill table layerPairs: false hides Layer Pair column WITHOUT dropping backdrills or slots; compact: true preserves them too
   const noPairs = FAB.drillTableData(G, {layerPairs: false});
   assert(!noPairs.head.includes("Layer Pair"), "layerPairs: false hides Layer Pair column");
-  assert(noPairs.rows.some(r => /Backdrill/.test(r.join(" "))), "layerPairs: false keeps backdrills");
+  assert(noPairs.rows.some(r => /Back-drill/.test(r.join(" "))), "layerPairs: false keeps backdrills");
   assert(noPairs.rows.some(r => /slot/.test(r.join(" "))), "layerPairs: false keeps slot geometry");
   const compactTab = FAB.drillTableData(G, {compact: true});
-  assert(compactTab.rows.some(r => /Backdrill/.test(r.join(" "))), "compact: true keeps backdrills");
+  assert(compactTab.rows.some(r => /Back-drill/.test(r.join(" "))), "compact: true keeps backdrills");
   assert(compactTab.rows.some(r => /slot/.test(r.join(" "))), "compact: true keeps slot geometry");
 
   // Microvia-only board does NOT duplicate blind + microvia bars for identical span L1-L2

@@ -372,7 +372,8 @@ globalThis.WaffleKeymap = (() => {
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press {mirror-x} or {mirror-y}.",f=>f.kind!=="schematic"||some(f)||f.held],
-    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor],
+    importData:["This project has no retained import data.",f=>f.importData]
   };
   // What is wrong with the reach, the need, the edits or the repeat that a command states, here, in a module or in an
   // extension's manifest, or "".
@@ -529,11 +530,12 @@ globalThis.WaffleKeymap = (() => {
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
-    // Both retired extension commands used to appear in Keyboard Shortcuts.
-    for(const alias of ["calculators.show","calculators.compute"])if(next.has(alias)){
-      const own=next.get("calculators")||{list:[],set:preset},bindings=own.add||own.list;
-      bindings.push(...without(next.get(alias).list,bindings));
-      next.set("calculators",own);next.delete(alias);
+    // Commands that are gone, whose changed keys now belong to the one that does the same: those added, and those of its own removed.
+    for(const [alias,id,...keys] of [["calculators.show","calculators"],["calculators.compute","calculators"],["cheatsheet","shortcuts","Mod+?","Mod+Shift+/"]])if(next.has(alias)){
+      const gone=next.get(alias),had=keys.map(key=>({key,when:""})),own=next.get(id)||{list:[],add:[],remove:[],set:preset},bindings=own.add||own.list;
+      bindings.push(...without(gone.add||without(gone.list,had),bindings));
+      own.remove?.push(...gone.remove||without(had,gone.list));
+      next.set(id,own);next.delete(alias);
     }
     presetName=preset;user=next;bindingRevision++;
     for(const id of next.keys())if(!commands.has(id)&&!/^(?:menu|power):/.test(id))problems.push(id+": no command of this name is loaded. Its keys are kept.");
@@ -762,7 +764,11 @@ globalThis.WaffleKeymap = (() => {
     const plain=n.path.map(ch=>(ch&15)?chordName(ch):names[ch>>4]).join(" ");
     return PREFIX_NAMES[plain]||n.path.map(chord=>chordName(chord,n.path.length>1)).join(", ");
   }
-  function labelOf(rec,kind){return rec.label||rec.command.short||rec.command.titles?.[kind]||rec.command.title;}
+  // A command's one name: `titles` for this kind of document, else its title; in a menu, flyout or tool bar, which say the
+  // rest, its `short` form (with the title's "…"). Everything that shows a command reads it here (WaffleNavCommon.commandName).
+  const nameOf=(c,kind,whole)=>c.titles?.[kind]||(whole||!c.short?c.title:c.short+(c.title.endsWith("…")?"…":""));
+  const forAction=action=>{const c=commands.get(action);if(c)return c;for(const x of commands.values())if(x.action===action&&x.param==null)return x;return null;};
+  const labelOf=(rec,kind)=>rec.label||nameOf(rec.command,kind);
   function hintText(n,s,c,accept){
     const parts=[];
     for(const k of n.kids){
@@ -1094,7 +1100,7 @@ globalThis.WaffleKeymap = (() => {
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
     target,needs,refusal,commandProblem,wholeProject,handsOver,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
-    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,forAction,nameOf,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

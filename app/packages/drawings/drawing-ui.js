@@ -658,28 +658,20 @@ globalThis.WaffleDrawingUI = (() => {
   }
 
   // ---------------------------------------------------------------- shell: Active Bar, tab, status
-  // Drawings get their own Active Bar tools (index.html, data-scope="drawing"; style.css hides the
-  // schematic and board ones), flyout groups, the drawing tab icon and the status-bar kind. All of
-  // it is set here, from this lazy module, so nothing eager grows.
+  // Drawings get their own Active Bar tools (index.html, data-scope="drawing") and flyout groups. What the
+  // tools show is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
-    "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
-    "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
-    "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
+    "drawing-view": [["drawing-view"], ["drawing-section"], ["drawing-detail"], ["drawing-break"]],
+    "drawing-dim-linear": [["drawing-dim-linear"], ["drawing-dim-radial"], ["drawing-dim-ordinate"]],
+    "drawing-text": [["drawing-text"], ["drawing-line"]]
   };
-  const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
-  const kindWord = () => { try { return tr ? tr("drawing.kind") : "Drawing"; } catch { return "Drawing"; } };
-  let shellBusy = false, lastKind = [0, 0];
+  let shellBusy = false;
   function shell() {
     if (!hasDOM() || shellBusy) return;
     shellBusy = true;
     try {
       const d = liveDoc();
-      for (const tab of document.querySelectorAll('[data-kind="drawing"] use[href="#i-schematic"]')) tab.setAttribute("href", "#i-drawing");
       if (d) {
-        // At most 8 rewrites a second, so another pass over the text (translation) can never ping-pong with it.
-        const k = document.getElementById("doc-kind"), word = kindWord(), now = Date.now();
-        if (now - lastKind[0] > 1000) lastKind = [now, 0];
-        if (k && k.textContent !== word && lastKind[1]++ < 8) k.textContent = word;
         const tv = document.getElementById("tool-value"), label = state.tool ? TOOLS[ACTION_OF[state.tool]]?.[2] || "" : "";
         if (tv && label && tv.textContent !== label) { tv.textContent = label; tv.title = "Active tool · Escape returns to Select"; }
       }
@@ -833,7 +825,7 @@ globalThis.WaffleDrawingUI = (() => {
     }
     const checks = {board: [["drillSymbols", "Drill symbols", true], ["caption", "Caption", true]], assembly: [["designators", "Designators", true], ["values", "Values", false], ["pads", "Pads", true], ["caption", "Caption", true]],
       isometric: [["caption", "Caption", true]], "drill-table": [["layerPairs", "Show layer pairs", false]], "layer-stack": [["overlay", "Overlay layers", false]],
-      "stackup-legend": [["spans", "Via / backdrill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
+      "stackup-legend": [["spans", "Via / back-drill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
       notes: [["flex", "Flex fabrication notes", false]], section: [["caption", "Caption", true]], detail: [["caption", "Caption", true]]}[v.type] || [];
     for (const [k, label, def] of checks) {
       const c = el("input"); c.type = "checkbox"; c.checked = v.options?.[k] ?? def; c.setAttribute("aria-label", label);
@@ -900,21 +892,6 @@ globalThis.WaffleDrawingUI = (() => {
   // ---------------------------------------------------------------- install
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("place", "drawing-view", "Drawing view…", {scope: "drawing"});
-    N?.menuItem?.("place", "drawing-section", "Section view", {scope: "drawing", after: "drawing-view"});
-    N?.menuItem?.("place", "drawing-detail", "Detail view", {scope: "drawing", after: "drawing-section"});
-    N?.menuItem?.("place", "drawing-break", "Break lines", {scope: "drawing", after: "drawing-detail"});
-    N?.menuItem?.("place", "drawing-dim-linear", "Linear dimension", {scope: "drawing", after: "drawing-break"});
-    N?.menuItem?.("place", "drawing-dim-radial", "Radial dimension", {scope: "drawing", after: "drawing-dim-linear"});
-    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate dimension", {scope: "drawing", after: "drawing-dim-radial"});
-    N?.menuItem?.("place", "drawing-callout", "Note callout", {scope: "drawing", after: "drawing-dim-ordinate"});
-    N?.menuItem?.("place", "drawing-table", "Table…", {scope: "drawing", after: "drawing-callout"});
-    N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
-    N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
-    N?.menuItem?.("place", "drawing-sheet", "Drawing sheet", {scope: "drawing", after: "drawing-line"});
-    N?.menuItem?.("place", "drawing-title-block", "Edit title block…", {scope: "drawing", after: "drawing-sheet"});
-    N?.menuItem?.("place", "drawing-templates", "Sheet templates…", {scope: "drawing", after: "drawing-title-block"});
-    N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
       host.addLiveTool?.(live);
@@ -930,12 +907,10 @@ globalThis.WaffleDrawingUI = (() => {
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
       host.on?.("document", () => { endDrag(true);state.sel = null; state.tool = null; state.pending = null; state.flash = null; shell(); });
       host.on?.("change", shell);
-      // The editor rewrites the status-bar kind, the tool readout and tab icons on refresh: keep the
-      // drawing's own (a microtask after each rewrite, only while a drawing is open).
-      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); });
-      for (const id of ["doc-kind", "tool-value"]) { const n = document.getElementById(id); if (n) watch.observe(n, {childList: true, characterData: true, subtree: true}); }
-      const tabs = document.querySelector('[role="tablist"]');
-      if (tabs) watch.observe(tabs, {subtree: true, attributes: true, attributeFilter: ["href", "data-kind"], childList: true});
+      // The editor rewrites the tool readout on refresh: keep the drawing's own (a microtask after each rewrite,
+      // only while a drawing is open).
+      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); }), readout = document.getElementById("tool-value");
+      if (readout) watch.observe(readout, {childList: true, characterData: true, subtree: true});
       new MutationObserver(() => { accent = null; }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "style", "class", "data-motion"]});
       // A drawing open before this module loaded: show it now.
       if (liveDoc()) refreshInspector();

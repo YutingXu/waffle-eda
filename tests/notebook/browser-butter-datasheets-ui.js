@@ -34,9 +34,9 @@ module.exports = async function datasheetsUI(browser) {
     const palette = page.locator("#palette[open]");
     await palette.waitFor();
     await palette.getByRole("combobox").fill(">Datasheet");
-    await palette.locator(".nav-palette-label", {hasText: "Panels: Datasheet"}).waitFor();
+    await palette.locator(".nav-palette-label", {hasText: "Datasheet reader"}).waitFor();
     const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
-    assert.ok(paletteLabels.includes("Panels: Datasheet"));
+    assert.ok(paletteLabels.includes("Datasheet reader"));
     assert.ok(paletteLabels.includes("Open datasheet PDF…"));
     assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
     await page.keyboard.press("Escape");
@@ -455,7 +455,7 @@ module.exports = async function datasheetsUI(browser) {
     // 14. Explicit false opt-out turns off datasheets cleanly.
     await page.evaluate(() => WafflePrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]:not([hidden])').count(), 0);
     assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
     assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
 

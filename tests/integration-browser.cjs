@@ -647,7 +647,7 @@ async function demoProjectWorkflow(browser){
     document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
   await waitForFunction(page,onDrawing);
   await page.locator("#project-name").click({button:"right"});
-  await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+  await waitFor(page.getByRole("menuitem",{name:"Add existing document to project…",exact:true}));
   assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
   await page.keyboard.press("Escape");
   const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});

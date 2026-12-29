@@ -169,7 +169,7 @@ globalThis.WaffleMergeUI = (() => {
     const drcSession = {};
     const copyIds = new Map();
     const resolved = () => M().resolve(result, choices, copyIds);
-    const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
+    const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save project writes it", run: () => applyResult().then(() => false)};
     const compareResult = async () => {
       try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
       return false;

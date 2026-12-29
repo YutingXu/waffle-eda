@@ -6,7 +6,7 @@ const editor=page=>page.getByRole("dialog",{name:"Rules and constraints",exact:t
 async function openRules(page){
   const item=page.locator('details[data-menu="design"]');
   await item.locator(":scope > summary").click();
-  await item.getByRole("menuitem",{name:"Rules…",exact:true}).click();
+  await item.getByRole("menuitem",{name:"Design rules…",exact:true}).click();
 }
 // A narrow Messages dock (the right dock) folds its header actions into ⋯ More message actions (messages.js).
 // The header refits whenever its content changes (check results arrive from the background workers), so

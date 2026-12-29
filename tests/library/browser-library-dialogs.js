@@ -332,7 +332,7 @@ module.exports = async function libraryDialogs(browser) {
     assert.equal(await onFilters(), true, "Escape gives the focus back to Filters");
     console.log("PASS Parameter filters: a value filters, Clear clears, × and Escape close to Filters");
 
-    // The Component library (Place › Component catalogue…): the New menu holds the four creation commands; a press on a
+    // The Component library (Place › Component library…): the New menu holds the four creation commands; a press on a
     // row selects it, Enter on it places it; Tab goes row → Place → the detail; Cancel and a press outside place nothing.
     const catalogue = async () => {
       await page.evaluate(async () => { const h = WaffleNavHost; await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id); h.act("library-catalogue"); });
@@ -346,7 +346,7 @@ module.exports = async function libraryDialogs(browser) {
     assert.equal(await focused(), "Search component library");
     await button(target, "New").click();
     await page.getByRole("menuitem").first().waitFor();
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC wizard…"]);
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC footprint wizard…"]);
     await page.keyboard.press("Escape");
     const capacitor = target.locator(".library-row").filter({hasText: "Capacitor"}).first();
     await capacitor.click();

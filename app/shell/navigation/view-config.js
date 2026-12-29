@@ -176,7 +176,7 @@ globalThis.WaffleViewConfig=(()=>{
     const tips={follow:"System colours follow the UI theme",standard:"Keep the standard canvas palette in every theme"};
     for(const b of seg.querySelectorAll(".ui-segment"))b.title=tips[b.value];
     body.append(K.section("Theme",{quiet:true},K.propRow("Canvas colours",seg),
-      K.propRow("",K.button("Appearance preferences",{variant:"quiet",size:"sm",run:()=>T.open?.()}))));
+      K.propRow("",K.button("Appearance preferences…",{variant:"quiet",size:"sm",run:()=>T.open?.()}))));
   }
   // What changes under the open panel shows in it: the theme's colours, and what another window changed ("reset").
   const follow=()=>{if(api.isOpen())render();};

@@ -854,7 +854,7 @@ globalThis.WaffleSymbolEditor = (() => {
       const s = section(pane, "Component");
       field(s, "Name", meta.name, v => change(() => { meta.name = String(v).trim(); }));
       field(s, "Prefix", meta.prefix, v => change(() => { meta.prefix = String(v).trim(); }));
-      field(s, "Default value", meta.value, v => change(() => { meta.value = v; }));
+      field(s, "Value", meta.value, v => change(() => { meta.value = v; }));
       field(s, "Description", meta.description, v => change(() => { meta.description = v; }));
       field(s, "Lifecycle", meta.state, v => change(() => { meta.state = v; }), {values: SH.lifecycleOptions()});
       const g = section(pane, "Gates and display modes", [K.iconButton("plus", "Add display mode", {size: "sm", run: () => change(() => { displayMode = addDisplayMode(model); })})]);

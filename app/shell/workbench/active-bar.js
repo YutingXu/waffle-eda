@@ -1,20 +1,17 @@
 "use strict";
 // Active Bar tooltips and flyout gestures; the flyout and custom bars are lazy (active-bar-menu.js, bars.js).
 globalThis.WaffleActiveBar = (() => {
-  // Rows in each built-in tool group: [action, label, scope?]
+  // Rows in each built-in tool group: [action, scope?, whole?]; the registry names them, whole where its short form needs the menu.
   const GROUPS = {
-    select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move object"], ["select-all", "Select all"], ["deselect", "Deselect all"]],
-    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon pour", "pcb"], ["pcb-pour-cutout", "Polygon pour cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / logo from image…", "pcb"],
-      ["via-fence", "Via fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net label", "schematic"],
-      ["sch-power", "Power port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text string…", "schematic"]],
-    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via fencing…", "pcb"]],
-    polygon:[["polygon-pour", "Polygon pour", "pcb"], ["pcb-pour-cutout", "Polygon pour cutout", "pcb"], ["pcb-region", "Solid region", "pcb"], ["pcb-fill", "Fill", "pcb"],
-      ["pcb-keepout-region", "Keepout region", "pcb"], ["pcb-keepout-track", "Keepout track", "pcb"],
-      ["board-cutout-poly", "Board cutout (polygon)", "pcb"], ["board-cutout-rect", "Board cutout (rectangle)", "pcb"]],
-    route:[["route", "Interactive routing", "pcb"], ["route-diffpair", "Interactive differential pair routing", "pcb"], ["length-tune", "Interactive length tuning", "pcb"],
-      ["length-tune-pair", "Interactive diff pair length tuning", "pcb"], ["length-tune-skew", "Diff pair skew tuning", "pcb"], ["autoroute-net", "Auto route » Net…", "pcb"],
-      ["fanout", "Auto route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split wire", "schematic"]],
-    measure:[["measure", "Measure distance"], ["goto-location", "Jump to location…"], ["goto-object", "Jump to object…"]]
+    select:[["select"], ["pan"], ["move-object"], ["select-all", "", true], ["deselect"]],
+    library:[["library"], ["via", "pcb"], ["pcb-pad", "pcb"], ["polygon-pour", "pcb"], ["pcb-pour-cutout", "pcb"], ["label", "pcb"], ["logo", "pcb"],
+      ["via-fence", "pcb"], ["junction", "schematic"], ["label", "schematic"], ["sch-power", "schematic"], ["sch-port", "schematic"], ["sch-text", "schematic"]],
+    via:[["via", "pcb"], ["pcb-pad", "pcb"], ["via-fence", "pcb"]],
+    polygon:[["polygon-pour", "pcb"], ["pcb-pour-cutout", "pcb"], ["pcb-region", "pcb"], ["pcb-fill", "pcb"], ["pcb-keepout-region", "pcb", true],
+      ["pcb-keepout-track", "pcb", true], ["board-cutout-poly", "pcb", true], ["board-cutout-rect", "pcb", true]],
+    route:[["route", "pcb"], ["route-diffpair", "pcb"], ["length-tune", "pcb"], ["length-tune-pair", "pcb"], ["length-tune-skew", "pcb"],
+      ["autoroute-net", "pcb", true], ["fanout", "pcb"], ["route", "schematic"], ["split-wire", "schematic"]],
+    measure:[["measure"], ["goto-location"], ["goto-object"]]
   };
   let want = null, pressTimer = 0, suppress = false;
   const G = globalThis, D = G.document, kind = () => D.body.dataset.kind || "schematic", M = () => G.WaffleActiveBarMenu;
@@ -22,7 +19,7 @@ globalThis.WaffleActiveBar = (() => {
   // The rows of a built-in group (or a drawing's) for a document kind: [{id, label}].
   function rows(key, k) {
     const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawingUI?.toolGroups?.[key]);
-    return group ? group.filter(([, , scope]) => !scope || scope === k).map(([id, label]) => ({id, label})) : null;
+    return group ? group.filter(([, scope]) => !scope || scope === k).map(([id, , whole]) => ({id, label:G.WaffleNavCommon.commandName(id, k, whole)})) : null;
   }
   // A tool advertises a flyout (its corner mark, aria-haspopup and "hold for more") only where its built-in group has
   // two rows or more for the document kind; a group bars.js or a module provides draws its own (bars.js).
@@ -35,10 +32,15 @@ globalThis.WaffleActiveBar = (() => {
       if (b.classList.toggle("has-flyout", on)) { b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false"); }
       else for (const a of ["aria-haspopup", "aria-expanded", "aria-controls"]) b.removeAttribute(a);
     }
+    for (const b of D.querySelectorAll(".menubar [data-kind-label]")) G.WaffleNavCommon.setMenuLabel(b.dataset.action, G.WaffleNavCommon.commandName(b.dataset.action, k));
     for (const b of D.querySelectorAll("#tools .tool[data-action]")) {
       const a = b.dataset.action;
       if (a === "route" || a === "label") continue; // named by the editor
-      const base = b.dataset.baseTitle || (b.dataset.baseTitle = (b.getAttribute("aria-label") || b.dataset.tooltip || b.title || "").replace(/\s*\(.*\)$/, ""));
+      // A command's button has its name; one of a power net or an extension has its own.
+      const named = b.dataset.powerNet == null && !b.classList.contains("ext-tool") ? G.WaffleNavCommon.commandName(a, k, true) : a;
+      const base = named !== a ? named.replace(/…$/, "")
+        : b.dataset.baseTitle || (b.dataset.baseTitle = (b.getAttribute("aria-label") || b.dataset.tooltip || b.title || "").replace(/\s*\(.*\)$/, ""));
+      if (named !== a && b.getAttribute("aria-label") !== base) b.setAttribute("aria-label", base);
       const key = G.WaffleKeymap?.menuHintKey(b, k), more = b.classList.contains("has-flyout") ? " · hold for more" : "";
       G.WaffleNavCommon?.shortcutTitle(b, key ? base : base + more, key, more);
     }

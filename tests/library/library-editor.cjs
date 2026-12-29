@@ -80,7 +80,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
     await until(()=>document.querySelector("dialog.se-dialog[open]"),"New component opened the symbol editor");
   }
   function clickScreen(p){for(const type of ["pointerdown","pointerup"]){const e=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{button:0,pointerId:1,clientX:p[0],clientY:p[1]});node("#canvas").dispatchEvent(e);}}
-  await create();field("Name","Sensor link");field("Prefix","J");field("Default value","I²C");field("Use footprint of",donor.id);
+  await create();field("Name","Sensor link");field("Prefix","J");field("Value","I²C");field("Use footprint of",donor.id);
   button("Pins").click();
   for(const [i,name] of ["VDD","SDA","GND"].entries()){
     button("Add pin").click();field("Name of pin "+(i+1),name);

@@ -187,7 +187,7 @@ async function runOne(a,loadWait){
   const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
-  const otherScope='[data-scope]:not([data-scope="'+KIND+'"])';
+  const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
   const n=candidates.find(node=>!node.closest(otherScope));
   if(!n && candidates.length)return {a,skip:"out-of-scope"};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;

@@ -2,14 +2,14 @@
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
-// Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in
+// Tools → Design rule check runs every rule (WaffleRules.drc) and lists the result in
 // Messages (grouped "DRC", one row per violation plus a rule summary) with Run DRC,
 // Rules… and Report… buttons. The board shows each violation Altium-style: the
 // offending primitives outlined plus a marker glyph at `at` (drc-markers.js). Hovering a
 // marker writes one line in the status bar; clicking it opens the Violation inspector
 // (drc-inspector.js) in the Properties pane. Nothing pops up over the board.
 //
-// Online DRC (Tools → Online DRC, on by default) rechecks the objects an edit touched and
+// Online DRC (Tools › Rule checks › Online DRC, on by default) rechecks the objects an edit touched and
 // their neighbours. WaffleFollow sends committed edits to the board worker before
 // the next paint, or after the edit's live pour preview painted when there is one. An edit or
 // project replacement supersedes an older result.
@@ -636,7 +636,7 @@ globalThis.WaffleDRCView = (() => {
         ((name) => name ? " · rule set " + name : "")(globalThis.WaffleRuleSets?.label(project, d)),
         group:"DRC", detail:true, messages, status, focus, preserve:!focus,
         rerun:() => run({checkMode:ctx.checkMode}), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
-        options:() => owner.act("rules"), optionsLabel:"Rules…", optionsTitle:"Open the design rules", actions, onActivate});
+        options:() => owner.act("rules"), optionsLabel:"Design rules…", optionsTitle:"Open the design rules", actions, onActivate});
     const finish = (error = null) => {
       if (manual !== request) return null;   // (ended by another, which says so)
       over();
@@ -1290,7 +1290,7 @@ globalThis.WaffleDRCView = (() => {
       for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
-    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run design rule check still runs the batch checks.");
+    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Design rule check still runs the batch checks.");
   }
   // ------------------------------------------------------------------ pre-commit drag preview
   const PREVIEW_SETTLE_MS = 120;

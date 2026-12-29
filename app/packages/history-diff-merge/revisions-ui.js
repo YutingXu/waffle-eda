@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
-// Board revisions in the editor (Project › Revisions…, the status-bar chip, the read-only banner).
+// Board revisions in the editor (Project › Board revisions…, the status-bar chip, the read-only banner).
 // The model lives in revisions.js (WaffleRevisions); this module is the UI and loads with it.
 //
 //   open(ctx, {view})   the Board revisions dialog: the working revision (label, notes, Release, New draft,
@@ -156,7 +156,7 @@ globalThis.WaffleRevisionsUI = (() => {
     text.append(el("span", "Rev " + w.letter, "ui-notice-title"), " " + R.statusLabel(w.status) + " · read-only. Edits start in a new revision.");
     // (A detached window has no revisions of its own to start from: the main window asks.)
     const fromHere = () => G.WaffleProjectWindowClient?.isMirror?.() ? host.act("revision-new") : newFrom({}, null);
-    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Revisions…", () => host.act("revisions"), "revision-banner-more"));
+    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Board revisions…", () => host.act("revisions"), "revision-banner-more"));
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }
@@ -640,8 +640,8 @@ globalThis.WaffleRevisionsUI = (() => {
     for (const r of revs) opts.push({ref: r, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
     let d, body, actions, list = null;
     if (!opts.length && !(withWorking && w)) {
-      body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];
-      actions = [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); if (c.current()) open(ctx); }}];
+      body = [K.el("p", null, "No frozen revisions yet. Release the working revision first.")];
+      actions = [{label: "Close", role: "dismiss"}, {label: "Release revision…", role: "primary", run: () => { d.close(); if (c.current()) release(ctx); }}];
     } else {
       let at = 0;
       const rows = opts.map((o, i) => {

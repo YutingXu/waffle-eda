@@ -6,7 +6,7 @@ Key sequences such as `P` `T` are pressed one key at a time (Altium-style defaul
 
 ## Interactive routing (`P T`)
 
-Choose **Route › Interactive routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
+Choose **Route › Route track** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
 
 1. **Start.** Click any pad, via or existing track to pick up its net and start routing on the active copper layer.
 2. **Anchor.** Click along the board to lock corners as you go.
@@ -119,7 +119,7 @@ Choose **Route › Interactive differential pair routing** (`P` `I`, or `U` `I`)
 | Command | Menu path | What it does |
 |---|---|---|
 | **Retrace differential pair…** | **Route › Differential pairs › Retrace differential pair…** (or right-click a pair track) | Rebuilds selected pair tracks at the rule's `min`, `max`, `preferred` or `current` gap, or a custom gap (for example `0.12mm`), in one undo step. |
-| **Smooth pair transitions** | **Route › Differential pairs › Smooth pair transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
+| **Smooth pair width and gap transitions** | **Route › Differential pairs › Smooth pair width and gap transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
 | **Interactive diff pair length tuning** (`T I`) | **Route › Interactive diff pair length tuning** | Adds coupled meanders to match a pair's total length or delay to its group. |
 | **Diff pair skew tuning** | **Route › Diff pair skew tuning** | Adds a local bump on the shorter leg to zero out intra-pair skew. |
 | **Interactive phase tuning** / **Static phase matching** | **Route › Interactive phase tuning** / **Route › Static phase matching** | Corrects local dynamic phase skew along a pair or matches pairs across matched-length groups automatically. See [High-speed design › Length tuning](high-speed.md#length-tuning). |

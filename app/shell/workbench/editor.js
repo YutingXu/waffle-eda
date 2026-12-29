@@ -430,8 +430,9 @@
   }
   const sayUnits=()=>info("Units "+(unit()==="mil"?"mils":"millimetres")+" · "+gridText());
   const gridText=()=>"Snap grid "+len(doc().grid);
-  const overview=()=>pcb()?"Board layout":"Schematic";
+  const overview=()=>WaffleNavCommon.documentName(doc().kind);
   const propLabel={frame:"Frame",...(globalThis.WaffleSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
+  const kindName=i=>globalThis.WaffleSchObjects?.isFrame(i)?"Frame":propLabel[i.kind]||"Object";
   const lineOpts=()=>({hidden,hide:pcb()?null:globalThis.WaffleSchChannels?.hiddenItems?.(doc()),layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth,
     ...(!pcb()&&globalThis.WaffleChannelTabs?WaffleChannelTabs.canvasOptions(navHost,doc()):{})});
   const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
@@ -1174,7 +1175,10 @@
     globalThis.WaffleBlocks?.cancel();
     return true;
   }
-  function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
+  function toolName(t){
+    const id=t==="sch-place"&&globalThis.WaffleSchObjects?.floating?.()?.action||t,name=WaffleNavCommon.commandName(id,doc().kind,true).replace(/…$/,"");
+    return {"sch-place":"Place object","pcb-draw":"Draw shape",select:"Select",pan:"Pan",paste:"Place copy",place:"Place component"}[t===id?t:""]||name;
+  }
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,picking=null;
   // What a command's pickPoint gives once its project, draft or document is gone.
@@ -1278,8 +1282,6 @@
       if((a==="toggle-left"||a==="toggle-right")&&n.getAttribute("role")!=="menuitemcheckbox")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
       if(a==="undo")chromeFlag(n,"disabled",!(h?h.undo:history.length));if(a==="redo")chromeFlag(n,"disabled",!(h?h.redo:future.length));
       if(a==="close-project")chromeFlag(n,"disabled",starter);
-      if(a==="via"||a==="layer-mode")chromeFlag(n,"hidden",!board);
-      if(a==="junction"||a==="split-wire")chromeFlag(n,"hidden",board);
       if(barred.has(a))chromeFlag(n,"disabled",barred.get(a));
       if(a==="paste")chromeFlag(n,"disabled",false);
       if(a==="layer-mode")chromeAttribute(n,"title","Layer display · "+({all:"All layers",dim:"Dim other layers",single:"Active layer only"})[layerMode]);
@@ -1358,6 +1360,7 @@
       get turns(){return canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.
       get stays(){const S=globalThis.WaffleSchPlace;return pcb()||!S?"":S.report(S.transformItems(d,defs,selectedIds,90,undefined,undefined,{trial:true}),90);},
+      get importData(){return !!fileSession.folder?.hasImportIndexes?.()||!!globalThis.WaffleImportReports?.retained().length||!!mirrorWorkspace();},
       get textOf(){return pcb()||!fieldSel?"":d.items.find(i=>i.id===fieldSel.id)?.ref||"its component";},
       get corridor(){return corridorHere()||!!d.rooms?.length;},
       get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
@@ -1712,7 +1715,7 @@
     }),e=>info(e.message));
     // The New menu: the four ways to make a component; Manage families… once the catalogue has the project's families.
     const commands=sh=>[{label:"New component…",run:newPart},{label:"Manage families…",enabled:!!sh.manage,run:()=>sh.manage()},
-      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC wizard…",title:"IPC-7351B footprint wizard",run:()=>act("footprint-wizard")}];
+      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC footprint wizard…",title:"IPC-7351B land patterns",run:()=>act("footprint-wizard")}];
     WaffleLazy.need("WaffleCatalogue").then(()=>{
       if(!owner()||dialog?.open)return;
       dialog=WaffleCatalogue.open({commands,onCancel:()=>{swapFootprint=null;},onSearch:renderLibrary});
@@ -3945,7 +3948,7 @@
     return Promise.all([WaffleLazy.need(modules),follows]).then(install);
   }
   const navHost={
-    in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
+    kindName,in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){
@@ -4238,8 +4241,6 @@
   }
   addEventListener("atrium-host-project",detectGitProject);
   addEventListener("atrium-git-binding",detectGitProject);
-  // Layer Controls lost Ctrl+D to Duplicate (Altium): View › Layer controls keeps it reachable.
-  globalThis.WaffleNavCommon?.menuItem("view","layer-controls","Layer controls",{after:"view-config",scope:"pcb"});
   globalThis.WaffleNavCommon?.hostReady(navHost);
   // The empty Home canvas can take its first fit from layout, before its first painted frame.
   if(starter&&!globalThis.__waffleOpeningProject&&globalThis.WafflePref?.get("general.startPage","auto")!=="never")homeFit=doc();

@@ -18,7 +18,7 @@
 //
 // State: "atrium.welcome.v1" in localStorage (registered as per-viewer state in prefs-storage.js,
 // so Reset all settings clears it and an export leaves it out). The default fab preset for new
-// projects is the preference "start.fabPreset" (File › New and the start page's blank project apply it; start-page.js withFab).
+// projects is the preference "start.fabPreset" (File › New project and the start page's blank project apply it; start-page.js withFab).
 globalThis.WaffleWelcome = (() => {
   const G = globalThis, doc = G.document, STORE = "atrium.welcome.v1";
   const ls = () => { try { return G.localStorage || null; } catch { return null; } };
@@ -510,7 +510,7 @@ globalThis.WaffleWelcome = (() => {
         ["Thickness", val(bd.thickness) ? length(val(bd.thickness)) : ""], ["Finish", val(bd.finish)]].filter(([, v]) => v);
     });
     b.append(group("Fab house", false, select("fab", "", "Fab preset for new projects", list),
-      note("New projects (File › New, and the blank project on the start page) start with these rules, stack-up and order files. Templates keep their own. Check the fab's current capabilities before ordering.")), preview("Fab preset details", ...(ui.kit ? [] : [name]), text, limits));
+      note("New projects (File › New project, and the blank project on the start page) start with these rules, stack-up and order files. Templates keep their own. Check the fab's current capabilities before ordering.")), preview("Fab preset details", ...(ui.kit ? [] : [name]), text, limits));
     if (!F()?.list?.().length) {
       const need = ["WaffleFabPresets", "WaffleFabPresetsJLCPCB"].filter(n => lazyHas(n));
       if (need.length) L().need(need).then(() => sync(), () => {});

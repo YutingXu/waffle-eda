@@ -7,12 +7,13 @@ globalThis.WafflePaletteView = (() => {
   const t = globalThis.WaffleI18n.define({
     "palette.command_name": "Quick search",
     "palette.insert_name": "Quick search",
-    "palette.search": "Search commands, parts, nets, or settings…",
-    "palette.search_components": "Search components…",
-    "palette.commands": "Type a command…",
-    "palette.objects": "Designator, net or pad…",
+    "palette.search": "Search commands, parts, nets, or settings",
+    "palette.search_components": "Search components",
+    "palette.commands": "Type a command",
+    "palette.objects": "Designator, net or pad",
+    "palette.documents": "Document or recent file",
     "palette.position": "X, Y",
-    "palette.insert_search": "Find something to insert…",
+    "palette.insert_search": "Find something to insert",
     "palette.close": "Close",
     "palette.back": "Back to results",
     "palette.results": "Results",
@@ -389,9 +390,9 @@ globalThis.WafflePaletteView = (() => {
     function refreshLabels(isInsert, mode) {
       const name = isInsert ? t("palette.insert_name") : t("palette.command_name");
       dialog.setAttribute("aria-label", name); input.setAttribute("aria-label", name);
-      const placeholder = isInsert ? t("palette.insert_search") : mode === ">" ? t("palette.commands") :
-        mode === "@" ? t("palette.objects") : mode === ":" ? t("palette.position") :
-        dialog.dataset.paletteScope === "library" ? t("palette.search_components") : t("palette.search");
+      const placeholder = mode === ">" ? t("palette.commands") : mode === "@" ? t("palette.objects") : mode === ":" ? t("palette.position") :
+        {insert:t("palette.insert_search"), find:t("palette.objects"), files:t("palette.documents"),
+          library:t("palette.search_components")}[isInsert ? "insert" : dialog.dataset.paletteScope] || t("palette.search");
       // Chromium replaces its painted placeholder text node even for a same-value write.
       if (input.placeholder !== placeholder) input.placeholder = placeholder;
       list.setAttribute("aria-label", t("palette.results")); aside.setAttribute("aria-label", t("palette.preview"));
@@ -579,6 +580,7 @@ globalThis.WafflePaletteView = (() => {
       const name = answer ? text(entry.detail) || text(entry.label) : entry ? resultTitle(entry) : "";
       let description = entry && !answer ? breadcrumbs(entry).detail : "";
       if (entry?.kind === "command" && !entry.provider) description = text(entry.previewText);
+      if (entry?.disabled && entry.reason) description = text(entry.reason);
       if (sameText(description, name)) description = "";
       const showPreview = !!entry && (entry.kind !== "command" || !!entry.preview || !!description);
       const token = entry ? [entry.key, name, description, text(request?.argument), !!entry.preview, answer].join("\u0000") : "";

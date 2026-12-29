@@ -141,10 +141,8 @@ globalThis.WaffleThemePicker = (() => {
     input.setAttribute("aria-label", t("Filter colour themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
     const magnifier = K.icon("search"); magnifier.classList.add("nav-palette-search-icon"); magnifier.setAttribute("aria-hidden", "true");
-    const clear = K.closeButton(() => { input.value = ""; clear.hidden = true; input.focus(); renderPicker(qp.items[qp.active]?.id, true); }, t("Clear search"));
-    clear.classList.add("nav-palette-clear"); clear.tabIndex = -1; clear.hidden = true;
     const closeX = K.closeButton(() => { revert(); d.close(); }, t("Close colour theme picker"));
-    top.append(magnifier, input, clear, closeX);
+    top.append(magnifier, input, closeX);
     const list = el("div", "ui-list nav-palette-list thq-list"); list.id = "thq-list"; list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("Colour themes"));
     const results = el("div", "nav-palette-results"), body = el("div", "nav-palette-body");
     results.append(list); body.append(results);
@@ -152,7 +150,7 @@ globalThis.WaffleThemePicker = (() => {
     const links = [
       [t("Customise…"), () => { commit(); act("theme-editor"); }, t("Customise current theme…")],
       [t("Import…"), () => { commit(); importFile(); }, t("Import theme…")],
-      [t("Appearance settings…"), () => {
+      [t("Appearance preferences…"), () => {
         commit(); d.addEventListener("close", () => act("theme-preferences"), {once: true}); d.close();
       }]
     ].map(([label, run, title]) => K.button(label, {variant: "quiet", size: "sm", run, title}));
@@ -169,9 +167,9 @@ globalThis.WaffleThemePicker = (() => {
     foot.append(footLeft, hints);
     d.append(top, body, foot);
     WaffleShell.adoptDialog(d, {scope: "app", body: [top, body], actions: foot, order: "provided"});
-    input.addEventListener("input", () => { clear.hidden = !input.value; renderPicker(qp.items[qp.active]?.id, true); });
+    input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
-      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; clear.hidden = true; renderPicker(qp.items[qp.active]?.id, true); return; }
+      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; renderPicker(qp.items[qp.active]?.id, true); return; }
       const n = qp.items.length; if (!n && e.key !== "Escape") return;
       const step = {ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8}[e.key];
       if (step) { e.preventDefault(); move(Math.max(0, Math.min(n - 1, qp.active + step))); }
@@ -186,7 +184,7 @@ globalThis.WaffleThemePicker = (() => {
       move(qp.items.findIndex(x => x.id === row.dataset.themeId)); commit(); d.close();
     });
     doc.body.append(d);
-    qp = {d, input, clear, list, items: [], active: 0, snapshot: null, committed: false, previous: null};
+    qp = {d, input, list, items: [], active: 0, snapshot: null, committed: false, previous: null};
   }
   let focusBack = null;
   const restoreFocus = () => { const f = focusBack; focusBack = null; if (f?.isConnected) f.focus?.(); else WaffleShell.focusEditor(); };

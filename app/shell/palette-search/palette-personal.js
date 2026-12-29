@@ -317,7 +317,7 @@ globalThis.WafflePalettePersonal = (() => {
     const buttons = menuButtons(key), first = buttons[0];
     if (!first) return null;
     const power = key.startsWith("power:"), scopeOf = b => b.closest("[data-scope]")?.dataset.scope || "";
-    const scopes = [...new Set(buttons.map(scopeOf))];
+    const scopes = [...new Set(buttons.flatMap(b => scopeOf(b).split(" ")))];
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
     const title = power ? "Place power port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";

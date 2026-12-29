@@ -677,9 +677,6 @@ globalThis.WaffleChecks = (() => {
           e.stopPropagation(); M.close();
         });
       }
-      // Tools › Check design, first in its group (before Design Rule Check).
-      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
-      if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }

@@ -271,7 +271,7 @@ globalThis.WaffleLengthUI = (() => {
       if (!list.length) list.push(K.section("Length groups", {}, K.empty({text: q ? "No matching nets." : "No length groups. Add Matched Lengths rules, differential pairs, net classes or xSignals to compare lengths."})));
       // Each group is a section of the body, so sections keep the library's spacing.
       body = [head, ...list, report];
-      status = visible + " group" + (visible === 1 ? "" : "s") + " · " + WaffleI18n.plural(members, "member") + " · " + (fails ? fails + " failing" : "all within tolerance");
+      status = visible + " group" + (visible === 1 ? "" : "s") + " · " + WaffleI18n.plural(members, "member") + " · " + (!visible ? "nothing to measure" : fails ? fails + " failing" : "all within tolerance");
       d?.update({body, status});
       focus?.focus();
     }

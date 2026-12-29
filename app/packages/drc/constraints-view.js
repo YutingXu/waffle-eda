@@ -819,7 +819,7 @@ globalThis.WaffleConstraintsView = (() => {
         vt.append(tr);
       }
       const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + WaffleI18n.plural(res.parts, "component") + " (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + WaffleI18n.plural(res.parts, "component") + ".", "cm-hint" + (res.violations.length ? " bad" : ""));
-      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Live DFA spacing check).", "cm-hint"), t, note, vt);
+      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Rule checks › Live DFA spacing check).", "cm-hint"), t, note, vt);
     }
     // -------- CSV
     async function exportCsv() {

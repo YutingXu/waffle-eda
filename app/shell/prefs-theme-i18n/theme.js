@@ -729,7 +729,7 @@ globalThis.WaffleTheme = (() => {
     const km = globalThis.WaffleKeymap;
     if (!km?.registerCommand) return;
     const add = spec => { try { if (!km.command?.(spec.id)) km.registerCommand(spec); } catch {} };
-    add({id:"theme-toggle", title:"Toggle light/dark theme", category:"View", run:ACTIONS["theme-toggle"]});
+    add({id:"theme-toggle", title:"Toggle light/dark theme", short:"Toggle light/dark", category:"View", run:ACTIONS["theme-toggle"]});
     add({id:"theme-preferences", title:"Appearance preferences…", category:"View", run:() => open()});
   }
   function run(action) { const fn = typeof action === "string" && Object.hasOwn(ACTIONS, action) && ACTIONS[action]; if (!fn) return false; try { fn(); } catch (e) { globalThis.console?.warn?.(e); } return true; }

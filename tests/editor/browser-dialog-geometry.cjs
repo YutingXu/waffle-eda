@@ -587,7 +587,7 @@ async function actions(page, kind) {
     const dialogCommand = title => /(?:…|\.{3})$/.test(title.trim());
     const menu = [...document.querySelectorAll(".menu-items [data-action]")]
       .filter(node => (dialogCommand(node.textContent) || node.getAttribute("aria-haspopup") === "dialog") &&
-        (!node.dataset.scope || node.dataset.scope === kind))
+        WaffleNavCommon.inScope(node.dataset.scope, kind))
       .map(node => node.dataset.action);
     const commands = WaffleKeymap.commands().filter(command => dialogCommand(command.title) &&
       (!command.whenTest || command.whenTest(state, true))).map(command => command.action || command.id);

@@ -313,7 +313,7 @@ async function dockDialogs(page) {
   await step(page, "save from the symbol editor", async () => {
     await more(page, DOCK, /^Edit symbol/);
     const editor = page.locator("dialog[open]").filter({has: page.locator("canvas[aria-label='Symbol canvas']")});
-    const name = editor.getByLabel("Default value"); await name.fill("47n"); await name.dispatchEvent("change");
+    const name = editor.getByLabel("Value"); await name.fill("47n"); await name.dispatchEvent("change");
     await editor.locator("button").filter({hasText: /^Save(?! and)/}).last().evaluate(b => b.click());
   });
   await choose(page, DOCK, "Capacitor");

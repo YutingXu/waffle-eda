@@ -1104,29 +1104,29 @@ globalThis.WaffleStackupUI = (() => {
       pairs.push({a:x, b:y}); changed(); paintVias(); say("Drill pair " + x.layer.name + " – " + y.layer.name + " added.", "");
     }, "", null, {variant:"quiet", size:"sm"}));
     // Backdrill Pairs table (top and bottom controlled-depth backdrilling).
-    const bdTable = el("table", null, "ui-table stk-vias", {"aria-label":"Backdrill pairs"});
+    const bdTable = el("table", null, "ui-table stk-vias", {"aria-label":"Back-drill pairs"});
     const bdBody = el("tbody"), bdh = el("tr");
     for (const h of ["Side", "Stop layer", "Removed layers", "Max stub", "Oversize", "Vias", "Status", ""]) bdh.append(el("th", h, null, {scope:"col"}));
     const bdThead = el("thead"); bdThead.append(bdh); bdTable.append(bdThead, bdBody);
-    const bdSideSel = K.select([["top", "From top"], ["bottom", "From bottom"]], {value:"top", label:"Backdrill side"});
-    const bdStopSel = K.select([], {label:"Backdrill stop layer"});
+    const bdSideSel = K.select([["top", "From top"], ["bottom", "From bottom"]], {value:"top", label:"Back-drill side"});
+    const bdStopSel = K.select([], {label:"Back-drill stop layer"});
     const lengthBox = label => {const box = K.field({value:show(0.2), unit, label}), input = box.querySelector("input"); input.inputMode = "decimal"; input.dataset.unit = unit; return [box, input];};
-    const [bdStubBox, bdStubIn] = lengthBox("Backdrill max stub in " + unit), [bdOverBox, bdOverIn] = lengthBox("Backdrill oversize in " + unit);
-    const bdAddRow = K.toolbar([K.toolbarField("Backdrill", bdSideSel), K.toolbarField("stop at", bdStopSel),
+    const [bdStubBox, bdStubIn] = lengthBox("Back-drill max stub in " + unit), [bdOverBox, bdOverIn] = lengthBox("Back-drill oversize in " + unit);
+    const bdAddRow = K.toolbar([K.toolbarField("Back-drill", bdSideSel), K.toolbarField("stop at", bdStopSel),
       K.toolbarField("stub", bdStubBox), K.toolbarField("oversize", bdOverBox),
-      button("Add backdrill pair", () => {
+      button("Add back-drill pair", () => {
         const stop = rows.find(r => String(r.uid) === bdStopSel.value), side = bdSideSel.value === "bottom" ? "bottom" : "top", cu = copperRows();
-        if (!stop) {say("Choose a copper stop layer for the backdrill pair.", "error"); return;}
+        if (!stop) {say("Choose a copper stop layer for the back-drill pair.", "error"); return;}
         if ((side === "top" && stop === cu[0]) || (side === "bottom" && stop === cu.at(-1))) {say("The stop layer must be inside the board from the drilled side.", "error"); return;}
-        if (bdPairsState.some(p => p.side === side && p.stop === stop)) {say("That backdrill pair is already defined.", ""); return;}
+        if (bdPairsState.some(p => p.side === side && p.stop === stop)) {say("That back-drill pair is already defined.", ""); return;}
         const sm = parse(bdStubIn.value), ov = parse(bdOverIn.value);
         if (!Number.isFinite(sm) || sm < 0 || sm > 10) {say("Max stub: enter a length from 0 to " + showShort(10) + ".", "error"); return;}
         if (!Number.isFinite(ov) || ov < 0 || ov > 5) {say("Oversize: enter a length from 0 to " + showShort(5) + ".", "error"); return;}
         bdPairsState.push({side, stop, stubMax:round(sm, 4), oversize:round(ov, 4)});
-        say(""); changed(); paintVias(); say("Backdrill pair " + (side === "top" ? "Top" : "Bottom") + " → " + stop.layer.name + " added.", "");
-      }, "", null, {variant:"quiet", size:"sm"})], {label:"Add a backdrill pair", wrap:true});
+        say(""); changed(); paintVias(); say("Back-drill pair " + (side === "top" ? "Top" : "Bottom") + " → " + stop.layer.name + " added.", "");
+      }, "", null, {variant:"quiet", size:"sm"})], {label:"Add a back-drill pair", wrap:true});
     panels.vias.append(el("p", "Hole spans used by vias and pads on this board, and the spans you allow for new blind and buried vias. Through holes run from the first to the last copper layer."), viaTable,
-      K.section("Backdrill pairs", {}, el("p", "Allowed controlled-depth backdrill pairs from the top and bottom sides. Stop layer stays connected; layers outside it on the drilled side are removed."), bdTable, bdAddRow));
+      K.section("Back-drill pairs", {}, el("p", "Allowed controlled-depth back-drill pairs from the top and bottom sides. Stop layer stays connected; layers outside it on the drilled side are removed."), bdTable, bdAddRow));
     function paintVias() {
       const cu = copperRows(), top = cu[0], bottom = cu.at(-1), fromRow = new Map(cu.filter(r => r.orig).map(r => [r.orig, r]));
       const used = drillPairs(doc, defs), list = [];
@@ -1194,8 +1194,8 @@ globalThis.WaffleStackupUI = (() => {
           el("td", p.defined ? "Allowed" : "In use, not defined", p.defined ? "" : "stk-warn")
         );
         const act = el("td");
-        if (p.defined) act.append(rowActions(button("Remove", () => {bdPairsState = bdPairsState.filter(x => !(x.side === p.side && x.stop === p.stop)); changed(); paintVias();}, "", "Remove backdrill pair", {size:"sm"})));
-        else act.append(rowActions(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter > 0 ? {diameter:p.diameter} : null)}); changed(); paintVias();}, "", "Allow backdrill pair", {size:"sm"})));
+        if (p.defined) act.append(rowActions(button("Remove", () => {bdPairsState = bdPairsState.filter(x => !(x.side === p.side && x.stop === p.stop)); changed(); paintVias();}, "", "Remove back-drill pair", {size:"sm"})));
+        else act.append(rowActions(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter > 0 ? {diameter:p.diameter} : null)}); changed(); paintVias();}, "", "Allow back-drill pair", {size:"sm"})));
         tr.append(act); bdBody.append(tr);
       }
       for (const u of orphanBd) {
@@ -1214,7 +1214,7 @@ globalThis.WaffleStackupUI = (() => {
       }
       if (!bdList.length && !orphanBd.length) {
         const tr = el("tr"), td = el("td", null, null, {colspan:"8"});
-        td.append(K.empty({text:"No backdrill pairs defined."}));
+        td.append(K.empty({text:"No back-drill pairs defined."}));
         tr.append(td); bdBody.append(tr);
       }
       const keepStop = bdStopSel.value; bdStopSel.replaceChildren();

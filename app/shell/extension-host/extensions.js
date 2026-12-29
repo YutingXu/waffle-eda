@@ -335,7 +335,7 @@ globalThis.WaffleExtensions = (() => {
   function reportSkipped() {
     const rows = skippedExts.splice(0), n = rows.length;
     if (!n) return;
-    host?.info?.(n === 1 ? "An extension was skipped: see Window › Messages." : n + " extensions were skipped: see Window › Messages.");
+    host?.info?.(n === 1 ? "An extension was skipped: see Window › Panels › Messages." : n + " extensions were skipped: see Window › Panels › Messages.");
     const put = M => M.update("Extensions", rows);
     if (globalThis.WaffleMessages) put(globalThis.WaffleMessages); else globalThis.WaffleLazy?.need?.("WaffleMessages").then(put, () => {});
   }

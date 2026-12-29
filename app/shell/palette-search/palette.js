@@ -349,12 +349,12 @@ globalThis.WafflePalette = (() => {
       // Keys that only act inside a routing or tuning session stay out of the palette.
       const recs = KM.table?.().byCommand.get(cmd.id) || [];
       if (!m && recs.length && recs.every(r => /\b(routing|tuning)\b/.test(r.when) && !/!\s*(routing|tuning)\b/.test(r.when))) continue;
-      if (m?.hidden && m.node?.dataset.scope && m.node.dataset.scope !== k) continue;
-      // The menu's wording ("…" for dialogs) when the command is on a menu.
-      const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
+      if (m?.hidden && !globalThis.WaffleNavCommon.inScope(m.node?.dataset.scope, k)) continue;
+      const title = KM.nameOf(cmd, k, true);
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
-        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd), keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
+        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd),
+        get reason() {return host?.refusal?.(KM.target(cmd)) || "";}, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
         get disabled() {return m?.node.disabled || !!host?.refusal?.(KM.target(cmd));}, run:() => runCommand(cmd)});
     }
     for (const [a, m] of menus) {
@@ -399,7 +399,7 @@ globalThis.WafflePalette = (() => {
     const cur = host.currentId();
     return host.project().documents.map(d => {
       const id = d.id;
-      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
+      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:globalThis.WaffleNavCommon.documentName(d.kind) + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
         target:{type:"doc", docId:id}, run:() => host.selectDocument(id)});
     });
   }
@@ -515,9 +515,10 @@ globalThis.WafflePalette = (() => {
     const aliases = session && globalThis.WafflePalettePersonal?.aliases?.(e.key);
     return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
   }
-  const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document"]),
-    find:new Set(["component","net","port","pin","notebook"]), files:new Set(["document","file"]), library:new Set(["library"]),
-    insert:new Set(["insert","library"])};
+  // What a scope holds, whether its tab, its prefix or a command opened it.
+  const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document","notebook"]),
+    files:new Set(["document","file"]), library:new Set(["library"]), insert:new Set(["insert","library","clipboard"])};
+  KINDS.find = KINDS["@"];
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const section = r => r.kind === "insert" || r.kind === "library" ? "Insert" : r.kind === "command" || r.kind === "setting" ? "Commands" : "Jumps";
   const sourceNames = {library:"Library",component:"Components",pin:"Pins and pads",net:"Nets",netclass:"Nets",
@@ -913,7 +914,9 @@ globalThis.WafflePalette = (() => {
     const sessionUsage = key => usage.has(key) ? usage.get(key) : (adaptiveOn ? contextualBonus(key, ctx, at) : 0);
     const usageBoost = !ctx ? key => usageBonus(key, at, null) : ctx.net ? key => sessionUsage(key) + (netCommands.has(key) ? 75 : 0) :
       (usage.size || adaptiveOn) ? sessionUsage : null;
-    const exactText = ctx && !mode ? WaffleSearchIndex.norm(text) : "";
+    const typed = WaffleSearchIndex.norm(text), exactText = ctx && !mode ? typed : "";
+    // What cannot run now comes after what can, unless its own name was typed.
+    const waits = r => ctx && r.kind === "command" && r.ln !== typed && !!r.e?.disabled;
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
       !ctx ? 3 : ctx.kind === "pcb" ? 2 : ctx.kind === "schematic" ? 1 : 0 : 0;
@@ -921,13 +924,16 @@ globalThis.WafflePalette = (() => {
     // Give the index their fixed group and the exact-title and usage boosts directly.
     const libraryRanking = ctx && libraryView && (!kinds || kinds.has("library")) && indexedAt === indexChanges ?
       {group:bySource ? "Library" : "Insert",exact:exactKind === "Insert" ? exactText : null,usage} : null;
-    const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" || narrow === "insert" ? LIMIT : 24,
+    const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow ? LIMIT : 24,
       libraryView,libraryRanking,
-      group:localGroup,bonus:r => pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
+      group:localGroup,bonus:r => waits(r) ? -5000 : pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
       filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx) && (!facet || r.kind === "library" && WaffleCatalogue.matches(r.def,facet)),
       browse:!text,recent:ctx ? usage.keys() : Object.keys(usageMap()).concat(recent)});
     const rows = [], seen = new Map();
+    // A placing row (Resistor) stands for its library part where both would be listed together.
+    const stands = new Set(bySource ? [] : hits.map(h => h.rec.e?.stands).filter(Boolean));
     for (const h of hits) {
+      if (h.rec.kind === "library" && stands.has(h.rec.def?.id)) continue;
       let e = entryOf(h.rec);
       const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
@@ -948,10 +954,10 @@ globalThis.WafflePalette = (() => {
       : ["Top hit","Insert","Commands","Jumps"];
     const groups = new Map(ctx && !mode ? sections.map(name => [name,[]]) : []);
     for (let i=0; i<rows.length; i++) {
-      const e = rows[i].e, name = ctx && !mode && i === 0 ? "Top hit" : localGroup(e);
+      const e = rows[i].e, name = ctx && !mode && prefix && i === 0 ? "Top hit" : localGroup(e);
       if (!groups.has(name)) groups.set(name,[]);
       const group = groups.get(name);
-      if (group.length < (mode || narrow === "library" || narrow === "insert" ? LIMIT : 8)) group.push(e);
+      if (group.length < (mode || narrow ? LIMIT : 8)) group.push(e);
     }
     const out = groupEntries(groups,null,hits.total + rows.length - hits.length);
     out.ms = now() - t;
@@ -1008,8 +1014,6 @@ globalThis.WafflePalette = (() => {
     for (const tab of dialog.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
       tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === id));
     }
-    const clearBtn = dialog.querySelector(".nav-palette-clear");
-    if (clearBtn) clearBtn.hidden = !input?.value;
   }
   function setCommandScope(enabled) {
     dialog.toggleAttribute("data-palette-commands",enabled);
@@ -1444,9 +1448,7 @@ globalThis.WafflePalette = (() => {
     };
     input.addEventListener("input",event => {if (!event.isComposing) typed();});
     input.addEventListener("compositionend",typed);
-    d.querySelector(".nav-palette-clear")?.addEventListener("click",() => {
-      nextChord = null; input.value = ""; syncScopes(); input.focus({preventScroll:true}); update();
-    });
+    d.querySelector(".nav-palette-close")?.addEventListener("click",() => close());
     d.querySelector(".nav-palette-scopes")?.addEventListener("click",event => {
       const tab = event.target.closest?.("[data-palette-filter]");
       if (!tab) return;

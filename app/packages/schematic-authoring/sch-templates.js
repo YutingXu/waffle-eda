@@ -1,5 +1,5 @@
 "use strict";
-// Schematic sheet templates and custom title blocks (Design › Sheet template…).
+// Schematic sheet templates and custom title blocks (Design › Sheet templates and title blocks…).
 globalThis.WaffleSchTemplates = (() => {
   const STORAGE_KEY = "waffle.schTemplates.v1";
   const PER_SHEET_PARAMS = new Set(["title", "documentnumber", "sheetnumber", "sheettotal"]);

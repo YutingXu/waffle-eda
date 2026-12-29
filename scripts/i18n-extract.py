@@ -46,7 +46,6 @@ PSEUDO = "en-XA"
 # see ui_like(); "a" + b concatenation fragments are counted as remaining instead), or call patterns
 # whose first group is UI text. Add your module here, and its DOM root with WaffleI18n.scope().
 STR = r'"((?:[^"\\\n]|\\.)*)"'
-MENU_ITEM = r'menuItem\??\.?\(\s*(?:"[\w-]+"|\w+)\s*,\s*(?:"[\w-]+"|\w+)\s*,\s*' + STR
 SOURCES = [
     # (glob, namespace, pattern, "literals" or "status-choices")
     ("app/shell/prefs-theme-i18n/prefs.js", "prefs", "literals"),
@@ -55,9 +54,8 @@ SOURCES = [
     ("app/shell/workbench/start-page.js", "start", "literals"),
     ("app/packages/onboarding-compat/welcome.js", "start", "literals"),
     ("app/packages/editor-tools/templates.js", "start", "literals"),
-    ("app/*.js", "menu", MENU_ITEM),
-    ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*(?:,\s*\{|\])'),
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
+    ("app/shell/workbench/nav-common.js", "status", r'\[' + STR + r', "#i-'),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
     ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/pane-host.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
@@ -351,7 +349,7 @@ class Shell(html.parser.HTMLParser):
 
 def harvest_commands(cat):
     categories, commands, _ = load_commands(APP)
-    titles, lines = {}, {}
+    names, lines = {}, {}  # action -> (what a menu calls it, its names by kind of document)
     for row in commands:
         cid, p = row["command"], os.path.join(APP, row["file"])
         if p not in lines:
@@ -359,15 +357,17 @@ def harvest_commands(cat):
                 lines[p] = f.read()
         where = "%s:%d" % (rel(p), line_of(lines[p], lines[p].index('"command": "%s"' % cid)))
         cat.put("cmd." + cid, row["title"], where)
-        if "titles" not in row and "param" not in row and row.get("action", cid) == cid:
-            titles[cid] = row["title"]
+        action = row.get("action", cid)
+        if "param" not in row and (action == cid or action not in names):
+            short = row.get("short")
+            names[action] = (short + ("…" if row["title"].endswith("…") else "") if short else row["title"], row.get("titles", {}))
         for kind, title in row.get("titles", {}).items():
             cat.put("cmd.%s.%s" % (cid, kind), title, where)
         if "short" in row:
             cat.put("cmd.%s.short" % cid, row["short"], where)
     for v in categories:
         cat.add("category", v, rel(os.path.join(APP, "shell/commands-keymap/commands.json")) + ":2")
-    return titles
+    return names
 
 
 # A define({...}) table up to its closing "})": strings (either quote, with escapes) and comments are
@@ -375,30 +375,32 @@ def harvest_commands(cat):
 DEFINE = re.compile(r"WaffleI18n\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
 
 
-def project_command_labels(source, titles):
-    """Share identical built-in captions and preserve the rest of each menu button."""
+def project_command_labels(source, names):
+    """The menu bar's captions: each row of a registry command says its short name, or its title (WaffleKeymap.nameOf). A
+    row that serves several kinds of document, whose command has a name for each, is marked for active-bar.js to rename."""
     def label(match):
         attrs, content = match.groups()
-        menu = re.search(r'\srole="menuitem(?:checkbox|radio)?"', attrs)
+        attrs = attrs.replace(" data-kind-label", "")
         action = re.search(r'\sdata-action="([\w-]+)"', attrs)
-        title = titles.get(action.group(1)) if menu and action and "<" not in content else None
-        marked = re.search(r'\sdata-command-label(?:\s|$)', attrs)
-        if marked and title is None:
-            raise SystemExit("i18n-extract: data-command-label needs a built-in menu action and a plain-text caption: " + attrs)
-        if not marked:
-            if title is None or html.unescape(content) != title:
-                return match.group()
-            attrs += " data-command-label"
-        return "<button" + attrs + ">" + html.escape(title, quote=False) + "</button>"
+        name = names.get(action.group(1)) if action and re.search(r'\srole="menuitem', attrs) else None
+        if not name or "<" in content or "data-power-net" in attrs or "aria-labelledby" in attrs:
+            return match.group()
+        caption, titles = name
+        scope = re.search(r'\sdata-scope="([^"]*)"', attrs)
+        if scope and scope.group(1) in titles:
+            caption = titles[scope.group(1)]
+        elif titles:
+            attrs += " data-kind-label"
+        return "<button" + attrs + ">" + html.escape(caption, quote=False) + "</button>"
 
     return re.sub(r'<button\b([^>]*)>(.*?)</button>', label, source, flags=re.S)
 
 
 def harvest(cat):
-    titles = harvest_commands(cat)
+    names = harvest_commands(cat)
     html_path = os.path.join(APP, "index.html")
     with open(html_path, encoding="utf-8") as f:
-        shell = project_command_labels(f.read(), titles)
+        shell = project_command_labels(f.read(), names)
     Shell(cat, rel(html_path)).feed(shell)
     for t in COMMON:
         cat.add("common", t, "scripts/i18n-extract.py:COMMON")

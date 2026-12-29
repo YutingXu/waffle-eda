@@ -258,7 +258,7 @@ async function editorPanels(page, audit, kind) {
   await audit("Pours actions");
   await page.keyboard.press("Escape");
   assert.ok(await focused(more), "Pours action menu restores its trigger");
-  await page.getByRole("tab", {name:"Pours", exact:true}).focus();
+  await page.getByRole("tab", {name:"Polygon pour manager", exact:true}).focus();
   await page.keyboard.press("Delete");
   await pours.waitFor({state:"hidden"});
   await page.evaluate(() => {
@@ -403,7 +403,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
         assert.ok(await focused(menuOf(page, "edit").locator(":scope > summary")), "Tab leaves File from its trigger");
         assert.equal(await trigger.getAttribute("aria-expanded"), "false");
         const toolbar = page.getByRole("toolbar", {name:"Active bar", exact:true});
-        const select = toolbar.getByRole("button", {name:"Select", exact:true});
+        const select = toolbar.getByRole("button", {name:"Select tool", exact:true});
         await select.focus();
         await page.keyboard.press("ArrowDown");
         const tools = page.getByRole("menu", {name:"Select tools"});
@@ -413,7 +413,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
         await page.keyboard.press("Escape");
         assert.ok(await focused(select), "Active Bar restores focus to its tool");
         await page.keyboard.press("ArrowRight");
-        await focusRing(toolbar.getByRole("button", {name:"Pan", exact:true}), "arrows move inside the Active Bar");
+        await focusRing(toolbar.getByRole("button", {name:"Pan tool", exact:true}), "arrows move inside the Active Bar");
         if (theme === "dark") inventory[kind] = await walkMenus(page);
       }
 
@@ -467,7 +467,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await audit("Selected object Properties");
       await screenshot(page, screenshotDir, `${kind}-selection-${theme}`);
       await page.keyboard.press("Shift+F10");
-      const menu = page.getByRole("menu", {name:(kind === "pcb" ? "Component J1" : "Part J1"), exact:true});
+      const menu = page.getByRole("menu", {name:"Component J1", exact:true});
       await menu.waitFor();
       await audit("Selected object context menu");
       await screenshot(page, screenshotDir, `${kind}-context-${theme}`);

@@ -11,7 +11,7 @@ globalThis.WaffleWhatsNew = (() => {
     ["Component stress", "Voltage, current and power derating of each part against its ratings.", "Tools › Component stress…", "component-stress"],
     ["Timing vision", "Colours constrained tracks short, OK or long while you route and tune.", "View › Overlays", "timing-vision"],
     ["Constraint manager", "One grid for net, pair and class constraints, with templates.", "Design › Constraint manager…", "constraints"],
-    ["Rooms and component classes", "Group parts into classes and rooms; move, fit and copy room formats.", "Design › Rooms, Design › Classes…", "component-classes"],
+    ["Rooms and component classes", "Group parts into classes and rooms; move, fit and copy room formats.", "Design › Rooms, Design › Component classes…", "component-classes"],
     ["Dynamic connector", "A connector symbol whose pin count you set when you place it.", "Place › Dynamic connector", "dynamic-connector"],
     ["Live pours", "Pours repour in the background as you edit.", "Tools › Polygon pours", "pour-live"],
     ["Via stitching and fencing", "Fence tracks, stitch board edges and areas, add return-path vias.", "Tools › Via stitching", "fence-selected"],

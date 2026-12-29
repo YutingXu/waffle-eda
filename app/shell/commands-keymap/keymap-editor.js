@@ -132,7 +132,7 @@ globalThis.WaffleKeymapEditor = (() => {
         if(kind!=="all"&&!recs.length&&(all.length||cmd.when&&!cmd.when.includes(kind)))continue;
         const flagged=recs.map(r=>problems.get(cmd.id+"\u0000"+r.key+"\u0000"+r.when)||null);
         const hasConflict=flagged.some(Boolean);
-        const titleText=cmd.titles?.[kind]||cmd.title;
+        const titleText=api.nameOf(cmd,kind,true);
         allTotal++;
         if(recs.length)boundTotal++;
         if(modified)modTotal++;
@@ -242,7 +242,7 @@ globalThis.WaffleKeymapEditor = (() => {
     function record(tr,cell,cmd,rec,opener){
       stopEditing();
       const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
-      const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
+      const title=api.nameOf(cmd,scope.value,true),prevState=tr.dataset.state||"";
       help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);

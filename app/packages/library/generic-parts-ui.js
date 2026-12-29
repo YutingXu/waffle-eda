@@ -1,5 +1,5 @@
 "use strict";
-// Generic parts in the editor (lazy, WaffleGenericPartsUI): Place › Generic part, the palette's
+// Generic parts in the editor (lazy, WaffleGenericPartsUI): Place › Generic component, the palette's
 // "Place resistor" and friends, the Generic Part and Connector / Header dialogs with live previews,
 // the Generic section of the Properties panel (value with engineering notation and E-series hints,
 // ratings, package, symbol style), Bind to Manufacturer Part, and the dynamic connector's Finalise

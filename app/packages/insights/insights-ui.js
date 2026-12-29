@@ -9,9 +9,9 @@
 //     read-only problem card, problem-hover.js). Preferences › Design
 //     Insights › Expand: On hover opens the card after a short delay instead; it closes when the
 //     pointer leaves both marker and card.
-//   - Tools › Next / Previous Insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
+//   - Tools › Design insights › Next / Previous insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
 //     with the keyboard focus on its first button. View › Design insights shows or hides the markers.
-//   - Tools › List design insights lists them in the Messages panel, in their own group; choosing a row
+//   - Tools › Design insights › List design insights lists them in the Messages panel, in their own group; choosing a row
 //     goes to it.
 //   - Dismissals are design edits (undo restores them) kept with the project (project.insights), so
 //     collaborators share them.
@@ -46,7 +46,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.prefs_title": "Design insights preferences",
     "insights.ui.restored_one": "{count} dismissed insight shown again.", "insights.ui.restored": "{count} dismissed insights shown again.",
     "insights.ui.shown": "Design insights markers shown.",
-    "insights.ui.hidden": "Design insights markers hidden. Tools › List design insights still lists them.",
+    "insights.ui.hidden": "Design insights markers hidden. Tools › Design insights › List design insights still lists them.",
     "insights.ui.not_advice": "Advice only: insights never fail DRC, ERC or Release.",
     "insights.pref.title": "Design insights",
     "insights.pref.general": "General",

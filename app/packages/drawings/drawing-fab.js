@@ -253,7 +253,7 @@ globalThis.WaffleDrawingFab = (() => {
   }
 
   function holeTypeLabel(g) {
-    if (g.backdrill) return "Backdrill (" + g.side + ")";
+    if (g.backdrill) return "Back-drill (" + g.side + ")";
     if (g.slot) return g.plated ? "PTH Slot" : "NPTH Slot";
     if (g.laser) return "Microvia (PTH)";
     if (g.spanKind === "blind") return "Blind (PTH)";
@@ -491,7 +491,7 @@ globalThis.WaffleDrawingFab = (() => {
         add({
           kind: "backdrill", side, from: side === "bottom" ? last : 0, to: stopIdx,
           removed: [lo, hi], stopIdx, stub: bd.stub, depth: bd.depth,
-          label: "BD " + spanLabel, title: "Backdrill stop " + stopLabel
+          label: "BD " + spanLabel, title: "Back-drill stop " + stopLabel
         });
       }
     }

@@ -97,6 +97,8 @@ module.exports = async function paletteEngine(browser) {
     await box.press("Escape");
     assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()),true);
 
+    await waysIn(page);
+
     // The contact classifier supplies a frozen world point. Further pointer motion and late provider
     // responses must never move the selection or change the target passed to a primary action.
     const claimed = await page.evaluate(() => {
@@ -112,7 +114,7 @@ module.exports = async function paletteEngine(browser) {
       window.paletteFixture = {started:{},ran:null};
       WafflePalette.registerProvider("fixture",{
         entries:() => ["Alpha","Beta"].map((label,n) => ({
-          key:"fixture:"+n, kind:"command",label:"Qfederation " + label,
+          key:"fixture:"+n, kind:"insert",label:"Qfederation " + label,
           run:req => {window.paletteFixture.ran = {point:req.context.point,pointerType:req.context.pointerType};}
         })),
         stream(req,emit) {window.paletteFixture.started[req.query] = {signal:req.signal,emit};}
@@ -205,6 +207,48 @@ module.exports = async function paletteEngine(browser) {
   console.log("PASS cold palette input, shared entrances, stable sources, pointer placement and available calculation actions");
 };
 
+
+// A scope holds the same rows and shows the same hint whichever way it was opened, its head ends in ×, and what cannot
+// run now comes after what can, unless its own name was typed; it then says why.
+async function waysIn(page) {
+  const dialog = page.locator("dialog#palette"), box = dialog.getByRole("combobox"), options = dialog.getByRole("option");
+  const act = id => page.evaluate(id => {WaffleNavHost.act(id);}, id);
+  const read = async () => {
+    await options.first().waitFor();
+    await page.waitForFunction(() => WafflePalette.readyIndex());
+    assert.ok(await dialog.locator(".nav-palette-close").isVisible(),"the head ends in ×");
+    const seen = await dialog.evaluate(d => ({hint:d.querySelector("[role=combobox]").placeholder,
+      rows:[...d.querySelectorAll("[role=option]")].map(o => o.innerText.replace(/\s+/g," ")),groups:[...d.querySelectorAll(".nav-palette-group")].map(g => g.textContent)}));
+    assert.doesNotMatch(seen.hint,/…$/);
+    assert.ok(!seen.groups.some(g => /^Top hit/.test(g)),"nothing typed has no top hit");
+    return seen;
+  };
+  for (const [scope,...commands] of [["insert","insert-palette"],["find","find","goto-object"],["files","quick-open"],["commands","command-palette"]]) {
+    await act("search"); await dialog.locator(`[data-palette-filter="${scope}"]`).click();
+    const tab = await read(); await box.press("Escape");
+    for (const id of commands) {
+      await act(id); assert.deepEqual(await read(),tab,id + " opens the " + scope + " scope its tab does");
+      await dialog.locator(".nav-palette-close").click(); await dialog.waitFor({state:"hidden"});
+    }
+  }
+  const order = () => dialog.locator("[role=group]").evaluateAll(groups => groups.map(g => [...g.querySelectorAll("[role=option]")].map(o => o.getAttribute("aria-disabled") === "true")));
+  await act("command-palette"); await read();
+  for (const query of ["","route"]) {
+    await box.fill(query); await page.waitForFunction(q => WafflePalette.lastSearch()?.q === q,query);
+    for (const group of await order()) assert.ok(!group.some((off,i) => !off && group[i - 1]),"“" + query + "”: what can run comes first in each group");
+    assert.equal(await options.first().getAttribute("aria-disabled"),null,"“" + query + "” starts on what can run");
+  }
+  await box.fill("route in corridor");
+  await dialog.locator("[role=option][aria-selected=true][aria-disabled=true]",{hasText:/^Route in corridor/}).waitFor();
+  const why = await page.evaluate(() => WafflePalette.entries(">").find(e => e.label === "Route in corridor").reason);
+  assert.ok(why); assert.equal(await dialog.locator(".nav-palette-preview-detail").textContent(),why,"the reason stands beside it");
+  // A renamed command is still found by the name it had.
+  for (const [was,now] of [["recent files","Quick open"],["quick switcher","Previous document"],["rotate selection","Rotate clockwise"],["cycle footprint","Previous footprint variant"],
+    ["replace component","Replace with library part"],["customise keyboard","Keyboard shortcuts"],["run design rule check","Design rule check"],["cheat sheet","Shortcut reference"]]) {
+    await box.fill(was); await options.filter({hasText:now}).first().waitFor();
+  }
+  await box.press("Escape");
+}
 
 // Reused sheet definitions share document and item IDs. The opened occurrence supplies
 // the missing binding identity and changes independently of selection or project revision.

@@ -1,10 +1,10 @@
 "use strict";
-// The Component classes tool surface (Design › Classes…, component-classes.css). The classes and their edits are
+// The Component classes tool surface (Design › Component classes…, component-classes.css). The classes and their edits are
 // component-classes.js (WaffleComponentClasses), which loads first; workers and the MCP server load only that file.
 //   open(host) -> the tool
 globalThis.WaffleComponentClassesUI = (() => {
   const {MAX_NAME, natural, validName, parts, list, names, store, set, add, removeMembers, remove, hasClassScopes, rename, memberInfo} = globalThis.WaffleComponentClasses;
-  // ------------------------------------------------------------------ tool surface (Design → Classes…)
+  // ------------------------------------------------------------------ tool surface (Design → Component classes…)
   // The stylesheet loads with the first panel (lazy.js loads scripts only for this module).
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;

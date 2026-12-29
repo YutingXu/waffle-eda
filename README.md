@@ -130,7 +130,7 @@ design real boards is the most useful contribution of all.
 ## License and disclaimer
 
 Waffle EDA is released under the [MIT License](LICENSE). Bundled third-party components keep their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licenses**.
+own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licences and notices…**.
 
 Waffle is provided as is, without warranty of any kind. You are responsible for verifying any
 design, check result or fabrication output before you build hardware with it.
