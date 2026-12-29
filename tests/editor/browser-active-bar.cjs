@@ -22,16 +22,18 @@ const shotsAt = process.argv.indexOf("--shots"), SHOTS = shotsAt > 0 ? path.reso
 const onlyAt = process.argv.indexOf("--only"), ONLY = onlyAt > 0 ? new Set(process.argv[onlyAt + 1].split(",")) : null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// A fresh profile per page; reloads keep what the page stored.
-function seed(values) {
-  if (window !== window.top || sessionStorage.getItem("bar-test")) return;
-  sessionStorage.setItem("bar-test", "1");
-  localStorage.clear();
-  localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values}));
+// A fresh profile per page, filled from an empty page beside the editor; reloads keep what the page stored. Not from an
+// init script: on a busy machine Chrome shows one that runs in a reloading file:// page an empty localStorage, and the
+// whole document keeps it.
+const EMPTY = URL.replace("index.html", "empty-for-test.html");
+async function seed(page, values) {
+  await page.route(EMPTY, route => route.fulfill({contentType:"text/html", body:"<!doctype html>"}));
+  await page.goto(EMPTY);
+  await page.evaluate(values => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values})), values);
 }
 async function open(browser, {viewport = {width:1440, height:900}, colorScheme = "light", hasTouch = false, isMobile = false, prefs = {}} = {}) {
   const page = await browser.newPage({viewport, colorScheme, hasTouch, isMobile, reducedMotion:"reduce"});
-  await page.addInitScript(seed, {"general.efficiency":"always", "general.startPage":"always", ...prefs});
+  await seed(page, {"general.efficiency":"always", "general.startPage":"always", ...prefs});
   await page.goto(URL);
   await demo(page);
   return page;
