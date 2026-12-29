@@ -646,8 +646,8 @@
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
     advanceRevision(source!=="pours"&&!sameRevision);if(!derived)starter=false;
     // The unsaved mark and the recovery snapshot come before anything that can fail. A folder project's mark is its
-    // session's, which reads it from the journal. The "dirty" event, the title and the host follow the journal too, in
-    // the frame when the edit fails.
+    // session's, which reads it from the journal. The "dirty" event, the title and the host follow the journal too, or
+    // the putting back of an edit that fails.
     const markDirty=!derived||wasDirty;
     if(!folder()){dirty=markDirty;if(activeEntry)activeEntry.dirty=dirty;}
     if(markDirty||persistDerived)autosaveAsked=true;
