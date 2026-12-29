@@ -641,17 +641,17 @@ require("../support/async-suite.cjs")(async () => {
       reader.close();
     }
 
-    // 12b. folderOpenChild structural refusals (damaged, newer-format, wrong-project, own-project, no-access)
-    //      MUST be preserved (never turned into not-found) and MUST NOT fall through to openRecent!
-    for (const [code, msg] of [
+    // 12b. A refusal of folderOpenChild is told as it is, never as not-found. The project is looked for at the other places it is
+    //      known at only when the refusal is not about the project itself: a path is a hint.
+    for (const [code, msg, elsewhere] of [
       ["damaged", "The child project has an unfinished save and cannot be read."],
       ["newer-format", "The child project was saved by a newer Waffle."],
-      ["wrong-project", "The child project has a different identifier than expected."],
       ["own-project", "A project cannot open itself as a child."],
-      ["no-access", "Symbolic links are not allowed in a child project path."]
-    ]) {
-      storage.set("waffle.assembly.located.v1", JSON.stringify({[demo.card.id]: [{path: cardPath, manifest: cardFolder.manifest}]}));
-      const {native, stats} = createNativeHost({folders, recents, children: new Map([["Host/Host.waffle", hostFolder]]), withOpenChild: true});
+      ["wrong-project", "The child project has a different identifier than expected.", true],
+      ["no-access", "Symbolic links are not allowed in a child project path.", true]
+    ]) for (const known of elsewhere ? [true, false] : [true]) {
+      storage.set("waffle.assembly.located.v1", JSON.stringify(known ? {[demo.card.id]: [{path: cardPath, manifest: cardFolder.manifest}]} : {}));
+      const {native, stats} = createNativeHost({folders, recents: known ? recents : [], children: new Map([["Host/Host.waffle", hostFolder]]), withOpenChild: true});
       const origOpenChild = native.folderOpenChild;
       native.folderOpenChild = async req => {
         if (req.path.startsWith("Card")) throw Object.assign(Error(msg), {code});
@@ -661,8 +661,9 @@ require("../support/async-suite.cjs")(async () => {
       const reader = SRC.open(createEditorHost(demo.product));
       const given = J.given(demo.product);
       const res = await reader.load(given);
+      if (elsewhere && known) { assert.deepEqual([res.read, res.missing], [2, 0], code + ": read where the user located it"); reader.close(); continue; }
       assert.deepEqual([res.read, res.missing], [1, 1], code + ": child refused");
-      assert.equal(stats().openRecentCalls, 0, code + ": tryChildGrant must NOT fall through to openRecent");
+      assert.equal(stats().openRecentCalls, 0, code + ": not looked for elsewhere");
       const rep = await reader.ask("assembly.report", {product: given});
       const miss = rep.missing.find(m => m.reason === code);
       assert.ok(miss, code + ": refusal code preserved in report.missing (not turned into not-found), got: " + JSON.stringify(rep.missing));

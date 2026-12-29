@@ -281,6 +281,8 @@ globalThis.WaffleAssemblySource = (() => {
     };
   }
 
+  // The project itself is at the place that was tried, so it is not looked for elsewhere. Another project there, or no access, says nothing about the other places.
+  const FINAL_REFUSALS = new Set(["damaged", "newer-format", "own-project"]);
   const CHILD_REFUSALS = new Set(["damaged", "newer-format", "wrong-project", "own-project", "no-access"]);
 
   async function safeReadFolderChild(native, folder, need, opts) {
@@ -333,7 +335,7 @@ globalThis.WaffleAssemblySource = (() => {
         if (CHILD_REFUSALS.has(error?.code)) {
           const refused = {reason: error.code, text: error.message};
           noteMismatch?.(refused);
-          return {refused};
+          return FINAL_REFUSALS.has(refused.reason) ? {refused} : null;
         }
         continue;
       }
@@ -440,8 +442,7 @@ globalThis.WaffleAssemblySource = (() => {
             const got = await safeReadFolderChild(native, folder, need, {compare, release, checkAlive});
             if (got.payload) return {...got, locator: {kind: "child", parentGrant, relPath: usedPath, projectId}};
             noteMismatch(got.mismatch);
-            if (got.mismatch && (got.mismatch.reason === "damaged" || got.mismatch.reason === "newer-format")) return {refused: got.mismatch};
-            return null;
+            return FINAL_REFUSALS.has(got.mismatch?.reason) ? {refused: got.mismatch} : null;
           }, noteMismatch);
           if (hit?.payload) return hit;
           if (hit?.refused) return hit.refused;
