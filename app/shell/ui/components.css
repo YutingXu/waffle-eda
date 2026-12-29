@@ -367,7 +367,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 :is(.ui-field-with) > :first-child {flex:1 1 auto;min-inline-size:0}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
-:is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6)}
+/* (the segments share the width there is: a label of several words takes a second line where it is too narrow) */
+:is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6);white-space:normal;overflow-wrap:normal}
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
    cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
    carries the field's face and states (controls.css › disabled and read-only fields), so the input inside stays
