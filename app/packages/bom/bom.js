@@ -503,7 +503,7 @@ globalThis.WaffleBOM = (() => {
 
   // Each dialog owns the index for its current grouped, sorted rows and visible columns.
   // Keep searches complete while warming. Only a finished index can narrow the candidates.
-  function prepareSearch(rows, keys, scheduler = globalThis.WaffleIdle) {
+  function prepareSearch(rows, keys, scheduler = globalThis.WaffleKernelHost?.get?.("idle")) {
     const index = {records:new Map(), grams:new Map(), keys:new Set([...keys, "designator"]), ready:false};
     function* prepare() {
       for (const row of rows) {

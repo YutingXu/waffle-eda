@@ -91,8 +91,8 @@ MODULES = ModuleTable({
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
-    "collab-crdt": _app("kernel/collab/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
-    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revision-store"), False),
+    "collab-crdt": _app("packages/collab-ui/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
+    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "order-keys", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
     "templates": _app("packages/editor-tools/templates", "net-ties", "parts", "stackup", "viastack", "rules", "fab-profiles", "impedance",
@@ -276,7 +276,7 @@ MODULES = ModuleTable({
     "sheet-widgets": _app("packages/widgets/sheet-widgets", "widget-catalogue"),
     "extension-widget-declarations": _app("shell/extension-host/extension-widget-declarations", "widget-fallback"),
     "extension-widgets": _app("shell/extension-host/extension-widgets", "extension-widget-declarations", "sheet-widgets"),
-    "extension-host-worker": _app("kernel/runtime/extension-host-worker"),
+    "extension-host-worker": _app("shell/extension-host/extension-host-worker"),
     "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
     "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
     "theme": _app("shell/prefs-theme-i18n/theme"),

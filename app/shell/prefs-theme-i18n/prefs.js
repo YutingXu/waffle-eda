@@ -176,7 +176,7 @@ globalThis.WafflePrefs = (() => {
   // same state write back through WafflePref.set, so both stay in step.
   const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
   // Where each preference is read (tests/editor/prefs-wiring.cjs: every key a page shows is here, and each file reads it).
-  const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["kernel/runtime/adaptive.js"]);
+  const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["shell/workbench/adaptive.js"]);
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
     "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": [RP], "general.language": ["shell/prefs-theme-i18n/i18n.js"],

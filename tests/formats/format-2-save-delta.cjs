@@ -94,7 +94,7 @@ async function boardModels() {
 }
 
 async function sharedDocumentSettings() {
-  for (const name of ["revisions","proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
+  for (const name of ["revisions","proposal","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
   require("../../mcp/folder-save.js");
   const T = WaffleTableData, P = WaffleProposal, S = WaffleMCPFolderSave;

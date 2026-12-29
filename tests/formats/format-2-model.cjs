@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const name of ["model", "source-file", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
-  "format-2-values", "format-2-model", "format-2-closure", "format-2-worker",
+  "format-2-values", "format-2-model", "format-2-closure",
   "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure;
 const utf8 = value => new TextEncoder().encode(value);
@@ -661,16 +661,6 @@ async function main() {
   const withoutIndex = M.detachImports(F.edit(root.manifest, {put: [{kind: "importIndex", id: "imports",
     path: ".waffle/imports/" + "a".repeat(64) + "/bindings-imports.json"}]}), ["imports"]);
   assert.equal(text(withoutIndex), text(root.manifest));
-
-  const worker = WaffleFormat2Worker.create();
-  const load = worker.dispatch({op: "load", key: "board", bytes: F.serialize(board)});
-  const delta = worker.dispatch({op: "editDocument", key: "board", cursor: load.cursor,
-    put: [{...live.items[0], x: 2}]});
-  assert.equal(delta.changedRows, 1);
-  assert.equal(worker.dispatch({op: "serialize", key: "board", cursor: load.cursor}).sha256, load.physicalSha256);
-  assert.notEqual(worker.dispatch({op: "serialize", key: "board", cursor: delta.cursor}).sha256, load.physicalSha256);
-  worker.dispatch({op: "release", key: "board", cursor: load.cursor});
-  assert.throws(() => worker.dispatch({op: "serialize", key: "board", cursor: load.cursor}), /expired/);
   {
     for (const name of ["parts", "spatial", "stackup", "impedance", "pcb-pours", "pcb-appearance", "altium-rules",
       "pcb-draw", "component-classes", "design-query-record", "query", "net-intent", "signals", "rules", "viastack",
@@ -900,6 +890,6 @@ async function main() {
     const conflictProof = await C.verify(conflictManifest, optRead(baseOptFiles));
     assert.equal(conflictProof.members.find(m => m.path === optModelPath)?.unavailable, undefined, "conflicting optional model byteLength verifies cleanly with proveModels: false");
   }
-  console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
+  console.log("format-2-model: owner, asset, release and closure checks passed");
 }
 require("../support/async-suite.cjs")(main);

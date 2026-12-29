@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const Adaptive = require(path.resolve(__dirname, "../../app/kernel/runtime/adaptive.js"));
+const Adaptive = require(path.resolve(__dirname, "../../app/shell/workbench/adaptive.js"));
 const Sensors = require(path.resolve(__dirname, "../../app/shell/workbench/adaptive-sensors.js"));
 
 let passed = 0;

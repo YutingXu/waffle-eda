@@ -286,6 +286,7 @@ function makeTestHarness(title, board = makeBoard(title)) {
     idle: () => powerIdle,
     onChange: () => () => {}
   };
+  globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   globalThis.WaffleWorkerPool = {
     start() {
       workerPort = createInProcessWorker();
@@ -339,6 +340,7 @@ function makeTestHarness(title, board = makeBoard(title)) {
       globalThis.Worker = savedWorker;
       globalThis.WaffleWorkerPool = savedPool;
       globalThis.WafflePower = savedPower;
+      globalThis.WaffleKernelHost?.provide?.("power", savedPower ?? null);
     }
   };
 }

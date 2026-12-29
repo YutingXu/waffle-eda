@@ -165,7 +165,7 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
   const prevPref = globalThis.WafflePref, prevPrefs = globalThis.WafflePrefs, prevHost = globalThis.WaffleNavHost, prevAdaptive = globalThis.WaffleAdaptive;
   delete globalThis.WafflePref;
   delete globalThis.WafflePrefs;
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
   globalThis.WaffleNavHost = {project: () => project};
   try {
     // Default ON
@@ -199,7 +199,7 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
     if (prevPref !== undefined) globalThis.WafflePref = prevPref; else delete globalThis.WafflePref;
     if (prevPrefs !== undefined) globalThis.WafflePrefs = prevPrefs; else delete globalThis.WafflePrefs;
     if (prevHost !== undefined) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
   }
 });
 
@@ -219,7 +219,7 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
   let scopeVal = "user";
   globalThis.localStorage = fakeLS;
   globalThis.WafflePref = {get: k => k === "routing.habitsScope" ? scopeVal : undefined};
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
   globalThis.WaffleNavHost = {project: () => ({name: "ProjA"})};
   try {
     fakeLS.setItem("unrelated.key", "keep-me");
@@ -316,7 +316,7 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
     if (prevPref !== undefined) globalThis.WafflePref = prevPref; else delete globalThis.WafflePref;
     if (prevPrefs !== undefined) globalThis.WafflePrefs = prevPrefs; else delete globalThis.WafflePrefs;
     if (prevHost !== undefined) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
     if (prevLS !== undefined) globalThis.localStorage = prevLS; else delete globalThis.localStorage;
     if (prevIO !== undefined) globalThis.WaffleIO = prevIO; else delete globalThis.WaffleIO;
   }
@@ -427,7 +427,7 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
   const prevSensors = globalThis.WaffleAdaptiveSensors, prevStats = globalThis.WaffleAdaptiveStats;
   const timers = withFakeTimers();
   globalThis.WaffleNavHost = host;
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
   globalThis.WaffleAdaptiveSensors = {
     pointerVelocity: () => vel,
     stillMs: () => still,
@@ -620,7 +620,7 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     RS.stopWorker();
     timers.restore();
     if (prevHost !== undefined) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
     if (prevSensors !== undefined) globalThis.WaffleAdaptiveSensors = prevSensors; else delete globalThis.WaffleAdaptiveSensors;
     if (prevStats !== undefined) globalThis.WaffleAdaptiveStats = prevStats; else delete globalThis.WaffleAdaptiveStats;
   }
@@ -639,7 +639,7 @@ test("net-intent-index: strict precedence (kept/forgotten > group > project-lear
     }
   });
   const prevAdaptive = globalThis.WaffleAdaptive;
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
   try {
     // 3a. Cold-start project gets User Naming Prior for every unset slot
     const cold = makeSchProject([]);
@@ -748,13 +748,13 @@ test("net-intent-index: strict precedence (kept/forgotten > group > project-lear
       origObserve(tokens);
       livePriorMock._setPrior({...livePriorMock.naming.prior(), ...tokens});
     };
-    globalThis.WaffleAdaptive = livePriorMock;
+    globalThis.WaffleAdaptive = livePriorMock; globalThis.WaffleKernelHost?.provide?.("adaptive", livePriorMock);
     const memoProj = makeSchProject(["+3.3V", "+5.0V", "+1.8V", "+2.5V", "+12.0V"]);
     const Fmemo = X.facts(memoProj);
     const Cmemo1 = X.conventions(memoProj, Fmemo);
     const Cmemo2 = X.conventions(memoProj, Fmemo);
     assert.strictEqual(Cmemo2, Cmemo1, "convMemo hits immediately on the call after observe() updates prior()");
-    globalThis.WaffleAdaptive = mock;
+    globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
 
     // 3h. Disabling namingPrior stops both prior() and observe()
     mock.setDomain("namingPrior", false);
@@ -762,7 +762,7 @@ test("net-intent-index: strict precedence (kept/forgotten > group > project-lear
     assert.equal(X.conventions(coldDisabled).effective.rail, null);
     assert.equal(X.complete(coldDisabled, "3.3", {kind: "power"})[0].name, "+3V3");
   } finally {
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
   }
 });
 
@@ -770,7 +770,7 @@ test("net-intent-index: strict precedence (kept/forgotten > group > project-lear
 test("palette: contextualSearch records context frecency and boosts context-matched commands over other doc kinds", () => {
   const mock = makeMockAdaptive();
   const prevAdaptive = globalThis.WaffleAdaptive;
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
 
   const project = globalThis.WaffleParts.example();
   const sch = project.documents.find(d => d.kind === "schematic");
@@ -836,7 +836,7 @@ test("palette: contextualSearch records context frecency and boosts context-matc
     const bOff = P.usageBonus(cmdBeta.key, nowMs);
     assert.ok(Math.abs(aOff - bOff) < 1, "disabled contextualSearch yields equal base bonuses (" + aOff + " vs " + bOff + ")");
   } finally {
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
   }
 });
 
@@ -857,7 +857,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     on: () => {},
     reset: keys => { prefsResetCalls.push(keys); }
   };
-  globalThis.WaffleAdaptive = mock;
+  globalThis.WaffleAdaptive = mock; globalThis.WaffleKernelHost?.provide?.("adaptive", mock);
 
   const project = globalThis.WaffleParts.example();
   const sch = project.documents.find(d => d.kind === "schematic");
@@ -995,7 +995,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
       if (prevRAF !== undefined) globalThis.requestAnimationFrame = prevRAF; else delete globalThis.requestAnimationFrame;
     }
   } finally {
-    if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
+    if (prevAdaptive !== undefined) { globalThis.WaffleAdaptive = prevAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", prevAdaptive); } else { delete globalThis.WaffleAdaptive; globalThis.WaffleKernelHost?.provide?.("adaptive", null); }
     if (prevLS !== undefined) globalThis.localStorage = prevLS; else delete globalThis.localStorage;
     if (prevPrefs !== undefined) globalThis.WafflePrefs = prevPrefs; else delete globalThis.WafflePrefs;
   }

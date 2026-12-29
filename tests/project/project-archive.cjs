@@ -98,7 +98,7 @@ async function main(){
   assert.ok(!dec.decode(got.files.get("Layout.wpcb")).includes("sourceRules"));
   assert.equal((await S.originalFiles(binding,async f=>got.files.get(f.sourcePath))).length,2);
 
-  require("../../app/kernel/format2/folder-project-engine.js");
+  require("../../app/shell/project-io-staging/folder-project-engine.js");
   const manifestPath="Board.waffle", boardPath="Layout.wpcb";
   const converter=WaffleFolderProjectEngine.create();
   for(const shared of [false,true]){

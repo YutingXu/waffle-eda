@@ -329,9 +329,9 @@ globalThis.WaffleNetIntentIndex = (() => {
     const raw = project?.signals?.conventions, sigs = project?.signals?.signals || null;
     let adaptiveOn = false, prior = null, priorSig = "";
     try {
-      adaptiveOn = !!G.WaffleAdaptive?.enabled?.("namingPrior");
+      adaptiveOn = !!G.WaffleKernelHost?.get?.("adaptive")?.enabled?.("namingPrior");
       if (adaptiveOn) {
-        prior = G.WaffleAdaptive?.naming?.prior?.() || null;
+        prior = G.WaffleKernelHost?.get?.("adaptive")?.naming?.prior?.() || null;
         if (plain(prior)) priorSig = JSON.stringify(prior); else prior = null;
       }
     } catch { adaptiveOn = false; prior = null; priorSig = ""; }
@@ -400,9 +400,9 @@ globalThis.WaffleNetIntentIndex = (() => {
         const sig = JSON.stringify(observed);
         if (!project || observedConvSig.get(project) !== sig) {
           if (project) observedConvSig.set(project, sig);
-          try { G.WaffleAdaptive?.naming?.observe?.(observed); } catch { /* adaptive optional */ }
+          try { G.WaffleKernelHost?.get?.("adaptive")?.naming?.observe?.(observed); } catch { /* adaptive optional */ }
           try {
-            const nextPrior = G.WaffleAdaptive?.naming?.prior?.() || null;
+            const nextPrior = G.WaffleKernelHost?.get?.("adaptive")?.naming?.prior?.() || null;
             prior = plain(nextPrior) ? nextPrior : null;
             priorSig = prior ? JSON.stringify(prior) : "";
           } catch { prior = null; priorSig = ""; }

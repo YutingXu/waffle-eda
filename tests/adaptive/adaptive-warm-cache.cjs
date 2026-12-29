@@ -36,7 +36,7 @@ globalThis.WafflePrefs = {
 require("../../app/kernel/trace/kernel-host.js");
 globalThis.WaffleKernelHost.provide("prefs", globalThis.WafflePrefs);
 require("../../app/shared/adaptive/adaptive-stats.js");
-require("../../app/kernel/runtime/adaptive.js");
+require("../../app/shell/workbench/adaptive.js");
 const Adaptive = globalThis.WaffleAdaptive;
 assert.ok(Adaptive && typeof Adaptive.cacheRanker === "function", "WaffleAdaptive.cacheRanker must be exported");
 assert.ok(typeof Adaptive.sharedRanker === "function", "WaffleAdaptive.sharedRanker must be exported");

@@ -1546,7 +1546,7 @@ globalThis.WaffleCanvas = (() => {
       // Bounds and artwork come from the entire board on the first frame. The change
       // snapshots and pick grid can follow in idle slices without delaying that frame.
       const preparation=doc.kind==="pcb" && doc.items.length>=1000 && repaint && canvas.isConnected &&
-        globalThis.WaffleIdle && globalThis.WaffleSpatial ? {next:0,index:null} : null;
+        globalThis.WaffleKernelHost?.get?.("idle") && globalThis.WaffleSpatial ? {next:0,index:null} : null;
       const needPrints=!preparation || capturePrints;
       const checkDyn=doc.kind==="pcb" && !!(T?.hasDynamicText || T?.hasProjectText);
       const items=doc.items;
@@ -1627,18 +1627,18 @@ globalThis.WaffleCanvas = (() => {
     }
     function cancelPreparation(){
       if(!preparing)return;
-      globalThis.WaffleIdle.cancel(preparing.id);preparing=null;
+      globalThis.WaffleKernelHost?.get?.("idle")?.cancel(preparing.id);preparing=null;
     }
     function prepareGeometry(){
-      const c=cache,pending=c?.preparation,idle=globalThis.WaffleIdle;
+      const c=cache,pending=c?.preparation,idle=globalThis.WaffleKernelHost?.get?.("idle");
       if(preparing?.cache!==c || preparing?.pending!==pending)cancelPreparation();
-      if(preparing || !pending || last?.[0]!==c.doc || globalThis.WafflePower?.visible?.()===false)return;
+      if(preparing || !pending || !idle || last?.[0]!==c.doc || globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false)return;
       const job=preparing={cache:c,pending,id:null};
       job.id=idle.idle(deadline=>{
         if(preparing!==job)return;
         preparing=null;
         if(cache!==c || c.preparation!==pending || last?.[0]!==c.doc || c.epoch!==editEpoch ||
-          !repaint || !canvas.isConnected || globalThis.WafflePower?.visible?.()===false)return;
+          !repaint || !canvas.isConnected || globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false)return;
         const start=clock();
         pending.index??=WaffleSpatial.create([],i=>c.boxes.get(i),4);
         while(pending.next<c.items.length){
@@ -2035,7 +2035,7 @@ globalThis.WaffleCanvas = (() => {
       }
       const pours=globalThis.WafflePolygonPour;
       if(!pours){
-        if(!c.requestedPourContacts && globalThis.WaffleLazy?.need && globalThis.WafflePower?.visible?.()!==false){
+        if(!c.requestedPourContacts && globalThis.WaffleLazy?.need && globalThis.WaffleKernelHost?.get?.("power")?.visible?.()!==false){
           c.requestedPourContacts=true;
           // Loading a board service already requests the editor's next frame.
           globalThis.WaffleLazy.need("WafflePolygonPour").catch(error=>{
@@ -2596,7 +2596,7 @@ globalThis.WaffleCanvas = (() => {
       span.ready();
       // A bounded opening preview or work under a covered pane does not publish a complete view.
       span.end(partial || canvas.inert || canvas.closest?.("[hidden], [inert]") ||
-        globalThis.WafflePower?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
+        globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
     }
     function renderFrame(doc,defs,opts,span,measured) {
       if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);

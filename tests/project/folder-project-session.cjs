@@ -8,7 +8,7 @@ require("../../app/kernel/format2/format-2-units.js");
 require("../../app/kernel/format2/format-2-values.js");
 require("../../app/kernel/format2/format-2-model.js");
 require("../../app/kernel/format2/format-2-closure.js");
-require("../../app/kernel/format2/folder-project-engine.js");
+require("../../app/shell/project-io-staging/folder-project-engine.js");
 require("../../app/shell/project-io-staging/folder-project.js");
 require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/shell/project-io-staging/editor-files.js");

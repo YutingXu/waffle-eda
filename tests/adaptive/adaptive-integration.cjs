@@ -162,7 +162,7 @@ function makeFakeDoc() {
 // ---- Load REAL modules (ZERO mocks of WaffleAdaptive) -------------------------
 require("../../app/kernel/model/model.js");
 require("../../app/shared/adaptive/adaptive-stats.js");
-require("../../app/kernel/runtime/adaptive.js");
+require("../../app/shell/workbench/adaptive.js");
 require("../../app/shell/workbench/adaptive-sensors.js");
 require("../../app/packages/pcb-routing/route-habits.js");
 require("../../app/packages/insights/net-intent.js");

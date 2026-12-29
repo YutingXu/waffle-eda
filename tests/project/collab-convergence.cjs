@@ -1,5 +1,5 @@
 "use strict";
-// Randomised convergence of the live-session CRDT (app/kernel/collab/collab-crdt.js) along the paths the
+// Randomised convergence of the live-session CRDT (app/packages/collab-ui/collab-crdt.js) along the paths the
 // session uses, which tests/project/collab-crdt.cjs (three replicas, full diff(next) commits on
 // replica projections) leaves out:
 //   * each replica edits an editor project in place, which incoming edits patch (preparePatch), as
@@ -34,7 +34,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/transactions/undo-store.js");
-require("../../app/kernel/collab/collab-crdt.js");
+require("../../app/packages/collab-ui/collab-crdt.js");
 for (const name of ["source-file", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "sch-objects", "diff", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore, Jn = globalThis.WaffleJournal;
 const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, LATER_FIELD = "laterDesignField";

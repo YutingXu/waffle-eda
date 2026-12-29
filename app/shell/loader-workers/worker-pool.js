@@ -42,7 +42,7 @@ globalThis.WaffleWorkerPool = (() => {
   const cores = (reserved = 1) => {
     const n = Number(globalThis.navigator?.hardwareConcurrency) || 1;
     let limit = MAX_WORKERS;
-    try { if (globalThis.WafflePower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ }
+    try { if (globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ }
     return Math.max(1, Math.min(limit, n - reserved));
   };
   let refused = false, probe = null;   // refused: each worker is, by the page's policy

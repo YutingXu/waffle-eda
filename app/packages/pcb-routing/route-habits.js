@@ -403,7 +403,7 @@ globalThis.WaffleRouteHabits = (() => {
     return P.registerPage({id: "route-suggestions", title: "Route Suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
   function registerAdaptive() {
-    const A = globalThis.WaffleAdaptive;
+    const A = globalThis.WaffleKernelHost?.get?.("adaptive");
     if (!A?.registerDomain) return false;
     A.registerDomain("routing-habits", {
       title: "Routing habits",
