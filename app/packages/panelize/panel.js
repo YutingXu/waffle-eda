@@ -254,7 +254,8 @@ globalThis.WafflePanel = (() => {
     while (used.has(name.toLowerCase())) name = base + " " + n++;
     const id = A()?.id ? A().id() : "panel-" + Math.random().toString(36).slice(2, 10);
     const panel = normalize({...options, board: board.id});
-    if (!options.fabProfile && board.fabProfile?.id) panel.fabProfile = board.fabProfile.id;
+    const own = !options.fabProfile && globalThis.WaffleFabProfiles?.ofBoard(board)?.id;
+    if (own) panel.fabProfile = own;
     return {id, kind: "panel", name, grid: 1, items: [], outline: [], notes: [], panel};
   }
 
@@ -1191,7 +1192,7 @@ globalThis.WafflePanel = (() => {
     const FP = globalThis.WaffleFabProfiles, P = G?.params || normalize(doc.panel);
     let board = G?.instances[0]?.board;
     if (!G) visitCells(project, P, b => { board ||= b; });
-    const pid = flex ? "Flex" : id || P.fabProfile || board?.fabProfile?.id || "jlcpcb-2l";
+    const pid = flex ? "Flex" : id || P.fabProfile || FP?.ofBoard(board)?.id || "jlcpcb-2l";
     let prof = null;
     if (!flex) try { prof = FP?.get?.(pid) || null; } catch { prof = null; }
     const rules = {...GENERIC, ...(FP?.panelRules?.(prof || pid) || {})};
@@ -1499,9 +1500,9 @@ globalThis.WafflePanel = (() => {
     if (whole) for (const b of others) own.set(b, facts(project, b, modelOf(b)));
     const f = whole ? panelFacts(G, own) : own.get(board);
     const R = model.flex?.resolved, flex = !!R?.flexBoard;
-    const FP = globalThis.WaffleFabProfiles, vendor = options.vendor || FP?.get?.(options.fabProfile || board.fabProfile?.id || "")?.vendor || "";
+    const FP = globalThis.WaffleFabProfiles, chosen = options.fabProfile || FP?.ofBoard(board)?.id || "", vendor = options.vendor || FP?.get(chosen)?.vendor || "";
     // The fab profiles describe rigid boards. A flex board is compared with its own fab preset.
-    let prof = null; if (!flex) try { prof = FP?.get?.(options.fabProfile || board.fabProfile?.id || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
+    let prof = null; if (!flex) try { prof = FP?.get?.(chosen || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
     const L = ["Order notes: " + (whole && others.length ? panel : board).name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
     const named = FP?.outputLayout?.(vendor)?.stiffeners;

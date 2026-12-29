@@ -241,7 +241,7 @@ globalThis.WaffleLazy = (() => {
     WaffleStackupUI: {scripts: ["packages/pcb-stackup/stackup-ui.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackup", "WaffleRigidFlex"]},
     WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], deps: ["WaffleStackup"]},
     // The Via stack and Via templates dialogs (viastack-ui.js) on the via stack engine.
-    WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack"]},
+    WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack", "WaffleFabProfiles"]},
     WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WafflePolygonOverlay", "WaffleGeometryCurves", "WaffleLandContours", "WafflePCBTextRich", "WaffleQueryFields", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourPaint"]},
     WafflePolygonPourUI: {scripts: ["packages/pcb-pours/polygon-pour-ui.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WafflePolygonPour", "WaffleJobHost", "WaffleUIKit"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
@@ -761,7 +761,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePolygonPour"], "pour-live");
   on(["WaffleDFA"], "dfa-live");
   on(["WaffleChecks"], "check-design");
-  on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");
+  on({pcb: ["WaffleViaStack","WaffleRules","WaffleFabProfiles"]}, "via");
   on(["WaffleLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
   register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], deps: ["WaffleLibrary"]});

@@ -317,6 +317,12 @@ globalThis.WaffleFabProfiles = (() => {
   const limitsOf = p => ({id:p.id, name:p.name, approximate:!!p.approximate, maxAspect:p.maxAspect, microviaAspect:p.microviaAspect, viaDrill:p.viaDrill,
     microviaDrill:p.microviaDrill ?? null, annularRing:p.annularRing, edgeClearance:p.edgeClearance ?? null,
     blind:!!p.blind, buried:!!p.buried, microvia:!!p.microvia, viaInPad:!!p.viaInPad, backdrill:!!p.backdrill});
+  // The profile of a board: its own record, else that of the preset it has; a variant has none of its own and takes its base's.
+  function ofBoard(board) {
+    if (board?.fabProfile) return board.fabProfile;
+    const preset = WaffleFabPresets.get(board?.fabPreset?.id), p = preset && (get(preset.id) || get(preset.base));
+    return p ? limitsOf(p) : null;
+  }
   const templatesOf = (board, p) => (board.viaTemplates?.list || []).filter(t => String(t.id).startsWith("fab-" + p.id + "-"));
   const otherPreset = (board, p) => !!board.fabPreset && board.fabPreset.id !== p.preset?.id;
   // A profile's via templates and its limits, on the board, in place of another house's preset.
@@ -472,5 +478,5 @@ globalThis.WaffleFabProfiles = (() => {
   }
 
   return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, readFrom, saveUser, removeUser, exportText, importText,
-    ruleRecords, profileTemplates, applyProfile, install, record, recorded, compare, edgeCheck, fromBoard, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
+    ruleRecords, profileTemplates, applyProfile, install, record, recorded, ofBoard, compare, edgeCheck, fromBoard, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

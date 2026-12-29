@@ -416,7 +416,7 @@ globalThis.WaffleViaStackUI = (() => {
         return K.propRow(label, s);
       };
       let classes = [];
-      try {classes = Object.keys(globalThis.WaffleRules?.netClasses(ctx.doc, {project:ctx.project}) || {});} catch {classes = [];}
+      try {classes = Object.keys(WaffleRules.netClasses(ctx.doc, {project:ctx.project}) || {});} catch {classes = [];}
       const rail = el("div", null, "ui-workspace-controls"), blocks = el("div");
       blocks.append(K.section("Board defaults", {},
         row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;}),

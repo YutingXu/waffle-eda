@@ -325,7 +325,7 @@ globalThis.WaffleViaStack = (() => {
     const board = opt.board || (source?.kind === "pcb" ? source : null), msgs = [];
     const say = (level, code, text, layer) => msgs.push(Waffle.units.record({level, code, text, ...(layer ? {layer} : {})}, "text"));
     const M = measure(via, source, opt.defs), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
-    const profile = opt.profile || board?.fabProfile || null, drill = via.drill || 0;
+    const profile = opt.profile || (globalThis.WaffleFabProfiles ? WaffleFabProfiles.ofBoard(board) : board?.fabProfile) || null, drill = via.drill || 0;
     if (!(drill > 0)) say("error", "drill", "The via has no drill size.");
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
     for (const k of missing) say("error", "span", "Layer " + k + " is not in the layer stack.");

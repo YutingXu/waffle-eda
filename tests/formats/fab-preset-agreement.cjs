@@ -7,7 +7,7 @@
 // retired profile id jlcpcb-4-6l keep resolving (no file-format change).
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "impedance", "stackup", "viastack", "polygon-pour", "query", "altium-rules", "rules", "rule-groups", "rigid-flex",
-  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start", "board-shape", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const F = WaffleFabProfiles, FP = WaffleFabPresets, T = WaffleTemplates, RS = WaffleRuleSets, R = WaffleRules, A = Waffle;
 const COVERED = new Set(FP.ruleRecords(FP.get("jlcpcb-2l")).map(r => r.type));
 // The board's fab rules without ids that only differ by origin: what DRC checks.
@@ -72,6 +72,13 @@ const run = async () => {
   assert.equal(F.panelRules(board.fabProfile.id).vendor, "JLCPCB");
   FP.apply(loaded, board, "jlcpcb-4l", {stackup: false});
   assert.equal(board.fabProfile.id, "jlcpcb-4-6l", "applying a preset keeps the recorded old profile (it still resolves)");
+  // A preset without a profile record, as MCP applies it: a variant takes the profile of its base.
+  for (const preset of FP.list().filter(p => F.get(p.base || p.id))) {
+    const project = A.project("Limits", []), board = project.documents.find(d => d.kind === "pcb"), own = F.get(preset.base || preset.id);
+    board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.stackup = WaffleStackup.normalize(WaffleStackup.preset(preset.layers)); board.fabPreset = FP.recordOf(preset);
+    const panel = WafflePanel.create(project, {board: board.id}); project.documents.push(panel);
+    assert.deepEqual([WafflePanel.check(project, panel).profile, WaffleViaStack.validate({kind: "via", x: 0, y: 0, drill: .3, diameter: .6}, board).maxAspect], [own.id, own.maxAspect], preset.id);
+  }
   console.log("PASS one set of JLCPCB numbers: fab profiles = fab presets = templates = rule-set starters; old profile ids resolve");
 };
 require("../support/async-suite.cjs")(run);
