@@ -514,6 +514,7 @@ globalThis.WaffleMessages = (() => {
       noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button");
     noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = "sm";
     noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
+    noticeText.id = "msg-notice-text"; notice.setAttribute("role", "note"); notice.setAttribute("aria-labelledby", noticeText.id);
     const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
     line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
     panel.append(grip, head, notice, grid, foot);
@@ -530,12 +531,13 @@ globalThis.WaffleMessages = (() => {
           } else if (entry.target === panel) {
             const w = Math.round(entry.contentRect.width);
             if (w > 0) {panelWidth = w; panelSeen = true;}
-          }
+          } else if (notice.scrollHeight > notice.clientHeight) notice.tabIndex = 0; // a stop only while it scrolls
+          else notice.removeAttribute("tabindex");
         }
         if (panelSeen) fit();
         if (grew) paintRows(false);
       });
-      ro.observe(panel); ro.observe(ui.grid);
+      ro.observe(panel); ro.observe(ui.grid); ro.observe(notice);
     }
     // perf-ui: virtualised rows follow the scroll position (scroll events arrive once per frame).
     grid.addEventListener("scroll", () => {scrolled = true; paintRows(false);}, {passive:true});
