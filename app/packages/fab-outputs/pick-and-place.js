@@ -18,7 +18,7 @@ globalThis.WafflePickAndPlace = (() => {
 
   const CENTROID_MODES = Object.freeze([
     Object.freeze(["pad-bbox", "Pad extents (IPC-7351)"]),
-    Object.freeze(["pad-mean", "Pad center mean"]),
+    Object.freeze(["pad-mean", "Pad centre mean"]),
     Object.freeze(["pad-area", "Pad area weighted"]),
     Object.freeze(["origin", "Footprint origin"])
   ]);

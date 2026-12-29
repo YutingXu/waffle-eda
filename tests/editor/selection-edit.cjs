@@ -49,7 +49,7 @@ async function run(){
   const property=name=>[...document.querySelectorAll(".ui-prop-row")].find(label=>label.textContent.startsWith(name))?.querySelector("input,select");
   await until(()=>property("Radius"),"arc properties");
   const change=(label,v)=>{const input=property(label);assert.ok(input,label);input.value=v;input.dispatchEvent(new window.Event("change",{bubbles:true}));};
-  change("Radius","5mm");change("Direction","cw");change("Center X","14mm");
+  change("Radius","5mm");change("Direction","cw");change("Centre X","14mm");
   const edited=(await save()).documents[0].items[0];
   assert.deepEqual(edited.arc,{...arc,c:[14,12],r:5,ccw:false});assert.ok(Waffle.pathArc(edited));
   action("undo");assert.deepEqual((await save()).documents[0].items[0].arc.c,[12,12]);

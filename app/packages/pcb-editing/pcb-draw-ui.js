@@ -1530,8 +1530,8 @@ globalThis.WafflePCBDrawUI = (() => {
         item.arc = {...current, ...changes(current)};
         item.points = A().arcProjection(item.arc, 5);
       });
-      curve = [add({label:"Center X", value:arc.c[0], set:v=>regen(g=>({c:[v,g.c[1]]})), type:"length"}),
-        add({label:"Center Y", value:arc.c[1], set:v=>regen(g=>({c:[g.c[0],v]})), type:"length"}),
+      curve = [add({label:"Centre X", value:arc.c[0], set:v=>regen(g=>({c:[v,g.c[1]]})), type:"length"}),
+        add({label:"Centre Y", value:arc.c[1], set:v=>regen(g=>({c:[g.c[0],v]})), type:"length"}),
         add({label:"Radius", value:arc.r, set:v=>regen(()=>({r:v})), type:"length", min:.001}),
         add({label:"Start angle (°)", value:mod(arc.start,360), set:v=>regen(()=>({start:v})), type:"number",unit:"deg"}),
         add({label:"End angle (°)", value:mod(arc.end,360), set:v=>regen(()=>({end:v})), type:"number",unit:"deg"}),

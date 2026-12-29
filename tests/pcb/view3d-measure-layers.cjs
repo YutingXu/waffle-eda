@@ -450,7 +450,7 @@ function make4LayerProject() {
   });
   assert.equal(faceHit.snapped, true);
   assert.equal(faceHit.kind, "body-face");
-  assert.match(faceHit.label, /J1 face center/);
+  assert.match(faceHit.label, /J1 face centre/);
   vnear(faceHit.point, j1TopCenter, 1e-3, "snaps to J1 top face center");
 
   // Snap to tessellated STEP mesh vertex
@@ -783,7 +783,7 @@ function make4LayerProject() {
   // Its corners are the ends of its lines and arcs, each arc offers its centre, and a point on an arc's edge is on the arc.
   const targetsOf = doc => {
     const all = ML.extractSnapTargets({documents: [doc], library: []}, doc, {thickness: 1.6}), at = what => all.points.filter(p => p.label.endsWith(what + " (Top)")).map(p => p.point.slice(0, 2).map(v => +v.toFixed(6) + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    return {all, corners: at("corner"), centres: at("arc center")};
+    return {all, corners: at("corner"), centres: at("arc centre")};
   };
   const onArc = (all, c, r, deg) => {
     const p = [c[0] + r * Math.cos(deg * Math.PI / 180), -c[1] + r * Math.sin(deg * Math.PI / 180)];

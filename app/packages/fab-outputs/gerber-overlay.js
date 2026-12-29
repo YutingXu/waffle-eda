@@ -524,7 +524,7 @@ globalThis.WaffleGerberOverlay = (() => {
         layer.visible = visInput.checked;
         invalidateOverlay(false);
       });
-      const well = kit.colorWell({ value: layer.color, label: layer.name + " color" });
+      const well = kit.colorWell({ value: layer.color, label: layer.name + " colour" });
       well.addEventListener("input", () => {
         layer.color = well.value;
         sw.style.setProperty("--swatch", layer.color);

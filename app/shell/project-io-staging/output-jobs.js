@@ -95,7 +95,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL"]]],
       ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
       ["origin", "Origin", "select", ORIGINS],
-      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
+      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad centre mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
       ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW"], ["bottom-view-mirror", "Bottom-view CCW (180° − top-view)"], ["top-view-add180", "Top-view + 180°"]]],

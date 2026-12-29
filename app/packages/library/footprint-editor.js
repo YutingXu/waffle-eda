@@ -804,7 +804,7 @@ globalThis.WaffleFootprintEditor = (() => {
     return {kind: "arc", c: [r6(c[0]), r6(c[1])], r: r6(r), start: r6(start), end: r6(end), ccw};
   }
   function arcFromCenter(center, radius, startDeg, sweepDeg) {
-    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("Arc center must be a valid point.");
+    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("The arc centre must be a valid point.");
     if (!(radius > 0)) throw Error("Arc radius must be positive.");
     const ccw = sweepDeg >= 0;
     const start = r6(mod(startDeg, 360));

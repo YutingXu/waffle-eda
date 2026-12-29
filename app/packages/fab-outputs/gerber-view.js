@@ -437,7 +437,7 @@ globalThis.WaffleGerberViewer = (() => {
           scheduleDraw();
         });
 
-        const well = kit.colorWell({ value: item.color, label: item.name + " color" });
+        const well = kit.colorWell({ value: item.color, label: item.name + " colour" });
         well.addEventListener("click", e => e.stopPropagation());
         well.addEventListener("input", () => {
           item.color = well.value;
@@ -529,7 +529,7 @@ globalThis.WaffleGerberViewer = (() => {
       const rows = [
         kit.propRow("Type", hit.kind),
         kit.propRow("Layer", hit.layer || "—"),
-        kit.propRow("Center", `${formatCoord(hit.x, u, 4)}, ${formatCoord(hit.y, u, 4)} ${u}`)
+        kit.propRow("Centre", `${formatCoord(hit.x, u, 4)}, ${formatCoord(hit.y, u, 4)} ${u}`)
       ];
       if (hit.polarity) rows.push(kit.propRow("Polarity", hit.polarity));
       if (hit.aperture) rows.push(kit.propRow("Aperture", hit.aperture, { clip: true }));
