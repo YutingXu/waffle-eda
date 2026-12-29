@@ -218,6 +218,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
     || tab.state.report?.modules?.find(m => m.instance === instId)?.interfaces
     || [];
   const LEAST = 0.001; // mm, for what must be longer than nothing
+  // The installed boards by name, as the active variant has them.
+  const boardsOf = ({state: {model, variant}}) => [...model.instances.values()].map(i => Rows.settled(i, variant?.id ?? null)).sort(byName);
 
   // ------------------------------------------------------------------ Single-owner harness editor (editor-contract §7)
   // keeps(id): the pairs go through this part, so it stays.
@@ -407,10 +409,10 @@ globalThis.WaffleAssemblyDialogs = (() => {
     return changed;
   }
 
-  // Saving writes back what the dialog read, so it is refused once that is another. read(project): all that the dialog decides by, also what it
-  // only shows. (See WaffleProjectSession.holdValue.)
+  // Saving writes back what the dialog read, so it is refused once that is another, or another variant is active. read(project): all that the
+  // dialog decides by, also what it only shows. (See WaffleProjectSession.holdValue.)
   function held(tab, name, read) {
-    const same = PS.holdValue(() => read(tab.host.project()));
+    const same = PS.holdValue(() => { const p = tab.host.project(); return [G.Waffle.variants.current(p)?.id, read(p)]; });
     return () => { if (!same()) throw Error(t("assembly.dlg.changed", {name})); };
   }
 
@@ -694,7 +696,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   // id: the connection or the installed cable to change. A cable is shown as the active variant has it.
   async function connect(tab, id = null) {
-    const {model, variant} = tab.state, instances = [...model.instances.values()].sort(byName);
+    const {model, variant} = tab.state, instances = boardsOf(tab);
     if (instances.length < 2) throw Error(t("assembly.dlg.need_two_boards"));
     const row = id === null ? null : model.mates.get(id) ?? model.runs.get(id);
     if (row === undefined) throw Error(t("assembly.dlg.choose_conn_first"));
@@ -716,7 +718,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       activePlug: 0, plugs, cableName: cable?.name || "", supply: cable?.supply || "parts", wires: cable?.wires ? G.Waffle.clone(cable.wires) : [], led: null
     };
     draft.own = draft.others.length > 0;
-    const unchanged = held(tab, row?.name, p => row && [G.Waffle.variants.current(p)?.id, p["assembly." + row.id], p["assembly." + cable?.id], uses(p).map(u => [u.row.id, u.variant])]);
+    const unchanged = held(tab, row?.name, p => row && [p["assembly." + row.id], p["assembly." + cable?.id], uses(p).map(u => [u.row.id, u.variant])]);
     const pair = how => { draft.pins = pinsFrom(tab, draft, how(tab, [draft.from, draft.to])); };
     if (!row) pair(pairsByName);
 
@@ -726,7 +728,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     let changed = false, dlg = null, dropped = 0;
     const paintPreview = () => renderConnectPreview(rightCol, tab, draft, faceRef, previewCtl);
     // Leaves this dialog for the one in which the contacts of a board are published.
-    const publishOn = inst => { dlg.close(); tab.command("assembly-contacts", model.instances.get(inst)?.source); };
+    const publishOn = inst => { dlg.close(); tab.command("assembly-contacts", instances.find(i => i.id === inst)?.source); };
     const KINDS = [["touching", t("assembly.dlg.touching")], ["wires", t("assembly.dlg.wires")], ["ribbon", t("assembly.dlg.ribbon")], ["ffc", t("assembly.dlg.ffc")], ["table", t("assembly.dlg.table")]];
     function paint() {
       K.keepFocus(leftCol, () => {
@@ -766,8 +768,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
   async function copyPairing(tab, mateId) {
     const {model} = tab.state, mate = model.mates.get(mateId);
     if (!mate) throw Error(t("assembly.dlg.choose_conn_first"));
-    const instances = [...model.instances.values()].sort(byName), firstFace = id => boardInterfaces(tab, id)[0]?.id || "";
-    const fromInst = model.instances.get(mate.from[0]), toInst = model.instances.get(mate.to[0]);
+    const instances = boardsOf(tab), firstFace = id => boardInterfaces(tab, id)[0]?.id || "";
+    const [fromInst, toInst] = [mate.from, mate.to].map(([id]) => instances.find(i => i.id === id));
     const pairedIds = new Set([...model.mates.values()].flatMap(m => [m.from[0], m.to[0]]));
     const usedEnds = new Set([
       ...[...model.mates.values()].flatMap(m => [m.from, m.to]),
@@ -830,8 +832,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
   /** W2 joint statement: hydrates from stored statement (or worker proposal), asks user explicitly before saving. */
   async function jointStatement(tab, instId, faceId) {
     const board = tab.state.boards.find(b => b.instance === instId);
-    const face = boardInterfaces(tab, instId).find(f => f.id === faceId), {project, pcb} = tab.state.model.sources.get(tab.state.model.instances.get(instId).source);
-    const unchanged = held(tab, face?.name || t("assembly.dlg.connector"), p => [p["assembly." + p["assembly." + instId]?.source], Object.entries(p).filter(([k, row]) => k.startsWith("interface.") && row?.project === project.id && row.pcb === pcb)]);
+    const face = boardInterfaces(tab, instId).find(f => f.id === faceId), {source} = boardsOf(tab).find(i => i.id === instId), {project, pcb} = tab.state.model.sources.get(source);
+    const unchanged = held(tab, face?.name || t("assembly.dlg.connector"), p => [p["assembly." + instId]?.source, p["assembly." + instId]?.choices?.[tab.state.variant?.id]?.source, p["assembly." + source], Object.entries(p).filter(([k, row]) => k.startsWith("interface.") && row?.project === project.id && row.pcb === pcb)]);
     let stored = board?.joints?.[faceId] || null;
     if (!stored && typeof tab.reader?.ask === "function") {
       try {
@@ -873,8 +875,10 @@ globalThis.WaffleAssemblyDialogs = (() => {
   async function reviewUpdate(tab, sourceId) {
     const {model, boards} = tab.state, src = model.sources.get(sourceId);
     if (!src) throw Error(t("assembly.dlg.choose_board_update"));
-    const insts = [...model.instances.values()].filter(i => i.source === src.id).sort(byName);
-    const unchanged = held(tab, src.name, p => Object.entries(p).filter(([k, row]) => k === "assembly." + src.id || row?.source === src.id));
+    const insts = boardsOf(tab).filter(i => i.source === src.id);
+    // What the comparison is made of, in the base design and in each variant. A name or a position is not.
+    const compared = row => [["", row], ...Object.entries(row.choices ?? {})].flatMap(([v, c]) => ["source", "variant", "installed", "empty"].filter(k => c[k] !== undefined).map(k => [row.id, v, k, c[k]]));
+    const unchanged = held(tab, src.name, p => [p["assembly." + src.id], ...new Set(Rows.users(S.read(p), src.id).map(u => u.row))].flatMap((row, i) => i ? compared(row) : [row]));
     const key = boards.find(b => insts.some(i => i.id === b.instance))?.child || G.WaffleAssemblyTree.keyOf(src);
     const revs = (await tab.reader.ask("assembly.choices", {key}, {signal: tab.signal})).revisions || [];
     let targetRev = revs.filter(r => r.status === "released").at(-1) || "working";
@@ -904,7 +908,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         if (seq !== trySeq || tab.signal.aborted) return;
         const targetKey = G.WaffleAssemblyTree.keyOf({project: src.project, revision: revArg});
         const [res, cCur, cNext] = await Promise.all([
-          tab.reader.ask("assembly.try", {product, edits: [{op: "update_revision", source: src.id, revision: revArg}]}, {signal: tab.signal}),
+          tab.reader.ask("assembly.try", {product, variant: tab.state.variant?.id ?? null, edits: [{op: "update_revision", source: src.id, revision: revArg}]}, {signal: tab.signal}),
           padsOf(key, src.revision), padsOf(targetKey, revArg)
         ]);
         if (seq !== trySeq || tab.signal.aborted) return;
@@ -1067,7 +1071,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   async function contacts(tab, sourceId) {
-    const {model, boards} = tab.state, instances = [...model.instances.values()].sort(byName);
+    const {model, boards} = tab.state, instances = boardsOf(tab);
     if (!instances.length) throw Error(t("assembly.dlg.add_board_first"));
     const src = model.sources.get(sourceId);
     if (!src || src.pcb === null) {
@@ -1095,7 +1099,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       }).done;
       return changed;
     }
-    const key = boards.find(b => model.instances.get(b.instance)?.source === src.id)?.child || G.WaffleAssemblyTree.keyOf(src), unchanged = held(tab, src.name, p => p["assembly." + src.id]);
+    const key = boards.find(b => instances.some(i => i.id === b.instance && i.source === src.id))?.child || G.WaffleAssemblyTree.keyOf(src), unchanged = held(tab, src.name, p => p["assembly." + src.id]);
     const pads = padPicker(await tab.reader.ask("assembly.contacts", {key, revision: src.revision, pcb: src.pcb, variant: null}, {signal: tab.signal}));
     let ifaceName = "Edge", changed = false;
     await G.WaffleShell.dialog({

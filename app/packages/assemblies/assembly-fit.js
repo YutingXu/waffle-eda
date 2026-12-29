@@ -4,6 +4,7 @@
 //
 //   poses(product, children, {variant})               -> {matrices: Map(instance -> 16 numbers, column-major), findings}
 //   seat(product, children, mate, {instance, height, variant}) -> the pose that puts one board of a direct connection on the other
+//   seating(…)                                        the same as the edit that stores it
 //   clearance(product, children, {variant, gap, modelMesh, propose}) -> {complete, gap, findings, mates, simplified, cables}
 //   cables(product, children, {variant, propose, modelMesh}) -> {cables, findings}, the way and the length of the flat cables alone
 //   cableBodies(product, children, {variant, modelMesh}) -> [{run, cable, name, parts}], the cables as they stand in the product
@@ -489,6 +490,14 @@ globalThis.WaffleAssemblyFit = (() => {
     const T = C.mul4(C.mul4(innerBase, Tfolded), invertRigid(inner));
     const minePt = point(inner, datumOf(view, s, pairs[0].own.pads)), onPt = point(innerBase, datumOf(view, under, pairs[0].on.pads));
     return {datum: end.as?.contact ?? end.contact, on: {instance: base, contact: stood.as?.contact ?? stood.contact}, at: sub(point(T, minePt), onPt).map(v => round(v, 6)), turn: turnOf(T)};
+  }
+  // A position belongs to every variant. One that the connection gives in this variant only, or where the variant has its own, is stored for it alone.
+  function seating(product, children, id, {instance, height, variant = null}) {
+    const pose = seat(product, children, id, {instance, height, variant}), same = () => {
+      try { return G.WaffleRevisionStore.canon(seat(product, children, id, {instance, height})) === G.WaffleRevisionStore.canon(pose); }
+      catch { return false; } // silent: probe. The connection gives no position in the base design.
+    };
+    return variant === null || !product["assembly." + instance].choices?.[variant]?.pose && same() ? {op: "place", instance, pose} : {op: "choose", id: instance, variant, values: {pose}};
   }
   // The turn and shift in the plane that lay one pad of each contact over one of its partner's: list is [pads, partner's pads] of
   // each, a pad {p: [x, y]}. off: what is left between them, squared. rest: the same for every pad, which tells the place where
@@ -1402,6 +1411,6 @@ globalThis.WaffleAssemblyFit = (() => {
     return {parts, folded: isFolded, color: model.board.color, thickness: model.board.thickness, hasEnclosure: !!enc};
   }
 
-  return Object.freeze({poses, seat, clearance, cables, cableBodies, cableMeshes, partBodies, meshes, evaluateJoint, proposeJoint});
+  return Object.freeze({poses, seat, seating, clearance, cables, cableBodies, cableMeshes, partBodies, meshes, evaluateJoint, proposeJoint});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;

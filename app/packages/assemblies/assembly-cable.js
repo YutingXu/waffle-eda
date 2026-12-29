@@ -626,15 +626,15 @@ globalThis.WaffleAssemblyCable = (() => {
   }
 
   // ------------------------------------------------------------------ edits
-  // As those of assembly.js: each works on a draft {product, children, rows, view(), own(pcb), put, drop, note}.
+  // As those of assembly.js: each works on a draft {product, children, rows, shown, view(variant?), own(pcb), put, drop, note}.
   const need = (map, id, what) => map.get(id) || fail("There is no " + what + " " + id + " in this product.");
   const onBoard = (draft, on) => need(draft.rows.instances, on?.[0], "installed board");
   const keep = (row, ...keys) => Object.fromEntries(keys.filter(k => row[k] !== undefined && row[k] !== null && row[k] !== false).map(k => [k, row[k]]));
   const plugRow = ({id: end, on, ...rest}, given) => ({id: end ?? given, on, ...keep(rest, "turned", "behind", "contacts")});
   const endRow = e => ({...e, id: e.id ?? G.WaffleUUID.next()});
-  // The accepted wiring for plugs on other connectors, by contact name. undefined when a contact is not there or is another one: then it is dropped.
+  // The accepted wiring of the base design for plugs on other connectors, by contact name. undefined when a contact is not there or is another one: then it is dropped.
   function carried(draft, {want, plugs}, next) {
-    const view = draft.view(), face = on => view.connector(on)?.face, old = new Map(plugs.map(p => [p.id, p]));
+    const view = draft.view(null), face = on => view.connector(on)?.face, old = new Map(plugs.map(p => [p.id, p]));
     try {
       return want.map(wire => Object.fromEntries(Object.entries(wire).flatMap(([end, v]) => {
         const to = next.find(p => p.id === end), from = old.get(end), same = to && from && canon(to.on) === canon(from.on);
@@ -703,17 +703,18 @@ globalThis.WaffleAssemblyCable = (() => {
       return "change " + next.name;
     },
     // What a person says about a connector that no drawing tells. on: [instance, interface] of this product, kept in the product; or
-    // pcb and part of a board of this very project, kept with its interface and frozen with its revisions.
+    // pcb and part of a board of this very project, kept with its interface and frozen with its revisions. A statement is for the part as the
+    // shown variant has it: another revision of the board may have other pads, and a statement of its own.
     set_connector(draft, {on, pcb, interface: faceId, part, kind, entry, contacts, first, opens, at, play, source}) {
       const view = draft.view(), own = on === undefined, row = own ? null : onBoard(draft, on), product = !own && view.places.get(on[0]);
       if (product?.product) fail(row.name + " is a product. What its connectors are is said in " + product.title + ".");
       const chosen = own ? null : view.selected.get(on[0]) || fail("The board of " + row.name + " cannot be read.");
-      const board = own ? draft.own(pcb) : chosen.contacts, where = own ? null : view.sources.get(row.source), face = own ? null : view.faces.get(row.source).mine.get(on[1]) || fail(row.name + " has no interface " + on[1] + ".");
+      const board = own ? draft.own(pcb) : chosen.contacts, from = own ? null : view.instances.get(on[0]).source, where = own ? null : view.sources.get(from), face = own ? null : view.faces.get(from).mine.get(on[1]) || fail(row.name + " has no interface " + on[1] + ".");
       const type = kind ?? (opens !== undefined || at !== undefined || play !== undefined ? "joint" : contacts === undefined || contacts === null ? "ribbon" : "ffc");
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
       const contactlessJoint = !own && type === "joint" && face && !face.contacts.length;
       const linked = !own && face ? faces.find(f => f.id === face.id || f.for === face.id) : null;
-      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? (linked && said(linked).find(s => s.kind === "joint")?.part) ?? face?.connectors?.find(c => c.kind === "joint")?.part : undefined);
+      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? [...(linked ? said(linked) : []), ...(face?.connectors ?? [])].find(s => s.kind === "joint" && board.part(s.part))?.part : undefined);
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
       const home = own
@@ -735,11 +736,14 @@ globalThis.WaffleAssemblyCable = (() => {
         if (states[2] !== null && !about.pads.some(([number]) => number === states[2])) fail(about.ref + " has no pad " + states[2] + ".");
         if (type === "ribbon" && states[1] !== null) fail("contacts is a word for FFC connectors.");
       }
-      // The others stay while an installed board still has the part they were said for, or when that cannot be seen.
-      const users = own ? null : [...view.instances.values()].filter(i => { const s = view.sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => view.selected.get(i.id)?.contacts.part(owner)), needed = users && !users.includes(undefined) && new Set(users.filter(Boolean).map(p => canon(seenOf(p))));
+      // The others stay while an installed board still has the part they were said for, in any variant, or when that cannot be seen.
+      const boards = own ? [] : [null, ...G.Waffle.variants.list(draft.product).map(v => v.id)].map(v => draft.view(v)).flatMap(({instances, sources, selected}) =>
+        [...instances.values()].filter(i => { const s = sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => selected.get(i.id)?.contacts));
+      const needed = s => boards.some(b => !b || !!b.part(s.part) && canon(seenOf(b.part(s.part))) === canon(s.seen));
       const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})};
       const replaceContactlessJoint = type === "joint" && (contactlessJoint || own && !!home && !home.contacts.length);
-      const rest = (home?.connectors || []).filter(s => s !== old && !(replaceContactlessJoint && readable(s) && s.kind === "joint") && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
+      const gone = s => replaceContactlessJoint ? s.kind === "joint" && (s.part !== owner && !!board.part(s.part) || !needed(s)) : !own && mine(s) && !needed(s);
+      const rest = (home?.connectors || []).filter(s => s !== old && !(readable(s) && gone(s)));
       const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {for: face.id})};
       draft.put("interface", {...base, connectors: [...rest, statement]}, home?.id);
       return "describe " + about.ref;
@@ -756,7 +760,8 @@ globalThis.WaffleAssemblyCable = (() => {
       return "accept wiring of " + run.name;
     }
   };
-  function newCable(draft, {kind, ways, pitch, ends, supply, name, ...rest}, plugs) {
+  // variant: the one that gets it, whose pads tell what is not given. Not given: the shown one.
+  function newCable(draft, {kind, ways, pitch, ends, supply, name, ...rest}, plugs, variant) {
     if (!["ribbon", "ffc", "table"].includes(kind)) fail("Say what the cable is: ribbon, ffc or table.");
     if (kind === "table") {
       const row = {type: "cable", name: name ?? "Cable", kind, ...(ways !== undefined && {ways}), ...(pitch !== undefined && {pitch}), supply: supply ?? "ready",
@@ -766,7 +771,7 @@ globalThis.WaffleAssemblyCable = (() => {
     }
     let read = null;
     if (ways === undefined || pitch === undefined) {
-      const at = onBoard(draft, plugs[0].on) && draft.view().connector(plugs[0].on), parts = at ? new Set(at.face.contacts.map(c => c.ownerId)) : new Set(), [owner] = parts;
+      const at = onBoard(draft, plugs[0].on) && draft.view(variant).connector(plugs[0].on), parts = at ? new Set(at.face.contacts.map(c => c.ownerId)) : new Set(), [owner] = parts;
       const pads = at ? (parts.size === 1 ? at.chosen.contacts.of(owner) : null) : null;
       const finger = at && kind === "ffc" ? flexFingerInfo(at.chosen, at.face, parts.size === 1 ? owner : null, pads || []) : null;
       read = finger ? propose(finger.pads, kind) : pads?.length ? propose(pads, kind) : null;

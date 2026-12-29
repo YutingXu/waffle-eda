@@ -639,7 +639,7 @@ globalThis.WaffleAssembly = (() => {
   }
 
   // ------------------------------------------------------------------ edits
-  // Each works on a draft of the rows: {product, children, rows, any(id), view(), own(pcb), put(prefix, row, id?), drop(key), note(text)} and returns the undo label.
+  // Each works on a draft of the rows: {product, children, rows, shown, any(id), view(variant?), own(pcb), put(prefix, row, id?), drop(key), note(text)} and returns the undo label.
   const copy = v => JSON.parse(JSON.stringify(v));
   const need = (map, id, what) => map.get(id) || fail("There is no " + what + " " + id + " in this product.");
   const known = (draft, [instance]) => need(draft.rows.instances, instance, "installed board").name;
@@ -700,7 +700,7 @@ globalThis.WaffleAssembly = (() => {
         if (next.project.id !== own.project.id || next.pcb !== own.pcb) fail(next.name + " is another board than " + own.name + ". Choose a revision of " + own.name + ".");
       }
       const fresh = Rows.plain(set.cable); // the fields of a new cable
-      if (fresh) set.cable = Cable.newCable(draft, set.cable, row.plugs);
+      if (fresh) set.cable = Cable.newCable(draft, set.cable, row.plugs, variant);
       if (set.cable !== undefined) { const ends = need(draft.rows.cables, set.cable, "cable").ends.map(e => e.id); if (row.plugs.some(p => !ends.includes(p.id))) fail(draft.rows.cables.get(set.cable).name + " has not the ends that are plugged."); }
       const swept = [row.source, ...Object.values(row.choices ?? {}).map(c => c.source)].filter(Boolean);
       if (chosen) draft.put("assembly", withChoice(row, variant, old => {
@@ -826,16 +826,17 @@ globalThis.WaffleAssembly = (() => {
       }
       return "copy pairing";
     },
-    // Another revision for every board of a source, or only for the instances named, which then get a source of their own.
+    // Another revision for every board of a source, or only for the instances named, which then get a source of their own: in the shown
+    // variant, where that chose the source, or else in the base design.
     update_revision(draft, {source, revision, instances}) {
-      const row = need(draft.rows.sources, source, "board"), users = [...draft.rows.instances.values()].filter(i => i.source === source);
+      const row = need(draft.rows.sources, source, "board"), users = [...draft.rows.instances.values()].filter(i => settled(i, draft.shown).source === source), chose = i => i.choices?.[draft.shown]?.source !== undefined;
       for (const id of instances || []) if (!users.some(i => i.id === id)) fail("There is no installed board " + id + " of " + row.name + ".");
-      if (!instances || instances.length && users.every(i => instances.includes(i.id))) draft.put("assembly", {...row, revision}, source);
+      if (!instances || instances.length && Rows.users(draft.rows, source).every(({row: i, variant}) => instances.includes(i.id) && variant === (chose(i) ? draft.shown : null))) draft.put("assembly", {...row, revision}, source);
       else if (instances.length) {
         const {id, ...rest} = row, next = sourceFor(draft, {...rest, revision});
-        for (const i of users) if (instances.includes(i.id)) draft.put("assembly", {...i, source: next}, i.id);
+        for (const i of users) if (instances.includes(i.id)) draft.put("assembly", chose(i) ? withChoice(i, draft.shown, old => ({...old, source: next})) : {...i, source: next}, i.id);
       }
-      for (const {row: i, variant} of Rows.users(draft.rows, source)) if (variant !== null) draft.note(i.name + " has a revision of its own in " + (A.variants.find(draft.product, {id: variant})?.name ?? "a deleted variant") + ".");
+      for (const {row: i, variant} of Rows.users(draft.rows, source)) if (variant !== null && variant !== draft.shown) draft.note(i.name + " has a revision of its own in " + (A.variants.find(draft.product, {id: variant})?.name ?? "a deleted variant") + ".");
       return "change revision of " + row.name;
     },
     place(draft, {instance, pose}) {
@@ -908,17 +909,18 @@ globalThis.WaffleAssembly = (() => {
     return lost.length ? "Dropped from " + was.name + ", because it does not fit any more: " + someOf(lost.map(([, text]) => text)) + "." + (now.type === "run" && lost.some(([k]) => k === "want") ? " Look at the wires and accept them again." : "") : null;
   }
   // One edit: {op, …} with the arguments above. Everything is checked first, then the rows change in place. children is
-  // read by copy_pairing, and where a board is added, to see whether its source still reads. Returns {keys: the changed row keys, label,
+  // read by copy_pairing, and where a board is added, to see whether its source still reads. shown: the variant in which the caller looks at the
+  // boards. An edit reads their contacts as they are there. Returns {keys: the changed row keys, label,
   // notes?: what the user should know of it}.
-  function edit(product, {op, ...args}, children = new Map()) {
+  function edit(product, {op, ...args}, children = new Map(), shown = null) {
     const before = read(product), next = {...product}, changed = new Set(), notes = [];
     if (!Object.hasOwn(EDITS, op)) fail("There is no assembly edit called " + op + ".");
     if (before.readOnly) fail("Part of this assembly was made by a newer Waffle, so it is read-only here.");
     within(product, children, args);
-    // The connectors are read with everything installed, and with the choices of one variant where that is what is looked at.
-    let whole;
+    // The connectors are read with everything installed, unless what the variant leaves out counts.
+    const views = new Map();
     const label = EDITS[op]({
-      product, children, rows: before, view: (variant, all = true) => variant === undefined ? whole ??= open(product, children, {variant: null, all}) : open(product, children, {variant, all}),
+      product, children, rows: before, shown, view: (variant = shown, all = true) => add(views, variant + " " + all, () => open(product, children, {variant, all})),
       own: pcb => boardContacts(product, pcb, null), note: text => notes.push(text),
       any: id => before.sources.get(id) || before.instances.get(id) || before.cables.get(id) || before.runs.get(id) || before.parts.get(id) || before.clearance.get(id) || need(before.mates, id, "row"),
       // Sources and cables that nobody uses any more after the edit.
@@ -940,20 +942,20 @@ globalThis.WaffleAssembly = (() => {
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label, ...(notes.length && {notes})};
   }
-  // Two states of one product in the base design and in every variant: {complete, changes, added, gone, variants: [{id, name, changes, added, gone}]},
-  // the first for the base design, and only the variants in which something else changes than there. apply: the edits, on a copy.
-  function attempt(product, children, apply) {
+  // Two states of one product as it is shown (a variant, or null for the base design) and in every other way: {complete, changes, added, gone,
+  // variants: [{id, name, changes, added, gone}]}, the first as shown, and only those others in which something else changes than there. apply: the edits, on a copy.
+  function attempt(product, children, apply, shown = null) {
     const next = {...product};
     apply(next);
-    const each = [null, ...A.variants.list(product)].map(v => ({id: v?.id ?? null, name: v?.name ?? "Base design", ...compare(report(product, children, {variant: v?.id ?? null}), report(next, children, {variant: v?.id ?? null}))}));
+    const each = [null, ...A.variants.list(product)].sort((a, b) => ((b?.id ?? null) === shown) - ((a?.id ?? null) === shown)).map(v => ({id: v?.id ?? null, name: v?.name ?? "Base design", ...compare(report(product, children, {variant: v?.id ?? null}), report(next, children, {variant: v?.id ?? null}))}));
     const [{id, name, complete, ...base}, ...rest] = each, told = ({changes, added, gone}) => canon([changes, added.map(f => f.key), gone.map(f => f.key)]);
     return {complete: each.every(e => e.complete), ...base, variants: rest.filter(e => told(e) !== told(base)).map(({complete: _, ...e}) => e)};
   }
   // The flat cables as they are plugged: [{run, cable, plugs}] of WaffleAssemblyCable.install, with the frame of the cable at each plug.
   function cables(product, children, options, view = open(product, children, options)) { return [...view.runs.values()].filter(r => view.cables.has(r.cable)).map(r => Cable.install(view, r)); }
   // What a flat cable needs to fit a connector of an installed board, and what is proposed for the rest: WaffleAssemblyCable.propose.
-  function connector(product, children, end, kind) {
-    const view = open(product, children, {variant: null, all: true}), at = view.connector(end);
+  function connector(product, children, end, kind, variant = null) {
+    const view = open(product, children, {variant, all: true}), at = view.connector(end);
     if (!at) return null;
     const parts = new Set(at.face.contacts.map(c => c.ownerId)), [part] = parts, pads = parts.size === 1 ? at.chosen.contacts.of(part) : [];
     const finger = (!kind || kind === "ffc") ? Cable.flexFingerInfo(at.chosen, at.face, parts.size === 1 ? part : null, pads) : null;

@@ -72,10 +72,10 @@ globalThis.WaffleAssembly3D = (() => {
   async function seat(tab, args) {
     try {
       const now = G.WaffleProjectSession.capture(tab.host, {revision: true, object: false});
-      const pose = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, ...args}, {signal: tab.signal});
+      const edit = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, ...args}, {signal: tab.signal});
       if (tab.signal?.aborted) return;
       if (!now()) throw Error(t("assembly.changed"));
-      await tab.edit([{op: "place", instance: args.instance, pose}]);
+      await tab.edit([edit]);
     } catch (err) { if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err)); }
   }
   const fetchTab = (tab, name) => (tab.ensure || tab.need)(name);
@@ -172,7 +172,7 @@ globalThis.WaffleAssembly3D = (() => {
     if (chosen.kind === "instance") {
       expand(chosen.id);
     } else if (chosen.kind === "source") {
-      for (const [id, row] of model?.instances || []) if (row.source === chosen.id) expand(id);
+      for (const [id, row] of model?.instances || []) if (G.WaffleAssemblyRows.settled(row, tab.state.variant?.id ?? null).source === chosen.id) expand(id);
       for (const node of tab.state.report?.tree || []) if (node.source === chosen.id) expand(node.path);
     } else if (chosen.kind === "mate") {
       const m = model?.mates?.get(chosen.id);
@@ -303,8 +303,9 @@ globalThis.WaffleAssembly3D = (() => {
     }
     const row = model?.instances?.get(instance);
     if (!row) return null;
-    const pose = row.pose || null, rows = [];
-    const applyPose = next => tab.edit([{op: "place", instance, pose: next}]);
+    // A position is that of every variant, unless the shown one has its own.
+    const variant = tab.state.variant?.id ?? null, own = !!row.choices?.[variant]?.pose, pose = G.WaffleAssemblyRows.settled(row, variant).pose || null, rows = [];
+    const applyPose = next => tab.edit([!own ? {op: "place", instance, pose: next} : {op: "choose", id: instance, variant, ...(next ? {values: {pose: next}} : {clear: ["pose"]})}]);
     const headActions = pose
       ? [K.button(t("assembly.3d.clearPos"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose(null)})]
       : [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose({datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]})})];

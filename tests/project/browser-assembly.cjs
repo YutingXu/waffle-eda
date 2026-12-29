@@ -1132,6 +1132,19 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => !document.querySelector("dialog[open]"));
       const updatedBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
       assert.ok(Array.isArray(updatedBuild) && updatedBuild.some(b => b.quantity === 2), "Build numbers updated tab.state.build directly: " + JSON.stringify(updatedBuild));
+      // A variant that is not built stays so after an edit of the product, and in the dialog.
+      const number = page.locator("dialog[open] input[aria-label='US products']"), openNumbers = async () => { await page.locator(".asm button", {hasText: "Change numbers…"}).click(); await number.waitFor(); };
+      await openNumbers();
+      await page.locator("dialog[open] button[aria-label='Decrease US products']").click();
+      await page.locator("dialog[open] [data-variant=primary]").click();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      await page.evaluate(async id => { const tab = WaffleAssemblyUI.current(); await tab.edit([{op: "set", id, values: {name: "Reference again"}}]); await tab.refresh(); }, nested.ids.reference);
+      assert.equal(await page.evaluate(us => WaffleAssemblyUI.current().state.build.find(b => b.variant === us).quantity, nested.ids.us), 0, "an edit does not build US again");
+      await openNumbers();
+      assert.equal(await number.inputValue(), "0");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      await page.evaluate(() => WaffleNavHost.act("undo"));
       // Restore count back to 1 for clean screenshots
       await page.evaluate(() => {
         const tab = WaffleAssemblyUI.current();
@@ -1437,6 +1450,27 @@ require("../support/async-suite.cjs")(async () => {
       }
       await active(null); await side("W1").click();
       assert.deepEqual(await cablesNow(), before);
+      // The joint window shows and writes the connector of the revision that the active variant has. US has the Reference at Rev A, with another connector.
+      const joint = async (variant, distance) => {
+        await active(variant); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+        await page.evaluate(id => { const tab = WaffleAssemblyUI.current(); void WaffleAssemblyDialogs.jointStatement(tab, id, tab.state.boards.find(b => b.instance === id).interfaces[0].id); }, sensors.inst);
+        const field = dlg.locator("input[aria-label='Mating distance']"); await field.waitFor();
+        const shown = await field.inputValue();
+        if (distance) { await field.fill(distance); await save(); } else { await page.keyboard.press("Escape"); await closed(); }
+        return shown;
+      };
+      await joint(null, "4.5");
+      assert.notEqual(await joint(nested.ids.us, "7"), "4.5", "what is said of Rev B is not shown for Rev A");
+      assert.deepEqual([await joint(null), await joint(nested.ids.us)], ["4.5", "7"], "each revision keeps what is said of it");
+      await undo(); await undo();
+      // Another position does not touch what an update compares, so it is accepted.
+      await active(null); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+      await command("assembly-review-update")(); await dlg.locator("button", {hasText: "Accept"}).last().waitFor();
+      await edits([{op: "place", instance: sensors.inst, pose: {datum: null, on: null, at: [200, 0, 0], turn: [0, 0, 0]}}]);
+      await dlg.locator("button", {hasText: "Accept"}).last().click(); await closed();
+      assert.equal(await now(m => { const i = [...m.instances.values()].find(i => i.name === "Reference"); return [i.pose.at[0], m.sources.get(i.source).revision].join(); }), "200,working");
+      await undo(); await undo();
+      await page.evaluate(() => WaffleAssemblyUI.current().refresh()); await side("W1").click();
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
       assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");
@@ -1603,13 +1637,15 @@ require("../support/async-suite.cjs")(async () => {
         const tab = WaffleAssemblyUI.current(), box = document.querySelector(".asm-page:not([hidden]) .asm-detail"), seen = new Set(), row = () => [...box.querySelectorAll(".ui-row")].find(r => /Module 3/.test(r.textContent))?.textContent;
         tab.switchVariant(demo); tab.choose({kind: "source", id: [...tab.state.model.sources.values()].find(s => s.project.id === module).id});
         while (!/Base design/.test(row())) await new Promise(r => setTimeout(r, 20));
+        const left = [...box.querySelectorAll(".ui-row")].find(r => /Module 2/.test(r.textContent))?.textContent;
         const watch = new MutationObserver(() => seen.add(row())); watch.observe(box, {childList: true, subtree: true});
         tab.switchVariant(us);
         while (!/Lite/.test(row())) await new Promise(r => setTimeout(r, 20));
         watch.disconnect();
-        return [...seen];
+        return {left, seen: [...seen]};
       }, {us: nested.ids.us, demo: nested.ids.demo, module: nested.module.id});
-      assert.ok(named.length && !named.some(text => /Base design/.test(text)), JSON.stringify(named));
+      assert.ok(named.seen.length && !named.seen.some(text => /Base design/.test(text)), JSON.stringify(named));
+      assert.match(named.left, /Not installed/, "Demo leaves Module 2 out, without a variant of its own");
     }
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check

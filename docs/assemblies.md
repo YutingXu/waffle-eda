@@ -49,7 +49,7 @@ A product uses the project's normal variants (**Project › Variants…**).
 
 - **Synced switcher:** when a product has variants, the Assembly tab toolbar shows the active variant selector, synced directly with the status bar.
 - **Variants matrix:** open the **Variants** tab to see every board, sub-product, connection, cable and loose part against **Base design** and each variant. Empty cells mean *As in the base design*.
-- **Scope of edits:** with a variant active, changing whether an item is **installed**, its **child variant**, **revision**, **cable**, **harness**, **empty slots** or **loose part** writes a choice for that variant only. This holds for the matrix, the details and the **Edit connection** dialog, which names the variant. The name, the position, the boards, the kind of a connection and the pairs of a lead belong to all variants.
+- **Scope of edits:** with a variant active, changing whether an item is **installed**, its **child variant**, **revision**, **cable**, **harness**, **empty slots** or **loose part** writes a choice for that variant only. This holds for the matrix, the details and the **Edit connection** dialog, which names the variant. The name, the position, the boards, the kind of a connection and the pairs of a lead belong to all variants. An edit reads the boards as the active variant has them: a **joint** or cable statement is for the connector of the revision shown, and another revision with other pads keeps its own. **Seat from connection** stores the position for that variant only when it is another one there than in the base design, and the **Position** section then edits that one.
 - **Not installed:** click **Leave out in \<Variant\>** to omit a board or cable in the active variant (shown struck out in the sidebar), or **Remove from all variants…** to delete it from the product. Its connections go with it, and so does a cable that then joins no two boards; the message names them. With a connection or a loose part selected, **Delete** does the same as **Remove**. Selecting an omitted item shows **Why \<name\> is not installed**, tracing the decision down the tree with **Decided here** on this product's choice.
 
 ---
@@ -90,8 +90,8 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 When a child project publishes a new released revision:
 
 1. Select the child source in the sidebar and click **Review update…**.
-2. Pick the target revision. Waffle compares **Base design** and every product variant side by side, listing every contact, net, role and finding that comes or goes.
-3. Click **Accept** to update the source row for all bays that use it, **Accept for…** to split a subset of bays onto a new source row, or **Keep** to leave the product unchanged.
+2. Pick the target revision. Waffle compares the product before and after the update as the active variant has it, and names the other variants in which something else changes. It lists every contact, net, role and finding that comes or goes.
+3. Click **Accept** to update the source row for all bays that use it, **Accept for…** to split a subset of bays onto a new source row (in a variant that has a revision of its own, for that variant only), or **Keep** to leave the product unchanged.
 
 ---
 

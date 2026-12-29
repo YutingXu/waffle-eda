@@ -225,12 +225,12 @@ globalThis.WaffleAssemblyView = (() => {
   const mateOf = ({state: {model, variant}}, id) => model.mates.has(id) ? Rows.settled(model.mates.get(id), variant?.id ?? null) : null;
   const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
 
-  // The variant that an installed board or product has, as the active variant has it. Its name is in the report: there is none until that is
-  // read, and "Not known" when the child could not be.
+  // The variant that an installed board or product has, as the active variant has it, or that it is not installed there. Its name is in the
+  // report: there is none until that is read, and "Not known" when the child could not be.
   function variantName({state: {model, variant, report}}, path) {
-    const row = model.instances.get(path), node = report?.tree?.find(n => n.path === path), id = row ? Rows.settled(row, variant?.id ?? null).variant : node?.variant && node.variant.id;
+    const inst = model.instances.get(path), row = inst && Rows.settled(inst, variant?.id ?? null), node = report?.tree?.find(n => n.path === path), id = row ? row.variant : node?.variant && node.variant.id;
+    if ((row ?? node)?.installed === false) return t("assembly.not_installed");
     if (id === null) return t("assembly.base_design");
-    if (node?.installed === false) return t("assembly.not_installed");
     return node?.variant?.id === id ? node?.variant?.name ?? t("assembly.not_known") : "";
   }
 
@@ -322,7 +322,7 @@ globalThis.WaffleAssemblyView = (() => {
       }
     };
     const bySource = new Map();
-    for (const n of tree.filter(x => !x.up)) { const k = n.source || model.instances.get(n.path)?.source || n.path; if (!bySource.has(k)) bySource.set(k, []); bySource.get(k).push(n); }
+    for (const n of tree.filter(x => !x.up)) { const k = n.source || Rows.settled(model.instances.get(n.path) ?? {}, variant?.id ?? null).source || n.path; if (!bySource.has(k)) bySource.set(k, []); bySource.get(k).push(n); }
     for (const [srcId, group] of bySource) {
       const src = model.sources.get(srcId), isGroup = group.length > 1, isMod = src?.pcb === null;
       const lad = ladderBySrc.get(srcId), newer = newerBySrc.get(srcId);
@@ -736,9 +736,9 @@ globalThis.WaffleAssemblyView = (() => {
   }
 
   function paintSourceDetail(tab, srcId) {
-    const {model} = tab.state, src = model.sources.get(srcId);
+    const {model, variant} = tab.state, src = model.sources.get(srcId);
     if (!src) return paintProblemsDetail(tab);
-    const mine = [...model.instances.values()].filter(i => i.source === srcId).sort(byName);
+    const mine = [...model.instances.values()].filter(i => Rows.settled(i, variant?.id ?? null).source === srcId).sort(byName);
     const supplySel = K.select([["made", t("assembly.supply.made")], ["bought", t("assembly.supply.bought")], ["none", t("assembly.supply.none")]], {
       value: src.supply || "made", disabled: model.readOnly, label: t("assembly.detail.supply"),
       onChange: v => tab.edit([{op: "set", id: src.id, values: {supply: v === "made" ? undefined : v}}])
