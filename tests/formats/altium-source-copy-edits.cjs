@@ -265,7 +265,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.ok(close(reJ4Pad0.padStack.Bottom.w, 2.1) && close(reJ4Pad0.padStack.Bottom.h, 1.9));
   assert.ok(close(reJ4Pad0.maskExpansion, 0.1));
   // 2C: Every edit of a pad stack's lands is in the copy, also where the pad's own size is not that of its first land, and an
-  // edit of the own size alone sizes the lands that had it.
+  // edit of the own size alone sizes the lands that had it. A layer without a land stays without one.
   const file = WaffleSourceFile.open(pidpPcbBytes), pads = file.read("Pads6/Data").slice(), view = new DataView(pads.buffer);
   for (let pos = 0; pos < pads.length;) {
     pos++;
@@ -282,7 +282,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     [pidpPcbBytes, pad => { pad.padStack.Top.w = 3; }, [3, 3, 1.66, 1.66]],
     [pidpPcbBytes, pad => { pad.w = 3; }, [3, 3, 3, 3]],
     [bottomOnly, pad => { pad.padStack.Bottom.w = 3; }, [3, 0, 0, 3]],
-    [bottomOnly, pad => { Object.assign(pad.padStack.Bottom, {shape: "roundrect", roundrectRadiusRatio: .25}); }, [1.66, 0, 0, 1.66], "roundrect"]]) {
+    [bottomOnly, pad => { Object.assign(pad.padStack.Bottom, {shape: "roundrect", roundrectRadiusRatio: .25}); }, [1.66, 0, 0, 1.66], "roundrect"],
+    [bottomOnly, pad => { pad.w = 3; }, [3, 0, 0, 3]]]) {
     const project = readPcb("PiDP11IOExpander.PcbDoc", bytes);
     edit(j4Pad(project));
     const copy = WaffleSourceCopy.prepare(project.documents[0], project.library, bytes, {project});

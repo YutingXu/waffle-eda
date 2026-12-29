@@ -199,11 +199,11 @@ globalThis.WafflePCBPatch = (() => {
         let {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
         if(!fieldSet.has("padStack")&&(fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio"))){
           const syncRow=r=>{
-            const next={...r};
-            if(fieldSet.has("w")&&(r===topR||r.w===before.w))next.w=after.w;
-            if(fieldSet.has("h")&&(r===topR||r.h===before.h))next.h=after.h;
-            if(fieldSet.has("shape")&&(r===topR||r.shape===before.shape))next.shape=after.shape;
-            if(fieldSet.has("roundrectRadiusRatio")&&(r===topR||r.roundrectRadiusRatio===before.roundrectRadiusRatio))next.roundrectRadiusRatio=after.roundrectRadiusRatio;
+            const next={...r},top=r===topR&&r.w>0; // A size of 0 is a layer without a land, and stays one.
+            if(fieldSet.has("w")&&(top||r.w===before.w))next.w=after.w;
+            if(fieldSet.has("h")&&(top||r.h===before.h))next.h=after.h;
+            if(fieldSet.has("shape")&&(top||r.shape===before.shape))next.shape=after.shape;
+            if(fieldSet.has("roundrectRadiusRatio")&&(top||r.roundrectRadiusRatio===before.roundrectRadiusRatio))next.roundrectRadiusRatio=after.roundrectRadiusRatio;
             return next;
           };
           topR=syncRow(topR);midR=syncRow(midR);botR=syncRow(botR);
