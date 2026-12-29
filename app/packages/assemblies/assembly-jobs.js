@@ -411,6 +411,8 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.quantities": ({product, build}) => release().quantities(product, children, build),
     "assembly.plan": ({product, build, options}) => release().plan(product, children, build, options),
     "assembly.tables": ({product, build, date}) => release().tables(product, children, {build, date}),
+    // {product, cable, build, date} -> {name, html}, the page of one cable
+    "assembly.cableSheet": ({product, cable, build, date}) => release().cableSheet(product, children, {cable, build, date}),
     "assembly.gate": ({product, options}) => release().gate(product, children, options),
     "assembly.release": ({product, options}, tell) => release().release(product, children, options, tell),
     // {before, after}: two records -> what differs, down the tree
@@ -420,7 +422,7 @@ globalThis.WaffleAssemblyJobs = (() => {
   };
   function hold(keys, child) { children = tree().beside(children, keys.map(key => [key, child])); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
-  const FIT = ["assembly.poses", "assembly.seat", "assembly.proposeJoint", "assembly.clearance", "assembly.meshes", "assembly.cableMeshes", "assembly.files"], STEP_WORK = ["assembly.step"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
+  const FIT = ["assembly.poses", "assembly.seat", "assembly.proposeJoint", "assembly.clearance", "assembly.meshes", "assembly.cableMeshes", "assembly.files"], STEP_WORK = ["assembly.step"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.cableSheet", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
   const needs = (work, input) => work === "assembly.wanted" ? [input?.use === "release" ? "assembly-release" : "assembly-fit"]
     : FIT.includes(work) ? ["assembly-fit"] : STEP_WORK.includes(work) ? ["assembly-step"] : BUILD.includes(work) ? ["assembly-release"] : [];
   function take({language, messages}) {

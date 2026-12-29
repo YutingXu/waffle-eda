@@ -68,6 +68,14 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(made.ok, true);
   await X.finish(made, {unchanged: () => true, write: files => { written.push(...files); return true; }, apply: edit => X.apply(d.product, edit)});
   assert.deepEqual([written.length, d.product.releases.length], [made.files.length, 1]);
+  // The page of a cable that is asked for alone is the one the release has.
+  const drawn = [...S.read(d.product).cables.values()][0], sheet = await nested.ask("assembly.cableSheet", {product: own, cable: drawn.id, build, date});
+  assert.equal(sheet.html, Buffer.from(written.find(f => f.name.endsWith("/Cables/" + sheet.name)).data).toString());
+  // An installed board that no STEP file can hold is named before the release and in it.
+  for (const name of ["step-export", "mcad-step", "assembly-step"]) require(appFile(name + ".js"));
+  const apart = structuredClone(own);
+  delete apart["assembly." + ids.modules[0]].pose;
+  assert.match((await nested.ask("assembly.gate", {product: apart, options: {build}})).find(row => row.id === "product-step")?.summary ?? "", /leaves out .* has no position/);
   const [record] = d.product.releases;
   assert.equal((await nested.ask("assembly.again", {product: own, record})).same, true);
   assert.deepEqual((await nested.ask("assembly.compare", {before: record, after: record})).lines, []);

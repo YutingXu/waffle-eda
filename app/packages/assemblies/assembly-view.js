@@ -221,6 +221,9 @@ globalThis.WaffleAssemblyView = (() => {
   const revKeyOf = src => !src ? "" : src.revision === "working" ? "working" : (src.revision?.id || "");
   const sourceCacheKey = src => src ? src.id + "@" + revKeyOf(src) : "";
   const plainDiagText = text => /the side a plug comes from is not told/i.test(String(text || "")) ? t("assembly.diag.plug_side") : String(text || "");
+  // The cable of an installed cable as the active variant has it.
+  const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
+
 
   /** Single owner of harness description text across lists, tables and properties. */
   function harnessText(mate) {
@@ -356,7 +359,7 @@ globalThis.WaffleAssemblyView = (() => {
     const sections = [K.section(hasNested ? t("assembly.boards_products") : t("assembly.boards"), {quiet: true}, treeList)];
     const allConns = [
       ...[...model.mates.values()].map(m => ({kind: "mate", id: m.id, name: m.name, row: m, sub: model.instances.get(m.to[0])?.name || ""})),
-      ...[...model.runs.values()].map(r => ({kind: "run", id: r.id, name: r.name, row: r, sub: model.cables.get(r.cable)?.name || ""}))
+      ...[...model.runs.values()].map(r => ({kind: "run", id: r.id, name: r.name, row: r, sub: cableOf(tab, r)?.name || ""}))
     ].sort(byName);
     if (allConns.length) {
       const capped = allConns.length > 24;
@@ -414,7 +417,7 @@ globalThis.WaffleAssemblyView = (() => {
       for (const r of kept) rows.push({group: false, kind: "mate", id: m.id, row: r});
     }
     for (const run of [...model.runs.values()].sort(byName)) {
-      const cable = model.cables.get(run.cable), wires = (report?.wires || []).filter(w => w.run === run.id);
+      const cable = cableOf(tab, run), wires = (report?.wires || []).filter(w => w.run === run.id);
       totalPins += Math.max(1, wires.length); badPins += wires.filter(w => bad(w.state)).length;
       const endsText = run.plugs.map(p => endLabel(tab, p.on)).join(" → ");
       const kept = wires.filter(w => (filter === "all" || bad(w.state)) && match([run.name, endsText, cable?.name, ...w.ends.map(e => (e?.name || "") + " " + (e?.net || ""))].join(" ")));
@@ -514,6 +517,7 @@ globalThis.WaffleAssemblyView = (() => {
       const {rows, totalPins, badPins} = buildConnectionRows(tab, query);
       const btns = seg.querySelectorAll(".ui-segment");
       if (btns[0]) btns[0].textContent = t("assembly.all_n", {n: totalPins});
+  const buildOf = ({state: {build}}) => Array.isArray(build) ? build.filter(b => b.quantity > 0) : build;
       if (btns[1]) btns[1].textContent = t("assembly.problems_n", {n: badPins});
       seg.select?.(tab.state.filter);
       search.setCount?.(query.trim() ? String(rows.filter(r => !r.group).length) : "");
@@ -527,8 +531,7 @@ globalThis.WaffleAssemblyView = (() => {
   async function exportTable(tab, kind) {
     try {
       const BOM = await G.WaffleLazy.need("WaffleBOM");
-      const build = Array.isArray(tab.state.build) ? tab.state.build.filter(b => b.quantity > 0) : tab.state.build;
-      const res = await tab.reader.ask("assembly.tables", {product: tab.given(), build, date: new Date().toISOString()}, {signal: tab.signal});
+      const res = await tab.reader.ask("assembly.tables", {product: tab.given(), build: buildOf(tab), date: new Date().toISOString()}, {signal: tab.signal});
       const table = res.quantities, name = (tab.host.project().name || "Product") + "-quantities." + kind;
       const data = kind === "csv" ? BOM.csv(table) : kind === "html" ? BOM.html(table) : BOM.xlsx(table);
       if (tab.host.exportFile) { if (await tab.host.exportFile(name, data) === false) return; }
@@ -539,8 +542,7 @@ globalThis.WaffleAssemblyView = (() => {
   async function exportConnections(tab) {
     try {
       const BOM = await G.WaffleLazy.need("WaffleBOM");
-      const build = Array.isArray(tab.state.build) ? tab.state.build.filter(b => b.quantity > 0) : tab.state.build;
-      const res = await tab.reader.ask("assembly.tables", {product: tab.given(), build, date: new Date().toISOString()}, {signal: tab.signal});
+      const res = await tab.reader.ask("assembly.tables", {product: tab.given(), build: buildOf(tab), date: new Date().toISOString()}, {signal: tab.signal});
       const activeId = tab.state.variant?.id ?? null;
       const entry = (res.connections || []).find(c => (c.variant ?? null) === activeId) || res.connections?.[0];
       if (!entry) return;
@@ -572,13 +574,11 @@ globalThis.WaffleAssemblyView = (() => {
     {label: t("assembly.export.qty_html"), enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportTable(tab, "html")}
   ];
 
-  async function openCablePage(tab, cableId) {
+  // build: what the page counts for, as in Quantities.
+  async function openCablePage(tab, cable, build) {
     try {
-      await G.WaffleLazy.need("WaffleAssemblyRelease");
-      const cable = tab.state.model.cables.get(cableId);
-      if (!cable) return;
-      const html = G.WaffleCableSheet.page(cable, {}), name = (cable.name || "cable") + ".html";
-      if (tab.host.exportFile) { if (await tab.host.exportFile(name, html) === false) return; }
+      const {name, html} = await tab.reader.ask("assembly.cableSheet", {product: tab.given(), cable, build, date: new Date().toISOString()}, {signal: tab.signal});
+      if (tab.host.exportFile) await tab.host.exportFile(name, html);
       else tab.host.info(t("assembly.export.prepared", {name}));
     } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
   }
@@ -630,7 +630,7 @@ globalThis.WaffleAssemblyView = (() => {
         : [t("assembly.col.cable"), t("assembly.col.description"), t("assembly.col.supplied"), ...numCols, ""];
       const cableTbl = K.analysisTable(cols, q.cables, c => {
         const tr = K.el("tr"), actTd = K.el("td"), hasOwnCable = tab.state.model.cables.has(c.cable);
-        if (hasOwnCable) actTd.append(small(t("assembly.cable_page"), {run: () => openCablePage(tab, c.cable)}));
+        if (hasOwnCable) actTd.append(small(t("assembly.cable_page"), {run: () => openCablePage(tab, c.cable, buildOf(tab))}));
         tr.append(cell(c.name), cell(c.text));
         if (hasOwner) tr.append(cell(c.owner?.name || c.usedIn || c.product || tab.host.project().name || "–"));
         tr.append(cell(supText[c.supply] || c.supply));
@@ -918,11 +918,11 @@ globalThis.WaffleAssemblyView = (() => {
   function paintRunDetail(tab, runId, cleanups) {
     const {model, report, fit} = tab.state, run = model.runs.get(runId);
     if (!run) return paintProblemsDetail(tab);
-    const cable = model.cables.get(run.cable), wires = (report?.wires || []).filter(w => w.run === runId);
+    const cable = cableOf(tab, run), wires = (report?.wires || []).filter(w => w.run === runId);
     const cableInfo = (report?.cables || []).find(c => c.run === runId), routeInfo = (fit?.cables || []).find(c => c.run === runId);
     const acts = [
       !model.readOnly && small(t("assembly.edit"), {run: async () => (await G.WaffleLazy.need("WaffleAssemblyDialogs")).connect(tab, runId)}),
-      cable && small(t("assembly.cable_page"), {run: () => openCablePage(tab, cable.id)}),
+      cable && small(t("assembly.cable_page"), {run: () => openCablePage(tab, cable.id, [{variant: tab.state.variant?.id ?? null, quantity: 1}])}),
       !model.readOnly && cableInfo?.wiring && small(t("assembly.accept_wiring"), {run: () => tab.edit([{op: "accept_wiring", run: runId, wiring: cableInfo.wiring, variant: tab.state.variant?.id ?? null}])}),
       !model.readOnly && small(t("assembly.remove"), {run: () => tab.edit([{op: "remove", id: runId}]).then(ok => { if (ok) tab.choose(null); })})
     ].filter(Boolean);

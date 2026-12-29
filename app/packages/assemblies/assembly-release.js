@@ -586,18 +586,28 @@ globalThis.WaffleAssemblyRelease = (() => {
       // Filed without the revision, so that two releases of the product can be compared.
       packages: out.record.packages.map(p => ({...p, variant: revised(job) + " / " + (p.variant ?? "Base"), variantId: job.key + "/" + (p.variantId ?? ""), name: job.folder + "/" + p.name}))};
   }
+  const cableFile = row => J.safe(row.name).replace(/\//g, "-") || "Cable";
+  // The page by which one cable is made or checked. cable: one of cablesOf.
+  function cablePage(product, {row, runs}, {chosen: {builds, reads}, reports, amount}, {revision, date}) {
+    const {each, quantity} = amount.cables.find(c => c.cable === row.id), products = total(builds.map(b => b.quantity));
+    const assumed = new Map(reports.made.flatMap(({report}, i) => report.cables.filter(c => c.cable === row.id).flatMap(c => c.plugs.filter(p => p.assumed).map(p => [c.run + p.instance + p.ref, [reads[i].flat.model.instances.get(p.instance).name + " " + p.ref, p.one]]))));
+    return Sheet.page(row, {product: product.name || "Product", revision, date: J.dateText(date), quantity: quantity + (products > 1 ? " (" + (each === null ? "for " : each + " for each of ") + products + " products)" : ""),
+      installed: [...runs.values()].map(r => r.name), assumed: G.WaffleAssemblyCable.assumedAt([...assumed.values()])});
+  }
+  /** The page of one cable as the release of this build has it: {name, html}. */
+  function cableSheet(product, children, {cable, build, date}) {
+    const chosen = jobsOf(product, children, build), one = cablesOf(chosen.reads).find(c => c.row.id === cable);
+    if (!one) throw Error("This cable is not installed in what is built.");
+    const at = {chosen, reports: reportsOf(product, children, chosen.builds), amount: counted(product, chosen)};
+    return {name: cableFile(one.row) + ".html", html: cablePage(product, one, at, {revision: R.revisionOf(product, {}, {}), date: dateOf(date)})};
+  }
   // The tables, the page of each cable, and whole-product STEP (when boards are placed): [[path, text]].
   // said: takes what a file does not hold.
   function productFiles(product, {children, chosen, reports, amount}, {revision, date, step, said}) {
     const {builds, reads} = chosen, several = builds.length > 1, names = new Set(), stepNames = new Set(), taken = new Set(), out = [];
     reads.forEach((read, i) => out.push([several ? "Connections/" + freeName(J.safe(builds[i].name).replace(/\//g, "-") || "Variant", names) + ".csv" : "Connections.csv", B.csv(connectionsOf(product, read, reports.made[i].report, builds, i, date))]));
     out.push(["Quantities.csv", B.csv(quantitiesOf(product, chosen, amount, date))]);
-    for (const {row, runs} of cablesOf(reads)) {
-      const {each, quantity} = amount.cables.find(c => c.cable === row.id), here = new Map(reports.made.flatMap(({report: r}, i) => r.cables.filter(c => c.cable === row.id).flatMap(c => c.plugs.filter(p => p.assumed).map(p => [c.run + p.instance + p.ref, [reads[i].flat.model.instances.get(p.instance).name + " " + p.ref, p.one]]))));
-      const products = total(builds.map(b => b.quantity));
-      out.push(["Cables/" + freeName(J.safe(row.name).replace(/\//g, "-") || "Cable", taken) + ".html", Sheet.page(row, {product: product.name || "Product", revision, date: J.dateText(date), quantity: quantity + (products > 1 ? " (" + (each === null ? "for " : each + " for each of ") + products + " products)" : ""), installed: [...runs.values()].map(r => r.name),
-        assumed: G.WaffleAssemblyCable.assumedAt([...here.values()])})]);
-    }
+    for (const cable of cablesOf(reads)) out.push(["Cables/" + freeName(cableFile(cable.row), taken) + ".html", cablePage(product, cable, {chosen, reports, amount}, {revision, date})]);
     if (step !== false && G.WaffleAssemblyStep && G.WaffleAssemblyFit) {
       const prodBase = J.safe(product.name || "Product").replace(/\//g, "-") || "Product";
       builds.forEach(b => {
@@ -713,6 +723,6 @@ globalThis.WaffleAssemblyRelease = (() => {
     R.add(product, record);
     return {keys: [...pins.map(([key]) => key), ...(waivers !== undefined ? ["waivers"] : []), ...(frozen ? ["revision", "revisions", "revisionStore"] : []), "releases"]};
   }
-  return Object.freeze({builds: buildsOf, quantities, plan, tables, gate, models, taken, pinned, mergeFindings: foundIn, freeze, release, finish, apply});
+  return Object.freeze({builds: buildsOf, quantities, plan, tables, cableSheet, gate, models, taken, pinned, mergeFindings: foundIn, freeze, release, finish, apply});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRelease;
