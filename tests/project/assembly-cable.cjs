@@ -354,6 +354,24 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   accept(c);
   const out = c.edit({op: "connect_cable", like: c.run, name: "W2", plugs: [{on: c.on("D")}]}), second = Object.values(c.p).find(r => r?.name === "W2" && r.type === "run");
   assert.deepEqual([second.cable, second.plugs.length, Object.keys(second.want[0]).length, out.notes], [c.made, 1, 1, undefined]);
+  // Joined in another way it is still the same row, with the variants that leave it out and the parts at it, and an unused cable goes.
+  const e = abc(), [clip_] = e.edit({op: "add_part", name: "Clip", part: {comment: "Clip", mpn: "C-1"}, on: e.run}).keys, bare = globalThis.WaffleVariants.create(e.p, {name: "Bare"}).id;
+  e.edit({op: "remove", id: e.id("C")});
+  e.edit({op: "choose", id: e.run, variant: bare, values: {installed: false}});
+  const joined_ = {id: e.run, from: e.on("A"), to: e.on("B")}, lead = copy(e.p);
+  S.edit(lead, {op: "connect", ...joined_, harness: {name: "Lead", parts: []}}, e.children);
+  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.made], lead[clip_].on], ["mate", "W1", {[bare]: {installed: false}}, undefined, e.run]);
+  assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /joined in every variant/);
+  S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "ribbon"}, plugs: [{on: e.on("A")}, {on: e.on("B")}]}, e.children);
+  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, S.read(lead).cables.size], ["run", "W1", {[bare]: {installed: false}}, 1]);
+  const {plugs: at_} = lead["assembly." + e.run];
+  S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "table", ends: at_.map(p => ({id: p.id})), wires: [Object.fromEntries(at_.map(p => [p.id, "1"]))]}, plugs: at_}, e.children);
+  assert.deepEqual([...S.read(lead).cables.values()].map(r => r.kind), ["table"]);
+  // One of two places of a cable gets a cable of its own, and the other keeps what it had.
+  const own = copy(c.p), {id: _id, type: _type, format: _format, ...fields} = {...c.row(c.made)};
+  assert.throws(() => S.edit(copy(e.p), {op: "connect_cable", id: e.run, cable: fields, plugs: e.row(e.run).plugs}, e.children), /set_cable/);
+  S.edit(own, {op: "connect_cable", id: c.run, cable: {...fields, name: "Short"}, plugs: c.row(c.run).plugs}, c.children);
+  assert.deepEqual([S.read(own).cables.get(own["assembly." + c.run].cable).name, own["assembly." + c.made], Object.keys(own["assembly." + c.run].want[0]).length], ["Short", c.row(c.made), 2]);
   // The cable goes with the last run of it.
   const second_ = Object.keys(c.p).find(k => c.p[k] === second).slice(9);
   assert.deepEqual(c.edit({op: "remove", id: second_}).keys, ["assembly." + second_]);

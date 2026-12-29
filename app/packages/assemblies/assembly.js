@@ -749,14 +749,14 @@ globalThis.WaffleAssembly = (() => {
       if (sources.has(id)) for (const i of users) if (!gone.has(i.id)) draft.put("assembly", Object.keys(i.choices).reduce((r, v) => withChoice(r, v, ({source, ...old}) => source === id ? old : {...old, ...(source && {source})}), i), i.id);
       for (const each of new Set([id, ...gone])) draft.drop("assembly." + each);
       // A board takes its plugs out of the cables. A cable goes with the last place it is installed at.
-      const left = new Map(runs), cablesOf = r => [r.cable, ...Object.values(r.choices ?? {}).map(c => c.cable)].filter(Boolean);
+      const left = new Map(runs);
       left.delete(id);
       for (const r of runs.values()) if (r.plugs.some(p => gone.has(p.on[0]))) {
         const plugs = r.plugs.filter(p => !gone.has(p.on[0])), ends = new Set(plugs.map(p => p.id)), {want, ...rest} = r;
         const kept = Object.keys(r.choices ?? {}).reduce((x, v) => withChoice(x, v, ({want: w, ...old}) => ({...old, ...Cable.trimmed(w, ends)})), rest);
         if (plugs.length) draft.put("assembly", {...kept, plugs, ...Cable.trimmed(want, ends)}, r.id); else { left.delete(r.id); draft.drop("assembly." + r.id); }
       }
-      for (const r of runs.values()) if (!left.has(r.id)) for (const cable of cablesOf(r)) if (cables.has(cable) && ![...left.values()].some(o => cablesOf(o).includes(cable))) draft.drop("assembly." + cable);
+      draft.sweep([...runs.values()].filter(r => !left.has(r.id)).flatMap(Cable.cablesOf));
       const mated = [...mates.values()].filter(m => m.id === id || gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id), parted = new Set([...mated, ...[...runs.keys()].filter(r => !left.has(r))]);
       for (const mate of mated) draft.drop("assembly." + mate);
       for (const i of instances.values()) {
@@ -793,14 +793,16 @@ globalThis.WaffleAssembly = (() => {
       if (instances.has(id)) draft.sweep([row.source, ...Object.values(row.choices ?? {}).map(c => c.source)].filter(Boolean));
       return "remove " + row.name;
     },
-    // from, to: [instance, interface]. With id, the connection is replaced, and keeps its name when none is given.
+    // from, to: [instance, interface]. With id, the connection or the installed cable is replaced, and keeps its name when none is given.
     connect(draft, {id, name, from, to, pins = [], harness, partIsBoard}) {
-      const old = id === undefined ? null : need(draft.rows.mates, id, "connection");
+      const old = id === undefined ? null : Cable.joined(draft, id);
       if (from[0] === to[0]) fail("A board cannot be connected to itself. Splitting one board file into separate pieces is not supported.");
       const ends = [from, to].map(end => known(draft, end)), wires = pins.map(({from, to, via}) => ({from, to, ...(via != null && {via})}));
       // What the variants chose is of the lead, so it stays with one.
-      const {installed, choices} = harness && old || {}, kept = {...(installed === false && {installed}), ...(choices && {choices})};
+      const kept = harness && old ? old.type === "mate" ? {...(old.installed === false && {installed: false}), ...(old.choices && {choices: old.choices})} : Cable.fitted(old) : {};
+      if (!harness && (old?.installed === false || old?.choices)) draft.note("Boards that touch are joined in every variant, so what the variants had for " + old.name + " was dropped.");
       draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? old?.name ?? ends.join(" to "), from, to, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), ...(harness && {harness}), ...kept}), id);
+      if (old?.type === "run") draft.sweep(Cable.cablesOf(old));
       return id === undefined ? "connect boards" : "change connection";
     },
     // The wires of one connection made again between other interfaces, by contact name. to: [{name, from, to}]
@@ -856,6 +858,8 @@ globalThis.WaffleAssembly = (() => {
       if (new Set(contacts.map(c => c.name)).size < contacts.length) fail("Two contacts have the same name.");
       const lost = items && contacts.find(c => !items.some(i => i.id === c.ownerId));
       if (lost) fail(lost.name + " is on an object that is not on this board.");
+      const same = [...draft.rows.interfaces.values()].find(f => f.id !== id && f.name === name && f.pcb === pcb && f.project === project && f.contacts.length);
+      if (same && contacts.length) fail("There is already an interface called " + name + " on this board.");
       const owners = new Set(contacts.map(c => c.ownerId)), {connectors, ...rest} = old, kept = Array.isArray(connectors) ? connectors.filter(c => owners.has(c?.part) || c?.kind === "joint" && (!items || items.some(i => i.id === c.part))) : [];
       draft.put("interface", {...rest, ...(kept.length && {connectors: kept}), name, pcb, ...(project !== undefined && {project}), contacts: contacts.map(c => ({...c, id: c.id ?? G.WaffleUUID.next()}))}, id);
       return "publish " + name;
@@ -907,8 +911,8 @@ globalThis.WaffleAssembly = (() => {
       product, children, rows: before, view: (variant, all = true) => variant === undefined ? whole ??= open(product, children, {variant: null, all}) : open(product, children, {variant, all}),
       own: pcb => boardContacts(product, pcb, null), note: text => notes.push(text),
       any: id => before.sources.get(id) || before.instances.get(id) || before.cables.get(id) || before.runs.get(id) || before.parts.get(id) || before.clearance.get(id) || need(before.mates, id, "row"),
-      // Sources that nobody uses any more after the edit.
-      sweep(ids) { const now = read(next); for (const id of new Set(ids)) if (now.sources.has(id) && !Rows.users(now, id).length) { delete next["assembly." + id]; changed.add("assembly." + id); } },
+      // Sources and cables that nobody uses any more after the edit.
+      sweep(ids) { const now = read(next); for (const id of new Set(ids)) if ((now.sources.has(id) || now.cables.has(id)) && !Rows.users(now, id).length) { delete next["assembly." + id]; changed.add("assembly." + id); } },
       put(prefix, {id: own, ...row}, id = G.WaffleUUID.next()) {
         const key = prefix + "." + id;
         next[key] = copy({...row, format: prefix === "interface" ? FACE : ROW});

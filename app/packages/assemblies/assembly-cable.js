@@ -655,13 +655,22 @@ globalThis.WaffleAssemblyCable = (() => {
   const acceptedRow = e => e.contact === undefined ? {pad: e.terminal, net: e.net} : {contact: e.as?.contact ?? e.contact, ...(e.role && {role: e.role}), net: e.net};
   // want without the ends that are gone. An empty one is left out.
   const trimmed = (want, ends) => { const left = want?.map(w => Object.fromEntries(Object.entries(w).filter(([end]) => ends.has(end)))).filter(w => Object.keys(w).length); return left?.length ? {want: left} : {}; };
+  // Two boards are joined by a connection or by an installed cable, and an edit may make one of the other: the row stays, with its ID, and with
+  // where it is installed (fitted).
+  const joined = (draft, id) => draft.rows.mates.get(id) ?? need(draft.rows.runs, id, "connection");
+  const fitted = ({installed, choices = {}}) => {
+    const kept = Object.entries(choices).filter(([, c]) => c.installed !== undefined).map(([v, c]) => [v, {installed: c.installed}]);
+    return {...(installed === false && {installed}), ...(kept.length && {choices: Object.fromEntries(kept)})};
+  };
+  const cablesOf = run => [run.cable, ...Object.values(run.choices ?? {}).map(c => c.cable)].filter(Boolean);
   const EDITS = {
     // One installed cable, new or changed (id). cable: the ID of a cable, or the fields of a new one, whose ways and pitch may be left
     // out: they are read from the pads. plugs: [{on: [instance, interface], id?: end, turned?, behind?, contacts?}]. When they name no ends
     // they go in the order in which the ends of a new cable are given, and in the order along one that is there. like: a run that this one is a copy of, with the same cable, turns and accepted wiring.
     connect_cable(draft, {id: which, name, cable, plugs, like}) {
-      const {runs, cables} = draft.rows, old = which === undefined ? null : need(runs, which, "installed cable"), model = like === undefined ? old : need(runs, like, "installed cable");
-      if (old && plain(cable)) fail("Change the cable itself with set_cable, or name another one.");
+      // A connection without a cable (id) becomes one with it. An installed cable may get a new one of another kind, or one of its own when it shares its cable with others.
+      const {runs, cables} = draft.rows, replaced = which === undefined ? null : joined(draft, which), old = replaced?.type === "run" ? replaced : null, model = like === undefined ? old : need(runs, like, "installed cable");
+      if (old && plain(cable) && cable.kind === cables.get(old.cable)?.kind && ![...runs.values()].some(r => r.id !== which && cablesOf(r).includes(old.cable))) fail("Change the cable itself with set_cable, or name another one.");
       if (!model && (cable === undefined || !plugs?.length)) fail("Give the cable and what it is plugged into.");
       if (!old && !plugs?.length) fail("Say what the copy is plugged into.");
       const key = plain(cable) ? newCable(draft, cable, plugs) : cable ?? model.cable, row = need(draft.rows.cables, key, "cable"), before = model && cables.get(model.cable), ends = plain(cable) ? row.ends : inOrder(row.ends), moved = before && before.id !== key;
@@ -681,8 +690,9 @@ globalThis.WaffleAssemblyCable = (() => {
         return Object.keys(kept).length ? [[v, kept]] : [];
       }), changed = old?.choices && canon(Object.fromEntries(choices)) !== canon(old.choices);
       if (changed) draft.note("Some variants had another cable or accepted wiring for " + old.name + " that does not fit these connectors, so that was dropped.");
-      const title = name ?? old?.name ?? next.map(p => onBoard(draft, p.on).name).join(" to ");
-      draft.put("assembly", {type: "run", name: title.slice(0, 160), cable: key, plugs: next, ...(want?.length && {want}), ...(old?.info && {info: old.info}), ...(old?.installed === false && {installed: false}), ...(choices.length && {choices: Object.fromEntries(choices)})}, which);
+      const title = name ?? replaced?.name ?? next.map(p => onBoard(draft, p.on).name).join(" to ");
+      draft.put("assembly", {type: "run", name: title.slice(0, 160), cable: key, plugs: next, ...(want?.length && {want}), ...(old?.info && {info: old.info}), ...(replaced && !old ? fitted(replaced) : {...(old?.installed === false && {installed: false}), ...(choices.length && {choices: Object.fromEntries(choices)})})}, which);
+      if (old && plain(cable)) draft.sweep(cablesOf(old));
       return which === undefined ? "connect with cable" : "change " + title;
     },
     // Fields of a cable, for every place where it is installed. ends is the whole list: an end that keeps its ID keeps its plugs.
@@ -796,6 +806,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, flexFingerInfo, install, report, trimmed, EDITS, propose});
+  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, flexFingerInfo, install, report, trimmed, joined, fitted, cablesOf, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

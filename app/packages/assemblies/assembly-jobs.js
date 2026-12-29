@@ -382,7 +382,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // {product, edits: [the edits of WaffleAssembly.edit]} -> {label, rows: {row key: row | null}}, which the page applies as one step
     "assembly.edit": ({product, edits}) => {
       const next = {...product}, made = edits.map(e => S().edit(next, e, children));
-      return {label: made.length === 1 ? made[0].label : "change assembly", rows: Object.fromEntries(made.flatMap(m => m.keys).map(k => [k, next[k] ?? null]))};
+      return {label: made.length === 1 ? made[0].label : "change assembly", rows: Object.fromEntries(made.flatMap(m => m.keys).map(k => [k, next[k] ?? null])), notes: made.flatMap(m => m.notes ?? [])};
     },
     // {product, edits} -> {complete, changes, added, gone, variants}: what these edits would change, in the base design and in each variant in
     // which that is something else. Review Update shows it.
