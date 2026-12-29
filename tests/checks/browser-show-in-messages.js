@@ -156,11 +156,43 @@ async function narrowDocks(page) {
   }
 }
 
+// A long list scrolled to its end that gets short, by the filter or by another tab, shows the rows it has left.
+async function shorterLists(page) {
+  await page.evaluate(() => {
+    WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Import", group: "Import", focus: false, messages: [1, 2, 3].map(n => ({class: "Info", source: "Import", text: "Import note " + n}))});
+    WaffleMessages.setView("problems");
+  });
+  const search = page.locator(".msg-panel input[type=search]");
+  // How many rows the list has, how many of them stand in the panel, and whether it is scrolled to its end.
+  const list = () => page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const grid = document.querySelector(".msg-grid"), g = grid.getBoundingClientRect();
+    const boxes = [...grid.querySelectorAll("tr[data-no]")].map(tr => tr.getBoundingClientRect());
+    return {rows: WaffleMessages.shownRows().length, inView: boxes.filter(r => r.bottom > g.top && r.top < g.bottom).length, atEnd: grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 2};
+  });
+  const toEnd = async () => {
+    await page.locator(".msg-grid").hover();
+    for (let n = 0; n < 40 && !(await list()).atEnd; n++) await page.mouse.wheel(0, 3000);
+    const end = await list();
+    assert.ok(end.atEnd && end.rows > 60 && end.inView, "a long list, at its end: " + JSON.stringify(end));
+  };
+  await toEnd();
+  await search.fill("short");
+  const few = await list();
+  assert.ok(few.rows > 0 && few.rows < 10 && few.inView, "the filter leaves a few rows, and they show: " + JSON.stringify(few));
+  await search.fill("");
+  await toEnd();
+  await page.locator(".msg-tab", {hasText: "Log"}).click();
+  const log = await list();
+  assert.ok(log.rows === 3 && log.inView === 3, "the Log tab shows its three rows: " + JSON.stringify(log));
+}
+
 module.exports = async function showInMessages(browser) {
   const first = await open(browser, {copies: 60});
   try {
     await firstOpening(first.page);
     await narrowDocks(first.page);
+    await shorterLists(first.page);
     assert.deepEqual(first.errors, []);
   } finally { await first.context.close(); }
   const {context, page, errors} = await open(browser);

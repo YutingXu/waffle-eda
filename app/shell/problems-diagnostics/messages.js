@@ -1021,7 +1021,9 @@ globalThis.WaffleMessages = (() => {
       const rows = paintedBox(), view = viewBox();
       if ((!ui.win[0] || rows.top <= view.top) && (ui.win[1] === list.length || rows.bottom >= view.bottom)) return;
     }
-    const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
+    const h = rowHeight(), view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
+    // (a list that got shorter ends above the old scroll position)
+    const top = scrolled ? Math.max(0, Math.min(ui.grid.scrollTop, list.length * h - view)) : 0;
     let stood = scrolled && at < 0 ? chosenPlace() : null;
     if (stood && (stood.bottom <= stood.view.top || stood.top >= stood.view.bottom)) stood = null;
     if (stood) at = list.findIndex(m => m.no === state.selected);
