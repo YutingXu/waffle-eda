@@ -132,5 +132,51 @@ function arcRadii(a){const ring=PP.rings(a.region)[a.ring],n=ring.length>>1,out=
   const n=arcsOf(pcb.pcbDrawing.pours).length;assert.ok(n>50,"many arcs ("+n+")");
   const out=F.build(p,pcb,{date:new Date(2026,10,18)});
   for(const f of out.files.filter(f=>f.kind==="gerber"))assert.deepEqual(check(f.content,{x2:true}).issues,[],f.name);
+  // 5. contourRings / contourRingsSteps parity with contourEdges expansion on run-held copper,
+  // preserving untouched rings by identity, without materialising held region.arcs, and matching
+  // last-wins semantics for unsorted/duplicate arc runs.
+  const P=WafflePCBPours,reg=pcb.pcbDrawing.pours[0],rings=P.contours(reg),tol=.005,RAD=Math.PI/180;
+  const expandFromEdges=(region,rs)=>P.contourEdges(region,rs).map((edges,ri)=>{
+    if(!edges.some(e=>e.kind==="arc"))return rs[ri];
+    let pts=0;
+    for(const e of edges){
+      if(e.kind==="arc"&&e.radius>0&&e.sweep){
+        const step=e.radius>tol?2*Math.acos(Math.max(-1,1-tol/e.radius)):Math.PI/2;
+        pts+=Math.max(1,Math.min(256,Math.ceil(Math.abs(e.sweep*RAD)/Math.max(step,1e-3))));
+      }else pts++;
+    }
+    const flat=new Float64Array(2*pts);let k=0;
+    for(const e of edges){
+      if(e.kind==="arc"&&e.radius>0&&e.sweep){
+        const sw=e.sweep*RAD,step=e.radius>tol?2*Math.acos(Math.max(-1,1-tol/e.radius)):Math.PI/2;
+        const segs=Math.max(1,Math.min(256,Math.ceil(Math.abs(sw)/Math.max(step,1e-3))));
+        const a0=e.start*RAD,[cx,cy]=e.center,r=e.radius;
+        for(let j=0;j<segs;j++){const a=a0+sw*(j/segs);flat[k++]=cx+r*Math.cos(a);flat[k++]=cy-r*Math.sin(a);}
+      }else{flat[k++]=e.a[0];flat[k++]=e.a[1];}
+    }
+    return flat;
+  });
+  const heldBefore=!!P.heldField(reg,"arcs");
+  const fast=P.contourRings(reg,tol,rings),ref=expandFromEdges(reg,rings);
+  assert.equal(!!P.heldField(reg,"arcs"),heldBefore,"contourRings keeps run-held arcs lazy");
+  assert.equal(fast.length,ref.length);
+  let untouched=0;
+  for(let ri=0;ri<fast.length;ri++){
+    assert.deepEqual(Array.from(fast[ri]),Array.from(ref[ri]),"ring "+ri+" matches contourEdges expansion");
+    if(fast[ri]===rings[ri])untouched++;
+  }
+  assert.ok(untouched>0,"rings without arcs keep their Float64Array without copying");
+  let yields=0;const g=P.contourRingsSteps(reg,tol,rings,()=>true);let step;
+  while(!(step=g.next()).done)yields++;
+  assert.equal(step.value.length,fast.length);
+  for(let ri=0;ri<fast.length;ri++)assert.deepEqual(Array.from(step.value[ri]),Array.from(fast[ri]),"stepped ring "+ri);
+  // Unsorted and duplicate-first plain arcs: last entry for the same first index wins.
+  const sq=[[0,0],[10,0],[10,10],[0,10]],circ=Array.from({length:8},(_,k)=>[5+2*Math.cos(-2*Math.PI*k/8),5+2*Math.sin(-2*Math.PI*k/8)]);
+  const plain=P.region([sq,circ],"Top","GND",{arcs:[1,4,8,5,5, 1,0,4,99,99, 1,0,4,5,5]});
+  const pe=P.contourEdges(plain),pr=P.contourRings(plain,tol);
+  assert.equal(pe[1].filter(e=>e.kind==="arc").length,2,"two arcs after unsorted + duplicate-first resolution");
+  assert.ok(Math.hypot(pe[1][0].center[0]-5,pe[1][0].center[1]-5)<1e-6,"last entry wins on duplicate first index");
+  assert.strictEqual(pr[0],P.contours(plain)[0],"plain ring without arcs keeps identity");
+  assert.deepEqual(Array.from(pr[1]),Array.from(expandFromEdges(plain,P.contours(plain))[1]),"plain ring with arcs matches");
 }
 console.log("pour-arcs ok");
