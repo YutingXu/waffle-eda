@@ -668,7 +668,7 @@ globalThis.WaffleAssemblyCable = (() => {
     connect_cable(draft, {id: which, name, cable, plugs, like}) {
       // A connection without a cable (id) becomes one with it. An installed cable may get a new one of another kind, or one of its own when it shares its cable with others.
       const {runs, cables} = draft.rows, replaced = which === undefined ? null : joined(draft, which), old = replaced?.type === "run" ? replaced : null, model = like === undefined ? old : need(runs, like, "installed cable");
-      if (old && plain(cable) && cable.kind === cables.get(old.cable)?.kind && ![...runs.values()].some(r => r.id !== which && cablesOf(r).includes(old.cable))) fail("Change the cable itself with set_cable, or name another one.");
+      if (old && plain(cable) && cable.kind === cables.get(old.cable)?.kind && !G.WaffleAssemblyRows.elsewhere(draft.rows, old.cable, which, null, G.Waffle.variants.list(draft.product).map(v => v.id)).length) fail("Change the cable itself with set_cable, or name another one.");
       if (!model && (cable === undefined || !plugs?.length)) fail("Give the cable and what it is plugged into.");
       if (!old && !plugs?.length) fail("Say what the copy is plugged into.");
       const key = plain(cable) ? newCable(draft, cable, plugs) : cable ?? model.cable, row = need(draft.rows.cables, key, "cable"), before = model && cables.get(model.cable), ends = plain(cable) ? row.ends : inOrder(row.ends), moved = before && before.id !== key;

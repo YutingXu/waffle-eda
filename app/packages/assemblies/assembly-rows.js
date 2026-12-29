@@ -216,11 +216,13 @@ globalThis.WaffleAssemblyRows = (() => {
     for (const row of interfaces.values()) if (row.on?.includes(id)) say(row);
     return out;
   }
+  // The other uses of what a row has in a variant (null: in the base design).
+  const elsewhere = (rows, id, own, variant, variants) => users(rows, id, variants).filter(u => u.row.id !== own || u.variant !== variant);
   // The rows with a choice for a variant that is not one of the project's any more.
   function strays(rows, variants) {
     const live = new Set(variants);
     return [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).filter(r => Object.keys(r.choices ?? {}).some(v => !live.has(v)));
   }
-  return Object.freeze({ROW, FACE, LIMIT, UUID, SEVERITIES, plain, text, order, read, settled, users, strays, flats, clearanceId, clearance, jointCheck});
+  return Object.freeze({ROW, FACE, LIMIT, UUID, SEVERITIES, plain, text, order, read, settled, users, elsewhere, strays, flats, clearanceId, clearance, jointCheck});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRows;

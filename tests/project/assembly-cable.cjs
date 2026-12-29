@@ -400,6 +400,12 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.throws(() => S.edit(copy(e.p), {op: "connect_cable", id: e.run, cable: fields, plugs: e.row(e.run).plugs}, e.children), /set_cable/);
   S.edit(own, {op: "connect_cable", id: c.run, cable: {...fields, name: "Short"}, plugs: c.row(c.run).plugs}, c.children);
   assert.deepEqual([S.read(own).cables.get(own["assembly." + c.run].cable).name, own["assembly." + c.made], Object.keys(own["assembly." + c.run].want[0]).length], ["Short", c.row(c.made), 2]);
+  // A variant of the same connection is such a place too.
+  const mine = copy(own), us_ = V.create(mine, {name: "US"}).id, base = mine["assembly." + c.run].cable, again = {op: "connect_cable", id: c.run, cable: {...fields, name: "Shorter"}, plugs: c.row(c.run).plugs};
+  assert.throws(() => S.edit(copy(mine), again, c.children), /set_cable/);
+  S.edit(mine, {op: "choose", id: c.run, variant: us_, values: {cable: base}}, c.children);
+  S.edit(mine, again, c.children);
+  assert.deepEqual([S.read(mine).cables.get(mine["assembly." + c.run].cable).name, mine["assembly." + c.run].choices[us_].cable, mine["assembly." + base].name], ["Shorter", base, "Short"]);
   // The cable goes with the last run of it.
   const second_ = Object.keys(c.p).find(k => c.p[k] === second).slice(9);
   assert.deepEqual(c.edit({op: "remove", id: second_}).keys, ["assembly." + second_]);
