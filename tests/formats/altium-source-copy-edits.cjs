@@ -264,6 +264,54 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.equal(reJ4Pad0.padStack.Bottom.shape, "rect");
   assert.ok(close(reJ4Pad0.padStack.Bottom.w, 2.1) && close(reJ4Pad0.padStack.Bottom.h, 1.9));
   assert.ok(close(reJ4Pad0.maskExpansion, 0.1));
+  // 2C: The copy has the lands of a pad stack as the project has them, in a part of the source and in a new one. A size or shape
+  // of the pad itself, which the file cannot hold, is named. What cannot be written is refused, whatever the pad's own size is.
+  const without = lands => { // The board with no land on the first of a stacked pad's layers.
+    const file = WaffleSourceFile.open(pidpPcbBytes), pads = file.read("Pads6/Data").slice(), view = new DataView(pads.buffer);
+    for (let pos = 0; pos < pads.length;) {
+      pos++;
+      for (let block = 0; block < 6; block++) {
+        const at = pos + 4, size = view.getUint32(pos, true);
+        if (block === 4 && pads[at + 62] === 1) pads.fill(0, at + 21, at + 21 + 8 * lands);
+        pos = at + size;
+      }
+    }
+    return Buffer.from(file.write(new Map([["Pads6/Data", pads]])));
+  };
+  const bottomOnly = without(2), noLand = without(3);
+  const widths = pad => [pad.w, ...["Top", "Mid", "Bottom"].map(k => pad.padStack[k].w)].map(w => +w.toFixed(3));
+  const j4Pad = (project, ref = "J4") => project.library.find(d => d.id === project.documents[0].items.find(i => i.ref === ref).def).footprint.pads[0];
+  for (const [bytes, edit, wanted, named = false, shape = "round"] of [
+    [pidpPcbBytes, pad => { pad.padStack.Top.w = 3; }, [3, 3, 1.66, 1.66]],
+    [pidpPcbBytes, pad => { pad.w = 3; }, [1.66, 1.66, 1.66, 1.66], true],
+    [pidpPcbBytes, pad => { pad.shape = "rect"; }, [1.66, 1.66, 1.66, 1.66], true],
+    [pidpPcbBytes, pad => { pad.w = 3; pad.padStack.Bottom.w = 2; }, [1.66, 1.66, 1.66, 2], true],
+    [pidpPcbBytes, pad => { pad.w = pad.padStack.Top.w = 3; }, [3, 3, 1.66, 1.66]],
+    [pidpPcbBytes, pad => { pad.shape = "circle"; pad.padStack.Bottom.x = pad.x + .2; }, null],
+    [pidpPcbBytes, pad => { pad.shape = "circle"; pad.padStack.Bottom.angle = 45; }, null],
+    [bottomOnly, pad => { pad.padStack.Bottom.w = 3; }, [3, 0, 0, 3]],
+    [bottomOnly, pad => { Object.assign(pad.padStack.Bottom, {shape: "roundrect", roundrectRadiusRatio: .25}); }, [1.66, 0, 0, 1.66], false, "roundrect"],
+    [bottomOnly, pad => { pad.w = 3; }, [1.66, 0, 0, 1.66], true],
+    [bottomOnly, pad => { pad.w = pad.h = 3; }, [1.66, 0, 0, 1.66], true],
+    [bottomOnly, pad => { pad.w = 1.66; }, [1.66, 0, 0, 1.66]],
+    [bottomOnly, pad => { pad.w = 1.66; pad.padStack.Bottom.x = pad.x + .2; }, null],
+    [noLand, pad => { pad.w = 3; }, [1.1, 0, 0, 0], true],
+    [noLand, pad => { pad.w = pad.h = 3; }, [1.1, 0, 0, 0], true],
+    [noLand, pad => { pad.shape = "rect"; }, [1.1, 0, 0, 0], true],
+    [noLand, pad => { pad.w = pad.h = pad.drill = 1.2; }, [1.2, 0, 0, 0]]]) {
+    const project = readPcb("PiDP11IOExpander.PcbDoc", bytes), {items} = project.documents[0];
+    edit(j4Pad(project));
+    const {sourceRecord, altiumSourceId, altiumSourcePath, ...twin} = clone(items.find(i => i.ref === "J4"));
+    items.push({...twin, id: "twin", ref: "J99", x: twin.x + 20});
+    const write = () => WaffleSourceCopy.prepare(project.documents[0], project.library, bytes, {project});
+    if (!wanted) { assert.throws(write, /Component J4 .*No file was written/, String(edit)); continue; }
+    const copy = write(), again = readPcb(copy.name, copy.bytes);
+    for (const ref of ["J4", "J99"]) {
+      const written = j4Pad(again, ref);
+      assert.deepEqual([widths(written), written.padStack.Bottom.shape], [wanted, shape], ref + String(edit));
+    }
+    assert.equal(copy.diagnostics.some(d => /size or shape set for the pad itself: Component J4 .* pad 1\.$/.test(d)), named, String(edit));
+  }
   console.log("PASS PCB standalone & component-owned pad edits (all fields + padDetails + combined 45° rotation)");
 }
 

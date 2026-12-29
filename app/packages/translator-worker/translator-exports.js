@@ -371,6 +371,9 @@ globalThis.WaffleTranslatorExports = (() => {
       const loss = doc.kind === "schematic" && altiumDirectionLoss(fidelity,doc,i);
       fidelity.add(i.kind,loss ? "approximated" : "kept",sourceOf(doc,i),loss || "Verified in the native source copy.");
     }
+    const {bytes,lostPads,...details} = r;
+    for (const {name,item} of lostPads || []) fidelity.add("Pad shape","dropped",sourceOf(doc,item),
+      name + ": its own size or shape is not in the copy. Altium keeps only its land on each layer.");
     if (doc.kind === "pcb") {
       if (doc.rules) fidelity.add("Active rule overrides","dropped",sourceOf(doc),"The native copy retains the original Altium rule records.");
       for (const r of p.rules?.list || []) if (r.origin?.kind !== "import" && (!r.boards || r.boards.includes(doc.id))) {
@@ -378,7 +381,6 @@ globalThis.WaffleTranslatorExports = (() => {
       }
     }
     exportNotes(fidelity,r.diagnostics);
-    const {bytes,...details} = r;
     return {files:[{name:r.name,bytes}],details};
   }
   function oneFile(files) {
