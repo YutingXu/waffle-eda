@@ -73,8 +73,307 @@ globalThis.WaffleJournal = (() => {
   const skip = v => v === undefined || typeof v === "function" || typeof v === "symbol";
   const isObj = v => v !== null && typeof v === "object";
   const js = v => { const s = JSON.stringify(v); return s === undefined ? "null" : s; };
+  // Structural snapshots for plain array elements (no toJSON): [keys, meta, v0, v1, ...].
+  //   keys  interned key-order array from keyTrie (shared across items with identical shapes)
+  //   meta  bytes * 2 + (locked ? 1 : 0)
+  // Nested values: primitives (NaN/±Infinity -> null, -0 -> 0), bare flat double arrays for
+  // [[x, y], ...] point lists, [ARR_TAG, ...] for other arrays, [OBJ_TAG, keys, ...] for objects.
+  // Compares live objects in place without JSON.stringify; converts to JSON or JS only on demand.
+  const hasOwn = Object.prototype.hasOwnProperty, protoOf = Object.getPrototypeOf;
+  const ARR_TAG = Symbol("a"), OBJ_TAG = Symbol("o");
+  const keyTrie = {m: new Map(), keys: []};
+  let keyTrieSize = 0, snapBytes = 0, snapLocked = false, snapCleanProto = true;
+  const snapTmp = [], snapKTmp = [], recentByLen = [];
+  const isSnap = v => Array.isArray(v);
+  const snapIsLocked = v => (v[1] & 1) === 1;
+  const hasToJSON = /** @param {any} o */ o => o.toJSON !== undefined && typeof o.toJSON === "function";
+  const isPlainObj = v => { if (v === null || typeof v !== "object") return false; const p = protoOf(v); return p === Object.prototype || p === null; };
+  function checkCleanProto() { for (const _ in Object.prototype) return false; return true; }
+  function internKeys(base, count) {
+    let node = keyTrie;
+    for (let i = 0; i < count; i++) {
+      const k = snapKTmp[base + i];
+      let next = node.m.get(k);
+      if (!next) {
+        if (keyTrieSize < 4096) { next = {m: new Map(), keys: node.keys.concat(k)}; node.m.set(k, next); keyTrieSize++; }
+        else return snapKTmp.slice(base, base + count);
+      }
+      node = next;
+    }
+    return node.keys;
+  }
+  function matchRecentKeys(base, count) {
+    if (count < 32) {
+      const ks = recentByLen[count];
+      if (ks) {
+        let ok = true;
+        for (let i = 0; i < count; i++) if (ks[i] !== snapKTmp[base + i]) { ok = false; break; }
+        if (ok) return ks;
+      }
+      const found = internKeys(base, count);
+      recentByLen[count] = found;
+      return found;
+    }
+    return internKeys(base, count);
+  }
+  function capArr(x, depth) {
+    if (depth > 64) return undefined;
+    const n = x.length;
+    if (n > 0) {
+      const p0 = x[0];
+      if (Array.isArray(p0) && p0.length === 2 && typeof p0[0] === "number" && typeof p0[1] === "number" &&
+          Number.isFinite(p0[0]) && Number.isFinite(p0[1]) && !hasToJSON(p0)) {
+        const pt = new Array(n * 2);
+        pt[0] = p0[0] === 0 ? 0 : p0[0]; pt[1] = p0[1] === 0 ? 0 : p0[1];
+        let ok = true;
+        for (let i = 1, j = 2; i < n; i++, j += 2) {
+          const p = x[i];
+          if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== "number" || typeof p[1] !== "number" ||
+              !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || hasToJSON(p)) { ok = false; break; }
+          pt[j] = p[0] === 0 ? 0 : p[0]; pt[j + 1] = p[1] === 0 ? 0 : p[1];
+        }
+        if (ok) { snapBytes += n * 18 + 2; return pt; }
+      }
+    }
+    const a = new Array(n + 1);
+    a[0] = ARR_TAG; snapBytes += 2;
+    for (let i = 0; i < n; i++) {
+      const el = x[i];
+      if (el === undefined || typeof el === "function" || typeof el === "symbol") { a[i + 1] = null; snapBytes += 5; continue; }
+      const cv = capVal(el, depth + 1);
+      if (cv === undefined) return undefined;
+      a[i + 1] = cv;
+    }
+    return a;
+  }
+  function capVal(x, depth) {
+    const t = typeof x;
+    if (t === "string") { snapBytes += x.length + 2; return x; }
+    if (t === "number") { snapBytes += 8; return Number.isFinite(x) ? (x === 0 ? 0 : x) : null; }
+    if (t === "boolean" || x === null) { snapBytes += 5; return x; }
+    if (t !== "object" || x.toJSON !== undefined && typeof x.toJSON === "function") return undefined;
+    if (Array.isArray(x)) return capArr(x, depth);
+    if (!isPlainObj(x)) return undefined;
+    return capSubObj(x, depth + 1);
+  }
+  function capSubObj(e, depth) {
+    if (depth > 64) return undefined;
+    const base = snapTmp.length, eks = Object.keys(e);
+    snapBytes += 2;
+    for (let j = 0; j < eks.length; j++) {
+      const k = eks[j], x = e[k], t = typeof x;
+      if (t === "string") { snapBytes += k.length + x.length + 6; snapTmp.push(x); snapKTmp.push(k); continue; }
+      if (t === "number") { snapBytes += k.length + 12; snapTmp.push(Number.isFinite(x) ? (x === 0 ? 0 : x) : null); snapKTmp.push(k); continue; }
+      if (x === undefined || t === "function" || t === "symbol") continue;
+      if (t === "boolean" || x === null) { if (k === "locked" && x === true) snapLocked = true; snapBytes += k.length + 9; snapTmp.push(x); snapKTmp.push(k); continue; }
+      snapBytes += k.length + 4;
+      const cv = capVal(x, depth);
+      if (cv === undefined) { snapTmp.length = base; snapKTmp.length = base; return undefined; }
+      snapTmp.push(cv); snapKTmp.push(k);
+    }
+    const count = snapTmp.length - base, ks = matchRecentKeys(base, count), out = new Array(count + 2);
+    out[0] = OBJ_TAG; out[1] = ks;
+    for (let i = 0; i < count; i++) out[i + 2] = snapTmp[base + i];
+    snapTmp.length = base; snapKTmp.length = base;
+    return out;
+  }
+  function captureSnap(e) {
+    if (!isPlainObj(e) || e.toJSON !== undefined && typeof e.toJSON === "function") return null;
+    snapBytes = 2; snapLocked = false;
+    const base = snapTmp.length;
+    try {
+      for (const k in e) {
+        if (!snapCleanProto && !hasOwn.call(e, k)) continue;
+        const x = e[k], t = typeof x;
+        if (t === "string") { snapBytes += k.length + x.length + 6; snapTmp.push(x); snapKTmp.push(k); continue; }
+        if (t === "number") { snapBytes += k.length + 12; snapTmp.push(Number.isFinite(x) ? (x === 0 ? 0 : x) : null); snapKTmp.push(k); continue; }
+        if (x === undefined || t === "function" || t === "symbol") continue;
+        if (t === "boolean" || x === null) { if (k === "locked" && x === true) snapLocked = true; snapBytes += k.length + 9; snapTmp.push(x); snapKTmp.push(k); continue; }
+        snapBytes += k.length + 4;
+        const cv = capVal(x, 1);
+        if (cv === undefined) return null;
+        snapTmp.push(cv); snapKTmp.push(k);
+      }
+      const count = snapTmp.length - base, ks = matchRecentKeys(base, count), out = new Array(count + 2);
+      out[0] = ks; out[1] = snapBytes * 2 + (snapLocked ? 1 : 0);
+      for (let i = 0; i < count; i++) out[i + 2] = snapTmp[base + i];
+      return out;
+    } finally {
+      snapTmp.length = base; snapKTmp.length = base;
+    }
+  }
+  function sameVal(x, sv) {
+    if (sv === null) return x === null || (typeof x === "number" && !Number.isFinite(x));
+    if (typeof sv !== "object") return x === sv;
+    if (x === null || typeof x !== "object" || typeof x.toJSON === "function") return false;
+    const tag = sv[0];
+    if (tag === OBJ_TAG) return sameSubObj(x, sv[1], sv);
+    if (tag === ARR_TAG) {
+      if (!Array.isArray(x)) return false;
+      const n = sv.length - 1;
+      if (x.length !== n) return false;
+      for (let i = 0; i < n; i++) {
+        const el = x[i], av = sv[i + 1];
+        if (el === av) continue;
+        if (av === null && (el === undefined || typeof el === "function" || typeof el === "symbol" || (typeof el === "number" && !Number.isFinite(el)))) continue;
+        if (!sameVal(el, av)) return false;
+      }
+      return true;
+    }
+    if (!Array.isArray(x)) return false;
+    const n = x.length;
+    if (n * 2 !== sv.length) return false;
+    for (let i = 0, j = 0; i < n; i++, j += 2) {
+      const p = x[i];
+      if (!Array.isArray(p) || p.length !== 2 || p[0] !== sv[j] || p[1] !== sv[j + 1] || hasToJSON(p)) return false;
+    }
+    return true;
+  }
+  function sameSubObj(e, ks, arr) {
+    if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
+    const eks = Object.keys(e);
+    let i = 0;
+    const n = ks.length;
+    for (let j = 0; j < eks.length; j++) {
+      const k = eks[j], x = e[k];
+      if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
+      if (i >= n || ks[i] !== k) return false;
+      const sv = arr[i + 2];
+      if (x !== sv && !sameVal(x, sv)) return false;
+      i++;
+    }
+    return i === n;
+  }
+  function sameSnap(e, arr) {
+    if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
+    const ks = arr[0];
+    let i = 0;
+    const n = ks.length;
+    for (const k in e) {
+      if (!snapCleanProto && !hasOwn.call(e, k)) continue;
+      const x = e[k];
+      if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
+      if (i >= n || ks[i] !== k) return false;
+      const sv = arr[i + 2];
+      if (x !== sv && !sameVal(x, sv)) return false;
+      i++;
+    }
+    return i === n;
+  }
+  function sameSnapVal(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    const tag = a[0];
+    if (tag !== b[0]) return false;
+    if (tag === OBJ_TAG) {
+      const ka = a[1], kb = b[1];
+      if (ka !== kb) { if (ka.length !== kb.length) return false; for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false; }
+      for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false;
+      return true;
+    }
+    if (tag === ARR_TAG) {
+      for (let i = 1; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false;
+      return true;
+    }
+    for (let i = 1; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function sameSnaps(a, b) {
+    if (a === b) return true;
+    if (!isSnap(a) || !isSnap(b) || a[1] !== b[1] || a.length !== b.length) return false;
+    const ka = a[0], kb = b[0];
+    if (ka !== kb) { if (ka.length !== kb.length) return false; for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false; }
+    for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false;
+    return true;
+  }
+  const sameSnapshot = (a, b) => a === b || (isSnap(a) && isSnap(b) ? sameSnaps(a, b) : isSnap(a) && typeof b === "string" ? snapToJSON(a) === b : typeof a === "string" && isSnap(b) && a === snapToJSON(b));
+  function setKey(o, k, val) {
+    if (k === "__proto__") Object.defineProperty(o, k, {value: val, writable: true, enumerable: true, configurable: true});
+    else o[k] = val;
+  }
+  function snapValToJS(sv) {
+    if (sv === null || typeof sv !== "object") return sv;
+    const tag = sv[0];
+    if (tag === OBJ_TAG) { const ks = sv[1], o = {}; for (let i = 0; i < ks.length; i++) setKey(o, ks[i], snapValToJS(sv[i + 2])); return o; }
+    if (tag === ARR_TAG) { const n = sv.length - 1, out = new Array(n); for (let i = 0; i < n; i++) out[i] = snapValToJS(sv[i + 1]); return out; }
+    const n = sv.length >> 1, out = new Array(n);
+    for (let i = 0, j = 0; i < n; i++, j += 2) out[i] = [sv[j], sv[j + 1]];
+    return out;
+  }
+  function snapToValue(sn) {
+    const ks = sn[0], o = {};
+    for (let i = 0; i < ks.length; i++) setKey(o, ks[i], snapValToJS(sn[i + 2]));
+    return o;
+  }
+  function escapeJSONStr(s) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff) return js(s);
+    }
+    return '"' + s + '"';
+  }
+  function snapValToJSON(sv) {
+    if (sv === null) return "null";
+    const t = typeof sv;
+    if (t === "number") return "" + sv;
+    if (t === "boolean") return sv ? "true" : "false";
+    if (t === "string") return escapeJSONStr(sv);
+    const tag = sv[0];
+    if (tag === OBJ_TAG) return snapObjToJSON(sv[1], sv);
+    if (tag === ARR_TAG) { let s = "["; for (let i = 1; i < sv.length; i++) s += (i > 1 ? "," : "") + snapValToJSON(sv[i]); return s + "]"; }
+    let s = "[";
+    for (let i = 0; i < sv.length; i += 2) s += (i ? "," : "") + "[" + sv[i] + "," + sv[i + 1] + "]";
+    return s + "]";
+  }
+  function snapObjToJSON(ks, arr) {
+    let s = "{";
+    for (let i = 0; i < ks.length; i++) s += (i ? "," : "") + escapeJSONStr(ks[i]) + ":" + snapValToJSON(arr[i + 2]);
+    return s + "}";
+  }
+  const snapToJSON = sn => snapObjToJSON(sn[0], sn);
+  function snapField(sn, key) {
+    const ks = sn[0];
+    for (let i = 0; i < ks.length; i++) if (ks[i] === key) return sn[i + 2];
+    return undefined;
+  }
+  function samePrimJSON(x, kid) {
+    if (typeof kid !== "string") return false;
+    if (x === null) return kid === "null";
+    const t = typeof x;
+    if (t === "boolean") return kid === (x ? "true" : "false");
+    if (t === "number") return Number.isFinite(x) ? kid === "" + x : kid === "null";
+    if (t === "string") {
+      if (kid.length !== x.length + 2 || kid.charCodeAt(0) !== 34 || kid.charCodeAt(kid.length - 1) !== 34) return false;
+      for (let i = 0; i < x.length; i++) {
+        const c = x.charCodeAt(i);
+        if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff || kid.charCodeAt(i + 1) !== c) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+  const snapF64 = new Float64Array(1), snapI32 = new Int32Array(snapF64.buffer);
+  class SnapSide {
+    constructor(item, was, now, present) {
+      this.item = item; this.present = present;
+      this._was = was; this._now = now;
+      this._wasText = undefined; this._nowText = undefined;
+    }
+    get was() {
+      if (this._wasText !== undefined) return this._wasText;
+      const w = this._was;
+      return this._wasText = isSnap(w) ? snapToJSON(w) : w;
+    }
+    get now() {
+      if (this._nowText !== undefined) return this._nowText;
+      const n = this._now;
+      return this._nowText = isSnap(n) ? snapToJSON(n) : n;
+    }
+    wasId() { const w = this._was; return isSnap(w) ? snapField(w, "id") : undefined; }
+    readSide(slot) { const v = slot === "was" ? this._was : this._now; return isSnap(v) ? snapToValue(v) : v; }
+  }
   // What a value of the shadow takes. A container (a node) is measured from what it holds now.
-  const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
+  const size = v => typeof v === "string" ? 40 + v.length : isSnap(v) ? 40 + Math.floor(v[1] / 2) : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
   const libraryListeners = new Set();
   const pathReplayHooks = new Map();
@@ -144,9 +443,9 @@ globalThis.WaffleJournal = (() => {
   function listCoppers(r) {
     const list = r.t !== "r" && r.node.sh;
     if (r.t === "e" && !list || r.t === "s" && !list && r.node.t !== "l" || r.t === "k" && !r.before?.t && !r.after?.t) return NONE_HELD;
-    const v = r.t === "s" ? null : valuesOf(r), out = [], came = [];
-    for (const x of v ? [v.before] : r.removed.map(op => op[2])) poursIn(x, out);
-    for (const x of v ? [v.after] : r.inserted.map(op => op[2])) poursIn(x, came);
+    const v = r.t === "s" ? null : valuesOf(r), ops = r.t === "s" ? opsOf(r) : null, out = [], came = [];
+    for (const x of v ? [v.before] : ops.removed.map(op => op[2])) poursIn(x, out);
+    for (const x of v ? [v.after] : ops.inserted.map(op => op[2])) poursIn(x, came);
     if (list) { const all = out.concat(came); return [all, all]; }
     const left = new Set(out), here = new Set(came);
     return [out.filter(c => !here.has(c)), came.filter(c => !left.has(c))];
@@ -217,18 +516,18 @@ globalThis.WaffleJournal = (() => {
   }
 
   // ---- content hashes ---------------------------------------------------------------------------------
-  const H21 = 2097152;
+  const H21 = 2097152, H_A = 0x811c9dc5, H_B = 0x9747b28c, H_MA = 16777619, H_MB = 0x5bd1e995, H_MX = 0x27d4eb2d;
   const pack = (a, b) => (a >>> 0) * H21 + ((b >>> 0) & (H21 - 1));
   function hstr(s, h = 0) {
-    let a = 0x811c9dc5 ^ (h % H21), b = 0x9747b28c ^ Math.floor(h / H21);
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 0x5bd1e995); b ^= b >>> 15; }
+    let a = H_A ^ (h % H21), b = H_B ^ Math.floor(h / H21);
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, H_MA); b = Math.imul(b ^ c, H_MB); b ^= b >>> 15; }
     return pack(a ^ s.length, b);
   }
   function mix(h, x) {
     let a = Math.floor(h / H21) | 0, b = (h % H21) | 0;
     const xa = Math.floor(x / H21) | 0, xb = (x % H21) | 0;
-    a = Math.imul(a ^ xa, 16777619) ^ Math.imul(xb + 0x165667b1, 0x27d4eb2d); a ^= a >>> 13;
-    b = Math.imul((b ^ xb) + xa, 0x5bd1e995); b ^= b >>> 15; b = Math.imul(b ^ (a >>> 7), 0x85ebca6b);
+    a = Math.imul(a ^ xa, 16777619) ^ Math.imul(xb + 0x165667b1, H_MX); a ^= a >>> 13;
+    b = Math.imul((b ^ xb) + xa, H_MB); b ^= b >>> 15; b = Math.imul(b ^ (a >>> 7), 0x85ebca6b);
     return pack(a, b);
   }
   // Long strings in a shallow (poured) value: length, ends and a stride sample.
@@ -256,7 +555,65 @@ globalThis.WaffleJournal = (() => {
     }
     return h;
   }
-  const valHash = v => typeof v === "string" ? hstr(v) : v?.table ? v.hash : v?.sh ? (v.hash ??= shHash(v)) : v?.t ? nodeHash(v) : hstr(js(v));
+  const keyShapeHashes = new WeakMap();
+  let sha = 0, shb = 0;
+  function hashKeyShape(ks) {
+    let pair = keyShapeHashes.get(ks);
+    if (!pair) {
+      let a = H_A ^ ks.length, b = H_B;
+      for (let i = 0; i < ks.length; i++) {
+        const s = ks[i];
+        for (let j = 0; j < s.length; j++) { const c = s.charCodeAt(j); a = Math.imul(a ^ c, H_MA); b = Math.imul(b ^ c, H_MB); b ^= b >>> 15; }
+        a = Math.imul(a ^ 0xff, H_MA); b = Math.imul(b ^ s.length, H_MB);
+      }
+      pair = [a, b];
+      keyShapeHashes.set(ks, pair);
+    }
+    sha = Math.imul(sha ^ pair[0], H_MA);
+    shb = Math.imul(shb ^ pair[1], H_MB); shb ^= shb >>> 15;
+  }
+  function hashSnapVal(sv) {
+    if (sv === null) { sha = Math.imul(sha ^ 17, H_MA); shb = Math.imul(shb ^ 17, H_MB); return; }
+    const t = typeof sv;
+    if (t === "string") {
+      let a = Math.imul(sha ^ 13, H_MA), b = Math.imul(shb ^ sv.length, H_MB);
+      for (let i = 0; i < sv.length; i++) { const c = sv.charCodeAt(i); a = Math.imul(a ^ c, H_MA); b = Math.imul(b ^ c, H_MB); b ^= b >>> 15; }
+      sha = a ^ sv.length; shb = b;
+      return;
+    }
+    if (t === "number") {
+      snapF64[0] = sv === 0 ? 0 : sv;
+      sha = Math.imul(sha ^ snapI32[0], H_MA) ^ Math.imul(snapI32[1], H_MX);
+      shb = Math.imul(shb ^ snapI32[1], H_MB); shb ^= shb >>> 15;
+      return;
+    }
+    if (t === "boolean") { const v = sv ? 23 : 29; sha = Math.imul(sha ^ v, H_MA); shb = Math.imul(shb ^ v, H_MB); return; }
+    const tag = sv[0];
+    if (tag === OBJ_TAG) {
+      hashKeyShape(sv[1]);
+      for (let i = 2; i < sv.length; i++) hashSnapVal(sv[i]);
+      return;
+    }
+    if (tag === ARR_TAG) {
+      sha = Math.imul(sha ^ 31, H_MA); shb = Math.imul(shb ^ (sv.length - 1), H_MB);
+      for (let i = 1; i < sv.length; i++) hashSnapVal(sv[i]);
+      return;
+    }
+    let a = Math.imul(sha ^ 37, H_MA), b = Math.imul(shb ^ sv.length, H_MB);
+    for (let i = 0; i < sv.length; i++) {
+      snapF64[0] = sv[i];
+      a = Math.imul(a ^ snapI32[0], H_MA) ^ Math.imul(snapI32[1], H_MX);
+      b = Math.imul(b ^ snapI32[1], H_MB); b ^= b >>> 15;
+    }
+    sha = a; shb = b;
+  }
+  function snapHash(sn) {
+    sha = H_A; shb = H_B;
+    hashKeyShape(sn[0]);
+    for (let i = 2; i < sn.length; i++) hashSnapVal(sn[i]);
+    return pack(sha, shb);
+  }
+  const valHash = v => typeof v === "string" ? hstr(v) : isSnap(v) ? snapHash(v) : v?.table ? v.hash : v?.sh ? (v.hash ??= shHash(v)) : v?.t ? nodeHash(v) : hstr(js(v));
   const keyHashes = new Map();
   function keyHash(k) {
     let h = keyHashes.get(k);
@@ -411,7 +768,7 @@ globalThis.WaffleJournal = (() => {
   // The table shadow is an immutable, ordered tree of serialized cells. A cell
   // edit copies its path only. The sequence hash is independent of tree shape,
   // so a structural capture and a series of certified edits hash identically.
-  const liveTables=new WeakMap(), editValues=new WeakMap(), tableValues=new WeakSet();
+  const liveTables=new WeakMap(), editValues=new WeakMap(), spliceOps=new WeakMap(), tableValues=new WeakSet();
   const CELL_CHUNK=64, cellCount=node=>node?.count||0, cellHeight=node=>node?.height||0;
   const chunkOf=(raw,count)=>({raw,count,bytes:raw.length});
   function chunkRows(chunk) {
@@ -578,10 +935,23 @@ globalThis.WaffleJournal = (() => {
     item.widget.state.cells=JSON.parse(cellArrayJSON(value));
     return js(item);
   }
+  class SnapEdit {
+    constructor(node, ref, before, after, tableEdit) {
+      this.t = "e"; this.node = node; this.ref = ref;
+      if (tableEdit) this.tableEdit = tableEdit;
+      editValues.set(this, {before, after, bText: undefined, aText: undefined});
+    }
+    get before() { const v = editValues.get(this); return v.bText ??= isSnap(v.before) ? snapToJSON(v.before) : v.before; }
+    get after() { const v = editValues.get(this); return v.aText ??= isSnap(v.after) ? snapToJSON(v.after) : v.after; }
+  }
+  /** @returns {{t:string,node:any,ref:any,before?:any,after?:any,tableEdit?:any,cellOffset?:number,peer?:boolean}} */
   function elementEdit(n,ref,before,after,tableEdit,offset) {
+    if (!before?.table && !after?.table) {
+      if (isSnap(before) || isSnap(after)) return /** @type {any} */ (new SnapEdit(n, ref, before, after, tableEdit));
+      return {t:"e",node:n,ref,...(tableEdit&&{tableEdit}),before,after};
+    }
     /** @type {{t:string,node:any,ref:any,before?:any,after?:any,tableEdit?:any,cellOffset?:number,peer?:boolean}} */
     const r={t:"e",node:n,ref,...(tableEdit&&{tableEdit})};
-    if(!before?.table && !after?.table)return {...r,before,after};
     if(offset!==undefined)r.cellOffset=offset;
     editValues.set(r,{before,after});
     return Object.defineProperties(r,{
@@ -589,6 +959,33 @@ globalThis.WaffleJournal = (() => {
     });
   }
   const valuesOf=r=>editValues.get(r)||r;
+  const opsOf = r => spliceOps.get(r) || r;
+  const materializeOps = ops => ops.map(op => isSnap(op[2]) ? [op[0], op[1], snapToJSON(op[2]), op[3]] : op);
+  class SnapSplice {
+    constructor(node, removed, inserted) {
+      this.t = "s"; this.node = node;
+      spliceOps.set(this, {removed, inserted, remOut: null, insOut: null});
+    }
+    get removed() { const v = spliceOps.get(this); return v.remOut ??= materializeOps(v.removed); }
+    set removed(next) {
+      const v = spliceOps.get(this);
+      if (v.remOut) { const m = new Map(); for (let i = 0; i < v.remOut.length; i++) m.set(v.remOut[i], v.removed[i]); v.removed = next.map(op => m.get(op) || op); }
+      else v.removed = next;
+      v.remOut = null;
+    }
+    get inserted() { const v = spliceOps.get(this); return v.insOut ??= materializeOps(v.inserted); }
+    set inserted(next) {
+      const v = spliceOps.get(this);
+      if (v.insOut) { const m = new Map(); for (let i = 0; i < v.insOut.length; i++) m.set(v.insOut[i], v.inserted[i]); v.inserted = next.map(op => m.get(op) || op); }
+      else v.inserted = next;
+      v.insOut = null;
+    }
+  }
+  /** @returns {{t:string,node:any,removed:any[],inserted:any[],peer?:boolean}} */
+  function spliceRecord(node, removed, inserted) {
+    if (removed.some(op => isSnap(op[2])) || inserted.some(op => isSnap(op[2]))) return /** @type {any} */ (new SnapSplice(node, removed, inserted));
+    return {t: "s", node, removed, inserted};
+  }
   function captureCell(n,item,was,proof) {
     if(!proof || !was?.table)return null;
     const state=tableState(item),known=liveTables.get(item);
@@ -655,6 +1052,14 @@ globalThis.WaffleJournal = (() => {
     if (n.sh && plain(e)) return was?.sh && sameShallow(e, was) ? was : shallowOf(e);
     const state=n.doc && n.path==="items" && tableState(e);
     if(state)return captureTable(e,state,was);
+    if (n.doc || n.path === "library") {
+      if (isSnap(was) && sameSnap(e, was)) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
+      const sn = captureSnap(e);
+      if (sn) {
+        if ((isSnap(was) && sameSnaps(sn, was)) || (typeof was === "string" && snapToJSON(sn) === was)) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
+        return sn;
+      }
+    }
     let j = js(e);
     if (j === was) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
     // The recovery draft's cache may already hold this item's text (it read the board first): the shadow
@@ -708,6 +1113,7 @@ globalThis.WaffleJournal = (() => {
       if (typeof kid === "object") gone(n, k, kid, out);
       if (s) { added += setKid(n, k, build(x, s, s === "o" ? n.depth + 1 : n.depth, childPath(n, k), n.doc, null), out, kid); continue; }
       if (only && x !== null && typeof x === "object" && kid !== undefined && !named(n, k)) continue;
+      if (kid !== undefined && (x === null || typeof x !== "object") && samePrimJSON(x, kid)) continue;
       const j = js(x);
       if (j !== kid) added += setKid(n, k, j, out, kid);
     }
@@ -761,9 +1167,11 @@ globalThis.WaffleJournal = (() => {
     for (let i = 0; i < R.length; i++) {
       const e = R[i];
       if (e === null || typeof e !== "object") continue;
-      if (n.sh && V[i]?.sh) { if (!sameShallow(e, V[i])) { const v = shallowOf(e); out.push({t: "e", node: n, ref: e, before: V[i], after: v}); V[i] = v; leaf(n, i); } continue; }
-      const j = element(n,e,V[i]);
-      if (j !== V[i]) { out.push(captureElementEdit(n,e,V[i],j)); V[i] = j; leaf(n, i); }
+      const cur = V[i];
+      if (n.sh && cur?.sh) { if (!sameShallow(e, cur)) { const v = shallowOf(e); out.push({t: "e", node: n, ref: e, before: cur, after: v}); V[i] = v; leaf(n, i); } continue; }
+      if (isSnap(cur) && sameSnap(e, cur)) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); continue; }
+      const j = element(n, e, cur);
+      if (j !== cur) { out.push(captureElementEdit(n, e, cur, j)); V[i] = j; leaf(n, i); }
     }
   }
   // Where the shadow has an object (or the object with an id): its index in n.refs, or -1.
@@ -805,7 +1213,7 @@ globalThis.WaffleJournal = (() => {
   // first edit, then followed by leaf() and reshape().
   // (A lock written inside another field only makes an object looked at.)
   function holdLock(n, i) {
-    const v = n.vals[i], held = typeof v === "string" ? v.includes('"locked":true') : !!v?.table && v.shell.includes('"locked":true');
+    const v = n.vals[i], held = isSnap(v) ? snapIsLocked(v) : typeof v === "string" ? v.includes('"locked":true') : !!v?.table && v.shell.includes('"locked":true');
     if (held) n.locked.add(n.refs[i]); else n.locked.delete(n.refs[i]);
   }
   function lockedOf(n) {
@@ -830,7 +1238,7 @@ globalThis.WaffleJournal = (() => {
       for (const [e, present] of told ? told.items : [...locked].map(e => [e, here.has(e)])) {
         if (!locked.has(e)) continue;
         const was = n.vals[place(n, e)];
-        if (present && js(e) === (was.table ? snapshotJSON(was) : was)) continue;
+        if (present && (isSnap(was) ? sameSnap(e, was) : js(e) === (was.table ? snapshotJSON(was) : was))) continue;
         out.push({before: parse(was), after: present ? e : (byId ??= new Map(doc.items.map(i => [i?.id, i]))).get(e.id) ?? null});
       }
     }
@@ -1031,7 +1439,7 @@ globalThis.WaffleJournal = (() => {
       if (state) wireSplices.set(op, state);
     }
     edit(n.refs, removed, inserted, 1); edit(n.vals, removed, inserted, 2); reshape(n, removed, inserted);
-    out.push({t: "s", node: n, removed, inserted});
+    out.push(spliceRecord(n, removed, inserted));
   }
   const visit = (n, out) => n.t === "o" ? visitO(n, out) : visitA(n, out);
   // Removes then inserts (removed by old index, inserted by new index, both ascending). pick: the part of each op that
@@ -1078,6 +1486,7 @@ globalThis.WaffleJournal = (() => {
   function sync(project, held) {
     if (project) pending = project;
     if (!dirty && !scope && !owed && root && root.ref === (pending || root.ref)) return;
+    snapCleanProto = checkCleanProto();
     const p = pending || root?.ref, sc = dirty ? null : scope, check = owed && !dirty;
     const clean = p && p === cleanFolder && !dirty && !scope;
     dirty = false; owed = false; scope = null; host.recording?.();
@@ -1176,8 +1585,9 @@ globalThis.WaffleJournal = (() => {
       // A refill splices the new version of an island in for the old: its fields count here, its copper
       // with every other record's (copperHeld).
       // (A document that only moved keeps its node, which the project still holds: it costs its place.)
-      const left = r.node.t === "l" && new Set(r.removed.map(op => op[2])), moved = left && new Set(r.inserted.map(op => op[2]).filter(v => left.has(v)));
-      for (const op of [...r.removed, ...r.inserted]) w += 24 + (moved && moved.has(op[2]) ? 0 : held(op[2])) + stretchSize(wireSplices.get(op));
+      const {removed, inserted} = opsOf(r);
+      const left = r.node.t === "l" && new Set(removed.map(op => op[2])), moved = left && new Set(inserted.map(op => op[2]).filter(v => left.has(v)));
+      for (const op of [...removed, ...inserted]) w += 24 + (moved && moved.has(op[2]) ? 0 : held(op[2])) + stretchSize(wireSplices.get(op));
     }
     else w += size(r.before);
     return r.w = w;
@@ -1204,7 +1614,7 @@ globalThis.WaffleJournal = (() => {
   // ---- applying records to the live project ------------------------------------------------------------
   // Patch an object or array in place to the value of a JSON text (identity kept; key order kept).
   function patch(o, text) {
-    const v = typeof text === "string" ? JSON.parse(text) : text.table ? tableObject(text) : fromShallow(text);
+    const v = isSnap(text) ? snapToValue(text) : typeof text === "string" ? JSON.parse(text) : text.table ? tableObject(text) : fromShallow(text);
     if (Array.isArray(o)) { o.length = v.length; for (let i = 0; i < v.length; i++) o[i] = v[i]; return; }
     const h = text.sh ? heldOf(v) : null, c = h && P().copperOf(v);
     const keys = Object.keys(v), put = k => text.sh ? setField(o, k, h?.[k] ? c : v[k]) : o[k] = v[k];
@@ -1299,7 +1709,10 @@ globalThis.WaffleJournal = (() => {
     const out = new Map();
     let lo = 0, hi = libraryLog.length;
     while (lo < hi) { const mid = lo + hi >> 1; if (libraryLog[mid][0] <= since) lo = mid + 1; else hi = mid; }
-    for (let k = lo; k < libraryLog.length; k++) if (!out.has(libraryLog[k][1])) out.set(libraryLog[k][1], libraryLog[k][2]);
+    for (let k = lo; k < libraryLog.length; k++) if (!out.has(libraryLog[k][1])) {
+      const raw = libraryLog[k][2];
+      out.set(libraryLog[k][1], isSnap(raw) ? snapToJSON(raw) : raw);
+    }
     return out;
   }
   // The ids a library record names: each definition by its object, and by a recorded value of it that
@@ -1310,6 +1723,7 @@ globalThis.WaffleJournal = (() => {
       const id = ref?.id;
       if (id != null) ids.push(id);
       for (const v of values) {
+        if (isSnap(v)) { const other = snapField(v, "id"); if (other != null && other !== id) ids.push(other); continue; }
         if (typeof v !== "string" || id != null && v.includes('"id":' + JSON.stringify(id))) continue;
         let other;
         try { other = JSON.parse(v)?.id; } catch { other = undefined; }
@@ -1317,7 +1731,7 @@ globalThis.WaffleJournal = (() => {
       }
     };
     if (r.t === "e") { const {before, after} = valuesOf(r); add(r.ref, [before, after]); }
-    else for (const op of [...r.removed, ...r.inserted]) add(op[1], [op[2]]);
+    else { const {removed, inserted} = opsOf(r); for (const op of [...removed, ...inserted]) add(op[1], [op[2]]); }
     return ids;
   }
   function logDefinitions(r) {
@@ -1332,8 +1746,27 @@ globalThis.WaffleJournal = (() => {
     for (let k = from - dbase; k < to - dbase; k++) for (const id of dlog[k]) out.add(id);
     return out;
   }
-  const partValue = v => typeof v === "string" && v.includes('"kind":"part"');
+  const partValue = v => isSnap(v) ? snapField(v, "kind") === "part" : typeof v === "string" && v.includes('"kind":"part"');
   function sheetTreeValue(value) {
+    if (isSnap(value)) {
+      const kind = snapField(value, "kind");
+      if (kind === "sheetsymbol") {
+        const rep = snapField(value, "repeat"), ent = snapField(value, "entries");
+        const repObj = Array.isArray(rep) && rep[0] === OBJ_TAG ? rep : null;
+        const rf = (k) => { if (!repObj) return undefined; const ks = repObj[1]; for (let i = 0; i < ks.length; i++) if (ks[i] === k) return repObj[i + 2]; return undefined; };
+        const hasEntries = Array.isArray(ent) && ent[0] !== OBJ_TAG && (ent[0] === ARR_TAG ? ent.length > 1 : ent.length > 0);
+        return JSON.stringify([snapField(value, "id"), snapField(value, "sheet"), snapField(value, "name"), rf("name"), rf("from"), rf("to"), hasEntries]);
+      }
+      if (kind === "port") return JSON.stringify([snapField(value, "id"), snapField(value, "text"), snapField(value, "io")]);
+      if (kind === "netlabel") {
+        const sp = snapField(value, "schPaint");
+        if (Array.isArray(sp) && sp[0] === OBJ_TAG) {
+          const ks = sp[1];
+          for (let i = 0; i < ks.length; i++) if (ks[i] === "type" && sp[i + 2] === "port") return JSON.stringify([snapField(value, "id"), snapField(value, "text"), snapField(value, "io")]);
+        }
+      }
+      return "";
+    }
     if (typeof value !== "string") return "";
     if (value.includes('"kind":"sheetsymbol"')) {
       const s = JSON.parse(value);
@@ -1420,7 +1853,7 @@ globalThis.WaffleJournal = (() => {
         if (r.t === "e") {
           definitionVersions.set(r.ref, definitionVersion(r.ref) + 1);
           const {before, after} = valuesOf(r), was = dir < 0 ? after : before;
-          libraryLog.push([libraryVersion, r.ref, typeof was === "string" ? was : undefined]);
+          libraryLog.push([libraryVersion, r.ref, typeof was === "string" || isSnap(was) ? was : undefined]);
           if (libraryLog.length > LIBRARY_LOG) { const cut = libraryLog.length >> 1; libraryBase = libraryLog[cut - 1][0]; libraryLog = libraryLog.slice(cut); }
         } else { libraryLog = []; libraryBase = libraryVersion; }
       }
@@ -1434,7 +1867,8 @@ globalThis.WaffleJournal = (() => {
     }
     // Last place first, then the places they come to in order: each entry's place is then the place in
     // the list as it stands after the entries before it.
-    const [rem, ins] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
+    const {removed, inserted} = opsOf(r);
+    const [rem, ins] = dir > 0 ? [removed, inserted] : [inserted, removed];
     for (let k = rem.length - 1; k >= 0; k--) jot(d, rem[k][1], rem[k][2], false, undefined, rem[k][0]);
     for (const op of ins) jot(d, op[1], undefined, true, op[2], op[0]);
   }
@@ -1547,8 +1981,9 @@ globalThis.WaffleJournal = (() => {
       last.delete(ref); last.set(ref, present);
       if (last.size > limit) return {seq, ids: null, items: null};
       ids.add(ref.id);
-      if(was?.table)ids.add(was.id);
-      if (typeof was === "string" && !was.includes('"id":' + JSON.stringify(ref.id))) { try { ids.add(JSON.parse(was).id); } catch { return {seq, ids: null, items: null}; } }
+      if (isSnap(was)) { const oldId = snapField(was, "id"); if (oldId !== undefined && oldId !== ref.id) ids.add(oldId); }
+      else if (was?.table) ids.add(was.id);
+      else if (typeof was === "string" && !was.includes('"id":' + JSON.stringify(ref.id))) { try { ids.add(JSON.parse(was).id); } catch { return {seq, ids: null, items: null}; } }
     }
     const items = new Map();
     for (const [ref, present] of last) if (present) items.set(ref.id, ref);
@@ -1579,7 +2014,11 @@ globalThis.WaffleJournal = (() => {
       }
     }
     const sides = [];
-    for (const e of first.values()) if (e.was !== undefined || e.present) sides.push(e);
+    for (const e of first.values()) {
+      if (e.was === undefined && !e.present) continue;
+      if (isSnap(e.was) || isSnap(e.now)) sides.push(new SnapSide(e.item, e.was, e.now, e.present));
+      else sides.push(e);
+    }
     return {seq, sides};
   }
   // Live collaboration needs the exact after-values of committed edits. A drag preview
@@ -1613,11 +2052,12 @@ globalThis.WaffleJournal = (() => {
         let m = moves.get(doc);
         if (!m) moves.set(doc, m = new Map());
         // Per item: present at the cursor, present now, and its value when it first left.
-        for (const [, ref, val] of r.removed) {
+        const {removed, inserted} = opsOf(r);
+        for (const [, ref, val] of removed) {
           const s = m.get(ref);
           if (s) s.now = false; else m.set(ref, {was: true, now: false, val});
         }
-        for (const [, ref] of r.inserted) {
+        for (const [, ref] of inserted) {
           const s = m.get(ref);
           if (s) s.now = true; else m.set(ref, {was: false, now: true});
         }
@@ -1635,7 +2075,7 @@ globalThis.WaffleJournal = (() => {
         if (!isObj(ref) || typeof ref.id !== "string") return {cursor, updates: null};
         if (s.was) {
           // The id it had at the cursor: an item whose id changed is compared as a whole project.
-          const id = typeof s.val === "string" ? s.val.includes('"id":' + JSON.stringify(ref.id)) && ref.id : s.val?.table ? s.val.id : null;
+          const id = isSnap(s.val) ? snapField(s.val, "id") : typeof s.val === "string" ? s.val.includes('"id":' + JSON.stringify(ref.id)) && ref.id : s.val?.table ? s.val.id : null;
           if (id !== ref.id) return {cursor, updates: null};
           if (!s.now) removed.push(id);
         }
@@ -1667,7 +2107,7 @@ globalThis.WaffleJournal = (() => {
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, item, was, present] = jlog[k];
       if (d !== doc) continue;
-      if (!present || typeof was !== "string" || !matches(JSON.parse(was), item)) return false;
+      if (!present || !(typeof was === "string" || isSnap(was)) || !matches(isSnap(was) ? snapToValue(was) : JSON.parse(was), item)) return false;
       found = true;
     }
     return found;
@@ -1750,13 +2190,17 @@ globalThis.WaffleJournal = (() => {
         if (ordered) {
           const seen = new Set();
           for (const item of change.items.values()) {
-            for (const k of new Set([item.ref, item.name])) {
-              if (typeof k !== "string" || !k) continue;
-              const ids = entry.named.get(k);
-              if (seen.has(k) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(item.id))) { ordered = false; break; }
-              seen.add(k);
+            const r = item.ref, nm = item.name;
+            if (typeof r === "string" && r) {
+              const ids = entry.named.get(r);
+              if (seen.has(r) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(item.id))) { ordered = false; break; }
+              seen.add(r);
             }
-            if (!ordered) break;
+            if (typeof nm === "string" && nm && nm !== r) {
+              const ids = entry.named.get(nm);
+              if (seen.has(nm) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(item.id))) { ordered = false; break; }
+              seen.add(nm);
+            }
           }
         }
       }
@@ -1818,10 +2262,18 @@ globalThis.WaffleJournal = (() => {
     else { entry.byId.delete(id); entry.kinds.delete(id); }
     // named: the ids of the items that bear a designator or a name, by it (a rule scope that names a
     // component is bound through it and not by reading the list).
-    const labelled = entry.labels.get(id), now = item ? [item.ref, item.name].filter(v => typeof v === "string" && v) : [];
-    if (labelled) for (const k of labelled) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
-    if (now.length) { entry.labels.set(id, now); for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); } }
-    else if (labelled) entry.labels.delete(id);
+    const labelled = entry.labels.get(id);
+    const r = item && typeof item.ref === "string" && item.ref ? item.ref : null;
+    const nm = item && typeof item.name === "string" && item.name ? item.name : null;
+    const sameLabels = !labelled ? (!r && !nm) : (r && nm ? labelled.length === 2 && labelled[0] === r && labelled[1] === nm : r || nm ? labelled.length === 1 && labelled[0] === (r || nm) : false);
+    if (!sameLabels) {
+      if (labelled) for (const k of labelled) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
+      if (r || nm) {
+        const now = r && nm ? [r, nm] : [r || nm];
+        entry.labels.set(id, now);
+        for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); }
+      } else if (labelled) entry.labels.delete(id);
+    }
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
     // The parts of each definition, by the definition each part was last seen with.
@@ -1831,6 +2283,7 @@ globalThis.WaffleJournal = (() => {
       if (m) { m.delete(id); if (!m.size) entry.uses.delete(was); }
     }
     if (def === undefined) { entry.defs.delete(id); return; }
+    if (was === def && entry.uses.get(def)?.get(id) === item) return;
     entry.defs.set(id, def);
     let m = entry.uses.get(def);
     if (!m) entry.uses.set(def, m = new Map());
@@ -1891,8 +2344,10 @@ globalThis.WaffleJournal = (() => {
   function play(r, dir) {
     if (r.t === "s" && r.node.shared) {
       // The record keeps the places found now: played the other way, it puts everything back there.
-      const [rem, ins] = placed(r.node, r.node.refs, ...(dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed]));
-      if (dir > 0) { r.removed = rem; r.inserted = ins; } else { r.inserted = rem; r.removed = ins; }
+      const ops = opsOf(r);
+      const [rem, ins] = placed(r.node, r.node.refs, ...(dir > 0 ? [ops.removed, ops.inserted] : [ops.inserted, ops.removed]));
+      if (dir > 0) { ops.removed = rem; ops.inserted = ins; } else { ops.inserted = rem; ops.removed = ins; }
+      if (ops !== r) { ops.remOut = ops.insOut = null; }
     }
     journal(r, dir);
     const came = broughtBack(r, dir);
@@ -1911,9 +2366,9 @@ globalThis.WaffleJournal = (() => {
       n.vals[i]=to;leaf(n,i);return;
     }
     if (r.t === "s") {
-      const n = r.node, [rem, ins] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
+      const n = r.node, ops = opsOf(r), [rem, ins] = dir > 0 ? [ops.removed, ops.inserted] : [ops.inserted, ops.removed];
       for (const op of ins) {
-        if (n.t === "a" && isObj(op[1]) && (op[2]?.table || (typeof op[2] === "string" ? JSON.stringify(op[1]) !== op[2] : op[2]?.sh && !sameShallow(op[1], op[2])))) patch(op[1], op[2]);
+        if (n.t === "a" && isObj(op[1]) && (op[2]?.table || (isSnap(op[2]) ? !sameSnap(op[1], op[2]) : typeof op[2] === "string" ? JSON.stringify(op[1]) !== op[2] : op[2]?.sh && !sameShallow(op[1], op[2])))) patch(op[1], op[2]);
         if (isWire(n, op[1])) playWire(op[1], wireSplices.get(op));
       }
       edit(n.ref, rem, ins, 1); edit(n.refs, rem, ins, 1); edit(n.vals, rem, ins, 2); reshape(n, rem, ins);
@@ -1961,7 +2416,7 @@ globalThis.WaffleJournal = (() => {
   function broughtBack(r, dir) {
     if (r.t === "r") return [dir > 0 ? r.after : r.before];
     if (r.t === "k") { const to = dir > 0 ? r.after : r.before; return to?.t && r.before !== r.after ? [to] : NOTHING; }
-    return r.t === "s" && r.node.t === "l" ? (dir > 0 ? r.inserted : r.removed).map(op => op[2]).filter(v => v?.t) : NOTHING;
+    return r.t === "s" && r.node.t === "l" ? (dir > 0 ? opsOf(r).inserted : opsOf(r).removed).map(op => op[2]).filter(v => v?.t) : NOTHING;
   }
   // Sets the live object of a container that comes back to what its node holds. In play(), before the next record
   // writes in it: its lists hold the recorded elements, in an array of its own where the one it had has changed.
@@ -2007,7 +2462,11 @@ globalThis.WaffleJournal = (() => {
       if(r.peer)reversed.peer=true;
       return reversed;
     }
-    if(r.t==="s")return {...r,removed:r.inserted,inserted:r.removed};
+    if(r.t==="s"){
+      const ops = opsOf(r), reversed = spliceRecord(r.node, ops.inserted, ops.removed);
+      if (r.peer) reversed.peer = true;
+      return reversed;
+    }
     return {...r,before:r.after,after:r.before,kb:r.ka,ka:r.kb};
   }
   // Records what somebody else put into the project (fn does it), without a step. held: a drag that goes on over it, so that what
@@ -2060,7 +2519,7 @@ globalThis.WaffleJournal = (() => {
       // (A list whose elements have no ids is one value: every step that changed it is dropped, so its places hold.)
       if (r.t === "s" && elements(r).every(e => e?.id != null)) {
         r.node.shared = true;
-        for (const op of r.removed) outsideLeft.set(op[1], op[3]);
+        for (const op of opsOf(r).removed) outsideLeft.set(op[1], op[3]);
       }
       // Adding another loaded document invalidates hierarchy users. Its library geometry is unchanged.
       if (documentsOnly && r.t === "s" && r.node === documents) gap(false);
@@ -2070,9 +2529,9 @@ globalThis.WaffleJournal = (() => {
     diskEpoch++;
     return out;
   }
-  const elements = r => r.t === "e" ? [r.ref] : r.t === "s" ? [...r.removed, ...r.inserted].map(op => op[1]) : [];
+  const elements = r => r.t === "e" ? [r.ref] : r.t === "s" ? [...opsOf(r).removed, ...opsOf(r).inserted].map(op => op[1]) : [];
   const docInfo = d => d ? {id: d.ref.id, name: d.ref.name || "", kind: d.ref.kind || ""} : null;
-  const parse = v => typeof v==="string"?JSON.parse(v):v?.table?tableObject(v):v?.sh?fromShallow(v):v&&typeof v==="object"?v.ref:v;
+  const parse = v => isSnap(v) ? snapToValue(v) : typeof v==="string"?JSON.parse(v):v?.table?tableObject(v):v?.sh?fromShallow(v):v&&typeof v==="object"?v.ref:v;
   function describe(recs,summary=false) {
     const arrays = new Map(), out = [], keyed = new Map();
     const at = (n, ref) => {
@@ -2095,8 +2554,9 @@ globalThis.WaffleJournal = (() => {
         e.after=after;e.onlyCells=e.onlyCells!==false && r.cellOffset!==undefined;
         e.cellSteps=(e.cellSteps||0)+1;continue;
       }
-      for(const op of r.removed){const e=at(r.node,op[1]);if(!("before" in e))e.before=op[2];e.after=undefined;e.onlyCells=false;}
-      for(const op of r.inserted){const e=at(r.node,op[1]);if(!("before" in e))e.before=undefined;e.after=op[2];e.onlyCells=false;}
+      const {removed, inserted} = opsOf(r);
+      for(const op of removed){const e=at(r.node,op[1]);if(!("before" in e))e.before=op[2];e.after=undefined;e.onlyCells=false;}
+      for(const op of inserted){const e=at(r.node,op[1]);if(!("before" in e))e.before=undefined;e.after=op[2];e.onlyCells=false;}
     }
     for (const [n, m] of arrays) {
       if (n.t === "l") {
@@ -2108,7 +2568,7 @@ globalThis.WaffleJournal = (() => {
       }
       const added = [], removed = [], modified = [];
       for (const e of m.values()) {
-        if(e.before===e.after || e.onlyCells && e.cellSteps>1 && e.before.hash===e.after.hash &&
+        if(sameSnapshot(e.before, e.after) || e.onlyCells && e.cellSteps>1 && e.before.hash===e.after.hash &&
           cellArrayJSON(e.before)===cellArrayJSON(e.after))continue;
         if (e.before === undefined) added.push(parse(e.after));
         else if (e.after === undefined) removed.push(parse(e.before));
@@ -2138,7 +2598,7 @@ globalThis.WaffleJournal = (() => {
       const n = r.node;
       if (r.t === "s") {
         // A document that came or went: whether it is there, live and then. (One that moved goes, then comes.)
-        if (n.t === "l") { const [goes, comes] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed]; for (const op of goes) note(n, op[1], op[1]?.id, true, false); for (const op of comes) note(n, op[1], op[1]?.id, false, true); }
+        if (n.t === "l") { const ops = opsOf(r), [goes, comes] = dir > 0 ? [ops.removed, ops.inserted] : [ops.inserted, ops.removed]; for (const op of goes) note(n, op[1], op[1]?.id, true, false); for (const op of comes) note(n, op[1], op[1]?.id, false, true); }
         else if (n.doc) spliced.add(n);
         return;
       }
@@ -2149,17 +2609,17 @@ globalThis.WaffleJournal = (() => {
     };
     for (const r of path.back) { if (r.t === "r") return null; step(r, -1); }
     for (const r of path.forward) { if (r.t === "r") return null; step(r, 1); }
-    for (const [n, s] of slots) if (!spliced.has(n)) for (const x of s.values()) if (x.from !== x.to) docs.add(x.doc);
+    for (const [n, s] of slots) if (!spliced.has(n)) for (const x of s.values()) if (!sameSnapshot(x.from, x.to)) docs.add(x.doc);
     // A list that gained or lost elements on the way (an object replaced under its id, one that came and
     // went) is compared as a whole: its values as the records leave them, against the shadow's.
-    const same = (a, b) => a === b || isObj(a) && isObj(b) && !a.t && !b.t && valHash(a) === valHash(b);
+    const same = (a, b) => sameSnapshot(a, b) || isObj(a) && isObj(b) && !a.t && !b.t && !isSnap(a) && !isSnap(b) && valHash(a) === valHash(b);
     for (const n of spliced) {
       if (docs.has(n.doc.ref.id)) continue;
       const refs = n.refs.slice(), vals = n.vals.slice();
       let at = null;
       const put = (r, dir) => {
         if (r.node !== n) return;
-        if (r.t === "s") { const rem = dir < 0 ? r.inserted : r.removed, ins = dir < 0 ? r.removed : r.inserted; edit(refs, rem, ins, 1); edit(vals, rem, ins, 2); at = null; return; }
+        if (r.t === "s") { const ops = opsOf(r), rem = dir < 0 ? ops.inserted : ops.removed, ins = dir < 0 ? ops.removed : ops.inserted; edit(refs, rem, ins, 1); edit(vals, rem, ins, 2); at = null; return; }
         at ||= new Map(refs.map((x, i) => [x, i]));
         const i = at.get(r.ref), v = valuesOf(r);
         if (i !== undefined) vals[i] = dir < 0 ? v.before : v.after;
@@ -2182,7 +2642,7 @@ globalThis.WaffleJournal = (() => {
     if (n?.t !== "a") return undefined;
     const i = at !== undefined && n.refs[at] === item ? at : n.at ? place(n, item) : -1;
     const v = i >= 0 ? n.vals[i] : undefined;
-    return typeof v === "string" ? v : undefined;
+    return typeof v === "string" ? v : isSnap(v) ? snapToJSON(v) : undefined;
   }
   // The project as a path of records leaves it: {back, forward}, the log's records to undo from the live state, latest
   // first, then those to apply.
@@ -2207,7 +2667,8 @@ globalThis.WaffleJournal = (() => {
         // (A key an outside change added is in neither order: it stays, at the end.)
         if (keys) view.kids = new Map([...keys.filter(k => view.kids.has(k)), ...view.kids.keys()].map(k => [k, view.kids.get(k)]));
       } else if (r.t === "s") {
-        const [rem, ins] = placed(n, view.refs, ...(dir < 0 ? [r.inserted, r.removed] : [r.removed, r.inserted]));
+        const ops = opsOf(r);
+        const [rem, ins] = placed(n, view.refs, ...(dir < 0 ? [ops.inserted, ops.removed] : [ops.removed, ops.inserted]));
         edit(view.refs, rem, ins, 1); edit(view.vals, rem, ins, 2); view.index = null;
       } else {
         view.index ||= new Map(view.refs.map((r, i) => [r, i]));
@@ -2222,6 +2683,7 @@ globalThis.WaffleJournal = (() => {
     // only one document. A restore can compare the shared tree without walking untouched items.
     const memo = new Map();
     function value(n) {
+      if (isSnap(n)) return snapToValue(n);
       if (typeof n === "string") return JSON.parse(n);
       if(n?.table)return tableObject(n);
       if (!n?.t) return n?.sh ? fromShallow(n) : n;
@@ -2233,7 +2695,7 @@ globalThis.WaffleJournal = (() => {
       if (n.t === "a") {
         if (v === n && here) return n.ref;
         const liveIndex = new Map(here ? n.refs.map((r,i) => [r,i]) : []);
-        out = v.vals.map((entry,i) => entry === n.vals[liveIndex.get(v.refs[i])] ? v.refs[i] : value(entry));
+        out = v.vals.map((entry,i) => sameSnapshot(entry, n.vals[liveIndex.get(v.refs[i])]) ? v.refs[i] : value(entry));
       } else if (n.t === "l") {
         const docs = v.vals.map(value);
         out = v === n && docs.every((d,i) => d === n.refs[i]) ? n.ref : docs;
