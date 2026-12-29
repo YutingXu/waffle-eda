@@ -685,7 +685,11 @@ globalThis.WaffleTheme = (() => {
   function appearancePage() {
     if (!dom || !doc.body) return null;
     const page = doc.createElement("div"); page.className = "thp-page";
-    lazyUI("WaffleThemePicker").then(G => G.appearancePage(page), e => { page.textContent = e.message; });
+    // Detached search probes discard the page before the microtask runs; build the gallery only once shown.
+    queueMicrotask(() => {
+      if (!page.isConnected) return;
+      lazyUI("WaffleThemePicker").then(G => { if (page.isConnected) G.appearancePage(page); }, e => { if (page.isConnected) page.textContent = e.message; });
+    });
     return page;
   }
   const say = e => globalThis.WaffleNavHost?.info?.(e.message);
