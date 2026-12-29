@@ -173,7 +173,7 @@ async function chosenThere(t, w) {
       await w.page.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…"}).click();
     }],
     ["pptx.exportSlides", undefined, () => w.page.evaluate(() => [...document.querySelectorAll('.menubar .ext-menuitem')].find(b => b.textContent.startsWith("Slides (PowerPoint)")).click())],
-    ["drawing-templates", undefined, () => drawing.page.getByRole("button", {name: "Templates…", exact: true}).click()]
+    ["drawing-templates", undefined, () => drawing.page.evaluate(() => document.querySelector('.menubar [data-action="drawing-templates"]').click())]
   ]) {
     await t.main.evaluate(() => { window.__asked.length = 0; });
     await press();
