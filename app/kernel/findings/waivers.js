@@ -10,10 +10,53 @@ globalThis.WaffleWaivers = (() => {
   const digest = (item, fields) => hash(JSON.stringify(fields.map(k => item[k] ?? null))), signature = (item, kind = "pcb") => (item ? digest(item, kind === "schematic" ? SCH_FIELDS : PCB_FIELDS) : null);
   const itemSignatures = (doc, item) => { const k = doc.kind === "schematic" ? "schematic" : "pcb", w = WaffleLayers.itemAsWritten(doc, item);
     return [signature(item, k), ...(w !== item ? [signature(w, k)] : [])]; };
-  const stackRows = (doc, id) => (!plain(doc.stackup) ? [] : Object.entries(STACK_FIELDS).flatMap(([l, fs]) => (Array.isArray(doc.stackup[l]) ? doc.stackup[l] : []).filter(r => plain(r) && r.id === id).map(r => [fs, r])));
+  const STACK_ENTRIES = Object.entries(STACK_FIELDS), EMPTY_ROWS = Object.freeze([]);
+  function stackRows(doc, id) {
+    if (!plain(doc.stackup)) return EMPTY_ROWS;
+    if (!activeCtx) {
+      let out = null;
+      for (let i = 0; i < STACK_ENTRIES.length; i++) {
+        const [list, fields] = STACK_ENTRIES[i], arr = doc.stackup[list];
+        if (!Array.isArray(arr)) continue;
+        for (let j = 0; j < arr.length; j++) {
+          const r = arr[j];
+          if (plain(r) && r.id === id) (out ||= []).push([fields, r]);
+        }
+      }
+      return out || EMPTY_ROWS;
+    }
+    let map = activeCtx.stack.get(doc);
+    if (!map) {
+      map = new Map();
+      for (let i = 0; i < STACK_ENTRIES.length; i++) {
+        const [list, fields] = STACK_ENTRIES[i], arr = doc.stackup[list];
+        if (!Array.isArray(arr)) continue;
+        for (let j = 0; j < arr.length; j++) {
+          const r = arr[j];
+          if (!plain(r) || r.id == null) continue;
+          let rows = map.get(r.id);
+          if (!rows) map.set(r.id, rows = []);
+          rows.push([fields, r]);
+        }
+      }
+      activeCtx.stack.set(doc, map);
+    }
+    return map.get(id) || EMPTY_ROWS;
+  }
   const exists = (doc, id) => byId(doc).has(id) || stackRows(doc, id).length > 0;
-  const signatures = (doc, id) => { const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], st = stackRows(doc, id).map(([f, r]) => digest(r, f));
-    return st.length ? [[...own.slice(0, 1), ...st].join("+"), ...own] : own; };
+  function signatures(doc, id) {
+    if (activeCtx) {
+      let cache = activeCtx.sigs.get(doc);
+      if (cache?.has(id)) return cache.get(id);
+      const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], rows = stackRows(doc, id);
+      const res = rows.length ? [[...own.slice(0, 1), ...rows.map(([fields, r]) => digest(r, fields))].join("+"), ...own] : own;
+      if (!cache) activeCtx.sigs.set(doc, cache = new Map());
+      cache.set(id, res);
+      return res;
+    }
+    const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], rows = stackRows(doc, id);
+    return rows.length ? [[...own.slice(0, 1), ...rows.map(([fields, r]) => digest(r, fields))].join("+"), ...own] : own;
+  }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort(), copperOf = v => (str(v?.raw?.copper) && v.raw.copper ? v.raw.copper : null);
   const holdsFor = v => (v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed"), holdsOf = w => (HOLDS.includes(w.holds) ? w.holds : holdsFor(w));
   const normMeasure = v => (v?.measure && Number.isFinite(v.measure.actual) ? {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"} : null);
@@ -24,7 +67,16 @@ globalThis.WaffleWaivers = (() => {
   function placed(project, p) {
     if (!plain(project) || !validPlace(p)) return false;
     if (p.path) { const top = p.path.split("/")[0]; return Object.hasOwn(project, "assembly." + top) || Object.hasOwn(project, "interface." + top); }
-    return Object.hasOwn(project, "assembly." + p.id) || Object.hasOwn(project, "interface." + p.id) || (Array.isArray(project.variants) && project.variants.some(v => v?.id === p.id));
+    if (Object.hasOwn(project, "assembly." + p.id) || Object.hasOwn(project, "interface." + p.id)) return true;
+    if (!Array.isArray(project.variants)) return false;
+    if (!activeCtx) return project.variants.some(v => v?.id === p.id);
+    let set = activeCtx.variants.get(project);
+    if (!set) {
+      set = new Set();
+      for (const v of project.variants) if (v?.id != null) set.add(v.id);
+      activeCtx.variants.set(project, set);
+    }
+    return set.has(p.id);
   }
   const placeKey = p => p.path + "\u0000" + p.id;
   function placesCover(waiverPlaces, findingPlaces) {
@@ -48,24 +100,47 @@ globalThis.WaffleWaivers = (() => {
     for (const d of boards(project, doc?.kind === "pcb" ? doc : null)) if (!doc || d === doc) for (const w of Array.isArray(d.drcWaivers) ? d.drcWaivers : []) if (validBoard(w)) out.push(baseRec(w, "board", d.id, w.objects.map(id => ({doc: d.id, id})), {rule: w.rule}));
     if (!doc || doc.kind === "schematic") for (const w of projectStore(project)) if (!doc || w.objects.some(o => o.doc === doc.id)) out.push(baseRec(w, "project", w.objects[0]?.doc ?? null, w.objects.map(o => ({doc: o.doc ?? null, id: o.id})), Array.isArray(w.places) ? {places: w.places.map(p => ({path: p.path, id: p.id}))} : undefined));
     const ins = project?.insights;
-    if (plain(ins) && plain(ins.dismissed)) for (const [k, r] of Object.entries(ins.dismissed)) {
-      if (!plain(r) || doc && r.doc !== doc.id) continue;
-      const dom = (project?.documents || []).find(d => d.id === r.doc)?.kind === "pcb" ? "layout" : "schematic";
-      out.push({id: k, store: "insights", doc: r.doc || null, key: dom + ".hint." + k.replace(/:/, ":"), insightKey: k, check: dom + ".hint." + String(r.check || k.split(":")[0]), holds: "always", objects: (Array.isArray(r.objects) ? r.objects : []).map(id => ({doc: r.doc || null, id})), note: str(r.note) ? r.note : "", created: r.date || null, title: r.title || "", record: r});
+    if (plain(ins) && plain(ins.dismissed)) {
+      const entries = Object.entries(ins.dismissed);
+      let docKinds = null;
+      if (!activeCtx && entries.length > 4 && Array.isArray(project?.documents)) {
+        docKinds = new Map();
+        for (const d of project.documents) if (d && !docKinds.has(d.id)) docKinds.set(d.id, d.kind);
+      }
+      for (const [k, r] of entries) {
+        if (!plain(r) || doc && r.doc !== doc.id) continue;
+        const kind = docKinds ? docKinds.get(r.doc) : docOf(project, r.doc)?.kind;
+        const dom = kind === "pcb" ? "layout" : "schematic";
+        out.push({id: k, store: "insights", doc: r.doc || null, key: dom + ".hint." + k.replace(/:/, ":"), insightKey: k, check: dom + ".hint." + String(r.check || k.split(":")[0]), holds: "always", objects: (Array.isArray(r.objects) ? r.objects : []).map(id => ({doc: r.doc || null, id})), note: str(r.note) ? r.note : "", created: r.date || null, title: r.title || "", record: r});
+      }
     }
     return out;
   }
-  const itemIndex = new WeakMap(); let activeMaps = null;
-  const withDocMaps = fn => { const prev = activeMaps; activeMaps = prev || new WeakMap(); try { return fn(); } finally { activeMaps = prev; } };
+  const itemIndex = new WeakMap(); let activeCtx = null;
+  function withDocMaps(fn) {
+    const prev = activeCtx;
+    activeCtx = prev || {items: new WeakMap(), docs: new WeakMap(), stack: new WeakMap(), sigs: new WeakMap(), variants: new WeakMap()};
+    try { return fn(); } finally { activeCtx = prev; }
+  }
   function byId(d) {
-    if (activeMaps?.has(d)) return activeMaps.get(d);
+    if (activeCtx?.items.has(d)) return activeCtx.items.get(d);
     const J = globalThis.WaffleJournal, dv = J && !J.unrecorded?.() ? J.documentVersions?.(d) : null;
-    if (dv == null) { const map = new Map(d.items.map(i => [i.id, i])); if (activeMaps) activeMaps.set(d, map); return map; }
+    if (dv == null) { const map = new Map(d.items.map(i => [i.id, i])); if (activeCtx) activeCtx.items.set(d, map); return map; }
     let m = itemIndex.get(d);
     if (!m || m.J !== J || m.floor !== dv.floor || m.ver !== dv.items || m.items !== d.items || m.n !== d.items.length) itemIndex.set(d, m = {J, floor: dv.floor, ver: dv.items, items: d.items, n: d.items.length, map: new Map(d.items.map(i => [i.id, i]))});
-    if (activeMaps) activeMaps.set(d, m.map); return m.map;
+    if (activeCtx) activeCtx.items.set(d, m.map); return m.map;
   }
-  const docOf = (p, id) => (p?.documents || []).find(d => d.id === id) || null;
+  function docOf(project, id) {
+    if (!project || !Array.isArray(project.documents)) return null;
+    if (!activeCtx) return project.documents.find(d => d.id === id) || null;
+    let map = activeCtx.docs.get(project);
+    if (!map) {
+      map = new Map();
+      for (const d of project.documents) if (d && !map.has(d.id)) map.set(d.id, d);
+      activeCtx.docs.set(project, map);
+    }
+    return map.get(id) || null;
+  }
   const objectsHold = (rec, project, exact) => (!Array.isArray(rec.record?.places) || rec.record.places.every(p => placed(project, p))) &&
     rec.objects.every(o => { const d = docOf(project, o.doc); if (!d || !exists(d, o.id)) return false; if (!exact) return true; const g = rec.record?.geometry; return !plain(g) || g[o.id] == null || signatures(d, o.id).includes(g[o.id]); });
   function noWorse(rec, v) {
@@ -87,8 +162,16 @@ globalThis.WaffleWaivers = (() => {
     if ((h !== "always" || v.origin?.kind === "calculation") && (m || had) && m !== had) return "stale";
     return h === "while-not-worse" && !noWorse(rec, v) ? "stale" : "holds";
   }
-  const sharing = vs => { const by = new Map(); for (const v of vs) if (v?.shared) { const l = by.get(v.shared.key) || by.set(v.shared.key, []).get(v.shared.key);
-      if (!l.some(o => o.key === v.key)) l.push(v); } return by; };
+  function sharing(vs) {
+    const by = new Map(), seen = new Map();
+    for (const v of vs) if (v?.shared) {
+      const sk = v.shared.key;
+      let list = by.get(sk), keys = seen.get(sk);
+      if (!list) { by.set(sk, list = []); seen.set(sk, keys = new Set()); }
+      if (!keys.has(v.key)) { keys.add(v.key); list.push(v); }
+    }
+    return by;
+  }
   const meant = (w, l) => { const [v] = l || [], at = v?.shared.at;
     return l?.length === 1 && v.shared.title === w.title && Array.isArray(w.at) && at && Math.hypot(w.at[0] - at[0], w.at[1] - at[1]) < 0.01 ? v : null; };
   function named(w, violations) {

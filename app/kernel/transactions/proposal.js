@@ -278,23 +278,85 @@ globalThis.WaffleProposal = (() => {
   const apply = (p, proposal, options = {}) => { proposal = inLayerKeys(proposal, p);
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators ?? true); return writeOps(p, proposal, chosen, lookup, options); };
-  function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
-    const after = (list, id, val) => { const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1; list.splice(at > 0 || id == null ? at : list.length, 0, val); }; let count = 0;
-    for (const [n, o] of proposal.ops.entries()) {
-      if (chosen && !chosen.has(n)) continue; count++;
-      if (o.op === "set") {
-        const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : items.get(o.id).i; write(owner, o.path, o);
-        if (o.target === "item") options.touch?.(items.get(o.id).d, [owner]); else if (o.target === "library") options.touch?.(null, [owner]);
-        else options.touch?.(owner, [], [String(o.path[0])]);
-      } else if (o.target === "item") {
-        const d = docs.get(o.document);
-        if (o.op === "add") { const v = clone(o.value); after(d.items, o.after_id, v); options.touch?.(d, [v]); }
-        else { const gone = d.items.splice(d.items.findIndex(i => i.id === o.id), 1); options.touch?.(d, gone); }
-      } else {
-        const list = o.target === "document" ? p.documents : p.library;
-        const ch = o.op === "add" ? (() => { const v = clone(o.value); after(list, o.after_id, v); (o.target === "document" ? docs : lib).set(v.id, v); return [v]; })() : list.splice(list.findIndex(x => x.id === o.id), 1);
-        if (o.target === "library") options.touch?.(null, ch);
+  function openList(list) {
+    const head = {prev: null, next: null, value: null};
+    const tail = {prev: head, next: null, value: null};
+    head.next = tail;
+    const byId = new Map();
+    let prev = head;
+    for (let i = 0; i < list.length; i++) {
+      const value = list[i], id = value?.id;
+      if (id != null && byId.has(id)) return null;
+      const node = {prev, next: tail, value};
+      prev.next = node; tail.prev = node; prev = node;
+      if (id != null) byId.set(id, node);
+    }
+    return {
+      size: list.length,
+      add(afterId, value) {
+        const anchor = afterId == null ? head : (byId.get(afterId) ?? tail.prev);
+        const node = {prev: anchor, next: anchor.next, value};
+        anchor.next.prev = node; anchor.next = node;
+        if (value?.id != null) byId.set(value.id, node);
+        this.size++;
+      },
+      remove(id) {
+        const node = byId.get(id);
+        if (!node) return [];
+        node.prev.next = node.next; node.next.prev = node.prev;
+        byId.delete(id);
+        this.size--;
+        return [node.value];
+      },
+      flush() {
+        list.length = this.size;
+        let i = 0;
+        for (let cur = head.next; cur !== tail; cur = cur.next) list[i++] = cur.value;
       }
+    };
+  }
+  function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
+    const after = (list, id, val) => { const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1; list.splice(at > 0 || id == null ? at : list.length, 0, val); };
+    const counts = new Map();
+    for (let n = 0; n < proposal.ops.length; n++) {
+      if (chosen && !chosen.has(n)) continue;
+      const o = proposal.ops[n];
+      if (o.op === "set") continue;
+      const key = o.target === "item" ? "i\0" + o.document : o.target;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const editors = new Map();
+    const editorFor = (key, list) => {
+      if ((counts.get(key) || 0) <= 8) return null;
+      if (!editors.has(list)) editors.set(list, openList(list));
+      return editors.get(list);
+    };
+    let count = 0;
+    try {
+      for (const [n, o] of proposal.ops.entries()) {
+        if (chosen && !chosen.has(n)) continue; count++;
+        if (o.op === "set") {
+          const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : items.get(o.id).i; write(owner, o.path, o);
+          if (o.target === "item") options.touch?.(items.get(o.id).d, [owner]); else if (o.target === "library") options.touch?.(null, [owner]);
+          else options.touch?.(owner, [], [String(o.path[0])]);
+        } else if (o.target === "item") {
+          const d = docs.get(o.document), ed = editorFor("i\0" + o.document, d.items);
+          if (o.op === "add") { const v = clone(o.value); if (ed) ed.add(o.after_id, v); else after(d.items, o.after_id, v); options.touch?.(d, [v]); }
+          else { const gone = ed ? ed.remove(o.id) : d.items.splice(d.items.findIndex(i => i.id === o.id), 1); options.touch?.(d, gone); }
+        } else {
+          const list = o.target === "document" ? p.documents : p.library, ed = editorFor(o.target, list);
+          let ch;
+          if (o.op === "add") {
+            const v = clone(o.value);
+            if (ed) ed.add(o.after_id, v); else after(list, o.after_id, v);
+            (o.target === "document" ? docs : lib).set(v.id, v);
+            ch = [v];
+          } else ch = ed ? ed.remove(o.id) : list.splice(list.findIndex(x => x.id === o.id), 1);
+          if (o.target === "library") options.touch?.(null, ch);
+        }
+      }
+    } finally {
+      for (const ed of editors.values()) ed?.flush();
     }
     return count;
   }
@@ -327,8 +389,21 @@ globalThis.WaffleProposal = (() => {
     }};
   }
   function fork(p, plan) {
-    const root = {...p}, docs = new Map(), libs = new Map(), items = new Map(), copies = new WeakSet();
-    const forkAt = (list, cache, id) => { if (cache.has(id)) return cache.get(id); const i = list.findIndex(r => r.id === id);
+    const root = {...p}, docs = new Map(), libs = new Map(), items = new Map(), copies = new WeakSet(), listIndex = new WeakMap();
+    function indexOfId(list, id) {
+      const idx = listIndex.get(list);
+      if (idx instanceof Map) return idx.get(id) ?? -1;
+      const calls = (idx || 0) + 1;
+      if (calls <= 8) { listIndex.set(list, calls); return list.findIndex(r => r.id === id); }
+      const map = new Map();
+      for (let i = 0; i < list.length; i++) {
+        const rid = list[i]?.id;
+        if (rid !== undefined && !map.has(rid)) map.set(rid, i);
+      }
+      listIndex.set(list, map);
+      return map.get(id) ?? -1;
+    }
+    const forkAt = (list, cache, id) => { if (cache.has(id)) return cache.get(id); const i = indexOfId(list, id);
       return i < 0 ? undefined : cache.set(id, list[i] = {...list[i]}).get(id); };
     for (const op of plan.ops) {
       let owner = root;

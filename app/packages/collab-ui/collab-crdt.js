@@ -860,6 +860,19 @@ globalThis.WaffleCollabCRDT = (() => {
       stale = incremental ? new Set() : null;
       return view;
     }
+    function makeIdLookup() {
+      const cache = new WeakMap();
+      return (list, id) => {
+        const entry = cache.get(list);
+        if (entry instanceof Map) return entry.get(id) ?? -1;
+        const calls = (entry || 0) + 1;
+        if (calls <= 8) { cache.set(list, calls); return list.findIndex(it => it.id === id); }
+        const map = new Map();
+        for (let i = 0; i < list.length; i++) if (!map.has(list[i].id)) map.set(list[i].id, i);
+        cache.set(list, map);
+        return map.get(id) ?? -1;
+      };
+    }
     function indexView() {
       viewDocs = new Map(); viewItems = new Map(); viewLib = new Set(view.library.map(d => d.id));
       for (const d of view.documents) { viewDocs.set(d.id, d); for (const i of d.items) viewItems.set(i.id, d); }
@@ -925,8 +938,9 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       if (docEdits.size) view.documents.sort((a, b) => byPos(objs.get(a.id), objs.get(b.id)));
       // An item that stays between its untouched neighbours is replaced where it is.
+      const findIn = makeIdLookup();
       for (const c of changes) if (c.was && c.was === c.now) {
-        const items = c.was.items, i = items.findIndex(it => it.id === c.id), l = items[i - 1], r = items[i + 1];
+        const items = c.was.items, i = findIn(items, c.id), l = items[i - 1], r = items[i + 1];
         if ((!l || !ids.has(l.id) && byPos(objs.get(l.id), c.x) < 0) && (!r || !ids.has(r.id) && byPos(c.x, objs.get(r.id)) < 0)) {
           items[i] = c.f; c.was = c.now = null;
         }
@@ -1834,21 +1848,31 @@ globalThis.WaffleCollabCRDT = (() => {
         else if (!own(target, k) || canon(target[k]) !== canon(p[k])) top.push([k, p[k]]);
       }
       const where = stale && clean && view === p ? (viewItems || (indexView(), viewItems)) : null;
-      const placed = new Set();
-      if (where) for (const id of touch) { const d = where.get(id); if (d) placed.add(d.id); }
-      const scopes = [], writes = [], docWrites = [], lists = [], syncs = [];
+      const placed = new Set(), placedByDoc = where ? new Map() : null;
+      if (where) for (const id of touch) {
+        const d = where.get(id);
+        if (!d) continue;
+        placed.add(d.id);
+        let docIds = placedByDoc.get(d);
+        if (!docIds) placedByDoc.set(d, docIds = []);
+        docIds.push(id);
+      }
+      const scopes = [], writes = [], docWrites = [], lists = [], syncs = [], findIn = makeIdLookup();
       for (let d = 0; d < p.documents.length; d++) {
-        const doc = target.documents[d], want = p.documents[d], items = [];
+        const doc = target.documents[d], want = p.documents[d], items = [], docIds = placedByDoc?.get(want);
         let changed = false;
         if (touch.has(doc.id) && !sameFields(doc, want, ["items"])) { docWrites.push([doc, want]); changed = true; }
         const observe = observers?.get(doc.id), list = doc.items, wanted = want.items, shape = shapes.get(want) || 0;
-        let reorder = list.length !== wanted.length || !where || synced.get(list) !== shape;
-        if (!reorder && placed.has(doc.id)) for (const id of touch) {
-          if (where.get(id) !== want) continue;
-          const i = list.findIndex(it => it.id === id);
-          if (i < 0 || wanted[i]?.id !== id) { reorder = true; break; }
+        let reorder = list.length !== wanted.length || !where || synced.get(list) !== shape, matched = null;
+        if (!reorder && docIds) {
+          matched = new Array(docIds.length);
+          for (let k = 0; k < docIds.length; k++) {
+            const id = docIds[k], i = findIn(list, id);
+            if (i < 0 || wanted[i]?.id !== id) { reorder = true; matched = null; break; }
+            matched[k] = i;
+          }
         }
-        const replay = reorder && where && replayPlan(list, want, shape, touch, hint, observe, where);
+        const replay = reorder && where && replayPlan(list, want, shape, docIds, hint, observe, findIn);
         if (replay) {
           lists.push(replay); changed = true; syncs.push([list, shape]);
           for (const w of replay.writes) { items.push(w.before); writes.push(w); }
@@ -1881,9 +1905,8 @@ globalThis.WaffleCollabCRDT = (() => {
         } else if (!reorder) {
           // The list matches: only the touched items, where they are.
           if (where) syncs.push([list, shape]);
-          if (placed.has(doc.id)) for (const id of touch) {
-            if (where.get(id) !== want) continue;
-            const i = list.findIndex(it => it.id === id), before = list[i], after = wanted[i];
+          if (matched) for (let k = 0; k < matched.length; k++) {
+            const i = matched[k], before = list[i], after = wanted[i];
             const changedWidget = tableCellDiffers(before, after, hint);
             if (!changedWidget && canon(before) === canon(after)) continue;
             items.push(before);
@@ -1939,7 +1962,7 @@ globalThis.WaffleCollabCRDT = (() => {
     // An editor list that matched the view list one change ago: the plan that replays that change
     // (removals and insertions by index, checked against the ids) and the field writes of the
     // touched items that stay; null when the list cannot be shown to match.
-    function replayPlan(list, want, shape, touch, hint, observe, where) {
+    function replayPlan(list, want, shape, docIds, hint, observe, findIn) {
       const change = changeLog.get(want), wanted = want.items;
       if (!change || change.to !== shape || synced.get(list) !== shape - 1) return null;
       if (list.length - change.removed.length + change.added.length !== wanted.length) return null;
@@ -1960,9 +1983,10 @@ globalThis.WaffleCollabCRDT = (() => {
       removed.push(...before.values());
       // Touched items of this list that kept their place (a field edit beside the change).
       const left = new Set(change.removed.map(r => r[1]));
-      for (const id of touch) {
-        if (where.get(id) !== want || placed.has(id) || left.has(id)) continue;
-        const i = list.findIndex(it => it.id === id);
+      if (docIds) for (let k = 0; k < docIds.length; k++) {
+        const id = docIds[k];
+        if (placed.has(id) || left.has(id)) continue;
+        const i = findIn(list, id);
         if (i < 0) continue;
         const x = objs.get(id), j = x ? placeIn(wanted, x) : -1, w = wanted[j];
         if (w?.id !== id) return null;

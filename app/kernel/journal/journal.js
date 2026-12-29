@@ -28,24 +28,16 @@ globalThis.WaffleJournal = (() => {
     let node = keyTrie;
     for (let i = 0; i < count; i++) {
       const k = snapKTmp[base + i]; let next = node.m.get(k);
-      if (!next) {
-        if (keyTrieSize < 4096) { next = {m: new Map(), keys: node.keys.concat(k)}; node.m.set(k, next); keyTrieSize++; }
-        else return snapKTmp.slice(base, base + count);
-      }
+      if (!next) { if (keyTrieSize < 4096) { next = {m: new Map(), keys: node.keys.concat(k)}; node.m.set(k, next); keyTrieSize++; } else return snapKTmp.slice(base, base + count); }
       node = next;
     }
     return node.keys;
   }
   function matchRecentKeys(base, count) {
-    if (count < 32) {
-      const ks = recentByLen[count];
-      if (ks) {
-        let ok = true; for (let i = 0; i < count; i++) if (ks[i] !== snapKTmp[base + i]) { ok = false; break; }
-        if (ok) return ks;
-      }
-      const found = internKeys(base, count); recentByLen[count] = found; return found;
-    }
-    return internKeys(base, count);
+    if (count >= 32) return internKeys(base, count);
+    const ks = recentByLen[count];
+    if (ks) { let ok = true; for (let i = 0; i < count; i++) if (ks[i] !== snapKTmp[base + i]) { ok = false; break; } if (ok) return ks; }
+    return recentByLen[count] = internKeys(base, count);
   }
   function capArr(x, depth) {
     if (depth > 64) return undefined;
@@ -53,23 +45,17 @@ globalThis.WaffleJournal = (() => {
     if (n > 0) {
       const p0 = x[0];
       if (Array.isArray(p0) && p0.length === 2 && typeof p0[0] === "number" && typeof p0[1] === "number" && Number.isFinite(p0[0]) && Number.isFinite(p0[1]) && !hasToJSON(p0)) {
-        const pt = new Array(n * 2); pt[0] = p0[0] === 0 ? 0 : p0[0]; pt[1] = p0[1] === 0 ? 0 : p0[1];
-        let ok = true;
-        for (let i = 1, j = 2; i < n; i++, j += 2) {
-          const p = x[i];
+        const pt = new Array(n * 2); pt[0] = p0[0] === 0 ? 0 : p0[0]; pt[1] = p0[1] === 0 ? 0 : p0[1]; let ok = true;
+        for (let i = 1, j = 2; i < n; i++, j += 2) { const p = x[i];
           if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== "number" || typeof p[1] !== "number" || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || hasToJSON(p)) { ok = false; break; }
-          pt[j] = p[0] === 0 ? 0 : p[0]; pt[j + 1] = p[1] === 0 ? 0 : p[1];
-        }
+          pt[j] = p[0] === 0 ? 0 : p[0]; pt[j + 1] = p[1] === 0 ? 0 : p[1]; }
         if (ok) { snapBytes += n * 18 + 2; return pt; }
       }
     }
     const a = new Array(n + 1); a[0] = ARR_TAG; snapBytes += 2;
-    for (let i = 0; i < n; i++) {
-      const el = x[i];
+    for (let i = 0; i < n; i++) { const el = x[i];
       if (el === undefined || typeof el === "function" || typeof el === "symbol") { a[i + 1] = null; snapBytes += 5; continue; }
-      const cv = capVal(el, depth + 1); if (cv === undefined) return undefined;
-      a[i + 1] = cv;
-    }
+      const cv = capVal(el, depth + 1); if (cv === undefined) return undefined; a[i + 1] = cv; }
     return a;
   }
   function capVal(x, depth) {
@@ -126,62 +112,47 @@ globalThis.WaffleJournal = (() => {
     const tag = sv[0];
     if (tag === OBJ_TAG) return sameSubObj(x, sv[1], sv);
     if (tag === ARR_TAG) {
-      if (!Array.isArray(x)) return false;
-      const n = sv.length - 1; if (x.length !== n) return false;
-      for (let i = 0; i < n; i++) {
-        const el = x[i], av = sv[i + 1]; if (el === av) continue;
+      if (!Array.isArray(x) || x.length !== sv.length - 1) return false;
+      for (let i = 0; i < x.length; i++) { const el = x[i], av = sv[i + 1]; if (el === av) continue;
         if (av === null && (el === undefined || typeof el === "function" || typeof el === "symbol" || (typeof el === "number" && !Number.isFinite(el)))) continue;
-        if (!sameVal(el, av)) return false;
-      }
+        if (!sameVal(el, av)) return false; }
       return true;
     }
-    if (!Array.isArray(x)) return false;
-    const n = x.length; if (n * 2 !== sv.length) return false;
-    for (let i = 0, j = 0; i < n; i++, j += 2) { const p = x[i]; if (!Array.isArray(p) || p.length !== 2 || p[0] !== sv[j] || p[1] !== sv[j + 1] || hasToJSON(p)) return false; }
+    if (!Array.isArray(x) || x.length * 2 !== sv.length) return false;
+    for (let i = 0, j = 0; i < x.length; i++, j += 2) { const p = x[i]; if (!Array.isArray(p) || p.length !== 2 || p[0] !== sv[j] || p[1] !== sv[j + 1] || hasToJSON(p)) return false; }
     return true;
   }
   function sameSubObj(e, ks, arr) {
     if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
     const eks = Object.keys(e), n = ks.length; let i = 0;
-    for (let j = 0; j < eks.length; j++) {
-      const k = eks[j], x = e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
-      if (i >= n || ks[i] !== k) return false;
-      const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++;
-    }
+    for (let j = 0; j < eks.length; j++) { const k = eks[j], x = e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
+      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++; }
     return i === n;
   }
   function sameSnap(e, arr) {
     if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
     const ks = arr[0], n = ks.length; let i = 0;
-    for (const k in e) {
-      if (!snapCleanProto && !hasOwn.call(e, k)) continue;
+    for (const k in e) { if (!snapCleanProto && !hasOwn.call(e, k)) continue;
       const x = e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
-      if (i >= n || ks[i] !== k) return false;
-      const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++;
-    }
+      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++; }
     return i === n;
   }
   function sameSnapVal(a, b) {
     if (a === b) return true;
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     const tag = a[0]; if (tag !== b[0]) return false;
-    if (tag === OBJ_TAG) {
-      const ka = a[1], kb = b[1];
+    if (tag === OBJ_TAG) { const ka = a[1], kb = b[1];
       if (ka !== kb) { if (ka.length !== kb.length) return false; for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false; }
-      for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false;
-      return true;
-    }
+      for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false; return true; }
     if (tag === ARR_TAG) { for (let i = 1; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false; return true; }
-    for (let i = 1; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
+    for (let i = 1; i < a.length; i++) if (a[i] !== b[i]) return false; return true;
   }
   function sameSnaps(a, b) {
     if (a === b) return true;
     if (!isSnap(a) || !isSnap(b) || a[1] !== b[1] || a.length !== b.length) return false;
     const ka = a[0], kb = b[0];
     if (ka !== kb) { if (ka.length !== kb.length) return false; for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return false; }
-    for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false;
-    return true;
+    for (let i = 2; i < a.length; i++) if (!sameSnapVal(a[i], b[i])) return false; return true;
   }
   const sameSnapshot = (a, b) => a === b || (isSnap(a) && isSnap(b) ? sameSnaps(a, b) : isSnap(a) && typeof b === "string" ? snapToJSON(a) === b : typeof a === "string" && isSnap(b) && a === snapToJSON(b));
   const setKey = (o, k, val) => { if (k === "__proto__") Object.defineProperty(o, k, {value: val, writable: true, enumerable: true, configurable: true}); else o[k] = val; };
@@ -193,18 +164,11 @@ globalThis.WaffleJournal = (() => {
     const n = sv.length >> 1, out = new Array(n); for (let i = 0, j = 0; i < n; i++, j += 2) out[i] = [sv[j], sv[j + 1]]; return out;
   }
   function snapToValue(sn) { const ks = sn[0], o = {}; for (let i = 0; i < ks.length; i++) setKey(o, ks[i], snapValToJS(sn[i + 2])); return o; }
-  function escapeJSONStr(s) {
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff) return js(s); }
-    return '"' + s + '"';
-  }
+  function escapeJSONStr(s) { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff) return js(s); } return '"' + s + '"'; }
   function snapValToJSON(sv) {
     if (sv === null) return "null";
-    const t = typeof sv;
-    if (t === "number") return "" + sv;
-    if (t === "boolean") return sv ? "true" : "false";
-    if (t === "string") return escapeJSONStr(sv);
-    const tag = sv[0];
-    if (tag === OBJ_TAG) return snapObjToJSON(sv[1], sv);
+    const t = typeof sv; if (t === "number") return "" + sv; if (t === "boolean") return sv ? "true" : "false"; if (t === "string") return escapeJSONStr(sv);
+    const tag = sv[0]; if (tag === OBJ_TAG) return snapObjToJSON(sv[1], sv);
     if (tag === ARR_TAG) { let s = "["; for (let i = 1; i < sv.length; i++) s += (i > 1 ? "," : "") + snapValToJSON(sv[i]); return s + "]"; }
     let s = "["; for (let i = 0; i < sv.length; i += 2) s += (i ? "," : "") + "[" + sv[i] + "," + sv[i + 1] + "]"; return s + "]";
   }
@@ -214,15 +178,11 @@ globalThis.WaffleJournal = (() => {
   function samePrimJSON(x, kid) {
     if (typeof kid !== "string") return false;
     if (x === null) return kid === "null";
-    const t = typeof x;
-    if (t === "boolean") return kid === (x ? "true" : "false");
+    const t = typeof x; if (t === "boolean") return kid === (x ? "true" : "false");
     if (t === "number") return Number.isFinite(x) ? kid === "" + x : kid === "null";
-    if (t === "string") {
-      if (kid.length !== x.length + 2 || kid.charCodeAt(0) !== 34 || kid.charCodeAt(kid.length - 1) !== 34) return false;
-      for (let i = 0; i < x.length; i++) { const c = x.charCodeAt(i); if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff || kid.charCodeAt(i + 1) !== c) return false; }
-      return true;
-    }
-    return false;
+    if (t !== "string" || kid.length !== x.length + 2 || kid.charCodeAt(0) !== 34 || kid.charCodeAt(kid.length - 1) !== 34) return false;
+    for (let i = 0; i < x.length; i++) { const c = x.charCodeAt(i); if (c < 32 || c === 34 || c === 92 || c >= 0xd800 && c <= 0xdfff || kid.charCodeAt(i + 1) !== c) return false; }
+    return true;
   }
   const snapF64 = new Float64Array(1), snapI32 = new Int32Array(snapF64.buffer);
   class SnapSide {
@@ -256,6 +216,37 @@ globalThis.WaffleJournal = (() => {
     return {t: "s", node, removed, inserted};
   }
 
+  // Deterministic-priority treap with lazy range-offset tags: O(log M) insert/delete/shift, O(M) sorted export.
+  function createPosTree(initial) {
+    let root = null, seed = 0x9e3779b9;
+    const byItem = new Map();
+    const push = u => { const d = u.delta; if (!d) return; if (u.left) { u.left.pos += d; u.left.delta += d; } if (u.right) { u.right.pos += d; u.right.delta += d; } u.delta = 0; };
+    const pushAnc = u => { const c = []; for (let cur = u; cur; cur = cur.parent) c.push(cur); for (let i = c.length - 1; i >= 0; i--) push(c[i]); };
+    function split(u, key) {
+      if (!u) return [null, null]; push(u);
+      if (u.pos < key) { const [rl, rr] = split(u.right, key); u.right = rl; if (rl) rl.parent = u; u.parent = null; return [u, rr]; }
+      const [ll, lr] = split(u.left, key); u.left = lr; if (lr) lr.parent = u; u.parent = null; return [ll, u];
+    }
+    function merge(a, b) {
+      if (!a) { if (b) b.parent = null; return b; } if (!b) { a.parent = null; return a; }
+      if (a.prio >= b.prio) { push(a); const r = merge(a.right, b); a.right = r; if (r) r.parent = a; a.parent = null; return a; }
+      push(b); const l = merge(a, b.left); b.left = l; if (l) l.parent = b; b.parent = null; return b;
+    }
+    const removeNode = u => { pushAnc(u); const p = u.parent, ch = merge(u.left, u.right); if (!p) { root = ch; if (ch) ch.parent = null; } else if (p.left === u) { p.left = ch; if (ch) ch.parent = p; } else { p.right = ch; if (ch) ch.parent = p; } u.left = u.right = u.parent = null; };
+    function set(item, at) {
+      const prev = byItem.get(item); if (prev) removeNode(prev);
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      const node = {item, pos: at, delta: 0, prio: seed >>> 0, left: null, right: null, parent: null}, [L, R] = split(root, at);
+      root = merge(merge(L, node), R); byItem.set(item, node);
+    }
+    const deleteAt = (item, at) => { const n = byItem.get(item); if (!n) return; pushAnc(n); if (n.pos !== at) return; removeNode(n); byItem.delete(item); };
+    const shift = (at, d) => { if (!root) return; const [L, R] = split(root, at); if (R) { R.pos += d; R.delta += d; } root = merge(L, R); };
+    const walk = fn => { const st = []; let c = root; while (c || st.length) { while (c) { push(c); st.push(c); c = c.left; } c = st.pop(); fn?.(c); c = c.right; } };
+    const toSortedMap = () => { const out = new Map(); walk(c => out.set(c.item, c.pos)); return out; };
+    const flushInto = target => { walk(); for (const item of [...target.keys()]) { const n = byItem.get(item); if (!n) target.delete(item); else target.set(item, n.pos); } };
+    if (initial) for (const [item, pos] of initial) set(item, pos);
+    return {set, deleteAt, shift, toSortedMap, flushInto, get size() { return byItem.size; }};
+  }
   const size = v => typeof v === "string" ? 40 + v.length : isSnap(v) ? 40 + Math.floor(v[1] / 2) : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
   const untracked = (n, k) => n.depth === 0 && UNTRACKED.has(k), childPath = (n, k) => n.path ? n.path + "." + k : k;
@@ -1103,13 +1094,21 @@ globalThis.WaffleJournal = (() => {
     placedItems(doc, since, limit = 256, tracked = null) {
       const from = this._range(since); if (from < 0) return null;
       const placed = new Map(), maps = tracked ? [placed, tracked] : [placed];
+      let placedTree = null, trackedTree = null, ops = 0;
       for (let k = from; k < this.jlog.length; k++) {
         const [d, ref, was, present, , at] = this.jlog[k]; if (d !== doc || at === undefined) continue;
-        if (!present) { for (const m of maps) { if (m.get(ref) === at) m.delete(ref); for (const [item, i] of m) if (i > at) m.set(item, i - 1); } }
+        if (!placedTree && ++ops > 16) { placedTree = createPosTree(placed); placed.clear(); if (tracked?.size) trackedTree = createPosTree(tracked); }
+        if (placedTree) {
+          if (!present) { placedTree.deleteAt(ref, at); placedTree.shift(at + 1, -1); if (trackedTree) { trackedTree.deleteAt(ref, at); trackedTree.shift(at + 1, -1); } }
+          else if (was === undefined) { placedTree.shift(at, 1); if (trackedTree) trackedTree.shift(at, 1); placedTree.set(ref, at); if (placedTree.size > limit) { if (trackedTree) trackedTree.flushInto(tracked); return null; } }
+        } else if (!present) { for (const m of maps) { if (m.get(ref) === at) m.delete(ref); for (const [item, i] of m) if (i > at) m.set(item, i - 1); } }
         else if (was === undefined) { for (const m of maps) for (const [item, i] of m) if (i >= at) m.set(item, i + 1); placed.set(ref, at); if (placed.size > limit) return null; }
       }
-      for (const m of maps) for (const [item, i] of m) if (doc.items[i] !== item) return null;
-      return new Map([...placed].sort((a, b) => a[1] - b[1]));
+      const result = placedTree ? placedTree.toSortedMap() : new Map([...placed].sort((a, b) => a[1] - b[1]));
+      if (trackedTree) trackedTree.flushInto(tracked);
+      for (const [item, i] of result) if (doc.items[i] !== item) return null;
+      if (tracked) for (const [item, i] of tracked) if (doc.items[i] !== item) return null;
+      return result;
     }
     cursorAt(pos) { if (pos < this.base || pos > this.end()) return null; const rec = this.log[pos - this.base - 1] || this.root;
       let cur = this.recordCursors.get(rec);
