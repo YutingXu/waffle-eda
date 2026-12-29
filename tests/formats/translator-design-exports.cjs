@@ -108,7 +108,7 @@ assert.equal(JSON.parse(multi.files.find(f => f.name === originalName + "-2.kica
 assert.equal(new Set(multi.files.map(f => f.name)).size,multi.files.length);
 const primary = run("kicad","export",repeated,{documentId:firstBoard.id,primaryOnly:true});
 assert.deepEqual(primary.files.map(f => f.name),[originalName + ".kicad_pcb"]);
-assert.ok(primary.rows.some(r => r.kind === "Rule companion" && r.status === "dropped"));
+assert.ok(primary.rows.some(r => r.kind === "Rules file" && r.status === "dropped"));
 assert.ok(primary.rows.some(r => r.kind === "Design rule" && r.status === "dropped"));
 assert.ok(ascii.rows.some(r => r.kind === "polygon" && r.status === "kept"));
 assert.ok(ascii.rows.filter(r => r.kind === "Source design rule").length > 15);

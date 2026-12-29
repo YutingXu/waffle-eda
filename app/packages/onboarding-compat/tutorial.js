@@ -25,22 +25,22 @@ globalThis.WaffleTutorial = (() => {
 
   // ------------------------------------------------------------------ strings
   const STRINGS = {
-    "title": "Your First Board",
-    "sandbox.name": "My First Board (tutorial)",
+    "title": "Your first board",
+    "sandbox.name": "My first board (tutorial)",
     "intro.lead": "Build a small LED board from an empty schematic to fabrication files, in about 10 minutes. Each step names the command and its keys, and moves on by itself when you have done it.",
     "intro.sandbox": "It works in a practice project, so your own project is not changed. Your project stays open beside it; at the end you can go back to it.",
     "intro.track": "Show the differences for",
     "intro.start": "Start",
     "intro.resume": "Resume at step {n}",
     "intro.over": "Start over",
-    "intro.later": "Not now",
+    "intro.later": "Close",
     "track.standard": "New to PCB design",
     "track.altium": "Coming from Altium?",
     "track.kicad": "Coming from KiCad?",
     "track.altium.lead": "Waffle's default keys follow Altium, and most commands keep their Altium names. The notes point out where Waffle differs.",
     "track.kicad.lead": "The notes give the KiCad name for each step. You can switch to the KiCad-like key map now; the keys in each step follow it.",
     "track.kicad.keys": "Use KiCad-like keys",
-    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customise keyboard shortcuts… switches back.",
+    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Keyboard shortcuts… switches back.",
     "track.altium.keys": "Use Altium keys",
     "card.step": "Step {n} of {total}",
     "card.progress": "Tutorial progress",
@@ -64,7 +64,7 @@ globalThis.WaffleTutorial = (() => {
     "paused.return": "Back to the tutorial",
     "finish.title": "Your first board is done",
     "finish.body": "You placed parts, wired them, checked the design, laid out and routed the board, poured ground copper and wrote fabrication files.",
-    "finish.next": "Next: open the Getting Started guide, or start your own board from the start page.",
+    "finish.next": "Next: open the getting started guide, or start your own board from the start page.",
     "finish.back": "Back to {name}",
     "finish.close": "Close",
     "exit.confirm": "Tutorial closed. Help › Your first board tutorial picks up where you left off.",
@@ -107,7 +107,7 @@ globalThis.WaffleTutorial = (() => {
     "step.erc.wait": "Waiting for an ERC run with no errors.",
     "step.erc.errors": "The last ERC run found {count} errors. Click each in Messages to find it, fix it, and run the check again.",
     "step.erc.errors_one": "The last ERC run found {count} error. Click it in Messages to find it, fix it, and run the check again.",
-    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
+    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options… › Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
     "step.eco.body": "Update PCB document sends the parts and nets to the board. Review the list of changes and choose Execute changes; Waffle then shows the board.",
@@ -117,7 +117,7 @@ globalThis.WaffleTutorial = (() => {
     "step.shape.title": "Give the board a shape",
     "step.shape.body": "The Board wizard draws an outline. A rectangle about 30 × 20 mm is plenty for three parts.",
     "step.shape.wait": "Waiting for a board outline.",
-    "step.shape.altium": "Board Shape works as in Altium: draw lines and use Define from Selected Objects, or let the wizard draw it.",
+    "step.shape.altium": "Board shape works as in Altium: draw lines and use Define from selected objects, or let the wizard draw it.",
     "step.shape.kicad": "KiCad draws the outline on Edge.Cuts. Here the board shape is its own object, and the wizard draws it for you.",
     "step.place.title": "Place the parts on the board",
     "step.place.body": "Drag each part inside the outline[ ({rotate-ccw} rotates)]. Arrange within board puts them all inside in one go.",
@@ -154,10 +154,10 @@ globalThis.WaffleTutorial = (() => {
 
     // Menu paths used when there are no menus (headless) or a menu item is hidden.
     "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power port › GND / VCC",
-    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project (ERC)", "menu.eco": "Design › Update PCB document…",
+    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project", "menu.eco": "Design › Update PCB document…",
     "menu.board-wizard": "Design › Board shape › Board wizard…", "menu.arrange-board": "Tools › Component placement › Arrange within board",
-    "menu.route.pcb": "Route › Interactive routing", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
-    "menu.drc": "Tools › Run design rule check", "menu.fab": "File › Fabrication outputs…"
+    "menu.route.pcb": "Route › Route track", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
+    "menu.drc": "Tools › Design rule check", "menu.fab": "File › Fabrication outputs…"
   };
   function t(key, vars) {
     const I = globalThis.WaffleI18n;
@@ -330,7 +330,7 @@ globalThis.WaffleTutorial = (() => {
       done: new Set(), skipped: new Set(), last: null, returnTo: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-    c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
+    c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring is not loaded.");
     c.need = names => { const L = globalThis.WaffleLazy, list = [].concat(names);
       if (list.every(n => globalThis[n] != null)) return Promise.resolve(Array.isArray(names) ? list.map(n => globalThis[n]) : globalThis[names]);
       if (!L) return Promise.reject(Error(list.find(n => globalThis[n] == null) + " is not loaded."));
@@ -507,7 +507,7 @@ globalThis.WaffleTutorial = (() => {
   function menuItem(step, kind) {
     const sel = step.menu || '[data-action="' + step.action + '"]', d = doc();
     const all = [...(d?.querySelectorAll?.(".menubar .menu-items " + sel.split(",").join(", .menubar .menu-items ")) || [])];
-    return all.find(n => !n.dataset.scope || n.dataset.scope === kind) || all[0] || null;
+    return all.find(n => globalThis.WaffleNavCommon.inScope(n.dataset.scope, kind)) || all[0] || null;
   }
   // "Place › Power port › GND", from the live menus.
   function menuPath(step, kind) {

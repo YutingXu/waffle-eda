@@ -13,7 +13,7 @@ const {closeTab} = require("../support/window-panels.cjs");
 const APP = path.join(__dirname, "../../app");
 const logs = [
   ["Imported board rules", "Import", "Import"],
-  ["Board Shape", "Board Shape", "Board shape"],
+  ["Board shape", "Board shape", "Board shape"],
   ["PDN", "PDN", "Power"],
   ["Thermal", "Thermal", "Thermal"],
   ["Fab outputs", "Gerber", "Output"],
@@ -72,7 +72,7 @@ module.exports = async function messagesFonts(browser) {
         text:f(tr.querySelector(".msg-col-text span") || tr.querySelector(".msg-col-text")),
         details:[...tr.querySelectorAll(".msg-col-document, .msg-col-source")].map(f),
         numbers:[...tr.querySelectorAll(".msg-col-time, .msg-col-no")].map(f)}));
-      const head = [...panel.querySelectorAll(".msg-tab, .msg-filter, .msg-counter, .msg-chip")].map(n => ({label:n.textContent.trim(), font:f(n)}));
+      const head = [...panel.querySelectorAll(".msg-tab, .msg-counter, .msg-chip")].map(n => ({label:n.textContent.trim(), tab:n.matches(".msg-tab"), font:f(n)}));
       return {mono, rows, head};
     }, fontOf.toString());
     const logTab = messages.getByRole("tab", {name:"Log", exact:true});
@@ -99,8 +99,9 @@ module.exports = async function messagesFonts(browser) {
       if (rows[0].numbers.length) one(rows.flatMap(r => r.numbers), "number");
       const families = new Set(head.map(h => h.font.split(" / ")[0]));
       assert.equal(families.size, 1, view + ": tabs, counters and chips share one family: " + JSON.stringify(head));
-      const sizes = new Set(head.map(h => h.font.split(" / ")[1]));
-      assert.equal(sizes.size, 1, view + ": tabs, counters and chips share one size: " + JSON.stringify(head));
+      // The tabs are the standard strip, with its text; the counters and chips below it share theirs.
+      const sizes = new Set(head.filter(h => !h.tab).map(h => h.font.split(" / ")[1]));
+      assert.equal(sizes.size, 1, view + ": counters and chips share one size: " + JSON.stringify(head));
     }
     // The domain chips are library filter chips.
     const chips = await page.locator(".msg-chips > button").evaluateAll(nodes => nodes.map(n => n.classList.contains("ui-chip") && n.hasAttribute("aria-pressed")));

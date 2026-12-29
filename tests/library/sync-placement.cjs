@@ -113,7 +113,7 @@ test("Place Support Components keeps parts and vias out of the keep-outs that re
   assert.ok(vias.inside > 0 && vias.vias > 0, "parts use a via keep-out and the vias go elsewhere: " + JSON.stringify(vias));
   const D = globalThis.WafflePCBDraw;
   delete globalThis.WafflePCBDraw;
-  try { assert.throws(() => run(bits.via), /pcb-draw\.js/, "without the board drawing module it says so"); } finally { globalThis.WafflePCBDraw = D; }
+  try { assert.throws(() => run(bits.via), /board drawing module/, "without the board drawing module it says so"); } finally { globalThis.WafflePCBDraw = D; }
 });
 // Flex regions of a rigid-flex board take support parts, but no ground via where the Flex Via Keepout rule forbids it.
 test("Place Support Components puts no ground via in a flex region", () => {

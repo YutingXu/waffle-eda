@@ -39,6 +39,16 @@ const show = process.argv.includes("--show");
       }), {"the same one, moved with its row": "b:Up", "the next one in the row when it is off now": "b:Down", "the one before it at the end of the row": "a:Up", "the one now in the place of a row that is gone": "c:Up",
         "the last one": "a:Down", "the container": "container", "a field": "a:Name", selection: [2, 4], "one that the rebuild chose": "b:Down", "a focus elsewhere": ":Other"});
     });
+    // The timer that ends a press, the click, then the timer that pays what is owed: a busy page puts them in this order.
+    await test("a click after its press has ended draws at once", async () => assert.deepEqual(await page.evaluate(async () => {
+      const box = document.body.appendChild(document.createElement("div")), drawn = [];
+      const draw = () => { box.innerHTML = "<input><button>Remove</button>"; box.lastChild.onclick = () => drawn.push(WaffleUIKit.redraw(box, draw, () => ["one"])); };
+      WaffleUIKit.redraw(box, draw, () => ["one"]);
+      const press = type => box.lastChild.dispatchEvent(new PointerEvent(type, {bubbles: true}));
+      press("pointerdown"); press("pointerup");
+      await new Promise(done => setTimeout(() => { box.lastChild.click(); done(); }));
+      box.remove(); return drawn;
+    }), [true]));
 
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
     // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what
@@ -50,14 +60,16 @@ const show = process.argv.includes("--show");
           const p = Waffle.project("Tab", []), b = p.documents.find(d => d.kind === "pcb"); b.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; b.items.push({id: "one", kind, x: 5, y: 5, ...shape});
           await WaffleLazy.need("WaffleNumericFields"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id); WaffleNavHost.select(["one"]); WaffleNavHost.flushChrome();
         }, [kind, shape]);
-        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Locked"] : ["Text height (mm)", "Stroke width (mm)", "Rotation (°)"];
+        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Net"] : ["Text height (mm)", "Stroke width (mm)", "top left"];
         await page.locator('#inspector input[aria-label="' + names[0] + '"]').click();
         for (const [at, value] of [[1, "7.25"], [2, "3.125"]]) {
           await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type(value, {delay}); await page.waitForTimeout(pause); await page.keyboard.press("Tab");
           if (pause) { await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); if (await field() !== names[at]) lost.push(kind + ": after " + names[at - 1] + " the keyboard is on " + await field()); }
         }
-        await page.waitForTimeout(100);
-        const got = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; });
+        const given = () => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; };
+        // (A field reads what was typed as an expression and gives it after.)
+        await page.waitForFunction("(" + given + ")().join() === '7.25,3.125'").catch(() => {});
+        const got = await page.evaluate(given);
         if (got.join() !== "7.25,3.125") lost.push(kind + ": typed 7.25 and 3.125, got " + got.join(" and "));
       }
       assert.deepEqual(lost, []);

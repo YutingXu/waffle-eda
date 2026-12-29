@@ -119,21 +119,29 @@ globalThis.WaffleSwap = (() => {
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
+    // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
+    const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs,p);
+    const rotOf=(p,def)=>kind==="pcb"?A().pcbMirror.rotation(p,defs,def):p.angle||0;
     const cloneLabels=rows=>Array.isArray(rows)?rows.map(a=>({...a,at:Array.isArray(a.at)?a.at.slice():a.at})):null;
-    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),refAt:p.refAt,valueAt:p.valueAt,
+    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,rot:rotOf(p,def),side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
       designator:p.designator,boardLabels:p.boardLabels,hiddenBoardLabels:p.hiddenBoardLabels,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
-      const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle},flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const def=defs.get(p.def),q=places[(i+1)%parts.length],flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const overAfter=kind==="pcb"&&over(p)!==flips,half=overAfter!==q.over;
+      const baseAngle=kind==="pcb"?A().pcbMirror.angleAt(def,defs,q.rot,p):q.angle;
+      const set={angle:kind==="pcb"&&flips?(baseAngle+180)%360:baseAngle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
-      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
+      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,set.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
       if(opts.text){
-        set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;
+        set.refAt=offset(q.refAt);set.valueAt=offset(q.valueAt);
         if(kind==="pcb"){
-          if(p.designator!=null||q.designator!=null)set.designator=q.designator?{...q.designator}:null;
-          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=cloneLabels(q.boardLabels);
-          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=cloneLabels(q.hiddenBoardLabels);
+          const spinDesignator=d=>d&&half&&Number.isFinite(d.x)?{...d,x:0-d.x,y:0-d.y,angle:((d.angle||0)+180)%360}:d?{...d}:null;
+          const copyLabels=rows=>rows?(half&&A().pcbMirror?.labelsTurned?A().pcbMirror.labelsTurned(rows):cloneLabels(rows)):null;
+          if(p.designator!=null||q.designator!=null)set.designator=spinDesignator(q.designator);
+          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=copyLabels(q.boardLabels);
+          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=copyLabels(q.hiddenBoardLabels);
           // When keeping each part on its own side across a Top/Bottom swap, reflect copied PCB
           // designator/boardLabels to match the destination side (leaving refAt/valueAt untouched).
           if(!flips&&q.side!==sideOf(p)&&A().pcbMirror?.partText){
@@ -230,7 +238,11 @@ globalThis.WaffleSwap = (() => {
   // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
   // when the definitions' numbers match, else in order.
   function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
-    if(signature(fromDef,kind)===signature(toDef,kind))return a.map((p,i)=>[i,b.findIndex(q=>String(q.number)===String(p.number))]);
+    if(signature(fromDef,kind)===signature(toDef,kind)){
+      const byNum=new Map();
+      for(let j=0;j<b.length;j++){const k=String(b[j].number);if(!byNum.has(k))byNum.set(k,j);}
+      return a.map((p,i)=>[i,byNum.get(String(p.number))??-1]);
+    }
     return a.map((_,i)=>[i,i]).filter(([,j])=>j<b.length);
   }
   function remapNets(item,fromDef,toDef){
@@ -245,8 +257,8 @@ globalThis.WaffleSwap = (() => {
   function retarget(docs,defs,entries,target,valueFrom){
     const ops=[],wires=[];
     for(const doc of docs){
-      const mine=entries.filter(e=>doc.items.includes(e));if(!mine.length)continue;
-      const moves=[];
+      const docItems=new Set(doc.items),mine=entries.filter(e=>docItems.has(e));if(!mine.length)continue;
+      const moves=[],startOp=ops.length;
       for(const item of mine){
         const from=defs.get(item.def),set={def:target.id};
         if(!geom(target,doc.kind))continue;
@@ -256,7 +268,7 @@ globalThis.WaffleSwap = (() => {
         if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic",A().pins(item,from,"schematic"),A().pins(item,target,"schematic"))));
       }
       if(!moves.length)continue;
-      const mineOps=ops.filter(o=>o.doc===doc.id),w=connected(doc,defs,mineOps,moves);
+      const mineOps=ops.slice(startOp),w=connected(doc,defs,mineOps,moves);
       if(!w)return {ops,wires,error:"The new pins would join or split nets in "+doc.name+". Rewire by hand."};
       ops.push(...w.ops);wires.push(...w.wires);
     }
@@ -265,11 +277,11 @@ globalThis.WaffleSwap = (() => {
   // Parts that follow: the part, other ids given in opts.ids with the same def (on either side), and with
   // opts.project, linked parts (same link and def) in other documents.
   function targets(doc,defs,part,opts){
-    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[];
+    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[],seen=new Set();
     const links=new Set(),def=primaryDef(defs.get(part.def),defs),same=i=>i.kind==="part"&&primaryDef(defs.get(i.def),defs)===def;
-    for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);if(i.link)links.add(i.link);}
+    for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);seen.add(i);if(i.link)links.add(i.link);}
     if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
-      if(same(i)&&i.link&&links.has(i.link)&&!out.includes(i))out.push(i);
+      if(same(i)&&i.link&&links.has(i.link)&&!seen.has(i)){out.push(i);seen.add(i);}
     return {docs,items:out};
   }
   // Switch a placed component (and optionally its linked counterpart) to another named footprint
@@ -286,8 +298,9 @@ globalThis.WaffleSwap = (() => {
       return fail(part.ref+" already uses "+target.name+".");
     const {docs,items}=targets(doc,defs,part,opts),ops=[];
     for(const d of docs){
+      const docItems=new Set(d.items);
       for(const item of items){
-        if(!d.items.includes(item))continue;
+        if(!docItems.has(item))continue;
         const itemDef=defs.get(item.def),isDefault=itemDef?.footprint&&String(itemDef.footprint.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase();
         const set={footprintName:isDefault?null:target.name};
         if(d.kind==="pcb"&&item.pinNets){
@@ -350,22 +363,41 @@ globalThis.WaffleSwap = (() => {
   // touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function apply(project,plan,touched){
     if(!plan?.ok)return project;
-    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id)){const copy=JSON.parse(JSON.stringify(d));project.library.push(copy);touched?.push({library:[copy]});}
+    const libById=new Map();
+    for(const d of project.library)if(!libById.has(d.id))libById.set(d.id,d);
+    let libLen=project.library.length;
+    const defOf=id=>{
+      if(project.library.length<libLen){libById.clear();libLen=0;}
+      if(project.library.length!==libLen){
+        for(let i=libLen;i<project.library.length;i++){const d=project.library[i];if(!libById.has(d.id))libById.set(d.id,d);}
+        libLen=project.library.length;
+      }
+      return libById.get(id);
+    };
+    for(const d of plan.addDefs||[])if(!libById.has(d.id)){const copy=JSON.parse(JSON.stringify(d));project.library.push(copy);libById.set(copy.id,copy);libLen=project.library.length;touched?.push({library:[copy]});}
     const docs=new Map(project.documents.map(d=>[d.id,d])),owners=new Map(),found=(d,item)=>{if(!owners.has(d))owners.set(d,new Set());owners.get(d).add(item);return item;};
+    const byDocItems=new Map();
+    const docItems=d=>{
+      let m=byDocItems.get(d);
+      if(!m){m=new Map();for(const i of d.items)if(!m.has(i.id))m.set(i.id,i);byDocItems.set(d,m);}
+      return m;
+    };
     const find=(docId,id)=>{
-      const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
-      for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
-    const flips=new Map();
+      const d=docs.get(docId);const hit=d&&docItems(d).get(id);if(hit)return found(d,hit);
+      for(const x of project.documents){const i=docItems(x).get(id);if(i)return found(x,i);}return null;};
+    const flips=new Map();let lies;
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
     for(const [id,moves] of flips){const flipped=B().place(docs.get(id),project,moves);touched?.push(flipped);}
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
-      if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],def=B().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
-        set={...set,def:def.id};if(library.length)touched?.push({library});
+      const board=docs.get(op.doc),pcb=board?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:defOf(item.def),footprintName:item.footprintName};
+      if(set.def&&pcb){
+        const library=[],def=B().redefine(board,project,item,defOf(set.def),library,lies??=A().pcbMirror.lying(project));
+        set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
+      if(left&&B().leaveBody(item,left,defOf(item.def)))(plan.bodies||=[]).push(item.ref);
     }
     A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
@@ -378,18 +410,20 @@ globalThis.WaffleSwap = (() => {
   let prefs={anchor:"centroid",text:false};
   try{const raw=globalThis.localStorage?.getItem(PREFS);if(raw)prefs={...prefs,...JSON.parse(raw)};}catch{}
   function setOptions(next){prefs={...prefs,...next};try{globalThis.localStorage?.setItem(PREFS,JSON.stringify(prefs));}catch{}return {...prefs};}
-  // ctx: {project(), doc(), defs(), selection(), edit(fn), info(text)}
+  // ctx: a WaffleProjectSession.command with selection(). A picker stays open through edits and refreshes, so its choice is
+  // planned on the project as it is then; one that comes too late says why.
   function run(action,ctx){
-    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    const {project,doc,defs}=ctx,sel=ctx.selection(),selSet=new Set(sel),chosen=doc.items.filter(i=>i.kind==="part"&&selSet.has(i.id));
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
-      if(ctx.edit(()=>apply(ctx.project(),plan,touched),undefined,()=>touched)===false)return false;
-      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};
+      if(ctx.edit(()=>apply(ctx.project,plan,touched),undefined,()=>touched)===false)return false;
+      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+(plan.bodies?" "+B().lostBodies(plan.bodies):"")+free.kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     const part=parts[0],same=parts.map(p=>p.id);
     if(free.refusal){ctx.info(free.refusal);return false;}
+    const replace=(plan,id)=>commit(ctx.doc.items.some(i=>i.id===part.id)?plan(ctx.doc,ctx.defs,part.id,id,{project:ctx.project,ids:same}):fail(part.ref+" is no longer in the design."));
     if(action==="swap-variant"||action==="swap-variant-back"){
       const next=nextVariant(doc,defs,part.id,action==="swap-variant-back"?-1:1);
       if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Change footprint… for other footprints.");return false;}
@@ -399,7 +433,7 @@ globalThis.WaffleSwap = (() => {
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
       return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Use footprint"});
+        id=>replace(planVariant,id),{verb:"Use footprint",things:"footprints"});
     }
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
@@ -407,9 +441,10 @@ globalThis.WaffleSwap = (() => {
       if(!list.length){const n=terminals(defs.get(part.def),doc.kind).length;ctx.info("No library parts with "+n+(n===1?" pin.":" pins."));return false;}
       return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
         async id=>{
-          await WaffleLazy.forPart(project,doc.kind,defs.get(id));
-          if(ctx.project()===project&&ctx.doc()===doc)commit(planLibrary(doc,ctx.defs(),part.id,id,{project,ids:same}));
-        },{verb:"Replace",icon:"chip"});
+          const def=ctx.defs.get(id);
+          if(def)await WaffleLazy.forPart(ctx.project,doc.kind,def);
+          replace(planLibrary,id);
+        },{verb:"Replace",icon:"chip",things:"components"});
     }
     return false;
   }
@@ -417,12 +452,12 @@ globalThis.WaffleSwap = (() => {
   // verb, a double-click or Enter on the row chooses it (on main a row's Enter chose it); Enter in the filter takes the
   // first match.
   /** @param {string} title @param {{id:string,label:string,detail?:string,current?:boolean}[]} items @param {(id:string)=>any} choose
-   *  @param {{verb:string,icon?:string}} options */
-  async function pick(title,items,choose,{verb,icon}){
+   *  @param {{verb:string,icon?:string,things:string}} options */
+  async function pick(title,items,choose,{verb,icon,things}){
     const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
     let chosen=items.find(it=>!it.current)||null;
     const use={label:verb,role:"primary",disabled:!chosen,run:()=>{choose(chosen.id);}};
-    const search=K.search({placeholder:"Filter",label:"Filter"});
+    const search=K.search({placeholder:"Filter "+things,label:"Filter "+things});
     const list=K.list([],{label:title,fixed:true,search:search.input,onSelect:row=>{chosen=items[Number(row.dataset.key)];use.button.disabled=false;}});
     function render(){
       const q=search.input.value.trim().toLowerCase();

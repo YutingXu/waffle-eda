@@ -6,7 +6,7 @@ globalThis.WaffleFrameMonitor = (() => {
   const WINDOW_MS = 2000, REST_MS = 1000, UPDATE_MS = 250, LIMIT = 512;
   const CADENCE_WARMUP = 8, CADENCE_SETTLE = 12, CADENCE_SETTLE_MS = 500, CADENCE_TOLERANCE = .12;
   const t = G.WaffleI18n?.define({
-    "frame.title": "Frame Monitor",
+    "frame.title": "Frame monitor",
     "frame.close": "Close",
     "frame.measuring": "Sampling",
     "frame.idle": "Idle · last sampled window",
@@ -77,7 +77,7 @@ globalThis.WaffleFrameMonitor = (() => {
     "frame.operation.save": "Save",
     "frame.operation.search": "Search",
     "frame.operation.sync": "Sync",
-    "frame.load_failed": "Could not open Frame Monitor"
+    "frame.load_failed": "Could not open the frame monitor"
   });
   const componentLabels = {
     "3d": "frame.component.3d", analysis: "frame.component.analysis", automation: "frame.component.automation",

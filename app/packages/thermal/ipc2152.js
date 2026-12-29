@@ -4,7 +4,7 @@ if (!globalThis.WaffleJobs && typeof require === "function") require("../../kern
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
-// (Tools › Thermal › Current capacity check, Design › Rules › Current Capacity, MCP current_capacity_check).
+// (Tools › Thermal › Current capacity check, Design › Design rules › Current Capacity, MCP current_capacity_check).
 //
 // Models and sources (read the limits before trusting a number)
 //  * IPC-2152 (2009) "Standard for Determining Current Carrying Capacity in Printed Board Design".
@@ -215,11 +215,26 @@ globalThis.WaffleIPC2152 = (() => {
     }
     return {layers: out, board};
   }
+  // Precompute max class current per net once per collect() so requiredCurrent is O(1) instead of O(netClassMembers).
+  function classCurrentMap(set) {
+    if (!set?.netClasses || !set?.classCurrents) return null;
+    const map = new Map();
+    for (const [cls, members] of Object.entries(set.netClasses)) {
+      const cur = +set.classCurrents[cls];
+      if (!(cur > 0) || !Array.isArray(members)) continue;
+      for (let i = 0; i < members.length; i++) {
+        const net = members[i];
+        if (cur > (map.get(net) || 0)) map.set(net, cur);
+      }
+    }
+    return map;
+  }
   // Required current of a net: the rule's own current, else Net currents, else the largest Class current.
-  function requiredCurrent(set, rule, net) {
+  function requiredCurrent(set, rule, net, classMap) {
     if (rule && +rule.current > 0) return +rule.current;
     if (!net || !set) return 0;
     if (own(set.netCurrents, net) && +set.netCurrents[net] > 0) return +set.netCurrents[net];
+    if (classMap !== undefined) return classMap ? (classMap.get(net) || 0) : 0;
     let best = 0;
     for (const [cls, members] of Object.entries(set.netClasses || {})) if (Array.isArray(members) && members.includes(net) && +set.classCurrents?.[cls] > best) best = +set.classCurrents[cls];
     return best;
@@ -334,7 +349,7 @@ globalThis.WaffleIPC2152 = (() => {
   function* currentsRun({doc, defs, opts = {}}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], failed: [], left: [], ran: false};
-    if (!P) { out.notes.push("PDN currents need the PDN analyser module (pdn.js)."); return out; }
+    if (!P) { out.notes.push("PDN currents need the PDN analyser module."); return out; }
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
@@ -445,11 +460,11 @@ globalThis.WaffleIPC2152 = (() => {
       if (!r) solved.set(key, r = conductor(o));
       return r;
     };
-    const regions = WaffleLayers.regionsOf(doc);
+    const regions = WaffleLayers.regionsOf(doc), classMap = classCurrentMap(set);
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
     // Adds make(current) for the current of the net, or the PDN's of this object when that is higher.
     const add = (r, net, kind, id, make) => {
-      const req = r.source === "pdn" ? 0 : requiredCurrent(set, r, net);
+      const req = r.source === "pdn" ? 0 : requiredCurrent(set, r, net, classMap);
       if (r.source === "rule") { if (req > 0) rows.push(make({current: req, basis: "required", at: null})); return; }
       pdn = true;
       rows.push(P => {
@@ -507,7 +522,7 @@ globalThis.WaffleIPC2152 = (() => {
           net, layer:L.key, span:spanOf(L.key), kind:"pad", component:parent?.ref, pin:p.number==null?undefined:String(p.number), at};
         const r = ruleFor(o);
         if (!r || r.checkPads === false || r.source === "pdn") continue;
-        const cur = requiredCurrent(set, r, net);
+        const cur = requiredCurrent(set, r, net, classMap);
         if (!(cur > 0)) continue;
         const res = solve({width: w, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
         const rise = solve({width: w, current: cur, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise;

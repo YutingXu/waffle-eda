@@ -39,6 +39,7 @@ globalThis.WaffleDRCLive = (() => {
 
   K.engine({id: "drc", domain: "layout", check, covers, go,
     status: () => V()?.status?.() || null,
+    unchecked: () => V()?.unchecked?.() || null,
     loading: () => !V() && G.WaffleLazy.pending("WaffleDRCView") || !!G.WaffleMessages?.drcPending?.(),
     navigable: docId => (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)),
     get text() { return G.WaffleDRC?.message; },

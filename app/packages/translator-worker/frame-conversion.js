@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Partition a real sheet on a transient project, compile both circuits, then install the
 // verified document pair in one editor edit. No model state or undo entries are made by plan().
 globalThis.WaffleFrameConversion = (() => {
@@ -164,9 +165,12 @@ globalThis.WaffleFrameConversion = (() => {
         for (let k=1;k<w.points.length;k++) occupied.push({g,a:w.points[k-1],b:w.points[k]});
       }
     }
+    const segBox = s => [Math.min(s.a[0],s.b[0]),Math.min(s.a[1],s.b[1]),Math.max(s.a[0],s.b[0]),Math.max(s.a[1],s.b[1])];
+    const occGrid = WaffleSpatial.create(occupied, segBox, 25.4);
+    const nearOcc = at => occGrid.query([at[0]-tolerance,at[1]-tolerance,at[0]+tolerance,at[1]+tolerance]);
     const ownedPoint = (at, group) => {
       const index = loc.netOfKey(A.pointKey(at));
-      return (index === undefined || loc.nets[index] === group) && !occupied.some(s => s.g !== group && segment(at,s.a,s.b));
+      return (index === undefined || loc.nets[index] === group) && !nearOcc(at).some(s => s.g !== group && segment(at,s.a,s.b));
     };
 
     const busGroup = new Map(), busGroups = [];
@@ -199,12 +203,21 @@ globalThis.WaffleFrameConversion = (() => {
         busGroups.push(rec);
       }
     }
+    let busGrid = null;
+    const busAt = p => {
+      if (!busGrid) {
+        const segs = [];
+        for (const r of busGroups) for (const b of r.bus.buses)
+          for (let n=1;n<b.points.length;n++) segs.push({r,a:b.points[n-1],b:b.points[n]});
+        busGrid = WaffleSpatial.create(segs, segBox, 25.4);
+      }
+      return busGrid.query([p[0]-tolerance,p[1]-tolerance,p[0]+tolerance,p[1]+tolerance]).find(s => segment(p,s.a,s.b))?.r;
+    };
+    const atWire = p => loc.nets[loc.netOfKey(A.pointKey(p))] || nearOcc(p).find(s => segment(p,s.a,s.b))?.g;
     for (const i of doc.items) {
       if (i === frame) {parent.items.push(symbol); continue;}
       if (i.kind === "busentry") {
         const ends = S.hotspots(i);
-        const busAt = p => busGroups.find(r => r.bus.buses.some(b => b.points.some((v,n) => n && segment(p,b.points[n-1],v))));
-        const atWire = p => loc.nets[loc.netOfKey(A.pointKey(p))] || occupied.find(s => segment(p,s.a,s.b))?.g;
         const busEnd = ends.findIndex((p,k) => busAt(p) && atWire(ends[1-k]));
         if (busEnd >= 0) {
           const bus = busAt(ends[busEnd]), tip = ends[1-busEnd], g = atWire(tip), rec = groups.get(g);
@@ -550,14 +563,19 @@ globalThis.WaffleFrameConversion = (() => {
   }
 
   async function run(host,docId,frameId) {
-    const project = host.project(), revision = host.revision();
+    const same = WaffleProjectSession.capture(host,{document:true,object:false});
     const session = host.folderProject?.(), purpose = "sch-convert-frame";
     if (session?.completeFor(purpose) === false) {
       host.info("Loading schematic sheets…");
       await session.requireClosure({purpose});
     }
-    const [notice] = await Promise.all([WaffleLazy.need("WaffleProjectConnections"),prepareNotes(project)]);
-    if (host.project() !== project || host.revision() !== revision || host.currentId() !== docId) return false;
+    // (A refresh of the window can bring the project as new objects during each wait.)
+    const [notice] = await WaffleLazy.need(["WaffleProjectConnections","WaffleRules"]);
+    let project;
+    do {
+      if (!same() || host.currentId() !== docId) throw Error("The project or document changed. Convert the frame again.");
+      await prepareNotes(project = host.project());
+    } while (host.project() !== project || !same());
     const data = prepare(project,docId,frameId);
     const setting = H.scopeSetting(project), from = data.before.effective;
     let to = from;

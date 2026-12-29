@@ -626,7 +626,7 @@ globalThis.WaffleCatalogue = (() => {
     const nActive = Object.values(st.facets).reduce((n, m) => n + m.size, 0);
     const head = el("div", null, "cat-facets-head");
     head.append(el("span", o.title || "Filter"));
-    if (o.total != null) head.append(el("small", o.total + (o.total === 1 ? " part" : " parts")));
+    if (o.total != null) head.append(el("small", WaffleI18n.plural(o.total, "component")));
     const clear = quietButton("Clear", "cat-clear"); clear.hidden = !nActive; clear.title = "Clear every parameter filter";
     clear.dataset.ref = "clear"; clear.onclick = () => { clearFacets(key); onChange(); };
     head.append(clear);
@@ -660,7 +660,7 @@ globalThis.WaffleCatalogue = (() => {
       values.forEach(([v, c], i) => {
         if (i >= cap && !sel.has(v)) return;
         const row = el("label", null, "ui-checkbox-row cat-opt" + (c.n ? "" : " zero")), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = sel.has(v);
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + c.n + (c.n === 1 ? " part" : " parts"));
+        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
         box.onchange = () => { if (box.checked) sel.set(v, c.label); else sel.delete(v); onChange(); };
         const name = el("span", c.label); name.title = c.label;
         row.append(box, name, el("small", String(c.n))); opts.append(row);
@@ -884,7 +884,7 @@ globalThis.WaffleCatalogue = (() => {
     host.append(box);
     if (drawings.length) previewFrames.set(host, requestAnimationFrame(() => {
       previewFrames.delete(host);
-      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
+      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WaffleKernelHost?.get?.("power")?.visible?.() === false ||
           box.closest("[hidden], .dock-inactive, dialog:not([open])") || box.checkVisibility?.() === false) return;
       for (const [canvas, kind] of drawings) try { (o.draw || globalThis.WaffleCanvas?.preview)?.(canvas, def, kind); } catch {}
     }));
@@ -970,7 +970,7 @@ globalThis.WaffleCatalogue = (() => {
         if (i >= cap && !sel.has(v)) return;
         const row = K.checkbox(c.label, {checked: sel.has(v), meta: K.count(c.n), onChange: on => { if (on) sel.set(v, c.label); else sel.delete(v); onChange(); }});
         const box = row.querySelector("input");
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + c.n + (c.n === 1 ? " part" : " parts"));
+        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
         if (!c.n) row.dataset.zero = "";
         rows.push(row);
       });
@@ -1026,7 +1026,7 @@ globalThis.WaffleCatalogue = (() => {
       const name = el("span", null, "ui-row-text library-name");
       name.append(el("span", variant?.label || def.name, "ui-row-title"), el("span", variant ? variant.description : subtitle(def, target), "ui-row-detail"));
       if (variant) name.append(el("span", variant.context, "visually-hidden"));
-      name.title = variant ? [variant.label, variant.description].filter(Boolean).join(" · ") : def.name;
+      name.title = (variant ? [variant.label, variant.description] : [def.name, subtitle(def, target)]).filter(Boolean).join(" · ");
       const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
       const lifeBadge = el("span", lifeLabel(r.state), "ui-badge cat-tag"), tone = lifeTone(r.state);
       if (tone) lifeBadge.dataset.tone = tone;
@@ -1041,7 +1041,7 @@ globalThis.WaffleCatalogue = (() => {
     const previous = st.query === q ? res.items.find(d => d.id === st.selected) : null;
     componentTree(list, res.items, row, {key, owner: o.owner, members, open: filtering, reveal: previous?.id, onGroup: () => show(null, null, true)});
     if (!res.items.length) {
-      const p = el("p", "No matching " + (target === "pcb" ? "footprints" : "parts") + "." + (res.hidden ? " " + res.hidden + " built-in duplicate" + (res.hidden === 1 ? " is" : "s are") + " hidden." : ""), "side-note");
+      const p = el("p", "No matching " + (target === "pcb" ? "footprints" : "components") + "." + (res.hidden ? " " + res.hidden + " built-in duplicate" + (res.hidden === 1 ? " is" : "s are") + " hidden." : ""), "side-note");
       list.append(p);
       if (res.active) { const b = quietButton("Clear the parameter filters", "cat-more"); b.onclick = () => { clearFacets(key); o.onChange?.(); }; list.append(b); }
     }
@@ -1050,7 +1050,7 @@ globalThis.WaffleCatalogue = (() => {
     const choice = previous || (!grouped && res.items[0]);
     const selected = choice && visibleRows(list).find(r => r.dataset.def === choice.id);
     show(selected ? choice : null, selected || null, grouped);
-    sh.dialog.update({status: res.items.length + (res.items.length === 1 ? " part" : " parts")});
+    sh.dialog.update({status: WaffleI18n.plural(res.items.length, "component")});
     const ms = (globalThis.performance?.now?.() || 0) - t0;
     list.dataset.renderMs = ms.toFixed(1);
     return res;

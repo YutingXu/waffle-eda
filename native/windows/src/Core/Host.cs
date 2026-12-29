@@ -81,6 +81,7 @@ namespace Waffle.Windows
         readonly SerialQueue collab = new SerialQueue();
         readonly CollabLocks locks;
         public readonly RecentProjects Recent;
+        public readonly LocatedProjects Located;
         readonly LibraryReads libraryReads;
         // run:external (ExternalTools.cs): the window's dialogs; null means programs cannot be run here.
         public IExternalUi ExternalUi;
@@ -136,7 +137,7 @@ namespace Waffle.Windows
         readonly Func<string> supportArchitecture;
 
         public Host(IHostFs fs, IHostUi ui, IGitRunner git, string supportFolder, TranslatorFiles translators,
-                    RecentProjects recent = null, Func<string> supportArchitecture = null)
+                    RecentProjects recent = null, Func<string> supportArchitecture = null, LocatedProjects located = null)
         {
             this.fs = fs;
             this.ui = ui;
@@ -145,6 +146,7 @@ namespace Waffle.Windows
             this.supportArchitecture = supportArchitecture;
             this.supportFolder = supportFolder;
             Recent = recent ?? new RecentProjects(fs, supportFolder);
+            Located = located ?? new LocatedProjects(fs, supportFolder);
             libraryReads = new LibraryReads(fs, supportFolder);
             locks = new CollabLocks(fs, supportFolder);
             external = new ExternalTools(supportFolder, fs);
@@ -321,6 +323,9 @@ namespace Waffle.Windows
 
         void Reply(int id, object value = null, string error = null) => ui.Post(ReplyPacket(id, value, error));
 
+        void ReplyError(int id, Exception e) =>
+            Reply(id, e is HostError he && he.Code != null ? new Dictionary<string, object> { { "code", he.Code } } : null, Message(e));
+
         void ReplyLater(int id, object value = null, string error = null) => ui.Main(() => Reply(id, value, error));
 
         static string Message(Exception e) =>
@@ -372,8 +377,8 @@ namespace Waffle.Windows
             if (ExternalUi == null) throw new HostError("External tools are not available in this build.");
             var req = ExternalTools.Check(value);
             var path = external.PathOf(req.Tool);
-            if (path == null) throw new HostError(req.ToolName + " is not set up. Choose it in Preferences \u203a External Tools.");
-            if (!ExternalTools.Executable(path)) throw new HostError(req.ToolName + " was not found at " + path + ". Choose it again in Preferences \u203a External Tools.");
+            if (path == null) throw new HostError(req.ToolName + " is not set up. Choose it in Preferences \u203a External tools.");
+            if (!ExternalTools.Executable(path)) throw new HostError(req.ToolName + " was not found at " + path + ". Choose it again in Preferences \u203a External tools.");
             path = fs.Canonical(path);
             var need = external.ApprovalNeeded(req, path);
             var ticket = external.Reserve(req);
@@ -481,13 +486,7 @@ namespace Waffle.Windows
                 case "clearGitProject":
                     ResetImportedSave();
                     gitSource = null;
-                    ReleaseFolderLocks(adoptedFolder);
-                    if (adoptedFolder != null && folders.TryGetValue(adoptedFolder, out var previous))
-                    {
-                        folders.Remove(adoptedFolder);
-                        Retire(previous);
-                    }
-                    adoptedFolder = null;
+                    if (adoptedFolder != null) CloseFolder(adoptedFolder);
                     return;
                 case "externalCancel":
                     external.Cancel(Str(request, "runId"));
@@ -511,7 +510,7 @@ namespace Waffle.Windows
             if (idValue < 1 || idValue > int.MaxValue || idValue != Math.Floor(idValue)) return;
             int id = (int)idValue;
             try { Dispatch(id, action, request); }
-            catch (Exception e) { Reply(id, null, Message(e)); }
+            catch (Exception e) { ReplyError(id, e); }
         }
 
         partial void ArchiveAction(int id,string action,Dictionary<string,object> request,ref bool handled);
@@ -544,7 +543,7 @@ namespace Waffle.Windows
                 case "notebookMedia": DecodeNotebook(id,request); return;
                 case "notebookTransfer": case "notebookClip": case "notebookDerivative": case "notebookPaste":
                 case "notebookDropTarget": case "notebookDropAccept": case "notebookDropCancel": case "notebookDrop":
-                case "chooseProjectFolder": case "folderReadLease": case "folderRead": case "folderRelease":
+                case "chooseProjectFolder": case "folderOpenChild": case "folderOpenLocated": case "folderReadLease": case "folderRead": case "folderRelease":
                 case "folderCommit": case "folderStatus": case "folderClose": case "folderLocalState":
                 case "folderStageAsset": case "folderDropAsset": case "folderReadAsset": case "folderPickAsset":
                 case "folderDraftAssetProof": case "folderRestoreDraftAsset":
@@ -724,7 +723,7 @@ namespace Waffle.Windows
                 }
                 case "openRecent":
                     var allowed = new List<string> { Recent.Allowed(request.ContainsKey("path") ? request["path"] : null) };
-                    if (True(request, "activate")) OpenDesignFiles(allowed, id); else ReadFiles(allowed, id, false, false);
+                    if (True(request, "activate")) OpenDesignFiles(allowed, id); else ReadFiles(allowed, id, false, false, readOnly: True(request, "readOnly"));
                     return;
                 case "readFile":
                 {
@@ -760,7 +759,7 @@ namespace Waffle.Windows
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
             bool library = picking && types.Contains("atrlib") && types.TrueForAll(Policy.LibraryTypes.Contains);
             var page = pageGeneration;
-            ui.PickOpen(new OpenRequest { Multiple = !picking, Title = "Open in Waffle", Extensions = types }, paths =>
+            ui.PickOpen(new OpenRequest { Multiple = !picking || True(request, "multiple"), Title = "Open in Waffle", Extensions = types }, paths =>
             {
                 if (page != pageGeneration) return;   // the page that asked has gone
                 if (paths == null || paths.Count == 0) { Reply(id, new List<object>()); return; }
@@ -848,7 +847,7 @@ namespace Waffle.Windows
             }
         }
 
-        void ReadFiles(IList<string> paths, int id, bool picking, bool library, bool opening = false, bool detached = false, string expectedKey = null, string operation = null)
+        void ReadFiles(IList<string> paths, int id, bool picking, bool library, bool opening = false, bool detached = false, string expectedKey = null, string operation = null, bool readOnly = false)
         {
             int generation = pageGeneration;
             var copyTarget = detached ? adoptedFolder : null;
@@ -860,7 +859,7 @@ namespace Waffle.Windows
                 KeyValuePair<string, string>? history = null;
                 try
                 {
-                    if (paths.Count == 1 && Policy.IsProjectExtension(Policy.Extension(paths[0])) && TryOpenFolder(paths[0], id, generation)) return;
+                    if (paths.Count == 1 && Policy.IsProjectExtension(Policy.Extension(paths[0])) && TryOpenFolder(paths[0], id, generation, readOnly)) return;
                     if (opening && !detached && paths.Count == 1 && Policy.NativeDocument(paths[0]) &&
                         TryOfferNativeDocument(paths[0], id, generation)) return;
                     foreach (var path in paths) CheckProjectSelection(path);

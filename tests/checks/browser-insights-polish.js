@@ -234,16 +234,22 @@ async function groupedMarkers(browser) {
     assert.equal(await quiet.locator(".ui-tooltip-head strong").textContent(), "3 problems here");
     assert.deepEqual(await quiet.locator(".ui-tooltip-list strong").allTextContents(),
       ["Board advice", "First grouped tip", "Second grouped tip"]);
-    assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), ["Advice", "Tip", "Tip"]);
+    assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), [], "a hint has one word, which the heading says");
     // The object under the marker takes the first click; a click on it while selected opens the marker.
     const under = await page.evaluate(({x, y}) => { const h = WaffleNavHost, i = h.hit(h.canvas(), x, y, true)[0]; return i?.id; }, result.click);
     await page.mouse.click(result.click.x, result.click.y);
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [under]);
     await page.waitForTimeout(550);
     await page.mouse.click(result.click.x, result.click.y);
-    await page.locator(".insight-card:visible .insight-title").filter({hasText:/^Board advice$/}).waitFor();
+    await page.locator(".insight-card:visible .ui-section-title").filter({hasText:/^Board advice$/}).waitFor();
+    // The card is the library's popover: its head, its footer, one edge all round and no button of its own.
+    assert.deepEqual(await page.locator(".insight-card").evaluate(card => {
+      const c = getComputedStyle(card);
+      return [!!card.querySelector(":scope > .ui-popover-head > .ui-badge[data-tone=insight]"), !!card.querySelector(":scope > .ui-dialog-actions"),
+        new Set([c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth]).size, card.scrollWidth - card.clientWidth];
+    }), [true, true, 1, 0]);
     await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip")));
-    await page.locator(".insight-card:visible .insight-title").filter({hasText:/^First grouped tip$/}).waitFor();
+    await page.locator(".insight-card:visible .ui-section-title").filter({hasText:/^First grouped tip$/}).waitFor();
     assert.equal(await page.evaluate(() => {
       const p = WaffleNavHost.panes().find(p => p.active), b = p.canvas.getBoundingClientRect();
       const [x,y] = p.view.worldToScreen([31,10]);
@@ -261,7 +267,7 @@ async function groupedMarkers(browser) {
     await page.locator(".insight-card").waitFor({state:"hidden"});
     assert.equal(await page.evaluate(() => WaffleInsightsUI.cardFor()), null, "the press let the card go");
     await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip")));
-    await page.locator(".insight-card:visible .insight-title").filter({hasText:/^First grouped tip$/}).waitFor();
+    await page.locator(".insight-card:visible .ui-section-title").filter({hasText:/^First grouped tip$/}).waitFor();
     // A card opened again before the frame the press's close waits for stays open.
     assert.equal(await page.evaluate(async ({x, y}) => {
       const p = WaffleNavHost.panes().find(p => p.active);
@@ -271,7 +277,7 @@ async function groupedMarkers(browser) {
       const card = document.querySelector(".insight-card");
       return !!WaffleInsightsUI.cardFor() && !card.hidden && card.checkVisibility();
     }, away), true, "a card opened again in the press's task is not closed by it");
-    await page.locator(".insight-card:visible .insight-close").click();
+    await page.locator(".insight-card:visible .ui-close").click();
     await page.locator(".insight-card").waitFor({state:"hidden"});
     assert.deepEqual(errors, []);
     console.log("PASS PCB Insight zoom bands: paint/pick, pan repair, grouped Tip/Advice and pinned members");
@@ -435,7 +441,7 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
       await page.locator("#dock-bottom .msg-panel:visible").waitFor();
       await collapse.click();
       await toggle.waitFor();
-      await page.locator(".insight-card:visible .insight-close").click();
+      await page.locator(".insight-card:visible .ui-close").click();
       await page.evaluate(() => WaffleNavHost.act("fit"));
       await capture(page, "grouped");
       await toggle.click();

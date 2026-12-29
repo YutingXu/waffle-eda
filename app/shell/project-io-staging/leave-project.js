@@ -38,7 +38,7 @@
 //   WaffleLeaveProject.holding(host, o) -> what that participant holds, as its label(t) names it for the user ("Rules
 //     and constraints", a symbol's name), "the open editor" when it has none, or null. Install update refuses with it.
 //   WaffleLeaveProject.draft(name, order, {state(t), message, label?, discard?(t)}): a participant for one piece of unsaved
-//     input. state() is a token for it, or null; confirm(message) asks once per token; discard runs at commit.
+//     input. state() is a token for it, or null; message asks (it is the title of the question) once per token; discard runs at commit.
 //   WaffleLeaveProject.order: {input, tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
 globalThis.WaffleLeaveProject = (() => {
   const G = globalThis, participants = new Map();
@@ -60,9 +60,8 @@ globalThis.WaffleLeaveProject = (() => {
         if (t.sameProject || t.inactive) return true;
         const s = state(t);
         if (s == null || t.answers.get(name) === s) return true;
-        if (typeof G.confirm === "function" && !G.confirm(typeof message === "function" ? message(t) : message)) return false;
-        t.answers.set(name, state(t));
-        return true;
+        return G.WaffleShell.confirm("What you have not applied is lost.", {title: typeof message === "function" ? message(t) : message, confirmLabel: "Discard", danger: true})
+          .then(yes => { if (yes) t.answers.set(name, s); return yes; });
       },
       commit(t) { if (t.answers.has(name)) discard?.(t); }});
   }
@@ -78,7 +77,7 @@ globalThis.WaffleLeaveProject = (() => {
     const notify = () => G.WaffleNavHost.syncHostDirty();
     function sync() {
       const next = unsaved();
-      if (dirty !== next) { dirty = next; if (reveal) notify(); }
+      if (dirty !== next) { dirty = next; if (reveal) { notify(); G.WaffleDocViews?.decorate(); } }
       return next;
     }
     function settle(answers = new Map()) {
@@ -126,16 +125,12 @@ globalThis.WaffleLeaveProject = (() => {
   }
 
   // Standard Save / Don’t save / Cancel prompt shared by Close Project and native window close. Resolves "Save",
-  // "Don’t Save" (the value its callers compare, whatever the label says), "Cancel" or null. Focus starts on Cancel.
+  // "discard", "Cancel" or null.
   async function confirmSave(name) {
-    const label = name || "Untitled", S = G.WaffleShell;
-    if (S?.dialog && typeof document !== "undefined") {
-      const p = document.createElement("p");
-      p.textContent = "Your changes to “" + label + "” are lost if you close it without saving.";
-      return S.dialog({title: "Save changes to “" + label + "” before closing?", body: [p], className: "close-project-dialog",
-        actions: [{label: "Don’t save", value: "Don’t Save"}, {label: "Cancel", role: "dismiss", focus: true}, {label: "Save", role: "primary"}]}).done;
-    }
-    return G.confirm?.("Close " + label + " without saving?") ? "Don’t Save" : null;
+    const label = name || "Untitled", p = document.createElement("p");
+    p.textContent = "Your changes to “" + label + "” are lost if you close it without saving.";
+    return G.WaffleShell.dialog({title: "Save changes to “" + label + "” before closing?", body: [p], className: "close-project-dialog",
+      actions: [{label: "Don’t save", value: "discard"}, {label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary"}]}).done;
   }
 
   // Save All, including the first save of a new or imported project, uses the active

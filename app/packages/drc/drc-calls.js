@@ -6,12 +6,13 @@ globalThis.WaffleAPICalls.register("drc", "drc", {
     // The rule modules that these rules need (WaffleDRC.prepare): a check without one skips its rules. A board that was
     // never shown has none of them, nor WaffleDRC.
     ready(R, {project, doc}, o) {
-      const prepare = () => globalThis.WaffleDRC?.prepare(o.rules || R.stored(doc, project) || undefined), L = globalThis.WaffleLazy;
+      const prepare = () => globalThis.WaffleDRC?.prepare(o.rules || R.stored(doc, project) || undefined, doc), L = globalThis.WaffleLazy;
       return globalThis.WaffleDRC || !L?.need ? prepare() : L.need("WaffleDRC").then(prepare);
     },
+    shapes: (R, {project, doc}, o) => R.measuresBodies(o.rules || R.stored(doc, project), doc),
     run(R, {project, defs, doc, tell}, o) {
       const rules = o.rules || R.stored(doc, project) || undefined, r = R.checkBoard(doc, defs, rules, {project, types: o.types, limit: o.limit, tell});
-      if (r.stats.lacks) r.complete = false;   // (a note names what is missing)
+      if (!R.fullyChecked(r)) r.complete = false;   // (its notes name what was not checked)
       return WaffleAPICalls.toPlain(r);
     }
   },

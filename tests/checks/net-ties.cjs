@@ -219,4 +219,48 @@ const defs = new Map([[tie.id, tie]]);
   s2.items.push({id: A.id(), kind: "wire", points: [a1, [a1[0], 40], [a2[0], 40], a2]}, {id: A.id(), kind: "netlabel", text: "GND", x: a1[0], y: 40});
   assert.match(ties(WaffleERC.run(q))[0].text, /Net tie NT2 connects net GND to itself/);
 }
+{
+  // drcTies detects pads structurally (not by visible "Pad " label prefix) and isolates per-group ties.
+  const ntDef = {id: "nt-struct", name: "NT", netTie: true, netTieGroups: [["1", "2"], ["3", "4"]], footprint: {pads: [
+    {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "3", x: -1, y: 2, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "4", x: 1, y: 2, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+  ], shapes: [{kind: "poly", layer: "Top", fill: true, points: [[-1, -0.3], [1, -0.3], [1, 0.3], [-1, 0.3]]}]}};
+  const ntBoard = {id: "b-nt-struct", kind: "pcb", items: [
+    {id: "nt1", kind: "part", def: "nt-struct", ref: "NT1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {1: "AGND", 2: "DGND", 3: "V1", 4: "V2"}},
+  ]};
+  const dt = WaffleNetTies.drcTies(ntBoard, new Map([["nt-struct", ntDef]]));
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "nt1", kind: "pad", pin: "2", net: "DGND", label: "Custom2"}), true,
+    "drcTies matches same-group pads structurally without 'Pad ' label prefix");
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "nt1", kind: "pad", pin: "3", net: "V1", label: "Custom3"}), false,
+    "drcTies isolates separate netTieGroups");
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "other", kind: "track", net: "DGND", label: "Track"}), false,
+    "drcTies never treats a pad with custom label as bridge copper");
+  // Multi-group shared-net and unnetted bridges carry explicit tieGroups from partShapes.
+  const mgDef = {id: "nt-mg", name: "NT", netTie: true, netTieGroups: [["1", "2"], ["3", "4"]], footprint: {pads: [
+    {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "3", x: -1, y: 5, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "4", x: 1, y: 5, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+  ], shapes: [
+    {kind: "poly", layer: "Top", fill: true, points: [[-1, -0.2], [1, -0.2], [1, 0.2], [-1, 0.2]]},
+    {kind: "poly", layer: "Top", fill: true, points: [[-1, 4.8], [1, 4.8], [1, 5.2], [-1, 5.2]]},
+  ]}};
+  const mgPart = {id: "nt-mg1", kind: "part", def: "nt-mg", ref: "NT2", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {1: "AGND", 2: "DGND", 3: "AGND", 4: "PGND"}};
+  const mgBoard = {id: "b-mg", kind: "pcb", items: [mgPart]}, mgDefs = new Map([["nt-mg", mgDef]]);
+  const [s0, s1] = WaffleLandContours.partShapes(mgPart, mgDefs, mgBoard);
+  const mgDt = WaffleNetTies.drcTies(mgBoard, mgDefs);
+  assert.equal(mgDt.skip({id: "nt-mg1", item: s0, net: s0.net}, {id: "ext", kind: "track", net: "PGND"}), false, "group 0 bridge sharing AGND does not skip external PGND");
+  assert.equal(mgDt.skip({id: "nt-mg1", item: s0, net: s0.net}, {id: "nt-mg1", kind: "pad", pin: "4", net: "PGND"}), false, "group 0 bridge does not skip group 1 pad 4");
+  assert.equal(mgDt.skip({id: "nt-mg1", item: s1, net: s1.net}, {id: "ext", kind: "track", net: "PGND"}), true, "group 1 bridge allows external PGND");
+  // Unnetted group 1 bridge stays isolated from group 0's bridgeNet.
+  const unPart = {...mgPart, id: "nt-un", pinNets: {1: "AGND", 2: "DGND"}};
+  const unBoard = {id: "b-un", kind: "pcb", items: [unPart]};
+  const [, u1] = WaffleLandContours.partShapes(unPart, mgDefs, unBoard);
+  const unDt = WaffleNetTies.drcTies(unBoard, mgDefs);
+  assert.equal(u1.net, undefined, "unnetted group 1 bridge does not inherit group 0 bridgeNet");
+  assert.equal(unDt.skip({id: "nt-un", item: u1, net: ""}, {id: "nt-un", kind: "pad", pin: "3", net: ""}), true, "unnetted group 1 bridge skips its own pad 3");
+  assert.equal(unDt.skip({id: "nt-un", item: u1, net: ""}, {id: "ext", kind: "track", net: "DGND"}), false, "unnetted group 1 bridge does not skip external DGND");
+}
 console.log("net ties: library, connectivity, ratsnest, DRC and ERC OK");

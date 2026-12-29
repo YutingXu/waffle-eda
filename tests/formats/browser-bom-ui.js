@@ -111,7 +111,7 @@ async function dnp(page) {
   assert.equal(await toggle.count(), 1, "the DNP control is a labelled checkbox");
   const description = await toggle.evaluate(n => document.getElementById(n.getAttribute("aria-describedby"))?.textContent || "");
   assert.match(description, /do not populate/i, "the DNP control describes what DNP means");
-  assert.match(description, /Not Fitted/, "the description names the variant model");
+  assert.match(description, /Not fitted/, "the description names the variant model");
   assert.equal(await dialog.getByRole("button", {name: "DNP", exact: true}).count(), 0, "no unexplained DNP button");
   assert.equal(await dialog.getByRole("button", {name: "Columns", exact: true}).count(), 0, "no Columns button: the chooser is a side panel");
   const before = await lineCount(page);
@@ -355,6 +355,25 @@ async function dropdowns(page) {
   console.log("PASS select option lists align with their field in the BOM, Annotate, Release and Preferences");
 }
 
+// The arrow keys keep the chosen row whole, between the head with its filters and the grid's lower edge.
+async function walkRows(page, wrap, name) {
+  const ends = [];
+  await wrap.evaluate(n => n.focus({preventScroll: true}));
+  for (const key of ["ArrowDown", "ArrowUp"]) for (let was = null; ;) {
+    await page.keyboard.press(key);
+    const at = await wrap.evaluate(n => {
+      const row = n.querySelector("td:is(.active,.cell-active),tr.lib-ws-row[aria-selected=true]")?.closest("tr"), box = n.getBoundingClientRect(), r = row?.getBoundingClientRect();
+      return row && {r: Number(row.dataset.r), scrolls: n.scrollHeight > n.clientHeight,
+        above: n.querySelector("thead").getBoundingClientRect().bottom - r.top, below: r.bottom - box.top - n.clientTop - n.clientHeight};
+    });
+    assert.ok(at?.scrolls, name + ": the grid scrolls and has a chosen row");
+    assert.ok(at.above < 1 && at.below < 1, name + ": " + key + " leaves row " + at.r + " partly hidden: " + JSON.stringify(at));
+    if (at.r === was) { ends.push(at.r); break; }
+    was = at.r;
+  }
+  assert.ok(ends[1] < 2 && ends[0] > ends[1] + 1, name + ": the keys walk the whole grid " + ends);
+}
+
 async function gridLayout(browser, url = appUrl, evidence) {
   const results = {};
   for (const mode of ["light", "dark", "touch"]) {
@@ -383,7 +402,7 @@ async function gridLayout(browser, url = appUrl, evidence) {
               dialog: ".", body: ".ui-sheet-body", wrap: ".ui-sheet-wrap:not([hidden])",
               sort: ".ui-sheet-sort", resize: ".ui-sheet-resize",
               filterCell: ".ui-sheet-filter-row th", filter: ".ui-sheet-filter",
-              rowCell: ".ui-sheet-grid tbody tr:not(.ui-sheet-spacer) td",
+              rowCell: ".ui-sheet-grid tbody tr:not(.ui-sheet-spacer) td:nth-child(3)",
               search: prefix === "bom" ? 'input[aria-label="Search BOM lines"]' : ".cm-search"
             };
             if (prefix === "bom") Object.assign(watch, {
@@ -431,6 +450,9 @@ async function gridLayout(browser, url = appUrl, evidence) {
               await dialog.screenshot({path: path.join(evidence, key + "-bom-collapsed.png"), animations: "disabled"});
             }
           }
+          await page.setViewportSize({width: 1440, height: 560});
+          await walkRows(page, wrap, mode + " " + feature);
+          await page.setViewportSize({width: 1440, height: 900});
           await page.mouse.click(5, 5);
           await dialog.evaluate(d => d.close());
           await dialog.waitFor({state: "detached"});
@@ -439,6 +461,29 @@ async function gridLayout(browser, url = appUrl, evidence) {
         const sheets = {bom:"packages/bom/bom.css", constraints:"packages/drc/constraints.css"};
         assert.deepEqual(links.filter(href => Object.values(sheets).includes(href)), order.map(feature => sheets[feature]));
         assert.ok(links.filter(href => href === "shell/ui/spreadsheet.css").length <= 1);
+        // One part, one look in every host: a dialog and a tool paint the same head, however it is opened.
+        const face = ({height, background, color, radius, padding, font}) => ({height, background, color, radius, padding, font});
+        for (const part of ["sort", "rowCell"]) assert.deepEqual(face(grids.constraints[part]), face(grids.bom[part]), mode + " " + part + " is the same in both grids");
+        // The Parameter manager's grid of fields has the same head and rows, from edge to edge.
+        await page.evaluate(() => WaffleNavHost.act("sch-parameter-manager"));
+        const manager = page.locator("dialog.pm-dialog[open]");
+        await manager.locator("tr[data-r]").nth(1).waitFor();
+        assert.deepEqual(await manager.evaluate(d => {
+          const wrap = d.querySelector(".ui-sheet-wrap"), row = wrap.querySelector("tr[data-r]"), text = row.querySelector("td:nth-child(2)"), field = row.querySelector("td > input:not([type=checkbox])");
+          return {head: wrap.querySelector("th").getBoundingClientRect().height - 1, row: row.getBoundingClientRect().height, padding: getComputedStyle(text).padding,
+            inset: field.getBoundingClientRect().x + 1 + parseFloat(getComputedStyle(field).paddingLeft) - field.parentNode.getBoundingClientRect().x, edge: wrap.getBoundingClientRect().x - d.getBoundingClientRect().x};
+        }), {head: grids.bom.sort.height, row: grids.bom.rowCell.height, padding: grids.bom.rowCell.padding, inset: 8, edge: 1}, mode + " Parameter manager keeps the grids' density");
+        await manager.evaluate(d => d.close());
+        // The Library tab's table has rows of two kinds, the groups and their parts.
+        await page.setViewportSize({width: 1440, height: 560});
+        await page.evaluate(() => {
+          const {library} = WaffleNavHost.project();
+          for (let i = 0; i < 40; i++) library.push({...Waffle.clone(library[0]), id: "walk" + i, name: "Walk " + i});
+          WaffleNavHost.act("library-workspace");
+        });
+        const parts = page.locator(".lib-ws-table-wrap");
+        await parts.locator("tr.lib-ws-row").nth(9).waitFor();
+        await walkRows(page, parts, mode + " library");
         results[key] = grids;
       } finally { await page.close(); }
     }

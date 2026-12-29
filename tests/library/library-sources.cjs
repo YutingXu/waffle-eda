@@ -184,7 +184,7 @@ const run = async () => {
     const rich = by.get("A/B");
     assert.deepEqual([rich.parameters.Review, rich.parameters.private, rich.parameters.Vendor, rich.bom], ["ask the vendor", undefined, "Lab", true]);
     assert.deepEqual(rich.keepouts.map(s => [s.layer, s.keepout, s.points.length]), [["Top", true, 5]], "a rule area stays in the footprint");
-    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept", "Only the first of several 3D models is kept",
+    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept",
       "3D models embedded in the footprint file are not kept", "The do-not-populate mark is not kept: set it on the placed part"];
     for (const message of lost) assert.equal(direct.report.notes.filter(n => n === message + ": Rich.").length, 1, message);
     assert.ok(direct.report.notes.some(n => /^Footprint filters chose .*Filtered → SO-3 \(1 more fits?\)/.test(n)));

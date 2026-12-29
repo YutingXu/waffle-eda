@@ -1,7 +1,7 @@
 "use strict";
 // Every literal name the app passes to WaffleLazy.need() can load. need() loads a registered
 // module; for any other name lazy.js load() resolves only when the global already exists and
-// otherwise rejects "<name> is not available in this build." So a name must be one of:
+// otherwise rejects "Part of Waffle is not available in this build." So a name must be one of:
 //   - a module registered at startup (lazy.js, an inline index.html script or an eager script);
 //   - a global an eager <script src> defines;
 //   - registered or defined by the calling file itself, or by a file of the calling file's
@@ -152,13 +152,6 @@ const SAFE = {
   // theme picker or the extension manager (both opened by the user) can run.
   "shell/prefs-theme-i18n/theme-library.js|WaffleVSCode": "registered by prefs.js, loaded at startup",
   "shell/extension-host/extensions.js|WaffleVSCode": "registered by prefs.js, loaded at startup",
-  // Every path that loads WaffleLinksDesktop first needs links on in WafflePrefs, and prefs.js inserts
-  // editor-command-host.js whenever a Butter feature is on; it registers WaffleIntelUI for each feature that is on.
-  // Lazy scripts run in insertion order, so links-desktop.js cannot run first (browser-links-open.cjs checks it).
-  "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
-  // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
-  // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
-  "packages/query/query-view.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
   // The command that stops a recording first awaits WaffleIntelUI, whose workspace-tools.js registers each feature's surface.
 };
 

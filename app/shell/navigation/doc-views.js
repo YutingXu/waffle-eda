@@ -148,7 +148,7 @@ globalThis.WaffleDocViews = (() => {
     t.type = "button"; t.id = "doc-view-tab-" + v.id; t.setAttribute("role", "tab");
     const closeKey = G.WaffleKeymap?.mac ? "Backspace" : "Delete";
     t.setAttribute("aria-controls", v.el.id); t.setAttribute("aria-keyshortcuts", "Delete Backspace");
-    t.setAttribute("aria-description", "Press " + (G.WaffleKeymap?.display(closeKey, true) || "Delete") + " to close this tab.");
+    v.closing = "Press " + (G.WaffleKeymap?.display(closeKey, true) || "Delete") + " to close this tab.";
     t.dataset.view = v.id; t.title = v.tip; t.draggable = true;
     t.addEventListener("dragstart", event => {
       if (!event.dataTransfer) return;
@@ -158,6 +158,7 @@ globalThis.WaffleDocViews = (() => {
     const x = el("span", null, "view-tab-close ui-chrome-action ui-chrome-action-compact");
     x.setAttribute("aria-hidden", "true");
     x.title = "Close";
+    const dot = el("span", null, "ui-dot"); dot.dataset.tone = "warning"; x.append(dot);
     t.append(G.WaffleNavCommon.icon(v.icon), el("span", v.title), x);
     t.addEventListener("click", e => { e.stopPropagation(); if (e.target.closest(".view-tab-close")) ask(v); else show(v.id); });
     t.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); ask(v); } });
@@ -211,6 +212,8 @@ globalThis.WaffleDocViews = (() => {
       }
       const on = !v.el.hidden;
       t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; t.classList.toggle("is-shown", on);
+      const changed = !!v.editor?.open && v.editor.unsaved();
+      t.toggleAttribute("data-unsaved", changed); t.setAttribute("aria-description", (changed ? "Unsaved changes. " : "") + v.closing);
     }
     for (const strip of d.querySelectorAll(".pane-tabs")) G.WaffleSplitTabs?.ownTabs(strip);
   }

@@ -392,7 +392,7 @@ globalThis.WaffleQueryUI = (() => {
       if (r.columns?.length) meta.append(K.badge(WaffleI18n.plural(r.columns.length, "column")));
       const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => current() && openSaved(r)})];
       if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => current() && saveDialog(r)}, {label:"Delete…", run:() => current() && deleteSaved(r)}]));
-      const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
+      const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, role:"listitem"});
       if (code) row.title = r.diagnostic.message;
       rowsOut.push(row);
     }
@@ -406,7 +406,7 @@ globalThis.WaffleQueryUI = (() => {
   async function saveDialog(existing) {
     const h = host(), name = K.field({value:existing?.name ?? "", label:"Name", placeholder:"Low-value resistors"});
     const current = G.WaffleProjectSession.capture(h, {document:!existing, revision:true}), source = input.value.trim();
-    const where = K.segmented([["project", "Project"], ["document", h.doc().name]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
+    const where = K.segmented([["project", "Project"], ["document", "Document"]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
     const message = existing ? K.statusLine("", {tone:"danger"}) : K.el("span", "ui-prop-error");
     message.setAttribute("role", "alert");
     message.hidden = true;
@@ -444,7 +444,7 @@ globalThis.WaffleQueryUI = (() => {
     const current = G.WaffleProjectSession.capture(host(), {revision:true});
     const d = G.WaffleShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
       "Views, tables and macros that use this group keep their reference and show it as missing. Undo restores it.")],
-    actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => {
+    actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", run:async () => {
       if (!current()) return;
       await G.WaffleButterEditor.apply("butter.query.delete-saved", {id:record.id});
     }}]});

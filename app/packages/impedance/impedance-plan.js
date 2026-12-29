@@ -26,8 +26,8 @@
 //     dielectric  thicker or thinner dielectric to the reference          {layers:[{name, from, to}], h}
 //     target      the nearest reachable target (offered, never preselected) {target, preselect:false}
 globalThis.WaffleImpedancePlan = (() => {
-  const S = () => globalThis.WaffleStackup || fail("The layer stack (stackup.js) is not loaded.");
-  const I = () => globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
+  const S = () => globalThis.WaffleStackup || fail("The layer stack is not loaded.");
+  const I = () => globalThis.WaffleImpedance || fail("The impedance solver is not loaded.");
   function fail(m) { throw Error(m); }
   const isCopper = l => !!l && (l.type === "Signal" || l.type === "Plane");
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null;

@@ -107,9 +107,18 @@ globalThis.WaffleCalculationDesign = (() => {
 
     function putBlock(state, id, item) {
       const old = state.blocks.get(id), block = authored(item);
+      const oldName = old ? folded(nameOf(old.block)) : "";
       if (!block) {
-        if (old) { changedBlock(state.doc.id, id); state.blocks.delete(id); }
+        if (old) {
+          if (oldName) removeFrom(state.byName, oldName, id);
+          changedBlock(state.doc.id, id); state.blocks.delete(id);
+        }
         return;
+      }
+      const nextName = folded(nameOf(block));
+      if (oldName !== nextName) {
+        if (oldName) removeFrom(state.byName, oldName, id);
+        if (nextName) addTo(state.byName, nextName, id);
       }
       const signature = JSON.stringify([block.languageVersion, block.source, block.name, block.displayUnit, block.bindings, block.assertions, block.functions]);
       if (!old || old.signature !== signature) changedBlock(state.doc.id, id);
@@ -130,7 +139,7 @@ globalThis.WaffleCalculationDesign = (() => {
       if (doc?.kind !== "schematic") return null;
       let state = sheets.get(docId);
       if (!state) {
-        state = {doc, blocks: new Map(), version: store?.documentVersions?.(doc, project) || null};
+        state = {doc, blocks: new Map(), byName: new Map(), version: store?.documentVersions?.(doc, project) || null};
         fullSheet(state);
         sheets.set(docId, state);
       }
@@ -399,10 +408,14 @@ globalThis.WaffleCalculationDesign = (() => {
       for (const [docId, doc] of docs) {
         const qualified = [doc.id, doc.name].flatMap(n => [folded(n) + ".", folded(n) + "::"]).find(prefix => search.startsWith(prefix));
         const wanted = qualified ? search.slice(qualified.length) : search;
+        if (!wanted) continue;
         const state = sheet(docId);
         if (!state) continue;
-        for (const {block} of state.blocks.values()) {
-          if (!nameOf(block) || folded(nameOf(block)) !== wanted) continue;
+        const matches = state.byName.get(wanted);
+        if (!matches) continue;
+        for (const blockId of matches) {
+          const block = state.blocks.get(blockId)?.block;
+          if (!block) continue;
           const ids = docId === context.documentId && context.instanceId != null ? [context.instanceId] : docInstances(docId);
           for (const instanceId of ids) out.push({label: nameOf(block) + " · " + doc.name + (instanceId ? " · " + instanceId : ""), binding: {
             scope: "item", docId, itemId: block.id, instanceId: instanceId ?? undefined, field: "result"

@@ -121,13 +121,13 @@ globalThis.WaffleLibraryDiff = (() => {
     if (label) s += '<text class="ld-num" x="' + f(p.x) + '" y="' + f(p.y) + '" font-size="' + f(Math.max(.35, Math.min(w, h) * .6)) + '">' + esc(p.number) + "</text>";
     return s;
   }
-  const DIRS = {left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1]};
-  function pinEnd(p) {
-    const [dx, dy] = DIRS[p.orientation] || [0, 0], length = p.length || 2.54;
-    return [p.x + dx * length, p.y + dy * length];
+  // A pin's lead from its tip to the body, also where only a drawn line gives it (the built-in parts).
+  function pinEnd(p, sym) {
+    const {dir: [dx, dy], length} = L().pinGeometry(p, sym.shapes);
+    return [p.x - dx * length, p.y - dy * length];
   }
-  function pinSVG(p, cls, label) {
-    const [x2, y2] = pinEnd(p);
+  function pinSVG(p, sym, cls, label) {
+    const [x2, y2] = pinEnd(p, sym);
     let s = '<line class="' + cls + '" x1="' + f(p.x) + '" y1="' + f(p.y) + '" x2="' + f(x2) + '" y2="' + f(y2) + '"/><circle class="' + cls + ' ld-tip" cx="' + f(p.x) + '" cy="' + f(p.y) + '" r=".45"/>';
     if (label) s += '<text class="ld-num" x="' + f((p.x + x2) / 2) + '" y="' + f((p.y + y2) / 2 - .55) + '" font-size="1.1">' + esc(p.number) + "</text>";
     return s;
@@ -138,13 +138,13 @@ globalThis.WaffleLibraryDiff = (() => {
     if (side === "symbol") {
       const sa = a?.symbol, sb = b?.symbol;
       extent(sa); extent(sb);
-      for (const p of [...sa?.pins || [], ...sb?.pins || []]) pts.push([p.x, p.y], pinEnd(p));
+      for (const sym of [sa, sb]) for (const p of sym?.pins || []) pts.push([p.x, p.y], pinEnd(p, sym));
       for (const s of sa?.shapes || []) if (s.style !== "pin" && !s.pinArt) body.push(shapeSVG(s, "ld-old"));
       for (const s of sb?.shapes || []) if (s.style !== "pin" && !s.pinArt) body.push(shapeSVG(s, "ld-new"));
       const added = new Set(c.pins.added), moved = new Map(c.pins.moved.map(m => [m.pin, m.before])), changed = new Set(c.pins.changed.map(m => m.pin));
-      for (const q of c.pins.removed) body.push(pinSVG(q, "ld-del", true));
-      for (const [, q] of moved) body.push(pinSVG(q, "ld-was", false));
-      for (const p of sb?.pins || []) body.push(pinSVG(p, added.has(p) ? "ld-add" : moved.has(p) || changed.has(p) ? "ld-mod" : "ld-same", added.has(p) || moved.has(p) || changed.has(p)));
+      for (const q of c.pins.removed) body.push(pinSVG(q, sa, "ld-del", true));
+      for (const [, q] of moved) body.push(pinSVG(q, sa, "ld-was", false));
+      for (const p of sb?.pins || []) body.push(pinSVG(p, sb, added.has(p) ? "ld-add" : moved.has(p) || changed.has(p) ? "ld-mod" : "ld-same", added.has(p) || moved.has(p) || changed.has(p)));
     } else {
       const fa = a?.footprint, fb = b?.footprint;
       extent(fa); extent(fb);
@@ -175,15 +175,18 @@ globalThis.WaffleLibraryDiff = (() => {
     const all = !refs || users.every(u => !u.variant && refs.includes(u.item.ref));
     if (all) return {...Lib.updateFromLibrary(project, def, lib, src, {touched}), def: def.id};
     const pick = new Set(refs), selected = users.filter(u => !u.variant && pick.has(u.item.ref));
-    const bottom = selected.find(u => u.mirrored), B = globalThis.WaffleBoardEdit;
+    const bottom = selected.some(u => u.doc.kind === "pcb" && u.item.layer === "Bottom"), B = globalThis.WaffleBoardEdit;
     if (bottom && !B) throw Error("The bottom-side footprint could not be prepared.");
     const next = JSON.parse(JSON.stringify(src));
     next.id = A().id(); delete next.rev;
     next.libraryRef = Lib.libraryRefFor(lib, src);
     Lib.replaceDef(project, next, {touched});
-    const mirrors = [], mirrored = bottom && B.counterpart(project, next, null, {inner: B.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x]))), library: mirrors});
+    const mirrors = [];
+    for (const u of selected) {
+      if (bottom && u.doc.kind === "pcb") B.redefine(u.doc, project, u.item, next, mirrors); else u.item.def = next.id;
+      touched?.push({doc: u.doc, items: [u.item], ...(u.doc.pcbDrawing?.annotations?.[u.item.sourceRecord] && {fields: ["pcbDrawing"]})});
+    }
     if (mirrors.length) touched?.push({library: mirrors});
-    for (const u of selected) { u.item.def = u.mirrored ? mirrored.id : next.id; touched?.push({doc: u.doc, items: [u.item]}); }
     return {...Lib.updateParts(project, next, {oldDef: def, touched}), def: next.id, split: true};
   }
   const revs = (def, src) => "rev " + (def.libraryRef?.rev || 1) + " → rev " + (src.rev || 1);
@@ -224,13 +227,8 @@ globalThis.WaffleLibraryDiff = (() => {
     const rows = [], sentence = s => s.charAt(0).toUpperCase() + s.slice(1);
     for (const x of c.pins.changed) for (const w of x.what) rows.push(["Pin " + x.pin.number + (x.pin.part ? " (gate " + Lib.gateLetter(x.pin.part) + ")" : "") + (w.key ? " " + w.key : ""), w.before, w.after]);
     for (const x of c.pads.moved) rows.push(["Pad " + x.pad.number, null, "moved " + x.by + " mm"]);
-    // A resized pad: its size as one pair, then each other land field that changed, as compareLands reads them.
-    for (const x of c.pads.resized) {
-      const pad = "Pad " + (x.pad.number || "(unnumbered)") + " ";
-      if (x.fields.includes("w") || x.fields.includes("h")) rows.push([pad + "size", x.before.w + "×" + x.before.h, x.pad.w + "×" + x.pad.h]);
-      for (const k of x.fields.filter(k => k !== "w" && k !== "h")) rows.push([pad + k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(x.before, k), landValue(x.pad, k)]);
-    }
-    for (const x of c.fields) rows.push([sentence(x.key), x.before, x.after]);
+    for (const x of c.pads.resized) for (const [what, was, now] of Lib.landChanges(x)) rows.push(["Pad " + (x.pad.number || "(unnumbered)") + " " + what, was, now]);
+    for (const x of c.fields) rows.push([sentence(x.key), ...[x.before, x.after].map(v => x.key === "state" ? WaffleLibraryStore.LIFECYCLE_LABELS[v] || v : v)]);
     for (const x of c.params) rows.push([x.key, x.before, x.after, x.sourcing]);
     if (rows.length) {
       const t = el("table", "ui-table"), head = el("tr"), list = el("tbody");
@@ -249,11 +247,6 @@ globalThis.WaffleLibraryDiff = (() => {
       out.append(K.section("Properties", {}, t));
     }
     return out;
-  }
-  // A land field's value as the land comparison reads it: plated unless said otherwise, no drill or angle as 0.
-  function landValue(p, k) {
-    const v = k === "plated" ? p.plated !== false : k === "drill" || k === "angle" ? p[k] || 0 : p[k] ?? null;
-    return v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
   }
 
 
@@ -295,6 +288,7 @@ globalThis.WaffleLibraryDiff = (() => {
     const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
+      const bodies = [];
       const label = many ? "Update " + WaffleI18n.plural(chosen.length, "component") + " from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
       try {
         if (project() !== owner || revision !== ctx.revision?.() || o.current && !o.current()) throw Error("The project or library changed. Reopen the update review.");
@@ -312,11 +306,11 @@ globalThis.WaffleLibraryDiff = (() => {
             const refs = refsOf(e);
             if (refs && !refs.length) continue;
             const r = applyUpdate(project(), live, e.lib, e.src, refs, touched);
-            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
+            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0; bodies.push(...r.bodies);
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
       } catch (err) { return fail(d, err); }
-      ctx.info?.(done ? label + (lost ? " · ⚠ " + WaffleI18n.plural(lost, "pin") + " now unconnected" : "") + (joined ? " · ⚠ " + WaffleI18n.plural(joined, "net merge") : "") : "Nothing was updated.");
+      ctx.info?.(done ? label + (lost ? " · ⚠ " + WaffleI18n.plural(lost, "pin") + " now unconnected" : "") + (joined ? " · ⚠ " + WaffleI18n.plural(joined, "net merge") : "") + (bodies.length ? " · " + WaffleBoardEdit.lostBodies(bodies) : "") : "Nothing was updated.");
       o.done?.();
     };
     return WaffleShell.dialog({

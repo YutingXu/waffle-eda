@@ -5,7 +5,6 @@
   const own = (o, field) => Object.hasOwn(o, field);
   const copy = value => JSON.parse(JSON.stringify(value));
   const issue = (code, message, text = "") => ({ok:false, diagnostic:{code, message, span:[0,text.length]}});
-  const lengths = new Set(["x", "y", "w", "h", "width", "height", "size", "diameter", "drill", "strokeWidth"]);
   const angles = new Set(["angle", "rotation"]);
   const mm = {unit:"mm", storageUnit:"mm", nanometres:true, max:1e7};
   const ruleLimits = {
@@ -65,8 +64,8 @@
     if (path.length === 1 && field === "angle" && owner.kind === "part")
       return {unit:"deg", min:-1e7, max:1e7, period:360};
     if (!Number.isFinite(at.object[field])) return null;
-    if (path.length === 1 && lengths.has(field))
-      return {...mm, min:["x","y"].includes(field) ? -mm.max : .000001};
+    if (path.length === 1 && G.Waffle.units.isLength(field))
+      return {...mm, min:/^[xy]$|Expansion$/.test(field) ? -mm.max : /clearance|gap/i.test(field) ? 0 : .000001};
     if (path.length === 1 && angles.has(field)) return {unit:"deg", min:-1e7, max:1e7};
     return null;
   }

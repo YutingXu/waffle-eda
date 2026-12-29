@@ -45,6 +45,7 @@ module.exports = function installImportWorker({client = false, configureWorker} 
     globalThis.WaffleLazy = {...lazy, async need(name) {
       if (name === "WaffleTranslatorClient") return globalThis.WaffleTranslatorClient;
       if (name === "WaffleFabProfiles") { if (!globalThis[name]) ["rules", "fab-presets", "jlcpcb", "fab-profiles"].forEach(page); return globalThis[name]; }
+      if (name === "WafflePartModels") { if (!globalThis[name]) ["part-models", "part-files"].forEach(page); return globalThis[name]; }
       if (lazy?.need) return lazy.need(name);
       throw Error("No loader for " + name);
     }};

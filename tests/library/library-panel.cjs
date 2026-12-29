@@ -2,7 +2,7 @@
 // Library core: pin tables, symbol quick-create, validation, footprint checks, pad arrays,
 // renumbering, usage guards, search and "Update parts from library".
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","library-store","library-panel","footprint-wizard","footprint-editor","symbol-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
+for(const m of ["model","board-edit","parts","library-store","library-panel","footprint-wizard","footprint-editor","symbol-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
 const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
 {
   // The wizard's preview and the editor selection read the real land, including outside the rectangle.
@@ -174,9 +174,24 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   const report=L.replaceDef(p,edited);assert.equal(report.parts,1);assert.equal(report.rewired,1);assert.equal(report.values,1);
   const w=sch.items.find(i=>i.id==="w1"),tip=A.pins(part,edited,"schematic")[1].at;assert.ok(A.same(w.points[0],tip));assert.equal(part.value,"22 kΩ");
   // An older copy's parts are retargeted, stale pin nets dropped.
-  const old=L.duplicate(p,edited);old.name="Resistor";old.sourceName=edited.sourceName="Resistor.SchLib";const q=A.instantiate(p,old,[30,10]);q.pinNets={"1":"A","9":"B"};p.documents[1].items.push({...q,id:"b1",x:5,y:5});
+  const old=L.duplicate(p,edited);old.name="Resistor";old.sourceName=edited.sourceName="Resistor.SchLib";const q=A.instantiate(p,old,[30,10]);q.pinNets={"1":"A","9":"B"};p.documents[1].items.push({...q,id:"b1",x:5,y:5,height:7},{...q,id:"b2",ref:"R99",x:15,y:5,def:edited.id,height:7});
   const sim=L.similar(p,edited);assert.deepEqual(sim.map(d=>d.id),[old.id]);
   const rr=L.updateParts(p,edited,{sources:[old.id]});assert.equal(rr.retargeted,1);assert.equal(rr.dropped,1);assert.equal(p.documents[1].items.find(i=>i.id==="b1").def,edited.id);
+  // What an import gave the parts themselves in 3D stays through an edit of their footprint, but for what the edit gives anew.
+  const own=p.documents[1].items.filter(i=>/^b[12]$/.test(i.id)),body=[{type:"extruded",side:"Top",points:[[-2,-2],[2,-2],[2,2],[-2,2]],minZ:0,maxZ:7}],pose={offset:[0,0,1],rotation:[0,0,0]};
+  for(const i of own)Object.assign(i,JSON.parse(JSON.stringify({bodies3d:body,model3d:pose})));
+  const has=()=>own.map(i=>[i.bodies3d?.length??0,i.model3d?1:0,i.height??null]),kept=[[1,1,7],[1,1,7]];
+  const save=change=>{const next=JSON.parse(JSON.stringify(p.library.find(d=>d.id===edited.id)));change(next);return L.replaceDef(p,next).bodies;};
+  assert.deepEqual(has(),kept,"the same footprint of a newer copy");
+  assert.deepEqual(save(d=>{d.footprint.shapes.push({kind:"path",layer:"Silk",width:.1,points:[[0,0],[1,0]]});}),[]);assert.deepEqual(has(),kept,"a silkscreen line");
+  assert.deepEqual(save(d=>{d.footprint.pads[0].w+=.1;}),[]);assert.deepEqual(has(),kept,"a pad");
+  // A model embedded in the old definition is stored once by the save: that is no other model.
+  p.library.find(d=>d.id===edited.id).model3d={file:"r.step",stepText:"ISO-10303-21;"};
+  assert.deepEqual(save(d=>{d.footprint.pads[0].w+=.1;}),[]);assert.deepEqual(has(),kept,"with an embedded model");
+  assert.deepEqual(save(d=>{d.footprint.height=2;}),[q.ref,"R99"]);assert.deepEqual(has(),[[1,1,null],[1,1,null]],"a new height");
+  assert.deepEqual(save(d=>{d.model3d.offset=[0,0,2];}),[q.ref,"R99"]);assert.deepEqual(has(),[[0,0,null],[0,0,null]],"a new pose of its model");
+  for(const i of own)i.height=7;
+  assert.deepEqual(save(d=>{d.footprint.name+=" wide";d.footprint.pads[0].w+=.1;}),[q.ref,"R99"]);assert.deepEqual(has(),[[0,0,null],[0,0,null]],"another footprint");
   assert.deepEqual(A.validate(JSON.parse(JSON.stringify(p))),JSON.parse(JSON.stringify(p)));
   // Search syntax.
   const names=q=>L.search(p.library,q).map(d=>d.id).sort();
@@ -503,4 +518,33 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
     U.reset();
   }
   console.log("PASS parts by definition from the journal: usage after random edits, updateParts inside an edit");
+}
+
+// updateParts disconnected-pin detection: exact parity with naive startsWith scan (including slash part IDs and pin numbers).
+{
+  const defOld = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}, {number: "2/B", x: 5, y: 0}], shapes: []}};
+  const defNew = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}], shapes: []}};
+  const items = [
+    {id: "ch1/R1", kind: "part", def: "def-slash", ref: "R1", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_A", x: 5, y: 10},
+    {id: "r2", kind: "part", def: "def-slash", ref: "R2", x: 40, y: 0, angle: 0},
+    {id: "w2", kind: "wire", points: [[45, 0], [45, 10]]},
+    {id: "l2", kind: "netlabel", text: "NET_B", x: 45, y: 10},
+  ];
+  const proj = {format: "atrium", version: 1, name: "slash-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items}]};
+  const r = L.updateParts(proj, defNew, {oldDef: defOld});
+  assert.deepEqual(r.disconnected, ["R1.2/B", "R2.2/B"], "disconnected pins preserve document order and slash IDs/pin numbers");
+  assert.deepEqual(r.lostNets, [
+    {ref: "R1", pin: "2/B", net: "NET_A", doc: "S"},
+    {ref: "R2", pin: "2/B", net: "NET_B", doc: "S"},
+  ]);
+  // Round 2 regression: numeric part IDs still match before.byPin keys.
+  const projNum = {format: "atrium", version: 1, name: "num-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items: [
+    {id: 42, kind: "part", def: "def-slash", ref: "R42", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_NUM", x: 5, y: 10},
+  ]}]};
+  const rNum = L.updateParts(projNum, defNew, {oldDef: defOld});
+  assert.deepEqual(rNum.disconnected, ["R42.2/B"], "numeric part ID disconnected pin detected");
 }

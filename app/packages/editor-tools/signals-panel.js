@@ -31,13 +31,32 @@ globalThis.WaffleSignalsPanel = (() => {
   function chokeSuggestions(project, M, declinedKeys) {
     const N = G.WaffleNetIntent, out = [], store = project?.signals;
     if (!N?.pairs) return out;
+    const chokesByNet = new Map();
+    let order = 0;
+    for (const part of M.index.parts.values()) {
+      if (!CHOKE.test(String(part.ref || "")) || store?.series?.[part.id] !== undefined || part.parameters?.SeriesPins != null) continue;
+      const pins = Object.entries(part.pinNets || {}).filter(([, n]) => n);
+      if (pins.length !== 4) continue;
+      const cand = {part, pins, order: order++};
+      const seenNets = new Set();
+      for (const [, n] of pins) {
+        if (seenNets.has(n)) continue;
+        seenNets.add(n);
+        let list = chokesByNet.get(n);
+        if (!list) chokesByNet.set(n, list = []);
+        list.push(cand);
+      }
+    }
+    if (!chokesByNet.size) return out;
     for (const sig of M.signals) {
       if (sig.kind !== "diff") continue;
       const P = new Set(sig.legs.find(l => l.polarity === 1)?.nets || []), Q = new Set(sig.legs.find(l => l.polarity === -1)?.nets || []);
-      for (const part of M.index.parts.values()) {
-        if (!CHOKE.test(String(part.ref || "")) || store?.series?.[part.id] !== undefined || part.parameters?.SeriesPins != null) continue;
-        const pins = Object.entries(part.pinNets || {}).filter(([, n]) => n);
-        if (pins.length !== 4) continue;
+      const seenParts = new Set(), cands = [];
+      for (const n of P) for (const c of chokesByNet.get(n) || []) {
+        if (!seenParts.has(c.part.id)) { seenParts.add(c.part.id); cands.push(c); }
+      }
+      if (cands.length > 1) cands.sort((a, b) => a.order - b.order);
+      for (const {part, pins} of cands) {
         const onP = pins.filter(([, n]) => P.has(n)), onN = pins.filter(([, n]) => Q.has(n)), rest = pins.filter(([, n]) => !P.has(n) && !Q.has(n));
         if (onP.length !== 1 || onN.length !== 1 || rest.length !== 2 || rest[0][1] === rest[1][1]) continue;
         const pr = N.pairs(rest.map(([, n]) => n))[0];

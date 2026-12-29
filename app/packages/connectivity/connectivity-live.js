@@ -15,12 +15,11 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // components above the islands: an edit answers again the ties that read what it changed, at the cost
 // of their contacts.
 globalThis.WaffleConnectivityLive = (() => {
-  // An older connectivity.js (no kit, or one without the stable order of entities) keeps its full pass.
-  if(!globalThis.WaffleConnectivity?.kit?.order||!globalThis.WaffleConnectivity.kit.shortState)return Object.freeze({inspect:()=>null});
-  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
+  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate,terminals}=WaffleConnectivity.kit;
   // (an entity's own features, and where two entities in contact meet: a short's marker)
   const featuresOf=e=>e.fs?e.fs.map(f=>f.shape):[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
-  const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
+  const caches=new WeakMap(),BIG=24,FACTOR=8,MAX_LEVEL=5,OFF=16384,MASK=32767,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
+  const qx0=new Float64Array(MAX_LEVEL+1),qx1=new Float64Array(MAX_LEVEL+1),qy0=new Float64Array(MAX_LEVEL+1),qy1=new Float64Array(MAX_LEVEL+1);
   // A text's hash: two 32-bit FNV-style lanes in one number below 2^53 (a print keeps a number, not
   // its text).
   function hashText(s){
@@ -68,29 +67,91 @@ globalThis.WaffleConnectivityLive = (() => {
   // record whose regions together take more than one of some sixty corners (a fraction of a millisecond)
   // keeps its geometry; a teardrop or a pad is far below.
   function costly(r){
+    const ents=r.ents,shapes=r.shapes;
     let work=0;
-    for(const e of r.ents){
+    for(let i=0;i<ents.length;i++){
+      const e=ents[i],fs=e.fs;
+      if(!fs)continue;
+      const isReg=e.kind==="region";
       let n=0;
-      for(const f of e.fs||[]){const s=r.shapes[f.ord];if(s.flat)n+=s.flat.length;else if(s.pieces)for(const p of s.pieces)n+=2*p.core.length;else if(e.kind==="region")n+=2;}
+      for(let j=0;j<fs.length;j++){
+        const s=shapes[fs[j].ord];
+        if(s.flat)n+=s.flat.length;
+        else if(s.pieces){const ps=s.pieces;for(let k=0;k<ps.length;k++)n+=2*ps[k].core.length;}
+        else if(isReg)n+=2;
+      }
       work+=n*n;
     }
     return work>16384;
   }
-  const overlaps=(a,b)=>!(a.box[0]>b.box[2]+EPS||b.box[0]>a.box[2]+EPS||a.box[1]>b.box[3]+EPS||b.box[1]>a.box[3]+EPS)&&!(a.layers[1]<b.layers[0]||b.layers[1]<a.layers[0]);
-  function cellsOf(c,box,fn){
-    const x0=Math.floor((box[0]-EPS)/c.cell),x1=Math.floor((box[2]+EPS)/c.cell),y0=Math.floor((box[1]-EPS)/c.cell),y1=Math.floor((box[3]+EPS)/c.cell);
-    // (a cell's key is a small integer: cells 32768 apart share a list, whose features overlaps() tells apart)
-    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn((x&32767)<<15|(y&32767));
+  // Multi-level spatial pyramid: level 0 uses cell size c.cell, level m uses c.cell * 8^m.
+  // Small features live at level 0 with zero extra overhead while c.maxLevel === 0; long tracks and
+  // large regions live at coarser levels so neither big-vs-all nor small-vs-big degrades to O(N * B).
+  function boxBounds(c,bx0,by0,bx1,by1){
+    const cell=c.cell;
+    let x0=Math.floor((bx0-EPS)/cell),x1=Math.floor((bx1+EPS)/cell);
+    let y0=Math.floor((by0-EPS)/cell),y1=Math.floor((by1+EPS)/cell);
+    for(let m=0;m<=MAX_LEVEL;m++){
+      qx0[m]=x0;qx1[m]=x1;qy0[m]=y0;qy1[m]=y1;
+      if(x1-x0<=BIG&&y1-y0<=BIG&&x0>=-OFF&&x1<OFF&&y0>=-OFF&&y1<OFF)return m;
+      x0=Math.floor(x0/FACTOR);x1=Math.floor(x1/FACTOR);
+      y0=Math.floor(y0/FACTOR);y1=Math.floor(y1/FACTOR);
+    }
+    return MAX_LEVEL+1;
   }
-  const spanCells=(c,box)=>Math.max((box[2]-box[0])/c.cell,(box[3]-box[1])/c.cell);
-  function place(c,f){
-    if(!f.box.every(Number.isFinite))return;
-    if(spanCells(c,f.box)>BIG){c.big.add(f);return;}
-    cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(l)l.push(f);else c.grid.set(k,[f]);});
+  function markOccupied(c,lv,x,y,k){
+    const occ=c.occ,grids=c.grids;
+    while(lv<MAX_LEVEL){
+      const px=x>>3,py=y>>3,pk=((px+OFF)<<15)|(py+OFF);
+      const next=occ[lv+1];
+      const kids=next.get(pk);
+      const was=!!kids||!!grids[lv+1]?.has(pk);
+      if(kids)kids.push(k);else next.set(pk,[k]);
+      if(was)return;
+      x=px;y=py;k=pk;lv++;
+    }
+  }
+  function unmarkOccupied(c,lv,x,y,k){
+    const occ=c.occ,grids=c.grids;
+    while(lv<MAX_LEVEL){
+      const px=x>>3,py=y>>3,pk=((px+OFF)<<15)|(py+OFF);
+      const next=occ[lv+1],kids=next.get(pk);
+      if(!kids)return;
+      const idx=kids.indexOf(k);
+      if(idx>=0){kids[idx]=kids[kids.length-1];kids.pop();}
+      if(kids.length)return;
+      next.delete(pk);
+      if(grids[lv+1]?.has(pk))return;
+      x=px;y=py;k=pk;lv++;
+    }
+  }
+  function ensureOcc(c){
+    if(c.occ)return;
+    c.occ=Array.from({length:MAX_LEVEL+1},()=>new Map());
+    for(const k of c.grid.keys())markOccupied(c,0,(k>>15)-OFF,(k&MASK)-OFF,k);
   }
   function unplace(c,f){
-    if(c.big.delete(f)||!f.box.every(Number.isFinite))return;
-    cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(!l)return;const i=l.indexOf(f);if(i>=0){l[i]=l[l.length-1];l.pop();}if(!l.length)c.grid.delete(k);});
+    if(c.big.delete(f))return;
+    const box=f.box,bx0=box[0],by0=box[1],bx1=box[2],by1=box[3];
+    if(!(Number.isFinite(bx0)&&Number.isFinite(by0)&&Number.isFinite(bx1)&&Number.isFinite(by1)))return;
+    const m=boxBounds(c,bx0,by0,bx1,by1);
+    if(m>MAX_LEVEL)return;
+    const grid=c.grids[m];
+    if(!grid)return;
+    const x0=qx0[m],x1=qx1[m],y0=qy0[m],y1=qy1[m],occ=c.occ;
+    for(let x=x0;x<=x1;x++){
+      const xk=(x+OFF)<<15;
+      for(let y=y0;y<=y1;y++){
+        const k=xk|(y+OFF),l=grid.get(k);
+        if(!l)continue;
+        const i=l.indexOf(f);
+        if(i>=0){l[i]=l[l.length-1];l.pop();}
+        if(!l.length){
+          grid.delete(k);
+          if(occ&&(m===0||!occ[m].has(k)))unmarkOccupied(c,m,x,y,k);
+        }
+      }
+    }
   }
   // A list with one more element: a short list is copied at its new length (an array grown by push keeps
   // room for sixteen more, which most of these lists never take).
@@ -98,20 +159,147 @@ globalThis.WaffleConnectivityLive = (() => {
   // A contact: each feature lists the other (c.contacts counts them).
   function link(c,a,b){a.links=plus(a.links,b);b.links=plus(b.links,a);c.contacts++;}
   function unlink(c,f){
-    for(const o of f.links||[]){c.contacts--;if(o.links){const i=o.links.indexOf(f);if(i>=0){o.links[i]=o.links[o.links.length-1];o.links.pop();}}}
+    const fl=f.links;
+    if(!fl)return;
+    for(let j=0;j<fl.length;j++){const o=fl[j];c.contacts--;const ol=o.links;if(ol){const i=ol.indexOf(f);if(i>=0){ol[i]=ol[ol.length-1];ol.pop();}}}
     f.links=null;
+  }
+  function testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    let tested=0;
+    for(let i=0;i<l.length;i++){
+      const g=l[i];
+      if(g.q===stamp||g.e===fe)continue;
+      g.q=stamp;
+      const gb=g.box;
+      if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+      tested++;if(contact(f.shape,g.shape))link(c,f,g);
+    }
+    return tested;
+  }
+  function testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    let tested=0;
+    for(const g of c.big){
+      if(g.q===stamp||g.e===fe)continue;
+      g.q=stamp;
+      const gb=g.box;
+      if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+      tested++;if(contact(f.shape,g.shape))link(c,f,g);
+    }
+    return tested;
+  }
+  function testUp(c,f,fromLv,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    const grids=c.grids,maxL=c.maxLevel;
+    let tested=0,ux0=x0,ux1=x1,uy0=y0,uy1=y1;
+    for(let m=fromLv+1;m<=maxL;m++){
+      ux0>>=3;ux1>>=3;uy0>>=3;uy1>>=3;
+      const gm=grids[m];
+      if(!gm||!gm.size)continue;
+      for(let x=ux0;x<=ux1;x++){
+        const xk=(x+OFF)<<15;
+        for(let y=uy0;y<=uy1;y++){
+          const l=gm.get(xk|(y+OFF));
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        }
+      }
+    }
+    return tested;
+  }
+  function visitDown(c,f,lv,kids,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    const gl=c.grids[lv],ol=lv>0?c.occ[lv]:null;
+    const ax0=qx0[lv],ax1=qx1[lv],ay0=qy0[lv],ay1=qy1[lv];
+    let tested=0;
+    for(let i=0;i<kids.length;i++){
+      const ck=kids[i],cx=(ck>>15)-OFF,cy=(ck&MASK)-OFF;
+      if(cx<ax0||cx>ax1||cy<ay0||cy>ay1)continue;
+      if(gl){const l=gl.get(ck);if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);}
+      if(ol){const gk=ol.get(ck);if(gk)tested+=visitDown(c,f,lv-1,gk,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);}
+    }
+    return tested;
   }
   // A feature's contacts with what is already placed; then it is placed itself.
   function connect(c,f,stamp,all){
+    const box=f.box,bx0=box[0],by0=box[1],bx1=box[2],by1=box[3];
+    if(!(Number.isFinite(bx0)&&Number.isFinite(by0)&&Number.isFinite(bx1)&&Number.isFinite(by1))){c.odd.add(f);return 0;}
+    const fe=f.e,fl0=f.layers[0],fl1=f.layers[1],ex1=bx1+EPS,ey1=by1+EPS;
+    const own=boxBounds(c,bx0,by0,bx1,by1);
     let tested=0;
-    const test=g=>{if(g.q===stamp||g.e===f.e)return;g.q=stamp;if(!overlaps(f,g))return;tested++;if(contact(f.shape,g.shape))link(c,f,g);};
-    if(!f.box.every(Number.isFinite)){c.odd.add(f);return 0;}
     // (a test that ends the pass, shapesOf, leaves no contact of a feature that is not placed)
     try{
-      if(spanCells(c,f.box)>BIG){for(const r of all)for(const g of r.feats)if(g.placed)test(g);}
-      else{cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(l)for(const g of l)test(g);});for(const g of c.big)test(g);}
+      if(own>MAX_LEVEL){
+        for(const r of all){
+          const fs=r.feats;
+          for(let i=0;i<fs.length;i++){
+            const g=fs[i];
+            if(!g.placed||g.q===stamp||g.e===fe)continue;
+            g.q=stamp;
+            const gb=g.box;
+            if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+            tested++;if(contact(f.shape,g.shape))link(c,f,g);
+          }
+        }
+        c.big.add(f);f.placed=true;
+        return tested;
+      }
+      const x0=qx0[own],x1=qx1[own],y0=qy0[own],y1=qy1[own];
+      if(own===0){
+        const grid=c.grid;
+        if(x0===x1&&y0===y1){
+          const k=((x0+OFF)<<15)|(y0+OFF),l=grid.get(k);
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(l)l.push(f);else{grid.set(k,[f]);if(c.occ)markOccupied(c,0,x0,y0,k);}
+          f.placed=true;
+          return tested;
+        }
+        for(let x=x0;x<=x1;x++){
+          const xk=(x+OFF)<<15;
+          for(let y=y0;y<=y1;y++){
+            const l=grid.get(xk|(y+OFF));
+            if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          }
+        }
+        if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        for(let x=x0;x<=x1;x++){
+          const xk=(x+OFF)<<15;
+          for(let y=y0;y<=y1;y++){
+            const k=xk|(y+OFF),l=grid.get(k);
+            if(l)l.push(f);else{grid.set(k,[f]);if(c.occ)markOccupied(c,0,x,y,k);}
+          }
+        }
+        f.placed=true;
+        return tested;
+      }
+      ensureOcc(c);
+      const grids=c.grids,occ=c.occ;
+      const ownGrid=grids[own]||(grids[own]=new Map()),ownOcc=occ[own];
+      for(let x=x0;x<=x1;x++){
+        const xk=(x+OFF)<<15;
+        for(let y=y0;y<=y1;y++){
+          const k=xk|(y+OFF),l=ownGrid.get(k);
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          const kids=ownOcc.get(k);
+          if(kids)tested+=visitDown(c,f,own-1,kids,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        }
+      }
+      if(c.maxLevel>own)tested+=testUp(c,f,own,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+      if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+      for(let x=x0;x<=x1;x++){
+        const xk=(x+OFF)<<15;
+        for(let y=y0;y<=y1;y++){
+          const k=xk|(y+OFF),l=ownGrid.get(k);
+          if(l)l.push(f);
+          else{
+            const was=ownOcc.has(k);
+            ownGrid.set(k,[f]);
+            if(!was)markOccupied(c,own,x,y,k);
+          }
+        }
+      }
+      if(own>c.maxLevel)c.maxLevel=own;
     }catch(e){unlink(c,f);throw e;}
-    place(c,f);f.placed=true;
+    f.placed=true;
     return tested;
   }
   // Views: online DRC (drc-view.js) checks a neighbourhood as {...board, items: nearby}, a new object
@@ -214,29 +402,41 @@ globalThis.WaffleConnectivityLive = (() => {
   const NEAR=1e-12,LEAF=16;
   // The octant of the direction (dx, dy), 0..7 counterclockwise from +x, each [k*45, (k+1)*45)
   // degrees; by comparisons only, so the octant of (-dx, -dy) is the opposite one exactly.
-  const octant=(dx,dy)=>dy>=0&&dx>0?(dy<dx?0:1):dx<=0&&dy>0?(-dx<dy?2:3):dy<=0&&dx<0?(-dy<-dx?4:5):(dx<-dy?6:7);
+  const octant=(dx,dy)=>dy>=0?(dx>0?(dy<dx?0:1):dy>0?(-dx<dy?2:3):4):(dx<0?(-dy<-dx?4:5):(dx<-dy?6:7));
   const boxDist=(x,y,n)=>{const dx=Math.max(n.x0-x,0,x-n.x1),dy=Math.max(n.y0-y,0,y-n.y1);return dx*dx+dy*dy;};
   // The octants around (x, y) that meet the box of node n: those of its corners and between them
   // (a box that does not hold the point is seen under less than half a turn, and a point in it
   // differs from (x, y) between the corners' differences, rounding being monotonic).
   function arc(x,y,n){
     if(x>=n.x0&&x<=n.x1&&y>=n.y0&&y<=n.y1)return 255;
-    const o=octant(n.x0-x,n.y0-y);let lo=0,hi=0;
-    const at=(cx,cy)=>{let r=(octant(cx-x,cy-y)-o+8)&7;if(r>4)r-=8;if(r<lo)lo=r;if(r>hi)hi=r;};
-    at(n.x1,n.y0);at(n.x0,n.y1);at(n.x1,n.y1);
+    const o=octant(n.x0-x,n.y0-y);let lo=0,hi=0,r;
+    r=(octant(n.x1-x,n.y0-y)-o+8)&7;if(r>4)r-=8;if(r<lo)lo=r;if(r>hi)hi=r;
+    r=(octant(n.x0-x,n.y1-y)-o+8)&7;if(r>4)r-=8;if(r<lo)lo=r;if(r>hi)hi=r;
+    r=(octant(n.x1-x,n.y1-y)-o+8)&7;if(r>4)r-=8;if(r<lo)lo=r;if(r>hi)hi=r;
     if(hi-lo>=5)return 255;
-    let m=0;for(let r=lo;r<=hi;r++)m|=1<<((o+r+8)&7);
+    let m=0;for(r=lo;r<=hi;r++)m|=1<<((o+r+8)&7);
     return m;
   }
   const spin=m=>(m>>4|m<<4)&255;
-  // The weight order of two wires {p, q (the end of the lesser key first), d}.
-  const keyOf=e=>e.key??=JSON.stringify([e.p.a.key,e.q.a.key]);
-  const heavier=(e,f)=>e.d>f.d||e.d===f.d&&keyOf(e)>keyOf(f);
-  const weigh=(e,f)=>e.d-f.d||cmp(keyOf(e),keyOf(f));
+  // The weight order of two wires {p, q (the end of the lesser key first, ordered lazily when a tie
+  // or a winning wire reads the keys), d}. Because JSON string literals are prefix-free (no valid
+  // JSON string is a proper prefix of another), comparing JSON.stringify([a, b]) equals comparing
+  // (JSON.stringify(a), JSON.stringify(b)) lexicographically — cached on the point only on ties.
+  function jkeyOf(p){return p.jk||(p.jk=JSON.stringify(p.a.key));}
+  function normEnds(e){if(!e.norm){if(cmp(e.p.a.key,e.q.a.key)>0){const t=e.p;e.p=e.q;e.q=t;}e.norm=true;}}
+  function cmpKey(e,f){
+    normEnds(e);normEnds(f);
+    const ea=jkeyOf(e.p),fa=jkeyOf(f.p);
+    if(ea!==fa)return ea<fa?-1:1;
+    const eb=jkeyOf(e.q),fb=jkeyOf(f.q);
+    return eb<fb?-1:eb>fb?1:0;
+  }
+  const sameKey=(e,f)=>{normEnds(e);normEnds(f);return e.p.a.key===f.p.a.key&&e.q.a.key===f.q.a.key;};
+  const heavier=(e,f)=>e.d>f.d||e.d===f.d&&cmpKey(e,f)>0;
+  const weigh=(e,f)=>e.d-f.d||cmpKey(e,f);
   function pairOf(p,q){
-    if(cmp(p.a.key,q.a.key)>0)[p,q]=[q,p];
     const dx=p.x-q.x,dy=p.y-q.y;
-    return {p,q,d:dx*dx+dy*dy,key:null,node:null,link:null,u:null,v:null};
+    return {p,q,d:dx*dx+dy*dy,norm:false,node:null,link:null,u:null,v:null};
   }
   // Link-cut tree: a node per island (e null) and per wire (e the wire); mx the heaviest wire of a
   // splay subtree.
@@ -273,10 +473,38 @@ globalThis.WaffleConnectivityLive = (() => {
   function join(x,y){evert(x);x.p=y;}
   function part(x,y){evert(x);access(y);y.c0=null;x.p=null;pull(y);}
   function heaviest(x,y){evert(x);access(y);return y.mx;}
-  // A net's points and tree.
+  // A net's points and tree. Edit-only structures (isl/at maps, p.ins back-edges, link-cut tree nodes,
+  // vertex adjacency sets and k-d tree octant bounds) are built lazily in prepareWireEdit on the
+  // first edit to this net, so open/save only pays for the MST itself.
   function wires(name){
-    const W={name,isl:new Map(),at:new Map(),list:[],root:leaf(null,[]),links:[],made:null,cut:null};
-    return W;
+    return {name,isl:null,at:null,verts:null,ready:false,list:[],root:leaf(null,[]),links:[],made:null,cut:null};
+  }
+  function prepareWireEdit(W){
+    W.ready=true;
+    const isl=W.isl=new Map(),at=W.at=new Map(),verts=W.verts;
+    W.verts=null;
+    settleTree(W.root);
+    for(let vi=0;vi<verts.length;vi++){
+      const V=verts[vi];
+      isl.set(V.g,V);V.node=lct(null);V.adj=new Set();
+      const pts=V.pts;
+      for(let i=0;i<pts.length;i++){
+        const p=pts[i];
+        at.set(p.a,p);
+        const out=p.out;
+        for(let o=0;o<8;o++){
+          const list=out[o];
+          if(list)for(let j=0;j<list.length;j++)(list[j].ins||=new Set()).add(p);
+        }
+      }
+    }
+    const list=W.list;
+    for(let i=0;i<list.length;i++){
+      const e=list[i];
+      e.u=e.p.V;e.v=e.q.V;e.node=lct(e);
+      join(e.u.node,e.node);join(e.node,e.v.node);
+      e.u.adj.add(e);e.v.adj.add(e);
+    }
   }
   function leaf(parent,pts){
     const n={parent,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,count:pts.length,mr:new Float64Array(8),pts,c0:null,c1:null,axis:0,split:0};
@@ -284,54 +512,196 @@ globalThis.WaffleConnectivityLive = (() => {
     return n;
   }
   const grow=(n,p)=>{if(p.x<n.x0)n.x0=p.x;if(p.x>n.x1)n.x1=p.x;if(p.y<n.y0)n.y0=p.y;if(p.y>n.y1)n.y1=p.y;};
-  // A node of the points pts: a leaf, or a split at the median of the wider axis.
-  function build(parent,pts){
-    if(pts.length<=LEAF)return leaf(parent,pts);
-    const n=leaf(parent,[]);n.pts=null;n.count=pts.length;
-    for(const p of pts)grow(n,p);
-    n.axis=n.x1-n.x0>=n.y1-n.y0?0:1;
-    const k=n.axis?"y":"x";pts.sort((a,b)=>a[k]-b[k]);
-    const mid=pts.length>>1;n.split=pts[mid][k];
-    n.c0=build(n,pts.slice(0,mid));n.c1=build(n,pts.slice(mid));
+  // In-place 3-way quickselect on pts[lo..hi) so build() runs in O(N log N) without per-level sorts/slices.
+  function nthElement(pts,lo,hi,target,axis){
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1;
+      const a=axis?pts[lo].y:pts[lo].x,b=axis?pts[mid].y:pts[mid].x,c=axis?pts[hi-1].y:pts[hi-1].x;
+      const pv=a<=b?(b<=c?b:a<=c?c:a):(a<=c?a:b<=c?c:b);
+      let lt=lo,i=lo,gt=hi-1;
+      while(i<=gt){
+        const v=axis?pts[i].y:pts[i].x;
+        if(v<pv){const t=pts[lt];pts[lt]=pts[i];pts[i]=t;lt++;i++;}
+        else if(v>pv){const t=pts[i];pts[i]=pts[gt];pts[gt]=t;gt--;}
+        else i++;
+      }
+      if(target<lt)hi=lt;
+      else if(target>gt)lo=gt+1;
+      else return;
+    }
+  }
+  // A node of the points pts[lo..hi): a leaf, or a split at the median of the wider axis.
+  function build(parent,pts,lo=0,hi=pts.length){
+    const count=hi-lo;
+    if(count<=LEAF)return leaf(parent,pts.slice(lo,hi));
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(let i=lo;i<hi;i++){const p=pts[i];if(p.x<x0)x0=p.x;if(p.x>x1)x1=p.x;if(p.y<y0)y0=p.y;if(p.y>y1)y1=p.y;}
+    const axis=x1-x0>=y1-y0?0:1,mid=(lo+hi)>>1;
+    nthElement(pts,lo,hi,mid,axis);
+    const n={parent,x0,y0,x1,y1,count,mr:new Float64Array(8),pts:null,c0:null,c1:null,axis,split:axis?pts[mid].y:pts[mid].x};
+    n.c0=build(n,pts,lo,mid);n.c1=build(n,pts,mid,hi);
     return n;
   }
   function settle(n){
     for(;n;n=n.parent){
       const m=n.mr;m.fill(0);
-      if(n.pts){for(const p of n.pts)for(let o=0;o<8;o++)if(p.rho[o]>m[o])m[o]=p.rho[o];}
-      else for(let o=0;o<8;o++)m[o]=Math.max(n.c0.mr[o],n.c1.mr[o]);
+      if(n.pts){const pts=n.pts;for(let i=0;i<pts.length;i++){const r=pts[i].rho;for(let o=0;o<8;o++)if(r[o]>m[o])m[o]=r[o];}}
+      else{const a=n.c0.mr,b=n.c1.mr;for(let o=0;o<8;o++)m[o]=a[o]>=b[o]?a[o]:b[o];}
+    }
+  }
+  function settleTree(n){
+    const m=n.mr;
+    if(n.pts){
+      m.fill(0);
+      const pts=n.pts;
+      for(let i=0;i<pts.length;i++){const r=pts[i].rho;for(let o=0;o<8;o++)if(r[o]>m[o])m[o]=r[o];}
+    }else{
+      settleTree(n.c0);settleTree(n.c1);
+      const a=n.c0.mr,b=n.c1.mr;
+      for(let o=0;o<8;o++)m[o]=a[o]>=b[o]?a[o]:b[o];
     }
   }
   // p's nearest points in the octants of mask (and its near points when mask is every octant).
-  function scan(W,p,mask){
-    for(let o=0;o<8;o++)if(mask>>o&1){for(const t of p.out[o]||[])t.ins?.delete(p);p.out[o]=null;p.rho[o]=Infinity;}
-    if(mask===255){for(const t of p.near||[])if(t.near)t.near=t.near.filter(x=>x!==p);p.near=null;}
-    const best=p.rho,x=p.x,y=p.y;
-    const visit=n=>{
+  const scanNodes=[],scanDists=[];
+  function scan(W,p,mask,fresh=false){
+    const best=p.rho,out=p.out,x=p.x,y=p.y,all=mask===255;
+    if(!fresh){
+      for(let o=0;o<8;o++)if(mask>>o&1){
+        const list=out[o];
+        if(list)for(let i=0;i<list.length;i++)list[i].ins?.delete(p);
+        out[o]=null;best[o]=Infinity;
+      }
+      if(all&&p.near){
+        const nl=p.near;
+        for(let i=0;i<nl.length;i++){const t=nl[i];if(t.near)t.near=t.near.filter(z=>z!==p);}
+        p.near=null;
+      }
+    }
+    if(!W.root.count)return;
+    let maxBest=Infinity,minBest=Infinity,sp=0;
+    scanNodes[sp]=W.root;scanDists[sp]=0;sp++;
+    if(all){
+      while(sp>0){
+        sp--;
+        const n=scanNodes[sp],nd=scanDists[sp];
+        if(nd>0){
+          if(nd>maxBest&&nd>=NEAR)continue;
+          if(nd>minBest&&nd>=NEAR){
+            const m=arc(x,y,n);
+            if(!((m&1&&nd<=best[0])||(m&2&&nd<=best[1])||(m&4&&nd<=best[2])||(m&8&&nd<=best[3])||
+                 (m&16&&nd<=best[4])||(m&32&&nd<=best[5])||(m&64&&nd<=best[6])||(m&128&&nd<=best[7])))continue;
+          }
+        }
+        if(n.pts){
+          const pts=n.pts;
+          for(let i=0;i<pts.length;i++){
+            const q=pts[i];
+            if(q===p)continue;
+            const dx=q.x-x,dy=q.y-y,d=dx*dx+dy*dy;
+            if(d<NEAR){(p.near||=[]).push(q);if(!fresh)(q.near||=[]).push(p);continue;}
+            if(d>maxBest)continue;
+            const o=octant(dx,dy),bo=best[o];
+            if(d>bo)continue;
+            if(d<bo){
+              best[o]=d;
+              const lo=out[o];
+              if(lo){lo.length=1;lo[0]=q;}else out[o]=[q];
+              if(d<minBest)minBest=d;
+              if(bo===maxBest){
+                let mb=best[0];
+                if(best[1]>mb)mb=best[1];if(best[2]>mb)mb=best[2];if(best[3]>mb)mb=best[3];
+                if(best[4]>mb)mb=best[4];if(best[5]>mb)mb=best[5];if(best[6]>mb)mb=best[6];if(best[7]>mb)mb=best[7];
+                maxBest=mb;
+              }
+            }else out[o].push(q);
+          }
+          continue;
+        }
+        const a=n.c0,b=n.c1,ac=a.count,bc=b.count;
+        if(!ac&&!bc)continue;
+        if(!ac){
+          const db=boxDist(x,y,b);
+          if(db<=maxBest||db<NEAR){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+        }else if(!bc){
+          const da=boxDist(x,y,a);
+          if(da<=maxBest||da<NEAR){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+        }else{
+          const da=boxDist(x,y,a),db=boxDist(x,y,b);
+          if(da<=db){
+            if(db<=maxBest||db<NEAR){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+            if(da<=maxBest||da<NEAR){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+          }else{
+            if(da<=maxBest||da<NEAR){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+            if(db<=maxBest||db<NEAR){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+          }
+        }
+      }
+      scanNodes.length=0;
+      if(!fresh)for(let o=0;o<8;o++){
+        const list=out[o];
+        if(list)for(let i=0;i<list.length;i++)(list[i].ins||=new Set()).add(p);
+      }
+      return;
+    }
+    while(sp>0){
+      sp--;
+      const n=scanNodes[sp],nd=scanDists[sp];
+      if(nd>0){
+        if(nd>maxBest)continue;
+        const m=arc(x,y,n)&mask;
+        if(!m)continue;
+        let hit=false;
+        for(let o=0;o<8;o++)if((m>>o&1)&&nd<=best[o]){hit=true;break;}
+        if(!hit)continue;
+      }
       if(n.pts){
-        for(const q of n.pts){
+        const pts=n.pts;
+        for(let i=0;i<pts.length;i++){
+          const q=pts[i];
           if(q===p)continue;
           const dx=q.x-x,dy=q.y-y,d=dx*dx+dy*dy;
-          if(d<NEAR){if(mask===255){(p.near||=[]).push(q);(q.near||=[]).push(p);}continue;}
+          if(d<NEAR||d>maxBest)continue;
           const o=octant(dx,dy);
-          if(!(mask>>o&1)||d>best[o])continue;
-          if(d<best[o]){best[o]=d;p.out[o]=[q];}else p.out[o].push(q);
+          if(!(mask>>o&1))continue;
+          const bo=best[o];
+          if(d>bo)continue;
+          if(d<bo){
+            best[o]=d;
+            const lo=out[o];
+            if(lo){lo.length=1;lo[0]=q;}else out[o]=[q];
+            if(bo===maxBest){
+              let mb=0;
+              for(let k=0;k<8;k++)if((mask>>k&1)&&best[k]>mb)mb=best[k];
+              maxBest=mb;
+            }
+          }else out[o].push(q);
         }
-        return;
+        continue;
       }
-      const a=n.c0,b=n.c1,da=boxDist(x,y,a),db=boxDist(x,y,b);
-      if(da<=db){if(useful(a,da))visit(a);if(useful(b,db))visit(b);}
-      else{if(useful(b,db))visit(b);if(useful(a,da))visit(a);}
-    };
-    const useful=(n,d)=>{
-      if(!n.count)return false;
-      if(d<NEAR&&mask===255)return true;
-      const m=arc(x,y,n)&mask;
-      for(let o=0;o<8;o++)if(m>>o&1&&d<=best[o])return true;
-      return false;
-    };
-    if(W.root.count)visit(W.root);
-    for(let o=0;o<8;o++)if(mask>>o&1)for(const t of p.out[o]||[])(t.ins||=new Set()).add(p);
+      const a=n.c0,b=n.c1,ac=a.count,bc=b.count;
+      if(!ac&&!bc)continue;
+      if(!ac){
+        const db=boxDist(x,y,b);
+        if(db<=maxBest){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+      }else if(!bc){
+        const da=boxDist(x,y,a);
+        if(da<=maxBest){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+      }else{
+        const da=boxDist(x,y,a),db=boxDist(x,y,b);
+        if(da<=db){
+          if(db<=maxBest){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+          if(da<=maxBest){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+        }else{
+          if(da<=maxBest){scanNodes[sp]=a;scanDists[sp]=da;sp++;}
+          if(db<=maxBest){scanNodes[sp]=b;scanDists[sp]=db;sp++;}
+        }
+      }
+    }
+    scanNodes.length=0;
+    for(let o=0;o<8;o++)if(mask>>o&1){
+      const list=out[o];
+      if(list)for(let i=0;i<list.length;i++)(list[i].ins||=new Set()).add(p);
+    }
   }
   function plant(W,p){
     let n=W.root;
@@ -415,7 +785,7 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const [p,mask] of again){scan(W,p,mask);leaves.add(p.leaf);}
     for(const n of leaves)if(n)settle(n);
   }
-  function linkOf(e,net){return {net,from:e.p.a.at,to:e.q.a.at,fromId:e.p.a.id,toId:e.q.a.id,fromLabel:e.p.a.label,toLabel:e.q.a.label,distance:Math.sqrt(e.d)};}
+  function linkOf(e,net){normEnds(e);return {net,from:e.p.a.at,to:e.q.a.at,fromId:e.p.a.id,toId:e.q.a.id,fromLabel:e.p.a.label,toLabel:e.q.a.label,distance:Math.sqrt(e.d)};}
   function listAt(W,e){
     let lo=0,hi=W.list.length;
     while(lo<hi){const mid=lo+hi>>1;if(weigh(W.list[mid],e)<0)lo=mid+1;else hi=mid;}
@@ -444,31 +814,54 @@ globalThis.WaffleConnectivityLive = (() => {
     unwire(W,m);wire(W,e);return true;
   }
   const finite=a=>Number.isFinite(a.at[0])&&Number.isFinite(a.at[1]);
-  function point(W,a,V){
-    const p={a,x:a.at[0],y:a.at[1],V,leaf:null,slot:0,rho:[Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity],out:[null,null,null,null,null,null,null,null],near:null,ins:null,fresh:false,dead:false};
-    W.at.set(a,p);
+  function point(W,a,V,track=true){
+    const p={a,x:a.at[0],y:a.at[1],V,leaf:null,slot:0,rho:[Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity,Infinity],out:[null,null,null,null,null,null,null,null],near:null,ins:null,jk:null,fresh:false,dead:false};
+    if(track)W.at.set(a,p);
     return p;
   }
-  function vertex(W,g,anchors){
-    const V={g,pts:[],node:lct(null),adj:new Set(),dead:false,claimed:false,k:0,stamp:null,walk:0};
-    for(const a of anchors)V.pts.push(point(W,a,V));
+  function vertex(W,g,anchors,ready=true){
+    const V={g,pts:new Array(anchors.length),node:ready?lct(null):null,adj:ready?new Set():null,dead:false,claimed:false,k:0,stamp:null,walk:0};
+    for(let i=0;i<anchors.length;i++)V.pts[i]=point(W,anchors[i],V,ready);
     return V;
   }
   const pairsOut=(p,sink)=>{for(const list of p.out)if(list)for(const q of list)if(q.V!==p.V)sink(q);if(p.near)for(const q of p.near)if(q.V!==p.V)sink(q);};
   // The tree from nothing: islands is [[island, anchors], ...]; false when an anchor is not finite.
   function wiresFrom(name,islands){
-    const W=wires(name),pts=[];
-    for(const [g,anchors] of islands){if(!anchors.every(finite))return false;const V=vertex(W,g,anchors);W.isl.set(g,V);for(const p of V.pts)pts.push(p);}
-    W.root=build(null,pts.slice());
-    for(const p of pts)scan(W,p,255);
-    const leaves=new Set(pts.map(p=>p.leaf));for(const n of leaves)settle(n);
+    const W=wires(name),vk=islands.length,verts=new Array(vk),pts=[];
+    for(let ii=0;ii<vk;ii++){
+      const [g,anchors]=islands[ii];
+      for(let j=0;j<anchors.length;j++)if(!finite(anchors[j]))return false;
+      const V=vertex(W,g,anchors,false);V.k=ii;verts[ii]=V;
+      for(let j=0;j<V.pts.length;j++)pts.push(V.pts[j]);
+    }
+    W.verts=verts;
+    W.root=build(null,pts.slice(),0,pts.length);
+    for(let i=0;i<pts.length;i++)scan(W,pts[i],255,true);
     const pairs=[];
-    for(const p of pts)pairsOut(p,q=>{if(cmp(p.a.key,q.a.key)<0)pairs.push(pairOf(p,q));});
+    for(let i=0;i<pts.length;i++){
+      const p=pts[i],px=p.x,py=p.y,pV=p.V,out=p.out;
+      for(let o=0;o<8;o++){
+        const list=out[o];
+        if(!list)continue;
+        for(let j=0;j<list.length;j++){
+          const q=list[j];
+          if(q.V===pV)continue;
+          if(px<q.x||(px===q.x&&(py<q.y||(py===q.y&&cmp(p.a.key,q.a.key)<0))))pairs.push(pairOf(p,q));
+        }
+      }
+      const near=p.near;
+      if(near)for(let j=0;j<near.length;j++){
+        const q=near[j];
+        if(q.V===pV)continue;
+        if(px<q.x||(px===q.x&&(py<q.y||(py===q.y&&cmp(p.a.key,q.a.key)<0))))pairs.push(pairOf(p,q));
+      }
+    }
     pairs.sort(weigh);
-    const V=[...W.isl.values()];V.forEach((v,k)=>v.k=k);
-    const u=sets(V.length);
-    for(const e of pairs)if(u.join(e.p.V.k,e.q.V.k))wire(W,e);
-    W.links=W.list.map(e=>e.link=linkOf(e,name));
+    const need=vk-1,u=sets(vk),list=W.list;
+    for(let i=0;i<pairs.length&&list.length<need;i++){const e=pairs[i];if(u.join(e.p.V.k,e.q.V.k))list.push(e);}
+    const links=new Array(list.length);
+    for(let i=0;i<list.length;i++){const e=list[i];links[i]=e.link=linkOf(e,name);}
+    W.links=links;
     return W;
   }
   // The islands of `touched` went, changed or came: island -> anchors now, or null when it left.
@@ -476,6 +869,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // finite (W is then left as it was: the net is solved whole).
   function rewired(W,touched){
     for(const [,anchors] of touched)if(anchors&&!anchors.every(finite))return null;
+    if(!W.ready)prepareWireEdit(W);
     // An island that changed keeps its vertex, and so its wires: one still here under its name, or
     // the one that held most of a new island's anchors (an island found again after an edit).
     const olds=new Set(),plan=[];
@@ -529,7 +923,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // same weight and key): the airwires stand, and the new wires take the old ones' airwires.
     if(made.size===cut.length){
       const now=[...made].sort(weigh);cut.sort(weigh);
-      if(now.every((e,k)=>e.d===cut[k].d&&keyOf(e)===keyOf(cut[k])&&sameLink(linkOf(e,W.name),cut[k].link))){now.forEach((e,k)=>e.link=cut[k].link);return false;}
+      if(now.every((e,k)=>e.d===cut[k].d&&sameKey(e,cut[k])&&sameLink(linkOf(e,W.name),cut[k].link))){now.forEach((e,k)=>e.link=cut[k].link);return false;}
     }
     W.links=W.list.map(e=>e.link||=linkOf(e,W.name));
     return true;
@@ -610,7 +1004,11 @@ globalThis.WaffleConnectivityLive = (() => {
   const groupOf=g=>g.top||g;
   function group(N,key){
     const ents=new Set();let pads=0;
-    for(const g of key.isl||[key])for(const e of g.ents)if(e.net===N.name){ents.add(e);if(e.kind==="pad")pads++;}
+    if(key.isl){
+      for(let i=0;i<key.isl.length;i++)for(const e of key.isl[i].ents)if(e.net===N.name){ents.add(e);if(e.kind==="pad")pads++;}
+    }else{
+      for(const e of key.ents)if(e.net===N.name){ents.add(e);if(e.kind==="pad")pads++;}
+    }
     N.groups.set(key,{ents,pads});
   }
   // A contact runs through a net tie's copper (net-ties.js skips): one end is a tie's bridge, or both
@@ -657,22 +1055,25 @@ globalThis.WaffleConnectivityLive = (() => {
   function addPart(K,e){let l=K.parts.get(e.tie.tie);if(!l)K.parts.set(e.tie.tie,l=new Set());l.add(e);}
   function dropPart(K,e){const l=K.parts.get(e.tie.tie);if(l){l.delete(e);if(!l.size)K.parts.delete(e.tie.tie);}}
   // From a whole assembly: roots (root -> entities) holds every island, shortOf the shorted ones'
-  // states (connectivity.js shortState); rows are the result's nets, in name order. ties: the net ties' answer
-  // ({comps: solveTies' with their tops (lists of roots), count, allowed}), or null.
-  function keep(roots,shortOf,shorts,totals,air,rows,ties){
+  // states (connectivity.js shortState); names are the board's net names in order. ties: the net ties'
+  // answer ({comps: solveTies' with their tops (lists of roots), count, allowed}), or null.
+  // Yields periodically so building kept islands on a large board never blocks a frame.
+  function* keepSteps(roots,shortOf,shorts,totals,names,ties,current){
     const K={parts:new Map(),comp:new Map(),allowed:ties?ties.allowed:[],count:ties?ties.count:0};
-    const kept={nets:new Map(),names:rows.map(row=>row.name),shorted:new Set(),shorts,ties:K,...totals};
+    const kept={nets:new Map(),names,shorted:new Set(),shorts,ties:K,...totals};
     const island=new Map();
+    let work=0;
     for(const [root,members] of roots){
       const g={ents:new Set(members),net:"",short:null,top:null,ties:null,dead:false};island.set(root,g);
-      for(const e of members){e.g=g;if(e.tie)addPart(K,e);if(e.net){if(!g.net)g.net=e.net;tally(netOf(kept,e.net),e,1);}}
+      for(let i=0;i<members.length;i++){const e=members[i];e.g=g;if(e.tie)addPart(K,e);if(e.net){if(!g.net)g.net=e.net;tally(netOf(kept,e.net),e,1);}}
       const S=shortOf.get(root);
       if(S){
         const keys=new Set();let dup=false;
-        for(const e of members){if(keys.has(e.key)){dup=true;break;}keys.add(e.key);}
+        for(let i=0;i<members.length;i++){const e=members[i];if(keys.has(e.key)){dup=true;break;}keys.add(e.key);}
         S.dup=dup;g.short=S;kept.shorted.add(g);
         for(const name of S.names)kept.nets.get(name).shorted++;
       }
+      if((++work&2047)===0){yield;if(!current())return null;}
     }
     const tops=[];
     if(ties)for(const s of ties.comps){
@@ -682,15 +1083,58 @@ globalThis.WaffleConnectivityLive = (() => {
       for(const list of s.tops){const isl=list.map(r=>island.get(r)),h={isl,net:isl[0].net,comp};for(const g of isl)g.top=h;comp.tops.push(h);tops.push(h);}
       for(const row of s.shorts)for(const name of row.nets){const N=kept.nets.get(name);if(N)N.tieShorts++;}
     }
+    work=0;
     for(const g of island.values()){
       if(g.short)for(const name of g.short.names)group(kept.nets.get(name),g);
       else if(g.net&&!g.top)group(kept.nets.get(g.net),g);
+      if((++work&2047)===0){yield;if(!current())return null;}
     }
     for(const h of tops)group(kept.nets.get(h.net),h);
-    for(const row of rows){const N=kept.nets.get(row.name),a=air.get(row.name);N.links=a.links;N.islands=a.islands.length;N.row=row;}
     return kept;
   }
   const sameWires=(a,b)=>a.length===b.length&&JSON.stringify(a)===JSON.stringify(b);
+  // Kept airwires for a whole assembly: builds each multi-island net's kept tree once and takes its
+  // airwires directly from that tree (falling back to airwireEdges only for pinned or non-finite nets).
+  function* wireKeptSteps(keeping,c,names,groups,same,air,nets,airwires,current){
+    const todo=[];
+    let made=0;
+    for(let k=0;k<names.length;k++){
+      const name=names[k],N=keeping.nets.get(name),prev=c.air.get(name),reused=same(groups[k],prev?.islands);
+      if(!N.pins&&N.groups.size>=2){
+        const W=treeOf(N);
+        if(W){
+          N.wires=W;
+          N.links=reused?prev.links:W.links;
+          W.links=N.links;
+          N.islands=N.groups.size;
+          air.set(name,reused?prev:{islands:groups[k],links:N.links});
+        }else if(reused){N.links=prev.links;N.islands=groups[k].length;air.set(name,prev);}
+        else todo.push(k);
+        if((made+=N.groups.size)>=256){made=0;yield;if(!current())return false;}
+      }else if(!N.pins){
+        N.links=reused?prev.links:[];
+        N.islands=groups[k].length;
+        air.set(name,reused?prev:{islands:groups[k],links:N.links});
+      }else if(reused){N.links=prev.links;N.islands=groups[k].length;air.set(name,prev);}
+      else todo.push(k);
+    }
+    for(let start=0;start<todo.length;start+=8){
+      const group=todo.slice(start,start+8);
+      const batch=globalThis.WaffleEngine?.airwires?.(group.map(k=>groups[k]),group.map(k=>names[k]));
+      for(const [j,k] of group.entries()){
+        const name=names[k],links=batch?batch[j]:airwireEdges(groups[k],name),N=keeping.nets.get(name);
+        N.links=links;N.islands=groups[k].length;
+        air.set(name,{islands:groups[k],links});
+      }
+      if(start+8<todo.length){yield;if(!current())return false;}
+    }
+    for(let k=0;k<names.length;k++){
+      const N=keeping.nets.get(names[k]),row=N.row=rowOf(N);
+      nets.push(row);
+      for(let j=0;j<N.links.length;j++)airwires.push(N.links[j]);
+    }
+    return true;
+  }
   // The airwires of the nets in `dirty` again, each from its islands as they are now. A net with
   // nothing left on the board leaves. Returns whether any wire changed.
   // The anchors of an island of a net, as airwireEdges takes them: its pads', else every entity's.
@@ -1147,7 +1591,8 @@ globalThis.WaffleConnectivityLive = (() => {
     if(c&&(c.cutouts!==cutouts||c.tieModule!==ties))c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
+      const grid=new Map();
+      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid,grids:[grid],occ:null,maxLevel:0,big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);
@@ -1256,8 +1701,9 @@ globalThis.WaffleConnectivityLive = (() => {
       if(r.defId!==undefined){let l=c.byDef.get(r.defId);if(!l)c.byDef.set(r.defId,l=new Set());l.add(i);}
     };
     let scanned=0;
+    const scanChunk=cutouts?CUTOUT_CHUNK:512;
     for(const i of local?touched:doc.items){
-      if(scanned&&scanned%chunk===0){yield;if(!current())return;}
+      if(scanned&&scanned%scanChunk===0){yield;if(!current())return;}
       scanned++;
       if(seen?.has(i)){drop();return null;}
       seen?.add(i);
@@ -1325,6 +1771,7 @@ globalThis.WaffleConnectivityLive = (() => {
       let area=0,count=0;
       for(const r of c.pend)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
       c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
+      if(count>chunk){yield;if(!current())return;}
     }
     n=0;
     const allRecs=local?(c.artwork.length?[...c.items.values(),...c.artwork]:c.items.values()):order;
@@ -1471,44 +1918,41 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     yield;
     if(!current())return;
-    // Airwires: only nets whose islands changed are solved again.
+    // Airwires: only nets whose islands changed are solved again. When the pass keeps islands and
+    // per-net airwire trees (`canKeep`), each multi-island net builds its kept tree once and takes its
+    // airwires from that tree instead of solving the MST twice (airwireEdges + wiresFrom).
     // Unplated lands: groups are the ratsnest's terminals (connectivity.js terminals()); the counts take every island.
-    const names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g),todo=[];
+    const names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g);
     const same=(a,b)=>{if(!b||a.length!==b.length)return false;for(let k=0;k<a.length;k++){const x=a[k],y=b[k];if(x.length!==y.length)return false;for(let j=0;j<x.length;j++)if(x[j]!==y[j])return false;}return true;};
-    const air=new Map();
-    names.forEach((name,k)=>{const prev=c.air.get(name);if(same(groups[k],prev?.islands))air.set(name,prev);else todo.push(k);});
-    for(let start=0;start<todo.length;start+=8){
-      const group=todo.slice(start,start+8);
-      const batch=globalThis.WaffleEngine?.airwires?.(group.map(k=>groups[k]),group.map(k=>names[k]));
-      for(const [j,k] of group.entries())air.set(names[k],{islands:groups[k],links:batch?batch[j]:airwireEdges(groups[k],names[k])});
-      if(start+8<todo.length){yield;if(!current())return;}
-    }
-    const nets=[],airwires=[];let count=0;
-    for(const [k,name] of names.entries()){
-      const islands=groups[k];let pads=0,tracks=0,vias=0;
-      for(const g of all[k])for(const i of g){
-        if(i.kind==="pad"){if(!i.twin)pads++;}else if(i.kind==="track")tracks++;else if(i.kind==="via")vias++;
-        if(++count%CHUNK===0){yield;if(!current())return;}
+    const air=new Map(),canKeep=!artwork.length&&delta?.seq!=null&&outer!=null&&(!linked||based);
+    let keeping=null;
+    const nets=[],airwires=[];
+    if(canKeep){
+      keeping=yield* keepSteps(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},names,tied,current);
+      if(!keeping||!(yield* wireKeptSteps(keeping,c,names,groups,same,air,nets,airwires,current)))return;
+    }else{
+      const todo=[];
+      names.forEach((name,k)=>{const prev=c.air.get(name);if(same(groups[k],prev?.islands))air.set(name,prev);else todo.push(k);});
+      for(let start=0;start<todo.length;start+=8){
+        const group=todo.slice(start,start+8);
+        const batch=globalThis.WaffleEngine?.airwires?.(group.map(k=>groups[k]),group.map(k=>names[k]));
+        for(const [j,k] of group.entries())air.set(names[k],{islands:groups[k],links:batch?batch[j]:airwireEdges(groups[k],names[k])});
+        if(start+8<todo.length){yield;if(!current())return;}
       }
-      const links=air.get(name).links;
-      nets.push({name,pads,tracks,vias,islands:islands.length,missing:links.length,shorted:shorted.has(name)});
-      for(const l of links)airwires.push(l);
+      let count=0;
+      for(const [k,name] of names.entries()){
+        const islands=groups[k];let pads=0,tracks=0,vias=0;
+        for(const g of all[k])for(const i of g){
+          if(i.kind==="pad"){if(!i.twin)pads++;}else if(i.kind==="track")tracks++;else if(i.kind==="via")vias++;
+          if(++count%CHUNK===0){yield;if(!current())return;}
+        }
+        const links=air.get(name).links;
+        nets.push({name,pads,tracks,vias,islands:islands.length,missing:links.length,shorted:shorted.has(name)});
+        for(const l of links)airwires.push(l);
+      }
     }
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
-    const keeping=!artwork.length&&delta?.seq!=null&&outer!=null&&(!linked||based)?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied):null;
-    // Each net's airwire tree (kept airwires above), made with the islands: the first edit of a net then
-    // costs what it changed, not the tree of the whole net (a net whose lands are joined into terminals
-    // first is solved whole each time, and copper of one island waits for the edit that splits it).
-    if(keeping){
-      let made=0;
-      for(const N of keeping.nets.values()){
-        if(N.pins||N.groups.size<2)continue;
-        const W=treeOf(N);
-        if(W){W.links=N.links;N.wires=W;}
-        if((made+=N.groups.size)>CHUNK){made=0;yield;if(!current())return;}
-      }
-    }
     const out={nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.contacts},sourceNotes,...(tied?{ties:tied.allowed}:{})};
     if(!based||!readsPours())return publish(out,keeping);
     if(cutouts){yield NEXT_TASK;if(!current())return;}

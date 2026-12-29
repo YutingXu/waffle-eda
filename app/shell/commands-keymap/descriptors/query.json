@@ -1,6 +1,6 @@
 {
   "feature": "query",
-  "title": "Design Queries",
+  "title": "Design queries",
   "modules": {
     "editor": [
       "WaffleQueryService"
@@ -12,7 +12,7 @@
   "commands": [
     {
       "id": "plan",
-      "title": "Plan Design Query",
+      "title": "Plan design query",
       "kind": "read",
       "properties": {
         "source": {
@@ -50,7 +50,7 @@
     },
     {
       "id": "search",
-      "title": "Run Design Query",
+      "title": "Run design query",
       "kind": "read",
       "replayable": true,
       "properties": {
@@ -132,7 +132,7 @@
     },
     {
       "id": "count",
-      "title": "Count Design Query Matches",
+      "title": "Count design query matches",
       "kind": "read",
       "properties": {
         "source": {
@@ -170,14 +170,14 @@
     },
     {
       "id": "list-saved",
-      "title": "List Saved Queries",
+      "title": "List saved queries",
       "kind": "read",
       "properties": {},
       "required": []
     },
     {
       "id": "get-saved",
-      "title": "Read Saved Query",
+      "title": "Read saved query",
       "kind": "read",
       "properties": {
         "id": {
@@ -193,7 +193,7 @@
     },
     {
       "id": "save-query",
-      "title": "Save Design Query",
+      "title": "Save design query",
       "kind": "edit",
       "properties": {
         "id": {
@@ -252,7 +252,7 @@
     },
     {
       "id": "delete-saved",
-      "title": "Delete Saved Query",
+      "title": "Delete saved query",
       "kind": "edit",
       "properties": {
         "id": {
@@ -268,7 +268,7 @@
     },
     {
       "id": "rule-applicability",
-      "title": "Show What This Rule Applies To",
+      "title": "Show what this rule applies to",
       "kind": "read",
       "properties": {
         "id": {
@@ -317,7 +317,7 @@
     },
     {
       "id": "lint",
-      "title": "Lint Design Query",
+      "title": "Lint design query",
       "kind": "read",
       "properties": {
         "source": {

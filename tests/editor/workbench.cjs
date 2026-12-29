@@ -123,7 +123,7 @@ async function main(){
   act("redo");assert.equal(activeName(),"Schematic 2");act("redo");assert.equal(activeName(),"Power");
   projectCommand("add-pcb");assert.equal(get('dialog[open] input').value,"PCB layout 1");acceptName("Carrier");
   assert.equal(activeName(),"Carrier");assert.equal(get("#doc-kind").textContent,"Board layout");assert.equal(get("#grid-value").textContent,"Grid 0.25 mm");
-  const perimeterAction=()=>all("#inspector > section button").find(button=>button.textContent==="Enter Coordinates…");
+  const perimeterAction=()=>all("#inspector > section button").find(button=>button.textContent==="Enter coordinates…");
   assert.ok(perimeterAction(),"A blank board offers typed coordinates directly in Properties");
   perimeterAction().click();
   const perimeter=[[0,0],[26,0],[24,14],[0,14]];

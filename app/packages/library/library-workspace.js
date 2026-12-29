@@ -93,7 +93,7 @@ globalThis.WaffleLibraryView = (() => {
 
     // Centre toolbar (shared K.toolbar + K.search + K.chips + New actionMenu)
     const searchWrap = k.search({
-      placeholder: "Search name, value, package, MPN…",
+      placeholder: "Search name, value, package, MPN",
       label: "Search library workspace",
       value: S.query,
       onInput: val => { cancelIntent(); S.query = val; render(); }
@@ -106,8 +106,7 @@ globalThis.WaffleLibraryView = (() => {
       pressed: false,
       onToggle: on => { S.kindFilter = on ? "footprint" : "all"; chipSym.setAttribute("aria-pressed", "false"); render(); }
     });
-    const newBtn = k.button("New", {title: "Create a symbol, footprint or run a wizard"});
-    G.WaffleNavCommon?.actionMenu?.(newBtn, () => [
+    const newBtn = k.menuButton("New", () => [
       // `action` shows the command's key from WaffleKeymap; `run` still opens the editor as a tab.
       {label: "New symbol…", action: "symbol-editor", run: () => api.openSymbolEditor(ctx, null, {asTab: true})},
       {label: "New footprint…", run: () => api.openFootprintEditor(ctx, null, {asTab: true})},
@@ -289,15 +288,6 @@ globalThis.WaffleLibraryView = (() => {
         placeEntry, currentKind, info: m => ctx.info?.(m)
       }));
     }, {rowHeight: 24, overscan: 12});
-
-    // Keep row i in view below the sticky header (WaffleWindowedTable's scrollTo leaves room for one row only).
-    function scrollToRow(i) {
-      const rowH = windowed.rowHeight(), head = thead.getBoundingClientRect().height || 0, view = tableWrap.clientHeight;
-      const y = tbody.getBoundingClientRect().top - tableWrap.getBoundingClientRect().top + tableWrap.scrollTop + i * rowH;
-      if (y - head < tableWrap.scrollTop) tableWrap.scrollTop = Math.max(0, y - head);
-      else if (y + rowH > tableWrap.scrollTop + view) tableWrap.scrollTop = y + rowH - view;
-      windowed.refresh();
-    }
 
     function select(id) {
       if (S.selected === id) return;
@@ -517,7 +507,7 @@ globalThis.WaffleLibraryView = (() => {
         table.hidden = false;
         emptySlot.hidden = true;
         windowed.refresh(flatRows);
-        if (scrollTo != null) scrollToRow(scrollTo);
+        if (scrollTo != null) windowed.scrollTo(scrollTo);
       }
 
       const placedTotal = entries.filter(e => e.used > 0).length;
@@ -566,7 +556,7 @@ globalThis.WaffleLibraryView = (() => {
         for (let i = idx + dir; i >= 0 && i < S.rows.length; i += dir) {
           if (S.rows[i].type === "item") {
             select(S.rows[i].def.id);
-            scrollToRow(i);
+            windowed.scrollTo(i);
             return;
           }
         }
@@ -624,7 +614,7 @@ globalThis.WaffleLibraryView = (() => {
       if (lib || inProject) S.reveal = {id: def.id, source: S.source};
       clearFilters();
       if (S.lib?.unopened) api.folderUI(u => u.restore([S.lib.folder]));
-      if (!lib && !inProject) ctx.info?.((def.name || def.id) + " is a built-in part. Place it from Quick Place; it is listed here once placed.");
+      if (!lib && !inProject) ctx.info?.((def.name || def.id) + " is a built-in part. Place it from Quick place; it is listed here once placed.");
     }
 
     return {

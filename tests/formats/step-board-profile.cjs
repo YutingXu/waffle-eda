@@ -241,7 +241,8 @@ function strokeHit(film, width, point) {
       assert.deepEqual(points.map(point => strokeHit(film, width, point)), occupied, name + " " + ext + " occupancy");
     }
     const options = {components: false, copper: true};
-    const stepData = STEP.build(native, board, options).data, exported = WaffleSTEPImport.tessellate(stepData);
+    // Each of these designs has a board of its own, and the file names it.
+    const stepData = STEP.build(native, board, options).data.replace(board.id, "board"), exported = WaffleSTEPImport.tessellate(stepData);
     assert.deepEqual(points.map(point => meshContains(exported, point)), occupied, name + " STEP copper cap");
     if (name === "authored arc") authoredStep = stepData;
     if (name === "dense projection") assert.equal(stepData, authoredStep, "stored sampling does not affect exact STEP output");

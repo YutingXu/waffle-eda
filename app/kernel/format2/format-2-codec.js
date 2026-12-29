@@ -2,164 +2,83 @@
 // Canonical Format 2.0 bytes and immutable, byte-indexed owner rows.
 globalThis.WaffleFormat2 = (() => {
   const FORMAT = "2.0";
-  const tableFeature = "notebook.table.v1";
-  const tableKinds = new Set(["notebookTable","tableRow","tableColumn","tableCell","tableMerge"]);
-  function withTable(header, enabled) {
-    const required = header.requires || [], already = required.includes(tableFeature);
-    if (enabled === already) return header;
-    if (!["schematic","project"].includes(header.kind) || !["2.0","2.1"].includes(header.formatVersion) ||
-        header.compatibleWith !== undefined ||
-        enabled && header.formatVersion==="2.1" && !required.length && header.kind!=="project")
-      throw new FormatError("unsupported-version","The existing owner format cannot safely change its table feature.");
-    const next = {...header,requires:enabled ? [...required,tableFeature].sort(compare) : required.filter(f => f !== tableFeature)};
-    const readerRequires = {...next.readerRequires};
-    if (enabled) {
-      next.formatVersion = "2.1";
-      if (header.formatVersion === "2.1" && !required.length) next.tableBaseVersion = "2.1";
-      if (own(header, "requires")) readerRequires[tableFeature] = "2.1";
-    } else {
-      delete readerRequires[tableFeature];
-      if (!next.requires.length) {
-        // Apricot emitted both forms. Retain the old header's spelling across an upgrade and Undo.
-        if (!own(header.readerRequires ?? {}, tableFeature)) delete next.requires;
-        next.formatVersion = header.tableBaseVersion ?? FORMAT;
-      }
-      delete next.tableBaseVersion;
-    }
-    if (Object.keys(readerRequires).length) next.readerRequires = readerRequires;
-    else delete next.readerRequires;
-    return next;
-  }
-  function tableReference(reference, file) {
-    const enabled = file.header.requires?.includes(tableFeature) === true;
-    if ((reference.requires?.includes(tableFeature) === true) === enabled) return reference;
-    const next = {...reference}, required = (next.requires ?? []).filter(feature => feature !== tableFeature);
-    if (enabled) required.push(tableFeature);
-    if (required.length) next.requires = required.sort(compare);
-    else delete next.requires;
-    return next;
-  }
+  const tableFeature = "notebook.table.v1", tableKinds = new Set(["notebookTable", "tableRow", "tableColumn", "tableCell", "tableMerge"]);
   const documentSuffix = Object.freeze({schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel"});
   const documentKinds = new Set([...Object.keys(documentSuffix), "library"]);
-  const manifestAdditions = Object.freeze({savedQuery:1, link:1, linkAnchor:1, savedView:1, slide:1,
-    datasheetRef:1, datasheetAnnotation:1});
-  const continuationFeature = "continuation-parts-v1";
-  const headerLimit = 64 * 1024;
+  const manifestAdditions = Object.freeze({savedQuery:1, link:1, linkAnchor:1, savedView:1, slide:1, datasheetRef:1, datasheetAnnotation:1});
+  const continuationFeature = "continuation-parts-v1"; const headerLimit = 64 * 1024;
   const headerStringFields = new Set(["kind", "id", "formatVersion", "compatibleWith", "tableBaseVersion"]);
   const headerFields = new Set([...headerStringFields, "requires", "readerRequires"]);
   const headerKinds = Object.freeze(["project", ...Object.keys(documentSuffix), "library", "block", "snapshot", "import-index"]);
   const fileKinds = new Set(headerKinds);
-  const digestRE = /^[0-9a-f]{64}$/;
-  const ascii = /^[\x00-\x7f]*$/;
-  const escapedOrNonASCII = /[\u0000-\u001f\\\u007f-\uffff]/;
-  const encoded = () => new TextEncoder();
-  const stored = new WeakMap();
-  const own = (obj, key) => Object.hasOwn(obj, key);
-  const object = value => value !== null && typeof value === "object" && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  const digestRE = /^[0-9a-f]{64}$/, ascii = /^[\x00-\x7f]*$/, escapedOrNonASCII = /[\u0000-\u001f\\\u007f-\uffff]/;
+  const enc = new TextEncoder(), stored = new WeakMap(), own = (obj, k) => Object.hasOwn(obj, k);
+  const object = v => v !== null && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  class FormatError extends Error { constructor(code, message) { super(message); this.name = "FormatError"; this.code = code; } }
+  const invalid = m => { throw new FormatError("invalid-format", m); }, readonly = m => { throw new FormatError("read-only-format", m); };
 
-  class FormatError extends Error {
-    constructor(code, message) { super(message); this.name = "FormatError"; this.code = code; }
+  function withTable(header, enabled) {
+    const req = header.requires || [], already = req.includes(tableFeature);
+    if (enabled === already) return header;
+    if (!["schematic", "project"].includes(header.kind) || !["2.0", "2.1"].includes(header.formatVersion) || header.compatibleWith !== undefined || enabled && header.formatVersion === "2.1" && !req.length && header.kind !== "project")
+      throw new FormatError("unsupported-version", "The existing owner format cannot safely change its table feature.");
+    const next = {...header, requires: enabled ? [...req, tableFeature].sort(compare) : req.filter(f => f !== tableFeature)}, rr = {...next.readerRequires};
+    if (enabled) { next.formatVersion = "2.1"; if (header.formatVersion === "2.1" && !req.length) next.tableBaseVersion = "2.1"; if (own(header, "requires")) rr[tableFeature] = "2.1"; }
+    else { delete rr[tableFeature]; if (!next.requires.length) { if (!own(header.readerRequires ?? {}, tableFeature)) delete next.requires; next.formatVersion = header.tableBaseVersion ?? FORMAT; } delete next.tableBaseVersion; }
+    if (Object.keys(rr).length) next.readerRequires = rr; else delete next.readerRequires;
+    return next;
   }
-  function invalid(message) { throw new FormatError("invalid-format", message); }
-  function readonly(message) { throw new FormatError("read-only-format", message); }
-
-  // UTF-8 byte order agrees with Unicode scalar order for valid strings.
+  function tableReference(ref, file) {
+    const enabled = file.header.requires?.includes(tableFeature) === true;
+    if ((ref.requires?.includes(tableFeature) === true) === enabled) return ref;
+    const next = {...ref}, req = (next.requires ?? []).filter(f => f !== tableFeature); if (enabled) req.push(tableFeature);
+    if (req.length) next.requires = req.sort(compare); else delete next.requires; return next;
+  }
   function compare(a, b) {
     if (a === b) return 0;
-    const minLen = a.length < b.length ? a.length : b.length;
-    let surrogate = false;
-    for (let i = 0; i < minLen; i++) {
-      const ac = a.charCodeAt(i), bc = b.charCodeAt(i);
-      if (ac === bc) continue;
-      if (ac < 0xd800 && bc < 0xd800) return ac < bc ? -1 : 1;
-      surrogate = true;
-      break;
-    }
-    if (!surrogate) return a.length < b.length ? -1 : 1;
-    for (let ai = 0, bi = 0; ai < a.length && bi < b.length;) {
-      const ac = a.codePointAt(ai), bc = b.codePointAt(bi);
-      if (ac !== bc) return ac < bc ? -1 : 1;
-      ai += ac > 0xffff ? 2 : 1;
-      bi += bc > 0xffff ? 2 : 1;
-    }
+    const n = a.length < b.length ? a.length : b.length; let surr = false;
+    for (let i = 0; i < n; i++) { const ac = a.charCodeAt(i), bc = b.charCodeAt(i); if (ac === bc) continue; if (ac < 0xd800 && bc < 0xd800) return ac < bc ? -1 : 1; surr = true; break; }
+    if (!surr) return a.length < b.length ? -1 : 1;
+    for (let ai = 0, bi = 0; ai < a.length && bi < b.length;) { const ac = a.codePointAt(ai), bc = b.codePointAt(bi); if (ac !== bc) return ac < bc ? -1 : 1; ai += ac > 0xffff ? 2 : 1; bi += bc > 0xffff ? 2 : 1; }
     return a.length < b.length ? -1 : 1;
   }
-  const keyRank = key => key === "kind" ? 0 : key === "formatVersion" ? 1 : key === "id" ? 2 : 3;
-  function keyOrder(a, b) { return keyRank(a) - keyRank(b) || compare(a, b); }
-  // An object's keys in their written order. Most records have them in it already, and a sort makes copies.
-  function writtenKeys(value) {
-    const keys = Object.keys(value);
-    for (let i = 1; i < keys.length; i++) if (keyOrder(keys[i - 1], keys[i]) > 0) return keys.sort(keyOrder);
-    return keys;
-  }
-  // Text can reach a save with half of a surrogate pair: an importer that decodes damaged UTF-16, a cut by
-  // code unit, or a client's JSON escape. UTF-8 cannot hold it, so it is written as U+FFFD rather than
-  // refusing the whole save; textRepairs() counts the replacements for the save report.
+  const keyRank = k => k === "kind" ? 0 : k === "formatVersion" ? 1 : k === "id" ? 2 : 3, keyOrder = (a, b) => keyRank(a) - keyRank(b) || compare(a, b);
+  const writtenKeys = val => { const ks = Object.keys(val); for (let i = 1; i < ks.length; i++) if (keyOrder(ks[i - 1], ks[i]) > 0) return ks.sort(keyOrder); return ks; };
   let repairs = 0;
-  const textRepairs = () => repairs;
-  const textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
-  const SURROGATE_UNIT = /[\ud800-\udfff]/;
-  const repaired = value => SURROGATE_UNIT.test(value) && /[\ud800-\udfff]/u.test(value) ? value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : value;
-  function quote(value) {
-    if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/u.test(value)) return '"' + value + '"';
-    value = repaired(value);
-    if (!/["\\\u0000-\u001f\u2028\u2029]/.test(value)) return '"' + value + '"';
-    return '"' + value.replace(/["\\\u0000-\u001f\u2028\u2029]/g, ch => {
-      if (ch === '"' || ch === "\\") return "\\" + ch;
-      return "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0");
-    }) + '"';
+  const textRepairs = () => repairs, textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
+  const repaired = v => /[\ud800-\udfff]/.test(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : v;
+  function quote(v) {
+    if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/.test(v)) return '"' + v + '"';
+    v = repaired(v);
+    if (!/["\\\u0000-\u001f\u2028\u2029]/.test(v)) return '"' + v + '"';
+    return '"' + v.replace(/["\\\u0000-\u001f\u2028\u2029]/g, ch => ch === '"' || ch === "\\" ? "\\" + ch : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")) + '"';
   }
-  function canonical(value, depth = 0) {
-    const parts = [];
-    write(value, depth, parts);
-    return parts.join("");
-  }
-  // One list for the whole text: joined or appended at each level, nested text is copied or held again at every depth.
-  function write(value, depth, parts) {
+  const canonical = (v, depth = 0) => { const parts = []; write(v, depth, parts); return parts.join(""); };
+  function write(v, depth, parts) {
     if (depth > 512) invalid("A format record is nested too deeply.");
-    if (value === null) { parts.push("null"); return; }
-    switch (typeof value) {
-      case "string": parts.push(quote(value)); return;
-      case "boolean": parts.push(value ? "true" : "false"); return;
-      case "number":
-        if (!Number.isSafeInteger(value)) invalid("Native JSON numbers must be safe integers.");
-        parts.push(value || 0);
-        return;
+    if (v === null) { parts.push("null"); return; }
+    switch (typeof v) {
+      case "string": parts.push(quote(v)); return;
+      case "boolean": parts.push(v ? "true" : "false"); return;
+      case "number": if (!Number.isSafeInteger(v)) invalid("Native JSON numbers must be safe integers."); parts.push(v || 0); return;
       case "object":
-        if (Array.isArray(value)) {
-          parts.push("[");
-          for (let i = 0; i < value.length; i++) {
-            if (i) parts.push(",");
-            write(value[i], depth + 1, parts);
-          }
-          parts.push("]");
-          return;
-        }
-        if (object(value)) {
-          let next = "{";
-          for (const key of writtenKeys(value)) {
-            parts.push(next, quote(key), ":");
-            write(value[key], depth + 1, parts);
-            next = ",";
-          }
-          parts.push(next === "{" ? "{}" : "}");
-          return;
-        }
+        if (Array.isArray(v)) { parts.push("["); for (let i = 0; i < v.length; i++) { if (i) parts.push(","); write(v[i], depth + 1, parts); } parts.push("]"); return; }
+        if (object(v)) { let sep = "{"; for (const k of writtenKeys(v)) { parts.push(sep, quote(k), ":"); write(v[k], depth + 1, parts); sep = ","; } parts.push(sep === "{" ? "{}" : "}"); return; }
     }
     invalid("A native value must be JSON.");
   }
-  function freeze(value) {
-    if (value !== null && typeof value === "object") {
-      for (const v of Object.values(value)) freeze(v);
-      Object.freeze(value);
+  function freeze(val) {
+    if (val !== null && typeof val === "object") {
+      if (Array.isArray(val)) { for (let i = 0; i < val.length; i++) freeze(val[i]); }
+      else { for (const k in val) if (own(val, k)) freeze(val[k]); }
+      Object.freeze(val);
     }
-    return value;
+    return val;
   }
+
   function readVersion(version) {
     const match = typeof version === "string" && /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/.exec(version);
-    if (!match) invalid("Invalid formatVersion.");
-    return [+match[1], +match[2]];
+    if (!match) invalid("Invalid formatVersion."); return [+match[1], +match[2]];
   }
   const [currentMajor, currentMinor] = readVersion(FORMAT);
   function manifestVersion(header, records, projectRecord = row => row) {
@@ -167,13 +86,9 @@ globalThis.WaffleFormat2 = (() => {
     const [major, minor] = readVersion(header.formatVersion);
     if (major !== currentMajor) return header.formatVersion;
     let required = minor;
-    for (const row of records) {
-      const kind = projectRecord(row)?.kind;
-      if (own(manifestAdditions, kind)) required = Math.max(required, manifestAdditions[kind]);
-    }
+    for (const row of records) { const kind = projectRecord(row)?.kind; if (own(manifestAdditions, kind)) required = Math.max(required, manifestAdditions[kind]); }
     return required === minor ? header.formatVersion : major + "." + required;
   }
-  // Archived snapshot members retain their own versions. This comparison is for live references.
   function checkMemberVersion(manifest, member) {
     const [rootMajor, rootMinor] = readVersion(manifest.header.formatVersion);
     const [major, minor] = readVersion(member.header.formatVersion);
@@ -181,18 +96,12 @@ globalThis.WaffleFormat2 = (() => {
     if (minor > rootMinor) throw new FormatError("invalid-member", "The manifest version is lower than its member.");
     const required = member.header.requires?.includes(tableFeature) === true;
     const reference = manifest.get(member.header.id);
-    if (required !== (Array.isArray(reference?.requires) && reference.requires.includes(tableFeature)) ||
-        required && !manifest.header.requires?.includes(tableFeature))
+    if (required !== (Array.isArray(reference?.requires) && reference.requires.includes(tableFeature)) || required && !manifest.header.requires?.includes(tableFeature))
       throw new FormatError("invalid-member", "The table owner and its manifest declaration disagree.");
   }
   function recordIdentity(record, opaque = false) {
-    if (!object(record) || typeof record.kind !== "string" || !record.kind ||
-        typeof record.id !== "string" || !record.id || /[\ud800-\udfff]/u.test(record.id) || /[\ud800-\udfff]/u.test(record.kind)) {
-      invalid("Every native record needs a kind and an ID.");
-    }
-    if (!opaque && record.order !== undefined && (typeof record.order !== "string" || !/^[0-9A-Za-z]*[1-9A-Za-z]$/.test(record.order))) {
-      invalid("Invalid persisted order key.");
-    }
+    if (!object(record) || typeof record.kind !== "string" || !record.kind || typeof record.id !== "string" || !record.id || /[\ud800-\udfff]/u.test(record.id) || /[\ud800-\udfff]/u.test(record.kind)) { invalid("Every native record needs a kind and an ID."); }
+    if (!opaque && record.order !== undefined && (typeof record.order !== "string" || !/^[0-9A-Za-z]*[1-9A-Za-z]$/.test(record.order))) { invalid("Invalid persisted order key."); }
   }
   function checkHeader(header, options) {
     recordIdentity(header);
@@ -202,693 +111,338 @@ globalThis.WaffleFormat2 = (() => {
     if (options.id !== undefined && options.id !== header.id) invalid("The file ID differs from its reference.");
     if (header.compatibleWith !== undefined) readVersion(header.compatibleWith);
     const declaredSubset = header.compatibleWith === FORMAT;
-    if (major < currentMajor || major > currentMajor && !declaredSubset) {
-      throw new FormatError("unsupported-version", "Unsupported native format " + header.formatVersion + ".");
-    }
+    if (major < currentMajor || major > currentMajor && !declaredSubset) { throw new FormatError("unsupported-version", "Unsupported native format " + header.formatVersion + "."); }
     const table = Array.isArray(header.requires) && header.requires.includes(tableFeature);
-    if (table && (!["project","schematic"].includes(header.kind) || major !== 2 || minor < 1 || header.compatibleWith !== undefined))
-      invalid("The notebook table feature needs a guarded native 2.1 schematic or manifest.");
-    const qualifiedTable = table && minor === 1 &&
-      (header.readerRequires?.[tableFeature] === undefined || header.readerRequires[tableFeature] === "2.1");
-    if (header.tableBaseVersion !== undefined &&
-        (!qualifiedTable || header.kind !== "project" || header.tableBaseVersion !== "2.1"))
-      invalid("Only an upgraded table project can declare its preserved native 2.1 base.");
+    if (table && (!["project","schematic"].includes(header.kind) || major !== 2 || minor < 1 || header.compatibleWith !== undefined)) invalid("The notebook table feature needs a guarded native 2.1 schematic or manifest.");
+    const qualifiedTable = table && minor === 1 && (header.readerRequires?.[tableFeature] === undefined || header.readerRequires[tableFeature] === "2.1");
+    if (header.tableBaseVersion !== undefined && (!qualifiedTable || header.kind !== "project" || header.tableBaseVersion !== "2.1")) invalid("Only an upgraded table project can declare its preserved native 2.1 base.");
     const newer = major > currentMajor || minor > (qualifiedTable ? 1 : currentMinor);
     const opaque = !fileKinds.has(header.kind);
     if (opaque && (!newer || options.opaque !== true)) invalid("Unknown native file kind " + header.kind + ".");
     if (header.kind === "project" && (typeof header.name !== "string" || !header.name)) invalid("The project header needs a name.");
     const features = new Set(options.features);
-    if (qualifiedTable) features.add(tableFeature);
-    else if (table) features.delete(tableFeature);
+    if (qualifiedTable) features.add(tableFeature); else if (table) features.delete(tableFeature);
     const required = header.requires === undefined ? [] : header.requires;
-    if (!Array.isArray(required) || required.some(v => typeof v !== "string" || !v || /[\ud800-\udfff]/u.test(v))) {
-      invalid("Invalid required feature list.");
-    }
+    if (!Array.isArray(required) || required.some(v => typeof v !== "string" || !v || /[\ud800-\udfff]/u.test(v))) { invalid("Invalid required feature list."); }
     const requiredSet = new Set(required);
     if (requiredSet.size !== required.length) invalid("Invalid required feature list.");
     const readerRequires = header.readerRequires;
     if (readerRequires !== undefined) {
-      if (!object(readerRequires) || Object.keys(readerRequires).some(token => !requiredSet.has(token))) {
-        invalid("Invalid required reader versions.");
-      }
+      if (!object(readerRequires) || Object.keys(readerRequires).some(token => !requiredSet.has(token))) { invalid("Invalid required reader versions."); }
       for (const version of Object.values(readerRequires)) readVersion(version);
     }
-    const requirement = token => Object.freeze({token,
-      minimumReaderVersion: readerRequires && own(readerRequires, token) ? readerRequires[token] : null});
-    if (requiredSet.has(continuationFeature)) {
-      throw new FormatError("unsupported-feature", featureMessage(requirement(continuationFeature), header.formatVersion));
-    }
+    const requirement = token => Object.freeze({token, minimumReaderVersion: readerRequires && own(readerRequires, token) ? readerRequires[token] : null});
+    if (requiredSet.has(continuationFeature)) { throw new FormatError("unsupported-feature", featureMessage(requirement(continuationFeature), header.formatVersion)); }
     const unsupportedFeatures = Object.freeze(required.filter(token => !features.has(token)).map(requirement));
     return {newer, readOnly: opaque || major > currentMajor || unsupportedFeatures.length > 0, unsupportedFeatures};
   }
   function featureMessage({token, minimumReaderVersion}, formatVersion) {
-    return "Unsupported required feature " + token + ". " + (minimumReaderVersion ?
-      "A reader supporting native format " + minimumReaderVersion + " is required." : "The file declares native format " + formatVersion + ".");
+    return "Unsupported required feature " + token + ". " + (minimumReaderVersion ? "A reader supporting native format " + minimumReaderVersion + " is required." : "The file declares native format " + formatVersion + ".");
   }
-  function unsupportedMessage(file) {
-    return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" ");
-  }
-  function byteLength(line) { return ascii.test(line) ? line.length : encoded().encode(line).byteLength; }
-  // One line of a file: its text without the delimiter, and its record. A released row (release) keeps only the
-  // text and the fields the tree is searched by, and parses its record again each time it is asked for.
+  function unsupportedMessage(file) { return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" "); }
+  function byteLength(line) { return ascii.test(line) ? line.length : enc.encode(line).byteLength; }
+
   class Row {
-    constructor(record, text, bytes = byteLength(text) + 1) {
-      this.held = record;
-      this.text = text;
-      this.bytes = bytes;
-      this.id = record.id;
-      this.kind = record.kind;
-      this.order = record.order;
-      this.crlf = false;
-    }
+    constructor(rec, text, bytes = byteLength(text) + 1) { this.held = rec; this.text = text; this.bytes = bytes; this.id = rec.id; this.kind = rec.kind; this.order = rec.order; this.crlf = false; }
     get record() { return this.held ?? freeze(JSON.parse(this.text)); }
     get line() { return this.text + "\n"; }
     get physical() { return this.text + (this.crlf ? "\r\n" : "\n"); }
   }
-  function row(record, text) { return new Row(freeze(record), text); }
-  function writeRow(record) {
-    recordIdentity(record);
-    const text = canonical(record);
-    return row(JSON.parse(text), text);
-  }
-  // A record as a reader of its file has it: JSON.parse(canonical(record)), without the text. An array that is the same
-  // written as it is given is not copied.
-  function written(record) { recordIdentity(record); return asWritten(record, 0); }
-  function asWritten(value, depth) {
+  const row = (rec, text) => new Row(freeze(rec), text), writeRow = rec => { recordIdentity(rec); const t = canonical(rec); return row(JSON.parse(t), t); };
+  const written = rec => { recordIdentity(rec); return asWritten(rec, 0); };
+  function asWritten(v, depth) {
     if (depth > 512) invalid("A format record is nested too deeply.");
-    if (typeof value === "string") return repaired(value);
-    if (typeof value === "number" && Number.isSafeInteger(value)) return value || 0;
-    if (value === null || typeof value === "boolean") return value;
-    if (Array.isArray(value)) {
-      let copy = value;
-      for (let i = 0; i < value.length; i++) {
-        const part = asWritten(value[i], depth + 1);
-        if (copy === value && !Object.is(part, value[i])) copy = value.slice(0, i);
-        if (copy !== value) copy[i] = part;
-      }
-      return copy;
+    if (typeof v === "string") return repaired(v);
+    if (typeof v === "number" && Number.isSafeInteger(v)) return v || 0;
+    if (v === null || typeof v === "boolean") return v;
+    if (Array.isArray(v)) {
+      let copy = v; for (let i = 0; i < v.length; i++) { const p = asWritten(v[i], depth + 1); if (copy === v && !Object.is(p, v[i])) copy = v.slice(0, i); if (copy !== v) copy[i] = p; } return copy;
     }
-    if (!object(value)) { canonical(value, depth); invalid("A native value must be JSON."); } // canonical names what is wrong with it
+    if (!object(v)) { canonical(v, depth); invalid("A native value must be JSON."); }
     const copy = {};
-    for (const key of writtenKeys(value)) {
-      const name = repaired(key), part = asWritten(value[key], depth + 1);
-      if (name === "__proto__") Object.defineProperty(copy, name, {value: part, writable: true, enumerable: true, configurable: true});
-      else copy[name] = part;
-    }
+    for (const k of writtenKeys(v)) { const name = repaired(k), p = asWritten(v[k], depth + 1); if (name === "__proto__") Object.defineProperty(copy, name, {value: p, writable: true, enumerable: true, configurable: true}); else copy[name] = p; }
     return copy;
   }
-  function freezeCompactASCII(value, depth = 0) {
+  function freezeCompactASCII(val, depth = 0) {
     if (depth > 512) return false;
-    if (typeof value === "number") return Number.isSafeInteger(value);
-    if (value === null || typeof value !== "object") return true;
-    if (Array.isArray(value)) {
-      for (const element of value) if (!freezeCompactASCII(element, depth + 1)) return false;
-    } else {
-      let previous = "", previousRank = -1;
-      for (const key of Object.keys(value)) {
-        const rank = keyRank(key);
-        if (previousRank > rank || previousRank === rank && previous >= key ||
-            !freezeCompactASCII(value[key], depth + 1)) return false;
-        previous = key;
-        previousRank = rank;
-      }
-    }
-    Object.freeze(value);
-    return true;
+    if (typeof val === "number") return Number.isSafeInteger(val);
+    if (val === null || typeof val !== "object") return true;
+    if (Array.isArray(val)) { for (const x of val) if (!freezeCompactASCII(x, depth + 1)) return false; }
+    else { let prev = "", pr = -1; for (const k of Object.keys(val)) { const r = keyRank(k); if (pr > r || pr === r && prev >= k || !freezeCompactASCII(val[k], depth + 1)) return false; prev = k; pr = r; } }
+    Object.freeze(val); return true;
   }
-  const unknownKind = (record, options) => options.knownKinds && !options.knownKinds.has(record?.kind);
+  const unknownKind = (entry, opts) => opts.knownKinds && !opts.knownKinds.has(entry?.kind);
   function readRow(text, index, options) {
-    let record;
-    try { record = JSON.parse(text); } catch { invalid("Invalid JSON at line " + index + "."); }
-    const opaque = index !== 1 && unknownKind(record, options);
-    recordIdentity(record, opaque);
-    // For sorted, unescaped ASCII, the engine uses our exact compact encoding.
-    // Retain the full encoder for escapes, Unicode and integer-index property enumeration.
-    // Each row holds a text of its own: a slice would keep the whole file's text in memory.
+    let entry; try { entry = JSON.parse(text); } catch { invalid("Invalid JSON at line " + index + "."); }
+    const opaque = index !== 1 && unknownKind(entry, options); recordIdentity(entry, opaque);
     let kept;
-    if (!escapedOrNonASCII.test(text) && freezeCompactASCII(record) && (kept = JSON.stringify(record)) === text) {
-      return new Row(record, kept, kept.length + 1);
-    }
+    if (!escapedOrNonASCII.test(text) && freezeCompactASCII(entry) && (kept = JSON.stringify(entry)) === text) return new Row(entry, kept, kept.length + 1);
     const retain = opaque || typeof options.nativeField === "function";
-    try {
-      if ((kept = canonical(record)) === text) return row(record, kept);
-    } catch (error) {
-      if (!retain || error?.code !== "invalid-format") throw error;
-    }
+    try { if ((kept = canonical(entry)) === text) return row(entry, kept); } catch (err) { if (!retain || err?.code !== "invalid-format") throw err; }
     if (!retain) invalid("Noncanonical native JSON at line " + index + ".");
-    const syntax = retainedSyntax(text, record, index, opaque ? null : options.nativeField, !opaque);
-    return Object.assign(row(record, JSON.parse(JSON.stringify(text))),
-      {retained:true, syntax, projected: opaque ? null : freeze(projectable(record))});
+    const syntax = retainedSyntax(text, entry, index, opaque ? null : options.nativeField, !opaque);
+    return Object.assign(row(entry, JSON.parse(JSON.stringify(text))), {retained: true, syntax, projected: opaque ? null : freeze(projectable(entry))});
   }
-
-  // Parse only the already-validated line to locate raw JSON tokens. The ordinary
-  // canonical path needs no spans. An escaped key must be unique after decoding.
   function retainedSyntax(text, record, line, nativeField, keepSpans = true) {
-    let cursor = 0;
-    const path = [];
-    const skip = () => { while (/^[ \t\r]$/.test(text[cursor] ?? "")) cursor++; };
-    function stringToken() {
-      const begin = cursor++;
-      while (text[cursor] !== '"') cursor += text[cursor] === "\\" ? 2 : 1;
-      return text.slice(begin, ++cursor);
-    }
-    function scan(value) {
+    let cursor = 0; const path = [], skip = () => { while (/^[ \t\r]$/.test(text[cursor] ?? "")) cursor++; };
+    const stringToken = () => { const b = cursor++; while (text[cursor] !== '"') cursor += text[cursor] === "\\" ? 2 : 1; return text.slice(b, ++cursor); };
+    function scan(v) {
       if (path.length > 512) invalid("A format record is nested too deeply.");
-      const start = cursor, initial = text[cursor];
-      let entries = null;
+      const start = cursor, initial = text[cursor]; let entries = null;
       if (initial === "{" || initial === "[") {
-        const keyed = initial === "{", end = keyed ? "}" : "]", seen = keyed ? new Set() : null;
-        if (keepSpans) entries = [];
-        cursor++;
-        let begin = cursor, index = 0;
-        skip();
+        const keyed = initial === "{", end = keyed ? "}" : "]", seen = keyed ? new Set() : null; if (keepSpans) entries = [];
+        cursor++; let begin = cursor, idx = 0; skip();
         while (text[cursor] !== end) {
-          const spelling = keyed ? stringToken() : null;
-          const key = keyed ? JSON.parse(spelling) : index++;
+          const sp = keyed ? stringToken() : null, key = keyed ? JSON.parse(sp) : idx++;
           if (keyed) {
             if (seen.has(key)) invalid("Noncanonical native JSON at line " + line + ": duplicate key.");
-            if (line === 1 && path.length === 0 && headerFields.has(key) && spelling !== quote(key)) {
-              invalid("Noncanonical structural field in the native header.");
-            }
-            seen.add(key);
-            skip(); cursor++; skip();
+            if (line === 1 && !path.length && headerFields.has(key) && sp !== quote(key)) invalid("Noncanonical structural field in the native header.");
+            seen.add(key); skip(); cursor++; skip();
           }
-          path.push(key);
-          const token = scan(value[key]);
-          path.pop();
-          skip();
-          if (keepSpans) entries.push({key, begin, end:cursor, token});
-          if (text[cursor] === end) break;
-          begin = ++cursor;
-          skip();
+          path.push(key); const token = scan(v[key]); path.pop(); skip();
+          if (keepSpans) entries.push({key, begin, end: cursor, token});
+          if (text[cursor] === end) break; begin = ++cursor; skip();
         }
         cursor++;
       } else if (initial === '"') {
-        const spelling = stringToken();
-        if (line === 1 && path.length === 1 && headerStringFields.has(path[0]) && spelling !== quote(value)) {
-          invalid("Noncanonical structural value in the native header.");
-        }
-      }
-      else {
+        const sp = stringToken(); if (line === 1 && path.length === 1 && headerStringFields.has(path[0]) && sp !== quote(v)) invalid("Noncanonical structural value in the native header.");
+      } else {
         do { cursor++; } while (cursor < text.length && !/[\s,}\]]/.test(text[cursor]));
-        if (typeof value === "number" && nativeField?.(record.kind, path) === "integer" &&
-            (!Number.isSafeInteger(value) || String(value) !== text.slice(start, cursor))) {
-          invalid("Native geometry needs an exact safe integer at line " + line + ".");
-        }
+        if (typeof v === "number" && nativeField?.(record.kind, path) === "integer" && (!Number.isSafeInteger(v) || String(v) !== text.slice(start, cursor))) invalid("Native geometry needs an exact safe integer at line " + line + ".");
       }
-      return keepSpans ? {start, end:cursor, entries} : null;
+      return keepSpans ? {start, end: cursor, entries} : null;
     }
-    skip();
-    return scan(record);
+    skip(); return scan(record);
   }
-
-  // An editor projection cannot safely use a JSON number beyond its numeric
-  // range or an unpaired surrogate. The corresponding raw token remains stored.
   const unavailable = Symbol();
-  function projectable(value) {
-    if (typeof value === "number" && (!Number.isFinite(value) || Number.isInteger(value) && !Number.isSafeInteger(value)) ||
-        typeof value === "string" && /[\ud800-\udfff]/u.test(value)) return unavailable;
-    if (Array.isArray(value)) {
-      const projected = value.map(projectable);
-      return projected.includes(unavailable) ? unavailable : projected;
-    }
-    if (!object(value)) return value;
-    const fields = [];
-    for (const [key, part] of Object.entries(value)) {
-      const projected = projectable(part);
-      if (projected !== unavailable && !/[\ud800-\udfff]/u.test(key)) fields.push([key,projected]);
-    }
-    return Object.fromEntries(fields);
+  function projectable(val) {
+    if (typeof val === "number" && (!Number.isFinite(val) || Number.isInteger(val) && !Number.isSafeInteger(val)) || typeof val === "string" && /[\ud800-\udfff]/u.test(val)) return unavailable;
+    if (Array.isArray(val)) { const out = val.map(projectable); return out.includes(unavailable) ? unavailable : out; }
+    if (!object(val)) return val;
+    const f = []; for (const [k, part] of Object.entries(val)) { const out = projectable(part); if (out !== unavailable && !/[\ud800-\udfff]/u.test(k)) f.push([k, out]); }
+    return Object.fromEntries(f);
   }
-
   function rewriteRetained(before, next, header, options) {
-    const text = before.line;
-    const append = (entry, previous, value) => text.slice(entry.begin, entry.token.start) +
-      render(entry.token, previous, value) + text.slice(entry.token.end, entry.end);
-    function render(token, previous, value) {
-      const unchanged = () => text.slice(token.start, token.end);
-      if (Object.is(previous, value)) return unchanged();
-      const keyed = object(previous) && object(value), array = Array.isArray(previous) && Array.isArray(value);
-      if (!keyed && !array) return canonical(value);
-      const entries = token.entries, surviving = [], seen = new Set();
-      if (array && previous.length && previous.every(item => typeof item?.id === "string") &&
-          value.every(item => typeof item?.id === "string")) {
-        const identities = new Map(entries.map(entry => [previous[entry.key].id, entry]));
-        if (identities.size === entries.length) return "[" + value.map(item => {
-          const entry = identities.get(item.id);
-          return entry ? append(entry, previous[entry.key], item) : canonical(item);
-        }).join(",") + "]";
+    const text = before.line, append = (e, prevVal, val) => text.slice(e.begin, e.token.start) + render(e.token, prevVal, val) + text.slice(e.token.end, e.end);
+    function render(tok, prev, val) {
+      const unchanged = () => text.slice(tok.start, tok.end);
+      if (Object.is(prev, val)) return unchanged();
+      const keyed = object(prev) && object(val), array = Array.isArray(prev) && Array.isArray(val); if (!keyed && !array) return canonical(val);
+      const entries = tok.entries, surviving = [], seen = new Set();
+      if (array && prev.length && prev.every(x => typeof x?.id === "string") && val.every(x => typeof x?.id === "string")) {
+        const ids = new Map(entries.map(e => [prev[e.key].id, e]));
+        if (ids.size === entries.length) return "[" + val.map(x => { const e = ids.get(x.id); return e ? append(e, prev[e.key], x) : canonical(x); }).join(",") + "]";
       }
-      for (const entry of entries) {
-        const {key} = entry;
-        if (!own(value, key)) continue;
-        seen.add(key);
-        surviving.push(append(entry, previous[key], value[key]));
-      }
-      const added = (array ? Array.from(value, (_, index) => index) : Object.keys(value)).filter(key => !seen.has(key));
+      for (const e of entries) { if (!own(val, e.key)) continue; seen.add(e.key); surviving.push(append(e, prev[e.key], val[e.key])); }
+      const added = (array ? Array.from(val, (_, i) => i) : Object.keys(val)).filter(k => !seen.has(k));
       if (keyed) added.sort(keyOrder);
-      for (const key of added) surviving.push((keyed ? quote(key) + ":" : "") + canonical(value[key]));
-      if (surviving.length === 0 && entries.length === 0) return unchanged();
-      return (keyed ? "{" : "[") + surviving.join(",") + (keyed ? "}" : "]");
+      for (const k of added) surviving.push((keyed ? quote(k) + ":" : "") + canonical(val[k]));
+      return !surviving.length && !entries.length ? unchanged() : (keyed ? "{" : "[") + surviving.join(",") + (keyed ? "}" : "]");
     }
-    const root = before.syntax;
-    const updated = text.slice(0, root.start) + render(root, before.record, next) + text.slice(root.end, -1);
-    return readRow(updated, header ? 1 : 2, options);
+    const root = before.syntax; return readRow(text.slice(0, root.start) + render(root, before.record, next) + text.slice(root.end, -1), header ? 1 : 2, options);
   }
 
-  // AVL nodes hold the canonical byte lengths needed to locate a changed row.
-  // Edits copy the search path and retain the ancestors of any in-flight save.
-  const height = node => node?.height ?? 0;
-  const size = node => node?.size ?? 0;
-  const bytesBelow = node => node?.bytes ?? 0;
+  // Persistent AVL tree indexed by record ID with byte-offset aggregates.
+  const height = n => n?.height ?? 0, size = n => n?.size ?? 0, bytesBelow = n => n?.bytes ?? 0, physicalBytes = r => r ? r.bytes + Number(r.crlf) : 0;
   function node(value, left = null, right = null) {
     let tailOrder = !value.opaque && typeof value.order === "string" ? value.order : "";
-    if (left?.tailOrder > tailOrder) tailOrder = left.tailOrder;
-    if (right?.tailOrder > tailOrder) tailOrder = right.tailOrder;
-    return {value, left, right, height: 1 + Math.max(height(left), height(right)),
-      size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right), tailOrder,
-      retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax),
-      crlf: Number(value.crlf) + (left?.crlf ?? 0) + (right?.crlf ?? 0)}; // how many of its rows end in CRLF
+    if (left?.tailOrder > tailOrder) tailOrder = left.tailOrder; if (right?.tailOrder > tailOrder) tailOrder = right.tailOrder;
+    return {value, left, right, height: 1 + Math.max(height(left), height(right)), size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right),
+      tailOrder, retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax), crlf: Number(value.crlf) + (left?.crlf ?? 0) + (right?.crlf ?? 0)};
   }
-  function rotateLeft(root) {
-    const pivot = root.right;
-    return node(pivot.value, node(root.value, root.left, pivot.left), pivot.right);
-  }
-  function rotateRight(root) {
-    const pivot = root.left;
-    return node(pivot.value, pivot.left, node(root.value, pivot.right, root.right));
-  }
-  function balance(root) {
-    const {left, right, value} = root;
-    if (height(left) - height(right) > 1) {
-      return rotateRight(height(left.left) < height(left.right) ? node(value, rotateLeft(left), right) : root);
-    }
-    if (height(right) - height(left) > 1) {
-      return rotateLeft(height(right.right) < height(right.left) ? node(value, left, rotateRight(right)) : root);
-    }
-    return root;
-  }
-  function treeFromSorted(rows, start = 0, end = rows.length) {
-    if (start === end) return null;
-    const middle = start + Math.floor((end - start) / 2);
-    return node(rows[middle], treeFromSorted(rows, start, middle), treeFromSorted(rows, middle + 1, end));
-  }
-  const physicalBytes = row => row ? row.bytes + Number(row.crlf) : 0;
+  const rotL = r => { const p = r.right; return node(p.value, node(r.value, r.left, p.left), p.right); }, rotR = r => { const p = r.left; return node(p.value, p.left, node(r.value, p.right, r.right)); };
+  const balance = r => height(r.left) - height(r.right) > 1 ? rotR(height(r.left.left) < height(r.left.right) ? node(r.value, rotL(r.left), r.right) : r)
+    : height(r.right) - height(r.left) > 1 ? rotL(height(r.right.right) < height(r.right.left) ? node(r.value, r.left, rotR(r.right)) : r) : r;
+  const treeFromSorted = (arr, s = 0, e = arr.length) => s === e ? null : ((m => node(arr[m], treeFromSorted(arr, s, m), treeFromSorted(arr, m + 1, e)))(s + ((e - s) >> 1)));
   function locate(root, id) {
-    let offset = 0; // of the row in the file as it is on disk
+    let offset = 0;
     while (root) {
-      const order = compare(id, root.value.id);
-      if (order < 0) root = root.left;
-      else {
-        offset += bytesBelow(root.left) + (root.left?.crlf ?? 0);
-        if (order === 0) return {offset, row: root.value};
-        offset += physicalBytes(root.value);
-        root = root.right;
-      }
+      const o = compare(id, root.value.id); if (o < 0) root = root.left;
+      else { offset += bytesBelow(root.left) + (root.left?.crlf ?? 0); if (o === 0) return {offset, row: root.value}; offset += physicalBytes(root.value); root = root.right; }
     }
     return {offset, row: null};
   }
-  function countBefore(root,id) {
-    let count=0;
-    while(root){
-      if(compare(root.value.id,id)<0){count+=1+size(root.left);root=root.right;}
-      else root=root.left;
-    }
-    return count;
-  }
-  function setRow(root, id, replacement) {
-    if (!root) return replacement ? node(replacement) : null;
-    const order = compare(id, root.value.id);
-    if (order < 0) return balance(node(root.value, setRow(root.left, id, replacement), root.right));
-    if (order > 0) return balance(node(root.value, root.left, setRow(root.right, id, replacement)));
-    if (replacement) return node(replacement, root.left, root.right);
-    if (!root.left) return root.right;
-    if (!root.right) return root.left;
-    let next = root.right;
-    while (next.left) next = next.left;
+  const countBefore = (r, id) => { let c = 0; while (r) { if (compare(r.value.id, id) < 0) { c += 1 + size(r.left); r = r.right; } else r = r.left; } return c; };
+  function setRow(root, id, rep) {
+    if (!root) return rep ? node(rep) : null;
+    const o = compare(id, root.value.id);
+    if (o < 0) return balance(node(root.value, setRow(root.left, id, rep), root.right));
+    if (o > 0) return balance(node(root.value, root.left, setRow(root.right, id, rep)));
+    if (rep) return node(rep, root.left, root.right);
+    if (!root.left || !root.right) return root.left || root.right;
+    let next = root.right; while (next.left) next = next.left;
     return balance(node(next.value, root.left, setRow(root.right, next.value.id, null)));
   }
-  function *rows(root) {
-    const pending=[];
-    while(root || pending.length){
-      while(root){pending.push(root);root=root.left;}
-      root=pending.pop();
-      yield root.value;
-      root=root.right;
-    }
-  }
-  // kinds (optional, a Set): only the records of these kinds, so the other rows of a released file are not parsed.
-  function *records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
-  // Lets go of the records of a file that was read or written: its rows answer from their text from here on.
-  function release(file) { for (const r of rows(get(file).root)) r.held = null; }
-  function get(file) {
-    const data = stored.get(file);
-    if (!data) invalid("Expected a parsed native file.");
-    return data;
-  }
+  function* rows(root) { const st = []; while (root || st.length) { while (root) { st.push(root); root = root.left; } root = st.pop(); yield root.value; root = root.right; } }
+  function* records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
+  const get = file => stored.get(file) || invalid("Expected a parsed native file."), release = file => { for (const r of rows(get(file).root)) r.held = null; };
   function handle(header, root, options, policy, opaque) {
     const find = id => id === header.id ? header : locate(root, id).row;
     const file = Object.freeze({
-      header: header.record,
-      projectedHeader: header.projected ?? header.record,
-      size: size(root),
-      byteLength: header.bytes + bytesBelow(root),
-      tailOrder: root?.tailOrder ?? "",
-      transport: header.crlf || root?.crlf ? "crlf" : "lf",
-      readOnly: policy.readOnly,
-      newer: policy.newer,
-      unsupportedFeatures: policy.unsupportedFeatures,
-      retainsSyntax: !!(header.syntax || root?.retainsSyntax),
-      get(id) { return locate(root, id).row?.record; },
-      countRange(start,end) { return countBefore(root,end)-countBefore(root,start); },
-      records(kinds) { return records(root, kinds); },
-      *projectedRecords() { for (const entry of rows(root)) yield entry.projected ?? entry.record; },
-      isOpaque(id) { return opaque.has(id); },
-      hasRetainedSyntax(id) { return !!find(id)?.retained; },
-      rawRecord(id) { return find(id)?.physical; },
-      projectRecord(id) { const entry = find(id); return entry && (entry.projected ?? entry.record); },
+      header: header.record, projectedHeader: header.projected ?? header.record, size: size(root), byteLength: header.bytes + bytesBelow(root),
+      tailOrder: root?.tailOrder ?? "", transport: header.crlf || root?.crlf ? "crlf" : "lf", readOnly: policy.readOnly, newer: policy.newer,
+      unsupportedFeatures: policy.unsupportedFeatures, retainsSyntax: !!(header.syntax || root?.retainsSyntax),
+      get: id => locate(root, id).row?.record, countRange: (a, b) => countBefore(root, b) - countBefore(root, a), records: kinds => records(root, kinds),
+      *projectedRecords() { for (const e of rows(root)) yield e.projected ?? e.record; },
+      isOpaque: id => opaque.has(id), hasRetainedSyntax: id => !!find(id)?.retained, rawRecord: id => find(id)?.physical,
+      projectRecord: id => { const e = find(id); return e && (e.projected ?? e.record); },
     });
-    stored.set(file, {header, root, options, policy, opaque});
-    return file;
+    stored.set(file, {header, root, options, policy, opaque}); return file;
   }
   function checkedRows(header, entries, options, policy) {
-    let past = null;
-    const opaque = new Set();
-    for (const entry of entries) {
-      const {record} = entry;
-      if (record.id === header.record.id || past !== null && compare(past, record.id) >= 0) {
-        invalid("Native record IDs must be unique and sorted.");
-      }
-      if (tableKinds.has(record.kind) && (header.record.kind !== "schematic" || !header.record.requires?.includes(tableFeature)))
-        invalid("Table records require the notebook.table.v1 schematic feature.");
-      if (unknownKind(record, options)) { entry.opaque = true; opaque.add(record.id); }
-      past = record.id;
+    let past = null; const opaque = new Set(), headerId = header.id, headerKind = header.kind, hasTable = !!header.record.requires?.includes(tableFeature);
+    for (const e of entries) {
+      const {id, kind} = e;
+      if (id === headerId || past !== null && compare(past, id) >= 0) invalid("Native record IDs must be unique and sorted.");
+      if (tableKinds.has(kind) && (headerKind !== "schematic" || !hasTable)) invalid("Table records require the notebook.table.v1 schematic feature.");
+      if (options.knownKinds && !options.knownKinds.has(kind)) { e.opaque = true; opaque.add(id); } past = id;
     }
     return handle(header, treeFromSorted(entries), options, policy, opaque);
   }
-  function parseOptions(options) {
-    return {...options, knownKinds: options.knownKinds == null ? null : new Set(options.knownKinds)};
-  }
+  const parseOptions = opts => ({...opts, knownKinds: opts.knownKinds == null ? null : new Set(opts.knownKinds)});
   function create(header, data = [], options = {}) {
     const explicit = documentKinds.has(header?.kind) && header.formatVersion === FORMAT && header.requires === undefined;
-    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.record.id, b.record.id));
-    if (header?.kind === "project") {
-      const formatVersion = manifestVersion(header, entries, entry => entry.record);
-      if (formatVersion !== header.formatVersion) header = {...header, formatVersion};
-    }
-    const head = writeRow(explicit ? {...header, requires: []} : header);
-    if (head.bytes > headerLimit) invalid("The native file header is too large.");
-    const settings = parseOptions(options);
-    const policy = checkHeader(head.record, settings);
-    if (policy.unsupportedFeatures.length) {
-      throw new FormatError("unsupported-feature", "Unsupported required feature " + policy.unsupportedFeatures[0].token + ".");
-    }
+    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.id, b.id));
+    if (header?.kind === "project") { const v = manifestVersion(header, entries, e => e.record); if (v !== header.formatVersion) header = {...header, formatVersion: v}; }
+    const head = writeRow(explicit ? {...header, requires: []} : header); if (head.bytes > headerLimit) invalid("The native file header is too large.");
+    const settings = parseOptions(options), policy = checkHeader(head.record, settings);
+    if (policy.unsupportedFeatures.length) throw new FormatError("unsupported-feature", "Unsupported required feature " + policy.unsupportedFeatures[0].token + ".");
     return checkedRows(head, entries, settings, policy);
   }
   function decode(input) {
     if (typeof input === "string") return input;
     if (!ArrayBuffer.isView(input) && !(input instanceof ArrayBuffer)) invalid("Expected native project bytes.");
-    try { return new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(input); }
-    catch { invalid("The native file is not valid UTF-8."); }
+    try { return new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(input); } catch { invalid("The native file is not valid UTF-8."); }
   }
   function splitHeader(input) {
-    const string = typeof input === "string";
-    if (!string) {
-      if (ArrayBuffer.isView(input)) input = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-      else if (input instanceof ArrayBuffer) input = new Uint8Array(input);
-      else invalid("Expected native project bytes.");
-    }
-    const limit = string ? input.slice(0, headerLimit) : input.subarray(0, headerLimit);
-    const lf = limit.indexOf(string ? "\n" : 10);
+    const str = typeof input === "string";
+    if (!str) input = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : input instanceof ArrayBuffer ? new Uint8Array(input) : invalid("Expected native project bytes.");
+    const limit = str ? input.slice(0, headerLimit) : input.subarray(0, headerLimit), lf = limit.indexOf(str ? "\n" : 10);
     if (lf === -1) invalid("A native file needs a bounded first-line header and final LF.");
-    const header = string ? limit.slice(0, lf) : decode(limit.subarray(0, lf));
-    if (header.charCodeAt(0) === 0xfeff || byteLength(header) >= headerLimit) {
-      invalid("A native file needs a bounded UTF-8 header without a BOM.");
-    }
-    return {header, body: () => string ? input.slice(lf + 1) : decode(input.subarray(lf + 1))};
+    const header = str ? limit.slice(0, lf) : decode(limit.subarray(0, lf));
+    if (header.charCodeAt(0) === 0xfeff || byteLength(header) >= headerLimit) invalid("A native file needs a bounded UTF-8 header without a BOM.");
+    return {header, body: () => str ? input.slice(lf + 1) : decode(input.subarray(lf + 1))};
   }
   function parse(input, {onDecoded, ...options} = {}) {
-    const settings = parseOptions(options);
-    const parts = splitHeader(input), crlfHeader = parts.header.endsWith("\r");
-    const header = readRow(crlfHeader ? parts.header.slice(0,-1) : parts.header, 1, settings);
-    header.crlf = crlfHeader;
+    const settings = parseOptions(options), parts = splitHeader(input), crlfHeader = parts.header.endsWith("\r");
+    const header = readRow(crlfHeader ? parts.header.slice(0, -1) : parts.header, 1, settings); header.crlf = crlfHeader;
     const policy = checkHeader(header.record, settings);
-    if (!settings.knownKinds && settings.kindsByFile && own(settings.kindsByFile, header.record.kind)) {
-      settings.knownKinds = new Set(settings.kindsByFile[header.record.kind]);
-    }
-    const text = parts.body();
-    if (text && !text.endsWith("\n")) invalid("A native file needs final LF.");
-    onDecoded?.(parts.header,text);
-    let start = 0, line = 1;
+    if (!settings.knownKinds && settings.kindsByFile && own(settings.kindsByFile, header.record.kind)) settings.knownKinds = new Set(settings.kindsByFile[header.record.kind]);
+    const text = parts.body(); if (text && !text.endsWith("\n")) invalid("A native file needs final LF.");
+    onDecoded?.(parts.header, text);
     const entries = [];
-    while (start < text.length) {
-      const lf = text.indexOf("\n", start);
-      const crlf = text.charCodeAt(lf - 1) === 13;
-      const value = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings);
-      value.crlf = crlf;
-      entries.push(value);
-      start = lf + 1;
+    for (let start = 0, line = 1; start < text.length;) {
+      const lf = text.indexOf("\n", start), crlf = text.charCodeAt(lf - 1) === 13;
+      const v = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings); v.crlf = crlf; entries.push(v); start = lf + 1;
     }
     return checkedRows(header, entries, settings, policy);
   }
-  function *lines(file, physical = false) {
-    const {header, root} = get(file);
-    yield physical ? header.physical : header.line;
-    for (const r of rows(root)) yield physical ? r.physical : r.line;
-  }
-  function rowTokens(file, id) {
-    const {header, root} = get(file), entry = header.id === id ? header : locate(root, id).row;
-    if (!entry) return null;
-    const syntax = entry.syntax ?? retainedSyntax(entry.line, entry.record, entry === header ? 1 : 2);
-    return freeze({text:entry.physical, ...syntax});
-  }
+  function* lines(file, physical = false) { const {header, root} = get(file); yield physical ? header.physical : header.line; for (const r of rows(root)) yield physical ? r.physical : r.line; }
+  function rowTokens(file, id) { const {header, root} = get(file), e = header.id === id ? header : locate(root, id).row; return e ? freeze({text: e.physical, ...(e.syntax ?? retainedSyntax(e.line, e.record, e === header ? 1 : 2))}) : null; }
   function serializeRows(file, physical) {
-    const {header, root} = get(file);
-    // The AVL tree bounds recursion and already knows how many lines to join.
-    const output = new Array(1 + size(root));
-    output[0] = physical ? header.physical : header.line;
-    let index = 1;
-    function append(node) {
-      if (!node) return;
-      append(node.left);
-      output[index++] = physical ? node.value.physical : node.value.line;
-      append(node.right);
-    }
-    append(root);
-    return encoded().encode(output.join(""));
+    const {header, root} = get(file), out = new Array(1 + size(root)); out[0] = physical ? header.physical : header.line; let i = 1;
+    const append = n => { if (!n) return; append(n.left); out[i++] = physical ? n.value.physical : n.value.line; append(n.right); };
+    append(root); return enc.encode(out.join(""));
   }
-  function serialize(file) {
-    // Logical project framing reverses a Git CRLF checkout. Physical writers
-    // use serializePhysical to retain the original delimiter on every row.
-    return serializeRows(file, false);
-  }
-  function serializePhysical(file) { return serializeRows(file, true); }
-  function addSplice(splices, offset, remove, insert) {
-    const last = splices.at(-1);
-    if (last && last.offset + last.remove === offset) {
-      last.remove += remove;
-      last.insert += insert;
-    } else splices.push({offset, remove, insert});
-  }
+  const addSplice = (splices, offset, remove, insert) => { const last = splices.at(-1); if (last && last.offset + last.remove === offset) { last.remove += remove; last.insert += insert; } else splices.push({offset, remove, insert}); };
   function applyDelta(file, {put = [], remove = [], header, featureChange} = {}) {
-    const base = get(file);
-    if (file.readOnly) readonly("This native file is read-only.");
-    const proposed = header ?? file.header;
-    const wantsTable = proposed.requires?.includes(tableFeature) === true;
-    const changedFeature = wantsTable !== (file.header.requires?.includes(tableFeature) === true);
-    if (!changedFeature && (proposed.formatVersion !== file.header.formatVersion || proposed.tableBaseVersion !== file.header.tableBaseVersion))
-      invalid("The edit cannot change the owner identity or format.");
-    const retainOptional = changedFeature && !wantsTable && proposed.kind === "project";
+    const base = get(file); if (file.readOnly) readonly("This native file is read-only.");
+    const proposed = header ?? file.header, wantsTable = proposed.requires?.includes(tableFeature) === true, changedFeature = wantsTable !== (file.header.requires?.includes(tableFeature) === true);
+    if (!changedFeature && (proposed.formatVersion !== file.header.formatVersion || proposed.tableBaseVersion !== file.header.tableBaseVersion)) invalid("The edit cannot change the owner identity or format.");
     let versionRecords = put;
-    if (retainOptional) {
-      const replaced = new Set([...remove,...put.map(row => row.id)]);
-      versionRecords = [...put,...Array.from(file.records()).filter(row => !replaced.has(row.id))];
-    }
-    const formatVersion = manifestVersion(proposed, versionRecords);
-    if (formatVersion !== proposed.formatVersion) header = {...proposed, formatVersion};
-    const head = header === undefined ? base.header : base.header.syntax ?
-      rewriteRetained(base.header, header, true, base.options) : writeRow(header);
+    if (changedFeature && !wantsTable && proposed.kind === "project") { const rep = new Set([...remove, ...put.map(r => r.id)]); versionRecords = [...put, ...Array.from(file.records()).filter(r => !rep.has(r.id))]; }
+    const formatVersion = manifestVersion(proposed, versionRecords); if (formatVersion !== proposed.formatVersion) header = {...proposed, formatVersion};
+    const head = header === undefined ? base.header : base.header.syntax ? rewriteRetained(base.header, header, true, base.options) : writeRow(header);
     if (head !== base.header) head.crlf = base.header.crlf;
     if (head.bytes > headerLimit) invalid("The native file header is too large.");
     if (changedFeature) {
-      const expected = withTable(file.header, wantsTable);
-      if (featureChange !== tableFeature || manifestVersion(expected,versionRecords) !== head.record.formatVersion ||
-          expected.tableBaseVersion !== head.record.tableBaseVersion ||
-          canonical(expected.requires || []) !== canonical(head.record.requires || []) ||
-          canonical(expected.readerRequires || {}) !== canonical(head.record.readerRequires || {}))
+      const exp = withTable(file.header, wantsTable);
+      if (featureChange !== tableFeature || manifestVersion(exp, versionRecords) !== head.record.formatVersion || exp.tableBaseVersion !== head.record.tableBaseVersion ||
+          canonical(exp.requires || []) !== canonical(head.record.requires || []) || canonical(exp.readerRequires || {}) !== canonical(head.record.readerRequires || {}))
         invalid("The table upgrade needs explicit native feature authorization.");
     }
-    if (head.record.id !== file.header.id || head.record.kind !== file.header.kind ||
-        head.record.formatVersion !== formatVersion) invalid("The edit cannot change the owner identity or format.");
-    const policy = head.text === base.header.text ? base.policy : checkHeader(head.record, base.options);
-    if (policy.readOnly) readonly("The edited header requires a newer reader.");
+    if (head.record.id !== file.header.id || head.record.kind !== file.header.kind || head.record.formatVersion !== formatVersion) invalid("The edit cannot change the owner identity or format.");
+    const policy = head.text === base.header.text ? base.policy : checkHeader(head.record, base.options); if (policy.readOnly) readonly("The edited header requires a newer reader.");
     const replacements = new Map();
-    for (const id of remove) {
-      if (typeof id !== "string" || !id || id === file.header.id) invalid("Invalid removed record ID.");
-      replacements.set(id, null);
-    }
-    for (const record of put) {
-      recordIdentity(record);
-      const {id, kind} = record;
+    for (const id of remove) { if (typeof id !== "string" || !id || id === file.header.id) invalid("Invalid removed record ID."); replacements.set(id, null); }
+    for (const rec of put) {
+      recordIdentity(rec); const {id, kind} = rec;
       if (id === file.header.id || replacements.has(id)) invalid("The patch repeats a record ID.");
-      if (tableKinds.has(kind) && (head.record.kind !== "schematic" || !head.record.requires?.includes(tableFeature)))
-        invalid("Table records require the notebook.table.v1 schematic feature.");
+      if (tableKinds.has(kind) && (head.record.kind !== "schematic" || !head.record.requires?.includes(tableFeature))) invalid("Table records require the notebook.table.v1 schematic feature.");
       if (base.options.knownKinds && !base.options.knownKinds.has(kind)) readonly("The record kind cannot be authored.");
-      const prior = locate(base.root, id).row;
-      const updated = prior?.syntax ? rewriteRetained(prior, record, false, base.options) : writeRow(record);
-      updated.crlf = (prior ?? base.header).crlf;
-      replacements.set(id, updated);
+      const prior = locate(base.root, id).row, updated = prior?.syntax ? rewriteRetained(prior, rec, false, base.options) : writeRow(rec);
+      updated.crlf = (prior ?? base.header).crlf; replacements.set(id, updated);
     }
-    const headerChanged = head.text !== base.header.text;
-    const splices = [];
-    if (headerChanged) addSplice(splices, 0, physicalBytes(base.header), head.physical);
+    const headerChanged = head.text !== base.header.text, splices = []; if (headerChanged) addSplice(splices, 0, physicalBytes(base.header), head.physical);
     let root = base.root, changedRows = 0;
     for (const id of Array.from(replacements.keys()).sort(compare)) {
       if (base.opaque.has(id)) readonly("This record requires a newer reader.");
-      const before = locate(base.root, id), after = replacements.get(id);
-      if (before.row?.text === after?.text) continue;
-      root = setRow(root, id, after);
-      addSplice(splices, physicalBytes(base.header) + before.offset, physicalBytes(before.row), after?.physical ?? "");
-      changedRows++;
+      const before = locate(base.root, id), after = replacements.get(id); if (before.row?.text === after?.text) continue;
+      root = setRow(root, id, after); addSplice(splices, physicalBytes(base.header) + before.offset, physicalBytes(before.row), after?.physical ?? ""); changedRows++;
     }
     if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic")
-      for (const row of rows(root)) if (tableKinds.has(row.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
-    if (!headerChanged && changedRows === 0) return {file, splices: [], physicalSplices: [], changedRows, headerChanged};
-    return {
-      file: handle(head, root, base.options, policy, base.opaque),
-      splices: file.transport === "lf" ? splices : null, // for a save, which writes a CRLF file whole
-      physicalSplices: splices,
-      changedRows,
-      headerChanged,
-    };
+      for (const r of rows(root)) if (tableKinds.has(r.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
+    if (!headerChanged && !changedRows) return {file, splices: [], physicalSplices: [], changedRows, headerChanged};
+    return {file: handle(head, root, base.options, policy, base.opaque), splices: file.transport === "lf" ? splices : null, physicalSplices: splices, changedRows, headerChanged};
   }
-  function edit(file, delta) { return applyDelta(file, delta).file; }
-
-  // Use a fixed, locale-independent key for portable path collisions.
-  // Dotless i is a separate fold class. Handle both forms of sharp S.
-  function pathKey(path) {
-    if (ascii.test(path)) return path.toLowerCase();
-    return Array.from(path, ch => ch === "\u0131" ? ch :
-      ch === "\u00df" || ch === "\u1e9e" ? "ss" : ch.toUpperCase().toLowerCase()).join("").normalize("NFC");
-  }
+  const pathKey = path => ascii.test(path) ? path.toLowerCase() : Array.from(path, ch => ch === "\u0131" ? ch : ch === "\u00df" || ch === "\u1e9e" ? "ss" : ch.toUpperCase().toLowerCase()).join("").normalize("NFC");
   function portablePath(path) {
-    if (typeof path !== "string" || (!ascii.test(path) && path !== path.normalize("NFC")) ||
-        /[\\<>:"|?*\u0000-\u001f\u007f-\u009f]|[\ud800-\udfff]/u.test(path)) invalid("Invalid portable project path.");
+    if (typeof path !== "string" || !ascii.test(path) && path !== path.normalize("NFC") || /[\\<>:"|?*\u0000-\u001f\u007f-\u009f]|[\ud800-\udfff]/u.test(path)) invalid("Invalid portable project path.");
     const parts = path.split("/");
-    for (const [index, component] of parts.entries()) {
-      if (!component || /[. ]$/.test(component) || pathKey(component) === ".git" ||
-          /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(component)) {
-        invalid("Invalid portable project path component.");
-      }
-      if (index < parts.length - 1 && /\.(?:wsch|wpcb|wdraw|wpanel|wlib)$/i.test(component)) {
-        invalid("A native document path cannot be used as a directory.");
-      }
+    for (const [i, comp] of parts.entries()) {
+      if (!comp || /[. ]$/.test(comp) || pathKey(comp) === ".git" || /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(comp)) invalid("Invalid portable project path component.");
+      if (i < parts.length - 1 && /\.(?:wsch|wpcb|wdraw|wpanel|wlib)$/i.test(comp)) invalid("A native document path cannot be used as a directory.");
     }
     return path;
   }
-  function memberPath(path) {
-    portablePath(path);
-    const separator = path.indexOf("/");
-    const root = pathKey(separator < 0 ? path : path.slice(0,separator));
-    if (root === ".waffle" && !path.startsWith(".waffle/imports/")) invalid("Private paths are outside the version closure.");
-    return path;
-  }
+  function memberPath(path) { portablePath(path); const sep = path.indexOf("/"); if (pathKey(sep < 0 ? path : path.slice(0, sep)) === ".waffle" && !path.startsWith(".waffle/imports/")) invalid("Private paths are outside the version closure."); return path; }
+  const MEMBER_KINDS = {library: ["library", ".wlib", "libraries/"], layoutBlock: ["block", ".wblock", "libraries/"], importIndex: ["import-index", "", ".waffle/imports/"]};
   function manifestMembers(manifest) {
     if (manifest.header.kind !== "project") invalid("Expected a project manifest.");
-    const result = [], seen = new Set();
-    const tables = manifest.header.requires?.includes(tableFeature) === true;
-    let hasTable = false;
-    for (const record of manifest.records()) {
-      const {kind, id, path, docKind, name, order} = record;
-      let type, suffix, fileKind;
+    const result = [], seen = new Set(), tables = manifest.header.requires?.includes(tableFeature) === true; let hasTable = false;
+    for (const rec of manifest.records()) {
+      const {kind, id, path, docKind, name, order} = rec; let type, suffix, prefix = "", fileKind;
       if (kind === "document") {
-        type = docKind;
-        suffix = own(documentSuffix, docKind) && documentSuffix[docKind];
+        type = docKind; suffix = own(documentSuffix, docKind) && documentSuffix[docKind];
         if (typeof name !== "string" || !name) invalid("Invalid manifest document reference.");
-        if (!suffix) {
-          if (!manifest.newer || typeof docKind !== "string" || !docKind || fileKinds.has(docKind)) {
-            invalid("Invalid manifest document reference.");
-          }
-          type = "opaque";
-          fileKind = docKind;
-        }
-      } else if (kind === "library") { type = "library"; suffix = ".wlib"; }
-      else if (kind === "layoutBlock") { type = "block"; suffix = ".wblock"; }
-      else if (kind === "importIndex") type = "import-index";
-      else continue;
+        if (!suffix) { if (!manifest.newer || typeof docKind !== "string" || !docKind || fileKinds.has(docKind)) invalid("Invalid manifest document reference."); type = "opaque"; fileKind = docKind; }
+      } else if (own(MEMBER_KINDS, kind)) [type, suffix, prefix] = MEMBER_KINDS[kind]; else continue;
       memberPath(path);
-      if (suffix && !path.endsWith(suffix) ||
-          kind === "document" && suffix && path.slice(path.lastIndexOf("/") + 1,-suffix.length) !== name ||
-          (kind === "library" || kind === "layoutBlock") && !path.startsWith("libraries/") ||
-          kind === "importIndex" && !path.startsWith(".waffle/imports/")) invalid("Invalid manifest member path.");
+      if (suffix && !path.endsWith(suffix) || kind === "document" && suffix && path.slice(path.lastIndexOf("/") + 1, -suffix.length) !== name || prefix && !path.startsWith(prefix)) invalid("Invalid manifest member path.");
       const key = pathKey(path);
-      if (seen.has(key)) {
-        if (kind === "document") throw new FormatError("duplicate-name", "The name " + name + " is taken by another document. Rename one of them.");
-        invalid("Duplicate manifest member path " + path + ".");
-      }
+      if (seen.has(key)) { if (kind === "document") throw new FormatError("duplicate-name", "The name " + name + " is taken by another document. Rename one of them."); invalid("Duplicate manifest member path " + path + "."); }
       seen.add(key);
-      if (Array.isArray(record.requires) && record.requires.includes(tableFeature)) {
-        if (!tables || kind !== "document" || type !== "schematic") invalid("The table member has no matching project requirement.");
-        hasTable = true;
-      }
-      const ref = {path,id,kind:type};
-      if (fileKind) ref.fileKind = fileKind;
-      if (name !== undefined) ref.name = name;
-      if (order !== undefined) ref.order = order;
-      result.push(Object.freeze(ref));
+      if (Array.isArray(rec.requires) && rec.requires.includes(tableFeature)) { if (!tables || kind !== "document" || type !== "schematic") invalid("The table member has no matching project requirement."); hasTable = true; }
+      result.push(Object.freeze({path, id, kind: type, ...(fileKind && {fileKind}), ...(name !== undefined && {name}), ...(order !== undefined && {order})}));
     }
     if (tables && !hasTable) invalid("The table project needs a declared schematic owner.");
     return result;
   }
-  function sha256(input) { return globalThis.WaffleSourceFile.sha256(input); }
-  function checkDigest(digest) {
-    if (typeof digest !== "string" || !digestRE.test(digest)) invalid("Expected a lowercase SHA-256 digest.");
-    return digest;
+  function sha256(input) {
+    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("../../kernel/format2/source-file.js");
+    // @ts-ignore CommonJS callers may load format-2-model without preloading source-file.js.
+    if (!globalThis.WaffleSourceFile && typeof require === "function") require("./source-file.js");
+    return globalThis.WaffleSourceFile.sha256(input);
   }
-  function digestBytes(digest) {
-    checkDigest(digest);
-    const bytes = new Uint8Array(32);
-    for (let i = 0; i < 32; i++) bytes[i] = Number.parseInt(digest.slice(2 * i, 2 * i + 2), 16);
-    return bytes;
-  }
+  const checkDigest = d => { if (typeof d !== "string" || !digestRE.test(d)) invalid("Expected a lowercase SHA-256 digest."); return d; };
+  const digestBytes = d => { checkDigest(d); const b = new Uint8Array(32); for (let i = 0; i < 32; i++) b[i] = Number.parseInt(d.slice(2 * i, 2 * i + 2), 16); return b; };
   function projectDigest(manifest, members) {
-    const encoder = encoded();
-    const prefix = encoder.encode("WAFFLE-PROJECT-V1\0");
-    const body = serialize(manifest);
-    const required = manifestMembers(manifest);
-    const seen = new Set(), paths = new Set();
+    const prefix = enc.encode("WAFFLE-PROJECT-V1\0"), body = serializeRows(manifest, false), required = manifestMembers(manifest), seen = new Set(), paths = new Set();
     let length = prefix.length + 16 + body.length;
     const entries = Array.from(members, ({path, sha256: digest}) => {
-      const name = encoder.encode(memberPath(path));
-      const key = pathKey(path);
-      if (seen.has(key)) invalid("Duplicate project member path.");
-      seen.add(key);
-      paths.add(path);
-      length += 4 + name.length + 32;
-      return {path, name, digest: digestBytes(digest)};
+      const name = enc.encode(memberPath(path)), key = pathKey(path); if (seen.has(key)) invalid("Duplicate project member path.");
+      seen.add(key); paths.add(path); length += 4 + name.length + 32; return {path, name, digest: digestBytes(digest)};
     }).sort((a, b) => compare(a.path, b.path));
-    for (const ref of required) {
-      if (!paths.has(ref.path)) throw new FormatError("missing-member", "Missing project member " + ref.path + ".");
-    }
-    const framed = new Uint8Array(length), view = new DataView(framed.buffer);
-    let at = 0;
-    function write(bytes) { framed.set(bytes, at); at += bytes.length; }
-    function u32(value) { view.setUint32(at, value); at += 4; }
-    function u64(value) { u32(Math.floor(value / 0x100000000)); u32(value >>> 0); }
-    write(prefix);
-    u64(body.length);
-    write(body);
-    u64(entries.length);
-    for (const entry of entries) {
-      u32(entry.name.length);
-      write(entry.name);
-      write(entry.digest);
-    }
+    for (const ref of required) if (!paths.has(ref.path)) throw new FormatError("missing-member", "Missing project member " + ref.path + ".");
+    const framed = new Uint8Array(length), view = new DataView(framed.buffer); let at = 0;
+    const put = b => { framed.set(b, at); at += b.length; }, u32 = v => { view.setUint32(at, v); at += 4; }, u64 = v => { u32(Math.floor(v / 0x100000000)); u32(v >>> 0); };
+    put(prefix); u64(body.length); put(body); u64(entries.length);
+    for (const e of entries) { u32(e.name.length); put(e.name); put(e.digest); }
     return sha256(framed);
   }
-
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, repaired, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
-    FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
-    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
-    lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds,
+    isOptionalManifestKind: k => own(manifestAdditions, k), FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
+    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta,
+    edit: (file, delta) => applyDelta(file, delta).file, lines, rowTokens, serialize: f => serializeRows(f, false), serializePhysical: f => serializeRows(f, true),
+    manifestMembers, projectDigest});
 })();

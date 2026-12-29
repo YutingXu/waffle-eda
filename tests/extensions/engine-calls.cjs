@@ -23,7 +23,7 @@ const slow = ms => `{ let real; Object.defineProperty(globalThis, "WaffleRules",
 let together = 0;   // the most workers at once
 const page = threads.install({prepare: text => { together = Math.max(together, page.alive() + 1); return BUSY ? slow(BUSY) + text : text; }});
 for (const name of ["shell/loader-workers/job-host.js", "packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js", "shell/project-io-staging/design-session.js", "shell/extension-host/turns.js", "shell/extension-host/engine-calls.js", "shell/extension-host/extension-jobs.js",
-  "kernel/transactions/commit.js", "kernel/transactions/headless-keeper.js", "kernel/runtime/atrium-api.js", "kernel/runtime/extension-host-worker.js"]) require(app + name);
+  "kernel/transactions/commit.js", "kernel/transactions/headless-keeper.js", "kernel/runtime/atrium-api.js", "shell/extension-host/extension-host-worker.js"]) require(app + name);
 // Without a page, as MCP and the command line have it: straight through.
 const headless = project => WaffleAPI.headless(Waffle.clone(project), {extension: {id: "test.calls", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api;
 

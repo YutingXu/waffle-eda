@@ -29,7 +29,7 @@ globalThis.WaffleNavCommon = {
     if (title) b.title = title;
     return b;
   },
-  icon: () => document.createElement("svg"),
+  icon: () => document.createElement("svg"), rowHeight: h => h,
   paletteInstance: () => "inst-1",
   setChecked() {},
   shortcutTitle() {},

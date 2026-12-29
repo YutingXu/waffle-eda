@@ -380,7 +380,7 @@ globalThis.WaffleGitPicker = (() => {
       let cursor = -1, result = null, refFilter = null;
       const files = [], tips = new Map(), pending = new Set(), filters = new Map();
       const entries = []; // what the list shows: {spec, node}
-      const d = G.WaffleShell.dialog({title: o.title || (pair ? "Compare revisions" : "Choose a revision"), size: "large", frame: "banded",
+      const d = G.WaffleShell.dialog({title: o.title || (pair ? "Compare versions" : "Choose a revision"), size: "large", frame: "banded",
         height: 640, className: "gp-dialog", toolbar, body: [split], status: statusLine,
         actions: [{label: "Cancel", role: "dismiss"}, ok], initialFocus: () => git ? search : list});
       // Resolves once the dialog has left the document.
@@ -729,11 +729,11 @@ globalThis.WaffleGitPicker = (() => {
     return GIT.compare(before, after, {...o, active});
   }
   async function comparePick(o = {}) {
-    const r = await pickPair({title: o.title || "Compare revisions", before: o.before, after: o.after, base: o.base});
+    const r = await pickPair({title: o.title || "Compare versions", before: o.before, after: o.after, base: o.base});
     if (r) await compareSpecs(r.before, r.after, {mergeBase: r.mergeBase});
   }
   async function compareBranches() {
-    if (!GIT.available()) { await comparePick({title: "Compare two files"}); return; }
+    if (!GIT.available()) { await comparePick({title: "Compare branches"}); return; }
     const r = await GIT.refs();
     const current = r.refs.find(x => x.name === r.ref);
     const spec = x => x && {type: "ref", kind: x.kind, name: x.name, short: x.short, rev: x.revision};
@@ -791,11 +791,11 @@ globalThis.WaffleGitPicker = (() => {
     const previous = observed?.active() && observed.key === keyOf(st) ? lastSeen : null;
     const seen = [entry, previous, entry?.previous].find(value => value?.head && value.head !== st.head);
     if (!seen?.head) {
-      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + new Date(entry.at).toLocaleString() : "") + ".");
+      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + WaffleNavCommon.when(entry.at, {full: true}) : "") + ".");
       await compareSpecs({type: "commit", rev: st.head, label: "HEAD"}, {type: "working"}, {active});
       return;
     }
-    const before = {type: "commit", rev: seen.head, label: "Last opened " + new Date(seen.at).toLocaleString()};
+    const before = {type: "commit", rev: seen.head, label: "Last opened " + WaffleNavCommon.when(seen.at, {full: true})};
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {
@@ -803,11 +803,9 @@ globalThis.WaffleGitPicker = (() => {
     const intro = K.el("p", null, "Once it is set up, Git uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve merge conflicts.");
     const close = [{label: "Close", role: "dismiss"}];
     if (!GIT.available()) {
-      const how = document.createDocumentFragment();
-      how.append("Open a project saved in a Git repository in the desktop app, or run this in a terminal:",
-        K.codeBlock("python3 native/git_head.py --install-merge-driver <repository folder>"));
       G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120,
-        body: [intro, K.notice({title: "Needs the desktop app.", text: how})], actions: close});
+        body: [intro, K.notice({title: "Needs the desktop app.", text: "Open a project saved in a Git repository in the desktop app, or run this in a terminal:"}),
+          K.codeBlock("python3 native/git_head.py --install-merge-driver <repository folder>")], actions: close});
       return;
     }
     // The exact files (mergeDriverPlan, read-only); Set up sends the plan back, so it writes only these.
@@ -822,7 +820,7 @@ globalThis.WaffleGitPicker = (() => {
       return false;
     }};
     const d = G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120, body: [intro],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, setUp]});
+      actions: [{label: "Cancel", role: "dismiss"}, setUp]});
     GIT.q("mergeDriverPlan").then(p => {
       if (!d.open) return;
       plan = p;
@@ -869,7 +867,7 @@ globalThis.WaffleGitPicker = (() => {
     const dialog = G.WaffleShell.dialog({title: "Commit staged project files", labelWidth: 120, status: why,
       body: [K.propRow("Branch", preview.branch.replace(/^refs\/heads\//, ""), {clip: true}),
         K.propRow("Files", files, {help: "Choose the staged project files to include.", top: true}), K.propRow("Commit message", message)],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, commit]});
+      actions: [{label: "Cancel", role: "dismiss"}, commit]});
     // While Commit is disabled the status says why.
     const update = () => {
       const n = choose().length, ready = n && n <= 256 && message.value.trim();

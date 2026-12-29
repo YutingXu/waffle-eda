@@ -55,7 +55,7 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
 {
   const {p, b} = project(), h = host(p);
   const ctx = net => ({kind: "pcb", doc: b, host: h, isCurrent: () => true, sel: [], item: {id: "t", kind: "track", net}, net, type: "track"});
-  const signalEntries = c => CM.TYPES.track.filter(e => Array.isArray(e) && e[1] === "signals-panel" && (!e[2].kind || e[2].kind === c.kind) && (!e[2].when || e[2].when(c)));
+  const signalEntries = c => CM.TYPES.track.find(e => e.sub === "Net").items.filter(e => Array.isArray(e) && e[1] === "signals-panel" && (!e[2].kind || e[2].kind === c.kind) && (!e[2].when || e[2].when(c)));
   // DATA_P / DATA_N match by name: the pair is offered (not declared); CLK has no signal: declare one.
   let es = signalEntries(ctx("DATA_P"));
   assert.deepEqual(es.map(e => e[0]), ["Declare differential pair"]);

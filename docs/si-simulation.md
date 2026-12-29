@@ -1,6 +1,6 @@
 # Signal integrity simulation
 
-The **Signal Integrity** extension simulates reflections and crosstalk on routed nets with IBIS
+The **Signal integrity** extension simulates reflections and crosstalk on routed nets with IBIS
 buffer models. It runs offline in the extension sandbox, and it ships with Waffle.
 
 - The channel follows your routed copper.
@@ -14,10 +14,10 @@ buffer models. It runs offline in the extension sandbox, and it ships with Waffl
 ## Quick start
 
 1. Open a board and select a track, via or pad of the net.
-2. Choose **Tools › Signal Integrity: Simulate net…** (in the menu's extension group), or run it
+2. Choose **Tools › Signal integrity: Simulate net…** (in the menu's extension group), or run it
    from the command palette.
    - Without a selection, a net picker opens.
-3. The **Signal Integrity** panel opens with the waveforms, the results table, crosstalk and the
+3. The **Signal integrity** panel opens with the waveforms, the results table, crosstalk and the
    channel model. Problems are listed in **Messages**; double-click one to zoom to its part.
 
 Unassigned pins use a generic 3.3 V CMOS buffer (25 Ω, 0.5 ns edge, 2 pF). For real results,
@@ -79,7 +79,7 @@ import the part vendors' IBIS files and assign them:
 - it reports the near-end (NEXT) and far-end (FEXT) peaks;
 - the closed-form backward coefficient Kb is shown for comparison.
 
-**Termination advisor & sweeps:**
+**Termination advisor and sweeps:**
 
 - **Advise termination (all corners):** evaluates None, Series (`Z0 − Rout`, E24-snapped), Parallel,
   Thevenin (`2 Z0 / 2 Z0`) and AC RC (`Z0 + 100 pF`) across `typ`/`min`/`max` corners, ranking by

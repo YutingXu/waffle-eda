@@ -26,4 +26,5 @@
 .agent-snip-box {position:absolute;border:2px dashed var(--accent);background:var(--tint-accent);pointer-events:none;border-radius:var(--r-sm)}
 .agent-snip-pin {position:absolute;inline-size:10px;block-size:10px;margin:-5px 0 0 -5px;border-radius:var(--r-pill);background:var(--accent);pointer-events:none}
 .agent-preview-bar {position:absolute;inset-block-end:var(--s-12);inset-inline:var(--s-12);margin-inline:auto;inline-size:fit-content;max-inline-size:min(42rem,calc(100% - var(--s-24)));z-index:var(--z-float)}
+.agent-body .ui-list[data-wrap] > .ui-row > .ui-row-text {grid-column:1 / 3}
 @container agent-wb (min-width: 720px) { .agent-threads {display:flex} .agent-thread-compact {display:none} }

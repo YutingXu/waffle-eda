@@ -16,37 +16,178 @@ globalThis.WaffleLasso = (() => {
   const G = () => globalThis.WaffleGeometry;
   // Even-odd point in polygon.
   function contains(poly, p) { return G().inRing(p, poly); }
-  // Every point inside, and (for polylines) no segment leaves through an edge of a concave outline.
-  function inside(poly, points, segments = true) {
+  function bbox(poly) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const x = poly[i][0], y = poly[i][1];
+      if (Number.isNaN(x) || Number.isNaN(y)) return [NaN, NaN, NaN, NaN];
+      if (x < x0) x0 = x; if (y < y0) y0 = y;
+      if (x > x1) x1 = x; if (y > y1) y1 = y;
+    }
+    return [x0, y0, x1, y1];
+  }
+  // Indexed polygon for large freeform outlines: 1D horizontal y-slabs accelerate even-odd
+  // ray-casting and a lazy 2D uniform edge grid accelerates strict segment-edge crossing tests.
+  function polyIndex(poly, b = bbox(poly)) {
+    const M = poly.length, [minX, minY, maxX, maxY] = b;
+    if (M < 16 || !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
+    const spanX = maxX - minX, spanY = maxY - minY;
+    const slabCount = spanY > 0 ? Math.min(256, Math.max(8, M >> 1)) : 0;
+    const invSlab = slabCount ? slabCount / spanY : 0;
+    if (!Number.isFinite(spanX) || !Number.isFinite(spanY) || !Number.isFinite(invSlab) ||
+        (spanX > 0 && !Number.isFinite(64 / spanX)) || (spanY > 0 && !Number.isFinite(64 / spanY))) return null;
+    const ax = new Float64Array(M), ay = new Float64Array(M), bx = new Float64Array(M), by = new Float64Array(M);
+    const ex0 = new Float64Array(M), ey0 = new Float64Array(M), ex1 = new Float64Array(M), ey1 = new Float64Array(M);
+    const slabs = slabCount ? Array.from({length: slabCount}, () => []) : null, tallSlabs = [];
+    for (let i = 0, j = M - 1; i < M; j = i++) {
+      const a = poly[i], c = poly[j];
+      const xA = a[0], yA = a[1], xB = c[0], yB = c[1];
+      ax[i] = xA; ay[i] = yA; bx[i] = xB; by[i] = yB;
+      const lx = xA < xB ? xA : xB, hx = xA < xB ? xB : xA;
+      const ly = yA < yB ? yA : yB, hy = yA < yB ? yB : yA;
+      ex0[i] = lx; ex1[i] = hx; ey0[i] = ly; ey1[i] = hy;
+      if (slabCount && yA !== yB) {
+        let s0 = Math.floor((ly - minY) * invSlab), s1 = Math.floor((hy - minY) * invSlab);
+        if (s0 < 0) s0 = 0; else if (s0 >= slabCount) s0 = slabCount - 1;
+        if (s1 < 0) s1 = 0; else if (s1 >= slabCount) s1 = slabCount - 1;
+        if (s1 - s0 > 16) tallSlabs.push(i);
+        else for (let s = s0; s <= s1; s++) slabs[s].push(i);
+      }
+    }
+    let grid = null;
+    function ensureGrid() {
+      if (grid) return grid;
+      const gx = spanX > 0 ? Math.min(64, Math.max(4, Math.round(Math.sqrt(M)))) : 1;
+      const gy = spanY > 0 ? Math.min(64, Math.max(4, Math.round(Math.sqrt(M)))) : 1;
+      const invX = spanX > 0 ? gx / spanX : 0, invY = spanY > 0 ? gy / spanY : 0;
+      const cells = new Array(gx * gy), wide = [];
+      for (let i = 0; i < M; i++) {
+        let cx0 = Math.floor((ex0[i] - minX) * invX), cx1 = Math.floor((ex1[i] - minX) * invX);
+        let cy0 = Math.floor((ey0[i] - minY) * invY), cy1 = Math.floor((ey1[i] - minY) * invY);
+        if (cx0 < 0) cx0 = 0; else if (cx0 >= gx) cx0 = gx - 1;
+        if (cx1 < 0) cx1 = 0; else if (cx1 >= gx) cx1 = gx - 1;
+        if (cy0 < 0) cy0 = 0; else if (cy0 >= gy) cy0 = gy - 1;
+        if (cy1 < 0) cy1 = 0; else if (cy1 >= gy) cy1 = gy - 1;
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 16) wide.push(i);
+        else for (let cy = cy0; cy <= cy1; cy++) {
+          const row = cy * gx;
+          for (let cx = cx0; cx <= cx1; cx++) {
+            const idx = row + cx;
+            (cells[idx] || (cells[idx] = [])).push(i);
+          }
+        }
+      }
+      return grid = {gx, gy, invX, invY, cells, wide, seen: new Uint32Array(M), stamp: 0};
+    }
+    function containsPoint(p) {
+      if (!slabCount) return false;
+      const x = p[0], y = p[1];
+      if (!(x >= minX && x <= maxX && y >= minY && y < maxY)) return false;
+      let s = Math.floor((y - minY) * invSlab);
+      if (s < 0) s = 0; else if (s >= slabCount) s = slabCount - 1;
+      let ins = false;
+      const crosses = G().crosses, bucket = slabs[s];
+      for (let k = 0; k < bucket.length; k++) {
+        const e = bucket[k];
+        if (crosses(x, y, ax[e], ay[e], bx[e], by[e])) ins = !ins;
+      }
+      for (let k = 0; k < tallSlabs.length; k++) {
+        const e = tallSlabs[k];
+        if (crosses(x, y, ax[e], ay[e], bx[e], by[e])) ins = !ins;
+      }
+      return ins;
+    }
+    function crossesSegment(p0, p1) {
+      const x0 = p0[0], y0 = p0[1], x1 = p1[0], y1 = p1[1];
+      if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return false;
+      const sx0 = x0 < x1 ? x0 : x1, sx1 = x0 < x1 ? x1 : x0;
+      const sy0 = y0 < y1 ? y0 : y1, sy1 = y0 < y1 ? y1 : y0;
+      if (!(sx1 >= minX && sx0 <= maxX && sy1 >= minY && sy0 <= maxY)) return false;
+      const gr = ensureGrid(), geo = G();
+      const {gx, gy, invX, invY, cells, wide, seen} = gr;
+      if (++gr.stamp === 0xffffffff) { seen.fill(0); gr.stamp = 1; }
+      const stamp = gr.stamp;
+      for (let k = 0; k < wide.length; k++) {
+        const e = wide[k];
+        if (ex0[e] <= sx1 && ex1[e] >= sx0 && ey0[e] <= sy1 && ey1[e] >= sy0 &&
+            geo.strictCrossing(p0, p1, poly[e], poly[e === 0 ? M - 1 : e - 1])) return true;
+      }
+      let cx0 = Math.floor((sx0 - minX) * invX), cx1 = Math.floor((sx1 - minX) * invX);
+      let cy0 = Math.floor((sy0 - minY) * invY), cy1 = Math.floor((sy1 - minY) * invY);
+      if (cx0 < 0) cx0 = 0; else if (cx0 >= gx) cx0 = gx - 1;
+      if (cx1 < 0) cx1 = 0; else if (cx1 >= gx) cx1 = gx - 1;
+      if (cy0 < 0) cy0 = 0; else if (cy0 >= gy) cy0 = gy - 1;
+      if (cy1 < 0) cy1 = 0; else if (cy1 >= gy) cy1 = gy - 1;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const row = cy * gx;
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const bucket = cells[row + cx];
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const e = bucket[k];
+            if (seen[e] === stamp) continue;
+            seen[e] = stamp;
+            if (ex0[e] <= sx1 && ex1[e] >= sx0 && ey0[e] <= sy1 && ey1[e] >= sy0 &&
+                geo.strictCrossing(p0, p1, poly[e], poly[e === 0 ? M - 1 : e - 1])) return true;
+          }
+        }
+      }
+      return false;
+    }
+    return {containsPoint, crossesSegment};
+  }
+  function insideWithIndex(poly, idx, points, segments = true) {
     if (poly.length < 3 || !points.length) return false;
+    if (idx) {
+      for (let k = 0; k < points.length; k++) if (!idx.containsPoint(points[k])) return false;
+      if (segments && points.length > 1) for (let k = 1; k < points.length; k++)
+        if (idx.crossesSegment(points[k - 1], points[k])) return false;
+      return true;
+    }
     for (const p of points) if (!contains(poly, p)) return false;
     if (segments && points.length > 1) for (let k = 1; k < points.length; k++)
       for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if (G().strictCrossing(points[k - 1], points[k], poly[i], poly[j])) return false;
     return true;
   }
-  function bbox(poly) {
-    let b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const [x, y] of poly) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
-    return b;
+  // Every point inside, and (for polylines) no segment leaves through an edge of a concave outline.
+  function inside(poly, points, segments = true) {
+    if (poly.length < 3 || !points.length) return false;
+    const idx = poly.length >= 16 && points.length >= 8 ? polyIndex(poly) : null;
+    return insideWithIndex(poly, idx, points, segments);
   }
   // Points that stand for an item: its outline points; tracks and wires keep their order so
   // their segments are checked too. Parts use their drawn geometry (pads, body, pins).
   function pointsOf(item, doc, defs) {
     try { return A().itemPoints(item, defs?.get?.(item.def), doc.kind) || []; } catch { return item.points || (Number.isFinite(item.x) ? [[item.x, item.y]] : []); }
   }
-  function pick(doc, defs, poly, {selectable = null, query = null} = {}) {
+  function pickItems(doc, defs, poly, {selectable = null, query = null, boxes = null} = {}) {
     if (!doc || poly.length < 3) return [];
     const b = bbox(poly), cand = query ? query(b) : doc.items;
+    let idx;
     const out = [];
     for (const i of cand) {
       if (selectable && !selectable(i)) continue;
       const pts = pointsOf(i, doc, defs);
       if (!pts.length) continue;
-      if (pts.some(p => p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3])) continue;
-      if (inside(poly, pts, !!i.points)) out.push(i.id);
+      let outside = false, px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
+      for (let k = 0; k < pts.length; k++) {
+        const x = pts[k][0], y = pts[k][1];
+        if (Number.isNaN(x) || Number.isNaN(y) || x < b[0] || x > b[2] || y < b[1] || y > b[3]) { outside = true; break; }
+        if (boxes) {
+          if (x < px0) px0 = x; if (y < py0) py0 = y;
+          if (x > px1) px1 = x; if (y > py1) py1 = y;
+        }
+      }
+      if (outside) continue;
+      if (idx === undefined) idx = cand.length >= 2 ? polyIndex(poly, b) : null;
+      if (insideWithIndex(poly, idx, pts, !!i.points)) {
+        out.push(i.id);
+        if (boxes) boxes.push([px0, py0, px1, py1]);
+      }
     }
     return out;
   }
+  function pick(doc, defs, poly, opts = {}) { return pickItems(doc, defs, poly, opts); }
   function combine(current, ids, mode) {
     if (mode === "add") return [...new Set([...current, ...ids])];
     if (mode === "remove") { const drop = new Set(ids); return current.filter(id => !drop.has(id)); }
@@ -63,23 +204,23 @@ globalThis.WaffleLasso = (() => {
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function modeOf(e) { return e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "replace"; }
   function activePane() { return host.panes().find(p => p.active) || null; }
-  function preview() {
+  function preview(boxes = null) {
     if (!session) return [];
     const poly = session.cursor && !session.dragging ? [...session.points, session.cursor] : session.points;
     if (poly.length < 3) return [];
     const d = host.doc(), defs = host.defs(), v = host.view();
-    return pick(d, defs, poly, {selectable: i => host.selectable(i), query: b => v.query ? v.query(d, defs, b) : d.items});
+    return pickItems(d, defs, poly, {selectable: i => host.selectable(i), query: b => v.query ? v.query(d, defs, b) : d.items, boxes});
   }
   function hint() {
     const m = session?.mode === "add" ? " (adding)" : session?.mode === "remove" ? " (removing)" : "";
     host.info(session?.points.length ? "Lasso" + m + ": " + session.hits.length + " object" + (session.hits.length === 1 ? "" : "s") + " inside · release, Enter or double-click to select · Escape cancels"
       : "Lasso select: drag around objects, or click to place outline points. Shift adds, Ctrl/⌘ removes. Escape cancels.");
   }
-  function refresh() { if (session) session.hits = preview(); hint(); host.redraw(); }
+  function refresh() { if (session) { const boxes = []; session.hits = preview(boxes); session.hitBoxes = boxes; } hint(); host.redraw(); }
   function mark() { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
   function start() {
     if (host.addLiveTool?.(mode) === false) return;
-    session = {points: [], cursor: null, dragging: false, down: false, mode: "replace", hits: [], doc: host.currentId()};
+    session = {points: [], cursor: null, dragging: false, down: false, mode: "replace", hits: [], hitBoxes: [], doc: host.currentId()};
     mark();
     hint();
   }
@@ -132,17 +273,16 @@ globalThis.WaffleLasso = (() => {
   }
   function overlay(ctx, {scale}) {
     const s = session; if (!s || !s.points.length) return;
-    const px = 1 / scale, d = host.doc(), defs = host.defs();
+    const px = 1 / scale;
     const pts = s.cursor && !s.dragging ? [...s.points, s.cursor] : s.points;
     const color = s.mode === "remove" ? "#ff6b6b" : s.mode === "add" ? "#7ee787" : "#58a6ff";
     ctx.save();
     // Objects that would change: outlined in the lasso colour.
-    if (s.hits.length) {
-      const ids = new Set(s.hits);
+    if (s.hitBoxes?.length) {
       ctx.strokeStyle = color; ctx.lineWidth = 2 * px; ctx.globalAlpha = .9;
-      for (const i of d.items) if (ids.has(i.id)) {
-        const q = pointsOf(i, d, defs); if (!q.length) continue;
-        const b = bbox(q), g = 3 * px;
+      const g = 3 * px;
+      for (let k = 0; k < s.hitBoxes.length; k++) {
+        const b = s.hitBoxes[k];
         ctx.strokeRect(b[0] - g, b[1] - g, b[2] - b[0] + 2 * g, b[3] - b[1] + 2 * g);
       }
     }

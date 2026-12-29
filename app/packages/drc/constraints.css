@@ -1,21 +1,13 @@
 /* Constraint manager: a tool in the bottom dock (constraints.js): the sheets' strip, the toolbar band and the grid fill
    the tool's content, its status in the tool's footer. Colours come from theme tokens. */
-.cm-tool {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;color:var(--ink)}
+.cm-tool {display:flex;flex-direction:column;flex:1 0 auto;color:var(--ink)}
 .cm-tool [hidden] {display:none !important}
-.cm-tool .ui-sheet-body {flex:1 1 auto;min-block-size:0;display:flex}
-.cm-tool .ui-sheet-wrap {flex:1 1 auto;min-inline-size:0;overflow:auto}
 .cm-tool .cm-find {flex:0 1 260px;min-width:120px}
 .cm-tool .ui-sheet-grid th.editable {box-shadow:inset 0 2px var(--primary)}
 .cm-tool .ui-sheet-grid th.actual .ui-sheet-sort {color:var(--muted)}
-.cm-tool .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(25px*var(--fs-scale));box-shadow:none}
+.cm-tool .ui-sheet-grid thead tr.ui-sheet-filter-row th {box-shadow:none}
 .cm-tool .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
 .cm-tool .ui-sheet-grid th.drop-after {box-shadow:inset -2px 0 var(--focus)}
-.cm-tool .ui-sheet-sort {display:block;white-space:nowrap;min-height:calc(25px*var(--fs-scale));padding:2px 8px 2px 8px}
-.cm-tool .ui-sheet-grid th.num .ui-sheet-sort {text-align:right}
-.cm-tool .ui-sheet-sort[data-dir]::after {content:" " attr(data-dir)}
-.cm-tool .ui-sheet-grid td {height:calc(22px + var(--d-row));padding:1px 8px}
-.cm-tool .ui-sheet-grid td.num {text-align:right}
-.cm-tool .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 28%,var(--paper))}
 .cm-tool .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
 .cm-tool .ui-sheet-grid tbody tr.sel td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
 .cm-tool .ui-sheet-grid td.cell-active {outline:2px solid var(--focus);outline-offset:-2px}

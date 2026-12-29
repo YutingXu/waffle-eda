@@ -55,16 +55,39 @@ globalThis.WafflePlacement = (() => {
     }
     return rest;
   }
+  function sameDescriptive(a, b) {
+    return Object.values(DESCRIPTIVE).every(get => {
+      const av = get(a), bv = get(b);
+      return av == null || bv == null || definitionKey({value: av}) === definitionKey({value: bv});
+    });
+  }
   // The definition in `library` that `definition` is: equal content, a descriptive field missing on either side.
   // Of several, the last, as a block placement has always taken it.
   function matchingDefinition(library, definition) {
     const key = definitionKey(withoutDescription(definition));
-    return library.findLast(d => definitionKey(withoutDescription(d)) === key && Object.values(DESCRIPTIVE).every(get => {
-      const a = get(d), b = get(definition);
-      return a == null || b == null || definitionKey({value:a}) === definitionKey({value:b});
-    })) || null;
+    return library.findLast(d => definitionKey(withoutDescription(d)) === key && sameDescriptive(d, definition)) || null;
+  }
+  // Indexed matcher for batch lookups against a growing library (O(L + Q) instead of O(L * Q)).
+  function definitionMatcher(library) {
+    const byKey = new Map();
+    const add = d => {
+      const k = definitionKey(withoutDescription(d));
+      let list = byKey.get(k);
+      if (!list) byKey.set(k, list = []);
+      list.push(d);
+    };
+    for (const d of library) add(d);
+    return {
+      match(definition) {
+        const list = byKey.get(definitionKey(withoutDescription(definition)));
+        if (!list) return null;
+        for (let i = list.length - 1; i >= 0; i--) if (sameDescriptive(list[i], definition)) return list[i];
+        return null;
+      },
+      add
+    };
   }
 
-  return Object.freeze({newInstance, refAllocator, definitionKey, matchingDefinition});
+  return Object.freeze({newInstance, refAllocator, definitionKey, matchingDefinition, definitionMatcher});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePlacement;

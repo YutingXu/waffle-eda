@@ -302,10 +302,12 @@ globalThis.WaffleDrawing = (() => {
         const b = shown(view);
         if (!b) return null;
         const s = sig(b), hit = cache.iso.get(b.id);
-        if (hit && hit.sig === s && hit.project === project) return hit.I;
-        let I = null;
-        try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
-        cache.iso.set(b.id, {sig: s, I, project});
+        let I = hit && hit.sig === s && hit.project === project ? hit.I : undefined;
+        if (I === undefined) {
+          try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
+          cache.iso.set(b.id, {sig: s, I, project});
+        }
+        for (const note of I?.notes || []) ctx.problem?.("3D view: " + note);
         return I;
       },
       // Component heights for section views (from the 3D export), per board revision.
@@ -839,7 +841,7 @@ globalThis.WaffleDrawing = (() => {
   }
   // One page per sheet, at the sheet's own size (1:1).
   function pages(project, ref, o = {}) {
-    const P = PDF() || fail("PDF output needs pdf.js."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
+    const P = PDF() || fail("PDF output needs the PDF module."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const missing = missingBoards(project, D);
     if (missing.length) fail(missing.join(" "));
     const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache,board:o.board});
@@ -902,8 +904,8 @@ globalThis.WaffleDrawing = (() => {
   // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
   // (the same vector pipeline used by PDF export and print.js).
   function svgPages(project, ref, o = {}) {
-    const P = PDF() || fail("SVG export needs pdf.js.");
-    if (!P.recorder || !P.svg) fail("SVG export needs print.js.");
+    const P = PDF() || fail("SVG export needs the PDF module.");
+    if (!P.recorder || !P.svg) fail("SVG export needs the print module.");
     const doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const r = pages(project, {...doc, drawing: D}, o);
     return {notes: r.notes, list: r.list.map((p, i) => {

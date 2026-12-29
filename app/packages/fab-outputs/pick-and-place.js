@@ -18,7 +18,7 @@ globalThis.WafflePickAndPlace = (() => {
 
   const CENTROID_MODES = Object.freeze([
     Object.freeze(["pad-bbox", "Pad extents (IPC-7351)"]),
-    Object.freeze(["pad-mean", "Pad center mean"]),
+    Object.freeze(["pad-mean", "Pad centre mean"]),
     Object.freeze(["pad-area", "Pad area weighted"]),
     Object.freeze(["origin", "Footprint origin"])
   ]);
@@ -32,12 +32,14 @@ globalThis.WafflePickAndPlace = (() => {
   const PAD_FILTER_IDS = new Set(PAD_FILTERS.map(m => m[0]));
 
   const BOTTOM_CONVENTIONS = Object.freeze([
-    Object.freeze(["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"]),
-    Object.freeze(["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"]),
-    Object.freeze(["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"]),
+    Object.freeze(["top-view", "Top-view CCW"]),
+    Object.freeze(["bottom-view-mirror", "Bottom-view CCW (180° − top-view)"]),
     Object.freeze(["top-view-add180", "Top-view + 180°"])
   ]);
   const BOTTOM_CONVENTION_IDS = new Set(BOTTOM_CONVENTIONS.map(m => m[0]));
+  // The stored name of a convention, or undefined. Settings up to 0.8.9 had two names for the view from below, which
+  // gave two answers half a turn apart depending on how the part came to the bottom.
+  const bottomConventionOf = v => v === "bottom-view-x" ? "bottom-view-mirror" : BOTTOM_CONVENTION_IDS.has(v) ? v : undefined;
 
   const ANGLE_RANGES = Object.freeze(["[0,360)", "(-180,180]"]);
   const MATCH_KINDS = Object.freeze(["ref", "mpn", "value", "footprint"]);
@@ -71,7 +73,7 @@ globalThis.WafflePickAndPlace = (() => {
   ]);
 
   function defaultBottomOffsetSign(bottomConvention) {
-    return (bottomConvention === "bottom-view-mirror" || bottomConvention === "bottom-view-x") ? 1 : -1;
+    return bottomConvention === "bottom-view-mirror" ? 1 : -1;
   }
 
   const ASSEMBLERS = Object.freeze({
@@ -86,21 +88,21 @@ globalThis.WafflePickAndPlace = (() => {
       id: "jlcpcb", name: "JLCPCB SMT", vendor: "JLCPCB",
       direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "jlc", units: "mm",
-      description: "JLCPCB / LCSC tape-and-reel rotation offsets (top-view CCW, mm). Always confirm in JLCPCB's placement preview.",
+      description: "JLCPCB / LCSC tape-and-reel rotation offsets (top-view CCW on both sides, mm). Which rotation JLCPCB expects for bottom parts is not confirmed: check them in its placement preview.",
       rules: JLCPCB_RULES
     }),
     pcbway: Object.freeze({
       id: "pcbway", name: "PCBWay SMT", vendor: "PCBWay",
       direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "altium", units: "mm",
-      description: "PCBWay Altium / IPC-7351 top-view CCW convention with per-package override support.",
+      description: "Top-view CCW on both sides, as Altium writes it, with per-package override support. Which rotation PCBWay expects for bottom parts is not confirmed.",
       rules: Object.freeze([])
     }),
     macrofab: Object.freeze({
       id: "macrofab", name: "MacroFab (IPC-7351B)", vendor: "MacroFab",
       direction: "ccw", angleRange: "[0,360)", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1,
       style: "macrofab", units: "mm",
-      description: "MacroFab XYRS / IPC-7351B convention: CCW with bottom-side rotation mirrored as viewed from the bottom.",
+      description: "MacroFab XYRS / IPC-7351B convention: CCW, with bottom-side rotation as viewed from the bottom.",
       rules: Object.freeze([])
     }),
     eurocircuits: Object.freeze({
@@ -114,7 +116,7 @@ globalThis.WafflePickAndPlace = (() => {
       id: "ipc-7351", name: "Generic IPC-7351B", vendor: "Generic",
       direction: "ccw", angleRange: "[0,360)", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1,
       style: "altium", units: "mm",
-      description: "IPC-7351B standard: pad-extent centroid, CCW top view, bottom view mirrored (360° − top CCW).",
+      description: "IPC-7351B standard: pad-extent centroid, CCW top view, bottom parts CCW as viewed from the bottom (180° − top CCW).",
       rules: Object.freeze([])
     }),
     custom: Object.freeze({
@@ -131,10 +133,10 @@ globalThis.WafflePickAndPlace = (() => {
   function assembler(id) {
     if (plain(id)) {
       const base = ASSEMBLERS[id.id] || ASSEMBLERS.custom;
-      const bottomConvention = BOTTOM_CONVENTION_IDS.has(id.bottomConvention) ? id.bottomConvention : base.bottomConvention;
+      const bottomConvention = bottomConventionOf(id.bottomConvention) ?? base.bottomConvention;
       const bottomOffsetSign = id.bottomOffsetSign === -1 ? -1
         : (id.bottomOffsetSign === 1 ? 1
-          : (BOTTOM_CONVENTION_IDS.has(id.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : base.bottomOffsetSign));
+          : (bottomConventionOf(id.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : base.bottomOffsetSign));
       return {
         ...base,
         ...id,
@@ -600,7 +602,7 @@ globalThis.WafflePickAndPlace = (() => {
     if (CENTROID_MODE_IDS.has(raw.centroidMode || raw.centroid)) out.centroidMode = raw.centroidMode || raw.centroid;
     if (PAD_FILTER_IDS.has(raw.padFilter)) out.padFilter = raw.padFilter;
     if (str(raw.assembler) && ASSEMBLERS[raw.assembler.trim().toLowerCase()]) out.assembler = raw.assembler.trim().toLowerCase();
-    if (BOTTOM_CONVENTION_IDS.has(raw.bottomConvention)) out.bottomConvention = raw.bottomConvention;
+    if (bottomConventionOf(raw.bottomConvention)) out.bottomConvention = bottomConventionOf(raw.bottomConvention);
     if (raw.direction === "cw" || raw.direction === "ccw") out.direction = raw.direction;
     if (ANGLE_RANGES.includes(raw.angleRange)) out.angleRange = raw.angleRange;
     if (raw.bottomOffsetSign === -1 || raw.bottomOffsetSign === 1) out.bottomOffsetSign = raw.bottomOffsetSign;
@@ -958,23 +960,23 @@ globalThis.WafflePickAndPlace = (() => {
     return null;
   }
 
-  function resolveRotation(part, opts = {}, targets = matchTargets(part)) {
-    const {item, def, fp, side} = part;
+  // defs: the board's definitions, which say how a bottom footprint is drawn. part.def alone will do without mirrors.
+  function resolveRotation(part, opts = {}, targets = matchTargets(part), defs) {
+    const {item, def, side} = part;
     const resolvedSide = side || (item?.layer === "Bottom" ? "Bottom" : "Top");
     const profile = assembler(opts.assembler ?? opts.pnpAssembler ?? "none");
-    const bottomConvention = BOTTOM_CONVENTION_IDS.has(opts.bottomConvention) ? opts.bottomConvention : profile.bottomConvention;
+    const bottomConvention = bottomConventionOf(opts.bottomConvention) ?? profile.bottomConvention;
     const direction = (opts.direction === "cw" || opts.direction === "ccw") ? opts.direction : profile.direction;
     const angleRange = ANGLE_RANGES.includes(opts.angleRange) ? opts.angleRange : profile.angleRange;
     const bottomOffsetSign = (opts.bottomOffsetSign === -1 || opts.bottomOffsetSign === 1)
       ? opts.bottomOffsetSign
-      : (BOTTOM_CONVENTION_IDS.has(opts.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : profile.bottomOffsetSign);
+      : (bottomConventionOf(opts.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : profile.bottomOffsetSign);
 
-    // Raw Waffle component angle is clockwise in Y-down; standard CAM/Altium is CCW in Y-up.
-    const baseRotation = normalizeAngle(-(item?.angle || 0), "[0,360)");
+    // Counter-clockwise seen from the top, as Altium and KiCad state it for both sides.
+    const baseRotation = globalThis.Waffle.pcbMirror.angleAt(def, defs, item?.angle, {layer: resolvedSide});
     let sideRotation = baseRotation;
     if (resolvedSide === "Bottom") {
-      if (bottomConvention === "bottom-view-mirror") sideRotation = normalizeAngle(360 - baseRotation, "[0,360)");
-      else if (bottomConvention === "bottom-view-x") sideRotation = normalizeAngle(180 - baseRotation, "[0,360)");
+      if (bottomConvention === "bottom-view-mirror") sideRotation = normalizeAngle(180 - baseRotation, "[0,360)");
       else if (bottomConvention === "top-view-add180") sideRotation = normalizeAngle(baseRotation + 180, "[0,360)");
     }
     if (direction === "cw") sideRotation = normalizeAngle(-sideRotation, "[0,360)");
@@ -1075,7 +1077,7 @@ globalThis.WafflePickAndPlace = (() => {
       return null;
     };
 
-    const convPick = pickTier(options.pnpBottomConvention ?? options.bottomConvention, v => BOTTOM_CONVENTION_IDS.has(v), "bottomConvention", asmTier);
+    const convPick = pickTier(bottomConventionOf(options.pnpBottomConvention ?? options.bottomConvention), v => v !== undefined, "bottomConvention", asmTier);
     const bottomConvention = convPick ? convPick.value : profile.bottomConvention;
     const convTier = convPick ? convPick.tier : asmTier;
 
@@ -1151,7 +1153,7 @@ globalThis.WafflePickAndPlace = (() => {
       const {cfg, rotOpts} = instances ? settingsFor(instances[part.instance - 1]?.board ?? model.doc) : primary;
       const centroidHit = centroidRule(targets, rotOpts._compiledTiers, cfg.assembler);
       const centroidInfo = padCentroid(item, fp, layer, {centroidMode: centroidHit?.centroid || cfg.centroidMode, padFilter: cfg.padFilter});
-      const rotInfo = resolveRotation({...part, side: layer}, rotOpts, targets);
+      const rotInfo = resolveRotation({...part, side: layer}, rotOpts, targets, model.defs);
       const cam = projectPoint(centroidInfo.at);
       const originCam = projectPoint(centroidInfo.origin);
       const dCamX = cam[0] - originCam[0], dCamY = cam[1] - originCam[1];
@@ -1215,6 +1217,13 @@ globalThis.WafflePickAndPlace = (() => {
     if (!rule) return "";
     const label = rule.note || (rule.source + ":" + rule.match + "=" + rule.pattern);
     return label;
+  }
+
+  // The same in a person's words, for the preview; the files keep the short form.
+  function ruleWords(rule) {
+    if (rule.source === "component") return "Set on the component";
+    const from = {"job-override": "This export", "project-override": "This project", "profile-override": "Fab profile"}[rule.source] || "Assembler profile";
+    return rule.note || from + ": " + ({ref: "reference", mpn: "MPN", value: "value", footprint: "footprint"}[rule.match] || rule.match) + " " + rule.pattern;
   }
 
   function rulesSummary(rules) {
@@ -1398,7 +1407,7 @@ globalThis.WafflePickAndPlace = (() => {
             size: "sm", doc: domDoc,
             run: () => { state.overrides.splice(idx, 1); renderRules(); renderPreview(); }
           });
-          list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
+          list.append(K.toolbar([K.toolbarField("Match", matchSel), patField, "|", K.toolbarField("Rotation", offField), K.toolbarField("Mode", modeSel), "|", K.toolbarField("Centroid", centroidSel), delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
     }
@@ -1439,7 +1448,7 @@ globalThis.WafflePickAndPlace = (() => {
             fixed(r.cam[1], 3) + " mm",
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
-            r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
+            (r.rotationRules?.length ? r.rotationRules : r.rotationRule ? [r.rotationRule] : []).map(ruleWords).join(", then ") || "—"
           ];
           for (let i = 0; i < cells.length; i++) {
             const td = domDoc.createElement("td");
@@ -1566,7 +1575,7 @@ globalThis.WafflePickAndPlace = (() => {
   return Object.freeze({
     CENTROID_MODES,
     PAD_FILTERS,
-    BOTTOM_CONVENTIONS,
+    BOTTOM_CONVENTIONS, bottomConventionOf,
     ANGLE_RANGES,
     ASSEMBLERS,
     ASSEMBLER_OPTIONS,

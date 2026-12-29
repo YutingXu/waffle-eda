@@ -394,8 +394,8 @@ globalThis.WaffleEasyEDAImport = (() => {
     // Keep the same rounding as the board objects so a via at the minimum passes DRC.
     return {clearance:r4(soft(rule.clearance,NaN)*U),trackWidth:r4(soft(rule.trackWidth,NaN)*U),viaDrill:r4(soft(rule.viaHoleD,NaN)*U)};
   }
-  const ASSUMED = "The file gives no thickness for the board's layers, so the standard layer stack is assumed. Set it in the Layer Stack Manager";
-  const INCOMPLETE = "The thicknesses in the file do not cover every copper layer and what is between them, so the standard layer stack is assumed. Set it in the Layer Stack Manager";
+  const ASSUMED = "The file gives no thickness for the board's layers, so the standard layer stack is assumed. Set it in the Layer stack manager";
+  const INCOMPLETE = "The thicknesses in the file do not cover every copper layer and what is between them, so the standard layer stack is assumed. Set it in the Layer stack manager";
   function stdBoard(name, data, notes, defs, evidence, scope) {
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard";
@@ -554,7 +554,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       item.link = "easyeda-" + item.ref;
       const fpName = p.package || "Footprint";
       const def = defs.add({id: A.id(), name: fpName, category: "EasyEDA footprints", prefix: item.ref.match(/^[A-Za-z]+/)?.[0] || "U", value: fpName,
-        footprint: {name: fpName, pads, shapes}, sourceName: name}, JSON.stringify([fpName, pads, shapes]));
+        footprint: {name: fpName, pads, shapes}, sourceName: name, ...(item.layer === "Bottom" && {turnedOver: true})}, JSON.stringify([fpName, item.layer, pads, shapes]));
       item.def = def.id;
       parts.set(item.id, item);
       used(record, item);
@@ -812,7 +812,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     if (stack) doc.stackup = stack; else notes.add(rows.some(r => r[0] === "LAYER_PHYS" && r[3] > 0) ? INCOMPLETE : ASSUMED);
     own.name(doc);
     if (stiffeners.size) notes.add("Stiffeners of the file: " + [...stiffeners].map(([what, n]) => what + (n > 1 ? " (" + n + ")" : "")).join(", "));
-    if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer Stack Manager and check the materials of its layers");
+    if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer stack manager and check the materials of its layers");
     for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "EasyEDA")) notes.add(n);
     notes.add("EasyEDA Pro boards are read from the published line format; check layers and footprints");
     return doc;

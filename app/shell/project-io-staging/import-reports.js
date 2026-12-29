@@ -50,8 +50,10 @@ globalThis.WaffleImportReports = (() => {
     for (const [i, f] of (result.provenance?.files || []).entries()) {
       if (originalFiles[i]?.name === f.name) fileGrants.set(f, originalFiles[i]);
     }
+    // The decoded drawing or design has been used by now. The record keeps the files it came from.
+    const {mechanical, ...provenance} = result.provenance || {};
     const entry = {id: "import-report-" + ++next, scopeId:globalThis.WaffleUUID.next(), documents: [...new Set(documents)], names,
-      report: result.report, provenance: result.provenance, adopted:options.adopt !== false};
+      report: result.report, provenance: result.provenance && provenance, adopted:options.adopt !== false};
     indexDocuments(byDocument,entry);
     sessions.set(session, {...old, all:[...old.all, entry], byDocument});
     if(entry.adopted && entry.provenance?.files?.length)session.folder?.markSidecarsDirty?.();
@@ -87,7 +89,7 @@ globalThis.WaffleImportReports = (() => {
     const content = node("article");
     content.tabIndex = 0;
     content.setAttribute("aria-label", "Import fidelity report");
-    const heading = node("h2", "Import Report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
+    const heading = node("h2", "Import report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
     content.append(heading, node("p", [format?.label || label(report.translator), names.join(", ")].filter(Boolean).join(" · ")));
     if (entry.adopted && ["altium","kicad"].includes(report.translator) && entry.provenance?.files?.length) {
       const session = host.fileSession();
@@ -166,7 +168,7 @@ globalThis.WaffleImportReports = (() => {
     if (!visible.has(entry.id)) visible.set(entry.id, {session:host.fileSession()});
     // The tab names the design without its extension so it fits; the tooltip keeps the file name.
     const name = entry.names[0] || "Design";
-    const view = views().open(entry.id, {title: "Import Report · " + name.replace(/\.[A-Za-z0-9]{2,8}$/, ""), tip: "Import Report · " + name, icon: "book",
+    const view = views().open(entry.id, {title: "Import report · " + name.replace(/\.[A-Za-z0-9]{2,8}$/, ""), tip: "Import report · " + name, icon: "book",
       mount: box => render(box, entry), onClose: () => visible.delete(entry.id)});
     view.querySelector("article")?.focus({preventScroll: true});
     return view;

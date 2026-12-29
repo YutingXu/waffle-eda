@@ -30,6 +30,7 @@ HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets", "apply_proposal"}
 HEADLESS_TOOLS |= {"list_translators", "import_design", "export_design"}
 HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
+HEADLESS_TOOLS |= {"assembly_report", "edit_assembly", "export_assembly_step", "release_assembly"}  # product assemblies
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
 HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
@@ -40,6 +41,7 @@ HEADLESS_TOOLS |= {"mcad_status", "import_mcad_changes", "export_idx"}  # ECAD-M
 HEADLESS_TOOLS |= {"si_analysis", "stress_check"}  # SI-lite, component stress
 HEADLESS_TOOLS |= {"pdn_analyze"}  # PDN Analyzer
 HEADLESS_TOOLS |= {"thermal_map", "current_capacity_check"}  # thermal: temperature rise map, IPC-2152
+HEADLESS_TOOLS |= {"extract_parasitics", "emc_screen"}  # PEEC parasitics, EMC screening
 HEADLESS_TOOLS |= {"si_simulate"}  # Signal Integrity extension engine (extensions/si)
 HEADLESS_TOOLS |= {"xsignals", "topology", "field_solve"}  # high-speed suite
 HEADLESS_TOOLS |= {"signals"}  # signals and tags (signals-panel.js)
@@ -1252,6 +1254,9 @@ class HeadlessToolTests(HeadlessFixture):
         rule = self.tool("get_rule", {"rule_id": "width-1"})
         self.assertEqual(rule["rule"]["min"], 0.15)
         self.assertIn("min", [f["key"] for f in rule["type"]["fields"]])
+        # A number says its unit, and a value with a meaning of its own (0 = off) says that.
+        corner = next(f for f in self.tool("get_rule", {"rule_id": "bendCrossing-1"})["type"]["fields"] if f["key"] == "cornerAngle")
+        self.assertEqual((corner["unit"], corner["help"]), ("°", "0 turns the warning off."))
         self.assertEqual(self.tool("get_rule")["net_classes"], {})
         self.tool("get_rule", {"rule_id": "missing"}, error=True)
         lengths = self.tool("net_lengths", {"nets": ["GND"]})
@@ -1471,6 +1476,17 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(Path(f["path"]).parent, self.dir.resolve() / "Sensor-outputs" / "fabrication")
         top = next(Path(f["path"]) for f in fab["files"] if f["path"].endswith(".GTL")).read_text()
         self.assertIn("%MOIN*%", top)
+        # Gerber X3 component files, by option or by kind, of the parts that the rest of the set has.
+        when = {"date": "2026-01-02T03:04:05Z"}
+        named = lambda result: {Path(f["path"]).name: Path(f["path"]).read_text(encoding="utf-8") for f in result["files"]}
+        self.assertFalse([n for n in named(fab) if n.endswith((".gbr", ".gbrjob"))])
+        x3 = named(self.tool("generate_fabrication", {**when, "include": ["gerber", "components"], "output_dir": "x3"}))
+        self.assertEqual(named(self.tool("generate_fabrication", {**when, "gerber_x3": True, "include": ["gerber", "components"], "output_dir": "x3b"})), x3)
+        top = next(body for name, body in x3.items() if name.endswith("-Components-Top.gbr"))
+        self.assertIn("%TF.FileFunction,Component,L1,Top*%", top)
+        self.assertRegex(top, r"%TO\.C,\w+\*%\n%TO\.CRot,[\d.]+\*%")
+        job = json.loads(next(body for name, body in x3.items() if name.endswith(".gbrjob")))
+        self.assertEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
         packed = self.tool("generate_fabrication", {"zip": True, "output_dir": "release", "date": "2026-01-02T03:04:05Z", "units": "in",
                                                     "include": ["gerber", "drill", "pnp"]})
         import zipfile
@@ -2849,6 +2865,13 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(mixed["vscore_lines"], 1)
         self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
         self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
+        self.assertIn("cell", self.tool("panelize", {"rows": 2, "cols": 2, "cells": {"2,0": {"skip": True}}}, error=True))
+        # One board flipped over: the others and the frame stay, and the parts of that one are on the bottom.
+        flipped = self.tool("panelize", {"rows": 1, "cols": 2, "cells": {"0,1": {"mirror": True}}, "generate": True, "output_dir": "flipped"})
+        self.assertEqual([i.get("mirror", False) for i in flipped["instances"]], [False, True])
+        self.assertEqual(flipped["panel"]["cells"], {"0,1": {"mirror": True}})
+        with zipfile.ZipFile(flipped["zip"]["path"]) as archive:
+            self.assertIn("flipped (bottom side up)", archive.read(next(n for n in archive.namelist() if n.endswith("-Panel.txt"))).decode())
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
@@ -3014,7 +3037,7 @@ class HeadlessToolTests(HeadlessFixture):
         revision = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["schema"]
         for schema, result in ((package, plan), (revision, review)):
             check = schema["properties"]["overrides"]["items"]["properties"]["check"]
-            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]])
+            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]] + ["assembly"])  # (a gate of products only)
 
         for gate, reason, field in (("unknown", "Reviewed", "check"), ("dfm", "no", "reason"), ("dfm", "   ", "reason")):
             invalid = dict(args, overrides=[{"check": gate, "reason": reason}])
@@ -4073,9 +4096,9 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
-            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
-            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
-            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key(s): pin_nets"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key: drillSize"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key: keepoutRestriction"),
+            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key: pin_nets"),
         ):
             err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
             self.assertIn(needle, err)

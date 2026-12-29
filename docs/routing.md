@@ -6,7 +6,7 @@ Key sequences such as `P` `T` are pressed one key at a time (Altium-style defaul
 
 ## Interactive routing (`P T`)
 
-Choose **Route › Interactive routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
+Choose **Route › Route track** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
 
 1. **Start.** Click any pad, via or existing track to pick up its net and start routing on the active copper layer.
 2. **Anchor.** Click along the board to lock corners as you go.
@@ -28,7 +28,7 @@ Choose **Route › Interactive routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pic
 | `3` / `Shift+W` | Cycle track width presets (`3`) or open the width picker (`Shift+W`). |
 | `4` / `Shift+V` | Cycle via size presets (`4`) or open the via picker (`Shift+V`). |
 | `Ctrl+click` | Auto-complete the connection to the target pad (walkaround first, then grid search). |
-| `Tab` | Open routing properties (when no route suggestion is active, or always if **Preferences › Route Suggestions › Properties key** is set to Altium). |
+| `Tab` | Open routing properties (when no route suggestion is active, or always if **Preferences › Route suggestions › Properties key** is set to Altium). |
 | `Backspace` / `Delete` | Retract the last anchored corner or via, undoing its shoves. |
 | `Esc` / right-click | Commit anchored segments as one undo step and end the current route. |
 | `Ctrl+Z` | Retract the last corner, as `Backspace` does. With none left it ends the route, and the next one undoes the last edit. |
@@ -84,10 +84,10 @@ Route Suggestions previews rule-checked ghost completions while you hover an unr
 
 ### Routing habits and privacy
 
-Open **Route › Routing habits…** (or **Preferences › Route Suggestions**) to turn suggestions on or off, choose whether ghosts appear on hover or only after starting a route, choose what the **Properties key** does while a suggestion shows, and optionally enable **Learn my routing habits**.
+Open **Route › Routing habits…** (or **Preferences › Route suggestions**) to turn suggestions on or off, choose whether ghosts appear on hover or only after starting a route, choose what the **Properties key** does while a suggestion shows, and optionally enable **Learn my routing habits**.
 
 - **Rules always win.** Learned habits only weigh legal choices (preferred layer per net class, direction bias, corner style, pad exit, via fanout); they never weaken a clearance, width or corner rule.
-- **Local only.** The profile is stored solely in local storage (for you across projects, or per project). It is never written into the project file unless you choose **Export…**, and **Reset habits** clears it at any time.
+- **Local only.** The profile is stored solely in local storage (for you across projects, or per project). It is never written into the project file unless you choose **Export…**, and **Reset habits…** clears it at any time.
 
 ## Interactive differential pair routing (`P I`)
 
@@ -119,7 +119,7 @@ Choose **Route › Interactive differential pair routing** (`P` `I`, or `U` `I`)
 | Command | Menu path | What it does |
 |---|---|---|
 | **Retrace differential pair…** | **Route › Differential pairs › Retrace differential pair…** (or right-click a pair track) | Rebuilds selected pair tracks at the rule's `min`, `max`, `preferred` or `current` gap, or a custom gap (for example `0.12mm`), in one undo step. |
-| **Smooth pair transitions** | **Route › Differential pairs › Smooth pair transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
+| **Smooth pair width and gap transitions** | **Route › Differential pairs › Smooth pair width and gap transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
 | **Interactive diff pair length tuning** (`T I`) | **Route › Interactive diff pair length tuning** | Adds coupled meanders to match a pair's total length or delay to its group. |
 | **Diff pair skew tuning** | **Route › Diff pair skew tuning** | Adds a local bump on the shorter leg to zero out intra-pair skew. |
 | **Interactive phase tuning** / **Static phase matching** | **Route › Interactive phase tuning** / **Route › Static phase matching** | Corrects local dynamic phase skew along a pair or matches pairs across matched-length groups automatically. See [High-speed design › Length tuning](high-speed.md#length-tuning). |

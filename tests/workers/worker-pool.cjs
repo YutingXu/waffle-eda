@@ -29,6 +29,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await warm, [1, 2, 3, 4]);
 
   globalThis.WafflePower = {efficient: () => true};
+globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   const a = pool.run("cancel"), b = pool.run("keep"), c = pool.run("queued");
   assert.equal(inbox.length, 2, "idle workers above the cap must not be used");
   assert.deepEqual(
@@ -91,6 +92,7 @@ require("../support/async-suite.cjs")(async () => {
   // Watchdog: a worker silent past watchdogMs is terminated, its job rejects as hung (never rerun on
   // this thread), the next job gets a fresh worker, and the hang is logged and told once.
   delete globalThis.WafflePower;
+globalThis.WaffleKernelHost?.provide?.("power", null);
   const told = [], logged = name => WaffleFaults.record().filter(row => row.service === name).map(({kind, attempt, outcome}) => [kind, attempt, outcome].join(" "));
   globalThis.WaffleNavHost = {info: m => told.push(m)};
   let localRuns = 0;

@@ -25,7 +25,7 @@ comes from contributors.
 | Namespace | Where the text appears |
 |---|---|
 | `menu` | Menu bar and submenus, including **Window → Panels** |
-| `cmd` | Command titles in the command palette, keyboard-shortcut editor and cheat sheet. `cmd.<id>`, `cmd.<id>.pcb` and `cmd.<id>.schematic` are per-editor titles; `cmd.<id>.short` is the label in key-sequence hints. |
+| `cmd` | Command titles in the command palette, keyboard-shortcut editor and shortcut reference. `cmd.<id>`, `cmd.<id>.pcb` and `cmd.<id>.schematic` are per-editor titles; `cmd.<id>.short` is the label in key-sequence hints. |
 | `category` | Command categories |
 | `shell` | Title bar, Active Bar, panel headings, rail and tooltips |
 | `status` | Status-bar messages |

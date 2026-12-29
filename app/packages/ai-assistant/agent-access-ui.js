@@ -67,15 +67,14 @@ globalThis.WaffleAgentAccessUI = (() => {
         : "The last " + maxLog + " requests for this project, kept on this computer. Prompts and answers are shortened and redacted; keys and raw tool data are never kept."
     });
     if (!requests.length) { head.append(K.empty({text: "No requests yet for this project."})); return [head]; }
-    const time = at => new Date(at).toLocaleString(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
     const tone = {answered: "success", stale_source: "warning", cancelled: undefined, permission_denied: "warning"};
     const label = {answered: "Answered", stale_source: "Out of date", permission_denied: "Not allowed", cancelled: "Stopped"};
     const rows = requests.map(r => {
       const fields = new Set((r.readTools ?? []).flatMap(t => t.fields ?? []));
       const rowsRead = (r.readTools ?? []).reduce((n, t) => n + t.rows, 0);
-      const detail = [time(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
+      const detail = [WaffleNavCommon.when(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
       const row = K.row({title: r.promptExcerpt || "(empty)", detail, meta: K.badge(label[r.result] ?? "Failed", r.result in tone ? tone[r.result] : "danger"), role: "listitem"});
-      row.title = [names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");
+      row.title = [detail, names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");
       return row;
     });
     head.append(K.list(rows, {role: "list", label: "Recent requests"}));
@@ -139,26 +138,31 @@ globalThis.WaffleAgentAccessUI = (() => {
     }
     const p = state.policy, butterProviders = state.providers.filter(pr => pr.kind !== "local");
     const providerRows = butterProviders.map(provider => {
-      const key = state.credentials.get(provider.id), actions = [], badges = [];
+      const key = state.credentials.get(provider.id);
+      // The panel is narrow: what is in order stands in the row's second line, and only a fault takes a badge.
+      const actions = []; let words = "No key needed", fault;
       if (provider.credential) {
         if (key.state === "saved") {
-          badges.push(K.badge("Key in keychain", "success"));
+          words = "Key in keychain";
           actions.push(smBtn("Replace…", () => configure(ctx, provider.id)), smBtn("Forget", () => forget(ctx, provider.id)));
-        } else if (key.state === "unavailable") badges.push(K.badge("Keychain unavailable", "warning"));
-        else { badges.push(K.badge("No key")); actions.push(smBtn("Add key…", () => configure(ctx, provider.id))); }
-      } else badges.push(K.badge("No key needed"));
-      const meta = K.el("span", "intel-row-badges");
-      meta.append(...badges);
-      return K.row({title: provider.label, detail: provider.hosts.length ? provider.hosts.join(", ") : "Runs on this computer", meta, actions, reveal: false, role: "listitem"});
+        } else if (key.state === "unavailable") { words = null; fault = K.badge("Keychain unavailable", "warning"); }
+        else { words = "No key"; actions.push(smBtn("Add key…", () => configure(ctx, provider.id))); }
+      }
+      const detail = [words, provider.hosts.length ? provider.hosts.join(", ") : "Runs on this computer"].filter(Boolean).join(" · ");
+      const row = K.row({title: provider.label, detail, meta: fault, actions, reveal: false, role: "listitem"});
+      row.title = provider.label + "\n" + detail;
+      return row;
     });
     for (const e of state.pending) {
       providerRows.push(K.row({
-        title: e.name, detail: "Waiting for approval in Extensions",
-        meta: K.badge("Approval required", "warning"),
+        title: e.name, detail: "Waiting for approval in extensions",
         actions: [smBtn("Review…", () => G.WaffleExtensions?.openManager?.())], reveal: false, role: "listitem"
       }));
     }
-    out.push(K.section("Providers", {}, providerRows.length ? K.list(providerRows, {role: "list"}) : K.empty({text: "No provider is installed. Providers come from extensions."})));
+    const providers = K.list(providerRows, {role: "list", label: "Providers"});
+    delete providers.dataset.columns;
+    providers.dataset.wrap = "";
+    out.push(K.section("Providers", {}, providerRows.length ? providers : K.empty({text: "No provider is installed. Providers come from extensions."})));
     out.push(renderLocalCliSection(ctx));
     const setPolicy = next => applyCmd("butter.ai.set-policy", next).then(() => refresh(), error => host().info(error.message));
     const allow = K.switchRow("Allow AI requests for this project", {
@@ -183,8 +187,9 @@ globalThis.WaffleAgentAccessUI = (() => {
         maxSelection + " selected objects and the tools allowed here. Nothing is sent until you choose Ask."
     },
     allow, K.section("Read tools", {quiet: true, level: 4}, toolGroup,
-      ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])), propose,
-    ...(canPropose ? [] : [K.el("p", "ui-section-note", "Suggested edits need a provider with the propose edits permission.")])));
+      ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])),
+    K.section("Suggested edits", {quiet: true, level: 4}, propose,
+      ...(canPropose ? [] : [K.el("p", "ui-section-note", "Suggested edits need a provider with the propose edits permission.")]))));
     return out;
   }
 

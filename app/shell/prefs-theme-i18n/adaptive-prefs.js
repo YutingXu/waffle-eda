@@ -16,7 +16,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     Object.freeze({
       key: "adaptive.timing",
       label: "Interaction timing and speculation",
-      help: "Measure drag pause-before-release and settle timing to run cancelable work ahead of commit.",
+      help: "Learn how long you pause before a drop, so that checks and pours can start before you let go.",
       keywords: "drag pause release settle speculative"
     }),
     Object.freeze({
@@ -226,25 +226,17 @@ globalThis.WaffleAdaptivePrefs = (() => {
     learnedGroup.dataset.search = "learned locally timing hit rate transitions suppression naming priors routing habits summary export import habits privacy";
 
     // What has been learned, or the empty state in its place.
-    const list = el("ul", "ui-list");
-    list.dataset.layout = "stacked";
-    list.setAttribute("role", "list");
-    const none = api.kit().empty({title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
-    learnedGroup.append(list, none);
+    const show = api.facts(learnedGroup, {title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
 
-    const refresh = () => {
-      if (disposed) return;
-      const lines = summaryLines(globalThis.WaffleAdaptive);
-      list.replaceChildren(...lines.map(line => el("li", null, line)));
-      list.hidden = !lines.length;
-      none.hidden = !!lines.length;
-    };
+    const refresh = () => { if (!disposed) show(summaryLines(globalThis.WaffleAdaptive).map(line => [line])); };
     refresh();
 
-    api.actionRow(learnedGroup, "Timing data", "Clear timing data", () => {
+    api.actionRow(learnedGroup, "Timing data", "Clear timing data…", async () => {
       const A = active("clear");
       if (!A) return;
       try {
+        if (!await globalThis.WaffleShell.confirm("The drag and hover timing measured on this device is forgotten. Workflow habits are kept.",
+          {title: "Clear timing data?", scope: "app", confirmLabel: "Clear timing data", danger: true}) || disposed) return;
         A.clear("timing");
         refresh();
         status("Local timing data cleared.");
@@ -256,21 +248,8 @@ globalThis.WaffleAdaptivePrefs = (() => {
       const A = active("clear");
       if (!A) return;
       try {
-        if (globalThis.WaffleShell?.dialog) {
-          const accept = "Clear all learned data";
-          const warning = globalThis.WaffleShell.dialog({
-            title: "Clear all learned data?",
-            scope: "app",
-            body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
-            actions: [
-              {label: "Cancel", default: false},
-              {label: accept, variant: "danger", default: false}
-            ]
-          });
-          const choice = await warning.done;
-          if (disposed) return;
-          if (choice !== accept) return;
-        }
+        if (!await globalThis.WaffleShell.confirm("The timing measured on this device, workflow habits, naming habits and everything else Waffle learned are forgotten. Your preferences and projects are kept.",
+          {title: "Clear all learned data?", scope: "app", confirmLabel: "Clear all learned data", danger: true}) || disposed) return;
         A.clear("all", {includeDomains: true});
         refresh();
         status("All locally learned adaptive data cleared.");
@@ -278,13 +257,13 @@ globalThis.WaffleAdaptivePrefs = (() => {
         if (disposed) return;
         status(e.message, true);
       }
-    }, {help: "Clear all locally learned timing, workflow habits, and registered adaptive domains.", search: "clear all learned data reset"});
+    }, {help: "Forget all timing and workflow habits learned on this device.", search: "clear all learned data reset"});
 
     // Zero-leak reactive subscriptions: unsubscribe on disconnect, dialog close, or discarded search probe.
     let stopAdaptive = null;
     let stopPrefs = null;
     let boundDlg = null;
-    const activeDialog = () => list.closest?.("dialog") || findDialog();
+    const activeDialog = () => learnedGroup.closest?.("dialog") || findDialog();
     const dispose = () => {
       if (disposed) return;
       disposed = true;
@@ -299,7 +278,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
       if (containerDisposers.get(container) === dispose) containerDisposers.delete(container);
     };
     const isAlive = () => {
-      if (disposed || list.isConnected === false) return false;
+      if (disposed || learnedGroup.isConnected === false) return false;
       const dlg = activeDialog();
       if (dlg && dlg.open === false) return false;
       return true;

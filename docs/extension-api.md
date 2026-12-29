@@ -22,7 +22,7 @@ Declare capabilities under `permissions` in `waffle-extension.json`. Browse exte
 | `ui:widgets` | Render notebook widgets and update their own state on interaction |
 | `ui:command` | Add commands, menu items, toolbar buttons, shortcuts and status items |
 | `ui:decorations` | Draw read-only labels, probes and markers on the canvas (removed when it stops) |
-| `run:external` | Run programs you installed and choose in Preferences › External Tools (you approve each one) |
+| `run:external` | Run programs you installed and choose in Preferences › External tools (you approve each one) |
 | `network:<host>` | Contact `https://<host>` through the host-mediated `fetch` (off until the user allows it) |
 | `network:localhost` | Contact servers on this computer (localhost, any port; off until the user allows it) |
 
@@ -1504,7 +1504,7 @@ const {missing} = await api.jobs.run("audit", {ratio: 1.2});
 
 ## External programs
 
-Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only).
+Programs the user installed and chose in Preferences › External tools (run:external, desktop app only).
 
 <a id="api-external-tools"></a>
 ### `api.external.tools()`
@@ -1521,7 +1521,7 @@ const {tools} = await api.external.tools();
 <a id="api-external-run"></a>
 ### `api.external.run(tool, options)`
 
-Run a program the user chose in Preferences › External Tools. The desktop host runs it with your arguments as a list (no shell), in a new temporary folder that holds your input files, with a minimal environment, then returns its output and deletes the folder. The first run shows the full command; the user's Allow holds for this version of the extension (its content hash), this program file and the arguments the tool declares in `contributes.externalTools[].args` (besides your input and output file names). Any other argument shows the full command and asks for that exact command; an update, or another program file, asks again.
+Run a program the user chose in Preferences › External tools. The desktop host runs it with your arguments as a list (no shell), in a new temporary folder that holds your input files, with a minimal environment, then returns its output and deletes the folder. The first run shows the full command; the user's Allow holds for this version of the extension (its content hash), this program file and the arguments the tool declares in `contributes.externalTools[].args` (besides your input and output file names). Any other argument shows the full command and asks for that exact command; an update, or another program file, asks again.
 
 - **Permission:** run:external
 - **Parameters:**
@@ -1530,7 +1530,7 @@ Run a program the user chose in Preferences › External Tools. The desktop host
 - **Returns:** `{exitCode, signal, timedOut, cancelled, truncated, durationMs, stdout, stderr, files: [{name, size, text | bytes}]}`
 - **Limit:** External runs: 256 arguments of up to 4,096 characters, 64 input files (64 MB), 64 output patterns; timeout 60 s by default, at most 10 min; stdout, stderr and output files capped at 16 MB by default, at most 64 MB; 4 runs at a time per extension.
 
-Fails when the program is not set up (the message names Preferences › External Tools), when the user denies the command, or in the browser. Runs are cancelled when the extension stops.
+Fails when the program is not set up (the message names Preferences › External tools), when the user denies the command, or in the browser. Runs are cancelled when the extension stops.
 
 ```js
 const r = await api.external.run("ngspice", {args: ["-b", "-r", "out.raw", "deck.cir"], files: {"deck.cir": deck}, outputs: ["out.raw"]});
@@ -1553,7 +1553,7 @@ await api.external.cancel("tran");
 <a id="api-external-configure"></a>
 ### `api.external.configure(tool)`
 
-Open Preferences › External Tools so the user can choose a program. Nothing is chosen for them.
+Open Preferences › External tools so the user can choose a program. Nothing is chosen for them.
 
 - **Permission:** run:external
 - **Parameters:**

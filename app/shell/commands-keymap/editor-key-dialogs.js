@@ -16,7 +16,9 @@ globalThis.WaffleEditorKeyDialogs = (() => {
     for(const value of sizes.sort((a,b)=>a-b))step.add(new Option(U.format(value,unit),String(value)));
     step.add(new Option("Custom…","custom"));
     step.value=customFirst?"custom":String(current);
-    const custom=document.createElement("input");custom.className="ui-field";custom.type="text";custom.inputMode="decimal";custom.autocomplete="off";custom.spellcheck=false;
+    // The unit stands in the field, as in every number field.
+    const box=document.createElement("span"),custom=document.createElement("input"),suffix=document.createElement("span");box.className="ui-field-measure";suffix.className="ui-field-unit";suffix.textContent=unit;box.append(custom,suffix);
+    custom.className="ui-field";custom.type="text";custom.inputMode="decimal";custom.autocomplete="off";custom.spellcheck=false;
     const shown=String(U.value(current,unit));
     custom.dataset.unit=unit;custom.value=shown;custom.setAttribute("aria-label","Custom grid spacing ("+unit+")");
     custom.placeholder=unit==="mil"?"e.g. 5, 2.5mil or 0.1mm":"e.g. 0.1, 0.05mm or 5mil";
@@ -24,7 +26,7 @@ globalThis.WaffleEditorKeyDialogs = (() => {
     globalThis.WaffleLazy?.numericField?.(custom,{unit,storageUnit:"mm",nanometres:true,min,max,target:opt.target,
       stage:value=>{entry=value;}});
     const note=document.createElement("p");note.className="ui-prop-error";note.setAttribute("role","alert");
-    function mode(){custom.hidden=step.value!=="custom";custom.disabled=custom.hidden;note.textContent="";if(!custom.hidden){custom.focus();custom.select();}}
+    function mode(){box.hidden=step.value!=="custom";custom.disabled=box.hidden;note.textContent="";if(!box.hidden){custom.focus();custom.select();}}
     const refuse=text=>{note.textContent=text;custom.focus?.();return false;};
     // Apply keeps the dialog open (returns false) while the spacing is refused.
     function set(){
@@ -40,7 +42,7 @@ globalThis.WaffleEditorKeyDialogs = (() => {
     custom.oninput=()=>{typed=true;note.textContent="";};
     step.onchange=mode;
     step.onkeydown=e=>{if(e.key.toLowerCase()==="g"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();step.value="custom";mode();}};
-    WaffleShell.dialog({title:name,size:"small",form:true,className:"keys-grid",body:[step,custom,note],initialFocus:step,
+    WaffleShell.dialog({title:name,size:"small",form:true,className:"keys-grid",body:[step,box,note],initialFocus:step,
       actions:[{label:"Cancel",role:"dismiss"},{label:"Apply",role:"primary",run:set}]});
     mode();
   }

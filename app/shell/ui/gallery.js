@@ -61,7 +61,7 @@ globalThis.WaffleUIGallery = (() => {
     };
     // A long job in a surface's footer (K.jobProgress).
     const jobFooter = () => {
-      const foot = k.el("div", "ui-split-foot"), start = k.el("div", "ui-split-foot-start"), end = k.el("div", "ui-split-foot-end"), status = k.statusLine("Ready to run"), run = b("Run Checks", {run: () => {
+      const foot = k.el("div", "ui-split-foot"), start = k.el("div", "ui-split-foot-start"), end = k.el("div", "ui-split-foot-end"), status = k.statusLine("Ready to run"), run = b("Run checks", {run: () => {
         const job = checksJob(), back = k.jobProgress(status, job, () => "Checking nets", run);
         run.disabled = true;
         job.done.then(text => { run.disabled = false; status.querySelector(".ui-status-text").textContent = text; back(run); });
@@ -72,14 +72,14 @@ globalThis.WaffleUIGallery = (() => {
     const jobBar = () => {
       const bar = k.el("div", "statusbar"), said = k.el("span", null, "Ready");
       bar.append(said); bar.style.inlineSize = "100%";
-      return [bar, b("Run in Status Bar", {run: () => k.statusJob(checksJob(), () => "Checking nets", said)})];
+      return [bar, b("Run in status bar", {run: () => k.statusJob(checksJob(), () => "Checking nets", said)})];
     };
     // The problem marker card (problem-hover.js): severity dot, title, one line, the objects and small actions.
     const problemCard = () => {
       const t = k.el("div", "ui-tooltip is-card ui-gallery-static"), head = k.el("div", "ui-tooltip-head"), dot = k.el("span", "ui-dot");
       dot.dataset.tone = "danger";
       head.append(dot, k.el("strong", null, "Clearance"), k.el("span", "ui-tooltip-meta", "Error"));
-      const actions = k.el("div", "ui-tooltip-actions"), b = k.el("button", "ui-button", "Show in Messages");
+      const actions = k.el("div", "ui-tooltip-actions"), b = k.el("button", "ui-button", "Show in messages");
       b.type = "button"; b.dataset.size = "sm"; b.dataset.variant = "quiet"; actions.append(b);
       t.append(head, k.el("div", "ui-tooltip-detail", "Measured 0.186 mm · required ≥ 0.2 mm"), k.el("div", "ui-tooltip-detail ui-tooltip-objects", "R12.1, Track GND"), actions);
       return t;
@@ -95,7 +95,7 @@ globalThis.WaffleUIGallery = (() => {
     const inDialog = node => { const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", "Dialog specimen"); d.append(node); return d; };
     const staticDialog = (busy = false) => {
       const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", busy ? "Busy dialog specimen" : "Dialog specimen");
-      const h = k.el("h2", "ui-dialog-title", "Rename Net");
+      const h = k.el("h2", "ui-dialog-title", "Rename net");
       const body = k.el("div", "ui-dialog-body");
       const label = k.el("label", "ui-field-row"); label.append(k.el("span", null, "Name"), k.field({value: "VREF_2V5"}));
       body.append(label);
@@ -109,8 +109,8 @@ globalThis.WaffleUIGallery = (() => {
     };
     const liveDialog = () => {
       const name = k.field({value: "VREF", label: "Name"});
-      globalThis.WaffleShell?.dialog({title: "Rename Net", body: [name], status: k.statusLine("Used on 3 sheets"), initialFocus: name,
-        actions: [{label: "Cancel"}, {label: "Rename", primary: true, run: (d, signal) => new Promise(resolve => {
+      globalThis.WaffleShell?.dialog({title: "Rename net", body: [name], status: k.statusLine("Used on 3 sheets"), initialFocus: name,
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Rename", role: "primary", run: (d, signal) => new Promise(resolve => {
           const timer = setTimeout(resolve, 600);
           signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
         })}]});
@@ -119,7 +119,7 @@ globalThis.WaffleUIGallery = (() => {
     // like liveDialog, not a product dialog: the dialog inventory (docs/dialog-inventory.md) lists only those.
     const formDialog = () => {
       const width = k.field({type: "number", value: "0.25", unit: "mm", label: "Width"});
-      const spec = {title: "Track Width", form: true, body: [k.propRow("Width", width), k.propRow("Lock", k.checkbox(""))], initialFocus: width,
+      const spec = {title: "Track width", form: true, body: [k.propRow("Width", width), k.propRow("Lock", k.checkbox("Lock", {hideLabel: true}))], initialFocus: width,
         actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary"}]};
       globalThis.WaffleShell.dialog(spec);
     };
@@ -156,7 +156,7 @@ globalThis.WaffleUIGallery = (() => {
     flushList.dataset.layout = "flush"; flushList.tabIndex = 0;
     const reportActions = k.el("div", "ui-toolbar-actions"); reportActions.append(k.el("button", null, "Locate"));
     const tableScope = k.select(["All objects", "Selected objects"], {label: "Rows"}); tableScope.className = "ui-compact-field";
-    const tableToolbar = k.toolbar([k.el("h2", null, "PCB List"), tableScope], {label: "PCB List"}); tableToolbar.dataset.table = "";
+    const tableToolbar = k.toolbar([k.el("h2", null, "PCB list"), tableScope], {label: "PCB list"}); tableToolbar.dataset.table = "";
     const editorTabs = k.tabs(["Sensor board", "Power"], {value: "Sensor board", label: "Pane tabs"}); editorTabs.classList.add("ui-editor-tab-strip"); editorTabs.dataset.tabStrip = "pane";
     // A dock group's strip (dock.js): one face for every group; closable tabs whose × takes no room (it shows over the
     // label's end on hover and on the selected tab), and the counted overflow button for tabs that do not fit.
@@ -346,6 +346,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Default", k.segmented([["2d", "2D"], ["3d", "3D"], ["split", "Split"]], {value: "2d", label: "View"})),
         specimen("Fills the row", (() => { const box = k.el("div"), group = k.segmented(["All", "Selected"], {value: "All", label: "Scope"});
           box.style.inlineSize = "280px"; group.dataset.fill = ""; box.append(group); return box; })()),
+        specimen("Wraps", (() => { const box = k.el("div"), group = k.segmented(["Simple", "Top-Mid-Bot", "Full stack"], {value: "Simple", label: "Pad stack"});
+          box.style.inlineSize = "180px"; group.dataset.fill = ""; box.append(group); return box; })()),
         specimen("Small", k.segmented([["a", "All"], ["e", "Errors"], ["w", "Warnings"]], {value: "e", label: "Filter", size: "sm"})),
         specimen("Status tones",
           k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "warn", label: "Warning level", size: "sm"}),
@@ -356,7 +358,7 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Editor strip", editorTabs),
         specimen("Overflowing strip", overflowBar),
         specimen("Boxed", k.tabs([["lines", "Lines"], ["optimise", "Optimise"]], {value: "lines", label: "BOM views", boxed: true})),
-        specimen("Strip", k.tabs([["bom", "Bill of Materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true})),
+        specimen("Strip", k.tabs([["bom", "Bill of materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true})),
         specimen("Dock strip", dockTabs),
         specimen("Dock strip overflowing", dockOverflow)),
       family("chip", "Chips", "22 px, control radius; hairline off, raised neutral fill on. Never a pill or an accent fill.",
@@ -387,12 +389,12 @@ globalThis.WaffleUIGallery = (() => {
         specimen("In a sentence", (() => { const p = k.el("p", "ui-gallery-filler"); p.append("Press ", keycap("Mod+K", "inline-keycap"), " to search commands."); return p; })()),
         specimen("Menu and tooltip", menu(), tooltip(false)),
         specimen("Command palette", k.list([
-          k.row({title: "Route Interactively", detail: "PCB", icon: "route", meta: keycap("Mod+Shift+R", "keycap"), selected: true}),
-          k.row({title: "Place Via", detail: "PCB", icon: "via", meta: keycap("V", "keycap")})], {label: "Commands"})),
+          k.row({title: "Route interactively", detail: "PCB", icon: "route", meta: keycap("Mod+Shift+R", "keycap"), selected: true}),
+          k.row({title: "Place via", detail: "PCB", icon: "via", meta: keycap("V", "keycap")})], {label: "Commands"})),
         specimen("Shortcut editor", shortcutChip("Mod+D"), shortcutChip("Mod+C", "Mod+C is also Copy here."),
           k.el("span", "ui-shortcut-none", "Not set"), recorder())),
       family("section", "Section headers", "A heading with its actions on the same row and a hairline under it; no boxes.",
-        specimen("With actions", k.section("Net Classes", {count: 3, actions: [k.iconButton("plus", "Add class", {size: "sm"}), k.iconButton("settings", "Class options", {size: "sm"})]}, k.el("p", "ui-gallery-filler", "Content follows the hairline."))),
+        specimen("With actions", k.section("Net classes", {count: 3, actions: [k.iconButton("plus", "Add class", {size: "sm"}), k.iconButton("settings", "Class options", {size: "sm"})]}, k.el("p", "ui-gallery-filler", "Content follows the hairline."))),
         specimen("With note", k.section("Clearance", {note: "Applies to every copper object on the board."})),
         specimen("Disclosure marker", k.el("div", "ui-section-head ui-disclosure-marker", "Clearance")),
         specimen("Collapsible", k.section("Advanced", {collapsible: true}, k.el("p", "ui-gallery-filler", "Shown while the section is open.")), k.section("Output options", {collapsible: true, open: false})),
@@ -407,13 +409,15 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Unit inside the field", k.propRow("X", k.field({value: "18.5", unit: "mm", label: "X (mm)"})), k.propRow("Rotation", k.field({value: "90", unit: "°", label: "Rotation (°)"})),
           k.propRow("Height", k.field({placeholder: "Library", unit: "mm", label: "3D height (mm)"})), k.propRow("Width", k.field({value: "0", unit: "mm", invalid: true, label: "Width (mm)"})),
           k.propRow("Gap", k.field({value: "0.2", unit: "mm", disabled: true, label: "Gap (mm)"}))),
-        specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"}))),
+        specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"})),
+          k.propRow("Pad stack", k.segmented(["Simple", "Top-Mid-Bot", "Full stack"], {value: "Simple", label: "Pad stack"}))),
         specimen("Switch at column start", ...[["Designator", true], ["Comment", false]].map(([caption, checked]) => {
           const row = k.switchRow("Show " + caption.toLowerCase(), {checked, hideLabel: true});
           return k.propRow(caption, row);
         })),
         specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true})),
         specimen("Help", k.propRow("Prefix", k.field({value: "TP", short: true, label: "Prefix"}), {help: "Added before each test point's number."}),
+          k.propRow("Font type", k.segmented(["Stroke", "TrueType", "BarCode"], {value: "Stroke", label: "Font type"}), {help: "Each type keeps its own settings."}),
           k.propRow("Clearance", k.field({value: "0", unit: "mm", label: "Clearance"}), {error: "Must be more than 0 mm"})),
         specimen("Stacked value", k.propRow("Name", (() => { const v = k.el("div"); v.append(k.field({value: "VREF", label: "Name"}), k.checkbox("Rename its net labels too", {checked: true})); return v; })(), {top: true})),
         specimen("Headline and code", k.propRow("Impedance", "50.2 Ω", {headline: true}), k.propRow("Query", "InNet('GND') and OnLayer('Top')", {code: true}))),
@@ -478,7 +482,7 @@ globalThis.WaffleUIGallery = (() => {
       family("toolbar", "Toolbars", "Icon buttons, separators, a spacer and a search field on one row.",
         specimen("Default", k.toolbar([k.iconButton("select", "Select", {pressed: true}), k.iconButton("route", "Route"), "|", k.iconButton("undo", "Undo"), k.iconButton("redo", "Redo"), "->", k.search({placeholder: "Filter"})], {label: "Specimen tools"})),
         specimen("Wrapping", (() => { const t = k.toolbar([k.segmented([["sch", "Schematic"], ["pcb", "PCB"], ["drawing", "Drawing"]], {value: "sch", label: "Document kind", size: "sm"}), "->",
-          k.el("span", null, "13 of 24 buttons"), k.button("Add Separator", {variant: "quiet", size: "sm"}), k.button("Reset", {variant: "quiet", size: "sm"})], {label: "Specimen wrapping", wrap: true});
+          k.el("span", null, "13 of 24 buttons"), k.button("Add separator", {variant: "quiet", size: "sm"}), k.button("Reset", {variant: "quiet", size: "sm"})], {label: "Specimen wrapping", wrap: true});
           t.style.maxInlineSize = "320px"; return t; })()),
         specimen("Captioned field", k.toolbar([k.toolbarField("Before", k.select(["Working design", "Rev B"], {value: "Rev B", label: "Before"})), k.button("Swap", {variant: "quiet", size: "sm"}),
           k.toolbarField("After", k.select(["Working design", "Rev B"], {value: "Working design", label: "After"}))], {label: "Compare"})),
@@ -493,7 +497,7 @@ globalThis.WaffleUIGallery = (() => {
       family("menu", "Menus", "Menus and context menus come from WaffleContextMenu (popup, dropdown); shortcuts sit at the end.",
         specimen("Menu", menu()), specimen("Entries that explain", k.menuButton("Export", [{label: "Report (HTML)", title: "Every change with its before and after.", run: () => {}},
           {label: "Patch", title: "Only the changed objects, to apply to another copy.", run: () => {}}])), specimen("Menu button", (() => {
-          const t = b("Options…"); globalThis.WaffleNavCommon?.actionMenu?.(t, [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
+          const t = k.menuButton("Options", [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
         })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(WaffleNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
       family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are WaffleTooltip: small, never in the way, gone on camera moves.",
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),
@@ -507,9 +511,9 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Caption column (labelWidth 160)", k.popover({title: "Copper pour", labelWidth: 160, onClose: () => {},
           body: [k.propRow("Clearance to other nets", k.field({type: "number", value: "0.3", unit: "mm", label: "Clearance to other nets"})), k.propRow("Thermal spokes", "4")]}))),
       family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
-        specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog})),
+        specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open dialog…", {run: liveDialog})),
         specimen("Modeless", b("Open log…", {run: modelessDialog})),
-        specimen("A form (Enter after a number applies)", b("Open Form Dialog…", {run: formDialog}))),
+        specimen("A form (Enter after a number applies)", b("Open form dialog…", {run: formDialog}))),
       family("edges", "Edges", "Text starts on one edge; what ends a row ends on the other: a filled control's box, a quiet control's ink.",
         specimen("In a popover", (() => { const p = k.popover({title: "Edge probe", table: true, onClose: () => {}, body: edgeParts(), status: "3 pads", actions: [b("Apply", {variant: "primary"})]}); p.classList.add("ui-gallery-static"); p.style.inlineSize = "480px"; return p; })()),
         specimen("Side list", variantsSide())),
@@ -520,10 +524,10 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Warnings", k.notice({tone: "warning", items: ["No board outline.", "No plated holes."]})),
         specimen("Tones", k.notice({text: "This view shows the saved revision."}), k.notice({tone: "info", title: "Read-only.", text: "Opened from a Git revision."}),
           k.notice({tone: "warning", title: "Stale.", text: "The board changed after this preview.", actions: [b("Refresh", {size: "sm"})]}),
-          k.notice({tone: "danger", title: "Offline.", text: "The datasheet source cannot be reached.", actions: [b("Retry", {size: "sm"})]})),
-        onArtwork("Floating", k.notice({tone: "warning", floating: true, title: "Rev B", text: "Released · read-only.", actions: [b("New Revision", {size: "sm", variant: "primary"}), b("Revisions…", {size: "sm"})]}))),
+          k.notice({tone: "danger", title: "Offline.", text: "The datasheet source cannot be reached.", actions: [b("Try again", {size: "sm"})]})),
+        onArtwork("Floating", k.notice({tone: "warning", floating: true, title: "Rev B", text: "Released · read-only.", actions: [b("New revision", {size: "sm", variant: "primary"}), b("Revisions…", {size: "sm"})]}))),
       family("empty", "Empty states", "Say what is missing and offer the one action that fills it.",
-        specimen("In a list", k.empty({title: "No saved views", text: "Save the current camera, layers and filter to come back to it.", actions: [b("Save View")]})),
+        specimen("In a list", k.empty({title: "No saved views", text: "Save the current camera, layers and filter to come back to it.", actions: [b("Save view")]})),
         specimen("Plain", k.empty({text: "No matches for “net:VREF”."})),
         specimen("Under a section head", (() => { const box = k.el("div"); box.style.inlineSize = "320px";
           box.append(k.section("Results", {}, k.empty({text: "No results yet. Click Run to check the board."})),
@@ -606,7 +610,7 @@ globalThis.WaffleUIGallery = (() => {
           list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Specimen groups");
           list.append(k.row({title: "Base", meta: "7"}), k.el("div", "ui-manager-side-sep"), k.row({title: "Low-cost", meta: "2", selected: true}));
           const foot = k.el("div", "ui-manager-side-foot");
-          foot.append(k.field({placeholder: "New…", label: "New group"}), b("New"));
+          foot.append(k.field({placeholder: "New", label: "New group"}), b("New"));
           side.append(list, foot);
           const main = k.el("div", "ui-manager-main"), bar = k.el("div", "ui-manager-bar");
           bar.append(k.el("span", "ui-section-title", "Low-cost"), k.badge("Active", "accent"));
@@ -655,7 +659,7 @@ globalThis.WaffleUIGallery = (() => {
             const frame = k.el("div", "ui-gallery-tool" + (narrow ? " ui-gallery-tool-narrow" : ""));
             let slots = null;
             if (tabs) {
-              const strip = dockStrip(tabs, "Via Fencing"), lead = k.el("span", "ui-tool-strip-lead"), end = k.el("span", "ui-tool-strip-end"), tail = k.el("span", "ui-gallery-strip-end");
+              const strip = dockStrip(tabs, "Via fencing"), lead = k.el("span", "ui-tool-strip-lead"), end = k.el("span", "ui-tool-strip-end"), tail = k.el("span", "ui-gallery-strip-end");
               tail.append(end);
               if (host === "float") tail.append(k.el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"));
               const more = k.iconButton("more", "More panels", {size: "sm"});
@@ -664,7 +668,7 @@ globalThis.WaffleUIGallery = (() => {
               strip.append(lead, tail); frame.append(strip);
               slots = {lead: host === "float" ? lead : null, end};
             }
-            frame.append(T.specimen({id: "gallery-" + id, title: "Via Fencing", host, tabbed: !!tabs, slots,
+            frame.append(T.specimen({id: "gallery-" + id, title: "Via fencing", host, tabbed: !!tabs, slots,
               badge: k.badge("28 vias", "success"),
               actions: host === "float" ? k.button("Options", {size: "sm"}) : null,
               content: k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})),
@@ -675,8 +679,8 @@ globalThis.WaffleUIGallery = (() => {
           // Dock. A side bar keeps the badge in a row under its tabs. A torn-off window has no
           // strip: its header shows the badge and Dock back.
           return [
-            specimen("Floating", makeTool("float", "float", ["Via Fencing"], false)),
-            specimen("Docked narrow", makeTool("docked", "right", ["Properties", "Via Fencing"], true)),
+            specimen("Floating", makeTool("float", "float", ["Via fencing"], false)),
+            specimen("Docked narrow", makeTool("docked", "right", ["Properties", "Via fencing"], true)),
             specimen("Torn-off window", makeTool("window", "window", null, false)),
             specimen("Caption column (labelWidth 160)", (() => { const frame = k.el("div", "ui-gallery-tool"), body = k.el("div");
               body.append(k.propRow("Clearance to other nets", k.field({type: "number", value: "0.3", unit: "mm", label: "Clearance to other nets"})), k.propRow("Thermal spokes", "4"));
@@ -721,7 +725,7 @@ globalThis.WaffleUIGallery = (() => {
     if (root?.isConnected) { root.focus(); return root; }
     const k = K();
     root = k.el("div", "ui-gallery ui-fullwindow pane-scroll");
-    root.setAttribute("role", "region"); root.setAttribute("aria-label", "Component Gallery"); root.tabIndex = -1;
+    root.setAttribute("role", "region"); root.setAttribute("aria-label", "Component gallery"); root.tabIndex = -1;
     const html = doc.documentElement;
     const theme = k.segmented([["light", "Light"], ["dark", "Dark"]], {value: html.dataset.theme === "light" ? "light" : "dark", label: "Theme",
       onChange: v => { html.dataset.theme = v; html.style.colorScheme = v; }});
@@ -729,7 +733,7 @@ globalThis.WaffleUIGallery = (() => {
       if (on) { html.dataset.focusNav = "keys"; for (const n of root.querySelectorAll("[data-gallery-focus]")) n.classList.add("ui-gallery-focus-on"); root.querySelector("[data-gallery-focus]")?.focus(); }
       else delete html.dataset.focusNav;
     }});
-    const head = k.toolbar([k.el("h1", "ui-gallery-title", "Component Gallery"), "->", theme, keys, k.button("Close", {run: unmount})], {label: "Gallery"});
+    const head = k.toolbar([k.el("h1", "ui-gallery-title", "Component gallery"), "->", theme, keys, k.button("Close", {run: unmount})], {label: "Gallery"});
     head.classList.add("ui-gallery-head", "ui-fullwindow-bar");
     const body = k.el("div", "ui-gallery-body");
     body.append(...sections());

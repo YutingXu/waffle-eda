@@ -578,8 +578,74 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const copyBox=(to,j,from,i)=>{to[4*j]=from[4*i];to[4*j+1]=from[4*i+1];to[4*j+2]=from[4*i+2];to[4*j+3]=from[4*i+3];};
     const pushBox=(list,boxes,j)=>list.push(boxes[4*j],boxes[4*j+1],boxes[4*j+2],boxes[4*j+3]);
-    // Whether a box of `list` (four numbers each) holds (x, y).
+    // Uniform CSR 2D box grid (self-contained for worker serialization, zero retained memory).
+    // Finite boxes spanning >= GRID_BIG cells in either axis and non-empty infinite boxes go to `big`;
+    // empty or NaN boxes (not x0<=x1 and y0<=y1) are skipped.
+    // visit(qx0,qy0,qx1,qy1,fn) invokes fn(k) at most once per overlapping entry; returning true stops early.
+    const GRID_BIG=48;
+    function boxGrid(count,readBox){
+      const tmp=[0,0,0,0];
+      const finiteBox=b=>b[0]<=b[2]&&b[1]<=b[3]&&Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(let k=0;k<count;k++){
+        readBox(k,tmp);
+        if(!finiteBox(tmp))continue;
+        if(tmp[0]<x0)x0=tmp[0];if(tmp[1]<y0)y0=tmp[1];if(tmp[2]>x1)x1=tmp[2];if(tmp[3]>y1)y1=tmp[3];
+      }
+      const hasFinite=count>0&&Number.isFinite(x0);
+      if(!hasFinite){x0=y0=0;x1=y1=1;}
+      const W=Math.max(1,x1-x0),H=Math.max(1,y1-y0);
+      let cs=Math.max(1,Math.sqrt(W*H/Math.max(1,count))*1.5);cs=Math.max(cs,W/1023,H/1023);
+      const cols=Math.floor(W/cs)+1,rows=Math.floor(H/cs)+1,cells=cols*rows,C=cols-1,Rw=rows-1;
+      const cl=(v,m)=>v<0?0:v>m?m:v;
+      const start=new Int32Array(cells+1),spans=new Int32Array(4*count),big=[];
+      for(let k=0;k<count;k++){
+        readBox(k,tmp);
+        if(!(tmp[0]<=tmp[2]&&tmp[1]<=tmp[3])){spans[4*k]=-1;continue;}
+        if(!finiteBox(tmp)){big.push(k);spans[4*k]=-1;continue;}
+        const c0=cl(Math.floor((tmp[0]-x0)/cs),C),c1=cl(Math.floor((tmp[2]-x0)/cs),C);
+        const r0=cl(Math.floor((tmp[1]-y0)/cs),Rw),r1=cl(Math.floor((tmp[3]-y0)/cs),Rw);
+        if(c1-c0>=GRID_BIG||r1-r0>=GRID_BIG){big.push(k);spans[4*k]=-1;continue;}
+        spans[4*k]=c0;spans[4*k+1]=c1;spans[4*k+2]=r0;spans[4*k+3]=r1;
+        for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)start[r*cols+c+1]++;
+      }
+      for(let c=0;c<cells;c++)start[c+1]+=start[c];
+      const items=new Int32Array(start[cells]),fill=start.slice(0,cells);
+      for(let k=0;k<count;k++){
+        if(spans[4*k]<0)continue;
+        for(let r=spans[4*k+2];r<=spans[4*k+3];r++)for(let c=spans[4*k];c<=spans[4*k+1];c++)items[fill[r*cols+c]++]=k;
+      }
+      const stamp=new Int32Array(count);let tick=0;
+      const visit=(qx0,qy0,qx1,qy1,fn)=>{
+        if(!(qx0<=qx1&&qy0<=qy1))return;
+        if(++tick===0x7fffffff){stamp.fill(0);tick=1;}
+        const t=tick;
+        if(hasFinite&&!(qx1<x0||qx0>x1||qy1<y0||qy0>y1)){
+          const c0=cl(Math.floor((qx0-x0)/cs),C),c1=cl(Math.floor((qx1-x0)/cs),C),r0=cl(Math.floor((qy0-y0)/cs),Rw),r1=cl(Math.floor((qy1-y0)/cs),Rw);
+          for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++){
+            const id=r*cols+c;
+            for(let q=start[id],end=start[id+1];q<end;q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+          }
+        }
+        for(let q=0;q<big.length;q++){const k=big[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+      };
+      return {visit};
+    }
+    // Whether a box of `list` (four numbers each) holds (x, y), indexed when `list` is large.
     const boxesHold=(list,x,y)=>{for(let q=0;q<list.length;q+=4)if(list[q]<=x&&list[q+2]>=x&&list[q+1]<=y&&list[q+3]>=y)return true;return false;};
+    function boxChecker(list){
+      const n=list.length>>2;if(!n)return ()=>false;
+      let mx0=Infinity,my0=Infinity,mx1=-Infinity,my1=-Infinity;
+      for(let q=0;q<list.length;q+=4){if(list[q]<mx0)mx0=list[q];if(list[q+1]<my0)my0=list[q+1];if(list[q+2]>mx1)mx1=list[q+2];if(list[q+3]>my1)my1=list[q+3];}
+      if(n<16)return (x,y)=>x>=mx0&&x<=mx1&&y>=my0&&y<=my1&&boxesHold(list,x,y);
+      const g=boxGrid(n,(k,o)=>{o[0]=list[4*k];o[1]=list[4*k+1];o[2]=list[4*k+2];o[3]=list[4*k+3];});
+      return (x,y)=>{
+        if(x<mx0||x>mx1||y<my0||y>my1)return false;
+        let hit=false;
+        g.visit(x,y,x,y,k=>{if(list[4*k]<=x&&list[4*k+2]>=x&&list[4*k+1]<=y&&list[4*k+3]>=y){hit=true;return true;}});
+        return hit;
+      };
+    }
     // The column bins of a plan's shapes, for exteriorAt and windsAlike.
     function castOf(boxes,N){
       let left=Infinity,right=-Infinity;
@@ -665,13 +731,15 @@ globalThis.WafflePolygonPour=(()=>{
         if(!cameBox(shapes[j],K,boxes,j))return null;
         came.push(j);pushBox(moved,boxes,j);
       }
-      if(came.length*M>2e7)return null;
+      const obGrid=came.length>=8&&M>=32?boxGrid(M,(i,o)=>{if(to[i]<0){o[0]=1;o[2]=-1;return;}o[0]=ob[4*i];o[1]=ob[4*i+1];o[2]=ob[4*i+2];o[3]=ob[4*i+3];}):null;
       for(const j of came){
         const x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let i=0;i<M;i++){
-          if(to[i]<0||apart[old.groupOf[i]]||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
+        const check=i=>{
+          if(to[i]<0||apart[old.groupOf[i]]||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
           if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1))apart[old.groupOf[i]]=1;
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)check(i);
       }
       const again=[];let n=0,edges=0;
       for(let j=0;j<N;j++){const i=from[j],w=ringWords(shapes[j])/2;n+=w;if(i<0||apart[old.groupOf[i]]){again.push(j);edges+=w;}}
@@ -692,10 +760,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(ordered.length<2)return null;
       // Exterior windings: cast for the new groups, and for a group that stood whose first vertex a
       // shape that went or came may wind around.
-      let cast=null;
+      let cast=null;const movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        if(!group.stood||boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
+        if(!group.stood||movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
         // A group joined again may be joined over a wide cell with a ring between its shapes that was
         // not joined with them (one that stood): every other ring must wind alike round all of them.
         if(!group.stood&&group.indices.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.indices))return null;
@@ -754,24 +822,27 @@ globalThis.WafflePolygonPour=(()=>{
         if(i<0){came.push(j);pushBox(moved,boxes,j);}
       }
       for(const e of edits)moved.push(e.box[0],e.box[1],e.box[2],e.box[3]);
-      if((came.length+edits.length)*M>2e7)return null;
       // into[j]: the kept group a shape joins (-1: none).
       const into=new Int32Array(N).fill(-1);
+      const tGrid=came.length+edits.length>=8&&M>=32?boxGrid(M,(i,o)=>{const t=to[i];if(t<0){o[0]=1;o[2]=-1;return;}o[0]=boxes[4*t];o[1]=boxes[4*t+1];o[2]=boxes[4*t+2];o[3]=boxes[4*t+3];}):null;
       const reachFrom=(x0,y0,x1,y1,k,j)=>{
-        for(let i=0;i<M;i++){
-          const t=to[i];if(t<0||boxes[4*t]>x1||boxes[4*t+2]<x0||boxes[4*t+1]>y1||boxes[4*t+3]<y0)continue;
+        let ok=true;
+        const check=i=>{
+          const t=to[i];if(t<0||boxes[4*t]>x1||boxes[4*t+2]<x0||boxes[4*t+1]>y1||boxes[4*t+3]<y0)return;
           const g=old.groupOf[i],h=kept[g];
           if(h>=0){
             // a shape that came within REACH of a kept group's ring joins it (a stretch: its own group)
-            if(h===k||(k<0&&into[j]===h)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
-            if(k>=0||into[j]>=0)return false;
-            into[j]=h;continue;
+            if(h===k||(k<0&&into[j]===h)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))return;
+            if(k>=0||into[j]>=0){ok=false;return true;}
+            into[j]=h;return;
           }
-          if((apart[g]&&k<0)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
+          if((apart[g]&&k<0)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))return;
           apart[g]=1;
-          if(k>=0){if(into[t]>=0&&into[t]!==k)return false;into[t]=k;}
-        }
-        return true;
+          if(k>=0){if(into[t]>=0&&into[t]!==k){ok=false;return true;}into[t]=k;}
+        };
+        if(tGrid)tGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)if(check(i)===true)break;
+        return ok;
       };
       for(const j of came)if(!reachFrom(boxes[4*j]-REACH,boxes[4*j+1]-REACH,boxes[4*j+2]+REACH,boxes[4*j+3]+REACH,-1,j))return null;
       for(let k=0;k<keptGroups.length;k++)for(const B of stretches[k])if(!reachFrom(B[0]-REACH,B[1]-REACH,B[2]+REACH,B[3]+REACH,k,-1))return null;
@@ -808,11 +879,11 @@ globalThis.WafflePolygonPour=(()=>{
         ordered.push({indices,weight,base:null,stood:false,key:undefined,read:joined[q]});
       }
       if(ordered.length<2)return null;
-      const cast=castOf(boxes,N);
+      const cast=castOf(boxes,N),movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],x=shapes[group.indices[0]].ring[0],y=shapes[group.indices[0]].ring[1];
         if(g<first){
-          if(boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);group.key=undefined;}
+          if(movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);group.key=undefined;}
           continue;
         }
         group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);
@@ -858,7 +929,6 @@ globalThis.WafflePolygonPour=(()=>{
         came.push(j);pushBox(moved,boxes,j);comeEdges+=shapes[j].ring.length/2;
       }
       const C=came.length;
-      if(C*M>2e7)return null;
       // Nodes: the old groups, then the shapes that came.
       const U=unionFind(G+C);
       if(C>1){
@@ -867,23 +937,34 @@ globalThis.WafflePolygonPour=(()=>{
         const first=new Map(),owner=r.value.owner;
         for(let k=0;k<C;k++){const f=first.get(owner[k]);if(f===undefined)first.set(owner[k],k);else U.join(G+f,G+k);}
       }
+      const obGrid=C>=4&&M>=32?boxGrid(M,(i,o)=>{if(to[i]<0){o[0]=1;o[2]=-1;return;}o[0]=ob[4*i];o[1]=ob[4*i+1];o[2]=ob[4*i+2];o[3]=ob[4*i+3];}):null;
       for(let k=0;k<C;k++){
         const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let i=0;i<M;i++){
-          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
-          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
+        const check=i=>{
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))return;
           // Each ring meets the other's box grown by REACH (two edges within REACH of each other do;
           // a ring that only goes around another does not).
           if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1)&&ringMeetsBox(shapes[j].ring,ob[4*i]-REACH,ob[4*i+1]-REACH,ob[4*i+2]+REACH,ob[4*i+3]+REACH))U.join(g,G+k);
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)check(i);
       }
       // A shape that came into a loose group's box without joining it: join afresh (planFrom).
-      for(let k=0;k<C;k++){
-        const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let g=0;g<G;g++){
-          const o=old.groups[g];if(!(o.loose||lost[g]))continue;
-          if(OB[4*g]>x1||OB[4*g+2]<x0||OB[4*g+1]>y1||OB[4*g+3]<y0)continue;
-          if(U.find(g)!==U.find(G+k))return null;
+      const looseList=[];for(let g=0;g<G;g++)if(old.groups[g].loose||lost[g])looseList.push(g);
+      if(looseList.length){
+        const lGrid=C>=8&&looseList.length>=32?boxGrid(looseList.length,(q,o)=>{const g=looseList[q];o[0]=OB[4*g];o[1]=OB[4*g+1];o[2]=OB[4*g+2];o[3]=OB[4*g+3];}):null;
+        for(let k=0;k<C;k++){
+          const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
+          let bad=false;
+          const check=q=>{
+            const g=looseList[q];
+            if(OB[4*g]>x1||OB[4*g+2]<x0||OB[4*g+1]>y1||OB[4*g+3]<y0)return;
+            if(U.find(g)!==U.find(G+k)){bad=true;return true;}
+          };
+          if(lGrid)lGrid.visit(x0,y0,x1,y1,check);
+          else for(let q=0;q<looseList.length;q++)if(check(q)===true)break;
+          if(bad)return null;
         }
       }
       // A shape that came round shapes of a group it did not join (a ring round them, clear of them)
@@ -892,13 +973,20 @@ globalThis.WafflePolygonPour=(()=>{
       let around=null;
       for(let k=0;k<C;k++){
         const j=came[k],c=shapes[j].ring,x0=boxes[4*j],y0=boxes[4*j+1],x1=boxes[4*j+2],y1=boxes[4*j+3];
-        for(let i=0;i<M;i++){
-          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
-          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
-          const r=shapes[to[i]].ring,w=windingOf(c,r[0],r[1]);if(!w)continue;
-          if(OB[4*g]<x0||OB[4*g+2]>x1||OB[4*g+1]<y0||OB[4*g+3]>y1)return null;
+        let bad=false,seenG=null;
+        const check=i=>{
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))return;
+          const r=shapes[to[i]].ring,w=windingOf(c,r[0],r[1]);if(!w)return;
+          if(OB[4*g]<x0||OB[4*g+2]>x1||OB[4*g+1]<y0||OB[4*g+3]>y1){bad=true;return true;}
+          const prev=seenG?.get(g);
+          if(prev!==undefined){if(prev!==w){bad=true;return true;}return;}
+          (seenG||=new Map()).set(g,w);
           (around||=[]).push(g,j,w);
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)if(check(i)===true)break;
+        if(bad)return null;
       }
       // The groups now: each set of old groups and shapes that came, joined.
       const sets=new Map();
@@ -941,10 +1029,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(ordered.length<2)return null;
       // Exterior windings: cast for a new group, and for one whose first vertex a shape that went or
       // came may wind around (the winding of the others is constant over a group, so one point serves).
-      let cast=null;
+      let cast=null;const movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        if(!group.stood||boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
+        if(!group.stood||movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
         // (joined over cells as wide as the shapes that came, with a ring between them that stood)
         if(group.read){if(group.read.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.read))return null;delete group.read;}
       }
@@ -2100,7 +2188,15 @@ globalThis.WafflePolygonPour=(()=>{
     function keep(found,task,stats,t0,reuseRings=false){
       const t1=now();
       const anchors=task.anchors.map(ring=>({ring,box:boxOf(ring)}));
-      for(const isl of found){isl.links=[];const m={};anchors.forEach((a,k)=>{if(islandTest(a,isl,m))isl.links.push(k);});}
+      const aGrid=found.length>=8&&anchors.length>=16?boxGrid(anchors.length,(k,o)=>{const b=anchors[k].box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}):null;
+      for(const isl of found){
+        isl.links=[];const m={};
+        if(aGrid){
+          const ib=isl.box;
+          aGrid.visit(ib[0],ib[1],ib[2],ib[3],k=>{if(islandTest(anchors[k],isl,m))isl.links.push(k);});
+          if(isl.links.length>1)isl.links.sort((a,b)=>a-b);
+        }else anchors.forEach((a,k)=>{if(islandTest(a,isl,m))isl.links.push(k);});
+      }
       const before=found.length;
       if(task.removeDead)found=found.filter(isl=>isl.links.length);
       stats.deadIslands=before-found.length;
@@ -2599,6 +2695,45 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;k<after.n;k++)B[k*M+KEPT]=A[k*M+KEPT];
       return true;
     }
+    // Join every overlapping open interval pair between side aSide of tile A and bSide of tile B.
+    // Fast direct check for small seams; O((I_A + I_B) log(I_A + I_B) + K) sweep for dense seams.
+    function joinSeam(A,aSide,aBase,B,bSide,bBase,join){
+      let na=0,nb=0;
+      for(let k=0;k<A.n;k++){const [s0,s1]=sideRange(A,k,aSide);na+=(s1-s0)>>1;}
+      if(!na)return;
+      for(let q=0;q<B.n;q++){const [s0,s1]=sideRange(B,q,bSide);nb+=(s1-s0)>>1;}
+      if(!nb)return;
+      if(na*nb<=64){
+        for(let k=0;k<A.n;k++){
+          const [a0,a1]=sideRange(A,k,aSide);if(a1<=a0)continue;
+          for(let q=0;q<B.n;q++){const [b0,b1]=sideRange(B,q,bSide);if(b1>b0&&overlaps(A.d,a0,a1,B.d,b0,b1))join(aBase+k,bBase+q);}
+        }
+        return;
+      }
+      const ev=[];
+      const push=(T,side,tag)=>{
+        for(let k=0;k<T.n;k++){
+          const [s0,s1]=sideRange(T,k,side);
+          for(let i=s0;i<s1;i+=2){const lo=T.d[i],hi=T.d[i+1];if(lo<hi)ev.push([lo,hi,k,tag]);}
+        }
+      };
+      push(A,aSide,0);push(B,bSide,1);
+      ev.sort((p,q)=>p[0]-q[0]||p[3]-q[3]);
+      const actA=[],actB=[];
+      for(let i=0;i<ev.length;i++){
+        const e=ev[i],lo=e[0],other=e[3]?actA:actB,mine=e[3]?actB:actA;
+        let w=0;
+        for(let j=0;j<other.length;j++){
+          const o=other[j];
+          if(o[1]>lo){
+            other[w++]=o;
+            if(e[3])join(aBase+o[2],bBase+e[2]);else join(aBase+e[2],bBase+o[2]);
+          }
+        }
+        other.length=w;
+        mine.push(e);
+      }
+    }
     // Islands: union-find over the pieces, joined across seams; then the full pour's island tests.
     function stitch(s){
       const first=new Int32Array(s.tiles.length+1);let n=0;
@@ -2608,12 +2743,8 @@ globalThis.WafflePolygonPour=(()=>{
       for(let t=0;t<s.tiles.length;t++){
         const T=s.tiles[t];if(!T)continue;
         const c=t%s.cols;
-        const right=c+1<s.cols?s.tiles[t+1]:null,up=t+s.cols<s.tiles.length?s.tiles[t+s.cols]:null;
-        for(let k=0;k<T.n;k++){
-          const [r0,r1]=sideRange(T,k,1),[u0,u1]=sideRange(T,k,3);
-          if(right&&r1>r0)for(let q=0;q<right.n;q++){const [l0,l1]=sideRange(right,q,0);if(l1>l0&&overlaps(T.d,r0,r1,right.d,l0,l1))join(first[t]+k,first[t+1]+q);}
-          if(up&&u1>u0)for(let q=0;q<up.n;q++){const [d0,d1]=sideRange(up,q,2);if(d1>d0&&overlaps(T.d,u0,u1,up.d,d0,d1))join(first[t]+k,first[t+s.cols]+q);}
-        }
+        if(c+1<s.cols&&s.tiles[t+1])joinSeam(T,1,first[t],s.tiles[t+1],0,first[t+1],join);
+        if(t+s.cols<s.tiles.length&&s.tiles[t+s.cols])joinSeam(T,3,first[t],s.tiles[t+s.cols],2,first[t+s.cols],join);
       }
       const area=new Float64Array(n),box=new Float64Array(4*n).fill(NaN),linked=new Uint8Array(n);
       for(let t=0;t<s.tiles.length;t++){
@@ -3055,10 +3186,11 @@ globalThis.WafflePolygonPour=(()=>{
     let rowMap=rows?.byItem;
     if(rows&&!rowMap){rowMap=new Map();for(let k=0;k<rows.items.length;k++)rowMap.set(rows.items[k],4*k);rows.byItem=rowMap;}
     const itemBoxes=options?.itemBoxes||(options?.tileState?(options.tileState.itemBoxes??=new Map()):null);
-    const tmpBox=rows?[0,0,0,0]:null;
+    const tmpBox=[0,0,0,0];
     for(const item of doc.items||[]){
       if(changes.ids.has(item.id))continue;
-      let box=mirrored?.get(item)?.box;
+      const me=mirrored?.get(item);
+      let box=me?(me.box||(tmpBox[0]=me.b0,tmpBox[1]=me.b1,tmpBox[2]=me.b2,tmpBox[3]=me.b3,tmpBox)):null;
       if(!box&&rowMap){const off=rowMap.get(item);if(off!==undefined){const rb=rows.boxes;tmpBox[0]=rb[off];tmpBox[1]=rb[off+1];tmpBox[2]=rb[off+2];tmpBox[3]=rb[off+3];box=tmpBox;}}
       if(!box&&itemBoxes){box=itemBoxes.get(item.id);if(!box){box=itemBox(item,defs);itemBoxes.set(item.id,box);}}
       if(!box)box=itemBox(item,defs);
@@ -3492,8 +3624,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0);
     // The outline before the pad's own fields: it leaves out most pads of a net with many polygons.
     if(reached){
-      const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center;
-      if(!(ringHas(reached,x,y)||ringHas(reached,x-r,y-r)||ringHas(reached,x+r,y-r)||ringHas(reached,x+r,y+r)||ringHas(reached,x-r,y+r)))return null;
+      const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center,has=typeof reached==="function"?reached:(px,py)=>ringHas(reached,px,py);
+      if(!(has(x,y)||has(x-r,y-r)||has(x+r,y-r)||has(x+r,y+r)||has(x-r,y+r)))return null;
     }
     if(land.drill>0&&p.plated===false)return null;
     const kind=p.kind==="via"?"via":land.drill>0?"th":"smd";id??=p.id;
@@ -3501,11 +3633,25 @@ globalThis.WafflePolygonPour=(()=>{
     const label=parent?parent.ref+"-"+(p.number||"#"+index):kind==="via"?"Via":"Pad "+(p.number||"");
     return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot,bare};
   }
+  // Point-in-ring tester for a flat mm ring: O(1) bbox reject, plus WafflePCBPours.edgeBands for long rings.
+  // Band height bounds total insertions to <= 3*(n) even for tall vertical edges while keeping O(1) edges/band on typical outlines.
+  function flatRingTester(ring,b=boxOf(ring)){
+    const n=ring.length>>1;
+    if(n<=128||!(b[3]>b[1])||!areaFiniteBox(b))return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    let dy=0;
+    for(let i=0,j=n-1;i<n;j=i++)dy+=Math.abs(ring[2*i+1]-ring[2*j+1]);
+    if(!Number.isFinite(dy))return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    const h=Math.max(1e-6,(b[3]-b[1])/1024,dy/(2*n));
+    if(Math.max(Math.abs(b[1]),Math.abs(b[3]))/h>=1e12)return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    const bands=WafflePCBPours.edgeBands([ring],h,null);
+    return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&bands.inside(x,y);
+  }
   // Same-net pads and vias of a polygon on its layer that its outline reaches, as decide() inputs.
   function connectTargets(doc,defs,P,visit,items,memo){
     if(!P.net)return;
     const outline=P.outline.flatMap(q=>[+q[0],+q[1]]);if(outline.length<6)return;
-    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(doc,P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
+    const reached=flatRingTester(outline);
+    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(doc,P,p,parent,id,slot,index,fp,def,reached,memo);if(o)visit(o);};
     for(const i of items||doc.items||[]){
       const {kind}=i;
       if(kind==="via"||kind==="pad")take(i,null,null,0);
@@ -3580,6 +3726,42 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return cross&&far>0?far:null;
   }
+  // Point-in-region tester over one polygon's poured regions: decodes each hit region lazily once,
+  // indexes long outer/hole rings via WafflePCBPours.edgeBands and multi-hole/multi-region sets via mm-scale areaBoxGrid.
+  function thermalRegionTester(regs){
+    const decoded=new Array(regs.length),pt=[0,0,0,0];
+    const rGrid=regs.length>=16?areaBoxGrid(null,regs.length,(k,o)=>{const b=regs[k].bounds;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];},1e-6):null;
+    const testOne=(idx,x,y)=>{
+      const g=regs[idx],b=g.bounds;
+      if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
+      let d=decoded[idx];
+      if(!d){
+        const rs=rings(g);
+        if(!rs.length){d=decoded[idx]={rs,outer:()=>false,hBoxes:null,hGrid:null,hTest:null};}
+        else{
+          const nh=rs.length-1,hBoxes=nh>0?new Array(nh):null;
+          if(hBoxes)for(let k=0;k<nh;k++)hBoxes[k]=boxOf(rs[k+1]);
+          const hGrid=nh>=8?areaBoxGrid(hBoxes,0,null,1e-6):null;
+          d=decoded[idx]={rs,outer:flatRingTester(rs[0],b),hBoxes,hGrid,hTest:nh>0?new Array(nh):null};
+        }
+      }
+      if(!d.outer(x,y))return false;
+      if(!d.hBoxes)return true;
+      const hitHole=k=>{
+        const hb=d.hBoxes[k];
+        if(x<hb[0]||x>hb[2]||y<hb[1]||y>hb[3])return false;
+        const r=d.rs[k+1];
+        if(r.length>256)return (d.hTest[k]||(d.hTest[k]=flatRingTester(r,hb)))(x,y);
+        return ringHas(r,x,y);
+      };
+      if(!d.hGrid){for(let k=0;k<d.hBoxes.length;k++)if(hitHole(k))return false;return true;}
+      let inHole=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;
+      areaVisit(d.hGrid,pt,k=>{if(hitHole(k)){inHole=true;return true;}});
+      return !inHole;
+    };
+    if(!rGrid)return (x,y)=>{for(let k=0;k<regs.length;k++)if(testOne(k,x,y))return true;return false;};
+    return (x,y)=>{let hit=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;areaVisit(rGrid,pt,k=>{if(testOne(k,x,y)){hit=true;return true;}});return hit;};
+  }
   // Relief spokes that reach the stored pour, per relief pad (starved thermals).
   function thermals(doc,defs,options={}){
     const byPolygon=new Map(),out=[];
@@ -3587,11 +3769,25 @@ globalThis.WafflePolygonPour=(()=>{
     if(!byPolygon.size)return out;
     // options.memo: a padMemo() for calls that ask about one board, polygon by polygon.
     const cx=options.connect||connectContext(doc,defs,options),memo=options.memo||padMemo();
-    const inside=(x,y,regs)=>regs.some(g=>{const b=g.bounds;if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
-      const rs=rings(g);if(!ringHas(rs[0],x,y))return false;for(let k=1;k<rs.length;k++)if(ringHas(rs[k],x,y))return false;return true;});
-    for(const polygon of polygons(doc)){
-      const regs=byPolygon.get(polygon.id);if(!regs)continue;
-      const P=settings(polygon);
+    const active=polygons(doc).filter(p=>byPolygon.has(p.id));
+    let byNet=null;
+    if(active.length>=2){
+      byNet=new Map();
+      const put=(n,item)=>{if(!n)return;let l=byNet.get(n);if(!l)byNet.set(n,l=[]);if(l[l.length-1]!==item)l.push(item);};
+      for(const i of doc.items||[]){
+        const {kind}=i;
+        if(kind==="via"||kind==="pad")put(i.net,i);
+        else if(kind==="part"){
+          const fp=partFp(defs,i,doc);if(!fp)continue;
+          const nets=i.pinNets;
+          for(const p of runPads(memo,fp))put(own(nets,p.number)?nets[p.number]:p.net||"",i);
+        }
+      }
+    }
+    for(const polygon of active){
+      const regs=byPolygon.get(polygon.id),P=settings(polygon);
+      if(!P.net)continue;
+      const items=byNet?byNet.get(P.net)||AREA_NONE:null,inside=thermalRegionTester(regs);
       connectTargets(doc,defs,P,o=>{
         const d=cx.decide(o);if(d.style!=="relief")return;
         const pc=o.pc,base=pc.angle+(d.angle===45?45:0);let connected=0;
@@ -3601,10 +3797,10 @@ globalThis.WafflePolygonPour=(()=>{
           let e=0;for(const q of pc.core)e=Math.max(e,(q[0]-origin[0])*u[0]+(q[1]-origin[1])*u[1]);e+=pc.radius;
           const at=t=>[origin[0]+u[0]*t,origin[1]+u[1]*t];
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
-          if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
+          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))connected++;
         }
         out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
-      },null,memo);
+      },items,memo);
     }
     return out;
   }
@@ -3749,7 +3945,7 @@ globalThis.WafflePolygonPour=(()=>{
       regions.map(r=>[has(r),r.points]),fastHasher(true))};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
-    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer stack manager.":"";
   // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
   function regionsWarning(doc,defs,options={},list=polygons(doc)){
     const B=boardRegions(doc,defs);
@@ -3788,7 +3984,7 @@ globalThis.WafflePolygonPour=(()=>{
     const rings=sp.rings;if(!rings.length)return false;
     const g=sp.grid||(sp.grid=areaBoxGrid(null,rings.length,(k,o)=>{const b=boxOf(rings[k].ring);o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
     let hit=false;
-    areaVisit(g,box,k=>{if(!hit&&areaOverlaps(boxOf(rings[k].ring),box))hit=true;});
+    areaVisit(g,box,k=>{if(areaOverlaps(boxOf(rings[k].ring),box)){hit=true;return true;}});
     return hit;
   }
   function areaPreparationKey(doc,P,options,connect){
@@ -5132,10 +5328,11 @@ globalThis.WafflePolygonPour=(()=>{
   // A uniform grid over boxes in the integer frame. A box over more than AREA_BIG cells either way
   // (the polygon, the board, a large island) goes on a list that every query visits.
   const AREA_BIG=48,AREA_LONG=256;
-  function areaCells(x0,y0,x1,y1,n){
-    const W=Math.max(1,x1-x0),H=Math.max(1,y1-y0);
-    let cs=Math.max(1,Math.sqrt(W*H/Math.max(1,n))*1.5);cs=Math.max(cs,W/1023,H/1023);
-    return {x0,y0,cs,cols:Math.floor(W/cs)+1,rows:Math.floor(H/cs)+1};
+  const areaFiniteBox=b=>b[0]<=b[2]&&b[1]<=b[3]&&Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+  function areaCells(x0,y0,x1,y1,n,minCell=1){
+    const W=Math.max(minCell,x1-x0),H=Math.max(minCell,y1-y0);
+    let cs=Math.max(minCell,Math.sqrt(W*H/Math.max(1,n))*1.5);cs=Math.max(cs,W/1023,H/1023);
+    return {x0,y0,x1,y1,cs,cols:Math.floor(W/cs)+1,rows:Math.floor(H/cs)+1};
   }
   // The cells of box b in grid g, clamped: [c0, c1, r0, r1].
   function areaSpan(g,b){
@@ -5146,16 +5343,20 @@ globalThis.WafflePolygonPour=(()=>{
   }
   const areaWide=s=>s[1]-s[0]>=AREA_BIG||s[3]-s[2]>=AREA_BIG;
   // A static grid over a list of boxes (or count boxes that boxAt(k, out) writes); areaVisit calls
-  // fn(k) once for each box whose cells meet b. Spans are kept in one typed array (no box arrays).
-  function areaBoxGrid(boxes,count,boxAt){
+  // fn(k) once for each box whose cells meet b (returning true stops early). Spans are kept in one typed array.
+  function areaBoxGrid(boxes,count,boxAt,minCell=1){
     const n=boxes?boxes.length:count,tmp=[0,0,0,0],get=boxes?k=>boxes[k]:k=>{boxAt(k,tmp);return tmp;};
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-    for(let k=0;k<n;k++){const b=get(k);if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
-    if(!n){x0=y0=0;x1=y1=1;}
-    const g=areaCells(x0,y0,x1,y1,n),cells=g.cols*g.rows,start=new Int32Array(cells+1),spans=new Int32Array(4*n),big=[],C=g.cols-1,Rw=g.rows-1;
+    for(let k=0;k<n;k++){const b=get(k);if(!areaFiniteBox(b))continue;if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
+    const hasFinite=n>0&&Number.isFinite(x0);
+    if(!hasFinite){x0=y0=0;x1=y1=minCell;}
+    const g=areaCells(x0,y0,x1,y1,n,minCell),cells=g.cols*g.rows,start=new Int32Array(cells+1),spans=new Int32Array(4*n),big=[],C=g.cols-1,Rw=g.rows-1;
     const cl=(v,m)=>v<0?0:v>m?m:v;
     for(let k=0;k<n;k++){
-      const b=get(k),c0=cl(Math.floor((b[0]-g.x0)/g.cs),C),c1=cl(Math.floor((b[2]-g.x0)/g.cs),C),r0=cl(Math.floor((b[1]-g.y0)/g.cs),Rw),r1=cl(Math.floor((b[3]-g.y0)/g.cs),Rw);
+      const b=get(k);
+      if(!(b[0]<=b[2]&&b[1]<=b[3])){spans[4*k]=-1;continue;}
+      if(!areaFiniteBox(b)){big.push(k);spans[4*k]=-1;continue;}
+      const c0=cl(Math.floor((b[0]-g.x0)/g.cs),C),c1=cl(Math.floor((b[2]-g.x0)/g.cs),C),r0=cl(Math.floor((b[1]-g.y0)/g.cs),Rw),r1=cl(Math.floor((b[3]-g.y0)/g.cs),Rw);
       if(c1-c0>=AREA_BIG||r1-r0>=AREA_BIG){big.push(k);spans[4*k]=-1;continue;}
       spans[4*k]=c0;spans[4*k+1]=c1;spans[4*k+2]=r0;spans[4*k+3]=r1;
       for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)start[r*g.cols+c+1]++;
@@ -5163,15 +5364,20 @@ globalThis.WafflePolygonPour=(()=>{
     for(let c=0;c<cells;c++)start[c+1]+=start[c];
     const items=new Int32Array(start[cells]),fill=start.slice(0,cells);
     for(let k=0;k<n;k++){if(spans[4*k]<0)continue;for(let r=spans[4*k+2];r<=spans[4*k+3];r++)for(let c=spans[4*k];c<=spans[4*k+1];c++)items[fill[r*g.cols+c]++]=k;}
-    return {...g,start,items,big,stamp:new Int32Array(n),tick:0};
+    return {...g,hasFinite,start,items,big,stamp:new Int32Array(n),tick:0};
   }
   function areaVisit(g,b,fn){
-    const t=++g.tick,s=areaSpan(g,b),{start,items,stamp}=g;
-    for(let r=s[2];r<=s[3];r++)for(let c=s[0];c<=s[1];c++){
-      const id=r*g.cols+c;
-      for(let q=start[id];q<start[id+1];q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;fn(k);}}
+    if(!(b[0]<=b[2]&&b[1]<=b[3]))return;
+    if(++g.tick===0x7fffffff){g.stamp.fill(0);g.tick=1;}
+    const t=g.tick,{start,items,stamp}=g;
+    if(g.hasFinite&&!(b[2]<g.x0||b[0]>g.x1||b[3]<g.y0||b[1]>g.y1)){
+      const s=areaSpan(g,b);
+      for(let r=s[2];r<=s[3];r++)for(let c=s[0];c<=s[1];c++){
+        const id=r*g.cols+c;
+        for(let q=start[id];q<start[id+1];q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+      }
     }
-    for(const k of g.big)if(stamp[k]!==t){stamp[k]=t;fn(k);}
+    for(const k of g.big)if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}
   }
   const areaRecordGrid=inputs=>inputs.grid||(inputs.grid=areaBoxGrid(null,inputs.records.length,(k,o)=>{const b=inputs.records[k].box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
   // Exact: edge a-b meets the closed box [x, y, X, Y].
@@ -5193,9 +5399,9 @@ globalThis.WafflePolygonPour=(()=>{
     const ring=shape.ring,g=areaEdgeGrid(ring);
     let hit=false;
     areaVisit(g,b,k=>{
-      if(hit)return;stats.checkedPrimitives++;
+      stats.checkedPrimitives++;
       const i=2*k,j=k?i-2:ring.length-2;
-      if(areaEdgeTouches(ring[j],ring[j+1],ring[i],ring[i+1],x,y,X,Y))hit=true;
+      if(areaEdgeTouches(ring[j],ring[j+1],ring[i],ring[i+1],x,y,X,Y)){hit=true;return true;}
     });
     return hit;
   }
@@ -5217,10 +5423,9 @@ globalThis.WafflePolygonPour=(()=>{
     if(x>b[2]||y<b[1]||y>b[3])return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]?CORE.pointInRing(x,y,ring):-1;
     let inside=false,on=false;
     areaVisit(g,[x,y,b[2],y],k=>{
-      if(on)return;
       const i=2*k,j=k?i-2:ring.length-2,x1=ring[j],y1=ring[j+1],x2=ring[i],y2=ring[i+1];
       const cr=(x2-x1)*(y-y1)-(y2-y1)*(x-x1);
-      if(cr===0&&x>=Math.min(x1,x2)&&x<=Math.max(x1,x2)&&y>=Math.min(y1,y2)&&y<=Math.max(y1,y2)){on=true;return;}
+      if(cr===0&&x>=Math.min(x1,x2)&&x<=Math.max(x1,x2)&&y>=Math.min(y1,y2)&&y<=Math.max(y1,y2)){on=true;return true;}
       if((y1>y)!==(y2>y)&&(cr>0)===(y2>y1))inside=!inside;
     });
     return on?0:inside?1:-1;
@@ -5264,11 +5469,12 @@ globalThis.WafflePolygonPour=(()=>{
     const edgesOf=ring=>{const m=new Map(),n=ring.length>>1;for(let i=0;i<n;i++){const j=i+1===n?0:i+1,a=vertexKey(ring[2*i],ring[2*i+1]),b=vertexKey(ring[2*j],ring[2*j+1]);const l=m.get(a);if(l)l.push(b,i);else m.set(a,[b,i]);}return m;};
     const find=(m,a,b)=>{const l=m.get(a);if(l)for(let q=0;q<l.length;q+=2)if(l[q]===b)return l[q+1];return -1;};
     const has=(m,a,b)=>find(m,a,b)>=0;
+    const oldEdges=new Map(),oldEdgesOf=o=>{let m=oldEdges.get(o);if(!m)oldEdges.set(o,m=edgesOf(o.shape.ring));return m;};
     for(const c of news){
       const r=c.shape.ring,n=r.length>>1;let best=null,bestShared=0,bestEdges=null;
       for(const o of olds){
         if(taken.has(o)||o.shape.cls!==c.shape.cls||o.shape.sign!==c.shape.sign||!areaOverlaps(o.box,c.box))continue;
-        const m=edgesOf(o.shape.ring);let shared=0;
+        const m=oldEdgesOf(o);let shared=0;
         for(let i=0;i<n;i++){const j=i+1===n?0:i+1;if(has(m,vertexKey(r[2*i],r[2*i+1]),vertexKey(r[2*j],r[2*j+1])))shared++;}
         if(shared>bestShared){best=o;bestShared=shared;bestEdges=m;}
       }
@@ -5772,7 +5978,7 @@ globalThis.WafflePolygonPour=(()=>{
       return false;
     };
     if(m<=AREA_LONG){for(let i=0,j=m-1;i<m;j=i++)if(cross(ring[2*j],ring[2*j+1],ring[2*i],ring[2*i+1]))return true;}
-    else{let hit=false;areaVisit(areaEdgeGrid(ring),b,k=>{if(!hit){const j=k?k-1:m-1;hit=cross(ring[2*j],ring[2*j+1],ring[2*k],ring[2*k+1]);}});if(hit)return true;}
+    else{let hit=false;areaVisit(areaEdgeGrid(ring),b,k=>{const j=k?k-1:m-1;if(cross(ring[2*j],ring[2*j+1],ring[2*k],ring[2*k+1])){hit=true;return true;}});if(hit)return true;}
     for(const h of holes){const g=h.ring,q=g.length>>1;for(let i=0,j=q-1;i<q;j=i++)if(cross(g[2*j],g[2*j+1],g[2*i],g[2*i+1]))return true;}
     return false;
   }
@@ -5787,7 +5993,8 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;k<to.length;k++){const j=index.get(cache.anchors[k]);to[k]=j??-1;if(j!=null)seen[j]=1;}
       for(let k=0;k<n;k++)if(!seen[k])fresh.push(k);
     }
-    const byIsland=new WeakMap(),out=[];let dead=0,local=0;
+    const byIsland=new WeakMap(),out=[];let dead=0,local=0,aGrid=null,aGridNeed=!same&&solved.islands.length>=2?2:0;
+    const anchorGrid=()=>aGrid||(aGrid=areaBoxGrid(null,n,(k,o)=>{const b=areaRingInfo(A[k]).box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
     for(const isl of solved.islands){
       const c=same?cache.byIsland.get(isl):null,d=!c&&same?areaDerived.get(isl):null,c0=d?cache.byIsland.get(d.from.deref()):null;
       let links,area;
@@ -5796,8 +6003,15 @@ globalThis.WafflePolygonPour=(()=>{
         if(c0){
           // An outer ring rebuilt across the region (d.outerBox) changed only inside the region's box.
           const changedBoxes=[...d.lost,...d.gained].map(e=>e.box);if(d.outerBox)changedBoxes.push(d.outerBox);
-          let u=null;for(const b of changedBoxes)u=areaJoin(u,b);
-          if(u)for(let k=0;k<n;k++){const b=areaRingInfo(A[k]).box;if(areaOverlaps(b,u)&&changedBoxes.some(h=>areaOverlaps(b,h)))retest.add(k);}
+          if(changedBoxes.length){
+            if(n>=16&&(changedBoxes.length>=2||++aGridNeed>=2)){
+              const g=anchorGrid();
+              for(const h of changedBoxes)areaVisit(g,h,k=>{if(areaOverlaps(areaRingInfo(A[k]).box,h))retest.add(k);});
+            }else{
+              let u=null;for(const b of changedBoxes)u=areaJoin(u,b);
+              for(let k=0;k<n;k++){const b=areaRingInfo(A[k]).box;if(areaOverlaps(b,u)&&changedBoxes.some(h=>areaOverlaps(b,h)))retest.add(k);}
+            }
+          }
         }
         links=[];
         for(const k of base.links){const j=to[k];if(j>=0&&!retest.has(j))links.push(j);}
@@ -5806,7 +6020,11 @@ globalThis.WafflePolygonPour=(()=>{
         area=c?c.area:d.outerBox?areaRingArea(isl.ring)-isl.holes.reduce((s,h)=>s+areaRingArea(h.ring),0):c0.area+d.lost.reduce((s,e)=>s+e.area,0)-d.gained.reduce((s,e)=>s+e.area,0);
         local++;
       }else{
-        links=[];for(let k=0;k<n;k++)if(areaTouches(anchor(k),isl))links.push(k);
+        links=[];
+        if(n>=16&&++aGridNeed>=2){
+          areaVisit(anchorGrid(),areaRingInfo(isl.ring).box,k=>{if(areaTouches(anchor(k),isl))links.push(k);});
+          if(links.length>1)links.sort((a,b)=>a-b);
+        }else for(let k=0;k<n;k++)if(areaTouches(anchor(k),isl))links.push(k);
         area=areaRingArea(isl.ring)-isl.holes.reduce((s,h)=>s+areaRingArea(h.ring),0);
       }
       const prev=c?.out,o=prev&&prev.links.length===links.length&&prev.links.every((k,i)=>k===links[i])?prev:{ring:isl.ring,tags:isl.tags,links,holes:isl.holes};
@@ -7020,16 +7238,85 @@ globalThis.WafflePolygonPour=(()=>{
       throw Object.assign(Error("The new pour order would change the copper of a locked pour where "+(q.name||"another pour")+" overlaps it. "+globalThis.Waffle.locks.message([p])),{quiet:true});
     });});
   }
+  const HASH_DIGITS=new Uint8Array(12);
   function hasher(){
     let h1=2166136261,h2=5381;
-    function text(s){for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}}
-    function value(v){
-      if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
-      else if(v!==null&&typeof v==="object"){text("{");for(const k of Object.keys(v).sort()){value(k);value(v[k]);}text("}");}
-      else if(typeof v==="string"){text("s"+v.length+":");text(v);}
-      else text(String(v)+",");
+    const F=16777619;
+    function text(s){
+      let a=h1,b=h2;
+      for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+      h1=a;h2=b;
     }
-    return {text,value,hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
+    function hashNumber(x,a,b){
+      if((x|0)===x&&x>=0){
+        if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+        else{
+          let q=x,len=0;
+          while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+          while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+        }
+      }else{
+        const s=String(x);
+        for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+      }
+      h1=Math.imul(a^44,F);h2=Math.imul(b,33)^44;
+    }
+    function value(v){
+      if(typeof v==="number"){hashNumber(v,h1,h2);return;}
+      if(typeof v==="string"){text("s"+v.length+":");text(v);return;}
+      if(Array.isArray(v)){
+        let a=Math.imul(h1^91,F),b=Math.imul(h2,33)^91;
+        for(let i=0,n=v.length;i<n;i++){
+          const x=v[i];
+          if(typeof x==="number"){
+            if((x|0)===x&&x>=0){
+              if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              else{
+                let q=x,len=0;
+                while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+                while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              }
+            }else{
+              const s=String(x);
+              for(let j=0,m=s.length;j<m;j++){const c=s.charCodeAt(j);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+            }
+            a=Math.imul(a^44,F);b=Math.imul(b,33)^44;
+          }else{h1=a;h2=b;value(x);a=h1;b=h2;}
+        }
+        h1=Math.imul(a^93,F);h2=Math.imul(b,33)^93;
+        return;
+      }
+      if(v!==null&&typeof v==="object"){text("{");for(const k of Object.keys(v).sort()){value(k);value(v[k]);}text("}");return;}
+      text(String(v)+",");
+    }
+    // Hashes a Copper's runs' true arcs in the exact [ring+k, i0, i1, cx, cy, ...] order of arcsOf(c),
+    // without materialising the array or evicting arcLists.
+    function runArcs(runs){
+      let a=Math.imul(h1^91,F),b=Math.imul(h2,33)^91,k=0;
+      for(let r=0;r<runs.length;r++){
+        const run=runs[r],arcs=run.arcs;
+        if(arcs){
+          for(let i=0,n=arcs.length;i<n;i++){
+            const x=i%5===0?arcs[i]+k:arcs[i];
+            if((x|0)===x&&x>=0){
+              if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              else{
+                let q=x,len=0;
+                while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+                while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              }
+            }else{
+              const s=String(x);
+              for(let j=0,m=s.length;j<m;j++){const c=s.charCodeAt(j);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+            }
+            a=Math.imul(a^44,F);b=Math.imul(b,33)^44;
+          }
+        }
+        k+=run.n;
+      }
+      h1=Math.imul(a^93,F);h2=Math.imul(b,33)^93;
+    }
+    return {text,value,runArcs,hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
   }
   // Signature hashing, version 2: numbers enter as their IEEE-754 bits (no
   // string conversion), each object is hashed once per call and polygons mix
@@ -7044,39 +7331,67 @@ globalThis.WafflePolygonPour=(()=>{
   // The step until version 6 of the pours' signatures. It carries bits only upward: the signs of two numbers that change
   // together cancel out in both words, so a ring mirrored about an axis kept its hash. It reads only what such a build signed.
   function foldWord5(H,x){H[0]=Math.imul(H[0]^x,16777619);H[1]=Math.imul(H[1],33)^x;}
+  const HASH_SEED0=2166136261|0,HASH_SEED1=5381;
   function fastHasher(projectPrecision=false,seed,old=false){
     const H=old?new Int32Array(2):null;
-    let h0=(seed?seed[0]:2166136261)|0,h1=(seed?seed[1]:5381)|0;
+    let h0=(seed?seed[0]:HASH_SEED0)|0,h1=(seed?seed[1]:HASH_SEED1)|0;
     const projectNum=projectPrecision&&globalThis.Waffle?.projectNumber||null;
+    const reset=s=>{h0=(s?s[0]:HASH_SEED0)|0;h1=(s?s[1]:HASH_SEED1)|0;};
     const mix=old
       ? x=>{H[0]=h0;H[1]=h1;foldWord5(H,x);h0=H[0];h1=H[1];}
       : x=>{const a=Math.imul(h0^x,0x9e3779b1),b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;};
+    function field(codes){
+      if(old){for(let i=0,n=codes.length;i<n;i++)mix(codes[i]);return;}
+      let a=h0,b=h1;
+      for(let i=0,n=codes.length;i<n;i++){
+        const c=codes[i];
+        a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;
+        b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;
+      }
+      h0=a;h1=b;
+    }
     function value(v){
-      if(typeof v==="number"){
-        F64[0]=projectNum?(projectNum(v)||0):v;
+      const t=typeof v;
+      if(t==="number"){
+        F64[0]=projectNum?((v|0)===v||((v<0?-v:v)<1e6&&Math.round(v*1e6)/1e6===v)?(v||0):(projectNum(v)||0)):v;
         if(old){mix(U32[0]);mix(U32[1]);}
         else{
-          let x=U32[0],a=Math.imul(h0^x,0x9e3779b1),b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-          x=U32[1];a=Math.imul(h0^x,0x9e3779b1);b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
+          let x=U32[0],a=Math.imul(h0^x,0x9e3779b1),b=Math.imul(h1+x|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
+          x=U32[1];a=Math.imul(a^x,0x9e3779b1);b=Math.imul(b+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
         }
       }
-      else if(typeof v==="string"){
+      else if(t==="string"){
         const len=v.length,tag=0x73000000|len;
         if(old){mix(tag);for(let i=0;i<len;i++)mix(v.charCodeAt(i));}
         else{
-          let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-          for(let i=0;i<len;i++){const c=v.charCodeAt(i);a=Math.imul(h0^c,0x9e3779b1);b=Math.imul(h1+c|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;}
+          let a=Math.imul(h0^tag,0x9e3779b1),b=Math.imul(h1+tag|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
+          for(let i=0;i<len;i++){const c=v.charCodeAt(i);a=Math.imul(a^c,0x9e3779b1);a^=a>>>15;b=Math.imul(b+c|0,0x85ebca6b);b=b<<13|b>>>19;}
+          h0=a;h1=b;
         }
       }
       else if(Array.isArray(v)){
-        if(old){mix(0x5b5b5b5b);for(let i=0;i<v.length;i++)value(v[i]);mix(0x5d5d5d5d);}
+        if(old){mix(0x5b5b5b5b);for(let i=0,n=v.length;i<n;i++)value(v[i]);mix(0x5d5d5d5d);}
         else{
-          let a=Math.imul(h0^0x5b5b5b5b,0x9e3779b1),b=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-          for(let i=0;i<v.length;i++)value(v[i]);
-          a=Math.imul(h0^0x5d5d5d5d,0x9e3779b1);b=Math.imul(h1+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
+          let a=Math.imul(h0^0x5b5b5b5b,0x9e3779b1),b=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
+          for(let i=0,n=v.length;i<n;i++){
+            const el=v[i];
+            if(Array.isArray(el)&&el.length===2&&typeof el[0]==="number"&&typeof el[1]==="number"){
+              a=Math.imul(a^0x5b5b5b5b,0x9e3779b1);a^=a>>>15;b=Math.imul(b+0x5b5b5b5b|0,0x85ebca6b);b=b<<13|b>>>19;
+              let q=el[0];
+              F64[0]=projectNum?((q|0)===q||((q<0?-q:q)<1e6&&Math.round(q*1e6)/1e6===q)?(q||0):(projectNum(q)||0)):q;
+              let x=U32[0];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+              x=U32[1];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+              q=el[1];
+              F64[0]=projectNum?((q|0)===q||((q<0?-q:q)<1e6&&Math.round(q*1e6)/1e6===q)?(q||0):(projectNum(q)||0)):q;
+              x=U32[0];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+              x=U32[1];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+              a=Math.imul(a^0x5d5d5d5d,0x9e3779b1);a^=a>>>15;b=Math.imul(b+0x5d5d5d5d|0,0x85ebca6b);b=b<<13|b>>>19;
+            }else{h0=a;h1=b;value(el);a=h0;b=h1;}
+          }
+          a=Math.imul(a^0x5d5d5d5d,0x9e3779b1);b=Math.imul(b+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
         }
       }
-      else if(v!==null&&typeof v==="object"){mix(0x7b7b7b7b);const ks=Object.keys(v);if(ks.length>1)ks.sort();for(let i=0;i<ks.length;i++){const k=ks[i];if(k!=="sourceDrillTool"){value(k);value(v[k]);}}mix(0x7d7d7d7d);}
+      else if(v!==null&&t==="object"){mix(0x7b7b7b7b);const ks=Object.keys(v);if(ks.length>1)ks.sort();for(let i=0;i<ks.length;i++){const k=ks[i];if(k!=="sourceDrillTool"){value(k);value(v[k]);}}mix(0x7d7d7d7d);}
       else mix(v===true?1:v===false?2:v===null?3:4);
     }
     // value() of a list of points given flat.
@@ -7087,18 +7402,20 @@ globalThis.WafflePolygonPour=(()=>{
         mix(0x5d5d5d5d);
         return;
       }
-      let a=Math.imul(h0^0x5b5b5b5b,0x9e3779b1),b=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
+      let a=Math.imul(h0^0x5b5b5b5b,0x9e3779b1),b=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);a^=a>>>15;b=b<<13|b>>>19;
       for(let k=0,end=2*n;k<end;k+=2){
-        a=Math.imul(h0^0x5b5b5b5b,0x9e3779b1);b=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-        F64[0]=projectNum?(projectNum(flat[k])||0):flat[k];
-        let x=U32[0];a=Math.imul(h0^x,0x9e3779b1);b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-        x=U32[1];a=Math.imul(h0^x,0x9e3779b1);b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-        F64[0]=projectNum?(projectNum(flat[k+1])||0):flat[k+1];
-        x=U32[0];a=Math.imul(h0^x,0x9e3779b1);b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-        x=U32[1];a=Math.imul(h0^x,0x9e3779b1);b=Math.imul(h1+x|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
-        a=Math.imul(h0^0x5d5d5d5d,0x9e3779b1);b=Math.imul(h1+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
+        a=Math.imul(a^0x5b5b5b5b,0x9e3779b1);a^=a>>>15;b=Math.imul(b+0x5b5b5b5b|0,0x85ebca6b);b=b<<13|b>>>19;
+        let q=flat[k];
+        F64[0]=projectNum?((q|0)===q||((q<0?-q:q)<1e6&&Math.round(q*1e6)/1e6===q)?(q||0):(projectNum(q)||0)):q;
+        let x=U32[0];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+        x=U32[1];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+        q=flat[k+1];
+        F64[0]=projectNum?((q|0)===q||((q<0?-q:q)<1e6&&Math.round(q*1e6)/1e6===q)?(q||0):(projectNum(q)||0)):q;
+        x=U32[0];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+        x=U32[1];a=Math.imul(a^x,0x9e3779b1);a^=a>>>15;b=Math.imul(b+x|0,0x85ebca6b);b=b<<13|b>>>19;
+        a=Math.imul(a^0x5d5d5d5d,0x9e3779b1);a^=a>>>15;b=Math.imul(b+0x5d5d5d5d|0,0x85ebca6b);b=b<<13|b>>>19;
       }
-      a=Math.imul(h0^0x5d5d5d5d,0x9e3779b1);b=Math.imul(h1+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
+      a=Math.imul(a^0x5d5d5d5d,0x9e3779b1);b=Math.imul(b+0x5d5d5d5d|0,0x85ebca6b);h0=a^a>>>15;h1=b<<13|b>>>19;
     }
     // The words value(v) mixes, appended to out and not mixed: mixing them later, in order, is
     // value(v) (rowTerms keeps them for the rows a refill does not change). Branch for branch as value.
@@ -7109,16 +7426,67 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){out.push(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){record(k,out);record(v[k],out);}out.push(0x7d7d7d7d);}
       else out.push(v===true?1:v===false?2:v===null?3:4);
     }
-    return {mix,value,points,record,term:old?wordsTerm5:wordsTerm,words:()=>[h0>>>0,h1>>>0],hex:()=>(h0>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0")};
+    return {reset,mix,field,value,points,record,term:old?wordsTerm5:wordsTerm,w0:()=>h0>>>0,w1:()=>h1>>>0,words:()=>[h0>>>0,h1>>>0],hex:()=>(h0>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
+  const POINTS_FIELD=geometryFields.indexOf("points");
+  const geometryFieldWords=geometryFields.map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
+  const FIELD_IDX=new Int32Array(geometryFields.length),FIELD_VAL=new Array(geometryFields.length);
+  // Reads all defined geometryFields of `i` in exact geometryFields order via static named loads
+  // (polymorphic ICs instead of megamorphic i[geometryFields[k]]).
+  function collectGeometryFields(i,hasFlatPoints){
+    let n=0,v;
+    if((v=i.kind)!==undefined){FIELD_IDX[n]=0;FIELD_VAL[n++]=v;}
+    if((v=i.id)!==undefined){FIELD_IDX[n]=1;FIELD_VAL[n++]=v;}
+    if((v=i.x)!==undefined){FIELD_IDX[n]=2;FIELD_VAL[n++]=v;}
+    if((v=i.y)!==undefined){FIELD_IDX[n]=3;FIELD_VAL[n++]=v;}
+    if((v=i.angle)!==undefined){FIELD_IDX[n]=4;FIELD_VAL[n++]=v;}
+    if(hasFlatPoints){FIELD_IDX[n]=5;FIELD_VAL[n++]=FLAT;}else if((v=i.points)!==undefined){FIELD_IDX[n]=5;FIELD_VAL[n++]=v;}
+    if((v=i.outline)!==undefined){FIELD_IDX[n]=6;FIELD_VAL[n++]=v;}
+    if((v=i.arc)!==undefined){FIELD_IDX[n]=7;FIELD_VAL[n++]=v;}
+    if((v=i.fillRect)!==undefined){FIELD_IDX[n]=8;FIELD_VAL[n++]=v;}
+    if((v=i.sourcePour)!==undefined){FIELD_IDX[n]=9;FIELD_VAL[n++]=v;}
+    if((v=i.number)!==undefined){FIELD_IDX[n]=10;FIELD_VAL[n++]=v;}
+    if((v=i.ref)!==undefined){FIELD_IDX[n]=11;FIELD_VAL[n++]=v;}
+    if((v=i.slotLength)!==undefined){FIELD_IDX[n]=12;FIELD_VAL[n++]=v;}
+    if((v=i.slotAngle)!==undefined){FIELD_IDX[n]=13;FIELD_VAL[n++]=v;}
+    if((v=i.holeOnly)!==undefined){FIELD_IDX[n]=14;FIELD_VAL[n++]=v;}
+    if((v=i.roundrectRadiusRatio)!==undefined){FIELD_IDX[n]=15;FIELD_VAL[n++]=v;}
+    if((v=i.w)!==undefined){FIELD_IDX[n]=16;FIELD_VAL[n++]=v;}
+    if((v=i.h)!==undefined){FIELD_IDX[n]=17;FIELD_VAL[n++]=v;}
+    if((v=i.width)!==undefined){FIELD_IDX[n]=18;FIELD_VAL[n++]=v;}
+    if((v=i.diameter)!==undefined){FIELD_IDX[n]=19;FIELD_VAL[n++]=v;}
+    if((v=i.drill)!==undefined){FIELD_IDX[n]=20;FIELD_VAL[n++]=v;}
+    if((v=i.shape)!==undefined){FIELD_IDX[n]=21;FIELD_VAL[n++]=v;}
+    if((v=i.layer)!==undefined){FIELD_IDX[n]=22;FIELD_VAL[n++]=v;}
+    if((v=i.fromLayer)!==undefined){FIELD_IDX[n]=23;FIELD_VAL[n++]=v;}
+    if((v=i.toLayer)!==undefined){FIELD_IDX[n]=24;FIELD_VAL[n++]=v;}
+    if((v=i.plated)!==undefined){FIELD_IDX[n]=25;FIELD_VAL[n++]=v;}
+    if((v=i.net)!==undefined){FIELD_IDX[n]=26;FIELD_VAL[n++]=v;}
+    if((v=i.pinNets)!==undefined){FIELD_IDX[n]=27;FIELD_VAL[n++]=v;}
+    if((v=i.closed)!==undefined){FIELD_IDX[n]=28;FIELD_VAL[n++]=v;}
+    if((v=i.fill)!==undefined){FIELD_IDX[n]=29;FIELD_VAL[n++]=v;}
+    if((v=i.size)!==undefined){FIELD_IDX[n]=30;FIELD_VAL[n++]=v;}
+    if((v=i.text)!==undefined){FIELD_IDX[n]=31;FIELD_VAL[n++]=v;}
+    if((v=i.keepout)!==undefined){FIELD_IDX[n]=32;FIELD_VAL[n++]=v;}
+    if((v=i.cutout)!==undefined){FIELD_IDX[n]=33;FIELD_VAL[n++]=v;}
+    if((v=i.planeVoid)!==undefined){FIELD_IDX[n]=34;FIELD_VAL[n++]=v;}
+    if((v=i.keepoutRestrictions)!==undefined){FIELD_IDX[n]=35;FIELD_VAL[n++]=v;}
+    if((v=i.stackMode)!==undefined){FIELD_IDX[n]=36;FIELD_VAL[n++]=v;}
+    if((v=i.padStack)!==undefined){FIELD_IDX[n]=37;FIELD_VAL[n++]=v;}
+    if((v=i.backdrill)!==undefined){FIELD_IDX[n]=38;FIELD_VAL[n++]=v;}
+    if((v=i.tent)!==undefined){FIELD_IDX[n]=39;FIELD_VAL[n++]=v;}
+    if((v=i.ipc4761)!==undefined){FIELD_IDX[n]=40;FIELD_VAL[n++]=v;}
+    return n;
+  }
   function landExtent(p){
     let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0);
     if(p.backdrill){
       if(Array.isArray(p.backdrill))for(const b of p.backdrill)size=Math.max(size,+b?.diameter||0);
       else size=Math.max(size,+p.backdrill.diameter||0,+p.backdrill.top?.diameter||0,+p.backdrill.bottom?.diameter||0);
     }
-    for(const row of Object.values(p.padStack||{}))size=Math.max(size,+row?.diameter||0,+row?.w||0,+row?.h||0);
+    const stack=p.padStack;
+    if(stack)for(const k in stack){const row=stack[k];size=Math.max(size,+row?.diameter||0,+row?.w||0,+row?.h||0);}
     return size;
   }
   function pathBox(item,points,margin,parent){
@@ -7128,19 +7496,58 @@ globalThis.WafflePolygonPour=(()=>{
     curves.edgeBounds(placedArc(curves.arcEdge(arc),parent),b);
     return clipBox(b,margin+TRACK_CHORD_ERROR);
   }
-  function itemBox(i,defs){
-    const n=flatPoints(i,FLAT);
+  function itemBox(i,defs,fpOpt,flatN=-2,ptsOpt){
+    const n=flatN===-2?flatPoints(i,FLAT):flatN;
     if(n>0&&!pathArc(i)){const b=flatBounds(FLAT,n);return b?clipBox(b,(+i.width||0)/2):[Infinity,Infinity,-Infinity,-Infinity];}
-    const points=i.kind==="polygon"?outlineOf(i):i.points;
-    if(Array.isArray(points)&&points.length)return pathBox(i,points,(+i.width||0)/2)||[Infinity,Infinity,-Infinity,-Infinity];
-    if(i.kind==="part"){
-      const fp=partFp(defs,i),pts=[];
-      for(const p of fp?.pads||[]){const s=landExtent(p)*.75;const c=world(+p.x||0,+p.y||0,i);pts.push(c[0]-s,c[1]-s,c[0]+s,c[1]+s);}
-      for(const s of fp?.shapes||[]){
-        const q=s.points||(finite(s.x)?[[s.x,s.y]]:[]),m=(+s.r||0)+(+s.width||0)+(s.kind==="text"?(String(s.text||"").length+1)*(+s.size||1):0);
-        const b=pathBox(s,q,m,i);if(b)pts.push(...b);
+    const points=i.kind==="polygon"?outlineOf(i):ptsOpt!==undefined?ptsOpt:i.points;
+    if(Array.isArray(points)&&points.length){
+      if(!pathArc(i)){
+        let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let k=0,len=points.length;k<len;k++){
+          const p=points[k];if(!p)continue;
+          const x=p[0],y=p[1];
+          if(!finite(x)||!finite(y))continue;
+          if(x<x0)x0=x;if(y<y0)y0=y;if(x>x1)x1=x;if(y>y1)y1=y;
+        }
+        if(x0===Infinity)return [Infinity,Infinity,-Infinity,-Infinity];
+        const m=(+i.width||0)/2;
+        return [x0-m,y0-m,x1+m,y1+m];
       }
-      return pts.length?boxOf(pts):[i.x,i.y,i.x,i.y];
+      return pathBox(i,points,(+i.width||0)/2)||[Infinity,Infinity,-Infinity,-Infinity];
+    }
+    if(i.kind==="part"){
+      const fp=fpOpt!==undefined?fpOpt:partFp(defs,i);
+      const ang=i.angle||0,rad=ang?ang*Math.PI/180:0,cs=ang?Math.cos(rad):1,sn=ang?Math.sin(rad):0,ix=i.x,iy=i.y;
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      const pads=fp?.pads;
+      if(pads)for(let k=0,len=pads.length;k<len;k++){
+        const p=pads[k],s=landExtent(p)*.75,px=+p.x||0,py=+p.y||0;
+        const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
+        if(cx-s<x0)x0=cx-s;if(cy-s<y0)y0=cy-s;if(cx+s>x1)x1=cx+s;if(cy+s>y1)y1=cy+s;
+      }
+      const shapes=fp?.shapes;
+      if(shapes)for(let k=0,len=shapes.length;k<len;k++){
+        const s=shapes[k],m=(+s.r||0)+(+s.width||0)+(s.kind==="text"?(String(s.text||"").length+1)*(+s.size||1):0);
+        if(!pathArc(s)){
+          const pts=s.points;
+          if(Array.isArray(pts)){
+            for(let j=0,pl=pts.length;j<pl;j++){
+              const q=pts[j],px=+q[0]||0,py=+q[1]||0;
+              const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
+              if(!finite(cx)||!finite(cy))continue;
+              if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;
+            }
+          }else if(finite(s.x)){
+            const px=+s.x||0,py=+s.y||0;
+            const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
+            if(finite(cx)&&finite(cy)){if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;}
+          }
+        }else{
+          const b=pathBox(s,s.points||(finite(s.x)?[[s.x,s.y]]:[]),m,i);
+          if(b){if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
+        }
+      }
+      return x0===Infinity?[ix,iy,ix,iy]:[x0,y0,x1,y1];
     }
     const s=Math.max(landExtent(i),i.kind==="label"?(String(i.text||"").length+1)*(+i.size||1):0)*.75+.1;
     return [(+i.x||0)-s,(+i.y||0)-s,(+i.x||0)+s,(+i.y||0)+s];
@@ -7173,8 +7580,8 @@ globalThis.WafflePolygonPour=(()=>{
     try{if(editorDrag()?.before)return false;}catch{return false;}
     return true;
   }
-  function fpWords(fps,defs,i,projectPrecision,old){
-    const g=partFp(defs,i);
+  function fpWords(fps,defs,i,projectPrecision,old,fpOpt){
+    const g=fpOpt!==undefined?fpOpt:partFp(defs,i);
     if (!fps.has(g)) {
       const q = fastHasher(projectPrecision,null,old);
       // Native row identities are for record links and do not change copper geometry.
@@ -7192,14 +7599,35 @@ globalThis.WafflePolygonPour=(()=>{
   // wall past it: WaffleResolvedLand.mayBeBare) or have their lands apart (WaffleLayers.landsApart): {row, index, part,
   // layer, bare, apart, box}, the pad's place in its footprint, whether a part of the wall is all that may be bare, the
   // layer of its one land (oneLand; null for any other) and the box of the hole on the board. null for none.
-  function signedHoles(i,defs){
-    const part=i.kind==="part"?i:null;let out=null;
-    (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
-      if(!(p.drill>0))return;
-      const may=p.plated===false||WaffleResolvedLand.mayBeBare(p),apart=WaffleLayers.landsApart(p,null);if(!may&&!apart)return;
-      const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+p.x||0,y:+p.y||0},part);
-      (out||=[]).push({row:i,index,part:may==="part",layer:oneLand(p)?p.layer:null,bare:!!may,apart,box:[x-r,y-r,x+r,y+r]});
-    });
+  function signedHoles(i,defs,fpOpt,fpHoles){
+    const kind=i.kind;
+    if(kind==="pad"||kind==="via"){
+      if(!(i.drill>0))return null;
+      const may=i.plated===false||WaffleResolvedLand.mayBeBare(i),apart=WaffleLayers.landsApart(i,null);
+      if(!may&&!apart)return null;
+      const r=Math.max(i.drill,+i.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+i.x||0,y:+i.y||0},null);
+      return [{row:i,index:0,part:may==="part",layer:oneLand(i)?i.layer:null,bare:!!may,apart,box:[x-r,y-r,x+r,y+r]}];
+    }
+    if(kind!=="part")return null;
+    const fp=fpOpt!==undefined?fpOpt:partFp(defs,i);
+    const pads=fp?.pads;if(!pads?.length)return null;
+    let specs=fpHoles?.get(fp);
+    if(specs===undefined){
+      specs=null;
+      for(let index=0;index<pads.length;index++){
+        const p=pads[index];if(!(p.drill>0))continue;
+        const may=p.plated===false||WaffleResolvedLand.mayBeBare(p),apart=WaffleLayers.landsApart(p,null);
+        if(!may&&!apart)continue;
+        (specs||=[]).push({px:+p.x||0,py:+p.y||0,index,part:may==="part",layer:oneLand(p)?p.layer:null,bare:!!may,apart,r:Math.max(p.drill,+p.slotLength||0)/2});
+      }
+      fpHoles?.set(fp,specs);
+    }
+    if(!specs)return null;
+    const out=new Array(specs.length);
+    for(let j=0;j<specs.length;j++){
+      const s=specs[j],[x,y]=WafflePCBAppearance.padCenter({x:s.px,y:s.py},i);
+      out[j]={row:i,index:s.index,part:s.part,layer:s.layer,bare:s.bare,apart:s.apart,box:[x-s.r,y-s.r,x+s.r,y+s.r]};
+    }
     return out;
   }
   // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature words cannot stand
@@ -7207,21 +7635,19 @@ globalThis.WafflePolygonPour=(()=>{
   // The shifts carry a number's sign and high bits down before the next one enters.
   function rowWord(i){
     const A=2654435761,B=1540483477;let a=1,b=2;
-    for(let k=0;k<geometryFields.length;k++){
-      const x=i[geometryFields[k]],text=typeof x==="string",number=typeof x==="number";
-      if(x===undefined)continue;
+    const count=collectGeometryFields(i,false);
+    for(let q=0;q<count;q++){
+      const k=FIELD_IDX[q],x=FIELD_VAL[q],t=typeof x,text=t==="string",number=t==="number";
       // ~k marks what is no number, so a number equal to a content hash still differs. A text's length goes in
       // as ~length, below zero: "" would otherwise be the same as false.
-      F64[0]=number?x:text?~x.length:x===null?2:typeof x==="object"?contentWord(x):+x;
+      F64[0]=number?x:text?~x.length:x===null?2:t==="object"?contentWord(x):+x;
       const low=U32[0],high=U32[1];
       a=Math.imul(a^(number?k:~k),A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
       b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
-      if(text)for(let j=0;j<x.length;j++){const c=x.charCodeAt(j);a=Math.imul(a^c,A);a^=a>>>15;b=Math.imul(b^c,B);b^=b>>>13;}
+      if(text)for(let j=0,m=x.length;j<m;j++){const c=x.charCodeAt(j);a=Math.imul(a^c,A);a^=a>>>15;b=Math.imul(b^c,B);b^=b>>>13;}
     }
+    FIELD_VAL.fill(undefined,0,count);
     return (a>>>0)*2097152+((b>>>0)&2097151);
-  }
-  function sigEntry(i,fpw,box,layer,w){
-    return {word:rowWord(i),f0:fpw?fpw[0]:0,f1:fpw?fpw[1]:0,box,layer,w0:w[0],w1:w[1]};
   }
   function sigValid(e,i,fpw){
     return (fpw?fpw[0]:0)===e.f0&&(fpw?fpw[1]:0)===e.f1&&rowWord(i)===e.word;
@@ -7230,32 +7656,69 @@ globalThis.WafflePolygonPour=(()=>{
     return boxes[k]>area[2]||boxes[k+2]<area[0]||boxes[k+1]>area[3]||boxes[k+3]<area[1];
   }
   // Rows by layer in the order they come, each with a box (none: it meets no area); each(layer, area, fn): the rows of a
-  // layer whose box meets the area, or all of them without one.
+  // layer whose box meets the area, or all of them without one. Lazily reuses WaffleSpatial once a layer has >= 64 rows
+  // and receives a second spatial query (keeping single-pour layers zero-overhead), preserving exact insertion order.
   function layerRows(){
-    const layers=new Map(),nowhere=[Infinity,Infinity,-Infinity,-Infinity];
+    const layers=new Map(),nowhere=[Infinity,Infinity,-Infinity,-Infinity],S=globalThis.WaffleSpatial;
+    const addIndex=(l,k)=>{
+      const o=4*k,x0=l.boxes[o],y0=l.boxes[o+1],x1=l.boxes[o+2],y1=l.boxes[o+3];
+      if(x0<=x1&&y0<=y1&&Number.isFinite(x0)&&Number.isFinite(y0)&&Number.isFinite(x1)&&Number.isFinite(y1)){
+        l.spatial.insert(k,k);l.indexed.push(k);
+      }else if(!(x0===Infinity||x1===-Infinity||y0===Infinity||y1===-Infinity))l.special.push(k);
+    };
     return {count:layer=>layers.get(layer)?.rows.length||0,
       add(layer,row,box){
-        let l=layers.get(layer);if(!l)layers.set(layer,l={rows:[],boxes:[]});
-        const b=Array.isArray(box)?box:nowhere;l.rows.push(row);l.boxes.push(b[0],b[1],b[2],b[3]);
+        let l=layers.get(layer);if(!l)layers.set(layer,l={rows:[],boxes:[],queries:0,spatial:null,indexed:null,special:null});
+        const b=Array.isArray(box)?box:nowhere,k=l.rows.length;
+        l.rows.push(row);l.boxes.push(b[0],b[1],b[2],b[3]);
+        if(l.spatial)addIndex(l,k);
       },
       each(layer,area,fn){
         const l=layers.get(layer);if(!l)return;
-        for(let k=0;k<l.rows.length;k++)if(!area||!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+        const n=l.rows.length;
+        if(!area||n<64||!S?.create||!areaFiniteBox(area)){
+          for(let k=0;k<n;k++)if(!area||!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+          return;
+        }
+        if(!l.spatial){
+          if(++l.queries<2){
+            for(let k=0;k<n;k++)if(!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+            return;
+          }
+          l.spatial=S.create([],k=>[l.boxes[4*k],l.boxes[4*k+1],l.boxes[4*k+2],l.boxes[4*k+3]]);
+          l.indexed=[];l.special=[];
+          for(let k=0;k<n;k++)addIndex(l,k);
+        }
+        const hits=l.spatial.query(area,l.indexed),sp=l.special;
+        if(!sp.length){for(let i=0;i<hits.length;i++)fn(l.rows[hits[i]]);return;}
+        let i=0,j=0;
+        while(i<hits.length||j<sp.length){
+          while(j<sp.length&&missesSignatureArea(l.boxes,4*sp[j],area))j++;
+          if(j>=sp.length){while(i<hits.length)fn(l.rows[hits[i++]]);break;}
+          if(i>=hits.length||sp[j]<hits[i])fn(l.rows[sp[j++]]);
+          else fn(l.rows[hits[i++]]);
+        }
       }};
   }
   // Bound consecutive rows so skipping a disjoint page preserves the order of mixed words.
+  function boundPagesSlice(boxes,pages,start,end,length,size){
+    for(let s=start;s<end;s+=size){
+      const stop=s+size<length?s+size:length;
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(let k=4*s,e=4*stop;k<e;k+=4){
+        const a=boxes[k],b=boxes[k+1],c=boxes[k+2],d=boxes[k+3];
+        if(a<x0)x0=a;if(b<y0)y0=b;if(c>x1)x1=c;if(d>y1)y1=d;
+      }
+      const k=4*(s/size);
+      pages[k]=x0;pages[k+1]=y0;pages[k+2]=x1;pages[k+3]=y1;
+    }
+  }
   function* signaturePages(boxes,length,size,chunk){
     const pages=new Float64Array(Math.ceil(length/size)*4);
-    for(let start=0,next=chunk;start<length;start+=size){
-      if(start>=next){yield;next=start+chunk;}
-      const end=Math.min(length,start+size);
-      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-      for(let k=4*start;k<4*end;k+=4){
-        x0=Math.min(x0,boxes[k]);y0=Math.min(y0,boxes[k+1]);
-        x1=Math.max(x1,boxes[k+2]);y1=Math.max(y1,boxes[k+3]);
-      }
-      const k=4*(start/size);
-      pages[k]=x0;pages[k+1]=y0;pages[k+2]=x1;pages[k+3]=y1;
+    const step=chunk===Infinity?length:Math.max(size,chunk-chunk%size||size);
+    for(let start=0;start<length;start+=step){
+      if(start)yield;
+      boundPagesSlice(boxes,pages,start,Math.min(length,start+step),length,size);
     }
     return pages;
   }
@@ -7274,18 +7737,35 @@ globalThis.WafflePolygonPour=(()=>{
       let rs;try{rs=rings(r);}catch{rs=[];h.value(r.data||"");}
       // Order-free sum of per-edge hashes: ring start and ring order vary
       // between pours of the same copper.
-      const E=new Int32Array(2),fold=old?foldWord5:foldWord;let s1=0,s2=0,occupied=false;
-      for(const g of rs){
-        const n=g.length>>1;
-        for(let i=0,j=n-1;i<n;j=i++){
-          const x1=g[2*j],y1=g[2*j+1],x2=g[2*i],y2=g[2*i+1];
+      const ax0=area[0],ay0=area[1],ax1=area[2],ay1=area[3];
+      const E=old?new Int32Array(2):null;let s1=0,s2=0,occupied=false;
+      for(let ri=0;ri<rs.length;ri++){
+        const g=rs[ri],n=g.length>>1;if(!n)continue;
+        let x1=g[2*n-2],y1=g[2*n-1];
+        for(let i=0;i<n;i++){
+          const x2=g[2*i],y2=g[2*i+1];
           // Local edges alone cannot distinguish a surrounding island from a surrounding hole.
-          if((y1>area[1])!==(y2>area[1])&&area[0]<x1+(area[1]-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
-          if((x1<x2?x2:x1)<area[0]||(x1<x2?x1:x2)>area[2]||(y1<y2?y2:y1)<area[1]||(y1<y2?y1:y2)>area[3])continue;
-          // (the four coordinates in turn, without a list of them for each edge)
-          E[0]=2166136261;E[1]=5381;
-          for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;const lo=U32[0],hi=U32[1];fold(E,lo);fold(E,hi);}
-          s1=(s1+(E[0]>>>0))>>>0;s2=(s2+(E[1]>>>0))>>>0;
+          if((y1>ay0)!==(y2>ay0)&&ax0<x1+(ay0-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
+          if(!((x1<x2?x2:x1)<ax0||(x1<x2?x1:x2)>ax1||(y1<y2?y2:y1)<ay0||(y1<y2?y1:y2)>ay1)){
+            // (the four coordinates in turn, without a list of them for each edge)
+            if(old){
+              E[0]=2166136261;E[1]=5381;
+              for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;foldWord5(E,U32[0]);foldWord5(E,U32[1]);}
+              s1=(s1+(E[0]>>>0))>>>0;s2=(s2+(E[1]>>>0))>>>0;
+            }else{
+              let a=HASH_SEED0,b=HASH_SEED1;
+              F64[0]=x1;let u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              F64[0]=y1;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              F64[0]=x2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              F64[0]=y2;u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+              s1=(s1+(a>>>0))>>>0;s2=(s2+(b>>>0))>>>0;
+            }
+          }
+          x1=x2;y1=y2;
         }
       }
       h.mix(s1);h.mix(s2);h.value(occupied);w=h.words();if(m.size>16)m.clear();m.set(key,w);
@@ -7540,6 +8020,23 @@ globalThis.WafflePolygonPour=(()=>{
     });
     return out;
   }
+  function scanInkSlice(list,start,end,doc,defs,options,memo,rows,fpInk,app){
+    for(let q=start;q<end;q++){
+      const row=list[q],kind=row.kind;
+      if(kind!=="label"&&kind!=="part")continue;
+      if(kind==="part"){
+        const fp=partFp(defs,row,doc);
+        let cand=fpInk.get(fp);
+        if(cand===undefined){
+          cand=!!fp?.shapes?.some(s=>s.kind==="text"||s.layer==="Multi"||onCopper(s.layer)||WaffleLayers.index(s.layer)>=0);
+          fpInk.set(fp,cand);
+        }
+        if(!cand&&!app.sourceLabels(doc,row))continue;
+      }
+      const ink=inkOf(row,doc,defs,options,memo);
+      if(ink.length)rows.set(row.id,ink);
+    }
+  }
   function* signInkSteps(basis,doc,defs,options,chunk){
     const area=options.area,ids=basis.changed,lettering=globalThis.WafflePCBText?.lettering(),kept=ids&&area?.basis?.get(SIGNED_INK);
     const held=!!kept&&kept.lettering===lettering,rows=held?kept.rows:new Map(),memo={...padMemo(held?kept.texts:undefined),authored:true};
@@ -7549,7 +8046,11 @@ globalThis.WafflePolygonPour=(()=>{
       if(ids.size&&typeof area.position==="function")for(const id of ids){const at=area.position(id);if(at!=null)read(doc.items[at]);}
       else if(ids.size)for(const row of doc.items)if(ids.has(row.id))read(row);
     }else{
-      let n=0;for(const row of doc.items||[]){if(++n%chunk===0)yield;read(row);}
+      const list=doc.items||[],fpInk=new Map(),app=appearance();
+      for(let start=0;start<list.length;start+=chunk){
+        if(start)yield;
+        scanInkSlice(list,start,Math.min(list.length,start+chunk),doc,defs,options,memo,rows,fpInk,app);
+      }
       area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
     }
     if(!rows.size)return;
@@ -7592,6 +8093,207 @@ globalThis.WafflePolygonPour=(()=>{
     yield* signAbsentSteps(basis,doc,defs,options,chunk);
     yield* signInkSteps(basis,doc,defs,options,chunk);
     return basis;
+  }
+  const ROW_OUT={w0:0,w1:0,word:0,b0:0,b1:0,b2:0,b3:0};
+  function hashRowWeak(i,defs,fp,fpw,np,count,mirrored,h){
+    const A=2654435761,B=1540483477;let ptsOpt,a=1,b=2;
+    h.reset();
+    for(let fq=0;fq<count;fq++){
+      const fk=FIELD_IDX[fq],x=FIELD_VAL[fq],codes=geometryFieldWords[fk];
+      if(fk===POINTS_FIELD){
+        if(np>=0){h.field(codes);h.points(FLAT,np);}
+        else{ptsOpt=x;h.field(codes);h.value(x);}
+      }else{h.field(codes);h.value(x);}
+      if(!mirrored){
+        const isFlat=fk===POINTS_FIELD&&np>=0,t=isFlat?"object":typeof x,text=t==="string",number=t==="number";
+        F64[0]=number?x:text?~x.length:x===null?2:t==="object"?(isFlat?contentWordFlat(FLAT,np):contentWord(x)):+x;
+        const low=U32[0],high=U32[1];
+        a=Math.imul(a^(number?fk:~fk),A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+        b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+        if(text)for(let j=0,m=x.length;j<m;j++){const c=x.charCodeAt(j);a=Math.imul(a^c,A);a^=a>>>15;b=Math.imul(b^c,B);b^=b>>>13;}
+      }
+    }
+    if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
+    if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
+    const box=itemBox(i,defs,fp,np,ptsOpt);
+    ROW_OUT.w0=h.w0();ROW_OUT.w1=h.w1();ROW_OUT.word=(a>>>0)*2097152+((b>>>0)&2097151);
+    ROW_OUT.b0=box[0];ROW_OUT.b1=box[1];ROW_OUT.b2=box[2];ROW_OUT.b3=box[3];
+  }
+  function hashRowV6(i,defs,fp,fpw,np,count,mirrored,h,projectNum){
+    const kind=i.kind,A=2654435761,B=1540483477;
+    let ptsOpt,hasTrackBox=false,tx0=Infinity,ty0=Infinity,tx1=-Infinity,ty1=-Infinity;
+    let h0=HASH_SEED0,h1=HASH_SEED1,a=1,b=2;
+    for(let fq=0;fq<count;fq++){
+      const fk=FIELD_IDX[fq],x=FIELD_VAL[fq],codes=geometryFieldWords[fk];
+      for(let ci=0,cn=codes.length;ci<cn;ci++){
+        const c=codes[ci];
+        h0=Math.imul(h0^c,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+c|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+      }
+      if(fk===POINTS_FIELD&&np>=0){
+        h0=Math.imul(h0^0x5b5b5b5b,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+        let ca=HASH_SEED0,cb=HASH_SEED1;
+        if(!mirrored){
+          const tag=np===0?0x5b5b5b5b:0x70707070;
+          ca=Math.imul(ca^tag,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+tag|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+          ca=Math.imul(ca^np,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+np|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+        }
+        for(let pk=0,pend=2*np;pk<pend;pk+=2){
+          const px=FLAT[pk],py=FLAT[pk+1];
+          if(finite(px)&&finite(py)){if(px<tx0)tx0=px;if(py<ty0)ty0=py;if(px>tx1)tx1=px;if(py>ty1)ty1=py;}
+          h0=Math.imul(h0^0x5b5b5b5b,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+0x5b5b5b5b|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          F64[0]=projectNum?((px|0)===px||((px<0?-px:px)<1e6&&Math.round(px*1e6)/1e6===px)?(px||0):(projectNum(px)||0)):px;
+          let u=U32[0];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          u=U32[1];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          F64[0]=projectNum?((py|0)===py||((py<0?-py:py)<1e6&&Math.round(py*1e6)/1e6===py)?(py||0):(projectNum(py)||0)):py;
+          u=U32[0];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          u=U32[1];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          h0=Math.imul(h0^0x5d5d5d5d,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+0x5d5d5d5d|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          if(!mirrored){
+            F64[0]=px;u=U32[0];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            u=U32[1];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            F64[0]=py;u=U32[0];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            u=U32[1];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+          }
+        }
+        h0=Math.imul(h0^0x5d5d5d5d,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+0x5d5d5d5d|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+        if(np>0&&!i.arc)hasTrackBox=true;
+        if(!mirrored){
+          const bu=cb>>>0;F64[0]=((ca^bu>>>21)>>>0)*2097152+(bu&2097151);
+          const low=U32[0],high=U32[1];
+          a=Math.imul(a^~fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+          b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+        }
+        continue;
+      }
+      const t=typeof x;
+      if(t==="number"){
+        F64[0]=projectNum?((x|0)===x||((x<0?-x:x)<1e6&&Math.round(x*1e6)/1e6===x)?(x||0):(projectNum(x)||0)):x;
+        let u=U32[0];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+        u=U32[1];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+        if(!mirrored){
+          F64[0]=x;const low=U32[0],high=U32[1];
+          a=Math.imul(a^fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+          b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+        }
+      }else if(t==="string"){
+        const len=x.length,tag=0x73000000|len;
+        h0=Math.imul(h0^tag,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+tag|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+        if(!mirrored){
+          F64[0]=~len;const low=U32[0],high=U32[1];
+          a=Math.imul(a^~fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+          b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+          for(let j=0;j<len;j++){const c=x.charCodeAt(j);h0=Math.imul(h0^c,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+c|0,0x85ebca6b);h1=h1<<13|h1>>>19;a=Math.imul(a^c,A);a^=a>>>15;b=Math.imul(b^c,B);b^=b>>>13;}
+        }else for(let j=0;j<len;j++){const c=x.charCodeAt(j);h0=Math.imul(h0^c,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+c|0,0x85ebca6b);h1=h1<<13|h1>>>19;}
+      }else if(fk===POINTS_FIELD&&Array.isArray(x)&&x.length>0&&Array.isArray(x[0])){
+        ptsOpt=x;
+        const plen=x.length;let fast=true,sh0=h0,sh1=h1,ca=HASH_SEED0,cb=HASH_SEED1;
+        sh0=Math.imul(sh0^0x5b5b5b5b,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+0x5b5b5b5b|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+        if(!mirrored){
+          ca=Math.imul(ca^0x70707070,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+0x70707070|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+          ca=Math.imul(ca^plen,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+plen|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+        }
+        for(let pi=0;pi<plen;pi++){
+          const pt=x[pi];
+          if(!Array.isArray(pt)||pt.length!==2||typeof pt[0]!=="number"||typeof pt[1]!=="number"){fast=false;break;}
+          const px=pt[0],py=pt[1];
+          if(finite(px)&&finite(py)){if(px<tx0)tx0=px;if(py<ty0)ty0=py;if(px>tx1)tx1=px;if(py>ty1)ty1=py;}
+          sh0=Math.imul(sh0^0x5b5b5b5b,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+0x5b5b5b5b|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          F64[0]=projectNum?((px|0)===px||((px<0?-px:px)<1e6&&Math.round(px*1e6)/1e6===px)?(px||0):(projectNum(px)||0)):px;
+          let u=U32[0];sh0=Math.imul(sh0^u,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+u|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          u=U32[1];sh0=Math.imul(sh0^u,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+u|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          F64[0]=projectNum?((py|0)===py||((py<0?-py:py)<1e6&&Math.round(py*1e6)/1e6===py)?(py||0):(projectNum(py)||0)):py;
+          u=U32[0];sh0=Math.imul(sh0^u,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+u|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          u=U32[1];sh0=Math.imul(sh0^u,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+u|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          sh0=Math.imul(sh0^0x5d5d5d5d,0x9e3779b1);sh0^=sh0>>>15;sh1=Math.imul(sh1+0x5d5d5d5d|0,0x85ebca6b);sh1=sh1<<13|sh1>>>19;
+          if(!mirrored){
+            F64[0]=px;u=U32[0];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            u=U32[1];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            F64[0]=py;u=U32[0];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+            u=U32[1];ca=Math.imul(ca^u,0x9e3779b1);ca^=ca>>>15;cb=Math.imul(cb+u|0,0x85ebca6b);cb=cb<<13|cb>>>19;
+          }
+        }
+        if(fast){
+          h0=Math.imul(sh0^0x5d5d5d5d,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(sh1+0x5d5d5d5d|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+          if(kind!=="polygon"&&!i.arc)hasTrackBox=true;
+          if(!mirrored){
+            const bu=cb>>>0;F64[0]=((ca^bu>>>21)>>>0)*2097152+(bu&2097151);
+            const low=U32[0],high=U32[1];
+            a=Math.imul(a^~fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+            b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+          }
+        }else{
+          h.reset([h0,h1]);h.value(x);h0=h.w0()|0;h1=h.w1()|0;
+          if(!mirrored){
+            F64[0]=contentWord(x);const low=U32[0],high=U32[1];
+            a=Math.imul(a^~fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+            b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+          }
+        }
+      }else{
+        if(fk===POINTS_FIELD)ptsOpt=x;
+        if(x===true||x===false||x===null){const tag=x===true?1:x===false?2:3;h0=Math.imul(h0^tag,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+tag|0,0x85ebca6b);h1=h1<<13|h1>>>19;}
+        else{h.reset([h0,h1]);h.value(x);h0=h.w0()|0;h1=h.w1()|0;}
+        if(!mirrored){
+          F64[0]=x===null?2:t==="object"?contentWord(x):+x;const low=U32[0],high=U32[1];
+          a=Math.imul(a^~fk,A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
+          b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
+        }
+      }
+    }
+    if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i)){h.reset([h0,h1]);h.value(ARC_STAMP);h0=h.w0()|0;h1=h.w1()|0;}
+    if(fpw){
+      let u=fpw[0];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+      u=fpw[1];h0=Math.imul(h0^u,0x9e3779b1);h0^=h0>>>15;h1=Math.imul(h1+u|0,0x85ebca6b);h1=h1<<13|h1>>>19;
+    }
+    ROW_OUT.w0=h0>>>0;ROW_OUT.w1=h1>>>0;ROW_OUT.word=(a>>>0)*2097152+((b>>>0)&2097151);
+    if(hasTrackBox){
+      if(tx0===Infinity){ROW_OUT.b0=Infinity;ROW_OUT.b1=Infinity;ROW_OUT.b2=-Infinity;ROW_OUT.b3=-Infinity;}
+      else{const m=(+i.width||0)/2;ROW_OUT.b0=tx0-m;ROW_OUT.b1=ty0-m;ROW_OUT.b2=tx1+m;ROW_OUT.b3=ty1+m;}
+    }else if((kind==="via"||kind==="pad")&&ptsOpt===undefined&&!i.backdrill&&!i.padStack){
+      const s=Math.max(+i.w||0,+i.h||0,+i.diameter||0,+i.drill||0,+i.slotLength||0)*.75+.1,ix=+i.x||0,iy=+i.y||0;
+      ROW_OUT.b0=ix-s;ROW_OUT.b1=iy-s;ROW_OUT.b2=ix+s;ROW_OUT.b3=iy+s;
+    }else{const box=itemBox(i,defs,fp,np,ptsOpt);ROW_OUT.b0=box[0];ROW_OUT.b1=box[1];ROW_OUT.b2=box[2];ROW_OUT.b3=box[3];}
+  }
+  // Plain non-generator inner loop for rowBasisSteps so V8 compiles the 25k-item scan without
+  // generator frame overhead, fusing field hashing, rowWord, and track bounds into one pass.
+  function hashRowSlice(start,end,held,marked,items,defs,fps,fpHoles,mirrored,sigs,certified,named,h,boxes,layerOf,words,holes,projectPrecision,weak){
+    const packed=globalThis.WafflePackedBoard,isPackedFn=packed.is,plainFn=packed.plain;
+    const projectNum=projectPrecision&&globalThis.Waffle?.projectNumber||null;
+    let unreported=false;
+    for(let q=start;q<end;q++){
+      const k=held?marked[q]:q,row=items[k];
+      let entry=mirrored?.get(row);
+      if(!entry){
+        const isPacked=isPackedFn(row);
+        const i=isPacked?plainFn(row):row,kind=i.kind;
+        const fp=kind==="part"?partFp(defs,i):null;
+        const fpw=kind==="part"?fpWords(fps,defs,i,projectPrecision,weak,fp):null,old=mirrored?null:sigs.rows.get(row);
+        // Ordinary editor rows can be mutated in place; mirror rows are replaced by journal messages.
+        if(old&&(certified?.(i)&&(fpw?fpw[0]:0)===old.f0&&(fpw?fpw[1]:0)===old.f1||sigValid(old,i,fpw)))entry=old;
+        else{
+          const np=isPacked?flatPoints(row,FLAT):-1;
+          const count=collectGeometryFields(i,np>=0);
+          if(weak)hashRowWeak(i,defs,fp,fpw,np,count,mirrored,h);
+          else hashRowV6(i,defs,fp,fpw,np,count,mirrored,h,projectNum);
+          FIELD_VAL.fill(undefined,0,count);
+          // Single-layer copper only reaches pours on its layer.
+          const il=i.layer;
+          const layer=(kind==="track"||kind==="graphic"||kind==="label")&&!i.keepout&&il&&(il==="Top"||il==="Bottom"||COPPER.test(il))?il:null;
+          const {b0,b1,b2,b3,w0,w1,word}=ROW_OUT;
+          if(mirrored){entry={b0,b1,b2,b3,layer,w0,w1};mirrored.set(row,entry);}
+          else{
+            entry={word,f0:fpw?fpw[0]:0,f1:fpw?fpw[1]:0,b0,b1,b2,b3,layer,w0,w1};
+            sigs.rows.set(row,entry);if(named&&!named.has(i.id))unreported=true;
+          }
+          const own=signedHoles(i,defs,fp,fpHoles);if(own)entry.holes=own;
+        }
+      }
+      const o=4*k;
+      boxes[o]=entry.b0;boxes[o+1]=entry.b1;boxes[o+2]=entry.b2;boxes[o+3]=entry.b3;
+      layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
+      if(entry.holes)holes.set(k,entry.holes);else holes.delete(k);
+    }
+    return unreported;
   }
   function* rowBasisSteps(doc,defs,options,chunk){
     const list=polygons(doc),basis=[];if(!list.length)return basis;
@@ -7648,36 +8350,12 @@ globalThis.WafflePolygonPour=(()=>{
     const named=!mirrored&&options.area?.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     let unreported=false;
     // A kept table reads its changed rows; the others are as they were.
-    if(!reuseShared)for(let q=0,n=held?marked.length:items.length;q<n;q++){
-      if(q&&q%chunk===0)yield;
-      const k=held?marked[q]:q,row=items[k];
-      let entry=mirrored?.get(row);
-      if(!entry){
-        // (A packed row's fields are read once.)
-        const i=globalThis.WafflePackedBoard.plain(row);
-        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision,weak):null,old=mirrored?null:sigs.rows.get(row);
-        // Ordinary editor rows can be mutated in place; mirror rows are replaced by journal messages.
-        if(old&&(certified?.(i)&&(fpw?fpw[0]:0)===old.f0&&(fpw?fpw[1]:0)===old.f1||sigValid(old,i,fpw)))entry=old;
-        else{
-          const box=itemBox(i,defs);
-          // Single-layer copper only reaches pours on its layer.
-          const layer=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&!i.keepout&&COPPER.test(i.layer||"")?i.layer:null;
-          const h=fastHasher(projectPrecision,null,weak);
-          for(const f of geometryFields){
-            const n=f==="points"?flatPoints(row,FLAT):-1;
-            if(n>=0){h.value(f);h.points(FLAT,n);}
-            else if(i[f]!==undefined){h.value(f);h.value(i[f]);}
-          }
-          if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
-          if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
-          const w=h.words();
-          if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(row,entry);}
-          else{entry=sigEntry(i,fpw,box,layer,w);sigs.rows.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
-          const own=signedHoles(i,defs);if(own)entry.holes=own;
-        }
+    if(!reuseShared){
+      const total=held?marked.length:items.length,rowHasher=fastHasher(projectPrecision,null,weak),fpHoles=new Map();
+      for(let start=0;start<total;start+=chunk){
+        if(start)yield;
+        if(hashRowSlice(start,Math.min(total,start+chunk),held,marked,items,defs,fps,fpHoles,mirrored,sigs,certified,named,rowHasher,boxes,layerOf,words,holes,projectPrecision,weak))unreported=true;
       }
-      boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
-      if(entry.holes)holes.set(k,entry.holes);else holes.delete(k);
     }
     if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)sigs.certs.set(doc,{seq:now,items:doc.items});
     // A pass the journal does not cover (a board in a drag) writes entries of items as they are now. The drag may
@@ -7875,6 +8553,28 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {terms:{rows,terms,extra},S};
   }
+  function sumAreaSlice(start,end,items,boxes,words,layerOf,pages,pageSize,layer,ax0,ay0,ax1,ay1,targets,nearby,A,T,N){
+    let an=0,alo=0,ahi=0;
+    for(let s=start,page=4*(start/pageSize);s<end;s+=pageSize,page+=4){
+      if(pages&&(pages[page]>ax1||pages[page+2]<ax0||pages[page+1]>ay1||pages[page+3]<ay0))continue;
+      const stop=s+pageSize<end?s+pageSize:end;
+      for(let k=s;k<stop;k++){
+        const o=4*k;
+        if(boxes[o]>ax1||boxes[o+2]<ax0||boxes[o+1]>ay1||boxes[o+3]<ay0)continue;
+        const l=layerOf[k];
+        if(l&&l!==layer)continue;
+        const w0=words[2*k],w1=words[2*k+1];
+        let a=Math.imul(w0^0x9e3779b9,0x85ebca6b);a^=a>>>13;a=Math.imul(a^w1,0xc2b2ae35);a^=a>>>16;
+        let b=Math.imul(w1^0x7f4a7c15,0xcc9e2d51);b=b<<15|b>>>17;b=Math.imul(b^w0,0x1b873593);b^=b>>>15;b=Math.imul(b^a,0x85ebca6b);b^=b>>>13;
+        an++;
+        alo+=(a&31)*2097152+(b>>>11);
+        ahi+=a>>>5;
+        if(targets){const row=items[k],kind=row.kind;if(kind==="part"||kind==="pad"||kind==="via")T.push(row);}
+        if(nearby)N.push(items[k]);
+      }
+    }
+    A.n+=an;A.lo+=alo;A.hi+=ahi;
+  }
   function* sumBasisSteps(c){
     const {version,doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
     let connect=c.connect;
@@ -7954,16 +8654,10 @@ globalThis.WafflePolygonPour=(()=>{
       }else{
         // Every row of the area again; what the rules gave a row that did not change is kept.
         A=sumOf();const T=[],N=[];
-        for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
-          if(pages&&missesSignatureArea(pages,page,area))continue;
-          const end=Math.min(start+pageSize,items.length);
-          for(let k=start;k<end;k++){
-            if(missesSignatureArea(boxes,4*k,area)||(layerOf[k]&&layerOf[k]!==p.layer))continue;
-            sumAdd(A,rowTerm(words[2*k],words[2*k+1]),1);
-            if(targets&&targetKind(items[k]))T.push(items[k]);
-            if(nearby)N.push(items[k]);
-          }
-          if(chunk!==Infinity&&start%chunk<pageSize)yield;
+        const step=chunk===Infinity?items.length:Math.max(pageSize,chunk-chunk%pageSize||pageSize);
+        for(let start=0;start<items.length;start+=step){
+          if(start)yield;
+          sumAreaSlice(start,Math.min(items.length,start+step),items,boxes,words,layerOf,pages,pageSize,p.layer,area[0],area[1],area[2],area[3],targets,nearby,A,T,N);
         }
         const reuse=rec&&rec.v===5&&rec.h0===head[0]&&rec.h1===head[1]&&!(changedIds&&changedIds.has(p.id))?rec:null;
         if(targets){const r=yield* keptTerms(h,T,changedRow,reuse?.Dt,decide(connect));Dt=r.terms;D=r.S;}
@@ -9337,7 +10031,6 @@ globalThis.WafflePolygonPour=(()=>{
       // from the copper replaced here.
       if(!options.only){token.whole=doc;WaffleFollow.cancel("refill");live.client?.release();}
       if(up)main+=up.main;rev=revisionOf(H);if(rev!==rev0||H.drag?.()?.before)basis=null;
-      info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
@@ -9388,6 +10081,7 @@ globalThis.WafflePolygonPour=(()=>{
       signal?.removeEventListener?.("abort",stop);
       try{A?.end?.(token,{committed:false});}catch{/* display only */}
       wakeSettle();
+      wakeVerifying(doc);
     }
   }
   // --------------------------------------------- speculative repour (energy-aware)
@@ -9410,7 +10104,7 @@ globalThis.WafflePolygonPour=(()=>{
     const m=specMode();if(m==="off")return false;
     if(liveMode()==="live")return false;
     if(!editorVisible())return false;
-    if(globalThis.WafflePower?.efficient?.()){SPEC.stats.skippedPower++;return false;}
+    if(globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()){SPEC.stats.skippedPower++;return false;}
     return true;
   }
   // Only clear intent starts work.
@@ -9427,7 +10121,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!doc||SPEC.run||pooled!=null||doc.pcbDrawing?.sourceFill||!specAllowed())return false;
     const defs=H.defs(),rev=revisionOf(H),pool=solvePool();
     const run={doc,rev,reason};SPEC.run=run;
-    const still=()=>!run.stopped&&editorVisible()&&!globalThis.WafflePower?.efficient?.()&&H.doc?.()===doc&&revisionOf(H)===rev&&pooled==null;
+    const still=()=>!run.stopped&&editorVisible()&&!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()&&H.doc?.()===doc&&revisionOf(H)===rev&&pooled==null;
     try{
       await yieldTurn();
       if(!still()){SPEC.stats.stopped++;return false;}
@@ -9509,7 +10203,7 @@ globalThis.WafflePolygonPour=(()=>{
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
     // subsequent edit can bring the copper back. A never-poured or shelved polygon has no signature.
     result.signatures=signatures;
-    const old=storedInputs({...doc,pcbDrawing:{...drawing,pours:all}},signatures),next={};
+    const old=storedInputs(doc,signatures,false,{pours:all,skip:repoured}),next={};
     for(const id of Object.keys(signatures)){
       const value=repoured.has(id)?signatures[id]:old[id];
       if(value!=null)next[id]=value;
@@ -9594,11 +10288,19 @@ globalThis.WafflePolygonPour=(()=>{
   function packedCopperHash(region) {
     const key = dataKey(region);
     if (typeof key === "string") {
+      const own = region && typeof region === "object" ? packedCopperHashes.get(region) : null;
+      if (own && own.data === key) return own.digest;
       let digest = textDigests.get(key);
-      if (digest !== undefined) { textDigests.delete(key); textDigests.set(key, digest); return digest; }
+      if (digest !== undefined) {
+        textDigests.delete(key); textDigests.set(key, digest);
+        if (region && typeof region === "object") packedCopperHashes.set(region, {data: key, digest});
+        return digest;
+      }
       const hash = hasher();
       hash.value(key);
-      digest = hash.hex(); textDigests.set(key, digest); textDigestChars += key.length;
+      digest = hash.hex();
+      if (region && typeof region === "object") packedCopperHashes.set(region, {data: key, digest});
+      textDigests.set(key, digest); textDigestChars += key.length;
       for (const [t] of textDigests) { if (textDigestChars <= TEXT_DIGESTS || t === key) break; textDigests.delete(t); textDigestChars -= t.length; }
       return digest;
     }
@@ -9617,15 +10319,21 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A polygon's contours digest is a function of its regions' layer, net, count, data and arcs, in
   // order: when those are the same values as one of the last BASIS_STATES times (the data by dataKey,
-  // the arcs array by identity), the digest is the one computed then. Undo and Redo give back the regions
-  // of a state seen before, so the copper is not hashed again (its arcs alone are about 10 ms on a large
-  // island).
+  // the arcs by held Copper or array identity), the digest is the one computed then. Undo and Redo give
+  // back the regions of a state seen before, so the copper is not hashed again (its arcs alone are about
+  // 10 ms on a large island).
   const basisMemo = new WeakMap(), BASIS_STATES = 4;
-  function copperBases(doc, inputs, ids, boardInputs) {
+  function copperBases(doc, inputs, ids, boardInputs, opts) {
     const parts = new Map();
     for (const id of ids) if (inputs[id]) parts.set(id, []);
     if (!parts.size) return new Map();
-    for (const r of doc.pcbDrawing?.pours || []) parts.get(r.polygon)?.push(r.layer, r.net, r.count, dataKey(r), r.arcs || null, r);
+    const P = globalThis.WafflePCBPours, heldField = P?.heldField, copperRuns = P?.copperRuns;
+    for (const r of opts?.pours ?? doc.pcbDrawing?.pours ?? []) {
+      const bucket = parts.get(r.polygon);
+      if (!bucket) continue;
+      const dk = dataKey(r), heldArcs = heldField?.(r, "arcs") || null;
+      bucket.push(r.layer, r.net, r.count, dk, heldArcs || r.arcs || null, r);
+    }
     let memo = basisMemo.get(doc);
     if (!memo) basisMemo.set(doc, memo = new Map());
     const out = new Map();
@@ -9638,7 +10346,17 @@ globalThis.WafflePolygonPour=(()=>{
       else {
         const hash = hasher();
         hash.value([doc.id, id]);
-        for (let k = 0; k < list.length; k += 6) { const r = list[k + 5]; hash.value([r.layer, r.net, r.count, packedCopperHash(r), list[k + 4]]); }
+        for (let k = 0; k < list.length; k += 6) {
+          const r = list[k + 5], dk = list[k + 3], arcs = list[k + 4];
+          if (arcs && arcs === dk && copperRuns && dk.arcs) {
+            hash.text("[");
+            hash.value(r.layer); hash.value(r.net); hash.value(r.count); hash.value(packedCopperHash(r));
+            hash.runArcs(copperRuns(dk));
+            hash.text("]");
+          } else {
+            hash.value([r.layer, r.net, r.count, packedCopperHash(r), arcs]);
+          }
+        }
         contours = hash.hex();
         seen.unshift({docId: doc.id, list: list.map((x, k) => k % 6 === 5 ? null : x), contours});
         if (seen.length > BASIS_STATES) seen.pop();
@@ -9695,14 +10413,15 @@ globalThis.WafflePolygonPour=(()=>{
     for (const p of named) if (!before.includes(p) && bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
     return bases;
   }
-  function storedInputs(doc, now, boardOnly = false) {
+  function storedInputs(doc, now, boardOnly = false, opts = null) {
     const drawing = doc.pcbDrawing;
     const stored = storedSignatures(drawing);
-    const candidates = basisNames(doc, now);
+    const skip = opts?.skip;
+    const candidates = skip ? basisNames(doc, now).filter(p => !skip.has(p.id)) : basisNames(doc, now);
     const result = {...stored};
     for (const id of Object.keys(stored)) if (signatureHolds(stored[id], now[id])) result[id] = now[id];
     if (candidates.length) {
-      const bases = copperBases(doc, now, candidates.map(p => p.id));
+      const bases = copperBases(doc, now, candidates.map(p => p.id), undefined, opts);
       for (const p of candidates) {
         if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
         else delete result[p.id];
@@ -9715,10 +10434,11 @@ globalThis.WafflePolygonPour=(()=>{
           if (result[id] !== now[id] && signatureHolds(boardStored[id], now[id])) result[id] = now[id];
       }
       const boardCandidates = polygonRows(doc).filter(p =>
+        (!skip || !skip.has(p.id)) &&
         typeof p.copperBasis?.contours === "string" && typeof p.copperBasis?.board === "string" &&
         signatureHolds(p.copperBasis.board, now[p.id]));
       if (boardCandidates.length) {
-        const bases = copperBases(doc, now, boardCandidates.map(p => p.id));
+        const bases = copperBases(doc, now, boardCandidates.map(p => p.id), undefined, opts);
         for (const p of boardCandidates) {
           if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
           else delete result[p.id];
@@ -9765,6 +10485,7 @@ globalThis.WafflePolygonPour=(()=>{
     const n=before-earlierPours(doc).length;
     return "Polygon pours repoured"+(n>0?", including "+n+" last filled by an earlier version of Waffle":"");
   };
+  // info hears what came of it, never that it began: a run that is stopped would leave that in the status line for good.
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -9782,14 +10503,11 @@ globalThis.WafflePolygonPour=(()=>{
       specOnChange();
       const start=()=>{
         if(!owned())return;
-        if(pooled!=null)return info("Repouring polygon pours…");
+        if(pooled!=null)return;
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
-        info("Repouring polygon pours…");
-        return WaffleLazy.need("WaffleWorkerPool").then(start,start);
-      }
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need)return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       return start();
     }
     const before=earlierPours(doc).length;
@@ -9929,11 +10647,11 @@ globalThis.WafflePolygonPour=(()=>{
     // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
     const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
     const by=(pageSigning||=[new WeakMap(),new WeakMap(),new WeakMap()])[old==="board"?2:+old];let st=by.get(doc);
-    if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
+    if(!st||!equalDefs(st.defs,defs)||st.project!==project||st.rules!==rules||st.key!==key||
         st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
       st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
       by.set(doc,st);
-    }
+    }else if(st.defs!==defs)st.defs=defs;
     const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
     const ids=since?.ids?new Set(since.ids):null;
     const touched=scopeTouched(st.table,doc,defs,project,ids?{ids,items:since.items}:null,{project,rows:st.rows});
@@ -9985,7 +10703,7 @@ globalThis.WafflePolygonPour=(()=>{
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
-    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
+    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H&&H===G.WaffleNavHost&&equalDefs(H.defs?.(),defs)))return m.report;
     // Whether the last report's stale verdict stands over the edits since (staleStands). The frame
     // asks only that ("stale": no report is made). The live refill asks for a report after every
     // edit ("live"): where the verdict stands, the board is not signed again to learn that it
@@ -10031,7 +10749,7 @@ globalThis.WafflePolygonPour=(()=>{
       }else if(evaluated.size||unpoured.length){
         const c=live.cache;
         // A matching live result is valid for the implicit editor inputs only.
-        const fromLive=environment&&rev!=null&&c?.doc===doc&&c.rev===rev&&c.defs===defs&&c.all&&
+        const fromLive=environment&&rev!=null&&c?.doc===doc&&c.rev===rev&&equalDefs(c.defs,defs)&&c.all&&
           !(m?.doc===doc&&m.rev===rev&&!sameInputs);
         let all;
         if(fromLive)all=c.all;
@@ -10123,7 +10841,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const k of want){
       const p=byId.get(k);
       if(!p||p.kind!=="polygon")throw Error("That object is not a polygon pour.");
-      if(p.shelved)throw Error("This pour is shelved. Restore it in the Polygon Manager to pour it.");
+      if(p.shelved)throw Error("This pour is shelved. Restore it in the polygon pour manager to pour it.");
     }
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
     const ids=affected(doc,want,defs);
@@ -10141,19 +10859,26 @@ globalThis.WafflePolygonPour=(()=>{
     const reach=ruleReach(doc,pourRules(doc,options),options);
     const list=polygons(doc),poured=WaffleCopper.evaluated(doc);
     const byId=new Map((doc.items||[]).map(i=>[i.id,i])),hit=new Set();
-    const after=p=>{const k=list.indexOf(p);for(const q of list.slice(k))if(q===p||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);};
+    const indexOf=new Map(),areas=new Array(list.length);
+    for(let k=0;k<list.length;k++)indexOf.set(list[k],k);
+    const areaOf=k=>areas[k]||(areas[k]=signatureArea(settings(list[k]),reach));
+    const after=k=>{
+      const p=list[k];
+      for(let j=k;j<list.length;j++){const q=list[j];if(j===k||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);}
+    };
     for(const id of ids||[]){
       const i=byId.get(id);if(!i)continue;
       if(i.kind==="polygon"){
         if(i.cutout){for(const p of list)if((i.layer==="Multi"||p.layer===i.layer)&&poured.has(p.id))hit.add(p.id);}
-        else if(list.includes(i))after(i);
+        else{const k=indexOf.get(i);if(k!==undefined)after(k);}
         continue;
       }
       const b=reachBox(i,doc,defs,options),only=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&COPPER.test(i.layer||"")?i.layer:null;
-      for(const p of list){
-        if(!poured.has(p.id)||(only&&p.layer!==only))continue;
-        const a=signatureArea(settings(p),reach);
-        if(b[0]<=a[2]&&b[2]>=a[0]&&b[1]<=a[3]&&b[3]>=a[1])after(p);
+      for(let k=0;k<list.length;k++){
+        const p=list[k];
+        if(hit.has(p.id)||!poured.has(p.id)||(only&&p.layer!==only))continue;
+        const a=areaOf(k);
+        if(b[0]<=a[2]&&b[2]>=a[0]&&b[1]<=a[3]&&b[3]>=a[1])after(k);
       }
     }
     return list.filter(p=>hit.has(p.id)).map(p=>p.id);
@@ -10194,7 +10919,12 @@ globalThis.WafflePolygonPour=(()=>{
   // Same-net copper on each region's layer that the region's copper touches,
   // as connectivity keys [id, slot]. Writes region.links.
   function linkStored(doc,defs,regions){
-    const groups=new Map(),groupBox=new Map(),byNet=new Map(),index=new Map(),links=new Map(regions.map(r=>[r,new Map()]));
+    const groups=new Map(),groupBox=new Map(),groupGrid=new Map(),byNet=new Map(),index=new Map(),links=new Map(regions.map(r=>[r,new Map()]));
+    const gridFor=list=>{
+      let g=groupGrid.get(list);
+      if(!g)groupGrid.set(list,g=areaBoxGrid(null,list.length,(k,o)=>{const rb=list[k].bounds;o[0]=rb[0];o[1]=rb[1];o[2]=rb[2];o[3]=rb[3];},1e-6));
+      return g;
+    };
     for(const r of regions){
       if(!r.net||!COPPER.test(r.layer||""))continue;
       const k=r.layer+"\u0000"+r.net;
@@ -10226,14 +10956,16 @@ globalThis.WafflePolygonPour=(()=>{
       if(gb&&(x1<gb[0]||x0>gb[2]||y1<gb[1]||y0>gb[3]))return;
       visitBox[0]=x0;visitBox[1]=y0;visitBox[2]=x1;visitBox[3]=y1;
       const key=linkKey??(link[0]+"\u0000"+link[1]);
-      for(let ri=0;ri<list.length;ri++){
+      const testRegion=ri=>{
         const r=list[ri],rb=r.bounds;
-        if(x1<rb[0]||x0>rb[2]||y1<rb[1]||y0>rb[3])continue;
+        if(x1<rb[0]||x0>rb[2]||y1<rb[1]||y0>rb[3])return;
         const found=links.get(r);
-        if(found.has(key))continue;
+        if(found.has(key))return;
         let x=index.get(r);if(!x)index.set(r,x=WafflePCBPours.edgeBands(rings(r),null,rb));
         if(touchesStoredCopper(x,center,core,m,visitBox))found.set(key,link);
-      }
+      };
+      if(list.length>=16)areaVisit(gridFor(list),visitBox,testRegion);
+      else for(let ri=0;ri<list.length;ri++)testRegion(ri);
     }
     const {padLayer,onLayer}=WaffleLayers;
     const pad=(p,parent,link)=>{
@@ -10250,12 +10982,32 @@ globalThis.WafflePolygonPour=(()=>{
       }
     };
     const path=(item,net,link,parent,joined)=>{
-      const list=net&&(parent?(byNet.get(net)||[]).filter(g=>onLayer(item.layer,g[0].layer)&&joined(g[0].layer)).flat():groups.get(item.layer+"\u0000"+net));if(!list?.length)return;
-      const arc=pathArc(item),r=Math.max(0,+item.width||0)/2,key=link[0]+"\u0000"+link[1];
+      const lists=net?(parent?(byNet.get(net)||[]).filter(g=>onLayer(item.layer,g[0].layer)&&joined(g[0].layer)):groups.has(item.layer+"\u0000"+net)?[groups.get(item.layer+"\u0000"+net)]:null):null;
+      if(!lists?.length)return;
+      const arc=pathArc(item),r=Math.max(0,+item.width||0)/2,key=link[0]+"\u0000"+link[1],padM=r+TOUCH+TRACK_CHORD_ERROR;
       const seg=[null,null];
-      for(const group of arc?list.map(r=>[r]):[list])for(const pts of pathRuns(item,parent,arc,clipBox(group[0].bounds,r+TOUCH+TRACK_CHORD_ERROR))){
+      const runGroup=(group,pts)=>{
         if(item.fill&&(item.closed||!parent&&item.kind==="graphic")&&pts.length>2)visit(group,pts,r,pts[0],link,key);
         else for(let k=1;k<pts.length;k++){seg[0]=pts[k-1];seg[1]=pts[k];visit(group,seg,r,pts[k-1],link,key);}
+      };
+      if(!arc){
+        const runs=pathRuns(item,parent,null,null);
+        for(const group of lists)for(const pts of runs)runGroup(group,pts);
+        return;
+      }
+      const edge=curves.arcEdge(arc),b=edge&&[Infinity,Infinity,-Infinity,-Infinity];
+      if(edge)curves.edgeBounds(placedArc(edge,parent),b);
+      const ab=b&&areaFiniteBox(b)?clipBox(b,padM):null;
+      for(const group of lists){
+        const gb=groupBox.get(group);
+        if(ab&&gb&&(ab[2]<gb[0]||ab[0]>gb[2]||ab[3]<gb[1]||ab[1]>gb[3]))continue;
+        const one=ri=>{
+          const reg=group[ri],rb=reg.bounds;
+          if(ab&&(ab[2]<rb[0]||ab[0]>rb[2]||ab[3]<rb[1]||ab[1]>rb[3]))return;
+          for(const pts of pathRuns(item,parent,arc,clipBox(rb,padM)))runGroup([reg],pts);
+        };
+        if(ab&&group.length>=16)areaVisit(gridFor(group),ab,one);
+        else for(let ri=0;ri<group.length;ri++)one(ri);
       }
     };
     for(const i of doc.items||[]){
@@ -10504,11 +11256,12 @@ globalThis.WafflePolygonPour=(()=>{
   // The editor's revision, as copper is worked out at it: with the lettering of its text, which a preference, or a module
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
-  const live={mode:null,host:null,running:null,edited:null,unplanned:false,asked:null,inputs:null,last:null,cache:null};
+  const live={mode:null,host:null,running:null,edited:null,unplanned:false,asked:null,inputs:null,last:null,cache:null,verifyingWait:null};
+  function wakeVerifying(doc){if(live.verifyingWait===doc){live.verifyingWait=null;live.host?.redraw?.();}}
   const workersRun=()=>typeof Worker==="function"&&workerPool()?.canStart?.()!==false;
   const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
-  function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
+  function editorVisible(){return globalThis.WaffleKernelHost?.get?.("power")?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
     const rules=pourRules(doc,{project});
     return fillTypes.flatMap(type=>activeCopperRules(rules,type)).flatMap(r=>[r.scope,r.scope2]).filter(Boolean);
@@ -10657,12 +11410,12 @@ globalThis.WafflePolygonPour=(()=>{
   // sessions and solved components (held as typed arrays). Otherwise it goes by the rule of WaffleHoldings.
   const refillWorkerNeeded=()=>{
     const H=live.host,doc=H?.doc?.();
-    return liveEnabled()&&!globalThis.WafflePower?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
+    return liveEnabled()&&!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
   };
   // Live slices: about SLICE_MS of work each; signatures hash SLICE_CHUNK items between checks.
   const SLICE_MS=8,SLICE_MAX=40,SLICE_CHUNK=1500;
   const slot=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:50}):setTimeout(fn,0);
-  const idle=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
+  const idle=fn=>{const idl=globalThis.WaffleKernelHost?.get?.("idle");return globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):idl?.afterFrame?idl.afterFrame(fn):setTimeout(fn,0);};
   function liveMode(){
     if(live.mode)return live.mode;
     let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePours");}catch{v=null;}
@@ -10674,7 +11427,11 @@ globalThis.WafflePolygonPour=(()=>{
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule(true);
-    else{cancelDragSpec("mode",false);if(live.host)WaffleFollow.cancel("refill");live.client?.cancel();forgetTilePreview();}
+    else{
+      const hadWait=!!live.verifyingWait;live.verifyingWait=null;
+      cancelDragSpec("mode",false);if(live.host)WaffleFollow.cancel("refill");live.client?.cancel();forgetTilePreview();
+      if(hadWait)live.host?.redraw?.();
+    }
     return live.mode;
   }
   // Stale polygons that were poured before, cached per document revision.
@@ -10783,6 +11540,7 @@ globalThis.WafflePolygonPour=(()=>{
         live.cache={doc,rev,defs:H.defs(),all:available.filter(id=>staleIds.has(id)),ids:[],runnable:true};
       }else live.cache=null;
       tileSettled(doc,rev);
+      wakeVerifying(doc);
     };
   }
   // A refill nobody asked for says what the regions leave open once, not after every edit (the Pours panel keeps it).
@@ -10833,12 +11591,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(!state||state.recorded)return;
     state.recorded=true;
     specStats.misses++;
-    globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","miss",{wastedMs:Math.max(0,wastedMs||0)});
+    globalThis.WaffleKernelHost?.get?.("adaptive")?.timing?.recordOutcome?.("pour-refill","miss",{wastedMs:Math.max(0,wastedMs||0)});
   }
   function cancelDragSpec(reason="user",countMiss=false){
     const state=specState;
     specState=emptySpecState();
-    globalThis.WaffleAdaptive?.cancelSpeculation?.("pour-refill",countMiss?"user":reason);
+    globalThis.WaffleKernelHost?.get?.("adaptive")?.cancelSpeculation?.("pour-refill",countMiss?"user":reason);
     live.client?.cancelSpeculate?.();
     if(countMiss&&state.handle&&!state.recorded){
       recordDragSpecMiss(state,state.handle.elapsedMs?.()||Math.max(0,now()-state.startedAt));
@@ -10847,10 +11605,10 @@ globalThis.WafflePolygonPour=(()=>{
   function onDragPause(event){
     if(!event)return;
     if(event.type==="reset"||event.type==="cancel"){cancelDragSpec("user",true);return;}
-    const H=live.host,A=globalThis.WaffleAdaptive;
+    const H=live.host,A=globalThis.WaffleKernelHost?.get?.("adaptive");
     if(event.type==="commit"){
       if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
-        !globalThis.WafflePower?.idle?.()){
+        !globalThis.WaffleKernelHost?.get?.("power")?.idle?.()){
         const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf();
         // Too late to work out what follows the drop: what is in the hand says whether it could have been predicted.
         const held=globalThis.WaffleBoardEdit?.inHand(movedDrag(H));
@@ -10864,7 +11622,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(event.type!=="pause")return;
     if(!H||!liveEnabled()||live.running||!A?.enabled?.("timing")||typeof A.speculate!=="function")return;
-    if(globalThis.WafflePower?.idle?.()){specStats.skippedPower++;return;}
+    if(globalThis.WaffleKernelHost?.get?.("power")?.idle?.()){specStats.skippedPower++;return;}
     const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.();
     if(!hasActivePours(doc)||!canMirrorBoard(doc,project))return;
     const journal=journalOf();
@@ -10885,7 +11643,7 @@ globalThis.WafflePolygonPour=(()=>{
       rulesHash:hashSpecValue(pourRules(doc,{project})),failuresHash:hashSpecValue(failures(doc)),
       idSet:new Set([...rows.map(i=>i.id),...removed]),startedAt:now(),recorded:false};
     const still=()=>live.host===H&&liveEnabled()&&H.doc?.()===doc&&H.project?.()===project&&H.defs?.()===defs&&
-      !globalThis.WafflePower?.idle?.();
+      !globalThis.WaffleKernelHost?.get?.("power")?.idle?.();
     const handle=A.speculate({
       channel:"pour-refill",
       signature:sig,
@@ -10983,6 +11741,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(dependency){
       stop();
       if(!ruleLoadFailures.has(dependency))loadRuleDependency(dependency)?.catch(error=>globalThis.WaffleDiagnostics?.failed?.(error));
+      else wakeVerifying(doc);
       return;
     }
     if(folderPourDependencies(H,doc,project)){stop();waitForFolder(H,doc,project);return;}
@@ -11059,7 +11818,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(validLiveWorkerResult(candidate)){
         r=candidate;promoted=true;matched.recorded=true;
         specStats.hits++;specStats.promotions++;
-        globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
+        globalThis.WaffleKernelHost?.get?.("adaptive")?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
       }else{
         recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
       }
@@ -11123,6 +11882,7 @@ globalThis.WafflePolygonPour=(()=>{
         // Sessions built before a refill loaded the engine are built again: their worker's source has none.
         if(tiles.bare&&!tiles.busy&&!tiles.building&&globalThis.WaffleEngine?.available)dropTileWorker();
         if(!r.all.length&&H.doc?.()===doc)warmMirrorTiles(H);
+        wakeVerifying(doc);
       }
       if(r.ids.length)live.last={ids:r.ids,ms:now()-t0,main:r.transport.ms+commit,
         longest:Math.max(r.transport.longest,r.transport.receive,commit),commit,polygons:r.stats.polygons,components:r.stats.components,at:Date.now(),transport:r.transport,
@@ -11154,7 +11914,7 @@ globalThis.WafflePolygonPour=(()=>{
     let outcome="cancelled";
     try{
       const ids=await drive(liveStaleSteps(doc,defs,SLICE_CHUNK),"stale");
-      if(!ids.length){outcome="completed";return {store(){tileSettled(doc,rev);return false;}};}
+      if(!ids.length){outcome="completed";return {store(){tileSettled(doc,rev);wakeVerifying(doc);return false;}};}
       const loadEngine=globalThis.WaffleLazy?.engine?.();
       if(loadEngine)await loadEngine();
       request.ids=ids;
@@ -11167,7 +11927,7 @@ globalThis.WafflePolygonPour=(()=>{
       // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
+        const limit=()=>globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
@@ -11212,7 +11972,7 @@ globalThis.WafflePolygonPour=(()=>{
         const next=runnableStale(doc,defs,{project:H.project()},staleAfter,result.signatures,failures(doc),id=>eligible.has(id));
         const committedRev=revisionOf(H);
         live.cache={doc,rev:committedRev,defs,all:staleAfter,ids:next,runnable:true};
-        if(!next.length)tileSettled(doc,committedRev);
+        if(!next.length){tileSettled(doc,committedRev);wakeVerifying(doc);}
         live.last={ids,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
         return next.length>0;
       }};
@@ -11233,14 +11993,14 @@ globalThis.WafflePolygonPour=(()=>{
       owner=project;
       dropTileWorker();
       textDigests.clear();textDigestChars=0;
-      stateMemo=new WeakMap();pageSigning=null;live.cache=live.asked=live.inputs=null;live.unplanned=false;
+      stateMemo=new WeakMap();pageSigning=null;live.cache=live.asked=live.inputs=live.verifyingWait=null;live.unplanned=false;
       cancelDragSpec("replace",false);
       if(live.client?.running?.())live.client.cancel();else live.client?.close();
       specOnChange();stopRun(pooled?.control);
       known.clear();noteKnown();wakeSettle();
     }
     WaffleFollow.client({id:"refill",owner:"pours",key:d=>"exact-pour:"+d.id,docs:refillDocs,reads:refillReads,rank:()=>"derive",unrecorded:"sync",
-      enabled:()=>liveMode()==="live",due(d,o){live.unplanned=false;const due=refillDue(d,o.asked);if(!due)wakeSettle();return due;},start:refillSteps,
+      enabled:()=>liveMode()==="live",due(d,o){live.unplanned=false;const due=refillDue(d,o.asked);if(!due){wakeSettle();wakeVerifying(d);}return due;},start:refillSteps,
       // A board whose mirror worker is already open posts its refill before the edit's frame: the post
       // is the journal's delta, and the worker solves while the frame paints.
       dispatch:rank=>rank==="derive"&&!!live.client&&refillDocs().every(d=>canMirrorBoard(d,host.project?.())),
@@ -11255,7 +12015,7 @@ globalThis.WafflePolygonPour=(()=>{
     });
     live.offPower?.();
     let wasVisible=editorVisible();
-    live.offPower=globalThis.WafflePower?.onChange?.(state=>{
+    live.offPower=globalThis.WaffleKernelHost?.get?.("power")?.onChange?.(state=>{
       if(!state.visible||state.efficient||state.idle){
         cancelDragSpec("power-idle",false);
         specOnChange();
@@ -11268,7 +12028,7 @@ globalThis.WafflePolygonPour=(()=>{
       wasVisible=state.visible;
       wakeSettle(); // (a hidden window's refill rests, so a Save stops waiting for it)
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the polygon pour manager.");});
     noteKnown();
     specListen();
     bindDragPause();
@@ -11304,8 +12064,6 @@ globalThis.WafflePolygonPour=(()=>{
       prefs?.on?.("schematic.singleNegation",()=>schedule());
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
-      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
     // The board shown before this engine loaded.
@@ -11357,6 +12115,19 @@ globalThis.WafflePolygonPour=(()=>{
     return preparation.promise;
   }
   function verifying(doc,defs){
+    const H=live.host;
+    // In live mode, a board whose copper has not been checked yet defers its first signature scan to the
+    // background refill instead of blocking pcb draw on the main thread; once the refill settles it wakes redraw.
+    if(liveEnabled()&&H?.doc?.()===doc&&!H.drag?.()?.before&&!refillFault(doc)&&!sourceMode(doc)){
+      const kept=inspectCopper(doc,defs,{},true);
+      if(kept)return kept.state==="pending"||kept.reason==="source-adoption"||kept.state==="stale"&&displayState(doc,defs)==="source";
+      const rev=revisionOf(H),c=live.cache,project=copperProject(doc,{});
+      const fromLive=rev!=null&&c?.doc===doc&&c.rev===rev&&equalDefs(c.defs,defs)&&c.all;
+      if(!fromLive&&WaffleCopper.evaluated(doc).size&&!ruleDependency(doc,{project})&&!folderPourDependencies(H,doc,project)){
+        if(!refillPending(doc)&&pooled?.whole!==doc)schedule();
+        if(refillPending(doc)||pooled?.whole===doc){live.verifyingWait=doc;return true;}
+      }
+    }
     const report=inspectCopper(doc,defs);
     return report.state==="pending"||report.reason==="source-adoption"||
       report.state==="stale"&&displayState(doc,defs)==="source";
@@ -11721,13 +12492,39 @@ globalThis.WafflePolygonPour=(()=>{
   function foldNumber(v){F64[0]=v;foldWord(CONTENT,U32[0]);foldWord(CONTENT,U32[1]);}
   // A point list ([[x, y], ...], the common case) point by point; false when v is not one.
   function foldPoints(v){
-    foldWord(CONTENT,0x70707070);foldWord(CONTENT,v.length);
-    for(let i=0;i<v.length;i++){
+    let a=CONTENT[0],b=CONTENT[1],u=0x70707070;
+    a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+    u=v.length;
+    a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+    for(let i=0,n=v.length;i<n;i++){
       const q=v[i];
-      if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number")return false;
-      foldNumber(q[0]);foldNumber(q[1]);
+      if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number"){CONTENT[0]=a;CONTENT[1]=b;return false;}
+      F64[0]=q[0];
+      u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      F64[0]=q[1];
+      u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
     }
+    CONTENT[0]=a;CONTENT[1]=b;
     return true;
+  }
+  function contentWordFlat(flat,n){
+    let a=HASH_SEED0,b=HASH_SEED1,u;
+    if(n===0){
+      u=0x5b5b5b5b;a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      a=Math.imul(a^0,0x9e3779b1);a^=a>>>15;b=Math.imul(b+0|0,0x85ebca6b);b=b<<13|b>>>19;
+    }else{
+      u=0x70707070;a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      u=n;a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      for(let k=0,end=2*n;k<end;k++){
+        F64[0]=flat[k];
+        u=U32[0];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+        u=U32[1];a=Math.imul(a^u,0x9e3779b1);a^=a>>>15;b=Math.imul(b+u|0,0x85ebca6b);b=b<<13|b>>>19;
+      }
+    }
+    const bu=b>>>0;
+    return ((a^bu>>>21)>>>0)*2097152+(bu&2097151);
   }
   function foldContent(v){
     if(typeof v==="number")foldNumber(v);
@@ -11984,7 +12781,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gone.length)bumpTiles(gone);
     return gone.length>0;
   }
-  // What the tile patches change on screen, for the canvas's retained board (WafflePCBPours.view and
+  // What the tile patches change on screen, for the canvas's retained board (WafflePourPaint.view and
   // viewDamage): every display version records the clip rectangles of the patches it shows, hides,
   // fades or replaces (null: unknown). A patch draws only inside its rectangles (paintPatch), and so
   // does the clipping out of the stored copper under it.
@@ -12095,7 +12892,7 @@ globalThis.WafflePolygonPour=(()=>{
     let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePourDrag");}catch{v=null;}
     v=v==="drop"||v==="off"||v==="always"?v:"live";
     // Efficiency mode (power.js): pours repaint on the drop, not every drag frame (the same copper after it).
-    try{if(v!=="off"&&globalThis.WafflePower?.efficient?.())return "drop";}catch{/* no power module */}
+    try{if(v!=="off"&&globalThis.WaffleKernelHost?.get?.("power")?.efficient?.())return "drop";}catch{/* no power module */}
     return v;
   }
   // Following a drag repaints the pours every frame. That costs about 5 ms a frame on the 25.6k
@@ -12220,7 +13017,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!item&&keyedItem(item)&&item.kind!=="polygon";
   }
   function mirrorTileBoard(doc,project){
-    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
+    if(tiles.off||globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null||r.polygon==null)&&
       !WaffleCopper.unverified(drawing)?.length&&!queryPending(doc,{project});
@@ -12435,7 +13232,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   function releaseHeld(){tiles.release?.();tiles.release=null;}
-  const afterFrame=fn=>globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
+  const afterFrame=fn=>{const idl=globalThis.WaffleKernelHost?.get?.("idle");return idl?.afterFrame?idl.afterFrame(fn):setTimeout(fn,0);};
   // The stored copper is exact for this revision: the patches show the same copper, drop them.
   function tileSettled(doc,rev){
     const H=live.host;if(!H)return;
@@ -12542,7 +13339,7 @@ globalThis.WafflePolygonPour=(()=>{
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule:()=>schedule(true),get running(){return live.running;},get busy(){return !!live.host&&refillDocs().some(refillPending);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,owes:owesCopper,settled:copperSettled,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;if(live.host)WaffleFollow.cancel("refill");live.unplanned=false;live.host=live.running=live.edited=live.asked=live.inputs=live.last=live.cache=live.mode=null;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;if(live.host)WaffleFollow.cancel("refill");live.unplanned=false;live.host=live.running=live.edited=live.asked=live.inputs=live.last=live.cache=live.mode=live.verifyingWait=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.

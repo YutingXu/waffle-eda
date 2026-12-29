@@ -38,7 +38,7 @@ MODULES.update({
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "assembly-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
@@ -48,8 +48,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
-    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -141,6 +139,16 @@ def cmd(description, kind, modules, props, required=(), actions=(), *, group=Non
         raise ValueError("An edit command takes one of GROUPS, and a read command none.")
     return {"description": description, "kind": kind, "group": group, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
             "required": list(required), "actions": list(actions)}
+
+
+# One contact of an interface (WaffleAssembly.named), also an argument of edit_assembly.
+CONTACTS = {"type": "array", "minItems": 1, "maxItems": 2000, "items": {"type": "object", "additionalProperties": False, "required": ["object"], "properties": {
+    "object": S(256, minLength=1, description="Component ID or designator, or the ID of a free pad."),
+    "pad": S(64, description="Pad number. Omitted: every pad of the component, each named by its number."),
+    "name": S(160, minLength=1, description="Contact name (default: the pad number)."),
+    "role": S(160, description="What the contact carries, such as signal, return or identification. Both ends of a connection must agree."),
+    "required": dict(BOOL, description="Report it when nothing connects to it (default true)."),
+    "land": dict(BOOL, description="The bare copper under a part, which stays when the part is not fitted.")}}}
 
 
 COMMANDS = {
@@ -309,6 +317,25 @@ COMMANDS = {
                                  revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
+    "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
+                             "One of the same name is changed; its contacts keep their identity by name. Optional connector records a board-side ribbon, ffc or joint statement (opens, at, play). Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
+                                  contacts=dict(CONTACTS, minItems=0, description="Contacts of the interface; empty [] is allowed for non-contact parts (e.g. magnet or coil) with a joint statement."),
+                                  connector={"type": "object", "additionalProperties": False, "required": ["object"], "description": "Optional board-side connector or joint statement frozen with the board.", "properties": {
+                                      "object": S(256, minLength=1, description="Component ID or designator."),
+                                      "kind": {"enum": ["ribbon", "ffc", "joint"]},
+                                      "entry": {"enum": ["up", "left", "right", None]},
+                                      "contact_side": {"enum": ["board", "away", "left", "right", "both", None]},
+                                      "first": {"type": ["string", "null"], "maxLength": 160},
+                                      "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "at": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "dir": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "ref": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}}},
+                                      "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
+                                      "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0},
+                                          "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
+                                      "source": S(1024, minLength=1)}}), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),
@@ -451,6 +478,7 @@ VIEW = "view state only (zoom, panels, theme, overlays); no design change. Drawi
 LIVE_ROUTE = "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands."
 PLACE_TOOL = "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port)."
 PREF = "per-user editor preference stored in the browser; no design change."
+WINDOWS = "opens, moves or closes windows of the desktop app; no design change."
 CURSOR = "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates."
 NAV = "navigation between documents; headless tools take document_id."
 COVERAGE = {
@@ -474,6 +502,8 @@ COVERAGE = {
     "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
+    "assembly": (T, "assembly_report"), "assembly-add-board": (T, "edit_assembly"), "assembly-connect": (T, "edit_assembly"), "assembly-copy-pairing": (T, "edit_assembly"),
+    "assembly-review-update": (T, "assembly_report"), "assembly-locate": (T, "edit_assembly"), "assembly-release": (T, "release_assembly"), "publish-interface": (C, "publish_interface"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),
@@ -486,7 +516,7 @@ COVERAGE = {
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"), "export-schlib": (T, "export_design"), "export-pcblib": (T, "export_design"), "export-kicad-sym": (T, "export_design"), "export-kicad-mod": (T, "export_design"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
-    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
+    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
     "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),
     "constraints": (T, "constraints"), "xsignal-wizard": (T, "xsignals"), "signals-panel": (T, "signals"), "export-settings": I(PREF), "import-settings": I(PREF), "import-vscode-theme": I(VIEW), "import-vscode-keybindings": I(PREF),
@@ -577,7 +607,6 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
-    "close": I("closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
     "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
     "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
@@ -633,11 +662,11 @@ COVERAGE = {
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
     "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
-    "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
-    "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-dc": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-ac": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-tran": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate": I("opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command."),
+    "simulate-op": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-dc": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-ac": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-tran": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 }
 # Live collaboration and document locks are scoped to the open editor session.
 COVERAGE.update({
@@ -693,7 +722,7 @@ COVERAGE.update({"escape-done": I(CURSOR), "escape-cancel": I(CURSOR), "command-
                  **{"doc-tab-%d" % n: I(NAV) for n in range(1, 10)}})
 COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts)."),
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
-                 "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
+                 "reopen-document": I(NAV), "focus-projects": I(VIEW),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
 # Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/packages/slides-views/views-panel.js). The panel runs the optional
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
@@ -701,6 +730,8 @@ BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enab
 COVERAGE.update({
     "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
                    "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
+    "butter.datasheets.reader": I(VIEW + " Window › Panels › Datasheet opens the reader."),
+    "butter.windows.list-windows": I(WINDOWS), "butter.windows.move-tab-to-new-window": I(WINDOWS), "butter.windows.merge-all-windows": I(WINDOWS),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
@@ -729,7 +760,7 @@ COVERAGE.update({
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
     "import-spice-model": I("imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models."),
     "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
-    "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-noise": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 })
 # Single-sheet channels (#373, app/packages/schematic-authoring/channels.js) and status bar customisation (#371).
 _CHANNELS = I("repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. "
@@ -774,8 +805,8 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "thieving": {"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "pattern": {"enum": ["dots", "hatch"]}, "size": _PANEL_MM(0.2, 5),
                                                                                 "pitch": _PANEL_MM(0.5, 20), "clearance": _PANEL_MM(0, 10)}},
     "mill": {"type": "object", "additionalProperties": False, "properties": {"radius": _PANEL_MM(0, 5)}},
-    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
-              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
+    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based, as the reports' cells): {board, rotation, mirror, skip}}",
+              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "mirror": BOOL, "skip": BOOL}}},
     "cuts": {"type": "object", "maxProperties": 64, "description": "Separation of single gaps, merged over the panel's: {\"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or "
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},

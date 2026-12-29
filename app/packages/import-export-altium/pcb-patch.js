@@ -196,18 +196,7 @@ globalThis.WafflePCBPatch = (() => {
         fail(label,"This pad record is too short for pad stack mode changes.");
       if(isTmb){
         geom[62]=1;
-        let {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
-        if(!fieldSet.has("padStack")&&(fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio"))){
-          const syncRow=r=>{
-            const next={...r};
-            if(fieldSet.has("w")&&(r===topR||r.w===before.w))next.w=after.w;
-            if(fieldSet.has("h")&&(r===topR||r.h===before.h))next.h=after.h;
-            if(fieldSet.has("shape")&&(r===topR||r.shape===before.shape))next.shape=after.shape;
-            if(fieldSet.has("roundrectRadiusRatio")&&(r===topR||r.roundrectRadiusRatio===before.roundrectRadiusRatio))next.roundrectRadiusRatio=after.roundrectRadiusRatio;
-            return next;
-          };
-          topR=syncRow(topR);midR=syncRow(midR);botR=syncRow(botR);
-        }
+        const {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
         for(const [r,off] of [[topR,21],[midR,29],[botR,37]]){
           if(r.w<0||r.h<0||Boolean(r.w)!==Boolean(r.h))fail(label,"Invalid TMB pad stack dimensions.");
           dv.setInt32(off,units(r.w,label),true);dv.setInt32(off+4,units(r.h,label),true);
@@ -263,6 +252,14 @@ globalThis.WafflePCBPatch = (() => {
     const origSlice=sourceBytes.subarray(row.at,row.end);
     const changed=full.length!==origSlice.length||full.some((v,i)=>v!==origSlice[i]);
     return {bytes:full,changed};
+  }
+  // Whether a pad with a land per layer has a new size or shape of its own that no reader of the file finds: Altium keeps the
+  // lands alone, and the first of them is read as the pad's own (pcb-import.js stackPad), or the hole where no layer has one.
+  function ownLandLost(before,after){
+    if(after.stackMode!=="tmb"||!after.padStack)return false;
+    const own=p=>[Math.round(p.w/UNIT),Math.round(p.h/UNIT),R.legacyPadShape(p.shape),isRoundRectShape(p.shape)&&padCornerPct(after,p)].join();
+    const {Top,Mid,Bottom}=after.padStack,first=[Top,Mid,Bottom].find(r=>r?.w>0)||{...Top,w:after.drill,h:after.drill};
+    return own(after)!==own(before)&&own(after)!==own(first);
   }
   const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11,componentbodies6:12,shapebasedcomponentbodies6:12};
   // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (WafflePCB.primitiveLocked).
@@ -345,8 +342,8 @@ globalThis.WafflePCBPatch = (() => {
         if(patched.changed){
           g.rebuilt.set(row.at,{end:row.end,record:patched.bytes});
           if(!g.touched.includes(index))g.touched.push(index);
+          for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
         }
-        for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
         continue;
       }
       if(fields.includes("locked")){
@@ -724,14 +721,10 @@ globalThis.WafflePCBPatch = (() => {
     }
     return output;
   }
-  const mirrorTextRows=rows=>rows.map(a=>{
-    const v=((Math.round((-(a.angle||0))*1e6)/1e6)%360+360)%360;
-    return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
-  });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
   const delphiFloat = R.delphiFloat;
   const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
-  function placements(streams,edits){
+  function placements(streams,edits,context={}){
     const path="components6/data",source=streams.get(path);
     if(!source)fail(path,"The supported Components6 placement stream is missing.");
     const components=propBlocks(source,path),byOwner=new Set(),moves=new Map(),changes=[],records=[],replacements=new Map();
@@ -763,7 +756,7 @@ globalThis.WafflePCBPatch = (() => {
         if((/BOTTOM/i.test(layerText||"")?"Bottom":"Top")!==beforeSide)fail(label,"Component layer differs from the source.");
         if(flip)output=setProp(output,"LAYER",afterSide==="Bottom"?"BOTTOM":"TOP",label);
         for(const f of ["boardLabels","hiddenBoardLabels"]){
-          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],mirrorTextRows(before[f]))))
+          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],Waffle.pcbMirror.labelRows(before[f]))))
             fail(label,"Changing "+f+" directly requires editing in Altium.");
         }
         const oldX=ticks(prop(r.raw,"X",label),label),oldY=ticks(prop(r.raw,"Y",label),label);
@@ -784,7 +777,9 @@ globalThis.WafflePCBPatch = (() => {
           const base=flip?-old:old;
           turnDeg=((-(after.angle||0)-base)%360+360)%360;
           if(Math.abs(turnDeg-360)<1e-12||Math.abs(turnDeg)<1e-12)turnDeg=0;
-          let nextRot=((base+turnDeg)%360+360)%360;
+          // Altium counts from a bottom footprint turned over top to bottom; a flip here holds one turned over left to right.
+          const over=Waffle.pcbMirror.turned(context.afterDefs?.get(after.def),context.afterDefs,after)?180:0;
+          let nextRot=((base+turnDeg+over)%360+360)%360;
           if(Math.abs(nextRot-360)<1e-12||Math.abs(nextRot)<1e-12)nextRot=0;
           output=setProp(output,"ROTATION",delphiFloat(nextRot),label);
         }
@@ -1947,10 +1942,14 @@ globalThis.WafflePCBPatch = (() => {
     modelRows.forEach(({raw},i)=>{const mid=prop(raw,"ID","models/data");if(mid)existingModels.set(mid.trim().toUpperCase(),i);});
     const newModelMeta=[];
     const bodyModelCatalog=new Map((context.afterDoc?.bodyModels||[]).map(a=>[a.id,a]));
-    const ensureStepModel=(b,fp,label)=>{
-      if(b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
-      const rawAsset=bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId);
-      const actual=rawAsset?.assetId?(bodyModelCatalog.get(rawAsset.assetId)||rawAsset):rawAsset;
+    const embeddedFpAssets=new Map();
+    const ensureStepModel=(b,fp,label,fromFp=false)=>{
+      const fpRaw=fp?.bodyModels?.find(a=>a.id===b.modelId);
+      const useFp=!!b.footprintModel||(fromFp&&!!fpRaw);
+      if(!useFp&&b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
+      const rawAsset=useFp?fpRaw:(bodyModelCatalog.get(b.modelId)||fpRaw);
+      if(useFp&&rawAsset&&embeddedFpAssets.has(rawAsset))return embeddedFpAssets.get(rawAsset);
+      const actual=rawAsset?.assetId?((useFp?fp?.bodyModels?.find(a=>a.id===rawAsset.assetId):(bodyModelCatalog.get(rawAsset.assetId)||fp?.bodyModels?.find(a=>a.id===rawAsset.assetId)))||rawAsset):rawAsset;
       let zlibBytes=null,checksum=rawAsset?.checksum;
       if(actual?.zlib){zlibBytes=decodeBase64Bytes(actual.zlib);}
       else if(typeof actual?.stepText==="string"){
@@ -1958,15 +1957,28 @@ globalThis.WafflePCBPatch = (() => {
         zlibBytes=globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(rawBytes)||null;
         if(checksum==null&&globalThis.WaffleZip?.crc32)checksum=globalThis.WaffleZip.crc32(rawBytes);
       }
-      if(!zlibBytes?.length)return {id:b.modelId||R.guid(label),embed:false,file:rawAsset?.file||""};
       const idx=modelRows.length+newModelMeta.length;
-      const mid=b.modelId||R.guid("Waffle/Model/"+idx+"/"+label);
+      const uniqueModelId=(preferred,seed)=>{
+        let id=preferred||R.guid(seed);
+        for(let n=0;existingModels.has(id.trim().toUpperCase());n++)id=R.guid(seed+"/"+n);
+        return id;
+      };
+      if(!zlibBytes?.length){
+        const id=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid(label));
+        if(useFp&&id!==b.modelId)existingModels.set(id.trim().toUpperCase(),-1);
+        const info={id,embed:false,file:rawAsset?.file||""};
+        if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+        return info;
+      }
+      const mid=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid("Waffle/Model/"+idx+"/"+label));
       const fileName=(rawAsset?.file||"model.step").split(/[\\/]/).pop()||"model.step";
       const recStr=R.record([["EMBED","TRUE"],["MODELSOURCE","Undefined"],["ID",mid],["ROTX","0.000"],["ROTY","0.000"],["ROTZ","0.000"],["DZ",0],["CHECKSUM",(checksum??0)|0],["NAME",fileName]]).slice(1);
       newModelMeta.push(R.textBlock(recStr));
       replacements.set("models/"+idx,zlibBytes);
       existingModels.set(mid.trim().toUpperCase(),idx);
-      return {id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      const info={id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+      return info;
     };
     const hasShapeRegs=streams.has("shapebasedregions6/data");
     const hasShapeBodies=streams.has("shapebasedcomponentbodies6/data");
@@ -2004,7 +2016,7 @@ globalThis.WafflePCBPatch = (() => {
       const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
       const compUid=nextUid("comp/"+item.id);
       const ownName=R.cleanField(fp.name||def.name||item.ref||"Footprint").trim(),pattern=R.plainName(ownName);
-      const rotAlt=R.mod(-(item.angle||0),360);
+      const rotAlt=R.mod((Waffle.pcbMirror.turned(def,context.afterDefs,item)?180:0)-(item.angle||0),360);
       const compFields=[
         ...(allExplicit?[["ID",owner]]:[]),
         ["SELECTION","FALSE"],["LAYER",side==="Bottom"?"BOTTOM":"TOP"],
@@ -2016,6 +2028,7 @@ globalThis.WafflePCBPatch = (() => {
         ["GROUPNUM",0],["COUNT",0],
         ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
         ...(Number.isFinite(item.height)?[["HEIGHT",milText(units(item.height,label))]]:[]),
+        ...R.componentKindFields(item.componentKind),
         ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
         ["UNIQUEID",compUid]
       ];
@@ -2052,7 +2065,7 @@ globalThis.WafflePCBPatch = (() => {
         const pos=place([p.x,p.y]);
         if(p.kind==="via"){
           if(p.stackMode&&p.stackMode!=="simple"||p.backdrill||p.shape&&p.shape!=="round")
-            fail(label,"A footprint via with a layer stack, a shape of its own or a backdrill cannot be written to this Altium source format yet. Make it a plain via in the footprint, or export as KiCad / Save as Waffle project.");
+            fail(label,"A footprint via with a layer stack, a shape of its own or a back-drill cannot be written to this Altium source format yet. Make it a plain via in the footprint, or export as KiCad / Save as Waffle project.");
           const vIdx=pushPrim("vias6",buildBinaryVia(p,pos,owner,netIdx,label));
           noteGuid("vias6",vIdx,"via/"+item.id+"/"+vIdx);
           continue;
@@ -2208,7 +2221,7 @@ globalThis.WafflePCBPatch = (() => {
           const atW=worldB(b.at||[0,0]);
           const rot2d=R.mod((mirrorX?180-(b.angle||0):(b.angle||0))-partAngle,360);
           const modelType=b.type==="step"?1:b.type==="extruded"?0:(Number(b.modelType)||0);
-          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label):null;
+          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label,!item.bodies3d?.length):null;
           const bFields=[
             ["V7_LAYER",ln],["NAME"," "],["KIND",0],["SUBPOLYINDEX",-1],["UNIONINDEX",0],
             ["ARCRESOLUTION","0.5mil"],["ISSHAPEBASED","TRUE"],
@@ -2306,7 +2319,7 @@ globalThis.WafflePCBPatch = (() => {
     /** @type {[(streams: Map<string, Uint8Array>, edits: any) => any, any][]} */
     const steps=[
       [polygonLocks,polygonEdits],
-      [placements,partEdits],
+      [(combined,list)=>placements(combined,list,context),partEdits],
       [combined=>footprintPads(combined,context,partEdits),null],
       [combined=>pourFill(combined,context),null],
       [combined=>routing(combined,context,streams),null],
@@ -2323,6 +2336,10 @@ globalThis.WafflePCBPatch = (() => {
       for(const [k,v] of next.appended||[])result.appended.set(k,v);
       for(const [k,v] of next.renamed||[])result.renamed.set(k,v);
     }
+    const lost=result.lostPads=[...copperEdits.map(e=>[e.before,e.after,describeItem(e.after),e.after]),
+      ...(context.footprintPadEdits||[]).map(e=>[e.beforePad,e.afterPad,describeItem(e.afterPart)+" pad "+(e.afterPad.number||e.padIndex+1),e.afterPart])]
+      .filter(e=>ownLandLost(...e)).map(([,,name,item])=>({name,item}));
+    if(lost.length)(result.notes||=new Set()).add("For a pad with a land per layer Altium keeps those lands and no size or shape of the pad itself. The copy has the lands as the project draws them, but not the size or shape set for the pad itself: "+lost.map(p=>p.name).join("; ")+".");
     return result;
   }
   const CANONICAL_PCB_SECTIONS = {

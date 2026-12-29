@@ -81,7 +81,6 @@ globalThis.WaffleReviewCommentsUI = (() => {
     const addArea = K.button("Area", {variant: "quiet", title: "Drag out an area to comment on", run: () => startAdd(true)});
     addArea.setAttribute("aria-label", "Add a comment on an area");
     const more = globalThis.WaffleNavCommon.actionMenu(K.iconButton("more", "More comment options"), () => [{label: "Show pins on the canvas", checked: visible, run: () => setVisible(!visible)}]);
-    more.dataset.menuIndicator = "custom"; // the ⋯ is its own indicator
     const status = el("select", null, "ui-field"); status.setAttribute("aria-label", "Show comments");
     for (const [v, t] of [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]]) status.add(new Option(t, v));
     status.value = filter.status; status.onchange = () => { filter.status = status.value; saveFilter(); paint(); host?.invalidate?.(); };

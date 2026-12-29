@@ -13,7 +13,7 @@ const ANALYSES = {
   "signal integrity": () => ["si_analysis", {}],
   "current capacity": p => ["current_capacity_check", {currents: Object.fromEntries([...new Set(H.boardOf(p).items.filter(i => i.kind === "track" && i.net).map(i => [i.net, 1]))]), max_rise: 10}],
   "via stubs": () => ["via_stubs", {}],
-  "manufacturing check": () => ["dfm_check", {}],
+  "manufacturing check": () => ["dfm_check", {preset: "jlcpcb-2l"}], // (on any layer count, a strip under 0.05 mm is a sliver)
   "temperature map": p => ["thermal_map", {power: Object.fromEntries(H.boardOf(p).items.filter(i => i.def === "one").map(i => [i.ref, .5])), pitch: 1}],
 };
 const VOLATILE = new Set(["ms", "context_ms", "document_id", "elapsed", "examined", "stats", "phases", "iterations", "total"]);

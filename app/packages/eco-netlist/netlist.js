@@ -118,7 +118,7 @@ globalThis.WaffleNetlist = (() => {
           if (pad.kind === "via" || pad.thermalVia) continue;
           const n = String(pad.number ?? ""), had = c.pins.get(n);
           const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
-          const symPin = d && A.pinForPad ? A.pinForPad(d, n) : n;
+          const symPin = d && A.pinForPad ? A.pinForPad(d, n, i) : n;
           const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
           if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
         }
@@ -265,11 +265,21 @@ globalThis.WaffleNetlist = (() => {
       else fail("Not a Protel netlist: line " + (i + 1) + " is outside a [ ] or ( ) block.");
     }
     // A node is REF-PIN; designators may contain "-", so the longest known designator wins.
-    const refs = components.map(c => c.ref).sort((a, b) => b.length - a.length);
+    const refByLenUpper = new Map();
+    for (const c of components) {
+      const k = c.ref.length + "\u0000" + up(c.ref);
+      if (!refByLenUpper.has(k)) refByLenUpper.set(k, c.ref);
+    }
     for (const net of nets) {
       net.nodes = [];
       for (const raw of net.raw) {
-        const ref = refs.find(r => raw.length > r.length + 1 && up(raw.slice(0, r.length)) === up(r) && raw[r.length] === "-");
+        let ref = null;
+        if (raw.length > 2) {
+          for (let k = raw.lastIndexOf("-", raw.length - 2); k > 0; k = raw.lastIndexOf("-", k - 1)) {
+            const hit = refByLenUpper.get(k + "\u0000" + up(raw.slice(0, k)));
+            if (hit !== undefined) { ref = hit; break; }
+          }
+        }
         if (ref) { net.nodes.push({ref, pin: raw.slice(ref.length + 1)}); continue; }
         const k = raw.lastIndexOf("-");
         const reason = k <= 0 ? "Net " + net.name + ": " + raw + " is not REF-PIN; it is skipped." :
@@ -402,41 +412,84 @@ globalThis.WaffleNetlist = (() => {
     return out;
   }
   const prefixOf = ref => (/^[A-Za-z_]+/.exec(ref) || ["U"])[0].toUpperCase();
+  // Index library and starter definitions once per import so matching is linear in components and pins.
+  function makeDefIndex(p, extra) {
+    const libById = new Map(), libByFp = new Map(), extraByFp = new Map(), extraByPrefix = new Map(), meta = new WeakMap();
+    const pushFp = (map, k, d) => { if (!k) return; let l = map.get(k); if (!l) map.set(k, l = []); l.push(d); };
+    const indexFp = (map, d) => {
+      const k1 = fpKey(d.footprint?.name), k2 = fpKey(d.footprintName);
+      pushFp(map, k1, d);
+      if (k2 && k2 !== k1) pushFp(map, k2, d);
+    };
+    const getMeta = d => {
+      let m = meta.get(d);
+      if (!m) {
+        const symPins = new Set();
+        for (const x of d.symbol?.pins || []) symPins.add(String(x.number));
+        let padNums = null;
+        if (d.footprint) { padNums = new Set(); for (const x of d.footprint.pads || []) padNums.add(String(x.number)); }
+        m = {singleUnit: !((A.unitCount(d) || 1) > 1), symPins, padNums};
+        meta.set(d, m);
+      }
+      return m;
+    };
+    for (const d of p.library) { if (!libById.has(d.id)) libById.set(d.id, d); indexFp(libByFp, d); }
+    for (const d of extra) {
+      indexFp(extraByFp, d);
+      if (d.symbol && getMeta(d).singleUnit) {
+        const px = up(d.prefix);
+        let l = extraByPrefix.get(px);
+        if (!l) extraByPrefix.set(px, l = []);
+        l.push({d, norm: up(d.name + " " + d.footprint?.name).replace(/-/g, ""), isLed: /LED/i.test(d.name)});
+      }
+    }
+    const addToLib = d => { p.library.push(d); if (!libById.has(d.id)) libById.set(d.id, d); indexFp(libByFp, d); };
+    const ensureInLib = d => { let got = libById.get(d.id); if (!got) { got = A.clone(d); addToLib(got); } return got; };
+    return {libById, libByFp, extraByFp, extraByPrefix, getMeta, addToLib, ensureInLib};
+  }
   // The library definition a netlist component becomes: a project part (or a starter part) whose footprint and
   // pins match; else a generic box symbol that names the footprint, linked to a footprint of that name if the
   // library has one. Waffle never invents manufacturer or supplier part numbers.
-  function defFor(p, c, cache, extra) {
+  function defFor(p, c, cache, idx) {
     const want = fpKey(c.footprint), pins = new Set(c.pins.map(x => String(x.number)));
-    const covers = d => [...pins].every(n => (d.symbol?.pins || []).some(x => String(x.number) === n) &&
-      (!d.footprint || (d.footprint.pads || []).some(x => String(x.number) === n)));
-    const named = d => want && (fpKey(d.footprint?.name) === want || fpKey(d.footprintName) === want);
-    const pool = [...p.library, ...extra.filter(d => !p.library.some(x => x.id === d.id))];
-    const full = pool.filter(d => d.symbol && !((A.unitCount(d) || 1) > 1) && named(d) && covers(d));
-    if (full.length) {
-      const best = full.find(d => up(d.value) === up(c.value) || up(d.name) === up(c.part)) || full[0];
-      if (!p.library.some(d => d.id === best.id)) p.library.push(A.clone(best));
-      return {def: p.library.find(d => d.id === best.id), how: "library"};
+    const covers = d => {
+      const m = idx.getMeta(d);
+      for (const n of pins) if (!m.symPins.has(n) || (m.padNums && !m.padNums.has(n))) return false;
+      return true;
+    };
+    if (want) {
+      let best = null, first = null;
+      const wantVal = up(c.value), wantPart = up(c.part);
+      const tryDef = d => {
+        if (!d.symbol || !idx.getMeta(d).singleUnit || !covers(d)) return;
+        if (!first) first = d;
+        if (!best && (up(d.value) === wantVal || up(d.name) === wantPart)) best = d;
+      };
+      for (const d of idx.libByFp.get(want) || []) { tryDef(d); if (best) break; }
+      if (!best) for (const d of idx.extraByFp.get(want) || []) { if (idx.libById.has(d.id)) continue; tryDef(d); if (best) break; }
+      const chosen = best || first;
+      if (chosen) return {def: idx.ensureInLib(chosen), how: "library"};
     }
     // A starter part by package and prefix (KiCad names such as R_0603_1608Metric or LED_0805).
     const pkg = /(0201|0402|0603|0805|1206|1210|SOD-?123|SOT-?23(?:-[356])?|SOT-?223|SMA|SOIC-?8|QFN-?32|LQFP-?48)/i.exec(c.footprint || "")?.[1];
     if (pkg) {
-      const norm = s => up(s).replace(/-/g, "");
-      const hit = extra.find(d => d.symbol && !((A.unitCount(d) || 1) > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
-        (prefixOf(c.ref) !== "D" || /LED/i.test(c.footprint + c.value + c.part) === /LED/i.test(d.name)));
-      if (hit) {
-        if (!p.library.some(d => d.id === hit.id)) p.library.push(A.clone(hit));
-        return {def: p.library.find(d => d.id === hit.id), how: "starter"};
-      }
+      const px = prefixOf(c.ref), normPkg = up(pkg).replace(/-/g, ""), wantLed = /LED/i.test(c.footprint + c.value + c.part);
+      const hit = (idx.extraByPrefix.get(px) || []).find(e => e.norm.includes(normPkg) && (px !== "D" || wantLed === e.isLed) && covers(e.d))?.d;
+      if (hit) return {def: idx.ensureInLib(hit), how: "starter"};
     }
-    const footprintDef = want ? pool.find(d => d.footprint && fpKey(d.footprint.name) === want) : null;
+    let footprintDef = null;
+    if (want) {
+      for (const d of idx.libByFp.get(want) || []) if (d.footprint && fpKey(d.footprint.name) === want) { footprintDef = d; break; }
+      if (!footprintDef) for (const d of idx.extraByFp.get(want) || []) if (!idx.libById.has(d.id) && d.footprint && fpKey(d.footprint.name) === want) { footprintDef = d; break; }
+    }
     const name = footprintDef ? footprintDef.footprint.name : String(c.footprint || "").replace(/^.*:/, "");
     const key = up(name) + "\u0000" + [...pins].sort(cmp).join(",");
     if (cache.has(key)) return {def: cache.get(key), how: "generic"};
     const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + (pins.size === 1 ? " pin" : " pins") + ")", category: "Netlist import", prefix: prefixOf(c.ref),
       value: c.value || "", symbol: boxSymbol(c.pins.length ? c.pins : [{number: "1"}]), source: "netlist-import"};
     if (name) def.footprintName = name;
-    if (footprintDef && !p.library.some(d => d.id === footprintDef.id)) p.library.push(A.clone(footprintDef));
-    p.library.push(def);
+    if (footprintDef) idx.ensureInLib(footprintDef);
+    idx.addToLib(def);
     cache.set(key, def);
     return {def, how: "generic", added: def.id};
   }
@@ -455,12 +508,12 @@ globalThis.WaffleNetlist = (() => {
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
     const sheet = A.projectSheet(p, name);
     sheet.grid = 1.27;
-    const cache = new Map(), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
+    const cache = new Map(), defIdx = makeDefIndex(p, extra), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
     let x = 0, y = 0, rowH = 0;
     const WIDTH = 280;
     for (const c of parsed.components) {
       if (used.has(up(c.ref))) { issues.push(c.ref + " is already on sheet " + used.get(up(c.ref)) + "; it is not imported again."); continue; }
-      const r = defFor(p, c, cache, extra);
+      const r = defFor(p, c, cache, defIdx);
       how[r.how]++;
       o.onDefinition?.(c,r.how);
       if (r.added) defsAdded.push(r.added);
@@ -474,7 +527,7 @@ globalThis.WaffleNetlist = (() => {
       if (Object.keys(params).length) item.parameters = params;
       delete item.pinNets;
       sheet.items.push(item);
-      placed.set(up(c.ref), {item, def: r.def});
+      placed.set(up(c.ref), {item, def: r.def, pinsByNum: null});
       x += w; rowH = Math.max(rowH, h);
     }
     let labels = 0, nets = 0;
@@ -484,7 +537,15 @@ globalThis.WaffleNetlist = (() => {
       if (nodes.length < 2) continue;
       nets++;
       for (const n of nodes) {
-        const {item, def} = placed.get(up(n.ref)), pin = A.pins(item, def, "schematic").find(x => String(x.number) === String(n.pin));
+        const entry = placed.get(up(n.ref));
+        if (!entry.pinsByNum) {
+          entry.pinsByNum = new Map();
+          for (const px of A.pins(entry.item, entry.def, "schematic")) {
+            const num = String(px.number);
+            if (!entry.pinsByNum.has(num)) entry.pinsByNum.set(num, px);
+          }
+        }
+        const pin = entry.pinsByNum.get(String(n.pin));
         if (!pin) { issues.push(n.ref + " has no pin " + n.pin + " (net " + net.name + ")."); continue; }
         const lbl = {id: A.id(), kind: "netlabel", x: r4(pin.at[0]), y: r4(pin.at[1]), text: net.name};
         sheet.items.push(lbl); labels++;

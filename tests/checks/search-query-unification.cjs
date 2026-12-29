@@ -135,7 +135,7 @@ async function terminals() {
 async function netNavigation() {
   const def = definitions(project), net = (await S.search('net where name = "Rail"',options)).rows[0];
   // Exercise the Query panel's actual result activation with an in-memory editor host.
-  globalThis.WaffleLazy = {register() {}};
+  globalThis.WaffleLazy = {register() {}, modules: () => []};
   require(appFile("project-session.js"));
   require(appFile("butter-intel-ui.js"));
   const actions = [];

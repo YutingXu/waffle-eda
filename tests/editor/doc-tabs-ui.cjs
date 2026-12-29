@@ -202,7 +202,7 @@ async function run() {
     const l = labels();
     assert.deepEqual(l.slice(0, 7), ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all",
       "Close all schematic documents", "Close saved documents"]);
-    for (const x of ["Open document", "Rename document…", "Save project", "Compare with…", "Validate project (ERC)"]) assert.ok(l.includes(x), x + " is kept");
+    for (const x of ["Open document", "Rename document…", "Save project", "Compare with…", "Validate project"]) assert.ok(l.includes(x), x + " is kept");
     assert.ok(!l.some(x => /reload|inspect/i.test(x)));
     menu().dispatchEvent(Object.assign(new window.Event("keydown", {bubbles: true}), {key: "Escape"}));
     globalThis.WaffleContextMenu.close();

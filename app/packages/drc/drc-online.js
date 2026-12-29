@@ -979,7 +979,7 @@ globalThis.WaffleDRCOnline = (() => {
         let wide = new Set(state.capped), checked = new Set(types(doc));
         for (const t of later ? poured : ["polygonConnect"]) { wide.delete(t); checked.delete(t); }
         for (let round = 0; round < 3; round++) {
-          if (wide.size) violations = wholeTypes(violations, wide);
+          if (wide.size) violations = wholeTypes(violations, wide, [...wide].every(t => t === "componentHeight") ? noFeatures() : null);
           const counts = new Map(), over = new Set();
           for (const v of violations) { const n = (counts.get(v.ruleId) || 0) + 1; counts.set(v.ruleId, n); if (n > LIMIT && !state.capped.has(v.type) && checked.has(v.type)) over.add(v.type); }
           if (!over.size) break;
@@ -1249,6 +1249,8 @@ globalThis.WaffleDRCOnline = (() => {
       // The objects the edits took away since the last pass that read it.
       gone:() => [...state?.owed?.keys() ?? []].filter(id => !state.order.has(id)),
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
+      // The next update checks these types on the whole board again (what they read beside the board has come in).
+      recheck: types => { for (const t of types) state?.capped.add(t); },
       wantsStore, buildStore, store:() => state?.certs || null,
       // The board's objects at journal position seq (WaffleSpatial.boardObjects) and its copper layers, for the pour checker's and the extras' run at it.
       board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ?

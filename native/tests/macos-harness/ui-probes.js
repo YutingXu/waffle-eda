@@ -594,12 +594,12 @@ globalThis.__uiProbes = (() => {
     await mouse(start[0] + 30, start[1] + 4, {kind: "move"});
     const routing = await until(1500, () => h.routeTool());
     const out = {tool: h.tool(), routing: !!routing};
-    for (const [k, label] of [["w", "Track Width"], ["v", "Via Size"]]) {
+    for (const [k, label] of [["w", "Track width"], ["v", "Via size"]]) {
       await key(k, ["shift"]);
       const m = await until(1500, () => document.querySelector('body > .nav-menu[aria-label="' + label + '"]'));
       const items = m ? [...m.querySelectorAll(".nav-menu-item")] : [];
       const focusIn = !!m && m.contains(document.activeElement);
-      if (m && label === "Track Width") await shot("shift-w-chooser");
+      if (m && label === "Track width") await shot("shift-w-chooser");
       let nav = null;
       if (m && items.length > 1) {const a = document.activeElement; await key("ArrowDown"); nav = document.activeElement !== a && m.contains(document.activeElement);}
       const shown = m ? onScreen(rect(m)) : false;
@@ -609,10 +609,10 @@ globalThis.__uiProbes = (() => {
     }
     // Pick with a number key.
     await key("w", ["shift"]);
-    const m = await until(1500, () => document.querySelector('body > .nav-menu[aria-label="Track Width"]'));
+    const m = await until(1500, () => document.querySelector('body > .nav-menu[aria-label="Track width"]'));
     if (m) await key("1");
     out.numberPick = !!m && !!await until(800, () => !m.isConnected) && status();
-    const ok = out.routing && ["Track Width", "Via Size"].every(l => out[l].menu && out[l].focusIn && out[l].closed && out[l].onScreen && out[l].nav !== false);
+    const ok = out.routing && ["Track width", "Via size"].every(l => out[l].menu && out[l].focusIn && out[l].closed && out[l].onScreen && out[l].nav !== false);
     log(ok, "Shift+W and Shift+V open the width and via choosers while routing; arrows, Escape and number keys work", out);
     await key("Escape"); await key("Escape"); h.setTool("select"); await cleanup();
   }
@@ -993,7 +993,7 @@ globalThis.__uiProbes = (() => {
       const m = menu ? await until(2000, ctxMenu) : (await wait(400), ctxMenu());
       const native = (await post("nativeMenus")).filter(Boolean);
       const entries = m ? [...m.querySelectorAll(".nav-menu-item")].map(b => b.textContent.replace(/\s+/g, " ").trim()) : [];
-      const want = menu === "project" ? ["Validate project", "Add existing to project…", "Save project as…", "Close project", "Project options…"]
+      const want = menu === "project" ? ["Validate project", "Add existing document to project…", "Save as…", "Close project", "Project options…"]
         : menu === "document" ? ["Open document", "Rename document…", "Save project"]
         : menu === "tab" ? ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all", "Close saved documents", "Open document", "Rename document…"] : [];
       const ok = !native.length && (menu ? !!m && want.every(w => entries.some(e => e.startsWith(w))) : !m);

@@ -35,7 +35,7 @@ RADIUS_TOKEN = re.compile(r"^--(?:r-|radius(?:-|$)|.+-radius(?:-|$))")
 VAR_REF = re.compile(r"(?<![\w-])var\(\s*(--[\w-]+)", re.I)
 FILTERS = {"filter", "-webkit-filter", "backdrop-filter", "-webkit-backdrop-filter"}
 THEME_SELECTOR = r""":root\[data-theme\s*=\s*(?P<quote>['"]?)(?:light|hc|classic)(?P=quote)\]"""
-SEVERITY_TOKENS = {"--msg-fatal", "--msg-error", "--erc-none", "--erc-warning", "--erc-error", "--erc-fatal"}
+SEVERITY_TOKENS = {"--erc-none", "--erc-warning", "--erc-error", "--erc-fatal"}
 PLOT_TOKENS = {f"--ext-plot-{index}" for index in range(8)}
 
 JS_STRING = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`)"""

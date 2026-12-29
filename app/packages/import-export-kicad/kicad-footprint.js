@@ -4,6 +4,7 @@ if (!globalThis.WafflePCBAppearance && typeof require === "function") require(".
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePCBDraw && typeof require === "function") require("../pcb-editing/pcb-draw.js");
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WaffleNetTies && typeof require === "function") require("../../kernel/model/net-ties.js");
 // The one writer of what a KiCad footprint holds: pads, graphics, text, rule areas, 3D models and
 // attributes. kicad-export.js writes them inside a placed footprint of a board, kicad-library-export.js
@@ -26,6 +27,7 @@ if (!globalThis.WaffleNetTies && typeof require === "function") require("../../k
 globalThis.WaffleKiCadFootprint = (() => {
   const A = Waffle, KR = globalThis.WaffleKiCadRecords;
   const q = KR.q, n = KR.n, point = KR.point, pts = KR.pts, at = KR.at, isCu = KR.isKiCadCopperLayer, signedArea = KR.signedArea;
+  const P = globalThis.WafflePartBody;
   const inRange = v => Number.isFinite(v) && Math.abs(v) <= KR.KICAD_MAX;
   const okPt = p => Array.isArray(p) && inRange(p[0]) && inRange(p[1]);
   const samePoint = (a, b) => point(a) === point(b);
@@ -138,31 +140,87 @@ globalThis.WaffleKiCadFootprint = (() => {
   // The 3D models of a definition's footprint as KiCad places them (y up, angles the other way round from
   // step-export.js eulerPlacement): its STEP bodies, or the model it names. Each file and placement once,
   // with its asset where the project holds the file itself, and the bodies KiCad has no record for counted.
-  function footprintModels(def, fp, isPrimary = true) {
-    const models = [], seen = new Set(), assets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
+  // docBodyModels: board bodyModels for placed parts; placed: the models it names as they stand, for a placed part.
+  function footprintModels(def, fp, isPrimary = true, docBodyModels = null, placed = null) {
+    const models = [], seen = new Set();
+    const fpAssets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
+    const docAssets = docBodyModels?.length ? new Map(docBodyModels.filter(a => a?.id != null).map(a => [a.id, a])) : null;
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
+    // A file that KiCad finds in a folder of its own models keeps that path. One of the KiCad project goes with the board. A name
+    // without a folder is KiCad's from the project folder: it is written, and reported, as the reader takes it.
     const add = (m, asset) => {
-      const model = {file: String(m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
-      const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4)]);
-      if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
+      const link = asset && (asset.link || P.linkOf(asset)), named = link && !P.isProjectLink(link);
+      const name = String(named || !m.file ? link : m.file), model = {file: KR.modelPath(name).link || name, offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
+      const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4), model.scale, model.hidden]);
+      if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && !named && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
     };
     // A body's model can be the copy of another one (assetId), which then holds the file.
-    const assetOf = id => {
-      let asset = assets.get(id);
+    const resolveFrom = (assets, id) => {
+      let asset = assets?.get(id);
+      if (!asset) return null;
+      const first = asset;
       for (const visited = new Set(); assets.has(asset?.assetId) && !visited.has(asset); ) { visited.add(asset); asset = assets.get(asset.assetId); }
-      return asset && {...asset, file: asset.file || assets.get(id).file};
+      return {...asset, file: asset.file || first.file};
     };
+    const assetOf = b => b.footprintModel ? resolveFrom(fpAssets, b.modelId) : (resolveFrom(docAssets, b.modelId) || resolveFrom(fpAssets, b.modelId));
     const named = fp.model3d || (isPrimary ? def?.model3d : null), bodies = (fp.bodies3d || []).filter(Boolean), steps = bodies.filter(b => b.type === "step");
     let nameless = 0, below = 0;
     steps.forEach((b, i) => {
       // The first body of a footprint can stand for the model it names (footprint-editor.js).
-      const asset = assetOf(b.modelId) || (i ? null : named), file = b.file || asset?.file;
+      const asset = assetOf(b) || (i ? null : named), file = P.linkOf(asset) || b.file || asset?.file;
       if (!file) nameless++;
       else if (b.side === "Bottom") below++;
       else add({...b, file, offset: [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: [b.rotation?.[0], b.rotation?.[1], (b.rotation?.[2] || 0) + (b.angle || 0)]}, asset);
     });
-    if (named?.file && !models.length) add(named, named);
+    if (!models.length) for (const m of placed || P.modelsOf(null, named, named, fp)) if (m.file || m.link) add({...m, file: P.linkOf(m) || m.file}, m);
     return {models, extruded: bodies.length - steps.length, nameless, below};
+  }
+
+  // The 3D models of a placed part (step-export.js model): its own bodies or its footprint's, else the model it names.
+  // KiCad turns the models of a footprint on the bottom about X, and has no side of its own for one of them.
+  function placedModels(item, def, fp, doc, defs) {
+    const M = A.pcbMirror, bottom = item.layer === "Bottom", up = bottom ? -1 : 1, own = !!item.bodies3d?.length, bodies = own ? item.bodies3d : fp.bodies3d || [];
+    const from = def?.model3d || fp.model3d, named = bodies.length ? null : M.modelOn(item, def, from, defs);
+    return footprintModels(null, {
+      bodyModels: fp.bodyModels || [],
+      bodies3d: bodies.map(raw => {
+        const b = M.bodyOn(item, raw), [x, y] = b.at || [0, 0];
+        return {...b, side: (b.side === "Bottom") === bottom ? "Top" : "Bottom", at: [item.mirror ? -x : x, y * up], angle: (b.angle || 0) * up};
+      })
+    }, true, own ? doc?.bodyModels : null, P.modelsOf(item, named, from, fp).map(m => bottom && m.flip === "y" ? M.halfTurn({...m, flip: undefined}) : m));
+  }
+
+  const sanitizeFileStem = (s, fallback) => KR.safeName(String(s ?? "").replace(/[:/\\*?"<>|\x00-\x1f]/g, "_"), fallback);
+  // The name, or with a number after it where that name is used.
+  function unused(base, used) {
+    let name = base, k = 1;
+    while (used.has(name.toLowerCase())) name = base + "_" + (++k);
+    used.add(name.toLowerCase());
+    return name;
+  }
+
+  // The folder of the 3D models that the design holds itself, beside its board or its .pretty folder: place(model)
+  // is the path the footprint names. KiCad's own libraries are laid out so.
+  function modelFolder(libName, project, report) {
+    const folder = libName + ".3dshapes", files = [], paths = new Map(), used = new Set();
+    let total = 0;
+    function place({file, asset}) {
+      const data = asset.stepText || asset.zlib ? asset : project?.blobs?.[asset.sha256], key = data?.zlib || data?.stepText;
+      if (paths.has(key)) return paths.get(key);
+      let bytes;
+      try {
+        bytes = key && globalThis.WaffleZip?.stepBytes(data);
+        if (!bytes) throw Error("its file is not loaded");
+        if (total + bytes.length > 128 * 1048576) throw Error("the models exceed 128 MB");
+      } catch (e) { report("A 3D model was left out (" + e.message + "): " + file + "."); return null; }
+      total += bytes.length;
+      const name = unused(sanitizeFileStem(file.split(/[\\/]/).pop().replace(/\.(step|stp)$/i, ""), "model"), used);
+      if (!files.length) report("The 3D models are in the folder " + folder + ". Keep it next to the KiCad project file: the footprints look for them there.");
+      files.push({name: folder + "/" + name + ".step", bytes});
+      paths.set(key, "${KIPRJMOD}/" + folder + "/" + name + ".step");
+      return paths.get(key);
+    }
+    return {files, place};
   }
 
   // A region's outline and then its holes, as rings of points. The points of one that has holes already join them by a cut.
@@ -360,7 +418,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
   // The record that leaves out a barrel's unused lands, keeping end layers when both have a land and listing zone
   // connections where zones (or kept lands without tracks) hold them. KiCad 6's documented format has the flags without the list.
-  const unused = (kept, keepEnd = true) => !kept ? "" : " (remove_unused_layers)" + (keepEnd ? " (keep_end_layers)" : "") + (kept.length ? " (zone_layer_connections " + kept.map(q).join(" ") + ")" : "");
+  const unusedLands = (kept, keepEnd = true) => !kept ? "" : " (remove_unused_layers)" + (keepEnd ? " (keep_end_layers)" : "") + (kept.length ? " (zone_layer_connections " + kept.map(q).join(" ") + ")" : "");
   const landKey = ({w, h, shape, roundrectRadiusRatio, x, y, angle, poly}) => JSON.stringify([w, h, shape, roundrectRadiusRatio, x, y, angle || 0, poly]);
   // Whether the pad's copper differs between layers in a way that needs KiCad 9's version of the file.
   function stacked(file, o, parent = null, padIndex = null) {
@@ -405,7 +463,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   function viaStack(file, o, parent = null, padIndex = null) {
     const {lands, kept, keepEnd} = padLands(file, o, parent, padIndex), size = lands[0].w;
     if (lands.some(l => WaffleResolvedLand.shape(l.shape, l.w, l.w, true) !== "circle")) file.note("KiCad's vias are round: the lands of vias of another shape became circles of the same width.");
-    return {size, stack: unused(kept, keepEnd) + (lands.some(l => l.w !== size)
+    return {size, stack: unusedLands(kept, keepEnd) + (lands.some(l => l.w !== size)
       ? " (padstack (mode custom)" + lands.map((land, i) => i ? " (layer " + q(file.copper[i]) + " (size " + n(land.w) + "))" : "").join("") + ")" : "")};
   }
 
@@ -452,7 +510,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn && o.angle === source.angle ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
       (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
       (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
-      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unused(kept, keepEnd) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
+      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unusedLands(kept, keepEnd) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
     for (const [film, place, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(place, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];
@@ -464,13 +522,10 @@ globalThis.WaffleKiCadFootprint = (() => {
 
   // What Altium's component kinds and the part's own setting leave out of the parts list (bom.js notInBOM).
   const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(o?.componentKind));
-  // The attributes of a footprint: mounted as most of its copper pads are (KiCad's position files and
-  // library go by it; a part of unplated holes alone has no kind), and what the part says of itself.
+  // The attributes of a footprint: how it is mounted (KiCad's position files and library go by it), and
+  // what the part says of itself.
   function attributes(file, o, footprint, def = o) {
-    const {note} = file, on = p => p.layer || (p.drill > 0 ? "Multi" : "Top");
-    const copper = (footprint.pads || []).filter(p => p.kind !== "via" && (p.drill > 0 ? WafflePCBAppearance.padPlated(p, o, on(p)) : /^(Top|Bottom)$/.test(on(p))));
-    const through = copper.filter(p => p.drill > 0).length, surface = copper.length - through;
-    const names = [surface && surface >= through ? "smd" : through ? "through_hole" : "", o.parameters?.["Board only"] === "yes" ? "board_only" : "", noBom(o, def) ? "exclude_from_bom" : "", o.dnp === true ? "dnp" : ""].filter(Boolean);
+    const {note} = file, names = [{smd: "smd", through: "through_hole"}[WafflePCBAppearance.mountOf(footprint, o)], o.parameters?.["Board only"] === "yes" ? "board_only" : "", noBom(o, def) ? "exclude_from_bom" : "", o.dnp === true ? "dnp" : ""].filter(Boolean);
     if (o.dnp === true && !file.library) note("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
     return names.length ? ["(attr " + names.join(" ") + ")"] : [];
   }
@@ -487,6 +542,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionRings, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, placedModels, modelFolder, unused, sanitizeFileStem, regionRings, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

@@ -1,173 +1,103 @@
 "use strict";
-// The native byte model uses physical units. The current editor still uses mm and degrees.
+// Physical-unit conversion between editor mm/degrees and native Format 2 integers (encode/decode walkers).
 globalThis.WaffleFormat2Values = (() => {
-  const U = globalThis.WaffleFormat2Units, TURN = 360 * U.NDEG_PER_DEG, HALF = TURN / 2;
-  const lengths = new Set([
-    "x", "y", "z", "w", "h", "r", "grid", "width", "height", "size", "fontWidth", "radius", "diameter", "thickness",
-    "drill", "drillX", "drillY", "slot", "slotLength", "pitch", "step", "offset", "spacing", "length",
-    "clearance", "boardClearance", "maskExpansion", "pasteExpansion", "coverlayExpansion",
-    "holeMin", "setbackMin", "setbackMax", "gap", "gapMin", "gapMax", "gapPreferred", "maxUncoupled",
-    "widthMin", "widthMax", "widthPreferred", "powerWidth", "conductorWidth", "reliefAirGap", "reliefConductorWidth",
-    "neckWidth", "airGap", "expansion", "strokeWidth", "hatchPitch", "hatchWidth", "minPrimLength", "margin",
-    "bendKeepout", "minWeb", "minStackRun", "stiffenerGap", "transition", "dz", "minZ", "maxZ",
-  ]);
-  const vectors = new Set([
-    "at", "offset", "centre", "center", "c", "a", "b", "bounds", "outline", "points", "refAt", "valueAt",
-    "origin", "position", "start", "end", "poly", "rings", "courtyard", "controlPoints", "path", "box",
-  ]);
-  const clockwise = new Set(["angle", "hatchAngle", "cornerAngle", "slotAngle"]);
-  const scalar = new Set([
-    "opacity", "roundrectRadiusRatio", "islandAreaThreshold", "dk", "df",
-    "tempRise", "infiniteScale",
-  ]);
-  const stackupScalar = new Set([
-    "dkFreq", "resinPct", "rq", "rz", "topRq", "bottomRq", "hurayRadius",
-    "hurayN", "hurayAhex", "sr", "rfLossFactor", "conductivity", "freq", "fGHz",
-  ]);
-  const STACKUP_OWNERS = new Set(["stackup", "impedanceProfiles", "roughness", "dkTable"]);
+  const U = globalThis.WaffleFormat2Units, TURN = 360 * U.NDEG_PER_DEG, HALF = TURN / 2, wordSet = s => new Set(s.split(" "));
+  const lengths = wordSet("x y z w h r grid width height size fontWidth radius diameter thickness drill drillX drillY slot slotLength pitch step offset spacing length clearance boardClearance maskExpansion pasteExpansion coverlayExpansion holeMin setbackMin setbackMax gap gapMin gapMax gapPreferred maxUncoupled widthMin widthMax widthPreferred powerWidth conductorWidth reliefAirGap reliefConductorWidth neckWidth airGap expansion strokeWidth hatchPitch hatchWidth minPrimLength margin bendKeepout minWeb minStackRun stiffenerGap transition dz minZ maxZ");
+  const vectors = wordSet("at offset centre center c a b bounds outline points refAt valueAt origin position start end poly rings courtyard controlPoints path box");
+  const clockwise = wordSet("angle hatchAngle cornerAngle slotAngle"), scalar = wordSet("opacity roundrectRadiusRatio islandAreaThreshold dk df tempRise infiniteScale");
+  const stackupScalar = wordSet("dkFreq resinPct rq rz topRq bottomRq hurayRadius hurayN hurayAhex sr rfLossFactor conductivity freq fGHz");
+  const STACKUP_OWNERS = wordSet("stackup impedanceProfiles roughness dkTable");
   const STACKUP_LAYER_TYPES = new Set(["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish", "Coverlay", "Adhesive", "Stiffener"]);
-  const isLayerRecord = (v, pathLen) => pathLen === 0 && jsonObject(v) && STACKUP_LAYER_TYPES.has(v.type) && v.thickness !== undefined;
-  const geometryOwners = new Set([
-    "value", "sheet", "clip", "crop", "ink", "regionShape", "pathArc", "arc", "body", "bodies3d",
-    "symbol", "footprint", "stackup", "padStack", "boardShape", "pcbDrawing", "schDrawing",
-    "drawing", "panel", "cells", "options", "outputs", "rules", "list", "designator", "boardLabels", "hiddenBoardLabels", "view",
-    "shape", "shapes", "outline", "cutouts", "contours", "solids", "holes", "segments", "layers",
-  ]);
-  function nativeField(kind, path) {
-    // The same names used by the native unit projection constrain the admitted physical tokens.
-    // Crossing an unrecognized owner ends this projection, including explicit extension keys.
-    const names = path.filter(key => typeof key === "string");
-    if (!names.length || names.some(key => key.startsWith("x-"))) return;
-    const key = names.pop();
-    if (names.some(name => !geometryOwners.has(name))) return;
-    if (kind === "widget" && path[0] === "widget") return;
-    if (lengths.has(key) || clockwise.has(key) || vectors.has(key) ||
-        key === "rotation" || key === "sweep" || key === "bendAngle" || (kind === "math" && key === "em")) return "integer";
-  }
-  // A typed decimal member distinguishes legacy author values whose field accepts either text or number.
-  const NUMBER = "$number", LITERAL = "$literal";
+  const geometryOwners = wordSet("value sheet clip crop ink regionShape pathArc arc body bodies3d symbol footprint stackup padStack boardShape pcbDrawing schDrawing drawing panel cells options outputs rules list designator boardLabels hiddenBoardLabels view shape shapes outline cutouts contours solids holes segments layers");
+  const NUMBER = "$number", LITERAL = "$literal", AT = [["at", 0], ["at", 1]];
   const jsonObject = v => !!v && typeof v === "object" && !Array.isArray(v);
-  const reserved = v => Object.hasOwn(v, NUMBER) || Object.hasOwn(v, LITERAL);
+  const isLayerRecord = (v, d) => d === 0 && jsonObject(v) && STACKUP_LAYER_TYPES.has(v.type) && v.thickness !== undefined;
+  const reserved = v => Object.hasOwn(v, NUMBER) || Object.hasOwn(v, LITERAL), arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
+  const isExtKey = k => k.length >= 2 && k.charCodeAt(0) === 120 && k.charCodeAt(1) === 45;
 
-  // path is the encoder's own list, a step pushed on the way in and popped on the way out: a residual gets a copy, unless it reads
-  // the path at once (numberOnly).
+  function nativeField(kind, path) {
+    const names = path.filter(k => typeof k === "string");
+    if (!names.length || names.some(k => k.startsWith("x-"))) return;
+    const key = names.pop();
+    if (names.some(n => !geometryOwners.has(n)) || kind === "widget" && path[0] === "widget") return;
+    if (lengths.has(key) || clockwise.has(key) || vectors.has(key) || key === "rotation" || key === "sweep" || key === "bendAngle" || kind === "math" && key === "em") return "integer";
+  }
   function physical(value, kind, path, onResidual) {
     if (kind === "length" && typeof value === "number") {
       const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
       if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
-      // Clear of a tie, the double rounds as its decimal does; only a residual needs the decimal's exact fraction.
       if ((!onResidual || onResidual.numberOnly) && Math.abs(exact) < 2 ** 36 && Math.abs(Math.abs(scaled - exact) - .5) > 1e-3) {
-        onResidual?.(onResidual.numberOnly ? path : path.slice(), null, "nm", exact || 0, value, kind);
-        return exact || 0;
+        onResidual?.(onResidual.numberOnly ? path : path.slice(), null, "nm", exact || 0, value, kind); return exact || 0;
       }
     }
-    const result = U.quantity(value, kind);
-    if (result.residual && onResidual) onResidual(path.slice(), result.residual, kind === "length" ? "nm" : "nanodeg", result.value, value, kind);
-    return result.value;
+    const r = U.quantity(value, kind);
+    if (r.residual && onResidual) onResidual(path.slice(), r.residual, kind === "length" ? "nm" : "nanodeg", r.value, value, kind);
+    return r.value;
   }
   function mapVector(value, kind, path, onResidual) {
     const n = value.length, out = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const part = value[i];
-      path.push(i);
-      out[i] = Array.isArray(part) ? mapVector(part, kind, path, onResidual) : typeof part === "number" ? physical(part, kind, path, onResidual) : part;
-      path.pop();
-    }
+    for (let i = 0; i < n; i++) { const p = value[i]; path.push(i); out[i] = Array.isArray(p) ? mapVector(p, kind, path, onResidual) : typeof p === "number" ? physical(p, kind, path, onResidual) : p; path.pop(); }
     return out;
   }
-  // A bend's angle is a fold, not an orientation: +90 folds up and -90 down. `angle` is stored as every clockwise angle
-  // is, in [0, 360), where a fold of up to half a turn keeps its direction; bendAngle, signed, says which way a half turn
-  // goes and counts only beside one. A reader without it folds a half turn up.
-  function encodeFold(bend, stored) {
-    if (stored.angle === HALF && bend.angle < 0) stored.bendAngle = -HALF;
-    return stored;
-  }
+  const encodeFold = (bend, stored) => { if (stored.angle === HALF && bend.angle < 0) stored.bendAngle = -HALF; return stored; };
   function decodeFold(stored, bend) {
     if (!jsonObject(stored) || typeof stored.angle !== "number") return bend;
-    const down = stored.angle < HALF || stored.angle === HALF && stored.bendAngle === -HALF;
-    bend.angle = U.degrees(down ? -stored.angle : TURN - stored.angle) || 0;
-    delete bend.bendAngle;
-    return bend;
+    bend.angle = U.degrees(stored.angle < HALF || stored.angle === HALF && stored.bendAngle === -HALF ? -stored.angle : TURN - stored.angle) || 0;
+    delete bend.bendAngle; return bend;
   }
-  const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
+  // Walker 1: encode
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
-    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
+    if (isExtKey(key)) return value;
     if (typeof value === "number") {
-      if (geometry && lengths.has(key)) return physical(value, "length", path, onResidual);
-      if (geometry && clockwise.has(key)) return physical(value, "clockwise", path, onResidual);
-      if (geometry && (key === "sweep" || key === "bendAngle")) return physical(value, "sweep", path, onResidual);
-      if (geometry && (scalar.has(key) || (stackup && stackupScalar.has(key)))) return U.decimal(value);
-      if (Number.isSafeInteger(value)) return value || 0;
-      return {[NUMBER]: U.decimal(value)};
+      if (geometry) {
+        if (lengths.has(key)) return physical(value, "length", path, onResidual);
+        if (clockwise.has(key)) return physical(value, "clockwise", path, onResidual);
+        if (key === "sweep" || key === "bendAngle") return physical(value, "sweep", path, onResidual);
+        if (scalar.has(key) || stackup && stackupScalar.has(key)) return U.decimal(value);
+      }
+      return Number.isSafeInteger(value) ? value || 0 : {[NUMBER]: U.decimal(value)};
     }
     if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return mapVector(value, "length", path, onResidual);
       if (geometry && key === "rotation") return mapVector(value, "angle", path, onResidual);
-      const nextStackup = stackup || STACKUP_OWNERS.has(key);
-      const folds = geometry && stackup && key === "bends";
-      const n = value.length, out = new Array(n);
-      for (let index = 0; index < n; index++) {
-        const part = value[index];
-        path.push(index);
-        const result = encode(part, "", path, onResidual, geometry, nextStackup);
-        path.pop();
-        out[index] = folds && jsonObject(part) ? encodeFold(part, result) : result;
-      }
+      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) { const p = value[i]; path.push(i); const res = encode(p, "", path, onResidual, geometry, nextStackup); path.pop(); out[i] = folds && jsonObject(p) ? encodeFold(p, res) : res; }
       return out;
     }
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
-    const result = Object.create(null);
-    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
-    const keys = Object.keys(value);
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length), result = Object.create(null);
+    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean", keys = Object.keys(value);
     for (let i = 0; i < keys.length; i++) {
-      const name = keys[i], part = value[name];
-      if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      path.push(name);
-      result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
-      path.pop();
+      const name = keys[i], part = value[name]; if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
+      path.push(name); result[name] = encode(part, name, path, onResidual, geometry, nextStackup); path.pop();
     }
     if (arc) {
-      const direction = value.ccw ? 1 : -1;
-      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-      result.start = physical(value.start, "angle", [...path, "start"], onResidual);
-      // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
-      // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
-      // start and end angle)."
-      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-      result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
+      const dir = value.ccw ? 1 : -1, delta = (dir * (value.end - value.start) % 360 + 360) % 360, turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      result.start = physical(value.start, "angle", [...path, "start"], onResidual); result.sweep = physical(dir * turn, "sweep", [...path, "sweep"], onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
   }
-  // Reading a physical vector needs no residual path. It can convert its leaves directly.
   function decodeVector(value, convert) {
     const n = value.length, out = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const part = value[i];
-      out[i] = Array.isArray(part) ? decodeVector(part, convert) : typeof part === "number" ? convert(part) : part;
-    }
+    for (let i = 0; i < n; i++) { const p = value[i]; out[i] = Array.isArray(p) ? decodeVector(p, convert) : typeof p === "number" ? convert(p) : p; }
     return out;
   }
+  // Walker 2: decode
   function decode(value, key = "", literal = false, geometry = true, omit, stackup = false, isRoot = true) {
-    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
+    if (isExtKey(key)) return value;
     if (typeof value === "number") {
-      if (geometry && lengths.has(key)) return U.mm(value);
-      // Reverse the direction in exact nanodegrees and convert once, so 123.456 reads back as itself.
-      if (geometry && clockwise.has(key)) return U.degrees((TURN - value) % TURN) || 0;
-      if (geometry && (key === "sweep" || key === "bendAngle")) return U.degrees(value);
+      if (!geometry) return value;
+      if (lengths.has(key)) return U.mm(value);
+      if (clockwise.has(key)) return U.degrees((TURN - value) % TURN) || 0;
+      if (key === "sweep" || key === "bendAngle") return U.degrees(value);
       return value;
     }
-    if (value === null || typeof value !== "object") return geometry && (scalar.has(key) || (stackup && stackupScalar.has(key))) && U.isDecimal(value) ? Number(value) : value;
+    if (value === null || typeof value !== "object") return geometry && (scalar.has(key) || stackup && stackupScalar.has(key)) && U.isDecimal(value) ? Number(value) : value;
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
       if (geometry && key === "rotation") return decodeVector(value, U.degrees);
-      const nextStackup = stackup || STACKUP_OWNERS.has(key);
-      const folds = geometry && stackup && key === "bends";
-      const n = value.length, out = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const result = decode(value[i], "", false, geometry, undefined, nextStackup, false);
-        out[i] = folds ? decodeFold(value[i], result) : result;
-      }
+      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) { const res = decode(value[i], "", false, geometry, undefined, nextStackup, false); out[i] = folds ? decodeFold(value[i], res) : res; }
       return out;
     }
     const keys = Object.keys(value);
@@ -176,168 +106,17 @@ globalThis.WaffleFormat2Values = (() => {
       if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry, omit, stackup, isRoot);
     }
     const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1);
-    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.sweep === "number";
-    const result = {};
+    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.sweep === "number", result = {};
     for (let i = 0; i < keys.length; i++) {
-      const name = keys[i];
-      if (omit?.has(name) || arc && (name === "start" || name === "sweep")) continue;
+      const name = keys[i]; if (omit?.has(name) || arc && (name === "start" || name === "sweep")) continue;
       const part = decode(value[name], name, false, geometry, undefined, nextStackup, false);
-      // JSON properties are data even when the normal object prototype defines a setter.
-      if (name === "__proto__") Object.defineProperty(result, name, {value: part, writable: true, enumerable: true, configurable: true});
-      else result[name] = part;
+      if (name === "__proto__") Object.defineProperty(result, name, {value: part, writable: true, enumerable: true, configurable: true}); else result[name] = part;
     }
-    if (arc) {
-      result.start = U.degrees(value.start);
-      result.end = U.degrees((value.start + value.sweep + TURN) % TURN);
-      result.ccw = value.sweep > 0;
-    }
+    if (arc) { result.start = U.degrees(value.start); result.end = U.degrees((value.start + value.sweep + TURN) % TURN); result.ccw = value.sweep > 0; }
     return result;
   }
-  const AT = [["at", 0], ["at", 1]];
-  function point(x, y, onResidual) {
-    return [physical(x, "length", AT[0], onResidual), physical(y, "length", AT[1], onResidual)];
-  }
-  const FALLBACK = Symbol("quantize-fallback");
-  const isPlainObj = v => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
-  function quantizeLength(value, path, onResidual) {
-    if (!Number.isFinite(value)) return FALLBACK;
-    const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
-    if (Number.isSafeInteger(exact) && U.mm(exact) === value) return value || 0;
-    if (onResidual?.bailOnResidual) return FALLBACK;
-    return U.mm(physical(value, "length", path, onResidual));
-  }
-  function quantizeVector(value, kind, path, onResidual, repair, depth) {
-    if (depth > 512) return FALLBACK;
-    for (let i = 0, n = value.length; i < n; i++) {
-      const part = value[i];
-      if (typeof part === "number") {
-        if (!Number.isFinite(part)) return FALLBACK;
-        let next;
-        if (kind === "length") {
-          const scaled = part * U.NM_PER_MM, exact = Math.round(scaled);
-          if (Number.isSafeInteger(exact) && U.mm(exact) === part) next = part || 0;
-          else {
-            if (onResidual?.bailOnResidual) return FALLBACK;
-            path.push(i); next = U.mm(physical(part, "length", path, onResidual)); path.pop();
-          }
-        } else {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(part, "angle");
-            if (r.residual) return FALLBACK;
-            next = U.degrees(r.value);
-          } else {
-            path.push(i); next = U.degrees(physical(part, "angle", path, onResidual)); path.pop();
-          }
-        }
-        if (!Object.is(next, part)) value[i] = next;
-      } else if (Array.isArray(part)) {
-        path.push(i);
-        const r = quantizeVector(part, kind, path, onResidual, repair, depth + 1);
-        path.pop();
-        if (r === FALLBACK) return FALLBACK;
-      } else if (typeof part === "string") {
-        const s = repair(part);
-        if (s !== part) value[i] = s;
-      } else if (part !== null && typeof part !== "boolean") {
-        return FALLBACK;
-      }
-    }
-    return value;
-  }
-  // Single-pass in-place equivalent of asRead(live, decode(F.written(encode(live)))).
-  // Returns FALLBACK for exotic inputs (x- keys, $number/$literal, __proto__, stackup bends,
-  // non-plain objects, non-finite numbers, or depth > 512) so callers fall back to the full codec.
-  function quantize(value, key = "", path = [], onResidual, repair, geometry = true, stackup = false, depth = 0, omit = null) {
-    if (depth > 512) return FALLBACK;
-    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return FALLBACK;
-    if (typeof value === "number") {
-      if (!Number.isFinite(value)) return FALLBACK;
-      if (geometry) {
-        if (lengths.has(key)) return quantizeLength(value, path, onResidual);
-        if (clockwise.has(key)) {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(value, "clockwise");
-            if (r.residual) return FALLBACK;
-            return U.degrees((TURN - r.value) % TURN) || 0;
-          }
-          return U.degrees((TURN - physical(value, "clockwise", path, onResidual)) % TURN) || 0;
-        }
-        if (key === "sweep" || key === "bendAngle") {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(value, "sweep");
-            if (r.residual) return FALLBACK;
-            return U.degrees(r.value);
-          }
-          return U.degrees(physical(value, "sweep", path, onResidual));
-        }
-        if (scalar.has(key) || (stackup && stackupScalar.has(key))) return Number(U.decimal(value));
-      }
-      return Number.isSafeInteger(value) ? value || 0 : Number(U.decimal(value));
-    }
-    if (typeof value === "string") return repair(value);
-    if (value === null || typeof value === "boolean") return value;
-    if (typeof value !== "object") return FALLBACK;
-    if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, repair, depth);
-      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, repair, depth);
-      if (geometry && stackup && key === "bends") return FALLBACK;
-      const nextStackup = stackup || STACKUP_OWNERS.has(key);
-      for (let i = 0, n = value.length; i < n; i++) {
-        const part = value[i];
-        path.push(i);
-        const next = quantize(part, "", path, onResidual, repair, geometry, nextStackup, depth + 1);
-        path.pop();
-        if (next === FALLBACK) return FALLBACK;
-        if (!Object.is(next, part)) value[i] = next;
-      }
-      return value;
-    }
-    if (!isPlainObj(value) || reserved(value) || Object.hasOwn(value, "__proto__")) return FALLBACK;
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
-    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
-    const keys = Object.keys(value);
-    for (let i = 0; i < keys.length; i++) {
-      const name = keys[i];
-      if (omit?.has(name)) continue;
-      if (repair(name) !== name) return FALLBACK;
-      const part = value[name];
-      if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      path.push(name);
-      const next = quantize(part, name, path, onResidual, repair, geometry, nextStackup, depth + 1);
-      path.pop();
-      if (next === FALLBACK) return FALLBACK;
-      if (!Object.is(next, part)) value[name] = next;
-    }
-    if (arc) {
-      if (!Number.isFinite(value.start) || !Number.isFinite(value.end)) return FALLBACK;
-      const direction = value.ccw ? 1 : -1;
-      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-      if (onResidual?.bailOnResidual) {
-        const rs = U.quantity(value.start, "angle"), rw = U.quantity(direction * turn, "sweep");
-        if (rs.residual || rw.residual) return FALLBACK;
-        value.start = U.degrees(rs.value);
-        value.end = U.degrees((rs.value + rw.value + TURN) % TURN);
-        value.ccw = rw.value > 0;
-        return value;
-      }
-      path.push("start"); const qStart = physical(value.start, "angle", path, onResidual); path.pop();
-      path.push("sweep"); const qSweep = physical(direction * turn, "sweep", path, onResidual); path.pop();
-      value.start = U.degrees(qStart);
-      value.end = U.degrees((qStart + qSweep + TURN) % TURN);
-      value.ccw = qSweep > 0;
-    }
-    return value;
-  }
-  function quantizePoint(item, onResidual) {
-    const qx = quantizeLength(item.x, AT[0], onResidual), qy = quantizeLength(item.y, AT[1], onResidual);
-    if (qx === FALLBACK || qy === FALLBACK) return FALLBACK;
-    if (!Object.is(qx, item.x)) item.x = qx;
-    if (!Object.is(qy, item.y)) item.y = qy;
-    return true;
-  }
-  const decodeFields = (value, omit) => decode(value, "", false, true, omit);
-  const encodeOpaque = value => encode(value, "", [], undefined, false);
-  const decodeOpaque = value => decode(value, "", false, false);
-  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, quantizePoint, FALLBACK});
+  const point = (x, y, onResidual) => [physical(x, "length", AT[0], onResidual), physical(y, "length", AT[1], onResidual)];
+  return Object.freeze({encode, decode, decodeFields: (v, omit) => decode(v, "", false, true, omit),
+    encodeOpaque: v => encode(v, "", [], undefined, false), decodeOpaque: v => decode(v, "", false, false),
+    point, nativeField});
 })();

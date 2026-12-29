@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 
 namespace Waffle.Windows
@@ -49,13 +50,263 @@ namespace Waffle.Windows
                 return identity == null ? null : FolderFormat.Sha(System.Text.Encoding.UTF8.GetBytes(identity));
             }
         }
-        internal Map Info => new Map { ["grant"] = token, ["manifest"] = Manifest, ["name"] = Path.GetFileName(disk.Root), ["draftScope"] = DraftScope };
+        internal Map Info => new Map { ["grant"] = token, ["manifest"] = Manifest, ["name"] = Path.GetFileName(disk.Root).Normalize(NormalizationForm.FormC), ["draftScope"] = DraftScope };
         readonly bool standalone;
-        internal FolderProject(IFolderPlatform platform, string root, string manifest, Action<string> checkpoint = null, bool standalone = false)
+        internal readonly bool ReadOnly;
+        internal FolderProject(IFolderPlatform platform, string root, string manifest, Action<string> checkpoint = null, bool standalone = false, bool readOnly = false)
         {
             disk = new FolderStorage(platform, root, manifest, standalone);
             this.standalone = standalone;
+            this.ReadOnly = readOnly;
             this.checkpoint = checkpoint ?? (_ => { });
+        }
+        void RequireWritable()
+        {
+            if (ReadOnly) throw new HostError("This folder grant is read-only.", "no-access");
+        }
+        static string ExactChildEntry(string directory, string name, bool ignoreCase = false)
+        {
+            try
+            {
+                var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                string match = null;
+                foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    var n = Path.GetFileName(entry);
+                    if (!n.IsNormalized(NormalizationForm.FormC) || !string.Equals(n, name, comparison)) continue;
+                    if (!ignoreCase) return n;
+                    if (match != null) throw new HostError("The child project path is ambiguous.", "no-access");
+                    match = n;
+                }
+                return match;
+            }
+            catch (HostError) { throw; }
+            catch (UnauthorizedAccessException) { throw new HostError("Permission denied opening the child project.", "no-access"); }
+            catch (DirectoryNotFoundException) { throw new HostError("The child project folder was not found.", "not-found"); }
+            catch (IOException) { throw new HostError("The child project folder could not be opened.", "no-access"); }
+        }
+        static FileAttributes ChildAttributes(string fullPath, string missingMessage)
+        {
+            try { return File.GetAttributes(fullPath); }
+            catch (UnauthorizedAccessException) { throw new HostError("Permission denied opening the child project.", "no-access"); }
+            catch (FileNotFoundException) { throw new HostError(missingMessage, "not-found"); }
+            catch (DirectoryNotFoundException) { throw new HostError(missingMessage, "not-found"); }
+            catch (IOException) { throw new HostError("The child project could not be opened.", "no-access"); }
+        }
+        Stream OpenChildManifestFile(string fullPath)
+        {
+            try { return disk.Platform.OpenRegular(fullPath); }
+            catch (UnauthorizedAccessException) { throw new HostError("Permission denied opening the child project manifest.", "no-access"); }
+            catch (HostError e) { throw new HostError(e.Message, e.Code ?? "no-access"); }
+            catch (FileNotFoundException) { throw new HostError("The child project manifest was not found.", "not-found"); }
+            catch (DirectoryNotFoundException) { throw new HostError("The child project manifest was not found.", "not-found"); }
+            catch (IOException) { throw new HostError("The child project manifest could not be opened.", "no-access"); }
+        }
+        internal FolderProject OpenChild(string relativePath, string expectedProjectId)
+        {
+            if (ReadOnly) throw new HostError("A child folder grant cannot open another child project.", "no-access");
+            string expectedId = FolderFormat.ChildProjectId(expectedProjectId);
+            string[] parts = FolderFormat.ChildPath(relativePath);
+            string parentId;
+            lock (gate)
+            {
+                CheckOpen();
+                parentId = projectId;
+                if (parentId == null)
+                {
+                    try
+                    {
+                        using (var file = disk.Open(Manifest))
+                        {
+                            var header = file == null ? null : FolderFormat.Header(file);
+                            if (FolderFormat.IsManifest(header)) parentId = FolderFormat.Text(header, "id");
+                        }
+                    }
+                    catch (Exception e) when (e is IOException || e is HostError || e is UnauthorizedAccessException) { }
+                }
+            }
+            if (parts.Length == 1 && parts[0].EndsWith(".waffle", StringComparison.Ordinal))
+            {
+                if (parts[0] == Manifest || (parentId != null && expectedId == parentId))
+                    throw new HostError("A project cannot open itself as a child.", "own-project");
+                throw new HostError("A child project must live in a subfolder below the parent project.", "no-access");
+            }
+            if (parentId != null && expectedId == parentId)
+                throw new HostError("A project cannot open itself as a child.", "own-project");
+            string[] dirParts;
+            string manifestName;
+            string lastPart = parts[parts.Length - 1];
+            if (lastPart.EndsWith(".waffle", StringComparison.Ordinal))
+            {
+                if (lastPart == ".waffle") throw new HostError("The child project path is not allowed.", "no-access");
+                dirParts = parts.Take(parts.Length - 1).ToArray();
+                manifestName = lastPart;
+            }
+            else
+            {
+                dirParts = parts;
+                manifestName = null;
+            }
+            using (var guards = new FolderHandleSet())
+            {
+                string current = disk.Root;
+                foreach (string part in dirParts)
+                {
+                    string exact = ExactChildEntry(current, part);
+                    if (exact == null) throw new HostError("The child project folder was not found.", "not-found");
+                    string next = Path.Combine(current, exact);
+                    var attr = ChildAttributes(next, "The child project folder was not found.");
+                    if ((attr & FileAttributes.ReparsePoint) != 0)
+                        throw new HostError("Symbolic links and reparse points are not allowed in a child project path.", "no-access");
+                    if ((attr & FileAttributes.Directory) == 0)
+                        throw new HostError("The child project folder was not found.", "not-found");
+                    try { guards.Add(disk.Platform.PinDirectory(next)); }
+                    catch (UnauthorizedAccessException) { throw new HostError("Permission denied opening the child project folder.", "no-access"); }
+                    catch (HostError e) { throw new HostError(e.Message, e.Code ?? "no-access"); }
+                    catch (DirectoryNotFoundException) { throw new HostError("The child project folder was not found.", "not-found"); }
+                    catch (FileNotFoundException) { throw new HostError("The child project folder was not found.", "not-found"); }
+                    catch (IOException) { throw new HostError("The child project folder could not be opened.", "no-access"); }
+                    current = next;
+                }
+                if (disk.Platform is IFolderDraftIdentity ids && ids.RecoveryIdentity(current) == ids.RecoveryIdentity(disk.Root))
+                    throw new HostError("A project cannot open itself as a child.", "own-project");
+                // An interrupted save in a child is never recovered (never write to a child); it counts as damaged.
+                // Probe .waffle/journal/active case-insensitively (rejecting ambiguity) for NTFS volumes.
+                string waffleEntry = ExactChildEntry(current, ".waffle", ignoreCase: true);
+                if (waffleEntry != null)
+                {
+                    string wafflePath = Path.Combine(current, waffleEntry);
+                    var wattr = ChildAttributes(wafflePath, "The child project folder changed while opening.");
+                    if ((wattr & FileAttributes.ReparsePoint) != 0)
+                        throw new HostError("Symbolic links and reparse points are not allowed in a child project.", "no-access");
+                    if ((wattr & FileAttributes.Directory) != 0)
+                    {
+                        IDisposable wafflePin;
+                        try { wafflePin = disk.Platform.PinDirectory(wafflePath); }
+                        catch (UnauthorizedAccessException) { throw new HostError("Permission denied inspecting the child project.", "no-access"); }
+                        catch (HostError e) { throw new HostError(e.Message, e.Code ?? "no-access"); }
+                        catch (IOException) { throw new HostError("The child project folder could not be inspected.", "no-access"); }
+                        using (wafflePin)
+                        {
+                            string journalEntry = ExactChildEntry(wafflePath, "journal", ignoreCase: true);
+                            if (journalEntry != null)
+                            {
+                                string journalPath = Path.Combine(wafflePath, journalEntry);
+                                var jattr = ChildAttributes(journalPath, "The child project folder changed while opening.");
+                                if ((jattr & FileAttributes.ReparsePoint) != 0)
+                                    throw new HostError("Symbolic links and reparse points are not allowed in a child project.", "no-access");
+                                if ((jattr & FileAttributes.Directory) != 0)
+                                {
+                                    IDisposable journalPin;
+                                    try { journalPin = disk.Platform.PinDirectory(journalPath); }
+                                    catch (UnauthorizedAccessException) { throw new HostError("Permission denied inspecting the child project.", "no-access"); }
+                                    catch (HostError e) { throw new HostError(e.Message, e.Code ?? "no-access"); }
+                                    catch (IOException) { throw new HostError("The child project folder could not be inspected.", "no-access"); }
+                                    using (journalPin)
+                                    {
+                                        if (ExactChildEntry(journalPath, "active", ignoreCase: true) != null)
+                                            throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (manifestName == null)
+                {
+                    var candidates = new List<string>();
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                    {
+                        var n = Path.GetFileName(entry);
+                        if (n.StartsWith(".", StringComparison.Ordinal) || !n.EndsWith(".waffle", StringComparison.Ordinal) ||
+                            !n.IsNormalized(NormalizationForm.FormC)) continue;
+                        candidates.Add(n);
+                        if (candidates.Count > 64) throw new HostError("The child folder contains too many project manifests.", "damaged");
+                    }
+                    var valid = new List<string>();
+                    bool sawAccess = false, sawNewer = false, sawBad = false;
+                    foreach (var name in candidates)
+                    {
+                        string full = Path.Combine(current, name);
+                        FileAttributes fattr;
+                        try { fattr = File.GetAttributes(full); }
+                        catch (UnauthorizedAccessException) { sawAccess = true; continue; }
+                        catch (IOException) { continue; }
+                        if ((fattr & FileAttributes.ReparsePoint) != 0) { sawAccess = true; continue; }
+                        if ((fattr & FileAttributes.Directory) != 0) continue;
+                        try
+                        {
+                            using (var stream = OpenChildManifestFile(full))
+                            {
+                                FolderFormat.ChildHeaderId(FolderFormat.Header(stream));
+                                valid.Add(name);
+                            }
+                        }
+                        catch (HostError e)
+                        {
+                            if (e.Code == "newer-format") sawNewer = true;
+                            else if (e.Code == "damaged") sawBad = true;
+                            else sawAccess = true;
+                        }
+                    }
+                    if (valid.Count == 1) manifestName = valid[0];
+                    else if (valid.Count > 1) throw new HostError("The child folder contains more than one Waffle project manifest.", "damaged");
+                    else if (sawAccess) throw new HostError("The child project manifest could not be accessed safely.", "no-access");
+                    else if (sawNewer) throw new HostError("The child project was saved by a newer Waffle.", "newer-format");
+                    else if (sawBad) throw new HostError("The child project manifest is damaged.", "damaged");
+                    else throw new HostError("The child folder contains no Waffle project manifest.", "not-found");
+                }
+                string exactManifest = ExactChildEntry(current, manifestName);
+                if (exactManifest == null) throw new HostError("The child project manifest was not found.", "not-found");
+                string manifestFull = Path.Combine(current, exactManifest);
+                var mattr = ChildAttributes(manifestFull, "The child project manifest was not found.");
+                if ((mattr & FileAttributes.ReparsePoint) != 0)
+                    throw new HostError("Symbolic links and reparse points are not allowed in a child project path.", "no-access");
+                if ((mattr & FileAttributes.Directory) != 0)
+                    throw new HostError("The child project manifest was not found.", "not-found");
+                string childId;
+                using (var stream = OpenChildManifestFile(manifestFull))
+                {
+                    childId = FolderFormat.ChildHeaderId(FolderFormat.Header(stream));
+                }
+                if (parentId != null && childId == parentId)
+                    throw new HostError("A project cannot open itself as a child.", "own-project");
+                if (childId != expectedId)
+                    throw new HostError("The child project has a different identifier than expected.", "wrong-project");
+                var child = new FolderProject(disk.Platform, current, exactManifest, readOnly: true);
+                try
+                {
+                    if (!child.Detect() || child.WorkspaceIdentity != childId)
+                        throw new HostError("The child project manifest changed while opening.", "no-access");
+                    return child;
+                }
+                catch { child.Dispose(); throw; }
+            }
+        }
+        internal static FolderProject OpenLocated(IFolderPlatform platform, string manifestPath, string expectedProjectId)
+        {
+            string expectedId = FolderFormat.ChildProjectId(expectedProjectId);
+            string root = Path.GetDirectoryName(manifestPath);
+            string manifestName = Path.GetFileName(manifestPath);
+            if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(manifestName))
+                throw new HostError("The located project folder is no longer available.", "not-found");
+            var project = new FolderProject(platform, root, manifestName, readOnly: true);
+            try
+            {
+                if (project.HasActive())
+                    throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
+                string childId;
+                using (var stream = platform.OpenRegular(manifestPath))
+                {
+                    childId = FolderFormat.ChildHeaderId(FolderFormat.Header(stream));
+                }
+                if (childId != expectedId)
+                    throw new HostError("The child project has a different identifier than expected.", "wrong-project");
+                if (!project.Detect() || project.WorkspaceIdentity != childId)
+                    throw new HostError("The child project manifest changed while opening.", "no-access");
+                return project;
+            }
+            catch { project.Dispose(); throw; }
         }
         internal static string SelectedManifest(IFolderPlatform platform, string root)
         {
@@ -110,6 +361,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 using (disk.Barrier(false))
                 using (var file = disk.Open(Manifest))
                 {
@@ -126,11 +378,21 @@ namespace Waffle.Windows
             state = e is FolderConflict ? "conflict" : "recoveryPending";
         }
         void CheckOpen() { if (closing) throw new HostError("The folder project has closed."); }
+        internal bool HasActive()
+        {
+            lock (gate)
+            {
+                CheckOpen();
+                using (var reader = disk.Barrier(false))
+                    return disk.Spelling(disk.Active) != null;
+            }
+        }
         internal void Recover()
         {
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 bool active;
                 using (var reader = disk.Barrier(false))
                 {
@@ -518,6 +780,7 @@ namespace Waffle.Windows
             apply = null;
             lock (gate)
             {
+                RequireWritable();
                 CheckOpen();
                 if (applying || leases.Count != 0) throw new HostError("A project read or save is still in progress.");
                 if (FolderFormat.Text(request, "manifest") != Manifest || !(FolderFormat.Get(request, "plan") is List<object> plan) ||

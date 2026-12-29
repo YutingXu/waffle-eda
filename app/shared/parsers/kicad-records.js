@@ -3,6 +3,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../geo
 // The KiCad codec the importers (import-kicad.js, library-import-kicad.js) and the writers (kicad-export.js,
 // kicad-footprint.js, kicad-schematic.js, kicad-library-export.js) share: records, string escapes, angles,
 // layer names, parametric pads, pin types and styles, and the UUIDs of written objects.
+if (!globalThis.WaffleUUID && typeof require === "function") require("../encoding-crypto/uuid-v7.js");
 globalThis.WaffleKiCadRecords = (() => {
   const KICAD_MAX = 2147.483647; // 32-bit nanometre coordinate limit
   const enc = new TextEncoder();
@@ -92,40 +93,8 @@ globalThis.WaffleKiCadRecords = (() => {
   const stripOverbar = s => String(s ?? "").replace(/~\{([^}]*)\}/g, "$1");
   const plain = s => stripOverbar(unescapeString(s));
 
-  // ---------------------------------------------------------------- deterministic UUIDv5
-  // Waffle namespace UUID: 2777f222-749b-4685-a1d8-4996d0fa5821.
-  // Reused SHA-1 buffers for high-throughput deterministic export across board, schematic, and library writers.
-  const UUID_NAMESPACE = Uint8Array.from([0x27, 0x77, 0xf2, 0x22, 0x74, 0x9b, 0x46, 0x85, 0xa1, 0xd8, 0x49, 0x96, 0xd0, 0xfa, 0x58, 0x21]);
-  const W = new Int32Array(80);
-  const HEX = Array.from({length: 256}, (_, i) => (i < 16 ? "0" : "") + i.toString(16));
-  let block = new Uint8Array(128), blockView = new DataView(block.buffer);
-  const byteHex = (v, s) => HEX[(v >>> s) & 255];
-  function uid(name) {
-    const text = enc.encode(String(name ?? "")), length = 16 + text.length, size = Math.ceil((length + 9) / 64) * 64;
-    if (block.length < size) { block = new Uint8Array(size * 2); blockView = new DataView(block.buffer); }
-    const input = block, view = blockView;
-    input.fill(0, 0, size);
-    input.set(UUID_NAMESPACE);
-    input.set(text, 16);
-    input[length] = 128;
-    view.setUint32(size - 4, length * 8);
-    let h0 = 0x67452301, h1 = 0xefcdab89 | 0, h2 = 0x98badcfe | 0, h3 = 0x10325476, h4 = 0xc3d2e1f0 | 0;
-    const w = W;
-    for (let p = 0; p < size; p += 64) {
-      for (let i = 0; i < 16; i++) w[i] = view.getInt32(p + i * 4);
-      for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = (x << 1) | (x >>> 31); }
-      let a = h0, b = h1, c = h2, d = h3, e = h4, t = 0;
-      for (let i = 0; i < 20; i++) { t = (((a << 5) | (a >>> 27)) + ((b & c) | (~b & d)) + e + 0x5a827999 + w[i]) | 0; e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t; }
-      for (let i = 20; i < 40; i++) { t = (((a << 5) | (a >>> 27)) + (b ^ c ^ d) + e + 0x6ed9eba1 + w[i]) | 0; e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t; }
-      for (let i = 40; i < 60; i++) { t = (((a << 5) | (a >>> 27)) + ((b & c) | (b & d) | (c & d)) + e + 0x8f1bbcdc + w[i]) | 0; e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t; }
-      for (let i = 60; i < 80; i++) { t = (((a << 5) | (a >>> 27)) + (b ^ c ^ d) + e + 0xca62c1d6 + w[i]) | 0; e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t; }
-      h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
-    }
-    return byteHex(h0, 24) + byteHex(h0, 16) + byteHex(h0, 8) + byteHex(h0, 0) + "-" +
-      byteHex(h1, 24) + byteHex(h1, 16) + "-" + HEX[((h1 >>> 8) & 15) | 80] + byteHex(h1, 0) + "-" +
-      HEX[((h2 >>> 24) & 63) | 128] + byteHex(h2, 16) + "-" +
-      byteHex(h2, 8) + byteHex(h2, 0) + byteHex(h3, 24) + byteHex(h3, 16) + byteHex(h3, 8) + byteHex(h3, 0);
-  }
+  // ---------------------------------------------------------------- deterministic UUIDv5 (owned by WaffleUUID.v5)
+  const uid = name => globalThis.WaffleUUID.v5(name);
 
   // ---------------------------------------------------------------- bidirectional layer tables
   const TECH_LAYERS = Object.freeze([
@@ -369,8 +338,50 @@ globalThis.WaffleKiCadRecords = (() => {
     return "";
   }
 
+  // ---------------------------------------------------------------- 3D models of a footprint
+  // The (model ...) records of a footprint (board file, library file) -> {kept: {model3d, bodyModels}, rows}. The first is the
+  // footprint's model3d, {file, link?, offset, rotation, scale?, hidden?}; the others are in model3d.more, each with its own pose, and name their
+  // files in bodyModels by modelId. A STEP twin of a VRML file is preferred, as Waffle reads STEP. KiCad turns a model the
+  // other way round (geometry.js affine3D.pose). rows: what became of each record, for the import report.
+  function readModels(nodes) {
+    const {one, num, flag} = globalThis.WaffleSexpr, rows = [], models = [], files = new Map();
+    for (const node of nodes) {
+      const name = typeof node[1] === "string" ? node[1].trim() : "";
+      if (!name) { rows.push({node, model: null, reason: "There is no filename for the model."}); continue; }
+      const xyz = (head, f = 1) => { const k = one(one(node, head), "xyz"); return k ? [1, 2, 3].map(i => r4(num(k[i]) * f)) : null; };
+      const scale = xyz("scale"), model = {...modelPath(name), offset: xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation: xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], source: "kicad"};
+      if (scale?.some(v => Math.abs(v - 1) > 1e-6)) model.scale = scale;
+      if (flag(node, "hide")) model.hidden = true;
+      models.push(model);
+      const opacity = one(node, "opacity"), changed = [
+        /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." : !model.link && !model.file.startsWith("${") && LOCAL.test(name) && /[\\/]/.test(name) && "Only the file name is kept of a path outside KiCad's model folders and the project.",
+        /\.wrl$/i.test(name) && "The VRML reference points to a STEP file with the same basename.",
+        opacity && num(opacity[1]) !== 1 && "The opacity of the model is not kept.",
+        scale?.some(v => v < 0) && "KiCad mirrors the model with its negative scale. Waffle shows it at its own size in that direction."];
+      rows.push({node, model, reason: changed.filter(Boolean).join(" ") || undefined});
+    }
+    const [first, ...others] = models;
+    if (others.length) first.more = others.map(({file, link, source, ...pose}) => {
+      const key = link || file;
+      if (!files.has(key)) files.set(key, {id: "kicad-model-" + (files.size + 2), file, ...(link && {link})});
+      return {modelId: files.get(key).id, ...pose};
+    });
+    return {kept: {...(first && {model3d: first}), ...(files.size && {bodyModels: [...files.values()]})}, rows};
+  }
+  // The file of a model: its name, and the way to it from a folder KiCad has a variable for (link). A path through KiCad's own
+  // model folders is the name itself, which every Waffle keeps. A path without a variable is KiCad's from the project folder,
+  // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
+  const LOCAL = /^[\\/]|^~|:/;
+  function modelPath(name) {
+    const path = name.replace(/\\/g, "/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
+    if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
+    if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
+    if (LOCAL.test(path)) return {file};
+    return {file, link: (/^[^/]+\.3dshapes\//i.test(path) ? "${KISYS3DMOD}/" : "${KIPRJMOD}/") + path.replace(/^(\.\/)+/, "")};
+  }
+
   return Object.freeze({
-    KICAD_MAX,
+    KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
     lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,

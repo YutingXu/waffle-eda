@@ -19,6 +19,7 @@ namespace Waffle.Windows
         static readonly Regex Device = new Regex(@"^(CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Hash = new Regex("^[0-9a-f]{64}\\z", RegexOptions.CultureInvariant);
         static readonly Regex Model = new Regex(@"^models/[0-9a-f]{64}\.[a-z0-9]{1,16}\.gz\z");
+        static readonly Regex NewerMajor = new Regex(@"^(?:[3-9]|[1-9][0-9]+)\.[0-9]+\z", RegexOptions.CultureInvariant);
         static readonly string[] DocumentFileSuffixes = { ".wsch", ".wpcb", ".wdraw", ".wpanel", ".wlib" };
         internal static HostError Invalid(string detail) => new HostError("Invalid folder project " + detail + ".");
         internal static object Get(Map map, string key) => map.TryGetValue(key, out var value) ? value : null;
@@ -61,6 +62,61 @@ namespace Waffle.Windows
                     throw Invalid("document filename used as a directory");
             }
             return path;
+        }
+        internal static string[] ChildPath(string path)
+        {
+            HostError Refuse(string detail = "The child project path is not allowed.") => new HostError(detail, "no-access");
+            if (string.IsNullOrEmpty(path) || path.StartsWith("/", StringComparison.Ordinal) ||
+                path.IndexOf('\\') >= 0 || path.IndexOf(':') >= 0) throw Refuse();
+            try
+            {
+                if (Utf8.GetByteCount(path) > 4096 || !path.IsNormalized(NormalizationForm.FormC)) throw Refuse();
+            }
+            catch (EncoderFallbackException) { throw Refuse(); }
+            string[] parts = path.Split('/');
+            if (parts.Length > 64) throw Refuse();
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i];
+                if (part.Length == 0 || part.StartsWith(".", StringComparison.Ordinal) ||
+                    Utf8.GetByteCount(part) > 255 || part.EndsWith(".", StringComparison.Ordinal) ||
+                    part.EndsWith(" ", StringComparison.Ordinal) ||
+                    part.Any(c => char.IsControl(c) || "<>:\"\\|?*".IndexOf(c) >= 0) ||
+                    Device.IsMatch(part.Split('.')[0].TrimEnd(' '))) throw Refuse();
+                if (i < parts.Length - 1 && (DocumentFileSuffixes.Any(s => part.EndsWith(s, StringComparison.OrdinalIgnoreCase)) ||
+                    part.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)))
+                    throw Refuse("A native document path cannot be used as a directory.");
+            }
+            return parts;
+        }
+        internal static string ChildProjectId(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Any(char.IsControl)) throw new HostError("The child project identifier is invalid.", "no-access");
+            try
+            {
+                if (Utf8.GetByteCount(s) > 1024) throw new HostError("The child project identifier is invalid.", "no-access");
+            }
+            catch (EncoderFallbackException) { throw new HostError("The child project identifier is invalid.", "no-access"); }
+            return s;
+        }
+        internal static string ChildHeaderId(Map header)
+        {
+            if (header == null || Text(header, "kind") != "project")
+                throw new HostError("The child project manifest is damaged.", "damaged");
+            string id = Text(header, "id");
+            if (string.IsNullOrEmpty(id) || id.Any(char.IsControl))
+                throw new HostError("The child project manifest is damaged.", "damaged");
+            try
+            {
+                if (Utf8.GetByteCount(id) > 1024) throw new HostError("The child project manifest is damaged.", "damaged");
+            }
+            catch (EncoderFallbackException) { throw new HostError("The child project manifest is damaged.", "damaged"); }
+            string version = Text(header, "formatVersion");
+            if (version != null && NewerMajor.IsMatch(version))
+                throw new HostError("The child project was saved by a newer Waffle.", "newer-format");
+            if (!IsVersion2(header))
+                throw new HostError("The child project manifest is damaged.", "damaged");
+            return id;
         }
         internal static bool IsAsset(string path) => path.StartsWith("assets/", StringComparison.Ordinal) && IsDigest(path.Substring(7));
         internal static string ImmutableDigest(string path)

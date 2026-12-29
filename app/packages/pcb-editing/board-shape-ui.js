@@ -108,8 +108,14 @@ globalThis.WaffleBoardShapeUI = (() => {
     wrap.append(c, elIn(d, "span", label));
     return {wrap, input: c};
   }
-  // Preview: dark CAD board preview with dimensions, holes, extra paths, and gap markers.
-  function preview(host, o = {}) {
+  // The facts of an outline, as property rows.
+  const factRows = (shape, u) => {
+    const s = Shape.describe(shape);
+    return !s ? [] : [["Size", u.fmt(s.width) + " × " + u.fmt(s.height)], ["Area", u.area(s.area)], ["Perimeter", u.fmt(s.perimeter)], ["Cutouts", String(s.cutouts)], ["Arcs", String(s.arcs)]]
+      .map(([k, v]) => WaffleUIKit.propRow(k, v));
+  };
+  // Preview: dark CAD board preview with holes, extra paths and gap markers; the line under it gives the board's size on every tab.
+  function drawPreview(host, o) {
     const d = host?.ownerDocument || document;
     host.replaceChildren();
     const hd = elIn(d, "div", null, "ui-workspace-stage-hd");
@@ -120,7 +126,8 @@ globalThis.WaffleBoardShapeUI = (() => {
       hd.append(bd);
     }
     const frame = elIn(d, "div", null, "ui-cad-well bsh-cad-frame");
-    host.append(hd, frame);
+    const caption = elIn(d, "p", [o.shape && summaryText(o.shape, o.u), o.caption].filter(Boolean).join(" · "), "bsh-caption");
+    host.append(hd, frame, caption);
     let b = o.bounds || (o.shape ? bounds(o.shape) : null);
     if (o.holes?.length && b) for (const h of o.holes) b = [Math.min(b[0], h.x - h.d), Math.min(b[1], h.y - h.d), Math.max(b[2], h.x + h.d), Math.max(b[3], h.y + h.d)];
     if (!b) { frame.append(elIn(d, "p", o.empty || "Nothing to preview.", "ui-empty bsh-empty")); return; }
@@ -151,12 +158,6 @@ globalThis.WaffleBoardShapeUI = (() => {
       svIn(d, "line", {class: "bsh-origin", x1: f(b[0]), y1: f(b[3] - cr * 1.4), x2: f(b[0]), y2: f(b[3] + cr * 1.4), "vector-effect": "non-scaling-stroke"})
     );
     frame.append(svg);
-    if (o.u && o.shape) {
-      const desc = Shape.describe(o.shape);
-      if (desc) host.append(elIn(d, "p", o.u.fmt(desc.width) + " × " + o.u.fmt(desc.height) + " · " + o.u.area(desc.area) + (o.caption ? " — " + o.caption : ""), "bsh-caption"));
-    } else if (o.caption) {
-      host.append(elIn(d, "p", o.caption, "bsh-caption"));
-    }
   }
   function summaryText(shape, u) {
     const s = Shape.describe(shape);
@@ -183,9 +184,9 @@ globalThis.WaffleBoardShapeUI = (() => {
     block.append(WaffleUIKit.section("Dimensions", {},
       lengthField(u, b[2] - b[0], "Width", v => commit({width: v}), {positive: true, error: say, doc: d}).wrap,
       lengthField(u, b[3] - b[1], "Height", v => commit({height: v}), {positive: true, error: say, doc: d}).wrap,
-      lengthField(u, ll()[0], "X", v => { const p = fromUser(doc, [v, ll()[1]]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left X", error: say, doc: d}).wrap,
-      lengthField(u, ll()[1], "Y", v => { const p = fromUser(doc, [ll()[0], v]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left Y", error: say, doc: d}).wrap,
-      ...(opt.compact ? [] : [elIn(d, "p", "X and Y place the lower-left corner" + (doc.origin ? ", relative to the board origin with Y up." : "."), "bsh-note")])));
+      lengthField(u, ll()[0], "Lower-left X", v => { const p = fromUser(doc, [v, ll()[1]]); commit({x: p[0], y: p[1]}); }, {error: say, doc: d}).wrap,
+      lengthField(u, ll()[1], "Lower-left Y", v => { const p = fromUser(doc, [ll()[0], v]); commit({x: p[0], y: p[1]}); }, {error: say, doc: d}).wrap,
+      ...(opt.compact || !doc.origin ? [] : [elIn(d, "p", "X and Y are relative to the board origin, with Y up.", "bsh-note")])));
     // Corners: one row each, its style and its size side by side in the value column.
     const names = {tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right"};
     const cur = params?.corners || {tl: {style: "sharp", size: 0}, tr: {style: "sharp", size: 0}, bl: {style: "sharp", size: 0}, br: {style: "sharp", size: 0}};
@@ -257,7 +258,6 @@ globalThis.WaffleBoardShapeUI = (() => {
       origin.push(lengthField(u, at[0], "X", v => { at[0] = v; }, {aria: "Origin X in design coordinates", error: say, doc: d}).wrap, y);
     }
     block.append(WaffleUIKit.section("Board origin", {}, ...origin));
-    if (!opt.compact) block.append(elIn(d, "p", summaryText(shape, u), "bsh-summary-line"));
   }
 
   const LAYER_CHOICES = Array.from({length: 16}, (_, i) => i ? "Mechanical " + (i + 1) : "Mechanical");
@@ -306,7 +306,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         sctx.setBadge(docBadge);
 
         const tabs = bel("div", null, "ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
-        const message = bel("div", null, "bsh-message", {role: "status", "aria-live": "polite"});
+        const message = WaffleUIKit.statusLine("", {doc: tDoc()}); message.classList.add("bsh-message");
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : bel("div");
         const footStart = bel("div", null, "ui-split-foot-start"); footStart.append(message);
         const actions = bel("div", null, "work-actions ui-split-foot-end"), primary = bbtn("Apply", () => run(), "bsh-primary");
@@ -317,19 +317,12 @@ globalThis.WaffleBoardShapeUI = (() => {
 
         const T = {}, buttons = {}, panels = {};
         let tab = null, pendingTab = 0;
-        const syncFooter = () => { sctx.setFooterHidden(primary.hidden && !message.childNodes.length); };
+        const IDLE = "Changes apply at once."; // a tab without a button of its own
         const say = (text, kind) => {
-          message.replaceChildren(); message.dataset.kind = kind || "";
-          message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message";
-          if (kind === "error") {
-            message.dataset.tone = "danger";
-            if (text) message.append(bel("span", null, "ui-dot", {"data-tone": "danger", "aria-hidden": "true"}), bel("div", text, "ui-notice-text"));
-          } else {
-            delete message.dataset.tone;
-            if (text) message.append(bel("span", text));
-          }
-          if (tab) syncFooter();
+          message.querySelector(".ui-status-text").textContent = text || (tab && !primary.textContent ? IDLE : "");
+          if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone;
         };
+        const preview = (view, o) => drawPreview(view, {...o, u});
         const refreshHead = () => { docBadge.textContent = live().name || "Board"; };
         const def = (id, label, action, buildFn) => { T[id] = {label, action, build: buildFn, built: false}; };
         function select(id) {
@@ -353,9 +346,9 @@ globalThis.WaffleBoardShapeUI = (() => {
         const syncPrimary = () => {
           const lbl = T[tab]?.api?.actionLabel ? T[tab].api.actionLabel() : (T[tab]?.action || "");
           primary.textContent = lbl;
-          primary.hidden = !lbl;
+          primary.style.visibility = lbl ? "" : "hidden"; // a tab without one keeps its room, so the stage has one size on every tab
           primary.disabled = !lbl || !!T[tab]?.api?.disabled?.();
-          syncFooter();
+          if (["", IDLE].includes(message.textContent)) say("");
         };
         // The tool follows undo and document switches, but a single Apply belongs to one tab and board.
         async function run() {
@@ -383,30 +376,21 @@ globalThis.WaffleBoardShapeUI = (() => {
         def("define", "Define from selection", "Define board shape", panel => {
           const {form, view} = split(panel);
           const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, limit: null, result: null};
-          const intro = bel("p", "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts.", "bsh-note");
-          const rows = bel("div");
           const fromSel = bChoice("Use", [["auto", "Courtyard, else body"], ["courtyard", "Courtyard"], ["body", "Body / assembly"]], st.from, v => { st.from = v; analyse(); });
           const src = bChoice("Source", [["primitives", "Selected primitives"], ["component", "Selected component"]], st.source, v => { st.source = v; fromRow.hidden = v !== "component"; analyse(); });
           const srcRow = bel("label", null, "ui-prop-row"); srcRow.append(bel("span", "Source"), src.select);
           const fromRow = bel("label", null, "ui-prop-row"); fromRow.append(bel("span", "Use"), fromSel.select); fromRow.hidden = true;
           const tolFld = bLength(u, st.tol, "Endpoint tolerance", v => { st.tol = v; analyse(); }, {positive: true, error: say});
           const tolRow = tolFld.wrap;
-          const arcSwitch = bel("input", null, "ui-switch", {type: "checkbox", role: "switch"}); arcSwitch.checked = st.fit;
-          arcSwitch.onchange = () => { st.fit = arcSwitch.checked; analyse(); };
-          const arcRow = bel("label", null, "ui-switch-row"); arcRow.append(bel("span", "Recognise tessellated arcs"), arcSwitch);
-          rows.append(srcRow, fromRow, tolRow, arcRow);
-          const result = bel("div", null, "bsh-result");
-          form.append(intro, rows, result);
+          const arcRow = checkRow("Recognise tessellated arcs", st.fit, v => { st.fit = v; analyse(); });
+          form.append(WaffleUIKit.section("New outline from", {note: "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts."},
+            srcRow, fromRow, tolRow, WaffleUIKit.propRow("", arcRow)));
+          const result = bel("div");
+          form.after(result);
           function showCurrentOutline(noticeText) {
-            const notice = bel("div", null, "ui-notice bsh-warn", {"data-tone": "info"});
-            notice.append(bel("span", null, "ui-dot", {"data-tone": "info", "aria-hidden": "true"}), bel("div", noticeText, "ui-notice-text"));
-            result.append(notice);
             const cur = current(live());
-            const desc = cur ? Shape.describe(cur) : null;
-            if (desc) {
-              result.append(WaffleUIKit.section("Current outline", {actions: [WaffleUIKit.badge(WaffleI18n.plural(cur.contour?.length || 0, "edge"))]},
-                WaffleUIKit.propRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), WaffleUIKit.propRow("Area", u.area(desc.area)), WaffleUIKit.propRow("Cutouts", String(desc.cutouts))));
-            }
+            result.append(WaffleUIKit.section("Current outline", cur ? {actions: [WaffleUIKit.badge(WaffleI18n.plural(cur.contour?.length || 0, "edge"))]} : {},
+              WaffleUIKit.notice({tone: "info", text: noticeText, doc: tDoc()}), ...(cur ? factRows(cur, u) : [])));
             preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
           }
           // (Each analysis is new: it is shown at once, with the limit that is being typed.)
@@ -423,19 +407,16 @@ globalThis.WaffleBoardShapeUI = (() => {
                 if (!ids.length) { showCurrentOutline("Select lines or arcs on the board canvas to preview a new outline. Current shape is shown on the right."); syncPrimary(); return; }
                 st.result = WaffleBoardShapeSources.fromItems(live(), ids, {tolerance: st.tol, fitArcs: st.fit, closeGaps: st.closeGaps});
               }
-            } catch (e) { result.append(bel("p", e.message, "ui-notice bsh-warn", {"data-tone": "danger"})); preview(view, {shape: current(live()), u, badge: "Current outline", empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
-            const r = st.result, dl = bel("dl", null, "bsh-facts");
-            const fact = (k, v) => dl.append(bel("dt", k), bel("dd", v));
-            if (r.segments != null) fact("Primitives", String(r.segments));
-            if (r.from) fact("Outline from", r.from === "extents" ? "footprint extents" : r.from);
-            fact("Closed loops", String(r.loops));
-            if (r.shape) { const s = Shape.describe(r.shape); fact("Size", u.fmt(s.width) + " × " + u.fmt(s.height)); fact("Area", u.area(s.area)); fact("Perimeter", u.fmt(s.perimeter)); fact("Cutouts", String(s.cutouts)); fact("Arcs", String(s.arcs)); }
-            result.append(dl);
-            for (const w of r.warnings || []) result.append(bel("p", w, "ui-notice bsh-warn", {"data-tone": "warning"}));
+            } catch (e) { result.append(WaffleUIKit.notice({tone: "danger", text: e.message, doc: tDoc()})); preview(view, {shape: current(live()), badge: "Current outline", empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
+            const r = st.result, fact = (k, v) => WaffleUIKit.propRow(k, v);
+            const found = WaffleUIKit.section("New outline", {}, ...(r.segments != null ? [fact("Primitives", String(r.segments))] : []),
+              ...(r.from ? [fact("Outline from", r.from === "extents" ? "footprint extents" : r.from)] : []), fact("Closed loops", String(r.loops)), ...(r.shape ? factRows(r.shape, u) : []));
+            result.append(found);
+            if (r.warnings?.length) found.append(WaffleUIKit.notice({tone: "warning", items: r.warnings, doc: tDoc()}));
             const gaps = (r.gaps || []).filter(g => Number.isFinite(g.distance));
             const loose = (r.gaps || []).filter(g => !Number.isFinite(g.distance));
             if (gaps.length || loose.length) {
-              result.append(bel("h4", (r.shape ? "Open ends outside the board" : "The outline does not close") + " · " + (gaps.length + loose.length) + " gap" + (gaps.length + loose.length === 1 ? "" : "s"), "ui-workspace-sec-hd"));
+              found.append(bel("h4", (r.shape ? "Open ends outside the board" : "The outline does not close") + " · " + (gaps.length + loose.length) + " gap" + (gaps.length + loose.length === 1 ? "" : "s"), "ui-workspace-sec-hd"));
               const list = bel("ul", null, "bsh-gaps");
               for (const [n, g] of [...gaps, ...loose].slice(0, 12).entries()) {
                 const at = toUser(live(), g.at), li = bel("li");
@@ -443,13 +424,13 @@ globalThis.WaffleBoardShapeUI = (() => {
                   bbtn("Show", () => locateGap(n), null, "Close this tool and show the gap on the board"));
                 list.append(li);
               }
-              result.append(list);
+              found.append(list);
               if (gaps.length) {
                 const limit = () => st.limit ?? Math.ceil(Math.max(...gaps.map(g => g.distance)) * 1000) / 1000;
                 // The limit and the command that uses it: a field with its button.
                 const row = bLength(u, limit(), "Close gaps up to", v => { st.limit = v; }, {positive: true, error: say}).wrap;
                 row.append(WaffleUIKit.fieldWith(row.querySelector(".ui-field-measure"), bbtn("Close gaps", () => { st.closeGaps = limit(); analyse(); say(st.result?.bridged ? "Closed " + st.result.bridged + " gap" + (st.result.bridged === 1 ? "" : "s") + " with straight edges." : "No gaps within that distance."); }, null, "Bridge open ends with straight edges in the board shape")));
-                result.append(row);
+                found.append(row);
               }
               function locateGap(n) {
                 const all = [...gaps, ...loose];
@@ -459,14 +440,14 @@ globalThis.WaffleBoardShapeUI = (() => {
                 ctx.locate?.(g.ids[0] ?? null, g.at);
               }
             }
-            if (st.closeGaps && r.bridged) result.append(bel("p", "Gaps up to " + u.fmt(st.closeGaps) + " are bridged.", "bsh-note"));
+            if (st.closeGaps && r.bridged) found.append(bel("p", "Gaps up to " + u.fmt(st.closeGaps) + " are bridged.", "bsh-note"));
             const open = [...(r.openSegments || []), ...(r.loopSegments || [])].map(segs => ({d: svgPath(segs)}));
             preview(view, {shape: r.shape, paths: open, gaps: r.gaps.filter(g => g.to || !r.shape), bounds: r.shape ? null : openBounds(r), empty: "No closed loop yet.",
-              caption: r.shape ? "Board in grey, cutouts open. Red marks open ends." : "Red marks where the outline is open."});
+              caption: r.shape ? "Red marks open ends." : "Red marks where the outline is open."});
             syncPrimary();
           }
           function publishGaps(list) {
-            globalThis.WaffleMessages?.show?.(ctx, {title: "Board Shape", group: "Board Shape", messages: list.map(g => ({class: "Warning", source: "Board Shape", document: live().name, documentId: live().id,
+            globalThis.WaffleMessages?.show?.(ctx, {title: "Board shape", group: "Board shape", messages: list.map(g => ({class: "Warning", source: "Board shape", document: live().name, documentId: live().id,
               objectId: g.ids[0], point: g.at, text: (Number.isFinite(g.distance) ? "Outline gap of " + u.fmt(g.distance) : "Open outline end") + " at " + u.show(toUser(live(), g.at)[0]) + ", " + u.show(toUser(live(), g.at)[1])}))});
           }
           analyse();
@@ -656,7 +637,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 else if (st.addType === "selection" && planned.contours.length) {
                   feedback.append(WaffleUIKit.notice({tone: "info", text: planned.contours.length + " closed loop" + (planned.contours.length === 1 ? "" : "s") + " ready to add.", doc: tDoc()}));
                 }
-                preview(view, {shape: current(live()), candidates: planned.candidates, u, badge: planned.problem ? "Invalid placement" : "New cutout preview", badgeTone: planned.problem ? "danger" : "info"});
+                preview(view, {shape: current(live()), candidates: planned.candidates, badge: planned.problem ? "Invalid placement" : "New cutout preview", badgeTone: planned.problem ? "danger" : "info"});
                 syncPrimary();
               };
 
@@ -773,7 +754,6 @@ globalThis.WaffleBoardShapeUI = (() => {
                 shape,
                 highlightCutout: idx,
                 candidates: st.editBadContour ? [{contour: st.editBadContour, invalid: true}] : [],
-                u,
                 badge: st.editError ? "Invalid placement" : "Cutout " + (idx + 1) + " selected",
                 badgeTone: st.editError ? "danger" : "info",
                 caption: info.detail
@@ -851,7 +831,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             try {
               last = editing().wizard(params());
               note.textContent = last.note || "";
-              preview(view, {shape: last.shape, holes: last.holes, caption: summaryText(last.shape, u) + (last.holes.length ? " · " + last.holes.length + " hole" + (last.holes.length === 1 ? "" : "s") : "")});
+              preview(view, {shape: last.shape, holes: last.holes, caption: last.holes.length ? WaffleI18n.plural(last.holes.length, "hole") : ""});
             } catch (e) { last = null; preview(view, {empty: e.message}); }
             syncPrimary();
           }
@@ -887,7 +867,8 @@ globalThis.WaffleBoardShapeUI = (() => {
           openFile.dataset.size = "sm";
           const pick = WaffleUIKit.section("Drawing", {}, openFile, info);
           const body = bel("div");
-          form.append(pick, body);
+          const state = bel("div");
+          form.append(pick); form.after(body, state);
           async function load(name, input, translated) {
             const ticket = ++request;
             try {
@@ -899,7 +880,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             } catch (e) {
               if (closed || ticket !== request) return;
               st.result = plan = null;
-              body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded"}); syncPrimary(); return;
+              body.replaceChildren(); state.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded"}); syncPrimary(); return;
             }
             st.name = name;
             const L = st.result.layers.filter(l => l.count);
@@ -940,10 +921,8 @@ globalThis.WaffleBoardShapeUI = (() => {
             body.append(rowLength("Offset X", st.x, v => { st.x = v; draw(); }, {error: say}), rowLength("Offset Y", st.y, v => { st.y = v; draw(); }, {error: say}),
               checkRow("Move the drawing's lower-left corner to the offset", st.toOrigin, v => { st.toOrigin = v; draw(); }));
             for (const w of r.warnings) body.append(bel("p", w, "bsh-note"));
-            body.append(state);
             draw();
           }
-          const state = bel("div", null, "bsh-result");
           let plan = null;
           function draw() {
             plan = null; state.replaceChildren();
@@ -955,16 +934,14 @@ globalThis.WaffleBoardShapeUI = (() => {
             if (st.as === "shape") {
               const res = WaffleBoardShapeSources.fromSegments(DXF.segments(r, {layers: [...st.layers], mm: k, offset}), {tolerance: st.tol, source: "dxf"});
               plan = {kind: "shape", res, offset, k};
-              const dl = bel("dl", null, "bsh-facts");
-              dl.append(bel("dt", "Closed loops"), bel("dd", String(res.loops)));
-              if (res.shape) { const s = Shape.describe(res.shape); dl.append(bel("dt", "Size"), bel("dd", u.fmt(s.width) + " × " + u.fmt(s.height)), bel("dt", "Cutouts"), bel("dd", String(s.cutouts)), bel("dt", "Arcs"), bel("dd", String(s.arcs))); }
-              state.append(dl);
-              for (const w of res.warnings) state.append(bel("p", w, "ui-notice bsh-warn", {"data-tone": "warning"}));
+              const found = WaffleUIKit.section("New outline", {}, WaffleUIKit.propRow("Closed loops", String(res.loops)), ...(res.shape ? factRows(res.shape, u) : []));
+              state.append(found);
               const gaps = res.gaps.filter(g => Number.isFinite(g.distance));
-              if (!res.shape) state.append(bel("p", "The chosen layers do not form a closed outline" + (gaps.length ? "; the largest gap is " + u.fmt(Math.max(...gaps.map(g => g.distance))) + ". Raise the endpoint tolerance or fix the drawing." : "."), "ui-notice bsh-warn", {"data-tone": "danger"}));
-              else if (res.gaps.length) state.append(bel("p", res.gaps.length + " open end" + (res.gaps.length === 1 ? " was" : "s were") + " ignored.", "bsh-note"));
+              const open = res.shape ? [] : ["The chosen layers do not form a closed outline" + (gaps.length ? "; the largest gap is " + u.fmt(Math.max(...gaps.map(g => g.distance))) + ". Raise the endpoint tolerance or fix the drawing." : ".")];
+              if (open.length || res.warnings.length) found.append(WaffleUIKit.notice({tone: open.length ? "danger" : "warning", items: [...open, ...res.warnings], doc: tDoc()}));
+              if (res.shape && res.gaps.length) found.append(bel("p", res.gaps.length + " open end" + (res.gaps.length === 1 ? " was" : "s were") + " ignored.", "bsh-note"));
               preview(view, {shape: res.shape, gaps: res.shape ? [] : res.gaps, bounds: res.shape ? null : [offset[0] + b[0] * k, offset[1] + b[1] * k, offset[0] + b[2] * k, offset[1] + b[3] * k],
-                caption: (pv.truncated ? "Preview truncated. " : "") + (res.shape ? summaryText(res.shape, u) : "")});
+                caption: pv.truncated ? "Preview truncated." : ""});
             } else {
               plan = {kind: "graphics", offset, k};
               const vb = [b[0], b[1], b[2], b[3]];
@@ -1169,5 +1146,5 @@ globalThis.WaffleBoardShapeUI = (() => {
       body: [el("p", "Enter one X, Y pair per line in " + words + ". Suffixes such as mm or mil override the unit."), box, error],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary", run: apply}]});
   }
-  return {open, properties, preview, perimeter};
+  return {open, properties, perimeter};
 })();

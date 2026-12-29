@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleEasyEDAProWriter = (() => {
   // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda.js).
   const tables=()=>WaffleEasyEDAImport.tables;
@@ -79,6 +80,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     const sp=p=>[c.round(p[0]/U),c.round(-p[1]/U)], bp=p=>[c.round(p[0]/MIL),c.round(-p[1]/MIL)];
     const mil=n=>c.round(n/MIL);
     const pack=(name,rows)=>files.push({name,rows});
+    // EasyEDA's own files say of each entry where it came from, and other readers (KiCad) refuse one that does not.
+    const origin=source=>({source,version:"1",tags:{parent_tag:[],child_tag:[]},custom_tags:""});
     const header=(type,format,info)=>[["DOCTYPE",type,format],["HEAD",info]];
     function outlinePoints(sh) {
       if(sh.points?.length>=2)return sh.points;
@@ -89,7 +92,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const name=flag ? "Net flag" : def.name || def.id, key=flag?"easyeda-netflag":def.id;
       if(symbolIds.has(key))return symbolIds.get(key);
       const sid=uuid("symbol/"+(flag?key:content([name,terminals(geo,"pins"),...Waffle.shownPinText(def)]))),kind=flag?18:2;
-      symbolIds.set(key,sid);if(meta.symbols[sid])return sid;meta.symbols[sid]={title:name,type:kind,desc:""};
+      symbolIds.set(key,sid);if(meta.symbols[sid])return sid;meta.symbols[sid]={title:name,type:kind,desc:"",...origin(sid)};
       const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font,...(flag?[]:pinFonts)];
       const total=Math.max(1, Waffle.unitCount(def) || 1);
       for(let unit=1;unit<=total;unit++){
@@ -151,7 +154,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     function footprint(def,bottom=false,mirror=false,item=null,board=null) {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
       const chosen=item?Waffle.placedFootprint(c.defs,item,board):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
-      const fp=Waffle.pcbMirror.placed({mirror},chosen).footprint;if(!fp)return null;
+      // Pro turns a bottom footprint over top to bottom, and the rotation of its component goes with that drawing.
+      const fp=Waffle.pcbMirror.placed({mirror},Waffle.pcbMirror.framed({layer:bottom?"Bottom":"Top"},chosen,def,c.defs).footprint).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
       const fid=uuid("footprint/"+content([name,terminals(fp,"pads"),bottom])), pads=new Map(), defaultNets=new Map();
@@ -167,11 +171,11 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       for(const sh of fp.shapes || []){
         const ok=drawing(rows,sh,pt,lay(sh.layer || (sh.style==="package"?"Mechanical 13":"Silk")));add("Footprint artwork",ok?"kept":"dropped",ok?undefined:"Unsupported footprint artwork or layer.");
       }
-      const value={fid,pads,defaultNets};fpIds.set(key,value);meta.footprints[fid]={title:name,type:4,desc:""};pack("FOOTPRINT/"+fid+".efoo",rows);return value;
+      const value={fid,pads,defaultNets};fpIds.set(key,value);meta.footprints[fid]={title:name,type:4,desc:"",...origin(fid)};pack("FOOTPRINT/"+fid+".efoo",rows);return value;
     }
     function device(def,sid,fp) {
       const did=uuid("device/"+content([def.name,def.value,def.parameters])+"/"+(sid || "")+"/"+(fp?.fid || ""));
-      if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:""};
+      if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:"",images:[],...origin(did)};
       return did;
     }
     function placement(i,def,side,mirror=false,board=null,held=null) {
@@ -186,9 +190,13 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const masks=maskPlan.of(d), dashed=d.items.some(i=>i.kind==="compilemask");
       const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,...(dashed?[dashStyle]:[]),font];
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
-      const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
-      const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
+      const ON_PAD=1e-3, on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
+      const wireSegs=[];
+      for(const w of wires)for(let n=1;n<w.points.length;n++)wireSegs.push({w,a:w.points[n-1],b:w.points[n]});
+      const wireGrid=WaffleSpatial.create(wireSegs,s=>[Math.min(s.a[0],s.b[0]),Math.min(s.a[1],s.b[1]),Math.max(s.a[0],s.b[0]),Math.max(s.a[1],s.b[1])],25.4);
+      const at=(p,kind="wire")=>wireGrid.query([p[0]-ON_PAD,p[1]-ON_PAD,p[0]+ON_PAD,p[1]+ON_PAD]).find(s=>s.w.kind===kind && on(p,s.a,s.b))?.w;
       const joints=d.items.filter(i=>i.kind==="junction" && !masks.ids.has(i.id)).map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
+      const jointGrid=WaffleSpatial.create(joints,p=>[p[0],p[1],p[0],p[1]],25.4);
       const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
       for(const i of d.items)if(i.kind==="netlabel" && !masks.ids.has(i.id)){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
@@ -206,7 +214,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           const k=wireIds.get(i.id), segs=[];
           let current=[];
           for(let j=1;j<i.points.length;j++) {
-            const a=i.points[j-1],b=i.points[j],inner=joints.filter(p=>!Waffle.same(p,a)&&!Waffle.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
+            const a=i.points[j-1],b=i.points[j],inner=jointGrid.query([Math.min(a[0],b[0])-ON_PAD,Math.min(a[1],b[1])-ON_PAD,Math.max(a[0],b[0])+ON_PAD,Math.max(a[1],b[1])+ON_PAD]).filter(p=>!Waffle.same(p,a)&&!Waffle.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
             if(!current.length)current.push(...sp(a));
             for(const p of inner){current.push(...sp(p));segs.push(current);current=sp(p);}
             current.push(...sp(b));
@@ -268,7 +276,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i,d))ok=false;
           else{
             const placed=placement(i,def,i.layer,i.mirror===true,d,held),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
-            out.push(["COMPONENT",k,0,l,...bp(loc(i)),-(i.angle||0),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
+            out.push(["COMPONENT",k,0,l,...bp(loc(i)),Waffle.pcbMirror.rotation(i,c.defs),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
               pcbAttr(k,"Designator",i.ref,silk,...bp(Waffle.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Waffle.world(i.valueAt || [-2,2],i)),i.showValue!==false));
             for(const [number,pids] of fp.pads){const value=i.pinNets?.[number] || fp.defaultNets.get(number);if(value){nets.add(value);for(const pid of pids)out.push(["PAD_NET",k,number,String(value),pid]);}}
           }

@@ -11,7 +11,7 @@ const page = require("../support/follow.cjs").page({runs: true}), {appFile} = re
 for (const m of ["i18n", "model", "nav-common", "spatial", "parts", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "erc-findings", "insights-findings", "drc-pours", "drc-online", "drc-fixes",
   "undo-store", "project-session", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "pcb-draw",
   "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "hierarchy", "component-classes", "query", "fab-presets",
-  "packages/fab-outputs/presets/jlcpcb", "dfm-findings", "dfm", "job-host", "checks", "drc-worker", "drc-live", "dfm-live", "drc-view"]) require(appFile(m + ".js"));
+  "packages/fab-outputs/presets/jlcpcb", "dfm-findings", "dfm", "job-host", "checks", "drc-worker", "finding-table", "drc-live", "dfm-live", "drc-view"]) require(appFile(m + ".js"));
 const K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, V = WaffleDRCView, FP = WaffleFabPresets, events = new Map(), actions = new Map(), none = {getElementById: () => null, addEventListener() {}, removeEventListener() {}};
 const emit = (name, ...a) => { for (const fn of events.get(name) || []) fn(...a); };
 const copper = x => WafflePCBPours.region([[[30, 30], [x, 30], [x, 38], [30, 38]]], "Bottom", "GND");
@@ -116,6 +116,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([said(), batch(), fab(), V.status()], [[], false, 0, null]);
   }
   console.log("ok - Check Design has every part, and another project ends them all");
+  // A board just opened, whose undo journal (WaffleJournal) is still loading: what comes meanwhile finds the check waiting.
+  for (const [what, act, left] of [["a tab change", () => emit("document"), 1], ["an edit", () => { board.items.push({id: "late", kind: "track", layer: "Top", width: .02, net: "E", points: [[5, 25], [15, 25]]}); emit("change", {}); }, 1],
+    ["its Cancel, then a DRC", () => { jobs[0].cancel(); return DRC(); }, 0]]) {
+    await afresh();
+    let arrive; const lazy = WaffleLazy, came = new Promise(done => { arrive = done; }).then(() => { globalThis.WaffleJournal = J; globalThis.WaffleUndoStore = U; U.reset(); });
+    globalThis.WaffleLazy = {...lazy, modules: () => ["WaffleUndoStore"], need: async names => { if (/Journal|UndoStore/.test(names)) await came; return lazy.need(names); }};
+    delete globalThis.WaffleJournal; delete globalThis.WaffleUndoStore;
+    const d = DFM(); await soon(3); assert.deepEqual(asked, [], "control: it waits"); V.status(); const other = act(); V.status(); await soon(3); arrive();
+    await Promise.all([d, other]); await quiet(); globalThis.WaffleLazy = lazy;
+    assert.deepEqual([fab() > 0, batch(), V.status()], [!!left, !left, null], what);
+    if (what === "an edit") assert.ok(K.violations({doc: board.id, source: "dfm"}).some(v => v.objects.some(o => o.id === "late")), "with the edit");
+  }
+  console.log("ok - a check that waits for the undo journal takes an edit, a tab change and its Cancel");
   {
     // Clear DRC markers during a Manual DRC does not leave "Checking…" stuck, and an edit resumes online checks.
     await afresh();

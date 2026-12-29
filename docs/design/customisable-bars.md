@@ -50,8 +50,8 @@ One preference key, `workbench.bars`. It holds only what the user changed.
   step, and a user who never customises pays nothing at startup.
 - An id the registry does not know (an extension that is switched off) is kept in the list and not
   drawn, as the key map does with unregistered bindings.
-- Buttons the markup hides on a kind (`data-hide-kind="drawing"` on the schematic and board tools,
-  which `style.css` hides on drawings) are not part of that kind's bar and are not offered for it.
+- A button of the markup belongs to the kinds its `data-scope` names (`"schematic pcb"`), or to every kind without
+  one. It is not part of another kind's bar and is not offered for it.
 - `"seen": {"<kind>": [id…]}` records the extension buttons a customised kind has already met (see
   Extensions). It is the only other field; a kind on the default bar has none.
 

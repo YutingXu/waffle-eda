@@ -429,7 +429,10 @@ globalThis.WaffleAskUI = (() => {
   // ------------------------------------------------------------------ workspace [EDA | Agent] mode
   async function setWorkspaceMode(next) {
     if (next !== "eda" && next !== "agent") return;
-    const dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    const h = host(), focusMoved = h.watchFocus(), dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    h.afterWait(focusMoved, () => applyWorkspaceMode(next, dock));
+  }
+  function applyWorkspaceMode(next, dock) {
     if (next === workspaceMode) { ui?.modeSeg?.select?.(workspaceMode); return; }
     const hState = isOpen() ? handle.hostState?.() : null;
     const keepDetached = hState?.host === "window" || hState?.host === "float";
@@ -663,10 +666,9 @@ globalThis.WaffleAskUI = (() => {
     if (b?.code === "loading") return [K.statusLine("Checking providers…", {busy: true})];
     if (b?.code === "none") return [K.empty({title: "No AI provider",
       text: "Providers come from extensions. Install one, then allow it for this project.",
-      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})], centred: true})];
+      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]})];
     if (!turns.length) return [K.empty({
-      text: "Ask about " + (host()?.doc?.()?.name || "this design") + ". Type @ for parts, nets, sheets, datasheets or findings, # for design queries, or snip a region on the canvas.",
-      centred: true})];
+      text: "Ask about " + (host()?.doc?.()?.name || "this design") + ". Type @ for parts, nets, sheets, datasheets or findings, # for design queries, or snip a region on the canvas."})];
     const transcript = K.el("div", "ui-transcript intel-transcript");
     transcript.setAttribute("role", "log");
     transcript.setAttribute("aria-live", "polite");
@@ -809,7 +811,7 @@ globalThis.WaffleAskUI = (() => {
         }});
       const diffNode = op.op === "add" ? K.badge("Added", "success")
         : op.op === "remove" ? K.badge("Removed", "danger")
-        : K.diff(U.short(op.before), U.short(op.after));
+        : U.opDiff(op);
       row.append(cb, diffNode);
       const focusOp = () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, index); };
       const blurOp = () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, null); };
@@ -1107,7 +1109,7 @@ globalThis.WaffleAskUI = (() => {
       text: entry.finalText || turn.streamText, hasStaged, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
-    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent Workbench: " + entry.adapter.label}) : null;
+    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent workbench: " + entry.adapter.label}) : null;
     settleTurn(turn, {
       ok: true,
       result: {
@@ -1394,7 +1396,7 @@ globalThis.WaffleAskUI = (() => {
     offHost.push(G.WafflePrefs?.on?.("butter.ai", () => refresh()));
   }
 
-  async function open({prompt, finding, attachment, attachments: moreAttachments, focusMoved} = {}) {
+  async function open({prompt, finding, attachment, attachments: moreAttachments, focusMoved = host()?.watchFocus()} = {}) {
     const h = host();
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});

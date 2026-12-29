@@ -1,5 +1,5 @@
 "use strict";
-// Schematic sheet templates and custom title blocks (Design › Sheet template…).
+// Schematic sheet templates and custom title blocks (Design › Sheet templates and title blocks…).
 globalThis.WaffleSchTemplates = (() => {
   const STORAGE_KEY = "waffle.schTemplates.v1";
   const PER_SHEET_PARAMS = new Set(["title", "documentnumber", "sheetnumber", "sheettotal"]);
@@ -39,7 +39,7 @@ globalThis.WaffleSchTemplates = (() => {
     return out;
   }
 
-  function capture(doc, name = "Custom Template") {
+  function capture(doc, name = "Custom template") {
     const cur = globalThis.WaffleSchAppearance?.sheetOf?.(doc) || {}, raw = plain(doc?.sheet) ? doc.sheet : {};
     const sharedParams = {};
     for (const [k, v] of Object.entries(cur.params || {})) if (!PER_SHEET_PARAMS.has(k.toLowerCase())) sharedParams[k] = String(v);
@@ -51,7 +51,7 @@ globalThis.WaffleSchTemplates = (() => {
       ...(raw.customTitleBlock ? {customTitleBlock: clone(raw.customTitleBlock)} : {}),
       ...(Object.keys(sharedParams).length ? {params: sharedParams} : {})
     };
-    return {id: globalThis.Waffle?.id?.() || "tpl-" + Date.now().toString(36), name: String(name || "Custom Template").trim(), sheet};
+    return {id: globalThis.Waffle?.id?.() || "tpl-" + Date.now().toString(36), name: String(name || "Custom template").trim(), sheet};
   }
   function saveUserTemplate(tpl) {
     const all = loadUserTemplates().filter(t => t.id !== tpl.id);
@@ -89,7 +89,11 @@ globalThis.WaffleSchTemplates = (() => {
 
     const canDelete = id => list(cmd.project).some(t => t.id === id && t.source === "user");
     const tplSel = K.select([], {label: "Sheet template", onChange: () => { delBtn.disabled = !canDelete(tplSel.value); }});
-    const delBtn = K.button("Delete", {variant: "quiet", size: "sm", run: () => { if (canDelete(tplSel.value)) { deleteUserTemplate(tplSel.value); refillTemplates(); } }});
+    const delBtn = K.button("Delete…", {variant: "quiet", size: "sm", run: async () => {
+      const id = tplSel.value, name = list(cmd.project).find(t => t.id === id)?.name;
+      if (!canDelete(id) || !await WaffleShell.confirm("It is deleted for all your projects. This cannot be undone.", {title: "Delete the template " + name + "?", confirmLabel: "Delete", danger: true})) return;
+      deleteUserTemplate(id); refillTemplates();
+    }});
     function refillTemplates(pickId) {
       const all = list(cmd.project);
       tplSel.replaceChildren(...all.map(t => new Option(t.name + (t.builtin ? "" : t.source === "project" ? " (project)" : " (saved)"), t.id)));

@@ -99,7 +99,7 @@ module.exports = async function documentsDialogs(browser) {
     // Drawing templates: Enter in Name saves a template and stays; New drawing keeps the template's stored name.
     await act("drawing-templates");
     const templates = dialog("Drawing templates");
-    assert.deepEqual(await footer(templates), ["New drawing", "Cancel", "Apply to current"]);
+    assert.deepEqual(await footer(templates), ["New drawing", "Cancel", "Apply to current drawing"]);
     await templates.getByRole("option", {name: /^Fabrication drawing/, selected: true}).waitFor();
     await templates.getByRole("textbox", {name: "New template name", exact: true}).press("Enter");
     assert.ok(await templates.isVisible());
@@ -305,14 +305,14 @@ module.exports = async function documentsDialogs(browser) {
       await chooser.setFiles({name: "LMV321 datasheet.pdf", mimeType: "application/pdf", buffer: datasheetPdf(4)});
       await reader.locator(".docs-page img").first().waitFor();
     }
-    await button(reader, "More…").click();
+    await button(reader, "More").click();
     await page.getByRole("menuitem", {name: "Show all datasheets", exact: true}).click();
     await reader.locator(".ui-row", {hasText: "TPS7A20"}).click();
     await reader.locator(".ui-notice", {hasText: "Not on this computer"}).waitFor();
     const confirmation = dialog("Download the datasheet from www.ti.com?");
     await button(reader, "Download").click();
     assert.deepEqual(await footer(confirmation), ["Cancel", "Download"]);
-    assert.equal(await confirmation.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel", "focus starts on Cancel");
+    assert.equal(await confirmation.evaluate(d => d.ownerDocument.activeElement.textContent), "Download", "focus starts on the primary");
     await button(confirmation, "Cancel").click();
     await confirmation.waitFor({state: "detached"});
     await page.waitForTimeout(300);

@@ -205,6 +205,13 @@ require("../support/async-suite.cjs")(async () => {
       const enter = async name => { await footer(d).getByRole("button", {name, exact: true}).focus(); await page.keyboard.press("Enter"); };
       await enter("Run checks"); assert.equal(await page.evaluate(() => document.activeElement === K.dialog), true, "the keyboard waits on the dialog"); await d.getByText(/Pre-flight passed|Fix or give a reason/).first().waitFor({timeout: 60000}); assert.equal(await at(), "Run checks");
       await d.getByRole("tab", {name: /Pre-flight/}).click(); await shot("release-checks");
+      const said = await d.locator(".rel-pre .ui-list .ui-row-title").evaluateAll(all => all.map(t => getComputedStyle(t).textDecorationLine));
+      assert.ok(said.length && said.every(line => line === "none"), "what a check found reads as it is, not struck through as gone: " + said);
+      // What a check found is inside its own row: the row opens and closes it, by the keyboard too, and nothing else stands between two checks.
+      const held = d.locator(".rel-check[aria-expanded]").first(); assert.ok(await held.count()); await held.focus();
+      const items = () => held.evaluate(row => { const n = []; for (let r = row.nextElementSibling; r && !r.matches(".rel-check"); r = r.nextElementSibling) n.push(r.matches(".ui-tree-row") && !r.hidden); return n; });
+      await page.keyboard.press("ArrowRight"); if (!(await items())[0]) await page.keyboard.press("ArrowRight"); assert.ok((await items()).length && (await items()).every(Boolean)); await shot("release-items");
+      await held.focus(); await page.keyboard.press("ArrowLeft"); assert.ok((await items()).every(shown => !shown)); assert.equal(await held.getAttribute("aria-expanded"), "false");
       for (const why of await d.getByRole("button", {name: "Override…"}).all()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
       await page.evaluate(() => { K.slow = 6000; });
       await enter("Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("release-progress"); assert.equal(await at(), "Cancel");
@@ -218,12 +225,20 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => { K.slow = 0; K.dialog = WaffleReleaseUI.open(K.ctx, {tab: "preflight"}); });
       await d.getByText(/Fix or give a reason|Pre-flight passed/).first().waitFor({timeout: 60000});
       while (await d.getByRole("button", {name: "Override…"}).count()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
-      await press(d, "Release"); await status.getByText(/^Released .*, not saved yet\. .*Save the package below\.$/).waitFor({timeout: 60000}); await shot("release-done");
-      const save = d.getByRole("button", {name: "Save package (.zip)"}); assert.equal(await at(), "Save package (.zip)");
+      await press(d, "Release"); await status.getByText(/^Released .*, not saved yet\. .*Save the package\.$/).waitFor({timeout: 60000}); await shot("release-done");
+      // The main button is the next step: saving the package, and Release again once it is saved.
+      const main = () => d.locator('button[data-variant="primary"]').allTextContents(), save = d.getByRole("button", {name: "Save package…"}); assert.equal(await at(), "Save package…"); assert.deepEqual(await main(), ["Save package…"]);
       assert.ok(await save.evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the package's Save is in view");
-      await save.click(); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); await d.getByText("Save single files (for upload forms)").click(); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
+      await save.focus(); await save.evaluate(b => { b.click(); b.click(); }); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); assert.deepEqual(await main(), ["Release"]);
+      assert.deepEqual([await at(), await page.evaluate(() => K.saved.length)], ["Close", 1], "two presses save the package once, and the keyboard stays in the footer");
+      await d.getByRole("region", {name: "Released packages"}).getByRole("treeitem").first().press("Enter"); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
       const r = await page.evaluate(() => ({saved: K.saved, record: WaffleRelease.list(WaffleNavHost.project()).at(-1).packages[0].files}));
       assert.match(r.saved[0][0], /\.zip$/); assert.equal(r.saved[1][1], r.record.find(f => /README/.test(f.path)).sha256, "a single file is its own bytes, not the archive's");
+      // An order sent to the other board house is that house's in every output, and an output chosen before is still the one being set.
+      await d.getByRole("tab", {name: /Outputs/}).click(); await d.locator(".rel-output", {hasText: "Order notes"}).click();
+      await d.getByRole("combobox", {name: "Board house"}).selectOption("PCBWay"); await status.getByText(/^Previews ready/).waitFor({timeout: 60000}); await shot("release-house");
+      assert.equal(await d.getByRole("combobox", {name: "Fab", exact: true}).inputValue(), "PCBWay"); assert.equal(await d.locator("#rel-job option:checked").innerText(), "PCBWay order"); assert.match(await d.locator(".rel-inspector").innerText(), /Order notes: .*\(PCBWay\)/);
+      await d.getByRole("textbox", {name: "File name"}).fill("Mine.txt"); await page.keyboard.press("Tab"); await d.locator(".rel-output", {hasText: "Mine.txt"}).waitFor({timeout: 60000});
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});
     }
     { // Board revisions with outputs: the frozen copy, the record and the archive come from one job.
@@ -258,11 +273,11 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
         await WaffleLazy.need("WaffleRules"); const lazy = new Set(WaffleLazy.modules()); for (const name of WaffleRules.readModules) if (lazy.has(name)) await WaffleLazy.need(name); });   // one that loads after the checks makes them old
       await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.pendingSave(WaffleNavHost.doc()) === null, null, {timeout: 30000});
-      await page.evaluate(async () => { // the page's side: an enclosure whose lid touches one part, a track, and fills that take their time
+      await page.evaluate(async () => { // the page's side: an enclosure whose lid touches one part and not the board, a track, and fills that take their time
         for (const name of ["WaffleMCADStep", "WaffleSTEP"]) await WaffleLazy.need(name);
         const H = WaffleNavHost, b = H.doc(), S = WaffleSTEP, T = globalThis.D = {b, slow: 0, poured: () => !!b.pcbDrawing?.pours?.length}, post = Worker.prototype.postMessage, own = new WeakSet();
         const lid = part => { const m = S.model({name: "Lid", documents: [{id: "s", kind: "pcb", name: "Lid", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}], library: []}, "s", {components: false});
-          const q = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]].map(([x, y]) => [part.x + x, -part.y + y]); m.board.bodies = [{name: "Lid", prism: {loops: [q.map((a, i) => ({a, b: q[(i + 1) % 4]}))], z0: .2, z1: 9}}]; m.parts = []; m.layers = [];
+          const q = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]].map(([x, y]) => [part.x + x, -part.y + y]); m.board.bodies = [{name: "Lid", prism: {loops: [q.map((a, i) => ({a, b: q[(i + 1) % 4]}))], z0: 1.7, z1: 9}}]; m.parts = []; m.layers = [];
           return WaffleMCADStep.enclosure(S.step(m, {deterministic: true}), {name: "lid.step"}); };
         const parts = b.items.filter(i => i.kind === "part"), lids = [lid(parts[0]), lid(parts[1])]; lids[1].digest = lids[0].digest;   // one name and digest, so that only the findings differ
         T.lid = i => WaffleMCADStep.attach(b, lids[i]);

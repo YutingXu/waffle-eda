@@ -30,6 +30,7 @@ module.exports = async function workbenchDialogs(browser) {
     const layouts = page.getByRole("dialog", {name:"Workspace layouts", exact:true});
     await layouts.getByRole("listitem").filter({hasText:"Review wide"}).hover();
     await layouts.getByRole("button", {name:"Delete Review wide", exact:true}).click();
+    await page.getByRole("dialog", {name:"Delete the layout Review wide?", exact:true}).getByRole("button", {name:"Delete", exact:true}).click();
     await layouts.getByRole("listitem").filter({hasText:"Review wide"}).waitFor({state:"detached"});
     assert.deepEqual(await page.evaluate(() => Object.keys(WafflePrefs.get("workbench.layouts"))), ["Two monitors"], "Delete removes the stored layout");
     assert.equal(await layouts.getByRole("listitem").count(), 1, "the other saved layout stays listed");

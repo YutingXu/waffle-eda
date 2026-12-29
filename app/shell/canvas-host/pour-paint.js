@@ -1,8 +1,8 @@
 "use strict";
 if (!globalThis.WafflePCBPours && typeof require === "function") require("../../kernel/geometry/pcb-pours.js");
 if (!globalThis.WafflePathRecord && typeof require === "function") require("../../shared/geometry-graphics/path-record.js");
-if (!globalThis.WaffleIdle && typeof require === "function") require("../../kernel/runtime/idle.js");
-if (!globalThis.WafflePower && typeof require === "function") require("../../kernel/runtime/power.js");
+if (!globalThis.WaffleIdle && typeof require === "function") require("../loader-workers/idle.js");
+if (!globalThis.WafflePower && typeof require === "function") require("../loader-workers/power.js");
 
 // Shell display owner for poured copper: Path2D caching, display LOD simplification,
 // frame view/damage tokens, and the live-pour display slot.
@@ -114,7 +114,7 @@ globalThis.WafflePourPaint = (() => {
   const lodCache = new Map(), lodQueue = [], lodDone = [], lodBuilt = new Map();
   let lodVertices = 0, lodScheduled = false;
   const LOD = {
-    enabled: true, tolerance: .5, version: 0, keyAt,
+    enabled: true, tolerance: .5, version: 0, keyAt, levelOf, errorPx: lodErrorPx,
     stats: () => ({regions: lodCache.size, vertices: lodVertices, queued: lodQueue.length, built: LOD.built, buildMs: +LOD.buildMs.toFixed(1), saved: LOD.saved}),
     built: 0, buildMs: 0, saved: 0,
   };
@@ -126,10 +126,16 @@ globalThis.WafflePourPaint = (() => {
     return levelOf(Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)));
   }
   // The level for k device pixels per mm (-1: the stored rings).
-  function levelOf(k) {
+  function levelOf(k, region) {
     if (!LOD.enabled || !(k > 0)) return -1;
+    if (region && (!(region.count > 0) || P.verticesOf(region) < LOD_REGION_MIN)) return -1;
     const L = Math.floor(Math.log2(LOD.tolerance / k / LOD_BASE));
     return L < LOD_MIN ? -1 : Math.min(L, LOD_MAX);
+  }
+  function lodErrorPx(level, k) {
+    if (level < 0) return 0;
+    if (!LOD.enabled) return Infinity;
+    return LOD_BASE * (2 ** level) * k;
   }
   function keyAt(k) {
     const level = levelOf(k);
@@ -301,8 +307,9 @@ globalThis.WafflePourPaint = (() => {
 
   // ---- what a frame shows
   // view(stored) -> a token for the copper a frame shows now: the stored regions and, through
-  // the display slot (polygon-pour.js), the live pour tile patches drawn over them.
-  function view(stored) { return {list: P.listCopy(stored), none: !stored, hook: P.displaySlot()?.version?.() ?? null}; }
+  // the display slot (polygon-pour.js), the live pour tile patches drawn over them. A frame's list holds
+  // those patches too: they carry no stored copper to compare, and the slot says where they changed.
+  function view(stored) { return {list: P.listCopy(stored?.filter(r => !r.patch)), none: !stored, hook: P.displaySlot()?.version?.() ?? null}; }
   function viewDamage(a, b, k) {
     if (!a || !b || a.none !== b.none) return null;
     /** @type {any[] & {layers?: Set<string>}} */

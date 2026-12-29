@@ -62,7 +62,7 @@ async function stackupFieldSolver(browser) {
 
     // 1. Switch to 2D Field Solver via the segmented control.
     const solverGroup = dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]');
-    await solverGroup.getByRole("radio", {name: "2D Field Solver"}).click();
+    await solverGroup.getByRole("radio", {name: "2D field solver"}).click();
 
     // Wait for worker solve to complete and update Top Layer row to 2D FD · normal.
     await page.waitForFunction(() => {
@@ -110,8 +110,8 @@ async function stackupFieldSolver(browser) {
     assert.equal(await dialog.getByRole("button", {name: "Apply solved widths"}).isDisabled(), true, "Apply button disables once widths are locked");
 
     // 4. Switch to Diff 90 Ω profile, enable 2D Field Solver (Fast), verify Zodd/Zeven, Zcommon, Kb/Kf.
-    await dialog.locator(".stk-imp-list").getByRole("option", {name: /Diff 90 Ω/}).click();
-    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D Field Solver"}).click();
+    await dialog.getByRole("listbox", {name: "Impedance profiles"}).getByRole("option", {name: /Diff 90 Ω/}).click();
+    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D field solver"}).click();
     await dialog.locator('[role="radiogroup"][aria-label="Field solver quality"]').getByRole("radio", {name: "Fast"}).click();
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
@@ -128,7 +128,7 @@ async function stackupFieldSolver(browser) {
     assert.match(diffDetail, /Kb \/ Kf/, "Diff detail shows Kb / Kf");
 
     // 5. Missing reference plane handling: set Reference below = None (above is already none on Top).
-    await diffTop.locator('select[aria-label="Reference below Top Layer"]').selectOption("none");
+    await dialog.getByLabel("Reference below Top Layer", {exact: true}).selectOption("none");
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];
@@ -137,7 +137,7 @@ async function stackupFieldSolver(browser) {
     }, null, {timeout: 10000});
 
     // Restore Reference below = Adjacent and wait for recovery.
-    await diffTop.locator('select[aria-label="Reference below Top Layer"]').selectOption("auto");
+    await dialog.getByLabel("Reference below Top Layer", {exact: true}).selectOption("auto");
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];
@@ -164,7 +164,7 @@ async function stackupFieldSolver(browser) {
     }, diffWidthBefore, {timeout: 25000});
 
     // 7. Test Closed-form "Compare 2D" on SE 50 Ω: first verify cancelling via tab switch clears spinner/stale state.
-    await dialog.locator(".stk-imp-list").getByRole("option", {name: /SE 50 Ω/}).click();
+    await dialog.getByRole("listbox", {name: "Impedance profiles"}).getByRole("option", {name: /SE 50 Ω/}).click();
     await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "Closed-form"}).click();
     await dialog.getByRole("button", {name: "Compare 2D"}).click();
     await dialog.getByRole("tab", {name: "Stackup"}).click();
@@ -181,10 +181,10 @@ async function stackupFieldSolver(browser) {
       const top = rows.find(r => r.textContent.includes("Top Layer (Top)"));
       return top && /· 2D \d+\.\d Ω/.test(top.textContent);
     }, null, {timeout: 25000});
-    assert.match(await dialog.locator(".stk-imp-values").textContent(), /2D Field Solver/, "Compare 2D populates detail panel");
+    assert.match(await dialog.locator(".stk-imp-values").textContent(), /2D field solver/, "Compare 2D populates detail panel");
 
     // Switch SE 50 Ω back to 2D Field Solver (Fast) and wait for fresh solve before committing with Save stackup.
-    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D Field Solver"}).click();
+    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D field solver"}).click();
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];

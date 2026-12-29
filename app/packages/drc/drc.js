@@ -1,13 +1,13 @@
 "use strict";
-// Design Rule Check panel (Tools › Design rule check). The rule engine lives in
+// Design rule check panel (Tools › Design rule check). The rule engine lives in
 // rules.js (WaffleRules.drc) so the MCP runner can use it without the UI. This
 // panel lists violations grouped by rule, like Altium's Messages panel, locates
 // them on the board and exports an HTML report.
 globalThis.WaffleDRC = (() => {
   const R=()=>globalThis.WaffleRules;
 
-  // The modules an editor-thread check of these rules needs: the rule query compiler and the
-  // optional rule modules (WaffleRules.modulesFor). Undefined when everything is loaded. An optional
+  // What an editor-thread check of these rules needs: the rule query compiler, the optional rule modules
+  // (WaffleRules.modulesFor) and the board's saved enclosure. Undefined when everything is loaded. An optional
   // module that fails to load is not asked for again: its rules are checked without it and the
   // result notes the missing module, so a check never waits on it twice.
   const unavailable = new Set();
@@ -17,7 +17,8 @@ globalThis.WaffleDRC = (() => {
     const query = !globalThis.WaffleDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("WaffleDesignQuery") : null;
     const optional = (R()?.modulesFor?.(rules, doc) || []).filter(name => !unavailable.has(name)).map(name =>
       lazy.need(name).then(() => {if (!globalThis[name]) unavailable.add(name);}, () => {unavailable.add(name);}));
-    if (query || optional.length) return Promise.all([query, ...optional]);
+    const enclosure = doc?.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(doc) && lazy.enclosures([doc]);
+    if (query || optional.length || enclosure) return Promise.all([query, ...optional, enclosure]);
   }
 
   function batch(doc, defs, rules, options) {
@@ -41,12 +42,12 @@ globalThis.WaffleDRC = (() => {
   }
 
   function measure(v,unit){
-    const f=x=>R().units.formatValue(x,unit,v.unit,true);
+    const f=x=>R().units.formatValue(x,unit,v.unit);
     if(v.required!=null&&v.actual!=null)return (v.what?v.what+" ":"")+f(v.actual)+(v.limit==="max"?" > ":" < ")+f(v.required)+(v.target!=null?" (target "+f(v.target)+")":"");
     if(v.actual!=null)return Waffle.units.told(v,"detail",unit)+" "+f(v.actual);
     return Waffle.units.told(v,"detail",unit);
   }
-  // "Clearance Constraint: (0.15mm < 0.2mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
+  // "Clearance Constraint: (0.15 mm < 0.2 mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
   function message(v,unit){
     const type=R().types[v.type],detail=measure(v,unit).trim(),title=Waffle.units.told(v,"title",unit);
     if(!type)return [title,detail].filter(Boolean).join(" · ");
@@ -67,15 +68,15 @@ globalThis.WaffleDRC = (() => {
     const sections=group(result).filter(g=>g.rule.count).map(g=>"<h2>"+esc(describe(g.rule,rules,unit))+(g.rule.ruleSet?" <small>· rule set "+esc(g.rule.ruleSet)+"</small>":"")+" <small>("+g.rule.count+")</small></h2><table><thead><tr><th>Objects</th><th>Measured</th><th>Location ("+unit+")</th></tr></thead><tbody>"+
       g.items.map(v=>"<tr><td>"+esc(Waffle.units.told(v,"title",unit))+"</td><td>"+esc(measure(v,unit).trim())+"</td><td class=n>"+(v.at?esc(fmt(v.at[0])+", "+fmt(v.at[1])):"")+"</td></tr>").join("")+
       "</tbody></table>"+(g.rule.count>g.items.length?"<p>Only the first "+g.items.length+" violations are listed.</p>":"")).join("");
-    return "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Design Rule Check · "+esc(board)+"</title><style>"+
+    return "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Design rule check · "+esc(board)+"</title><style>"+
       ":root{color-scheme:light dark;--ink:#1d2125;--muted:#5d666e;--line:#d6dadf;--paper:#fff;--soft:#f2f4f6;--bad:#b42318}"+
       "@media (prefers-color-scheme:dark){:root{--ink:#e2e2e2;--muted:#b0b0b0;--line:#474747;--paper:#1f1f1f;--soft:#2b2b2b;--bad:#ff8a80}}"+
       "body{margin:0;padding:24px;font:13px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--ink);background:var(--paper)}"+
       "h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:24px 0 8px}small,.meta{color:var(--muted)}table{border-collapse:collapse;width:100%;margin:6px 0}"+
       "th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}th{background:var(--soft);font-weight:600}.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}"+
       ".total{font-size:15px;margin:12px 0}.total b{color:"+(result.total?"var(--bad)":"inherit")+"}ul{color:var(--muted)}"+
-      "</style></head><body><h1>Design Rule Check</h1><p class=meta>"+esc(project?project+" · ":"")+esc(board)+(ruleSet?" · rule set "+esc(ruleSet):"")+" · "+esc(date.toISOString().replace("T"," ").slice(0,19))+" UTC · units "+unit+"</p>"+
-      "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
+      "</style></head><body><h1>Design rule check</h1><p class=meta>"+esc(project?project+" · ":"")+esc(board)+(ruleSet?" · rule set "+esc(ruleSet):"")+" · "+esc(date.toISOString().replace("T"," ").slice(0,19))+" UTC · units "+unit+"</p>"+
+      "<p class=total>Rule violations: <b>"+result.total+"</b></p>"+(R().fullyChecked(result)?"":"<p><b>Not everything was checked.</b> The notes below the rules say what was left out.</p>")+"<table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
       (result.notes.length?"<ul>"+result.notes.map((n,i)=>"<li>"+esc(Waffle.units.told(result.notes,i,unit))+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
   return {batch,checkNets,prepare,describe,report,message};

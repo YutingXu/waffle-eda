@@ -304,7 +304,7 @@ globalThis.WafflePrint = (() => {
     }
     return s;
   }
-  function svg(w, h, list, o = {}) {
+  function svg(w, h, list, o = {}) { // o.minStroke: the thinnest line drawn, for a preview; a printed page keeps its own.
     const defs = [], body = [], ids = new Map(), mathGlyphs = new Set(), faces = new Map();
     let clip = null, depth = 0;
     const clipId = c => {
@@ -335,7 +335,7 @@ globalThis.WafflePrint = (() => {
         continue;
       }
       body.push("<path d=\"" + svgPath(op.d) + "\"" + (op.fill ? " fill=\"" + css(op.c) + "\"" + (op.eo ? " fill-rule=\"evenodd\"" : "")
-        : " fill=\"none\" stroke=\"" + css(op.c) + "\" stroke-width=\"" + N(op.w) + "\"" + (op.cap !== "butt" ? " stroke-linecap=\"" + op.cap + "\"" : "") +
+        : " fill=\"none\" stroke=\"" + css(op.c) + "\" stroke-width=\"" + N(Math.max(op.w, o.minStroke || 0)) + "\"" + (op.cap !== "butt" ? " stroke-linecap=\"" + op.cap + "\"" : "") +
           (op.join !== "miter" ? " stroke-linejoin=\"" + op.join + "\"" : "") + (op.dash ? " stroke-dasharray=\"" + op.dash.map(N).join(" ") + "\"" : "")) + alpha + "/>");
     }
     body.push("</g>".repeat(depth));
@@ -538,7 +538,7 @@ globalThis.WafflePrint = (() => {
   // Drawing documents: their sheets as drawn by drawing.js (vector, 1:1 at the sheet size).
   function drawingPages(job, ctx) {
     const D = globalThis.WaffleDrawing;
-    if (!D) throw Error("Drawings need the drawing module (drawing.js).");
+    if (!D) throw Error("Drawings need the drawing module.");
     const r = D.pages(ctx.project, job.doc, {date: ctx.o.date instanceof Date ? ctx.o.date : null,
       dateText:exportDay(ctx.project,ctx.o.date), color:ctx.o.color, board:ctx.o.board});
     for (const n of r.notes) ctx.note(job.doc.name + ": " + n);
@@ -1221,7 +1221,7 @@ globalThis.WafflePrint = (() => {
   function paintSlide(project, job, o, options, target) {
     const doc = project.documents.find(d => d.id === job.documentId);
     if (!doc) throw Error("A presentation document is no longer available.");
-    if (!globalThis.WaffleCanvas) throw Error("Rendering slides needs the editor renderer (canvas.js).");
+    if (!globalThis.WaffleCanvas) throw Error("Rendering slides needs the editor renderer.");
     const aspect43 = job.aspect === "4:3";
     const clampDim = v => Math.max(64, Math.min(3840, Math.round(v)));
     const W = Number.isFinite(options.width) && options.width > 0 ? clampDim(options.width) : 1920;
@@ -1381,7 +1381,7 @@ globalThis.WafflePrint = (() => {
     const o = settle(options), Ah = A();
     globalThis.WaffleNotebookFonts?.registerPDF?.(PDF);
     project=A().variants.forOutput(project,o.variant);
-    if (!globalThis.WaffleCanvas) throw Error("Printing needs the editor renderer (canvas.js).");
+    if (!globalThis.WaffleCanvas) throw Error("Printing needs the editor renderer.");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = [...(o.assetNotes ?? [])], models = new Map(), geometry = new Map();
     const calculations = globalThis.WaffleCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords);
     const note = m => { if (!notes.includes(m)) notes.push(m); };

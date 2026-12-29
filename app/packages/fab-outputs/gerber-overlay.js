@@ -451,7 +451,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const loadFilesBtn = kit.button("Open CAM…", { size: "sm", run: () => fileInput.click() });
     const loadPcbBtn = kit.button("Load PCB", { size: "sm", run: () => void loadFromPCB() });
     const alignBtn = kit.button("Auto-Align", { size: "sm", run: () => autoAlignOutline() });
-    const resetNudgeBtn = kit.button("Zero Offset", {
+    const resetNudgeBtn = kit.button("Zero offset", {
       size: "sm", variant: "quiet",
       run: () => { state.dx = 0; state.dy = 0; refreshPanel(); invalidateOverlay(false); }
     });
@@ -466,11 +466,11 @@ globalThis.WaffleGerberOverlay = (() => {
       const {project, doc} = activeDocAndProject();
       return tool?.open?.({project, doc, ...(diff ? {afterEntries: entries} : {files: entries})});
     }
-    const footViewerBtn = kit.button("Inspect in Viewer…", {size: "sm", run: () => inspect(false)});
-    const footDiffBtn = kit.button("Visual Diff…", {size: "sm", run: () => inspect(true)});
+    const footViewerBtn = kit.button("Inspect in viewer…", {size: "sm", run: () => inspect(false)});
+    const footDiffBtn = kit.button("Visual diff…", {size: "sm", run: () => inspect(true)});
 
     const panel = kit.panel({
-      title: "Gerber Overlay",
+      title: "Gerber overlay",
       actions: [closeBtn],
       foot: [footViewerBtn, footDiffBtn]
     });
@@ -481,7 +481,7 @@ globalThis.WaffleGerberOverlay = (() => {
       kit.propRow("Mode", modeSeg),
       kit.propRow("Origin", originSel),
       kit.propRow("Opacity", opacitySlider),
-      kit.section("Datum Nudge", { quiet: true }, nudgeGrid),
+      kit.section("Datum nudge", { quiet: true }, nudgeGrid),
       kit.section("Layers", { quiet: true }, layerList),
       fileInput
     );
@@ -517,14 +517,13 @@ globalThis.WaffleGerberOverlay = (() => {
     for (const layer of state.layers) {
       const sw = kit.el("span", "gv-swatch");
       sw.style.setProperty("--swatch", layer.color);
-      const vis = kit.checkbox("", { checked: layer.visible });
+      const vis = kit.checkbox("Toggle " + layer.name, { checked: layer.visible, hideLabel: true });
       const visInput = vis.querySelector("input");
-      visInput.setAttribute("aria-label", "Toggle " + layer.name);
       visInput.addEventListener("change", () => {
         layer.visible = visInput.checked;
         invalidateOverlay(false);
       });
-      const well = kit.colorWell({ value: layer.color, label: layer.name + " color" });
+      const well = kit.colorWell({ value: layer.color, label: layer.name + " colour" });
       well.addEventListener("input", () => {
         layer.color = well.value;
         sw.style.setProperty("--swatch", layer.color);

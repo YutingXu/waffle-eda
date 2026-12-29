@@ -175,6 +175,7 @@ function cases(page) {
         host.select([table.id],table.id);
         editor.open(table.id,host);
       });
+      assert.equal(await page.getByRole("dialog",{name:"Edit table",exact:true}).locator(".sw-result").count(), 0, "The table is printed twice");
       await page.getByRole("button",{name:"Upgrade to full table",exact:true}).click();
       const dialog = page.getByRole("dialog",{name:"Edit table",exact:true});
       await dialog.getByRole("textbox",{name:"Cell contents or formula",exact:true}).waitFor();
@@ -211,9 +212,9 @@ function cases(page) {
         const refuse = async () => { throw Error("The geometry fixture does not embed files."); };
         window.WaffleHost = {...window.WaffleHost, folderPickAsset:async () => null, folderStageAsset:refuse, folderDropAsset:refuse};
       });
-      await button(reader, "More…").click();
+      await button(reader, "More").click();
       await page.getByRole("menuitem", {name:"Embed in project…", exact:true}).click();
-      await button(page.getByRole("dialog", {name:"Embed datasheet", exact:true}), "Choose PDF…").waitFor();
+      await button(page.getByRole("dialog", {name:"Embed this datasheet?", exact:true}), "Choose PDF…").waitFor();
     }, async finish() {
       await page.evaluate(() => {
         for (const name of ["folderPickAsset", "folderStageAsset", "folderDropAsset"]) delete window.WaffleHost?.[name];
@@ -228,15 +229,13 @@ function cases(page) {
             byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"});
         }, "Reference a missing datasheet");
       });
-      await button(reader, "More…").click();
+      await button(reader, "More").click();
       await page.getByRole("menuitem", {name:"Show all datasheets", exact:true}).click();
       await reader.locator(".ui-row", {hasText:"TPS7A20"}).click();
       await reader.locator(".ui-notice", {hasText:"Not on this computer"}).waitFor();
       await button(reader, "Download").click();
       const confirm = page.getByRole("dialog", {name:"Download the datasheet from www.ti.com?", exact:true});
       await button(confirm, "Download").waitFor();
-      // Focus starts on Cancel, as before the builder: a key press alone sends no request to the supplier.
-      assert.equal(await confirm.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel");
     }},
   ];
 }

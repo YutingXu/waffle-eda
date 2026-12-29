@@ -199,7 +199,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
   function parseXlsx(bytes, opts = {}) {
     const unzip = globalThis.WaffleZip?.unzip;
     const XML = globalThis.WaffleXML;
-    if (!unzip || !XML) throw Error("XLSX parsing requires WaffleZip and WaffleXML.");
+    if (!unzip || !XML) throw Error("Reading an XLSX file needs the ZIP and XML readers.");
     const entries = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
     const entryMap = new Map();
     for (const [k, v] of entries) entryMap.set(resolveZipTarget("", k), v);
@@ -462,7 +462,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       };
       if (fpDef?.footprint?.height && def.footprint && !def.footprint.height) def.footprint.height = fpDef.footprint.height;
       const model3d = fpDef?.model3d || fpDef?.footprint?.model3d;
-      if (model3d && !def.model3d) def.model3d = clone(model3d);
+      if (model3d && !def.model3d) { def.model3d = clone(model3d); globalThis.WafflePartBody?.cloneModels?.(fpDef, def); }
 
       if (def.symbol && def.footprint) {
         const P = globalThis.WaffleLibraryPairing;
@@ -568,13 +568,13 @@ globalThis.WaffleLibraryImportDbLib = (() => {
     sheetSelect.disabled = true;
 
     const mapKeys = [
-      ["keyField", "Key / Part number"],
+      ["keyField", "Key / part number"],
       ["symbolRefField", "Symbol ref"],
       ["symbolPathField", "Symbol library path"],
       ["footprintRefField", "Footprint ref"],
       ["footprintPathField", "Footprint library path"],
       ["descriptionField", "Description"],
-      ["commentField", "Value / Comment"]
+      ["commentField", "Value / comment"]
     ];
     const mapSelects = {};
     const mappingSection = k.section("Column mapping");
@@ -758,7 +758,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       title: "Import Altium DbLib",
       label: "Import Altium DbLib",
       body: [noticeSlot, filesSec, mappingSection, prevSec],
-      actions: [{label: "Cancel"}, importAction]
+      actions: [{label: "Cancel", role: "dismiss"}, importAction]
     });
     if (importAction.button) importAction.button.disabled = true;
     return dlg;

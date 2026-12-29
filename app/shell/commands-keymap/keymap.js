@@ -341,9 +341,9 @@ globalThis.WaffleKeymap = (() => {
   const PROJECT_COMMANDS=[
     ["all main here","compare connectivity compile erc bom annotate annotate-quiet annotate-force annotate-reset mcp eco eco-reverse output-jobs pcb-annotate board-channel-overrides sync-settings multichannel mc-sync"],
     ["all","fab fab-outputs"],
-    ["board here","rules import-rules rule-sets fabProfiles drc testpoint-manager stackup import-stackup viaTemplates via-stubs xsignal-wizard length pour-manager blocks board-shape board-dimensions board-cutouts board-wizard mcad-panel si-analysis pdn-analysis peec-parasitics emc-screen thermal-current-check thermal-map gerber-overlay fab fab-outputs step export-dxf export-ipc356 export-idf export-idx-baseline export-idx-changes export-idx-response import-dxf import-idx import-enclosure import-step-outline footprint-wizard panelize split-counterpart"],
+    ["board here","publish-interface rules import-rules rule-sets fabProfiles fab-preset drc testpoint-manager stackup import-stackup viaTemplates via-stubs xsignal-wizard length pour-manager blocks board-shape board-dimensions board-cutouts board-wizard mcad-panel si-analysis pdn-analysis peec-parasitics emc-screen thermal-current-check thermal-map gerber-overlay fab fab-outputs step export-dxf export-ipc356 export-idf export-idx-baseline export-idx-changes export-idx-response import-dxf import-idx import-enclosure import-step-outline footprint-wizard panelize split-counterpart"],
     ["sheet here","generic-part generic-connector generic-placeholder generic-resistor generic-capacitor generic-polarised generic-electrolytic generic-inductor generic-ferrite generic-diode generic-led generic-crystal generic-fuse generic-testpoint generic-jumper split-counterpart"],
-    ["main here","print export-pdf export netlist-view panelize symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs drawing-templates variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
+    ["main here","print export-pdf export netlist-view panelize assembly assembly-add-board assembly-connect assembly-copy-pairing assembly-review-update assembly-locate assembly-release symbols project-connection-scope sch-hierarchy-up sch-hierarchy-down sch-sync-entries sch-parameter-manager sch-update-cross-refs sch-clear-cross-refs drawing-templates variants check-design find-replace split-counterpart sheet-overview revisions revision-new revision-release revision-compare review-changes diff-compare diff-compare-with file-history history-panel object-history simulate simulate-op simulate-dc simulate-ac simulate-tran simulate-noise export-altium export-netlist-csv export-netlist-kicad export-netlist-protel"],
     ["main","new new-from-template open start-page tutorial recover close-project next-project prev-project reopen-document save-as save-project-zip discard-import-data import-altium import-report add-schematic add-pcb add-drawing add-existing collab-live changes-since-opened history history-working project-history compare-branches merge-files merge-conflicts git-commit git-merge-driver butter.savedViews.present butter.savedViews.step butter.savedViews.export-pdf butter.slides.start butter.slides.step butter.slides.resume butter.slides.stop butter.slides.present butter.slides.export-pdf pptx.exportSlides"]
   ].map(([needs,actions])=>[needs.split(" "),new Set(actions.split(" "))]);
   const wholeProject=(action,need)=>PROJECT_COMMANDS.some(([needs,actions])=>needs.includes(need)&&actions.has(action));
@@ -372,7 +372,8 @@ globalThis.WaffleKeymap = (() => {
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press {mirror-x} or {mirror-y}.",f=>f.kind!=="schematic"||some(f)||f.held],
-    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor],
+    importData:["This project has no retained import data.",f=>f.importData]
   };
   // What is wrong with the reach, the need, the edits or the repeat that a command states, here, in a module or in an
   // extension's manifest, or "".
@@ -510,6 +511,10 @@ globalThis.WaffleKeymap = (() => {
     if(!isMap(d)||!isRecord(d.bindings))throw Error("This is not a Waffle key map.");
     return d;
   }
+  // [a command that is gone, the one that does the same, the keys it had there in every set but Waffle Classic].
+  const GONE=[["calculators.show","calculators"],["calculators.compute","calculators"],["cheatsheet","shortcuts","Mod+?","Mod+Shift+/"]];
+  // The command that does now what this one did: for a stored tool bar, a macro or a script that still names one that is gone.
+  const successor=id=>GONE.find(row=>row[0]===id)?.[1]||id;
   // Applies a key map; keys that cannot be read are dropped and reported, and doubtful ones are kept and reported.
   function applyData(d){
     const problems=[],next=new Map(),isSet=id=>Object.hasOwn(PRESETS,id)||Object.hasOwn(LAZY_PRESETS,id),preset=isSet(d.preset)?d.preset:"altium";
@@ -529,11 +534,12 @@ globalThis.WaffleKeymap = (() => {
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
-    // Both retired extension commands used to appear in Keyboard Shortcuts.
-    for(const alias of ["calculators.show","calculators.compute"])if(next.has(alias)){
-      const own=next.get("calculators")||{list:[],set:preset},bindings=own.add||own.list;
-      bindings.push(...without(next.get(alias).list,bindings));
-      next.set("calculators",own);next.delete(alias);
+    // Commands that are gone, whose changed keys now belong to the one that does the same: those added, and those of its own removed.
+    for(const [alias,id,...keys] of GONE)if(next.has(alias)){
+      const gone=next.get(alias),had=(gone.set==="classic"?[]:keys).map(key=>({key,when:""})),own=next.get(id)||{list:[],add:[],remove:[],set:preset},bindings=own.add||own.list;
+      bindings.push(...without(gone.add||without(gone.list,had),bindings));
+      own.remove?.push(...gone.remove||without(had,gone.list));
+      next.set(id,own);next.delete(alias);
     }
     presetName=preset;user=next;bindingRevision++;
     for(const id of next.keys())if(!commands.has(id)&&!/^(?:menu|power):/.test(id))problems.push(id+": no command of this name is loaded. Its keys are kept.");
@@ -569,9 +575,10 @@ globalThis.WaffleKeymap = (() => {
     const rows=(set?[set]:Object.keys(PRESETS)).flatMap(set=>base(id,set)).filter(x=>x.key&&x.wasWhen!==undefined&&grown(x));
     return x=>({...x,when:rows.find(y=>y.wasWhen===x.when)?.when??x.when});
   }
-  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it, or it
-  // stands in for a key of the command that the set gave away.
-  const took=(x,id)=>[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
+  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it (also one
+  // that is gone), or it stands in for a key of the command that the set gave away.
+  const folded=(x,id)=>GONE.some(([,to,...keys])=>to===id&&keys.includes(x.key));
+  const took=(x,id)=>folded(x,id)||[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
     from===id&&meet([id,x.when],[id,earlier(y).when])&&!(y.key&&meet([id,x.when],[id,y.when])))));
   const meet=([a,when],[b,other])=>{const x=statesOf(contextOf(commands.get(a)?.when,when)),y=statesOf(contextOf(commands.get(b)?.when,other));return x.some((v,i)=>v&&y[i]);};
   // Ctrl+key that became Mod+key still runs the command as before.
@@ -580,7 +587,7 @@ globalThis.WaffleKeymap = (() => {
   // A removed key that the set has only in other contexts is removed there too.
   // In a map from 0.8.7 (`older`), a key that the user did not touch is the set's new key at once, so two commands that
   // exchanged keys do so for everyone. A key that the set gained is not given to a command changed there, unless
-  // it was another command's; and where all the keys it had there were removed (no `at`), not in any set.
+  // it was another command's; and where all the keys it had there were removed (no `at`), only if that command is gone.
   function rowsOf(id){
     const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),whose=commands.get(id)?.keysFrom==="user"?"user":"default",mine=own&&older&&!own.edited?"user":whose;
     if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":whose}));
@@ -591,7 +598,7 @@ globalThis.WaffleKeymap = (() => {
       const same=!x.was||sameKeys(x.was,x.key),lost=!!x.was&&gone(earlier(x),same?change.remove:unseen);
       if(has(change.add,x))return [{...x,was:lost?"":x.was,source:"user",added:true}];
       if(x.was===undefined)return gone(x)?[]:[{...x,source:mine}];
-      if(!x.was)return cleared||gone(x)?[]:[{...x,source:"default"}];
+      if(!x.was)return cleared&&!folded(x,id)||gone(x)?[]:[{...x,source:"default"}];
       return lost?[]:gone(x)?same&&x.was!==x.key?[{...x,key:x.was,source:mine}]:[]:[{...x,source:same?mine:"default"}];
     });
     for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
@@ -762,7 +769,11 @@ globalThis.WaffleKeymap = (() => {
     const plain=n.path.map(ch=>(ch&15)?chordName(ch):names[ch>>4]).join(" ");
     return PREFIX_NAMES[plain]||n.path.map(chord=>chordName(chord,n.path.length>1)).join(", ");
   }
-  function labelOf(rec,kind){return rec.label||rec.command.short||rec.command.titles?.[kind]||rec.command.title;}
+  // A command's one name: `titles` for this kind of document, else its title; in a menu, flyout or tool bar, which say the
+  // rest, its `short` form (with the title's "…"). Everything that shows a command reads it here (WaffleNavCommon.commandName).
+  const nameOf=(c,kind,whole)=>c.titles?.[kind]||(whole||!c.short?c.title:c.short+(c.title.endsWith("…")?"…":""));
+  const forAction=action=>{const c=commands.get(action);if(c)return c;for(const x of commands.values())if(x.action===action&&x.param==null)return x;return null;};
+  const labelOf=(rec,kind)=>rec.label||nameOf(rec.command,kind);
   function hintText(n,s,c,accept){
     const parts=[];
     for(const k of n.kids){
@@ -1092,9 +1103,9 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    target,needs,refusal,commandProblem,wholeProject,handsOver,
+    target,successor,needs,refusal,commandProblem,wholeProject,handsOver,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
-    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,forAction,nameOf,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

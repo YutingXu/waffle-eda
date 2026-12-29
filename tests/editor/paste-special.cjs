@@ -145,6 +145,133 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   const loose = plan.items.filter(i => i.kind === "part");
   assert.notEqual(loose[0].ref, loose[1].ref, "two unannotated gates stay two parts");
   assert.deepEqual(loose.map(i => i.value), ["TL072", "LM358"]); assert.notEqual(loose[0].link, loose[1].link);
+  // Multi-part gates in "keep" mode still link each copy's gates together without scanning the project per copy.
+  ({p, sch, clip} = gates());
+  plan = PS.build(p, sch, clip, defsFor(p), {designators:"keep", count:3, dx:40});
+  assert.deepEqual(pasted(plan), ["U1/1", "U1/2", "U1/1", "U1/2", "U1/1", "U1/2"]);
+  assert.equal(new Set(links(plan)).size, 3, "keep mode still gives each copy one shared package link");
 }
 
-console.log("PASS paste-special: designator modes, labels, arrays, keep-net-names and image markups");
+// 7. Oracle parity & scaling regression tests for Paste Array (O(N_proj + L + K + C*M)) and library dedup (O(K + L)).
+{
+  // Oracle for nextFree / designator assignment in reannotate and increment modes (with gaps and zero padding).
+  function naiveRefs(existingRefs, srcRefs, count, mode, inc) {
+    const used = new Set(existingRefs.map(r => r.toUpperCase()));
+    const delta = inc > 0 ? inc : 1;
+    const out = [];
+    for (let k = 0; k < count; k++) {
+      for (const ref of srcRefs) {
+        let t;
+        if (mode === "keep") t = ref;
+        else {
+          t = mode === "increment"
+            ? WaffleSchPlace.increment(ref, (k + 1) * inc)
+            : ((/^(.*?)\d+$/.exec(ref)?.[1] ?? ref.replace(/\?$/, "")) + "1");
+          if (!/\d$/.test(t)) t += "1";
+          for (let g = 0; used.has(t.toUpperCase()) && g < 100000; g++) t = WaffleSchPlace.increment(t, delta);
+        }
+        used.add(t.toUpperCase());
+        out.push(t);
+      }
+    }
+    return out;
+  }
+  const p = A.project("Parity", WaffleParts.catalogue), sch = p.documents[0];
+  // Populate existing parts with gaps (R1..R30 except R5, R12, R25; C01..C09 except C04).
+  const existing = [];
+  for (let i = 1; i <= 30; i++) {
+    if (i === 5 || i === 12 || i === 25) continue;
+    const item = {...A.instantiate(p, R, [i * 10, 0]), ref: "R" + i};
+    sch.items.push(item); existing.push(item.ref);
+  }
+  for (let i = 1; i <= 9; i++) {
+    if (i === 4) continue;
+    const item = {...A.instantiate(p, R, [i * 10, 20]), ref: "C0" + i};
+    sch.items.push(item); existing.push(item.ref);
+  }
+  const srcParts = [
+    {...A.instantiate(p, R, [0, 40]), ref: "R1"},
+    {...A.instantiate(p, R, [10, 40]), ref: "R2"},
+    {...A.instantiate(p, R, [20, 40]), ref: "C01"},
+    {...A.instantiate(p, R, [30, 40]), ref: "TP?"}
+  ];
+  for (const sp of srcParts) { sch.items.push(sp); existing.push(sp.ref); }
+  const clip = ES.capture(sch, defsFor(p), new Set(srcParts.map(i => i.id)));
+  const srcRefList = srcParts.map(i => i.ref);
+  for (const [mode, inc] of [["reannotate", 1], ["increment", 1], ["increment", 2], ["increment", 3], ["keep", 1]]) {
+    const plan = PS.build(p, sch, clip, defsFor(p), {count: 15, dx: 5, designators: mode, step: inc});
+    assert.deepEqual(plan.items.map(i => i.ref), naiveRefs(existing, srcRefList, 15, mode, inc), "oracle parity for " + mode + " step=" + inc);
+  }
+  // Leading-zero fallback without WaffleSchPlace (PCB-only/headless mode): when "R001" is used and "R1" is free,
+  // fallback step("R001", 1) yields "R2" (not "R1"), matching the naive step loop.
+  {
+    const savedSchPlace = globalThis.WaffleSchPlace;
+    globalThis.WaffleSchPlace = undefined;
+    try {
+      const np = A.project("NoSchPlace", WaffleParts.catalogue), nsch = np.documents[0];
+      const existingR001 = {...A.instantiate(np, R, [0, 0]), ref: "R001"};
+      const srcLeading = {...A.instantiate(np, R, [10, 0]), ref: "R00?"};
+      nsch.items.push(existingR001, srcLeading);
+      const lclip = ES.capture(nsch, defsFor(np), new Set([srcLeading.id]));
+      const lplan = PS.build(np, nsch, lclip, defsFor(np), {count: 3, dx: 5, designators: "reannotate"});
+      assert.deepEqual(lplan.items.map(i => i.ref), ["R2", "R3", "R4"], "leading-zero fallback without WaffleSchPlace steps past R001 to R2");
+    } finally {
+      globalThis.WaffleSchPlace = savedSchPlace;
+    }
+  }
+  // Dynamic definition array paste: every copy's item.def is in project.library after commit and passes validation.
+  const dynDef = {id: "dyn-1", name: "Dyn", prefix: "U", dynamic: true, symbol: {shapes: [], pins: [{number: "1", x: 0, y: 0}]}};
+  const pd = A.project("DynArr", [dynDef]), sd = pd.documents[0];
+  const dp = {id: A.id(), kind: "part", def: "dyn-1", ref: "U1", value: "Dyn", x: 0, y: 0, angle: 0, pinNets: {}};
+  sd.items.push(dp);
+  const dclip = ES.capture(sd, defsFor(pd), new Set([dp.id]));
+  const dplan = PS.build(pd, sd, dclip, defsFor(pd), {count: 4, dx: 20});
+  dplan.commit([0, 20]);
+  const libIds = new Set(pd.library.map(d => d.id));
+  assert.ok(sd.items.filter(i => i.kind === "part").every(i => libIds.has(i.def)), "dynamic array copies reference valid library defs");
+  A.validate(A.clone(pd));
+
+  // Deterministic scaling proof for Paste Array: project documents are scanned once (not per copy) and increment calls stay O(1).
+  const bigP = A.project("Scale", WaffleParts.catalogue), bigSch = bigP.documents[0];
+  for (let i = 1; i <= 400; i++) bigSch.items.push({...A.instantiate(bigP, R, [i * 2, 0]), ref: "R" + i});
+  const seedPart = bigSch.items[0];
+  const bigClip = ES.capture(bigSch, defsFor(bigP), new Set([seedPart.id]));
+  const origSchPlace = globalThis.WaffleSchPlace;
+  let incCalls = 0, itemReads = 0;
+  globalThis.WaffleSchPlace = {...origSchPlace, increment: (...a) => (incCalls++, origSchPlace.increment(...a))};
+  const countedSch = {...bigSch, get items() { itemReads++; return bigSch.items; }};
+  const countedProj = {...bigP, documents: [countedSch, bigP.documents[1]]};
+  try {
+    const plan = PS.build(countedProj, countedSch, bigClip, defsFor(bigP), {count: 200, dx: 5, designators: "reannotate"});
+    assert.equal(plan.items.length, 200);
+    assert.equal(plan.items[0].ref, "R401");
+    assert.equal(plan.items[199].ref, "R600");
+  } finally {
+    globalThis.WaffleSchPlace = origSchPlace;
+  }
+  // Old code scanned project documents inside ES.prepare on every copy (>= 200 scans) and called increment ~100,000 times.
+  assert.ok(itemReads <= 5, "Paste Array scanned doc.items " + itemReads + " times (old scanned >= 200 times)");
+  assert.equal(incCalls, 0, "cursor-based nextFree avoids O(C^2) increment regex loops");
+
+  // Deterministic scaling proof for cross-project library deduplication in paste-plan.js (O(K + L) vs old O(K * L)).
+  const targetLib = Array.from({length: 120}, (_, i) => ({id: "tdef-" + i, name: "Part_" + i, prefix: "U", symbol: {shapes: [], pins: [{number: "1", x: i, y: 0}]}}));
+  const clipLib = Array.from({length: 40}, (_, i) => ({id: "cdef-" + i, name: "Part_" + (i * 2), prefix: "U", symbol: {shapes: [], pins: [{number: "1", x: i * 2, y: 0}]}}));
+  let libElementReads = 0;
+  const countedLib = new Proxy(targetLib, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) libElementReads++;
+      return Reflect.get(target, prop, receiver);
+    }
+  });
+  const targetProj = A.project("LibScale", targetLib), targetSch = targetProj.documents[0];
+  targetProj.library = countedLib;
+  const clipItems = clipLib.map((d, i) => ({id: "ci-" + i, kind: "part", def: d.id, ref: "U" + (i + 1), value: d.name, x: i * 5, y: 0, angle: 0, pinNets: {}}));
+  const crossClip = {kind: "schematic", doc: "other", cut: false, origin: [0, 0], items: clipItems, library: clipLib};
+  const crossPlan = ES.prepare(targetProj, targetSch, crossClip, new Map(targetLib.map(d => [d.id, d])));
+  assert.equal(crossPlan.library.length, 0, "all 40 matching defs deduplicated against target library");
+  assert.deepEqual(crossPlan.items.map(i => i.def), clipLib.map((_, i) => "tdef-" + (i * 2)));
+  // Old project.library.find() read ~1,600+ library entries; indexed Map reads each targetLib entry once (<= 120).
+  assert.ok(libElementReads <= targetLib.length, "library reads=" + libElementReads + " must be <= L=" + targetLib.length + " (old was O(K*L))");
+}
+
+console.log("PASS paste-special: designator modes, labels, arrays, keep-net-names, image markups, oracle parity & scaling");

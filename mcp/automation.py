@@ -25,6 +25,7 @@ import zipfile
 import zlib
 from output_lock import save_lock
 import confined_files
+from folder_files import nothing_committed
 
 def _encode_png(width, height, rgba_bytes):
     """Encode raw 8-bit RGBA bytes into a standard PNG byte string using stdlib zlib."""
@@ -136,7 +137,7 @@ STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered trans
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/packages/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/packages/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
-STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status", "assembly_report", "edit_assembly", "export_assembly_step")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
 STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "extract_parasitics", "emc_screen", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
@@ -177,8 +178,8 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "length", "api", "scripting", "teardrops", "channels", "dynamic-symbol")  # the last three follow an edit
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
-FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "components", "ipc356", "readme"]
+FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "gerber_x3": "x3", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
                "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
                "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
@@ -304,7 +305,7 @@ def object_schema(props, required=()):
 
 def release_overrides(*, include_git):
     """Revision preflight omits the package's saved-and-committed check."""
-    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs"]
+    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs", "assembly"]
     if include_git:
         checks.append("git")
     item = object_schema({"check": {"enum": checks},
@@ -449,14 +450,20 @@ def validate(schema, value, where="arguments", *, butter=False):
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
 
+# The translators that write the shape or the height of a part (part-models.js writers).
+MODEL_WRITERS = ("step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad")
+
+
 def export_needs_models(name, args):
-    if name == "export_altium" or name == "export_step":
+    if name in ("export_altium", "export_step", "export_kicad", "export_idx", "mcad_status", "import_mcad_changes"):
         return True
+    if name == "release":  # its job can write the shape of a part
+        return args.get("mode") == "write"
     if name != "export_design":
         return False
     translator = args.get("translator")
     if translator not in ("step", "glb"):
-        return translator == "altium"
+        return translator in MODEL_WRITERS
     options = args.get("options", {})
     # A step with references receives full schema validation after they are resolved.
     if not isinstance(options, dict) or set(options) == {"$ref"}:
@@ -575,7 +582,7 @@ class Automation:
              "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm). "
              "counts covers the whole board; with nets, matching_counts covers those nets alone." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
-        tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
+        tool("pdn_analyze", "PDN Analyzer (Tools > PDN analyser): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
              dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
                       "net": STRING, "voltage": {"type": "number", "minimum": -1000, "maximum": 1000},
                       "source": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}}},
@@ -674,7 +681,7 @@ class Automation:
                   order={"type": "array", "items": STRING, "maxItems": 64}, topology={"enum": ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "flyBy", "tBranch", "starburst"]},
                   max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit),
              [needs("net", "nets", ({"action": "set_order"}, "key"))], "edit")
-        tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
+        tool("si_simulate", "Signal integrity simulation (the Signal integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
              "The channel follows the routed copper (and two-pin series parts into the next net) or a synthetic pre-layout topology; each segment's Z0, delay and loss come from the 2D field solver "
              "for its cross-section; vias are lumped with stubs after back-drill; IBIS models and per-part assignments come from project.simulation "
              "(unassigned pins use a generic 3.3 V CMOS buffer). Returns per corner and receiver: overshoot, undershoot, ringback margin, settling, flight time "
@@ -756,13 +763,13 @@ class Automation:
              "solder mask, silk to mask), its layer stack with impedance profiles, and the preset record. Net, class and layer rules are kept. Re-applying changes nothing. "
              "plan lists the rules added or changed and the stack-up diff; proposal (default) writes a .waffle-ai file to review.",
              dict(document_id=DOC, preset=STRING, stackup=dict(BOOL, description="false: rules only, keep the layer stack."), mode=plan_mode, source_sha256=SHA), ["preset"], "edit")
-        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default): acid traps, copper and mask slivers, annular ring at "
+        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default; for a board whose fab profile has none, the preset nearest its layers, and notes says so): acid traps, copper and mask slivers, annular ring at "
              "drill tolerance, silkscreen over exposed copper, mask webs, traces near mask openings, drill to copper and to the board edge, pad hole to hole, hole sizes, "
              "unplated slots, starved thermals, copper near panel V-scores and mouse bites, and small silkscreen. Each issue has its object ID, location (mm) and a suggested fix.",
              dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "minItems": 1, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",
                   "ring", "silkPad", "drillCopper", "drillEdge", "holeToHole", "minHole", "slot", "thermal", "panel", "text"]}},
                   limit={"type": "integer", "minimum": 1, "maximum": 5000}))
-        tool("list_insights", "Design Insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
+        tool("list_insights", "Design insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
              "DRC, ERC and Release do not count them). Board: narrow necks in pours, high-speed tracks over a split or void in their reference plane and layer "
              "changes without a stitching via or capacitor, acute angles, stubs on high-speed nets, track width and thermal reliefs against the net's current "
              "(IPC-2152), unfilled vias in pads, distant decoupling capacitors, differential-pair coupling and skew, crosstalk, silkscreen over pads, annular "
@@ -775,27 +782,28 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design Insights (severity hint) in one list, "
-             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>), "
-             "severity (fatal, error, warning, hint), domain, document, objects, locations (mm), measure {actual, required, limit, unit} and text. "
+        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), design insights (severity hint) and product assemblies in one list, "
+             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>, assembly.<kind>), "
+             "severity (fatal, error, warning, hint), domain, document, objects, paths (for assemblies), locations (mm), measure {actual, required, limit, unit} and text. "
              "Duplicated questions (annular ring, hole to hole, silk over copper, copper to edge, acid traps, floating inputs, single-pin nets) are one check: "
              "the stricter limit is kept and alias names the old check id. Waived problems are left out unless include_waived; stale_waivers lists waivers to review.",
              dict(documents={"type": "array", "items": STRING, "maxItems": 100, "uniqueItems": True}, checks=CHECK_IDS,
-                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout"]}},
+                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout", "assembly"]}},
+                  variant=VARIANT,
                   severity={"type": "array", "uniqueItems": True, "items": {"enum": ["fatal", "error", "warning", "hint"]}},
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
-                  hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
+                  hints=dict(BOOL, description="false: leave Design insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
-        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
+        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note (required for assembly.* findings). Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
-             "schematic ones with the project; a waiver that stops holding turns stale and is never removed silently.",
+             "schematic and assembly ones with the project; a waiver that stops holding turns stale and is never removed silently.",
              dict(violation_key={"type": "string", "maxLength": 200},
                   violation_keys={"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 500, "uniqueItems": True}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
-                  author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
-        tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
+                  variant=VARIANT, author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
+        tool("waivers", "Waivers in the project (board, schematic, assembly and dismissed insights): list (default) with each one's state (holds, stale, unused), "
              "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
-                  offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
+                  variant=VARIANT, offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
         CM_TABS = ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]
         CM_SCOPE = {"type": "object", "additionalProperties": False, "required": ["kind"],
                     "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}}
@@ -847,6 +855,8 @@ class Automation:
                                                         "or array of rule objects ({\"ref\": \"U803\", \"centroid\": \"origin\"}). A rule's centroid (pad-bbox, pad-mean, pad-area, origin) replaces pnp_centroid for the parts it matches; a centroid-only rule leaves rotation alone."},
               "pnp_provenance": BOOL,
               "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
+              "gerber_x3": {"type": "boolean", "description": "Also write Gerber X3 component files, one per side with components, and a Gerber job file: "
+                            "centroid, rotation, outline, pins, value, manufacturer and part number of every fitted component. Off by default. The same as components in include."},
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT, "report_page": REPORT_PAGE}, (), "output")
@@ -910,7 +920,7 @@ class Automation:
         tool("panelize", "Create or update a panel document (an embedded array that references a board, so board edits flow into it): rows x columns, spacing, "
              "rotation, rails, mouse-bite tab routing or V-score, fiducials, tooling holes and rail text. Returns the layout and an approximate panel check "
              "(tab and mouse-bite spacing, V-score copper clearance, minimum panel size for the fab profile). generate also writes the panel Gerber, drill "
-             "(mouse bites as NPTH, V-score on GM2) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
+             "(mouse bites as NPTH, V-score on its own mechanical layer) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
              dict(document_id=DOC, panel_id={"type": "string", "maxLength": 256, "description": "Update this panel (ID or name) instead of creating one."},
                   name={"type": "string", "maxLength": 120}, rows={"type": "integer", "minimum": 1, "maximum": 30}, cols={"type": "integer", "minimum": 1, "maximum": 30},
                   spacing={"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between boards in mm (0 for V-score)."},
@@ -921,11 +931,11 @@ class Automation:
                   hole={"type": "number", "minimum": 0, "maximum": 3, "description": "Mouse-bite hole diameter in mm (0: solid tabs)."},
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
-                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, mirror, skip}. mirror: true flips that board over (bottom side up) in every output."},
                   cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
                         "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
                                        "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
-                  fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else jlcpcb-2l)."},
+                  fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else JLCPCB's for its layer count)."},
                   generate=BOOL, output_dir=OUTPUT, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the panel without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
@@ -1140,18 +1150,18 @@ class Automation:
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
                   "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, kicad-sym, kicad-mod, libraries), date, or variant."},
                   "source_sha256": SHA, "report_page": REPORT_PAGE}, ["translator"], "output")
-        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
+        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one). 3D models go into a .3dshapes folder beside the board.",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_altium", "Preview: export the project as an Altium Designer project in ASCII form (.PrjPcb with ASCII .SchDoc and .PcbDoc files). "
              "Written from public format knowledge and checked by re-importing into Waffle; not verified in Altium Designer.",
              {"output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_step", "Export a PCB layout as a 3D model: STEP AP214 (board solid with true-arc holes and cutouts, one product per designator) "
-             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d) or extruded bodies from the body or courtyard outline.",
+             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d), models that KiCad parts name (from the folders in ATRIUM_LIBRARY_FOLDERS), or extruded bodies from the body or courtyard outline.",
              {"document_id": {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."},
               "format": {"enum": ["step", "glb"]}, "components": BOOL, "generated_bodies": BOOL, "copper": BOOL, "silkscreen": BOOL,
               "vias": {"type": "boolean", "description": "Drill vias through the board body (default true; false keeps files small)."},
               "min_hole": {"type": "number", "minimum": 0, "maximum": 50, "description": "Omit holes smaller than this diameter in mm."},
-              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Default: the solder mask colour of the board's layer stack, else green."},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, (), "output")
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
@@ -1466,6 +1476,7 @@ class Automation:
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
+        __import__("assembly").tools(T, edit, page, allow_write=self.allow_write)  # product assemblies: assembly_report, edit_assembly, export_assembly_step, release_assembly (assembly.py)
         T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
         T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
@@ -1502,7 +1513,7 @@ class Automation:
         "waivers": (
             ("list", "stale"),
             {"mode", "source_sha256", "ids"},
-            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
+            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "variant", "offset", "limit")},
                                  "action": {"enum": ["list", "stale"]}}, []),
         ),
         "notebook_widgets": (
@@ -1661,7 +1672,7 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "extract_parasitics": 120, "emc_screen": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120, "assembly_release": 300, "assembly_plan": 300, "assembly_report": 300, "assembly_step": 300,
                 "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
@@ -1699,6 +1710,18 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        while "modelsWanted" in head or "assemblyWanted" in head:
+            if "assemblyWanted" in head:
+                import assembly as ASM
+                want = head["assemblyWanted"]
+                space = bool(want.get("space"))
+                ASM.read_children(self, models={"modules": ASM.FIT, "variant": want.get("variant")} if space else None)
+                extra = ASM.FIT if space else ASM.ENGINE
+                modules = tuple(dict.fromkeys((*modules, *extra)))
+            else:
+                for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
+                    runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+            head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
             # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
             told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
@@ -1756,7 +1779,7 @@ class Automation:
             return self.run_pipeline(args)
         models = export_needs_models(name, args)
         reuse = butter_binding is not None and (butter_binding[1]["kind"] == "edit" or butter_binding[2] in ("read", "plan"))
-        scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
+        scope = {"models": models, "write": args.get("mode") == "write" or (name == "release_assembly" and not args.get("dry_run")), "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
         self.check_source(args)
         is_pure_query_read = (
@@ -2024,7 +2047,7 @@ class Automation:
                 except (ValueError, OSError) as error:
                     # A durable descriptor can survive a host failure. Retain its staged prior
                     # bytes when the host cannot tell us whether publication completed.
-                    if pending is None or getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments"):
+                    if pending is None or nothing_committed(error):
                         if pending:
                             folder.remove_if_same(pending.name, staged)
                     raise
@@ -2050,14 +2073,19 @@ class Automation:
                     os.fsync(stream.fileno())
                 except OSError as error:
                     warnings.append("Saved the project. The local audit entry could not be recorded: " + str(error))
-        refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
-        if refresh is None:
-            self.server.saved_bytes(require=True, local_sources=True)
-        else:
-            digest, projected = refresh
-            self.js("commit_butter", {"previous": source, "digest": digest}, projected)
-            self.server.use_saved_digest(digest)
-            self.loaded = (digest, self.runner().generation)
+        # The project is saved. A failure to read it again is told, never as a write that failed, and the next call reads it.
+        try:
+            refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
+            if refresh is None:
+                self.server.saved_bytes(require=True, local_sources=True)
+            else:
+                digest, projected = refresh
+                self.js("commit_butter", {"previous": source, "digest": digest}, projected)
+                self.server.use_saved_digest(digest)
+                self.loaded = (digest, self.runner().generation)
+        except Exception as error:
+            self.loaded = self.server.digest = None
+            warnings.append("Saved the project. It could not be read again: " + (str(error) or type(error).__name__))
         return {"changes": head["ops"], "written": str(path), "backup": str(backup), "source_sha256": source,
                 "file_revision": self.server.digest, "edits": head["summary"], "log": str(folder.path / log),
                 "transaction": receipt["transaction"], "files": receipt["hashes"], **({"warnings": warnings} if warnings else {})}
@@ -2135,15 +2163,30 @@ class Automation:
         relative = folder.relative_to(self.output_base())
         return confined_files.directory(self.output_root, [self.output_base().name, *relative.parts])
 
-    def output_dir(self, args, kind):
+    def output_parts(self, args, kind):
         chosen = args.get("output_dir")
         if chosen:
             if Path(chosen).is_absolute() or any(p == ".." for p in re.split(r"[\\/]+", chosen)):
                 raise ValueError("Choose an output directory inside " + str(self.output_base()) + ".")
-            parts = [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
-        else:
-            parts = [kind]
-        return self.subdir(parts)
+            return [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
+        return [kind]
+
+    def output_dir(self, args, kind):
+        return self.subdir(self.output_parts(args, kind))
+
+    def output_names(self, args, kind):
+        """What the output folder of a call holds already. It is not created."""
+        folder = self.output_base().joinpath(*map(self.segment, self.output_parts(args, kind)))
+        return os.listdir(folder) if folder.is_dir() else []
+
+    def new_folder(self, folder, name):
+        """Create one folder in an output folder. False when the name is taken."""
+        with self.pinned_output(folder) as parent:
+            try:
+                os.mkdir(parent.name(self.segment(name)), dir_fd=parent.fd)
+            except FileExistsError:
+                return False
+        return True
 
     def ownership(self, folder, name):
         """Read output ownership while the caller holds the destination directory lock."""
@@ -2375,7 +2418,7 @@ class Automation:
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
-    # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
+    # Design insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
         import extensions as EXT
         from board_runner import MODULES
@@ -2561,7 +2604,8 @@ class Automation:
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
-        notebook_modules = ()
+        # Component files load gerber-components only when X3 or components output is requested.
+        notebook_modules = ("gerber-components",) if options.get("x3") or "components" in options.get("include", ()) else ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
         is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or
@@ -2588,9 +2632,11 @@ class Automation:
             options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
-        if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
-                "export_design", {"translator": translator, "options": options}):
-            body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+        if any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None \
+                else export_needs_models("export_design", {"translator": translator, "options": options}):
+            if self.server.folder and not self.loaded_models:
+                body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+            body = __import__("kicad_models").fill(self, body, translator == "kicad")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
@@ -2922,7 +2968,7 @@ class Automation:
             folder = self.output_dir(a, "kicad")
             files = []
             for f, meta in zip(head["files"], head["details"]["outputs"]):
-                saved = dict(self.save_file(folder, f["name"], payload(f)), document_id=meta["documentId"])
+                saved = dict(self.save_tree(folder, f["name"], payload(f)), document_id=meta["documentId"])
                 if "companion" in meta:
                     saved["companion"] = True
                 else:
@@ -3381,6 +3427,19 @@ class Automation:
 
     def tool_export_idx(self, a):
         return __import__("mcad").run(self, "export_idx", a)
+
+    # Product assemblies (assembly.py, assembly.js).
+    def tool_assembly_report(self, a):
+        return __import__("assembly").run(self, "assembly_report", a)
+
+    def tool_edit_assembly(self, a):
+        return __import__("assembly").run(self, "edit_assembly", a)
+
+    def tool_export_assembly_step(self, a):
+        return __import__("assembly").run(self, "export_assembly_step", a)
+
+    def tool_release_assembly(self, a):
+        return __import__("assembly").run(self, "release_assembly", a)
 
     def tool_import_netlist(self, a):
         return __import__("authoring").run(self, "import_netlist", a)

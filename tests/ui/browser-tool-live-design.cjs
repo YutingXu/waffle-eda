@@ -118,7 +118,7 @@ async function testToolLiveDesign(browser) {
     // Docked, the Message and Never sync columns are hidden; the focused change keeps both reachable.
     await page.evaluate(() => WaffleToolSurface.get("eco").dock("right"));
     await frames(4);
-    await eco.locator(".eco-row .eco-text").first().click();
+    await eco.locator(".eco-row .ui-row-title").first().click();
     const narrow = await eco.evaluate(root => ({
       column: getComputedStyle(root.querySelector(".eco-row-tools")).display,
       detail: getComputedStyle(root.querySelector(".eco-detail-narrow")).display,
@@ -228,7 +228,7 @@ async function testToolLiveDesign(browser) {
     // The Dimensions tab repaints from the live outline: a width typed after a canvas edit resizes that outline.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
     await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Dimensions and corners");
-    const shown = async () => surface("board-shape").locator(".bsh-summary-line").textContent();
+    const shown = async () => surface("board-shape").locator(".bsh-panel:not([hidden]) .bsh-caption").textContent();
     const summary0 = await shown();
     await page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { const d = H.doc(); d.outline = d.outline.map(p => [p[0] * 2, p[1]]); delete d.boardShape; }); });
     await frames(4);

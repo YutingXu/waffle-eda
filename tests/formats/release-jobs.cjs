@@ -20,7 +20,8 @@ Object.defineProperty(globalThis, "localStorage", {configurable: true, value: {g
   JSON.stringify([{id: "user-mine", name: "Mine", track: .1, space: .1, viaDrill: .2, viaDiameter: .4, annularRing: .1, pickAndPlace: {centroidMode: "origin"}}])}});
 const page = threads.install();
 require(app + "shell/loader-workers/job-host.js"); for (const name of ["import-worker-client", "translator-jobs"]) require(app + "packages/translator-worker/" + name + ".js");
-globalThis.WaffleLazy = {need: async () => {}}; // all is loaded
+globalThis.WafflePartModels || require(app + "packages/mcad-dxf/part-models.js"); require(app + "packages/mcad-dxf/part-files.js");
+globalThis.WaffleLazy = {need: async name => globalThis[name]}; // all is loaded
 const A = Waffle, R = WaffleRules, RF = WaffleRigidFlex, ST = WaffleStackup, S = WaffleSTEP, options = {git: {available: false}};
 const JOB = {name: "Checks", outputs: [{id: "drc", kind: "drc"}, {id: "bom", kind: "bom"}]};
 const rect = (x0, y0, x1, y1) => { const p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; return p.map((a, i) => ({a, b: p[(i + 1) % 4]})); };

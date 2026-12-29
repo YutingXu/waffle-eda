@@ -162,7 +162,7 @@
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../app/kernel/trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("../app/kernel/journal/fixed-journal.js");
 globalThis.WaffleHeadless = (() => {
-  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
+  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null, models: new Set()};
   // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
   // live-pour workers install theirs: the project commands read, and the session version as the library
   // version, which every edit moves through touched(). An editor journal loaded first is left in place.
@@ -336,11 +336,12 @@ globalThis.WaffleHeadless = (() => {
   const calculationSheets = p => p.documents.filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "textframe" && i.calculation)).map(d=>d.id);
   function load(a, body) {
     const parsed = JSON.parse(body);
-    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0) {
+    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0 && !Object.keys(parsed).some(k => k.startsWith("assembly."))) {
       throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
     }
     const p = Waffle.validate(parsed);
     S.base = p; S.digest = a.digest; S.work = null; S.baseCache.clear(); touched();
+    globalThis.WafflePartModels?.forget(p);
     const calculationDocuments=calculationSheets(p);
     return {name: p.name, documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
@@ -382,10 +383,27 @@ globalThis.WaffleHeadless = (() => {
     const summary = documentId == null ? r.summary : "Selected document: " +
       [counts.Fatal + " fatal", counts.Error + " errors", counts.Warning + " warnings", counts.Info + " informational"].join(", ");
     return {passed, summary, counts, sheets: r.sheets, by_check: byCheck, classes,
-      ...(r.complete === false ? {complete: false, diagnostics: r.diagnostics.slice(0, limit)} : {})};
+      ...(r.complete === false ? {complete: false, diagnostics: r.diagnostics.slice(0, limit)} : {}),
+      ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
 
   // ---------------------------------------------------------------- DRC and rules
+  class ModelsWanted extends Error {}
+  class AssemblyWanted extends Error {}
+  function measureBodies(p, doc, rules = WaffleRules.stored(doc, p) || WaffleRules.defaults()) {
+    if (WaffleRules.measuresBodies(rules, doc)) wantBodies(p, [doc]);
+  }
+  function wantBodies(p, docs) {
+    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, docs, S.models);
+    if (files.length) throw Object.assign(new ModelsWanted("The check needs the 3D models of the parts."), {files});
+  }
+  // body: the file's text. Without one, it could not be read, and the check says so of its parts. same: it is as it was learnt.
+  function modelShape({same, stamp, ...ref}, body) {
+    const key = ref.link || ref.sha256 + "/" + ref.byteLength;
+    S.models.add(key);
+    if (!same && WafflePartModels.learn([{key, stamp, text: body}], WaffleSTEPImport)) { S.baseCache.clear(); S.cache.clear(); }
+    return {};
+  }
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
   // run_drc and unified checks share the desktop batch and its revision-scoped cache. The batch keeps every finding,
   // so counts, waivers and comparisons are exact; run_drc's max_per_rule only shortens the list.
@@ -394,6 +412,8 @@ globalThis.WaffleHeadless = (() => {
     const R = WaffleRules;
     const mode = R.checkMode({types, checkMode});
     const key = "drc|" + doc.id + "|" + (types?.join(",") ?? "*") + "|" + (ruleSet || "") + "|" + mode + "|" + antennae;
+    const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
+    measureBodies(p, doc, rules);
     return cached(key, () => {
       const defs = defsOf(p);
       // Link imported fill (or pour Eagle polygons that store none) on a private copy so reading DRC never mutates the design.
@@ -405,7 +425,6 @@ globalThis.WaffleHeadless = (() => {
         globalThis.WaffleSignals?.bindOwner?.(checkDoc, checkProj);
         globalThis.WafflePolygonPour.adopt(checkDoc, defs, {project: checkProj, detached: true});
       }
-      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(checkProj, checkDoc, ruleSet) : R.stored(checkDoc, checkProj) || R.defaults();
       const connections = () => globalThis.WaffleConnectivity ? (checkDoc === doc ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p}), p) : WaffleConnectivity.inspect(checkDoc, defs, undefined, {project:checkProj})) : null;
       const result = need("WaffleDRC", "packages/drc/drc.js").batch(checkDoc, defs, rules, {types, limit:Infinity, connections, project:checkProj, checkMode:mode});
       if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, checkDoc, defs, {types:["netAntennae"], checkMode:mode});
@@ -423,15 +442,16 @@ globalThis.WaffleHeadless = (() => {
     // Waivers saved with the board (drc-waivers.js): waived violations are listed, marked, and not counted.
     const W = doc.drcWaivers?.length ? globalThis.WaffleDRCWaivers : null, waived = new Map();
     if (W) for (const {violation, waiver} of W.split(doc, out.violations).waived) waived.set(violation, waiver);
-    let rows = out.violations, diagnostics = out.diagnostics;
+    let rows = out.violations, diagnostics = out.diagnostics, unassessed = out.unassessed;
     if (filter && !onlyTypes) {
       const f = new Set(filter.map(s => s.toLowerCase()));
       const match = v => f.has(v.type.toLowerCase()) || v.type === "pourClearance" && f.has("clearance") ||
         f.has(String(v.ruleName).toLowerCase()) || f.has(String(v.ruleId).toLowerCase());
       rows = rows.filter(match);
       diagnostics = diagnostics.filter(v => match(v) || v.type === "clearance" && f.has("pourclearance"));
+      unassessed = unassessed.filter(u => match(u) || out.rules.some(r => r.type === u.type && match({type:"", ruleName:r.name, ruleId:r.id})));
     }
-    return {doc, out, rows, diagnostics, waived, open: rows.filter(v => !waived.has(v))};
+    return {doc, out, rows, diagnostics, unassessed, waived, open: rows.filter(v => !waived.has(v))};
   }
   // A working copy's open findings against the saved project's, counted per finding identity (WaffleDRCFixes.findingKey):
   // those it adds (introduced) and those it clears (resolved). When the saved project cannot be checked with the same
@@ -442,6 +462,7 @@ globalThis.WaffleHeadless = (() => {
     try {
       base = drcFindings({...a, document_id: doc.id}, reading(S.base));
     } catch (error) {
+      if (error instanceof ModelsWanted) throw error;
       return {comparison: "The saved project could not be checked with these arguments: " + error.message};
     }
     const key = need("WaffleDRCFixes", "packages/drc/drc-fixes.js").findingKey;
@@ -461,12 +482,12 @@ globalThis.WaffleHeadless = (() => {
     if (filter) {
       // A value that is no rule type, name or ID is refused: a filter that matches nothing would read as a pass.
       const doc = board(p, a.document_id), rules = a.rule_set ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, a.rule_set) : WaffleRules.stored(doc, p) || WaffleRules.defaults();
-      const known = new Set([...Object.keys(WaffleRules.types), "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
+      const known = new Set([...Object.keys(WaffleRules.types), ...WaffleRules.ALL_CHECK_TYPES, "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
         ...(rules.list || []).flatMap(r => [r.id, r.name])].map(s => String(s).toLowerCase()));
       const bad = filter.filter(s => !isAntennaRule(s) && !known.has(String(s).toLowerCase()));
       if (bad.length) fail("rules has no rule type, rule name or rule ID " + bad.join(", ") + ". list_rules lists the board's rules with their names, IDs and types.");
     }
-    const {doc, out, rows, diagnostics, waived, open} = drcFindings(a, p), byCheck = {};
+    const {doc, out, rows, diagnostics, unassessed, waived, open} = drcFindings(a, p), byCheck = {};
     for (const v of open) byCheck[v.type] = (byCheck[v.type] || 0) + 1;
     // max_per_rule lists at most that many findings of each rule, waived ones included; total, matching and the rule counts count
     // them all. A capped rule's listed counts its open findings listed, as its count counts its open findings.
@@ -495,10 +516,11 @@ globalThis.WaffleHeadless = (() => {
     const less = new Map(); for (const v of waived.keys()) less.set(v.ruleId, (less.get(v.ruleId) || 0) + 1);
     const rules = out.rules.map(r => ({id: r.id, name: r.name, type: r.type, ...(r.ruleSet ? {rule_set: r.ruleSet} : {}), count: r.count - (less.get(r.id) || 0), ...(less.get(r.id) ? {waived: less.get(r.id)} : {}), ...(cut.has(r.id) ? {listed: kept.get(r.id) || 0, capped: true} : {})})).filter(r => r.count || r.waived);
     // passed: no open finding and a complete check, as run_erc says it.
-    return {document_id: doc.id, passed: !diagnostics.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
+    return {document_id: doc.id, passed: !diagnostics.length && !unassessed.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
-      ...(diagnostics.length ? {complete:false, diagnostics:diagnostics.slice(0, a.limit ?? 50)} : {}),
-      ...(S.work ? drcChange(a, doc, open) : {})};
+      ...(diagnostics.length || unassessed.length ? {complete:false, ...(diagnostics.length && {diagnostics:diagnostics.slice(0, a.limit ?? 50)}), ...(unassessed.length && {unassessed})} : {}),
+      ...(S.work ? drcChange(a, doc, open) : {}),
+      ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).
   function drcWaivers(a) {
@@ -530,6 +552,8 @@ globalThis.WaffleHeadless = (() => {
       const row = {key: f.key, label: f.label, kind: f.kind};
       if (f.def !== undefined) row.default = f.def;
       if (f.optional) row.optional = true;
+      if (f.unit) row.unit = f.unit;
+      if (f.help) row.help = f.help;
       if (f.options) row.options = f.options.map(([k]) => k);
       if (f.kind === "integer") { row.min = f.min; row.max = f.max; }
       return row;
@@ -670,7 +694,10 @@ globalThis.WaffleHeadless = (() => {
   function panelize(a) {
     const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : scratch();
     const opts = panelOptions(a), date = dateOf(a.date);
-    if (a.cuts) { const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS; PN.validate({board: "", rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols, cuts: a.cuts}); }
+    if (a.cuts || a.cells) {
+      const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS, size = {rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols};
+      PN.validate({board: "", ...size, cuts: a.cuts}); PN.requireCells({...size, cells: a.cells});
+    }
     let doc;
     if (a.panel_id != null) {
       doc = PN.panelOf(p, a.panel_id);
@@ -696,7 +723,7 @@ globalThis.WaffleHeadless = (() => {
     }
     return {panel_id: doc.id, name: doc.name, boards: G.instances.length, board_names: [...new Set(G.instances.map(i => i.board.name))], size: [round(G.W), round(G.H)],
       separation: G.params.separation, tabs: G.tabs.length, mouse_bites: G.bites.length, vscore_lines: G.vlines.length, fiducials: G.fiducials.length, tooling_holes: G.tooling.length,
-      instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, center: point([(i.box[0] + i.box[2]) / 2, G.H - (i.box[1] + i.box[3]) / 2])})),
+      instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, ...(i.mirror && {mirror: true}), center: point([(i.box[0] + i.box[2]) / 2, G.H - (i.box[1] + i.box[3]) / 2])})),
       panel: doc.panel, check: r.items, fab_profile: r.profile, description, approximate: true, note: r.note, files, date: date.toISOString(), mode: apply ? a.mode : "plan"};
   }
   function fabFile(a) {
@@ -1077,7 +1104,12 @@ globalThis.WaffleHeadless = (() => {
     } else {
       block = JSON.parse(body || "null");
     }
-    const result = LT.transplant(working, block, a);
+    // The host has put in the 3D models that it could read (layout_transplant.py): the rest is named, not referred to.
+    const {source, left} = WaffleBodyModels.arriving(LT.validateBlock(block), working), result = LT.transplant(working, source, a);
+    if (left) {
+      result.warnings.push("3D models of the parts did not come along (untrusted_design_text.models_left_behind).");
+      result.untrusted_design_text.models_left_behind = left;
+    }
     if (apply) touched();
     return result;
   }
@@ -1823,9 +1855,11 @@ globalThis.WaffleHeadless = (() => {
   function adopt(a, body) {
     const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
-    S.work = next; touched(); edit.judged = true;
+    adoptWork(next); edit.judged = true;
     return {};
   }
+  // A design made on a copy becomes the working one. dispatch() judges the change, unless whoever made it did.
+  function adoptWork(p) { S.work = p; touched(); }
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = design();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
@@ -1914,7 +1948,7 @@ globalThis.WaffleHeadless = (() => {
     const r = L.updateParts(p, def, {sources});
     touched();
     return {def_id: def.id, name: def.name, parts: r.parts, retargeted: r.retargeted, wires_followed: r.rewired, stale_pin_nets: r.dropped, values: r.values,
-      copies: sources.length};
+      bodies_removed: r.bodies.length, copies: sources.length};
   }
 
   function notebookWidgets(a) {
@@ -2187,7 +2221,7 @@ globalThis.WaffleHeadless = (() => {
     return {...out, ext_items: extItems};
   }
 
-  const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").run(a, body),
+  const OPS = {load, model_shape: modelShape, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").run(a, body),
     constraints: a => need("WaffleConstraints", "packages/drc/constraints.js").headless(a, {project, mutable, board, documentFor, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
     panelize, fab_file: fabFile, output_jobs: outputJobs, translated_job: translatedJob, fab_done: () => { S.fab = null; return {}; }, bom, bom_optimise: bomOptimise, annotate,
@@ -2405,13 +2439,28 @@ globalThis.WaffleHeadless = (() => {
   OPS.generic_part = a => need("WaffleGenericParts", "packages/library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched, afterwards}); // generic parts (place/edit/list_generic_parts)
   OPS.support_place = a => need("WaffleSupportPlace", "packages/pcb-placement/support-placement.js").headless(a, {project, mutable, board, touched}); // sync-placement
   OPS.review_comments = a => need("WaffleReviewComments", "packages/review/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
-  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
+  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => {
+    if (op === "release_plan" || op === "release_run") for (const d of project().documents) if (d.kind === "pcb") measureBodies(project(), d);
+    return need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
+  };
   for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("WaffleFabPresets", "packages/fab-outputs/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
   OPS.dfm_check = a => need("WaffleDFM", "packages/dfm-dfa/dfm.js").headless(a, {project}); // fab-presets
   OPS.list_insights = a => need("WaffleInsights", "packages/insights/insights.js").headless(a, {project}); // Design Insights (read-only advice)
   // Unified checks (app/shell/problems-diagnostics/checks.js): view and waive findings from the same batch as run_drc.
-  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
-    {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true})});
+  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => {
+    const assembly = (p, req) => {
+      const H = globalThis.WaffleAssemblyHeadless, AF = globalThis.WaffleAssemblyFindings;
+      const space = !AF || AF.wantsSpace(req.checks);
+      if (!H?.isReady?.()) throw Object.assign(new AssemblyWanted("The check needs the boards of this product."), {wanted: {variant: req.variant ?? null, space}});
+      return H.evaluateForCheck(p, req);
+    };
+    try {
+      return need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
+        {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true}), assembly});
+    } finally {
+      if (globalThis.WaffleAssemblyHeadless?.isReady?.()) globalThis.WaffleAssemblyHeadless.afterCall({project});
+    }
+  };
   for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "packages/pcb-placement/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "packages/pcb-routing/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "packages/pcb-pours/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
   OPS.read_netlist = a => {
     const d = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").compile(project(), {board:a.document_id});
@@ -2428,7 +2477,12 @@ globalThis.WaffleHeadless = (() => {
     return {...summary, examined:Waffle.examined([], checks, String(body).split("\n").filter(line => line.trim()).length), untrusted_design_text:{diagnostics}};
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
-  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => {
+    wantBodies(project(), project().documents.filter(d => d.kind === "pcb"));
+    return need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body);
+  }; // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure", "assembly_report", "assembly_edit", "assembly_plan", "assembly_release", "assembly_record", "assembly_step"]) OPS[op] = (a, body) =>
+    need("WaffleAssemblyHeadless", "packages/assemblies/assembly.js").headless(op, a, {project, mutable, touched, page, scratch, adoptWork, designFiles, state: S}, body); // product assemblies (mcp/assembly.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, afterwards, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Number fields an edit reaches are worked out after it, on a detached copy, before it can be reported, proposed or
@@ -2521,8 +2575,20 @@ globalThis.WaffleHeadless = (() => {
   }
   function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
-    const found = {work: edit.start, state: left}, before=left.version, out = dispatch(fn, inLayerKeys(h.args || {}), body, companion);
+    const found = {work: edit.start, state: left}, before=left.version, work = S.work;
+    let out;
+    try { out = dispatch(fn, inLayerKeys(h.args || {}), body, companion); }
+    catch (error) {
+      if (error instanceof AssemblyWanted) {
+        if (S.work !== work) { S.work = work; touched(); }
+        return JSON.stringify({assemblyWanted: error.wanted});
+      }
+      if (!(error instanceof ModelsWanted)) { S.models.clear(); throw error; }
+      if (S.work !== work) { S.work = work; touched(); }
+      return JSON.stringify({modelsWanted: error.files});
+    }
     left = {version: S.version, checkedButter: S.checkedButter, fab: S.fab};
+    if (fn !== modelShape) S.models.clear();
     const [head, raw] = Array.isArray(out) ? out : [out];
     const modules = h.op !== "settlement" && before !== S.version ? settlementModules(S.work) : [];
     if (modules.length) { head.settlementModules = modules; owed = found; }

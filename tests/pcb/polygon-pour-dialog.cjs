@@ -4,21 +4,12 @@
 // of the plane's own pad and via reliefs, and a plane moved to an outer layer becomes a positive pour.
 // Pour says what it filled, or why it did not.
 const assert = require("node:assert/strict");
-let parseHTML;
-try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP polygon-pour-dialog: linkedom is not installed"); return; }
-const w = parseHTML("<!doctype html><html><body></body></html>");
-for (const k of ["document", "window", "Event"]) globalThis[k] = w[k];
-// linkedom lacks a few form and dialog behaviours the dialog uses.
-const proto = tag => w.document.createElement(tag).constructor.prototype;
-Object.assign(proto("dialog"), {showModal() { this.open = true; }, close() { this.open = false; this.dispatchEvent(new w.Event("close")); }});
-proto("select").add = function (o) { this.appendChild(o); };
-Object.defineProperty(proto("select"), "value", {get() { return this._v ?? this.querySelector("option")?.getAttribute("value") ?? ""; }, set(v) { this._v = String(v); }, configurable: true});
-Object.defineProperty(proto("input"), "checked", {get() { return this._c ?? this.hasAttribute("checked"); }, set(v) { this._c = !!v; }, configurable: true});
-Object.defineProperty(proto("input"), "value", {get() { return this._val ?? this.getAttribute("value") ?? ""; }, set(v) { this._val = String(v); }, configurable: true});
-globalThis.Option = function (t, v) { const o = w.document.createElement("option"); o.textContent = t; o.setAttribute("value", v); return o; };
+const dom = require("../support/builder-dom.cjs").install();
+if (!dom) { console.log("SKIP polygon-pour-dialog: linkedom is not installed"); return; }
+const w = dom.window;
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
-globalThis.WaffleNavCommon = {ready() {}};
-for (const m of ["model", "project-session", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "dialog", "polygon-pour-ui", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+globalThis.WaffleNavCommon.ready = () => {};
+for (const m of ["model", "project-session", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "polygon-pour-ui", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const PP = WafflePolygonPour;
 const rect = [[0, 0], [30, 0], [30, 20], [0, 20]];
 const relief = (expansion, airGap, width, entries) => ({expansion, airGap, width, entries});
@@ -35,17 +26,17 @@ function open(fields, extra = [], more = {}) {
   const row = [...dlg.querySelectorAll("label.ui-checkbox-row")].find(l => l.textContent.includes("Internal plane"));
   const set = (label, v) => { const n = byLabel(label); n.value = v; n.dispatchEvent(new w.Event(n.tagName === "SELECT" ? "change" : "input")); };
   const tick = on => { const box = row.querySelector("input"); box.checked = on; box.dispatchEvent(new w.Event("change")); };
-  const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Pour").onclick(); return doc.items.find(i => i.id === "pp"); };
+  const ok = () => { dom.button(dlg, "Pour").click(); return doc.items.find(i => i.id === "pp"); };
   return {doc, dlg, row, set, tick, ok, byLabel, said};
 }
 
 // Opening the dialog on a pour shows its preview, and Preview works it out again.
 {
   const d = open({layer: "Top"});
-  assert.match(d.dlg.textContent, /1 region · 0 dead islands removed · \d+ ms/, "the status counts the preview's regions");
+  assert.match(d.dlg.textContent, /1 region · 0 dead islands removed(?! ·)/, "the status counts the preview's regions");
   assert.ok(d.dlg.querySelector(".pp-copper"), "the copper is drawn");
   d.dlg.querySelector(".pp-copper").remove();
-  [...d.dlg.querySelectorAll("button")].find(b => b.textContent === "Preview").onclick();
+  dom.button(d.dlg, "Preview").click();
   assert.ok(d.dlg.querySelector(".pp-copper"), "Preview draws it again");
 }
 
@@ -88,11 +79,11 @@ function open(fields, extra = [], more = {}) {
 {
   const d = open({layer: "Top"});
   d.ok();
-  assert.match(d.said.at(-1), /^Polygon poured · 1 region · \d+ ms$/);
+  assert.match(d.said.at(-1), /^Polygon poured · 1 region$/);
   const near = {...WaffleRules.create().list.find(r => r.type === "clearance"), id: "wide", name: "Wide gap", enabled: true, priority: 1, gap: .9,
     scope: {languageVersion: 1, source: "object near U1 within 3 mm"}, scope2: {languageVersion: 1, source: "object"}}, part = id => ({id, kind: "part", def: "x", ref: "U1", x: 12, y: 10, angle: 0, layer: "Top", pinNets: {}});
   const stopped = open({layer: "Top"}, [part("a"), part("b")], {rules: {...WaffleRules.create(), list: [near]}});
-  assert.match(stopped.dlg.querySelector(".pp-status").textContent, /^Wide gap .*Choose a unique object/);
+  assert.match(stopped.dlg.querySelector(".pp-problem").textContent, /^Wide gap .*Choose a unique object/);
   stopped.ok();
   assert.match(stopped.said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap/);
   assert.deepEqual(WaffleCopper.regions(stopped.doc), []);

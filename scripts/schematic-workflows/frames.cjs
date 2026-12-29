@@ -177,7 +177,7 @@ async function convert(page, plan, frame) {
   if (await notice.isVisible()) {
     const keep = notice.getByRole("button", {name: /^Keep/i});
     if (await keep.count()) await keep.click();
-    else await notice.getByRole("button", {name: /^(Switch|Dismiss)/i}).click();
+    else await notice.getByRole("button", {name: /^(Switch|Close)/i}).click();
   }
   await page.waitForFunction(() => WaffleNavHost.project().documents.length === window.__schematicWorkflows.before.docs + 1);
   const after = await page.evaluate(() => {

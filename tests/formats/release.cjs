@@ -837,6 +837,10 @@ require("../support/async-suite.cjs")(async () => {
     const baseFab = await generate(p,onlyGerber,{date,variant:null}), liteFab = await generate(p,onlyGerber,{date,variant:lite.id});
     const fingerprints = run => run.files.map(f => [f.name,J.sha256(f.data)]);
     assert.deepEqual(fingerprints(baseFab),fingerprints(liteFab),"fit-only variants do not alter even uncached fabrication notes");
+    const other = Waffle.clone(p);
+    Object.values(other.variants.find(v => v.id === lite.id).parts)[0].params = {Tolerance:"1%"};
+    assert.deepEqual([null, lite.id].map(id => R.fabricationVariant(p, id)), [null, null]);
+    assert.equal(R.fabricationVariant(other, lite.id), lite.id, "a changed part may change the board");
     assert.ok(!text(pick(l, /Pick Place/).data).includes('"' + r1.ref + '"'), "the not-fitted part leaves the Lite pick and place");
     assert.ok(text(pick(b, /Pick Place/).data).includes('"' + r1.ref + '"'));
     assert.equal(JSON.parse(text(pick(l, /release\.json$/).data)).variant.name, "Lite");
@@ -886,6 +890,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(cmp.bom.changed.map(c => [c.ref, c.fields.join()]), [[c1.ref, "comment"]]);
     assert.equal(cmp.design, null, "no diff engine loaded here");
     assert.ok(cmp.notes.some(n => /diff engine/.test(n)));
+  }
+
+  // ---- The same design on two days: only the page that lists the checksums differs, a pick and place header does not
+  {
+    const p = project(), made = (...day) => R.releaseSync(p, "Generic fab + assembly", {date: new Date(Date.UTC(...day)), force: true, variants: "base"}).record, {files} = R.compare(made(2026, 10, 19, 12), made(2027, 1, 3, 9, 30));
+    assert.deepEqual([files.added, files.removed, files.changed.map(f => f.path)], [[], [], ["RELEASE.md"]]);
+    assert.ok(files.datesOnly.some(f => /Pick Place/.test(f)));
   }
 
   // ---- Synchronous release (MCP) makes the same package; groups; BOM cost ---------------

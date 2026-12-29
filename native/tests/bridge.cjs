@@ -10,13 +10,14 @@ const vm = require("node:vm");
 // format of translators.json) and, after "!", endings in a script that are not of a file it saves.
 const root = path.join(__dirname, "../.."), member = ".waffle .wsch .wpcb .wdraw .wpanel .wlib .wblock";
 const namedElsewhere = {
-  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js",
+  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js !.port",
   "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
   "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
   "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
   "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
+  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-release-dialog.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
@@ -59,7 +60,7 @@ function exportTypes() {
 // pick the types of import-types.json, no more and no fewer, and open the import formats of translators.json. Listed here
 // is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
 const askedElsewhere = {
-  "runtime/atrium-api.js":{"ext":"", 'accept.length ? accept : [".txt"]':".txt"}, "extension-host/extensions.js":{"accept":""},
+  "runtime/atrium-api.js":{"S.ext":"", "exts":".txt", "S":""}, "extension-host/extensions.js":{"accept":""},
   "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
   "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
   "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}
@@ -109,7 +110,8 @@ function importTypes() {
     "workbench/context-menu.js":[...members, ...registry.list("import").filter(row => row.group === "design").flatMap(row => row.extensions)],
     "workbench/editor.js":[] // openFilePicker passes its caller's list on.
   };
-  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/g;
+  // (H.open({init, …}) opens a worker's session: that H is WaffleJobHost.)
+  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\((?!\{init:)[^)\n]/g;
   const openers = Array.from(scripts(/openFilePicker|\.open\b/)).flatMap(([file, code]) => Array.from(code.matchAll(opener), () => file.split("/").slice(-2).join("/")));
   assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each ask that names designs to open is listed here");
   const formats = [...members, ...globalThis.WaffleTranslatorTable.filter(row => row.import).flatMap(row => row.extensions)];
@@ -233,6 +235,31 @@ async function main() {
   assert.equal(calls.at(-1).paths[0],"Main.wsch");assert.ok(!("path" in calls.at(-1)));
   reply({files:[{path:"Main.wsch",text:owner}]});assert.equal((await read).files[0].text,owner);
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
+  // folderOpenChild: child grant does not disturb parent folderGitGrant and propagates structured error.code.
+  const childFolder=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenChild");assert.equal(calls.at(-1).grant,"selected-A");
+  reply({grant:"child-1",manifest:"Card.waffle",name:"Card",draftScope:"scope1"});
+  assert.equal((await childFolder).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
+  const closeChild=host.folderClose({grant:"child-1"});reply(true);assert.equal(await closeChild,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a child grant leaves the parent folderGitGrant untouched");
+  const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});
+  reply({code:"no-access"},"The child project path is not allowed.");
+  await assert.rejects(badChild,err=>err.code==="no-access" && /not allowed/.test(err.message));
+  // folderOpenLocated: opaque read-only locator contract, preserving parent folderGitGrant and propagating error.code.
+  const locatedFolder=host.folderOpenLocated({locator:"loc-uuid-1",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenLocated");assert.equal(calls.at(-1).locator,"loc-uuid-1");assert.equal(calls.at(-1).projectId,"c1");
+  reply({grant:"located-1",manifest:"Card.waffle",name:"Card",draftScope:"scope2",locator:"loc-uuid-1"});
+  const gotLocated=await locatedFolder;
+  assert.equal(gotLocated.grant,"located-1");assert.equal(gotLocated.locator,"loc-uuid-1");assert.equal(host.folderGitGrant,"selected-A");
+  const childImportSrc=host.folderReadImportSource({grant:"located-1",lease:"lease-ro",bindingPath:".waffle/imports/abc/bindings-1.json",inputId:"input-000001"});
+  assert.equal(calls.at(-1).action,"folderReadImportSource");assert.equal(calls.at(-1).grant,"located-1");assert.equal(calls.at(-1).lease,"lease-ro");
+  reply({data:"SVNPLTEwMzAzLTIxOwo=",length:14,sha256:"0".repeat(64)});
+  assert.equal((await childImportSrc).length,14);
+  const closeLocated=host.folderClose({grant:"located-1"});reply(true);assert.equal(await closeLocated,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a located read-only grant leaves the parent folderGitGrant untouched");
+  const badLocated=host.folderOpenLocated({locator:"unknown-loc",projectId:"c1"});
+  reply({code:"not-found"},"The located project folder is no longer available.");
+  await assert.rejects(badLocated,err=>err.code==="not-found" && /no longer available/.test(err.message));
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
   // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
@@ -277,11 +304,15 @@ async function main() {
   reply([{name:"B.waffle",path:"/design/B.waffle",openedAt:2}]);
   assert.equal((await metadata)[0].path,"/design/B.waffle");
   const reopened=host.openRecent({path:"/design/A.waffle"});
-  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");assert.equal("readOnly" in calls.at(-1),false);
   reply([{name:"A.waffle",folderProject:{...descriptor,grant:"recent-A"}}]);
   const [again]=await reopened;const recentAdopt=host.folderAdopt({grant:again.folderProject.grant});
   assert.equal(calls.at(-1).action,"folderAdopt");assert.equal(calls.at(-1).grant,"recent-A");reply(true);
   await recentAdopt;assert.equal(host.folderGitGrant,"recent-A");
+  const roRecent=host.openRecent({path:"/design/B.waffle"},{readOnly:true});
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/B.waffle");assert.equal(calls.at(-1).activate,false);assert.equal(calls.at(-1).readOnly,true);
+  reply([{name:"B.waffle",folderProject:{...descriptor,grant:"recent-B"}}]);
+  await roRecent;
   // Library sources: picked files carry their path; readFile sends only absolute paths.
   await assert.rejects(host.readFile("../parts.atrlib"),/library file path/);
   await assert.rejects(host.readFile({path:"/x"}),/library file path/);
@@ -291,7 +322,7 @@ async function main() {
   reply({name:"parts.atrlib",path:"/libs/parts.atrlib",text:'{"defs":[]}'});
   const reloaded=await reread;assert.equal(reloaded.path,"/libs/parts.atrlib");assert.equal(await reloaded.text(),'{"defs":[]}');
   console.log("Passed native folder leases, private draft checks, recent files and library reload requests.");
-  // Preferences › External Tools: the tool id travels as toolId; the request id is always the bridge's
+  // Preferences › External tools: the tool id travels as toolId; the request id is always the bridge's
   // own number (a payload "id" once overwrote it, so Choose…, Use <path> and Forget never completed).
   const ids=new Set(calls.map(c=>c.id));
   const forgot=host.externalToolForget("kicad-cli");

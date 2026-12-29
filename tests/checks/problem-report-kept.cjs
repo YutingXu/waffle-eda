@@ -11,6 +11,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const worst = list => ["error", "warning", "hint"].find(w => list.some(v => w === (v.severity === "fatal" ? "error" : v.severity))) || null;
 const K = WaffleChecks;
 const project = {name: "Report", documents: [{id: "b1", kind: "pcb", items: []}, {id: "b2", kind: "pcb", items: []}]};
 // Checks that merge (into, findings.js) and ones that do not.
@@ -67,12 +68,12 @@ for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
     steady = false;
     made.clear();
     const report = K.problemReport(project);
-    const {total, bad} = report;
+    const {total, worst: shown} = report;
     assert.ok([...made].every(x => !plain.includes(x.check)), "step " + k + ": a finding that is only counted has no row");
     const active = report.active;
-    assert.deepEqual([report.total, report.bad], [total, bad]);
+    assert.deepEqual([report.total, report.worst], [total, shown]);
     assert.equal(report.total, active.length, "step " + k + ": the count kept equals the merged list's");
-    assert.equal(report.bad, active.some(v => v.severity === "fatal" || v.severity === "error"), "step " + k + ": whether any is an error");
+    assert.equal(report.worst, worst(active), "step " + k + ": the worst severity among them");
     checked++;
   }
 }

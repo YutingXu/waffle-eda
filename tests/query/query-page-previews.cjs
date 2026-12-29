@@ -25,6 +25,8 @@ function design(rows = 60) {
     documents: [{id: "b", kind: "pcb", name: "B", outline: [[-5, -5], [60, -5], [60, 60], [-5, 60]], pcbDrawing: {pours: []}, items}]};
 }
 let revision = 0;
+// The editor as editor.js sets it: the page's global, and what the kernel and the query engine ask for the drag.
+const useHost = host => { if (host) globalThis.WaffleNavHost = host; else delete globalThis.WaffleNavHost; WaffleKernelHost.provide("editor", host); };
 function open(project) { U.reset(project); U.mark(project); revision++; return project.documents[0]; }
 function edit(project, doc, items, change, hint = {doc, items}) {
   const before = U.mark(project);
@@ -166,7 +168,7 @@ function filterRunSharedDefs() {
       const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
       const savedHost = globalThis.WaffleNavHost;
       let activeDrag = null;
-      if (withHost) globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+      if (withHost) useHost({doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag});
       try {
         const before = warm ? F.run(project, doc, query, {defs, revision}).ids.slice().sort() : null;
         const state = U.mark(project);
@@ -187,8 +189,7 @@ function filterRunSharedDefs() {
           "WaffleQuery.run (" + (withHost ? "host drag" : "no host") + ", warm=" + warm + ") after edit: " + name + ", " + way);
         assert.notDeepEqual(during, after, "WaffleQuery.run sees " + name + " while it lasts");
       } finally {
-        if (savedHost === undefined) delete globalThis.WaffleNavHost;
-        else globalThis.WaffleNavHost = savedHost;
+        useHost(savedHost);
       }
     }
   }
@@ -212,7 +213,7 @@ function filterValidateDraggingAnchor() {
   const anchor = doc.items.find(item => item.ref === "U20"), target = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1);
   const was = copy(anchor), savedHost = globalThis.WaffleNavHost;
   let activeDrag = null;
-  globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+  useHost({doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag});
   try {
     const restIds = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
     const state = U.mark(project);
@@ -232,8 +233,7 @@ function filterValidateDraggingAnchor() {
     const geo = G.context(project, doc, {defs, revision});
     assert.ok(geo.distanceMm({id: target.id}, {id: anchor.id}) > 5, "retained geometry keeps restored anchor position");
   } finally {
-    if (savedHost === undefined) delete globalThis.WaffleNavHost;
-    else globalThis.WaffleNavHost = savedHost;
+    useHost(savedHost);
     U.reset();
   }
 }
@@ -245,7 +245,7 @@ function queryFilterCompileDuringDrag() {
   const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
   const savedHost = globalThis.WaffleNavHost;
   let activeDrag = null;
-  globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+  useHost({doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag});
   try {
     const state = U.mark(project);
     activeDrag = {kind: "move", before: state};
@@ -265,8 +265,7 @@ function queryFilterCompileDuringDrag() {
     const afterEdit = QF.compile(query, project, doc, {defs, revision});
     assert.equal(afterEdit.matchesItem(held), false, "WaffleQueryFilter.compile after unrelated edit stays clean");
   } finally {
-    if (savedHost === undefined) delete globalThis.WaffleNavHost;
-    else globalThis.WaffleNavHost = savedHost;
+    useHost(savedHost);
     U.reset();
   }
 }
@@ -281,7 +280,7 @@ async function reusedAuthoritySearch() {
         const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
         const savedHost = globalThis.WaffleNavHost;
         let activeDrag = null;
-        if (withHost) globalThis.WaffleNavHost = {doc: () => doc, project: () => project, revision: () => revision, drag: () => activeDrag};
+        if (withHost) useHost({doc: () => doc, project: () => project, revision: () => revision, drag: () => activeDrag});
         try {
           const rest = withHost ? await ask(project, query, {authority}) : null;
           const state = U.mark(project);
@@ -301,8 +300,7 @@ async function reusedAuthoritySearch() {
             "reused authority after " + way + " and edit (" + (withHost ? "host drag" : "no host") + ")");
           assert.notDeepEqual(during, after, "reused authority sees preview while drag lasts");
         } finally {
-          if (savedHost === undefined) delete globalThis.WaffleNavHost;
-          else globalThis.WaffleNavHost = savedHost;
+          useHost(savedHost);
           U.reset();
         }
       }
@@ -324,7 +322,7 @@ function rulesCrossContamination() {
     const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
     const savedHost = globalThis.WaffleNavHost;
     let activeDrag = null;
-    globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+    useHost({doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag});
     try {
       const preRule = preCompile ? R.compiled(doc, {defs, project}).byType.clearance.find(r => r.id === "near-u20") : null;
       if (preRule) assert.equal(preRule.m1(subjectFor(doc.items.find(item => item.ref === "U20"))), true);
@@ -351,8 +349,7 @@ function rulesCrossContamination() {
         assert.equal(preRule.m1(subjectFor(held)), false, "held pre-drag rule is not poisoned after drag cancel + edit");
       }
     } finally {
-      if (savedHost === undefined) delete globalThis.WaffleNavHost;
-      else globalThis.WaffleNavHost = savedHost;
+      useHost(savedHost);
       U.reset();
     }
   }

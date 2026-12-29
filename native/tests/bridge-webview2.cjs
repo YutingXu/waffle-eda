@@ -490,6 +490,18 @@ async function main() {
   host({id: calls.at(-1).id, result: null, error: "The project file changed on disk."});
   await assert.rejects(failing, /changed on disk/);
 
+  // folderOpenChild: returns child selection on success, propagates structured error.code on refusal.
+  const childOk = api.folderOpenChild({grant:"parent-grant", path:"Card/Card.waffle", projectId:"c1"});
+  assert.equal(calls.at(-1).action, "folderOpenChild");
+  assert.equal(calls.at(-1).grant, "parent-grant");
+  assert.equal(calls.at(-1).path, "Card/Card.waffle");
+  assert.equal(calls.at(-1).projectId, "c1");
+  host({id: calls.at(-1).id, result: {grant:"child-grant", manifest:"Card.waffle", name:"Card", draftScope:"abc"}, error: null});
+  assert.equal((await childOk).grant, "child-grant");
+  const childErr = api.folderOpenChild({grant:"parent-grant", path:"Card/Card.waffle", projectId:"wrong"});
+  host({id: calls.at(-1).id, result: {code:"wrong-project"}, error: "The child project has a different identifier than expected."});
+  await assert.rejects(childErr, err => err.code === "wrong-project" && /different identifier/.test(err.message));
+
   // Library reloads accept Windows drive and UNC paths, never relative or device paths.
   for (const ok of ["C:\\libs\\parts.atrlib", "\\\\server\\share\\parts.atrlib", "/libs/parts.atrlib"]) {
     const read = api.readFile(ok);

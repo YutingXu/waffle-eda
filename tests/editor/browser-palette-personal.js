@@ -67,7 +67,7 @@ async function launch(browser, theme, touch = false) {
         if (shots) await page.screenshot({path:path.join(shots,"search-preferences-"+theme+".png"),animations:"disabled"});
 
         await prefs.getByRole("button",{name:"Edit shortcut…"}).click();
-        const keys = page.getByRole("dialog",{name:"Keyboard shortcuts editor"});
+        const keys = page.getByRole("dialog",{name:"Keyboard shortcuts"});
         const grid = keys.locator('tr[data-command="grid"]');
         await grid.hover();await grid.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
@@ -146,8 +146,8 @@ async function launch(browser, theme, touch = false) {
           const history = await palette(page,before.ref);
           const clip = history.panel.getByRole("option").filter({hasText:before.ref}).filter({hasText:/part/i}).first();
           await clip.waitFor();
-          await history.input.fill("Save Selection as Snippet");
-          await choose(history.panel,"Save Selection as Snippet");
+          await history.input.fill("Save selection as snippet");
+          await choose(history.panel,"Save selection as snippet");
           await history.panel.getByRole("textbox",{name:"Snippet name"}).fill("Probe assembly");
           await history.panel.getByRole("button",{name:"Save",exact:true}).click();
           await history.panel.waitFor({state:"hidden"});
@@ -166,8 +166,8 @@ async function launch(browser, theme, touch = false) {
           await page.waitForFunction(count=>WaffleNavHost.doc().items.length===count,before.count);
         }
         const fallback = await palette(page,"QZ908271XC4VV2ZK789LZQ");
-        await fallback.panel.getByRole("option").filter({hasText:"Search Extension Providers"}).first().waitFor();
-        await choose(fallback.panel,"Create Text");
+        await fallback.panel.getByRole("option").filter({hasText:"Search extension providers"}).first().waitFor();
+        await choose(fallback.panel,"Create text");
         assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.at(-1).text),"QZ908271XC4VV2ZK789LZQ");
         assert.deepEqual(errors,[]);
         console.log(theme,"Preferences, duplicate aliases, keymap, explicit quicklinks, clipboard preview, both snippet editors and one Undo");
