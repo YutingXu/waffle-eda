@@ -1368,8 +1368,17 @@ globalThis.WaffleKiCadImport = (() => {
     // to the copper it touches when the board is first inspected
     // (WafflePolygonPour.adopt). Refilling (Repour) regenerates it.
     const fills = all(k, "filled_polygon").map(f => ({layer: L.layer(val(f, "layer") ?? layers[0]), ring: pts(f).map(P), ...(storedFills ? {source: f} : {})})).filter(f => f.ring.length >= 3);
-    for (const ln of layers) for (const points of outlines) {
-      const l = L.layer(ln), own = fills.filter(f => f.layer === l && (outlines.length === 1 || WaffleGeometry.inRing(f.ring[0], points)));
+    const fillsByLayer = new Map();
+    for (const f of fills) listAt(fillsByLayer, f.layer).push(f);
+    const outlineBoxes = outlines.length > 1 ? outlines.map(A.bounds) : null;
+    for (const ln of layers) {
+      const l = L.layer(ln), layerFills = fillsByLayer.get(l) || [];
+      for (let oi = 0; oi < outlines.length; oi++) {
+        const points = outlines[oi], box = outlineBoxes?.[oi];
+        const own = !box ? layerFills : layerFills.filter(f => {
+          const q = f.ring[0];
+          return q[0] >= box[0] && q[0] <= box[2] && q[1] >= box[1] && q[1] <= box[3] && WaffleGeometry.inRing(q, points);
+        });
       if (!isCopper(l)) {
         // No pour refills on a silkscreen, mask or drawing layer: the zone's stored fill is the artwork.
         for (const {ring, source} of own) {
@@ -1411,6 +1420,7 @@ globalThis.WaffleKiCadImport = (() => {
         }));
         drawing.sourceFill = true;
       }
+      }
     }
     if (layers.some(l => isCopper(L.layer(l)))) notes.add(fills.length ? "Zones import as polygon pours with their stored fill, which counts for connectivity until you repour" : "Zones import as unpoured polygon pours. Repour them before fabrication");
   }
@@ -1419,9 +1429,17 @@ globalThis.WaffleKiCadImport = (() => {
   // the zone's setting. Each pour names the pads that join in another way than its own (connectOverrides).
   const ZONE_CONNECT = ["none", "relief", "direct"], DRILLED_ONLY = 3;
   function joinPads(pours, padsOf, notes) {
-    const without = [];
-    for (const [net, pads] of padsOf) for (const p of pads)
-      if (p.own && ![...pours.keys()].some(pour => pour.net === net && (p.layer === "Multi" || p.layer === pour.layer))) without.push((p.part.ref || "?") + " pad " + (p.number || "without a number"));
+    const without = [], pourLayersByNet = new Map();
+    for (const pour of pours.keys()) {
+      let layers = pourLayersByNet.get(pour.net);
+      if (!layers) pourLayersByNet.set(pour.net, layers = new Set());
+      layers.add(pour.layer);
+    }
+    for (const [net, pads] of padsOf) {
+      const layers = pourLayersByNet.get(net);
+      for (const p of pads)
+        if (p.own && (!layers || (p.layer !== "Multi" && !layers.has(p.layer)))) without.push((p.part.ref || "?") + " pad " + (p.number || "without a number"));
+    }
     if (without.length) notes.add("Pad zone connections without a zone of the pad's net are not kept (" + named(without, 8) + ")");
     for (const [pour, drilledOnly] of pours) {
       const pads = (padsOf.get(pour.net) || []).filter(p => p.layer === "Multi" || p.layer === pour.layer);
@@ -1892,14 +1910,52 @@ globalThis.WaffleKiCadImport = (() => {
   const CLASS_FIELD = /^net ?class$/i;
   const netClassFields = k => all(k, "property").filter(f => CLASS_FIELD.test(f[1])).flatMap(f => String(f[2] ?? "").split(",")).map(x => x.trim()).filter(Boolean);
   function netClassDirectives(doc, list, defs, notes, audit) {
-    const onWire = (p, i) => i.points.some((q, n) => n > 0 && A.nearSegment(p, i.points[n - 1], q) < .0001);
+    if (!list.length) return;
+    const TOL = .0001, CELL = 4, WIDE_CELLS = 64, {boxGrid, safeCell} = WaffleGeometry;
+    const onWire = (p, i) => i.points.some((q, n) => n > 0 && A.nearSegment(p, i.points[n - 1], q) < TOL);
     const label = i => ["netlabel", "offsheet", "port"].includes(i.kind) && !globalThis.WaffleSchObjects?.isBus?.(i.text);
+    const wires = [], wideWires = [], wireGrid = boxGrid(CELL), labelsByKey = new Map();
+    for (const i of doc.items) {
+      if (i.kind === "wire") {
+        const wIdx = wires.push(i) - 1;
+        let wideAdded = false;
+        for (let n = 1; n < i.points.length; n++) {
+          const a = i.points[n - 1], b = i.points[n];
+          const x0 = Math.min(a[0], b[0]) - TOL, y0 = Math.min(a[1], b[1]) - TOL, x1 = Math.max(a[0], b[0]) + TOL, y1 = Math.max(a[1], b[1]) + TOL;
+          const cx0 = Math.floor(x0 / CELL), cy0 = Math.floor(y0 / CELL), cx1 = Math.floor(x1 / CELL), cy1 = Math.floor(y1 / CELL);
+          if (safeCell(cx0) && safeCell(cy0) && safeCell(cx1) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= WIDE_CELLS) wireGrid.insert(wIdx, x0, y0, x1, y1);
+          else if (!wideAdded) { wideWires.push(wIdx); wideAdded = true; }
+        }
+      } else if (label(i)) {
+        const pk = A.pointKey([i.x, i.y]);
+        if (!labelsByKey.has(pk)) labelsByKey.set(pk, i);
+      }
+    }
+    const wireAt = p => {
+      let best = Infinity;
+      const check = wIdx => { if (wIdx < best && onWire(p, wires[wIdx])) best = wIdx; };
+      wireGrid.query(p[0] - TOL, p[1] - TOL, p[0] + TOL, p[1] + TOL, check);
+      for (const wIdx of wideWires) check(wIdx);
+      return best < Infinity ? wires[best] : null;
+    };
+    let pinByKey = null;
+    const pinAt = p => {
+      if (!pinByKey) {
+        pinByKey = new Map();
+        for (const i of doc.items) if (i.kind === "part") {
+          for (const q of A.pins(i, defs.get(i.def), "schematic")) {
+            const pk = A.pointKey(q.at);
+            if (!pinByKey.has(pk)) pinByKey.set(pk, (i.ref || "") + "-" + q.number);
+          }
+        }
+      }
+      return pinByKey.get(A.pointKey(p)) || "";
+    };
     for (const k of list) {
       const at = xy(k, "at"), p = at && P(at), classes = netClassFields(k);
       const other = all(k, "property").filter(f => !CLASS_FIELD.test(f[1]) && String(f[2] ?? "").trim()).map(f => f[1]);
-      const target = p && (doc.items.find(i => i.kind === "wire" && onWire(p, i)) || doc.items.find(i => label(i) && A.same([i.x, i.y], p)));
-      let pin = "";
-      if (p && !target) for (const i of doc.items) if (i.kind === "part" && !pin) pin = A.pins(i, defs.get(i.def), "schematic").filter(q => A.same(q.at, p)).map(q => (i.ref || "") + "-" + q.number)[0] || "";
+      const target = p && (wireAt(p) || labelsByKey.get(A.pointKey(p)));
+      const pin = p && !target ? pinAt(p) : "";
       let reason = !classes.length ? "The directive label has no Netclass field." : !target ? (pin ? "The directive label touches pin " + pin + " only. Waffle keeps directives on a wire or label." : "No wire or label is under the directive label.") : "";
       if (!reason) {
         const have = String(target.netClass || "").split(",").map(x => x.trim()).filter(Boolean);

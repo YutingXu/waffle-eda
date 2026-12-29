@@ -530,8 +530,17 @@ globalThis.WaffleKiCad = (() => {
       try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
       catch{chorded.value=true;return stored;}
     };
+    const itemsById=new Map();
+    for(const x of doc.items)if(!itemsById.has(x.id))itemsById.set(x.id,x);
+    const poursByPolygon=new Map();
+    for(const r of pours){
+      if(r.polygon==null)continue;
+      let byLayer=poursByPolygon.get(r.polygon);if(!byLayer)poursByPolygon.set(r.polygon,byLayer=new Map());
+      let list=byLayer.get(r.layer);if(!list)byLayer.set(r.layer,list=[]);
+      list.push(r);
+    }
     // A pour, or the pour of a poured region.
-    const pourName=o=>{const p=o.kind==="polygon"?o:doc.items.find(i=>i.id===o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
+    const pourName=o=>{const p=o.kind==="polygon"?o:itemsById.get(o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
     const contours=region=>WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
     function storedFill(region){
       try{
@@ -551,8 +560,8 @@ globalThis.WaffleKiCad = (() => {
     // KiCad fills higher priorities first; Waffle pours lower pour indices first. Pour indices
     // that are already 0, -1, -2 … (KiCad imports) map back exactly.
     const pourIndices=[...new Set(doc.items.filter(i=>i.kind==="polygon"&&!i.cutout).map(i=>+i.pourIndex||0))].sort((a,b)=>a-b);
-    const exactPriority=pourIndices.every(v=>Number.isInteger(v)&&v<=0);
-    const priorityOf=v=>exactPriority?-(+v||0):pourIndices.length-1-pourIndices.indexOf(+v||0);
+    const exactPriority=pourIndices.every(v=>Number.isInteger(v)&&v<=0),pourIndexRank=new Map(pourIndices.map((v,i)=>[v,i]));
+    const priorityOf=v=>exactPriority?-(+v||0):pourIndices.length-1-(pourIndexRank.get(+v||0)??-1);
     const topPriority=exactPriority?Math.max(0,...pourIndices.map(v=>-v))+1:pourIndices.length;
     const CONNECT={direct:"yes",none:"no"};
     // How each pad joins the pours of its net (polygon-pour.js connections), as KiCad says it: a zone has reliefs
@@ -606,7 +615,7 @@ globalThis.WaffleKiCad = (() => {
       if((o.viaConnectStyle||"direct")!=="direct")viaJoinNote();
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
-      const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
+      const fills=(poursByPolygon.get(o.id)?.get(o.layer)||[]).map(storedFill).filter(Boolean).map(r=>[l,r]);
       if(!fills.length&&!o.shelved)addNote("Pours without saved copper are empty until KiCad fills its zones (Edit › Fill All Zones, B).",pourName(o));
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
@@ -796,7 +805,7 @@ globalThis.WaffleKiCad = (() => {
     // Stored pour fills that belong to no polygon (read-only Altium pours) become zones
     // around their outer ring, with their copper as the stored fill.
     pours.forEach((r,i)=>{
-      if(r.polygon!=null&&doc.items.some(x=>x.id===r.polygon))return;
+      if(r.polygon!=null&&itemsById.has(r.polygon))return;
       const l=standardLayer(r.layer);if(!isCu(l))return;
       let rings;try{rings=contours(r);}catch{return;}
       const sizes=rings.map(x=>Math.abs(signedArea(x))),outer=rings[sizes.indexOf(Math.max(...sizes))]||[],f=storedFill(r);
