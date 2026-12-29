@@ -1180,21 +1180,115 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
       return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
     }
+    function buildSegBVH(segs) {
+      const n = segs.length;
+      if (!n) return null;
+      const items = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const a = segs[i][0], b = segs[i][1];
+        if (!Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) return null;
+        const x0 = a[0] < b[0] ? a[0] : b[0], x1 = a[0] > b[0] ? a[0] : b[0];
+        const y0 = a[1] < b[1] ? a[1] : b[1], y1 = a[1] > b[1] ? a[1] : b[1];
+        items[i] = {a, b, x0, y0, x1, y1, cx: (x0 + x1) * 0.5, cy: (y0 + y1) * 0.5};
+      }
+      const build = (start, end) => {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+        for (let i = start; i < end; i++) {
+          const it = items[i];
+          if (it.x0 < x0) x0 = it.x0; if (it.y0 < y0) y0 = it.y0;
+          if (it.x1 > x1) x1 = it.x1; if (it.y1 > y1) y1 = it.y1;
+          if (it.cx < cx0) cx0 = it.cx; if (it.cy < cy0) cy0 = it.cy;
+          if (it.cx > cx1) cx1 = it.cx; if (it.cy > cy1) cy1 = it.cy;
+        }
+        const count = end - start;
+        if (count <= 8 || (cx1 === cx0 && cy1 === cy0)) return {x0, y0, x1, y1, start, end, left: null, right: null};
+        const useX = cx1 - cx0 >= cy1 - cy0, pivot = useX ? (cx0 + cx1) * 0.5 : (cy0 + cy1) * 0.5;
+        let mid = start;
+        if (Number.isFinite(pivot)) {
+          let l = start, r = end - 1;
+          while (l <= r) {
+            while (l <= r && (useX ? items[l].cx : items[l].cy) < pivot) l++;
+            while (l <= r && !((useX ? items[r].cx : items[r].cy) < pivot)) r--;
+            if (l < r) { const tmp = items[l]; items[l] = items[r]; items[r] = tmp; l++; r--; }
+          }
+          mid = l;
+        }
+        if (mid - start < (count >> 3) || end - mid < (count >> 3)) {
+          const slice = items.slice(start, end).sort((u, v) => useX ? u.cx - v.cx : u.cy - v.cy);
+          for (let i = 0; i < slice.length; i++) items[start + i] = slice[i];
+          mid = (start + end) >> 1;
+        }
+        return {x0, y0, x1, y1, start: 0, end: 0, left: build(start, mid), right: build(mid, end)};
+      };
+      return {root: build(0, n), items};
+    }
+    function boxDist2(px, py, n) {
+      const dx = px < n.x0 ? n.x0 - px : px > n.x1 ? px - n.x1 : 0;
+      const dy = py < n.y0 ? n.y0 - py : py > n.y1 ? py - n.y1 : 0;
+      return dx * dx + dy * dy;
+    }
+    function nearestSegDist(p, bvh, stack) {
+      if (!bvh) return Infinity;
+      const px = p[0], py = p[1], {root, items} = bvh;
+      let best = Infinity, best2 = Infinity, sp = 0;
+      stack[sp++] = root;
+      stack[sp++] = boxDist2(px, py, root);
+      while (sp > 0) {
+        const dbox = stack[--sp], node = stack[--sp];
+        if (dbox > best2) continue;
+        if (!node.left) {
+          for (let i = node.start; i < node.end; i++) {
+            const it = items[i];
+            if (boxDist2(px, py, it) > best2) continue;
+            const d = segDist(p, it.a, it.b);
+            if (d < best) {
+              best = d;
+              if (d === 0) return 0;
+              best2 = d * d;
+            }
+          }
+          continue;
+        }
+        const dl = boxDist2(px, py, node.left), dr = boxDist2(px, py, node.right);
+        if (dl <= dr) {
+          if (dr <= best2) { stack[sp++] = node.right; stack[sp++] = dr; }
+          if (dl <= best2) { stack[sp++] = node.left; stack[sp++] = dl; }
+        } else {
+          if (dl <= best2) { stack[sp++] = node.left; stack[sp++] = dl; }
+          if (dr <= best2) { stack[sp++] = node.right; stack[sp++] = dr; }
+        }
+      }
+      return best;
+    }
     function compareOutlines(ref, out, step = .05) {
       const A = outlineSegments(ref), B = outlineSegments(out);
       const one = (P, Q) => {
+        if (!P.length) return 0;
+        if (!Q.length) return Infinity;
+        const bvh = buildSegBVH(Q), stack = [];
         let max = 0;
         for (const [a, b] of P) {
           const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
           for (let k = 0; k <= n; k++) {
             const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
-            let d = Infinity; for (const [c, e] of Q) d = Math.min(d, segDist(p, c, e));
+            let d;
+            if (bvh && Number.isFinite(p[0]) && Number.isFinite(p[1])) d = nearestSegDist(p, bvh, stack);
+            else { d = Infinity; for (const [c, e] of Q) d = Math.min(d, segDist(p, c, e)); }
             max = Math.max(max, d);
           }
         }
         return max;
       };
-      const box = segs => segs.length ? segs.flat().reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]) : null;
+      const box = segs => {
+        if (!segs.length) return null;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const [a, b] of segs) {
+          if (a[0] < x0) x0 = a[0]; if (a[1] < y0) y0 = a[1]; if (a[0] > x1) x1 = a[0]; if (a[1] > y1) y1 = a[1];
+          if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[0] > x1) x1 = b[0]; if (b[1] > y1) y1 = b[1];
+        }
+        return [x0, y0, x1, y1];
+      };
       const len = segs => segs.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
       return {refBox: box(A), outBox: box(B), refLength: len(A), outLength: len(B), maxDev: Math.max(one(A, B), one(B, A)),
         refWidth: strokes(ref)[0]?.r * 2 || 0, outWidth: strokes(out)[0]?.r * 2 || 0};

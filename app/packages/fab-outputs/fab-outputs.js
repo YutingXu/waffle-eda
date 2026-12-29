@@ -223,16 +223,33 @@ globalThis.WaffleFabOutputs = (() => {
       if (!row.has(b)) row.set(b, holesOver(shape(a), shape(b)));
       return a.cut ? row.get(b).filter(number => !a.cut.has(number)) : row.get(b);
     };
+    const path = [], inPath = new Map();
     while (rest.size) {
-      const path = [];
-      let [next] = rest;
-      while (next && !path.includes(next)) { path.push(next); next = near.query(boxes.get(next)).find(f => erasing(f, path.at(-1)).length); }
+      if (!path.length) {
+        const [first] = rest;
+        inPath.set(first, 0);
+        path.push(first);
+      }
+      let next = near.query(boxes.get(path.at(-1))).find(f => erasing(f, path.at(-1)).length);
+      while (next && !inPath.has(next)) {
+        inPath.set(next, path.length);
+        path.push(next);
+        next = near.query(boxes.get(next)).find(f => erasing(f, next).length);
+      }
       if (next) {
-        const ring = path.slice(path.indexOf(next));
+        const ring = path.slice(inPath.get(next));
         const {f, holes} = ring.map((b, i) => { const f = ring[(i + 1) % ring.length]; return {f, holes: erasing(f, b)}; })
           .reduce((a, b) => b.holes.length < a.holes.length ? b : a);
         f.cut = new Set([...(f.cut || []), ...holes]);
-      } else { const last = path.at(-1); out.push(last); rest.delete(last); near.remove(last); }
+        path.length = 0;
+        inPath.clear();
+      } else {
+        const last = path.pop();
+        inPath.delete(last);
+        out.push(last);
+        rest.delete(last);
+        near.remove(last);
+      }
     }
     return out;
   }
@@ -1129,28 +1146,55 @@ globalThis.WaffleFabOutputs = (() => {
   function tidy(q) {
     const rows = new Map(), cols = new Map(), add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     for (const p of q) { add(rows, p[1], p[0]); add(cols, p[0], p[1]); }
+    const rowSorted = new Map(), colSorted = new Map();
+    const sortedLine = (raw, cache, key) => {
+      let u = cache.get(key);
+      if (u !== undefined) return u;
+      const line = raw.get(key);
+      if (!line || line.length < 3) { cache.set(key, null); return null; }
+      line.sort((x, y) => x - y);
+      let w = 1;
+      for (let i = 1; i < line.length; i++) if (line[i] !== line[w - 1]) line[w++] = line[i];
+      line.length = w;
+      u = w < 3 ? null : line;
+      cache.set(key, u);
+      return u;
+    };
     const n = q.length, out = [];
     for (let i = 0; i < n; i++) {
-      const a = q[i], b = q[(i + 1) % n], k = a[1] === b[1] ? 0 : a[0] === b[0] ? 1 : -1, line = k === 0 ? rows.get(a[1]) : k === 1 ? cols.get(a[0]) : null;
+      const a = q[i], b = q[(i + 1) % n], k = a[1] === b[1] ? 0 : a[0] === b[0] ? 1 : -1;
       out.push(a);
-      if (!line || line.length < 3) continue;
-      const lo = Math.min(a[k], b[k]), hi = Math.max(a[k], b[k]);
-      const inside = [...new Set(line.filter(v => v > lo && v < hi))].sort((x, y) => a[k] < b[k] ? x - y : y - x);
-      for (const v of inside) out.push(k === 0 ? [v, a[1]] : [a[0], v]);
+      if (k < 0) continue;
+      const u = k === 0 ? sortedLine(rows, rowSorted, a[1]) : sortedLine(cols, colSorted, a[0]);
+      if (!u) continue;
+      const lo = a[k] < b[k] ? a[k] : b[k], hi = a[k] < b[k] ? b[k] : a[k];
+      let l = 0, r = u.length;
+      while (l < r) { const m = (l + r) >> 1; if (u[m] <= lo) l = m + 1; else r = m; }
+      const start = l;
+      r = u.length;
+      while (l < r) { const m = (l + r) >> 1; if (u[m] < hi) l = m + 1; else r = m; }
+      const end = l;
+      if (a[k] < b[k]) {
+        for (let j = start; j < end; j++) out.push(k === 0 ? [u[j], a[1]] : [a[0], u[j]]);
+      } else {
+        for (let j = end - 1; j >= start; j--) out.push(k === 0 ? [u[j], a[1]] : [a[0], u[j]]);
+      }
     }
     const same = (p, r) => p[0] === r[0] && p[1] === r[1], s = [];
     for (const p of out) {
       s.push(p);
-      while (s.length >= 3 && same(s.at(-1), s.at(-3))) s.splice(-2, 2);
+      while (s.length >= 3 && same(s[s.length - 1], s[s.length - 3])) s.length -= 2;
     }
     // The spikes across the start of the cyclic list.
-    for (let changed = true; changed && s.length >= 3;) {
-      changed = false;
-      if (same(s.at(-2), s[0])) { s.pop(); s.shift(); changed = true; }
-      else if (same(s.at(-1), s[1])) { s.shift(); s.shift(); changed = true; }
-      else if (same(s.at(-1), s[0])) { s.pop(); changed = true; }
+    let head = 0, tail = s.length;
+    while (tail - head >= 3) {
+      if (same(s[tail - 2], s[head])) { tail--; head++; }
+      else if (same(s[tail - 1], s[head + 1])) { head += 2; }
+      else if (same(s[tail - 1], s[head])) { tail--; }
+      else break;
     }
-    return s.length === n && out.length === n ? q : s;
+    const len = tail - head;
+    return len === n && out.length === n ? q : (head === 0 && tail === s.length ? s : s.slice(head, tail));
   }
 
   // A source contour may touch itself at a vertex (a pixel logo whose hole meets its outline at a
@@ -1282,9 +1326,9 @@ globalThis.WaffleFabOutputs = (() => {
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
     const rings = [ccw(outer), ...holes.filter(h => h.length >= 3).map(cw)];
-    const ys = new Set(), seen = new Map();
+    const ys = new Set(), seen = new Set();
     for (const h of rings.slice(1)) { const y = h.map(p => p[1]); ys.add(Math.min(...y)); ys.add(Math.max(...y)); }
-    rings.forEach((r, k) => { for (const p of r) { const was = seen.get(key(p)); if (was != null && was !== k || was === k && r.filter(q => q[0] === p[0] && q[1] === p[1]).length > 1) ys.add(p[1]); seen.set(key(p), k); } });
+    for (const r of rings) for (const p of r) { const kp = key(p); if (seen.has(kp)) ys.add(p[1]); else seen.add(kp); }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const cuts = [y0, ...[...ys].filter(y => y > y0 && y < y1).sort((a, b) => a - b), y1], pieces = [];

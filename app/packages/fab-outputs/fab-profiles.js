@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Fabrication capability profiles and pre-defined rule sets (Design › Fab profiles…).
 //
 // A profile describes what a board house can build: minimum track and space,
@@ -336,18 +337,40 @@ globalThis.WaffleFabProfiles = (() => {
   // copper feature's edge to the nearest outline segment.
   function edgeCheck(board, defs, limit, cap = 200) {
     const out = [], ol = Array.isArray(board?.outline) ? board.outline : [];
-    if (!(limit > 0) || ol.length < 3) return out;
+    if (!(limit > 0) || !(cap > 0) || ol.length < 3) return out;
     const A = globalThis.Waffle, segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
-    const segDist = (p, q) => {let best = Infinity; for (const [a, b] of segs) {best = Math.min(best, A.nearSegment(p, a, b)); if (q) best = Math.min(best, A.nearSegment(a, p, q), A.nearSegment(b, p, q));} return best;};
+    const finiteOutline = segs.length > 16 && ol.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    const index = finiteOutline
+      ? WaffleSpatial.create(segs, ([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], Math.max(1, limit * 4))
+      : null;
+    const segDist = (p, q, reach) => {
+      const list = !index ? segs : q
+        ? index.query([Math.min(p[0], q[0]) - reach, Math.min(p[1], q[1]) - reach, Math.max(p[0], q[0]) + reach, Math.max(p[1], q[1]) + reach])
+        : index.query([p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach]);
+      let best = Infinity;
+      for (const [a, b] of list) {
+        best = Math.min(best, A.nearSegment(p, a, b));
+        if (q) best = Math.min(best, A.nearSegment(a, p, q), A.nearSegment(b, p, q));
+      }
+      return best;
+    };
     const flag = (id, at, gap, what) => {if (gap + EPS < limit && out.length < cap) out.push({id, at, actual:round(Math.max(0, gap)), required:limit, what});};
     for (const i of board.items || []) {
+      if (out.length >= cap) break;
       if (i.kind === "track" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "Top") && i.points?.length > 1) {
-        let g = Infinity; for (let n = 1; n < i.points.length; n++) g = Math.min(g, segDist(i.points[n - 1], i.points[n]));
-        flag(i.id, i.points[0], g - (i.width || 0) / 2, "Track");
-      } else if (i.kind === "via" || i.kind === "pad") flag(i.id, [i.x, i.y], segDist([i.x, i.y]) - Math.max(i.diameter || 0, i.w || 0, i.h || 0) / 2, i.kind === "via" ? "Via" : "Pad");
-      else if (i.kind === "part") {
+        const half = (i.width || 0) / 2, reach = limit + Math.max(0, half) + EPS;
+        let g = Infinity; for (let n = 1; n < i.points.length; n++) g = Math.min(g, segDist(i.points[n - 1], i.points[n], reach));
+        flag(i.id, i.points[0], g - half, "Track");
+      } else if (i.kind === "via" || i.kind === "pad") {
+        const half = Math.max(i.diameter || 0, i.w || 0, i.h || 0) / 2;
+        flag(i.id, [i.x, i.y], segDist([i.x, i.y], null, limit + Math.max(0, half) + EPS) - half, i.kind === "via" ? "Via" : "Pad");
+      } else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, board);
-        for (const p of fp?.pads || []) {const at = A.world([p.x, p.y], i); flag(i.id, at, segDist(at) - Math.max(p.w || 0, p.h || 0) / 2, "Pad " + (i.ref || "") + "-" + (p.number || ""));}
+        for (const p of fp?.pads || []) {
+          if (out.length >= cap) break;
+          const at = A.world([p.x, p.y], i), half = Math.max(p.w || 0, p.h || 0) / 2;
+          flag(i.id, at, segDist(at, null, limit + Math.max(0, half) + EPS) - half, "Pad " + (i.ref || "") + "-" + (p.number || ""));
+        }
       }
     }
     return out;

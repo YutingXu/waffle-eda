@@ -224,38 +224,50 @@ globalThis.WaffleODB = (() => {
     return ["OB "+pos(plan.first)+" "+type,...plan.ops.map(op => op.kind==="arc" ? "OC "+pos(op.q)+" "+pos(op.c)+" "+direction(op) : "OS "+pos(op.q)),"OE"];
   }
   function inspectProfileRings(profile,xy) {
-    const S=G.WaffleBoardShape, {orient}=G.WaffleGeometry;
-    const edges=[], outlineCutouts=new Set(), routeOnly=new Set(), intersecting=new Set();
-    let outlineSelfCross=false;
+    const S=G.WaffleBoardShape, {orient,boxPairs}=G.WaffleGeometry;
+    const edges=[], spans=[], outlineCutouts=new Set(), routeOnly=new Set(), intersecting=new Set(), adj=new Map();
+    let outlineSelfCross=false, minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
     const pair=(i,j)=>Math.min(i,j)+":"+Math.max(i,j);
+    const link=(i,j)=>{
+      if (i===j) return;
+      let s=adj.get(i); if (!s) adj.set(i,s=new Set()); s.add(j);
+      s=adj.get(j); if (!s) adj.set(j,s=new Set()); s.add(i);
+    };
     for (const [ring,segments] of profile.entries()) {
       // Check the plotted topology using fine chords. The output keeps the original arcs.
       const points=S.flattenContour(segments,.0005).map(xy.raw).filter((p,i,q)=>!same(p,q[(i+q.length-1)%q.length]));
       for (const [i,a] of points.entries()) {
         const b=points[(i+1)%points.length];
-        edges.push({a,b,ring,i,count:points.length,x0:Math.min(a[0],b[0]),x1:Math.max(a[0],b[0]),
-          y0:Math.min(a[1],b[1]),y1:Math.max(a[1],b[1])});
+        const x0=Math.min(a[0],b[0]), x1=Math.max(a[0],b[0]), y0=Math.min(a[1],b[1]), y1=Math.max(a[1],b[1]);
+        if (x0<minX) minX=x0; if (y0<minY) minY=y0; if (x1>maxX) maxX=x1; if (y1>maxY) maxY=y1;
+        spans.push(Math.max(x1-x0,y1-y0));
+        edges.push({a,b,ring,i,count:points.length,x0,x1,y0,y1});
       }
     }
-    let active=[];
-    for (const e of edges.sort((a,b)=>a.x0-b.x0)) {
-      active=active.filter(b=>b.x1>=e.x0);
-      for (const b of active) {
-        const key=pair(e.ring,b.ring), delta=Math.abs(e.i-b.i);
-        if (b.y0>e.y1 || e.y0>b.y1 || intersecting.has(key) ||
-            (e.ring===b.ring && (delta===1 || delta===e.count-1))) continue;
-        if (orient(e.a,e.b,b.a)*orient(e.a,e.b,b.b)>0 || orient(b.a,b.b,e.a)*orient(b.a,b.b,e.b)>0) continue;
-        intersecting.add(key);
-        if (!e.ring && !b.ring) outlineSelfCross=true;
-        else if (!e.ring || !b.ring) outlineCutouts.add(e.ring || b.ring);
-        else {
-          routeOnly.add(e.ring);
-          routeOnly.add(b.ring);
-        }
-      }
-      active.push(e);
+    const boxes=new Float64Array(edges.length*4);
+    for (let i=0; i<edges.length; i++) {
+      const e=edges[i], o=i*4;
+      boxes[o]=e.x0; boxes[o+1]=e.y0; boxes[o+2]=e.x1; boxes[o+3]=e.y1;
     }
-    return {outlineSelfCross,outlineCutouts,routeOnly,intersecting:(i,j)=>intersecting.has(pair(i,j))};
+    spans.sort((a,b)=>a-b);
+    const medianSpan=spans[spans.length>>1]||1;
+    const boardSpan=edges.length?Math.max(maxX-minX,maxY-minY):1;
+    const pitch=Math.max(1,Math.round(Math.min(medianSpan*2,boardSpan/Math.sqrt(Math.max(1,edges.length)))));
+    boxPairs(boxes,pitch,0,(i,j)=>{
+      const e=edges[i], b=edges[j], key=pair(e.ring,b.ring), delta=Math.abs(e.i-b.i);
+      if (intersecting.has(key) || (e.ring===b.ring && (delta===1 || delta===e.count-1))) return;
+      if (orient(e.a,e.b,b.a)*orient(e.a,e.b,b.b)>0 || orient(b.a,b.b,e.a)*orient(b.a,b.b,e.b)>0) return;
+      intersecting.add(key);
+      link(e.ring,b.ring);
+      if (!e.ring && !b.ring) outlineSelfCross=true;
+      else if (!e.ring || !b.ring) outlineCutouts.add(e.ring || b.ring);
+      else {
+        routeOnly.add(e.ring);
+        routeOnly.add(b.ring);
+      }
+    });
+    return {outlineSelfCross,outlineCutouts,routeOnly,intersecting:(i,j)=>intersecting.has(pair(i,j)),
+      neighbors:i=>adj.get(i)||[]};
   }
   function profileEncloses(rings) {
     const S=G.WaffleBoardShape, bounds=rings.map(ring=>S.contourBounds(ring));
@@ -284,13 +296,13 @@ globalThis.WaffleODB = (() => {
     }
     return pts;
   }
-  function addCutoutCluster(cluster,seeds,count,intersecting) {
+  function addCutoutCluster(cluster,seeds,neighbors) {
     const queue=[];
     for (const i of seeds) if (!cluster.has(i)) {cluster.add(i); queue.push(i);}
     while (queue.length) {
       const i=queue.pop();
-      for (let j=1; j<count; j++) {
-        if (!cluster.has(j) && intersecting(i,j)) {cluster.add(j); queue.push(j);}
+      for (const j of neighbors(i)) {
+        if (j>0 && !cluster.has(j)) {cluster.add(j); queue.push(j);}
       }
     }
   }
@@ -331,7 +343,7 @@ globalThis.WaffleODB = (() => {
       } else if (info.outlineCutouts.has(i)) initialSeeds.push(i);
     }
     const edgeCutouts=new Set();
-    addCutoutCluster(edgeCutouts,initialSeeds,profile.length,info.intersecting);
+    addCutoutCluster(edgeCutouts,initialSeeds,info.neighbors);
 
     for (let iter=0; iter<=profile.length; iter++) {
       const islands=edgeCutouts.size
@@ -359,7 +371,7 @@ globalThis.WaffleODB = (() => {
         }
       }
       if (extra.length) {
-        addCutoutCluster(edgeCutouts,extra,profile.length,info.intersecting);
+        addCutoutCluster(edgeCutouts,extra,info.neighbors);
         continue;
       }
       if (effInfo.outlineSelfCross) throw Error(selfCrossError);
