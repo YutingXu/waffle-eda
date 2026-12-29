@@ -1675,6 +1675,13 @@ globalThis.WaffleFolderProject = (() => {
         return o.restoreDraft({bundle,separate,session:api,copy});
       }
       for (const {id} of bundle.header.settings?.value.layoutBlocks || []) if (member(id) && !saved.has(id)) await ensureDocument(id,{purpose:"draft recovery"});
+      // A list the draft has in an order of its own is read whole first: what is read later goes where the folder has it.
+      const arranged = new Set((bundle.header.lists || []).flat().filter(member).map(id => listOf(project,member(id).kind)));
+      const only = closureRoots("draft recovery").filter(ref => arranged.has(listOf(project,ref.kind))).map(ref => ref.id);
+      if (only.length) await requireClosure({purpose:"draft recovery",only}).catch(error => {
+        if (closed || error.name === "AbortError") throw error;
+        notify("diagnostic",{message:error.message});
+      });
       // (The draft's own copy of a definition it uses goes back when the folder's file is missing or damaged.)
       const missing = new Set();
       for (const row of bundle.rows) {
