@@ -97,16 +97,18 @@ globalThis.WaffleRoutePlanner = (() => {
     const CELL = 0.1;
     const cellKey = (cx, cy) => cx + "," + cy;
     const indexTrackPt = (netGrid, entry, x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const k = cellKey(Math.floor(x / CELL), Math.floor(y / CELL));
       let list = netGrid.get(k);
       if (!list) netGrid.set(k, list = []);
       list.push(entry);
     };
+    const bucketKey = v => v.net + "\0" + (v.fromLayer ? v.fromLayer + "\0" + (v.toLayer || "") : "");
     let trackOrd = 0;
     for (const i of doc.items) {
       if (keepIds.has(i.id) || !i.net) continue;
-      if (i.kind === "via") {
-        const idx = vias.length, entry = {v: i, idx}, bk = i.net + "\0" + (i.fromLayer || "");
+      if (i.kind === "via" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
+        const idx = vias.length, entry = {v: i, idx}, bk = bucketKey(i);
         vias.push(entry);
         let b = viaBuckets.get(bk);
         if (!b) viaBuckets.set(bk, b = {list: [], spatial: null});
@@ -123,7 +125,7 @@ globalThis.WaffleRoutePlanner = (() => {
     if (globalThis.WaffleSpatial?.create) {
       for (const b of viaBuckets.values()) {
         if (b.list.length > 16) b.spatial = globalThis.WaffleSpatial.create(b.list, e => {
-          const r = (+e.v.drill || 0) / 2;
+          const r = Math.max(0, +e.v.drill || 0) / 2;
           return [e.v.x - r, e.v.y - r, e.v.x + r, e.v.y + r];
         }, spatialPitch);
       }
@@ -151,9 +153,9 @@ globalThis.WaffleRoutePlanner = (() => {
     let merged = 0;
     for (let i = 0; i < vias.length; i++) {
       const a = vias[i].v; if (gone.has(a.id)) continue;
-      const bucket = viaBuckets.get(a.net + "\0" + (a.fromLayer || ""));
+      const bucket = viaBuckets.get(bucketKey(a));
       // Each via b is indexed by its drill radius r_b, so expanding by r_a + gap captures every pair within gap.
-      const reach = (+a.drill || 0) / 2 + gap + 1e-6;
+      const reach = Math.max(0, (+a.drill || 0) / 2) + Math.max(0, gap) + 1e-6;
       const cands = bucket.spatial
         ? bucket.spatial.query([a.x - reach, a.y - reach, a.x + reach, a.y + reach])
         : bucket.list;
@@ -186,7 +188,7 @@ globalThis.WaffleRoutePlanner = (() => {
         const netGrid = trackGrids.get(a.net);
         for (const e of edits) {
           e.t.points = e.pts || e.fallback;
-          if (netGrid) indexTrackPt(netGrid, e.te, a.x, a.y);
+          if (e.pts && netGrid) indexTrackPt(netGrid, e.te, a.x, a.y);
         }
         if (W) {
           try {

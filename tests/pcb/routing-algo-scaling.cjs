@@ -9,13 +9,17 @@ require("../../app/packages/library/parts.js");
 require("../../app/packages/insights/net-intent.js");
 require("../../app/kernel/model/signals.js");
 require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
 require("../../app/packages/pcb-routing/topology.js");
 require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/pcb-routing/xsignals.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 
 const R = globalThis.WaffleRouter;
+const DP = globalThis.WaffleDiffPair;
 const T = globalThis.WaffleTopology;
 const L = globalThis.WaffleLength;
+const XS = globalThis.WaffleXSignals;
 const P = globalThis.WaffleRoutePlanner;
 const G = globalThis.WaffleGeometry;
 
@@ -43,11 +47,13 @@ function glossMergeOracle(board, defs, o = {}) {
   const work = new Map(tracks.map(t => [t.id, {t, points: t.points.map(p => [p[0], p[1]]), ids: [t.id]}]));
   const remove = new Set();
   const ends = new Map();
+  const origEnds = new Map();
   const all = board.items.filter(i => i.kind === "track" && i.points?.length >= 2);
   for (const t of all) for (const p of [t.points[0], t.points[t.points.length - 1]]) {
     const k = t.layer + "|" + key(p);
-    if (!ends.has(k)) ends.set(k, []);
+    if (!ends.has(k)) { ends.set(k, []); origEnds.set(k, []); }
     ends.get(k).push(t);
+    origEnds.get(k).push(t);
   }
   for (const [k, list] of ends) {
     if (list.length !== 2) continue;
@@ -56,7 +62,7 @@ function glossMergeOracle(board, defs, o = {}) {
       a.arc || b.arc || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
     const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5);
     const li = C.layerIndex(a.layer);
-    if (!C.junctionClear(W, p, li, [a, b])) continue;
+    if (!C.junctionClear(W, p, li, origEnds.get(k))) continue;
     const wa = work.get(a.id), wb = work.get(b.id);
     let pa = wa.points, pb = wb.points;
     if (key(pa[0]) === key(p)) pa = pa.slice().reverse();
@@ -128,7 +134,19 @@ test("router.gloss oracle parity on chains, reversals, loops, T-junctions, pads/
     {id: "ly1", kind: "track", net: "LY", layer: "Bottom", width: 0.2, points: [[28, 20], [32, 20]]},
   ];
   const doc = {kind: "pcb", outline, items};
-  assert.deepEqual(R.gloss(doc, defs, {shortcut: false}), glossMergeOracle(doc, defs));
+  const plan = R.gloss(doc, defs, {shortcut: false});
+  assert.deepEqual(plan, glossMergeOracle(doc, defs));
+  // Regression: chain of 6 segments (c0..c5) must merge completely into 1 track (5 removals), not stop every 2nd joint!
+  for (const id of ["c1", "c2", "c3", "c4", "c5"]) assert.ok(plan.remove.includes(id), "chain segment " + id + " merged");
+  const c0Mod = plan.modify.find(m => m.id === "c0");
+  assert.deepEqual(c0Mod.points, [[0, 0], [8, 0], [10, 2], [12, 2]]);
+  // Closed loop of 4 segments merges into 1 closed track (3 removals) without self-merging the closing vertex
+  for (const id of ["lp1", "lp2", "lp3"]) assert.ok(plan.remove.includes(id), "loop segment " + id + " merged");
+  assert.ok(!plan.remove.includes("lp0"));
+  // Pad/via/T-junction/width/lock/layer blockers still remain unmerged
+  for (const id of ["tj0", "tj1", "tj2", "pb0", "pb1", "vb0", "vb1", "w0", "w1", "lk0", "lk1", "ly0", "ly1"]) {
+    assert.ok(!plan.remove.includes(id), "blocked segment " + id + " must stay separate");
+  }
   // Subset ids filter parity
   const subset = ["c0", "c1", "c2", "c3", "lp0", "lp1"];
   assert.deepEqual(R.gloss(doc, defs, {shortcut: false, ids: subset}), glossMergeOracle(doc, defs, {ids: subset}));
@@ -144,7 +162,7 @@ test("router.gloss scales linearly on long segment chains", () => {
     const t0 = now();
     const res = R.gloss(doc, {}, {shortcut: false});
     const ms = now() - t0;
-    assert.ok(res.remove.length >= N / 2, "expected chain merges");
+    assert.equal(res.remove.length, N - 1, "expected full N-1 chain merges into 1 track");
     return ms;
   };
   run(100); // warm-up
@@ -704,6 +722,192 @@ test("routePlanner.mergeVias scales linearly on large single-net via sets", () =
   const t2 = run(2000);
   // 10x V: O(V^2 + K*N) grows ~40-100x; indexed grows ~6-10x.
   assert.ok(t2 < Math.max(t1 * 25, 250), `mergeVias scaling regressed: 200=${t1.toFixed(2)}ms 2000=${t2.toFixed(2)}ms`);
+});
+
+// =============================================================================
+// 5. Round 2 regressions & complexity upgrades:
+//    - length-tuning.js graphSteps T-junction spatial fix & wide-track via reach
+//    - xsignals.js measure / drc / ruleGroups / discover scaling & parity
+//    - diffpair.js retrace / gloss / minGap / partnerSeg scaling & parity
+//    - topology.js analyze + check O(V + L) on shared deep off-trunk branches
+//    - route-planner.js mergeVias edge cases (negative/non-finite drill & coords)
+// =============================================================================
+test("length.netLength T-junction spatial index matches naive across cell boundary and wide-track vias", () => {
+  // Regression 1: wide free track end (width=1.0, nhw=0.5) landing at x=2.05 beside thin main track
+  // at x=1.85 (width=0.1) across the 2 mm cell boundary (x=2.0). Previously segCells missed it when sa > 32.
+  const pads = [
+    {id: "p1", kind: "pad", net: "N1", x: 0, y: 0, w: 0.6, h: 0.6, layer: "Top"},
+    {id: "p2", kind: "pad", net: "N1", x: 5, y: 10, w: 0.6, h: 0.6, layer: "Top"},
+  ];
+  const branch = {id: "t1", kind: "track", net: "N1", layer: "Top", width: 1.0, points: [[2.05, 10], [5, 10]]};
+  const segPts = [[0, 0], [1.85, 0]];
+  for (let i = 1; i <= 36; i++) segPts.push([1.85, i * 0.5]);
+  const docBig = {kind: "pcb", items: [...pads, {id: "t0", kind: "track", net: "N1", layer: "Top", width: 0.1, points: segPts}, branch]};
+  const docSmall = {kind: "pcb", items: [...pads, {id: "t0", kind: "track", net: "N1", layer: "Top", width: 0.1, points: [[0, 0], [1.85, 0], [1.85, 18]]}, branch]};
+  const rBig = L.netLength(docBig, new Map(), "N1");
+  const rSmall = L.netLength(docSmall, new Map(), "N1");
+  assert.equal(rBig.unrouted, false);
+  assert.equal(rBig.mode, "path");
+  assert.equal(rBig.islands, 1);
+  assert.ok(Math.abs(rBig.length - rSmall.length) < 1e-6, `big=${rBig.length} small=${rSmall.length}`);
+
+  // Regression 2: via touching a wide track (width=5.0 -> nhw*0.5=1.25 > 1.0) with >48 vertices (pointGrid active).
+  const widePts = [];
+  for (let i = 0; i <= 55; i++) widePts.push([i * 0.5, 0]);
+  const docWide = {
+    kind: "pcb",
+    items: [
+      {id: "wp1", kind: "pad", net: "W", x: 0, y: 0, w: 0.6, h: 0.6, layer: "Top"},
+      {id: "wp2", kind: "pad", net: "W", x: 27.5, y: 5, w: 0.6, h: 0.6, layer: "Bottom"},
+      {id: "wt1", kind: "track", net: "W", layer: "Top", width: 5.0, points: widePts},
+      // Via at y = 1.4 from track centerline (r=0.3, nhw*0.5=1.25 -> r+1.25=1.55 >= 1.4, but r+1=1.3 < 1.4!)
+      {id: "wv1", kind: "via", net: "W", x: 27.5, y: 1.4, diameter: 0.6, drill: 0.3},
+      {id: "wt2", kind: "track", net: "W", layer: "Bottom", width: 0.5, points: [[27.5, 1.4], [27.5, 5]]},
+    ],
+  };
+  const rWide = L.netLength(docWide, new Map(), "W");
+  assert.equal(rWide.unrouted, false, "wide track via must connect when vertexCount > 48");
+  assert.equal(rWide.mode, "path");
+  assert.equal(rWide.islands, 1);
+});
+
+test("xsignals.measure scales linearly and matches per-xSignal xSignalLength oracle", () => {
+  const build = count => {
+    const pads = [], pinNetsA = {}, pinNetsB = {}, xSignals = [];
+    for (let i = 0; i < count; i++) {
+      pads.push({number: String(i + 1), x: i, y: 0, w: 0.5, h: 0.5, shape: "rect", layers: ["Top"]});
+      pinNetsA[String(i + 1)] = "XA" + i;
+      pinNetsB[String(i + 1)] = "XB" + i;
+      xSignals.push({name: "XS_" + i, from: {ref: "U1", pin: String(i + 1)}, to: {ref: "U2", pin: String(i + 1)}, through: ["R" + i], nets: ["XA" + i, "XB" + i]});
+    }
+    const defs = {
+      IC: {footprint: {pads}},
+      R: {footprint: {pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5, shape: "rect", layers: ["Top"]}, {number: "2", x: 2, y: 0, w: 0.5, h: 0.5, shape: "rect", layers: ["Top"]}]}},
+    };
+    const items = [
+      {id: "u1", kind: "part", ref: "U1", def: "IC", x: 0, y: 0, pinNets: pinNetsA},
+      {id: "u2", kind: "part", ref: "U2", def: "IC", x: 0, y: 20, pinNets: pinNetsB},
+    ];
+    for (let i = 0; i < count; i++) {
+      items.push({id: "r" + i, kind: "part", ref: "R" + i, def: "R", x: i, y: 10, pinNets: {"1": "XA" + i, "2": "XB" + i}});
+      items.push({id: "ta" + i, kind: "track", net: "XA" + i, layer: "Top", width: 0.2, points: [[i, 0], [i, 10]]});
+      items.push({id: "tb" + i, kind: "track", net: "XB" + i, layer: "Top", width: 0.2, points: [[i + 2, 10], [i, 20]]});
+    }
+    for (let b = 0; b < count * 8; b++) {
+      items.push({id: "bg" + b, kind: "track", net: "BG" + (b % 40), layer: "Top", width: 0.2, points: [[b, 30], [b + 0.5, 30]]});
+    }
+    const doc = {id: "pcb1", kind: "pcb", items};
+    const proj = {documents: [doc], library: Object.entries(defs).map(([id, d]) => ({id, ...d}))};
+    globalThis.WaffleSignals.applyClasses(proj, doc, {xSignals, xSignalClasses: {BUS: xSignals.map(x => x.name)}});
+    return {doc, defs, proj, xSignals};
+  };
+  // Oracle parity on 16 xSignals
+  {
+    const {doc, defs, proj, xSignals} = build(16);
+    const got = XS.measure(doc, defs, {project: proj});
+    assert.equal(got.length, 16);
+    for (let i = 0; i < 16; i++) {
+      const exp = L.xSignalLength(doc, defs, xSignals[i], {project: proj});
+      assert.equal(got[i].routed, !exp.unrouted);
+      assert.ok(Math.abs(got[i].length - exp.length) < 1e-9);
+      assert.ok(Math.abs(got[i].delay - exp.delay) < 1e-9);
+    }
+    // Also verify firstAt(doc, nets, routingIndex) matches unindexed firstAt on board item order
+    const idx = L.routingIndex(doc, defs, {project: proj});
+    assert.deepEqual(XS.firstAt(doc, ["XB5", "XA5"], idx), XS.firstAt(doc, ["XB5", "XA5"]));
+    assert.deepEqual(XS.firstAt(doc, ["NO_SUCH_NET"], idx), null);
+  }
+  const run = count => {
+    const {doc, defs, proj} = build(count);
+    const t0 = now();
+    const res = XS.measure(doc, defs, {project: proj});
+    const ms = now() - t0;
+    assert.equal(res.length, count);
+    assert.ok(res.every(r => r.routed && r.length > 20));
+    return ms;
+  };
+  run(12);
+  const t1 = Math.max(0.5, run(24));
+  const t2 = run(240);
+  // 10x X and 10x N: uncached O(X * N) grows ~60-100x; indexed grows ~8-12x.
+  assert.ok(t2 < Math.max(t1 * 25, 300), `xsignals.measure scaling regressed: 24=${t1.toFixed(2)}ms 240=${t2.toFixed(2)}ms`);
+});
+
+test("diffpair.retrace and gloss oracle parity and scaling on multi-segment pairs", () => {
+  const outline = [[[-10, -20], [500, -20], [500, 120], [-10, 120]]];
+  // Build a multi-segment horizontal + vertical + diagonal pair (exceeds spatial threshold > 16 segments)
+  const makePairBoard = (segCount, pairCount = 1) => {
+    const items = [], diffPairs = [];
+    for (let p = 0; p < pairCount; p++) {
+      const yBase = p * 8, Pname = `DP${p}_P`, Nname = `DP${p}_N`;
+      diffPairs.push({name: `DP${p}`, positive: Pname, negative: Nname});
+      const ptsP = [], ptsN = [];
+      for (let i = 0; i <= segCount; i++) {
+        const x = i * 2;
+        const dy = (i % 4 === 2 || i % 4 === 3) ? 1.5 : 0;
+        ptsP.push([x, yBase + dy]);
+        ptsN.push([x, yBase + dy + 0.5]); // center-to-center 0.5, width 0.2 -> gap 0.3
+      }
+      items.push({id: `tp_${p}`, kind: "track", net: Pname, layer: "Top", width: 0.2, points: ptsP});
+      items.push({id: `tn_${p}`, kind: "track", net: Nname, layer: "Top", width: 0.2, points: ptsN});
+    }
+    return {kind: "pcb", outline, diffPairs, items};
+  };
+  // Verify retrace works cleanly and keeps pairGap within target on 40-segment pair (triggers WaffleSpatial & minGap sweep)
+  const board40 = makePairBoard(40, 1);
+  const res = DP.retrace(board40, {}, {pair: "DP0", gap: 0.2, rules: {clearance: 0.15}});
+  assert.equal(res.ok, true, "retrace failed: " + JSON.stringify(res.failed));
+  assert.ok(res.runs > 0);
+  assert.ok(res.modify.length === 2);
+  assert.ok(res.pairGap >= 0.19 - 1e-4 && res.pairGap <= 0.31, "pairGap=" + res.pairGap);
+
+  // Verify retrace with many pairs passed via ids scales linearly (no O(K * N) pairs() or board.items.find())
+  const runMultiPair = Pcnt => {
+    const b = makePairBoard(4, Pcnt);
+    // Add background items to expose O(P * N) full-board scans
+    for (let i = 0; i < Pcnt * 10; i++) {
+      b.items.push({id: "bg" + i, kind: "track", net: "BG" + (i % 20), layer: "Bottom", width: 0.2, points: [[i, 80], [i + 1, 80]]});
+    }
+    const ids = [];
+    for (let p = 0; p < Pcnt; p++) ids.push(`tp_${p}`, `tn_${p}`);
+    const t0 = now();
+    const r = DP.retrace(b, {}, {ids, gap: 0.25, rules: {clearance: 0.15}});
+    const ms = now() - t0;
+    assert.equal(r.ok, true);
+    assert.equal(r.modify.length, Pcnt * 2);
+    return ms;
+  };
+  runMultiPair(6);
+  const rp1 = Math.max(0.5, runMultiPair(10));
+  const rp2 = runMultiPair(80);
+  assert.ok(rp2 < Math.max(rp1 * 25, 300), `diffpair.retrace multi-pair scaling regressed: 10=${rp1.toFixed(2)}ms 80=${rp2.toFixed(2)}ms`);
+
+  // Verify single-pair long polyline retrace scales sub-quadratically (minGap sweep + partnerSeg spatial)
+  const runLongPair = S => {
+    const b = makePairBoard(S, 1);
+    const t0 = now();
+    const r = DP.retrace(b, {}, {pair: "DP0", gap: 0.2, rules: {clearance: 0.15}});
+    const ms = now() - t0;
+    assert.equal(r.ok, true);
+    return ms;
+  };
+  runLongPair(20);
+  const lp1 = Math.max(0.5, runLongPair(40));
+  const lp2 = runLongPair(400);
+  assert.ok(lp2 < Math.max(lp1 * 30, 350), `diffpair.retrace long-pair scaling regressed: 40=${lp1.toFixed(2)}ms 400=${lp2.toFixed(2)}ms`);
+});
+
+test("routePlanner.mergeVias handles non-finite coords and negative drill safely", () => {
+  const outline = [[[-20, -20], [50, -20], [50, 50], [-20, 50]]];
+  const items = [
+    {id: "v_nan", kind: "via", net: "A", x: NaN, y: 0, drill: 0.3, dia: 0.6},
+    {id: "v_neg", kind: "via", net: "A", x: 0, y: 0, drill: -0.2, dia: 0.6},
+    {id: "v_ok1", kind: "via", net: "A", x: 0.1, y: 0, drill: 0.3, dia: 0.6},
+  ];
+  // Pad > 16 vias so WaffleSpatial path runs
+  for (let i = 0; i < 20; i++) items.push({id: "vx" + i, kind: "via", net: "A", x: 5 + i * 2, y: 0, drill: 0.3, dia: 0.6});
+  const doc = {kind: "pcb", outline, items};
+  assert.doesNotThrow(() => P.mergeVias(doc, new Set(), null, {}));
 });
 
 console.log("PASS " + passed + " routing-algo-scaling tests");

@@ -3877,7 +3877,8 @@ globalThis.WaffleRouter = (() => {
         if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || isArcTrack(a) || isArcTrack(b) || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
         const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5), li = layerIndex(a.layer);
         // A pad, via or other copper at the junction keeps the pieces separate.
-        if (!junctionClear(W, p, li, [a, b])) continue;
+        // Check against the two original endpoint tracks meeting at p in W (not canonical merged owners).
+        if (!junctionClear(W, p, li, list)) continue;
         const wa = work.get(a.id), wb = work.get(b.id);
         let pa = wa.points, pb = wb.points;
         if (key(pa[0]) === key(p)) pa = pa.slice().reverse();

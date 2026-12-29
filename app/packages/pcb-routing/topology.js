@@ -262,10 +262,17 @@ globalThis.WaffleTopology = (() => {
     }
     // Loads in trunk order: farthest load defines the trunk; others attach where their path meets it.
     const far = [...loads].sort((a, b) => sp.d[b.node] - sp.d[a.node])[0];
-    const trunk = new Set(path(far));
+    const trunk = new Set(path(far)), attachMemo = new Map();
+    const attachOf = u => {
+      const trail = [];
+      let v = u;
+      while (v >= 0 && !trunk.has(v) && !attachMemo.has(v)) { trail.push(v); v = sp.prev[v]; }
+      const hit = v < 0 ? src.node : trunk.has(v) ? v : attachMemo.get(v);
+      for (const w of trail) attachMemo.set(w, hit);
+      return hit;
+    };
     for (const p of loads) {
-      let v = p.node; while (v >= 0 && !trunk.has(v)) v = sp.prev[v];
-      const attach = v < 0 ? src.node : v;
+      const attach = attachOf(p.node);
       res.loads.push({ref: p.ref, pin: p.pin, at: p.at, distance: r4(sp.d[p.node]), attach: r4(sp.d[attach]), stub: r4(sp.d[p.node] - sp.d[attach]), attachAt: [...g.nodes[attach].at],
         terminator: !!p.part && /^(R|RN|RA|RP)\d/i.test(p.ref) && Object.values(p.part.pinNets || {}).some(n => n !== net && POWER.test(n || ""))});
     }
@@ -288,7 +295,17 @@ globalThis.WaffleTopology = (() => {
       // Trunks: one per direction leaving the source for MidDriven / Balanced, else the farthest load.
       const {g, sp, srcNode, path} = a, loadNodes = a.loadNodes;
       let ends;
-      const firstHop = v => { const p = path({node: v}); return p.length > 1 ? p[p.length - 2] : v; };
+      const hopMemo = new Map();
+      const firstHop = v => {
+        const trail = [];
+        let cur = v;
+        while (cur >= 0 && cur !== srcNode && sp.prev[cur] >= 0 && sp.prev[cur] !== srcNode && !hopMemo.has(cur)) {
+          trail.push(cur); cur = sp.prev[cur];
+        }
+        const hit = hopMemo.has(cur) ? hopMemo.get(cur) : cur;
+        for (const w of trail) hopMemo.set(w, hit);
+        return hit;
+      };
       if (topology === "flyBy") {
         const term = a.loads.find(l => l.terminator), order = a.order?.length ? a.order : null;
         const lastRef = order ? order[order.length - 1] : term?.ref;
@@ -308,11 +325,16 @@ globalThis.WaffleTopology = (() => {
         }
       }
       const trunk = new Set(); for (const e of ends) for (const v of path({node: e})) trunk.add(v);
+      const endSet = new Set(ends), attachMemo = new Map();
       const visits = [];
       for (const n of loadNodes) {
-        let v = n; while (v >= 0 && !trunk.has(v)) v = sp.prev[v];
-        const attach = v < 0 ? srcNode : v, stub = sp.d[n] - sp.d[attach], pad = g.nodes[n].pad;
-        visits.push({ref: pad.ref, pin: pad.pin, attach: sp.d[attach], end: ends.includes(n)});
+        const trail = [];
+        let v = n;
+        while (v >= 0 && !trunk.has(v) && !attachMemo.has(v)) { trail.push(v); v = sp.prev[v]; }
+        const attach = v < 0 ? srcNode : trunk.has(v) ? v : attachMemo.get(v);
+        for (const w of trail) attachMemo.set(w, attach);
+        const stub = sp.d[n] - sp.d[attach], pad = g.nodes[n].pad;
+        visits.push({ref: pad.ref, pin: pad.pin, attach: sp.d[attach], end: endSet.has(n)});
         if (maxStub != null && stub > most(maxStub, EPS) + EPS) out.push({kind: "stub", detail: [name + ": " + pad.ref + "." + pad.pin + " hangs ", stub, " off the trunk (max stub ", maxStub, ")"], at: g.nodes[attach].at, actual: stub, required: maxStub, load: pad.ref + "." + pad.pin});
       }
       // Load order along a single trunk (custom order, else fly-by: terminator last).
