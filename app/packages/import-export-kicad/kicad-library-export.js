@@ -14,7 +14,7 @@ if (!globalThis.WaffleSchCurves && typeof require === "function") require("../sc
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = globalThis.Waffle, {footprintsOf, displayModesOf, itemDisplayMode} = A, primaryFootprintOf = def => A.resolveFootprint(def);
-  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, noBom, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, modelFolder, unused, sanitizeFileStem, noBom, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -27,9 +27,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const GENERATOR_VERSION = "1.0";
   const ANGLED = {precision: 4};
 
-  const extractDefs = (input, field) => {
+  const extractDefs = (input, field, project = Array.isArray(input) ? null : input) => {
     const raw = Array.isArray(input) ? input : (input?.library || []);
-    if (field === "footprint") return raw.filter(d => d && !d.mirrorOf && footprintsOf(d).length > 0);
+    if (field === "footprint") return raw.filter(d => d && !d.mirrorOf && footprintsOf(d).length > 0).map(A.pcbMirror.libraryDrawings(project));
     return raw.filter(d => d && !d.mirrorOf && d[field]);
   };
   const finOr = (v, fallback) => Number.isFinite(v) ? v : fallback;
@@ -40,15 +40,6 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const cleaned = String(s ?? "").replace(/[\x00-\x1f:\\/"<>]/g, "_").trim();
     return cleaned || fallback;
   };
-  const sanitizeFileStem = (s, fallback) => safeName(String(s ?? "").replace(/[:/\\*?"<>|\x00-\x1f]/g, "_"), fallback);
-
-  // The name, or with a number after it where that name is used.
-  function unused(base, used) {
-    let name = base, k = 1;
-    while (used.has(name.toLowerCase())) name = base + "_" + (++k);
-    used.add(name.toLowerCase());
-    return name;
-  }
 
   // A name drawn with a bar over it (sch-appearance.js negation, or combining overlines) in KiCad's markup.
   function overbars(name) {
@@ -429,33 +420,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     };
   }
 
-  // The folder of the 3D models a library's footprints hold themselves, beside its .pretty folder: place(model)
-  // is the path its footprint names. KiCad's own libraries are laid out so.
-  function modelFolder(libName, project, report) {
-    const folder = libName + ".3dshapes", files = [], paths = new Map(), used = new Set();
-    let total = 0;
-    function place({file, asset}) {
-      const data = asset.stepText || asset.zlib ? asset : project?.blobs?.[asset.sha256], key = data?.zlib || data?.stepText;
-      if (paths.has(key)) return paths.get(key);
-      let bytes;
-      try {
-        bytes = key && globalThis.WaffleZip?.stepBytes(data);
-        if (!bytes) throw Error("its file is not loaded");
-        if (total + bytes.length > 128 * 1048576) throw Error("the library's models exceed 128 MB");
-      } catch (e) { report("A 3D model was left out (" + e.message + "): " + file + "."); return null; }
-      total += bytes.length;
-      const name = unused(sanitizeFileStem(file.split(/[\\/]/).pop().replace(/\.(step|stp)$/i, ""), "model"), used);
-      if (!files.length) report("The 3D models are in the folder " + folder + ". Keep it next to the KiCad project file: the footprints look for them there.");
-      files.push({name: folder + "/" + name + ".step", bytes});
-      paths.set(key, "${KIPRJMOD}/" + folder + "/" + name + ".step");
-      return paths.get(key);
-    }
-    return {files, place};
-  }
-
   function exportModLib(input, options = {}) {
     const project = Array.isArray(input) ? options.project || null : input;
-    const defs = extractDefs(input, "footprint");
+    const defs = extractDefs(input, "footprint", project);
     if (!defs.length) throw Error("No PCB footprints are available to export.");
     const notes = notebook(), report = notes.add, onFeature = options.onFeature;
     const libName = safeName(options.name || project?.name || "Library", "Library");

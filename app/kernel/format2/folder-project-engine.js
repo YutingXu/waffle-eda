@@ -221,7 +221,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map(),modelDiagnostics:[]};
+        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = staging();
         const previous = held ?? item;
         // (Nor who took out what only the disk has: it stays.)
         const patch = editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);
@@ -245,6 +245,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       stageRead(readToken, id, next.item);
       return true;
     }
+    // What an edit writes beside its own file: pictures and 3D models.
+    const staging = () => ({payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false});
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
@@ -325,7 +327,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         "This project requires a newer Waffle version and is read-only.");
       const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map();
       const requirements = new Map();
-      const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
+      const encoded = staging();
       let rowsEncoded = 0, stagedBytes = 0;
       // The frozen revisions (message.revisions, the editor's revision-store.js packPlan): one new pack of the chunks no kept
       // pack holds, written in this save's transaction before the manifest that lists it. A pack it drops leaves the list
@@ -918,7 +920,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "matchesSaved": {
           const change = m.change, base = saved.get(change.id), ref = members.get(change.id);
           if (!base || !ref || !isDoc(ref.kind) || change.owner || change.deleted || change.name && change.name !== ref.name) return false;
-          return codec.applyDelta(base.file, editDocument(base, change)).file === base.file;
+          return codec.applyDelta(base.file, editDocument(base, change, staging())).file === base.file;
         }
         case "accepted": {
           if (!accepted(m.token, m.hashes || {})) throw outdate();

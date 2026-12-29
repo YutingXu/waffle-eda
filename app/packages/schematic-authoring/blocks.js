@@ -4,6 +4,8 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 globalThis.WaffleBlocks = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
+  // @ts-ignore CommonJS loads it.
+  if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
   const types=new Set(["part","track","via","pad","graphic","label","polygon"]);
   const v1Types=new Set(["part","track","via","pad","graphic","label"]);
@@ -20,6 +22,7 @@ globalThis.WaffleBlocks = (() => {
        !block.items.every(i=>allowedKinds.has(i?.kind))||!Array.isArray(block.library))throw Error("Invalid Waffle layout block.");
     const doc=A.sheet("pcb","Block");
     doc.items=block.items;
+    if(block.bodyModels!=null)doc.bodyModels=block.bodyModels;
     A.validate({format:"atrium",version:1,name:block.name,documents:[doc],library:block.library});
     const used=new Set(block.items.filter(i=>i.kind==="part").map(i=>i.def));
     if(block.library.some(d=>!used.has(d.id)))throw Error("The block contains an unused definition.");
@@ -49,7 +52,8 @@ globalThis.WaffleBlocks = (() => {
       A.moveItem(item,-x0,-y0);items.push(item);
     }
     if(!items.length)throw Error("The rectangle contains no complete PCB objects.");
-    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items});
+    const bodyModels=WaffleBodyModels.of(items,doc);
+    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items,...(bodyModels.length?{bodyModels}:{})});
   }
 
   function* netObjects(block) {
@@ -93,7 +97,7 @@ globalThis.WaffleBlocks = (() => {
   function prepare(project,block,point,mapping=new Map()) {
     validate(block);
     if(!finitePoint(point))throw Error("Invalid block insertion point.");
-    const existing=boardNets(project), sources=netNames(block);
+    const {source,left}=WaffleBodyModels.arriving(block,project),existing=boardNets(project), sources=netNames(block);
     const specified=new Set();
     for(const [from,to] of mapping){
       if(!sources.includes(from)||!existing.has(to))throw Error("Choose a net that exists in the destination project.");
@@ -104,7 +108,7 @@ globalThis.WaffleBlocks = (() => {
     let instance=1;
     while(local.some(s=>existing.has("B"+instance+"/"+s)))instance++;
     for(const name of local)nets.set(name,"B"+instance+"/"+name);
-    const copies=A.clone({items:block.items,library:block.library});
+    const copies=A.clone({items:source.items,library:source.library});
     remapEntities(netObjects(copies),nets);
     // A block's definition reuses the project's when it is the same footprint (placement.js matchingDefinition).
     const newDefs=[],defIds=new Map(),known=[...project.library];
@@ -123,7 +127,7 @@ globalThis.WaffleBlocks = (() => {
       }
       A.moveItem(item,point[0],point[1]);
     }
-    return {items:copies.items,library:newDefs,nets};
+    return {items:copies.items,library:newDefs,nets,left,models:source};
   }
 
   function sizeLabel([w,h],unit) {return A.units.value(w,unit,2)+" × "+A.units.format(h,unit,2);}
@@ -176,17 +180,19 @@ globalThis.WaffleBlocks = (() => {
     return at>=0;
   }
   function addBlock(ctx,block) {
-    const copy=A.clone(validate(block));
+    const {source,left}=WaffleBodyModels.arriving(validate(block),ctx.project),copy=A.clone(source);
     if(ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}])===false)return null;
+    if(left)ctx.info(left);
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
   // It lands on the board as it is when it is placed.
   function placement(ctx,block,mapping) {
-    const {project,doc,defs}=ctx,{items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
-    return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+    const {project,doc,defs}=ctx,{items,library,left,models}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+    return {items,library,left,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
       const {project,doc}=ctx;
       project.library.push(...library);
+      WaffleBodyModels.add(doc,items,models);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
     }};

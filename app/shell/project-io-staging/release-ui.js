@@ -718,7 +718,7 @@ globalThis.WaffleReleaseUI = (() => {
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
         // The tone dot leads the row; it waits on K.row's leading slot to keep its own size on the text edge.
         const row = K.row({icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
-          detail: overridden ? c.summary + " · Overridden: " + ov.reason : c.summary, actions: acts, reveal: false, role: "listitem"});
+          detail: Waffle.units.told(c, "summary", projectNow().units) + (overridden ? " · Overridden: " + ov.reason : ""), actions: acts, reveal: false, role: "listitem"});
         row.classList.add("rel-check", "is-" + (overridden ? "override" : c.status));
         checks.append(K.list([row], {label: c.label, role: "list"}));
         if (c.items.length) {

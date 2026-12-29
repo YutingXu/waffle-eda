@@ -119,7 +119,7 @@ globalThis.WaffleUIGallery = (() => {
     // like liveDialog, not a product dialog: the dialog inventory (docs/dialog-inventory.md) lists only those.
     const formDialog = () => {
       const width = k.field({type: "number", value: "0.25", unit: "mm", label: "Width"});
-      const spec = {title: "Track Width", form: true, body: [k.propRow("Width", width), k.propRow("Lock", k.checkbox(""))], initialFocus: width,
+      const spec = {title: "Track Width", form: true, body: [k.propRow("Width", width), k.propRow("Lock", k.checkbox("Lock", {hideLabel: true}))], initialFocus: width,
         actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary"}]};
       globalThis.WaffleShell.dialog(spec);
     };

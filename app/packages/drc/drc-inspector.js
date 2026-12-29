@@ -32,7 +32,7 @@ globalThis.WaffleDRCInspector = (() => {
     if (label) b.setAttribute("aria-label", label); return b; };
   // Library parts for the head: the close button, the step arrows and the severity badge.
   const closeBtn = label => { const b = btn("×", () => closeInspector({reason: "button"}), "ui-close drc-insp-close", label); b.title = label; return b; };
-  const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; C().shortcutTitle(b, label, WaffleKeymap.hintKey(dir < 0 ? "drc-prev" : "drc-next", host.doc().kind)); b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
+  const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; C().shortcutTitle(b, label, WaffleKeymap.hintKey(dir < 0 ? "drc-prev" : "drc-next", host.doc()?.kind)); b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
   const TONE = {error: "danger", warning: "warning", ok: "success"};
   const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (TONE[sev]) b.dataset.tone = TONE[sev]; return b; };
 
@@ -92,9 +92,21 @@ globalThis.WaffleDRCInspector = (() => {
     return node;
   }
   const TIER = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
-  // A schematic problem: the same sections as a DRC violation.
+  function placeLabel(project, pl) {
+    const top = pl.path ? pl.path.split("/")[0] : pl.id;
+    const row = project && top ? project["assembly." + top] || project["interface." + top] : null;
+    if (row?.name) return pl.path && pl.path.includes("/") ? row.name + " (" + pl.path + ")" : row.name;
+    const variant = !pl.path && project?.variants?.find?.(x => x?.id === pl.id);
+    if (variant?.name) return variant.name;
+    return pl.path ? pl.path + " · " + pl.id : pl.id;
+  }
+  function matchedUnifiedWaiver(v) {
+    const W = globalThis.WaffleWaivers, p = host.project?.();
+    return W && p ? W.match(p, [v]).waived[0]?.record || null : null;
+  }
   function renderProblem(root, v, list) {
-    const d = host.doc(), at = list.findIndex(x => x.key === v.key), C = K();
+    const d = host.doc(), p = host.project?.(), isAsm = v.domain === "assembly";
+    const at = list.findIndex(x => x.key === v.key);
     const head = el("header", null, "drc-insp-head"), title = el("h3", null, "drc-insp-title");
     const close = closeBtn("Close problem details (Escape)");
     const prev = stepBtn(-1, "Previous problem");
@@ -104,17 +116,32 @@ globalThis.WaffleDRCInspector = (() => {
     if (state.resolved) {
       title.append(badge("Resolved", "ok"), el("span", "Problem cleared"));
       head.append(title, count, prev, next, close);
-      root.replaceChildren(head, el("p", "The schematic check no longer reports this problem after the last edit." + (list.length ? " Next shows the next one." : " No problems are left on this sheet."), "drc-insp-note"));
+      const what = isAsm ? "The assembly check" : "The schematic check";
+      const none = isAsm ? " No assembly problems are left." : " No problems are left on this sheet.";
+      root.replaceChildren(head, el("p", what + " no longer reports this problem after the last edit." + (list.length ? " Next shows the next one." : none), "drc-insp-note"));
       return;
     }
-    const sev = v.severity === "fatal" ? "error" : v.severity === "hint" ? "waived" : v.severity, chip = badge(TIER[v.severity] || v.severity, sev);
+    const waivedRec = matchedUnifiedWaiver(v);
+    const sev = waivedRec ? "waived" : v.severity === "fatal" ? "error" : v.severity === "hint" ? "waived" : v.severity;
+    const chip = badge(waivedRec ? "Waived" : (TIER[v.severity] || v.severity), sev);
     root.dataset.sev = sev;
     title.append(chip, el("span", WaffleFindings.title(v.check)));
     head.append(title, count, prev, next, close);
     const body = [head, el("p", WaffleFindings.text(v, host.units?.()), "drc-insp-detail")];
     if (v.severity === "hint" && v.hint) body.push(el("p", "Found while editing; Compile reports it as " + (v.hint === "error" ? "an " : "a ") + v.hint + ".", "drc-insp-rule"));
-    const objs = v.objects.filter(o => (o.doc ?? d.id) === d.id);
-    if (objs.length) {
+    if (v.measure && Number.isFinite(v.measure.actual)) {
+      const m = v.measure, fmt = x => String(Math.round(x * 1000) / 1000) + (m.unit ? " " + m.unit : "");
+      const dl = el("dl", null, "drc-insp-values");
+      dl.append(el("dt", "Actual"), el("dd", fmt(m.actual), "drc-insp-actual"));
+      if (Number.isFinite(m.required)) dl.append(el("dt", "Required"), el("dd", (m.limit === "max" ? "≤ " : "≥ ") + fmt(m.required)));
+      body.push(dl);
+    }
+    const objs = !isAsm && d ? v.objects.filter(o => (o.doc ?? d.id) === d.id) : [];
+    if (isAsm && v.places?.length) {
+      const ul = el("ul", null, "drc-insp-objects");
+      for (const pl of v.places) { const li = el("li"); li.append(el("span", placeLabel(p, pl))); ul.append(li); }
+      body.push(el("h4", "In product", "drc-insp-sub"), ul);
+    } else if (objs.length) {
       const ul = el("ul", null, "drc-insp-objects");
       for (const o of objs) {
         const item = d.items.find(i => i.id === o.id), li = el("li"), text = item ? (item.ref || item.text || item.name || item.kind) : o.id;
@@ -123,33 +150,68 @@ globalThis.WaffleDRCInspector = (() => {
       }
       body.push(el("h4", "Objects", "drc-insp-sub"), ul);
     }
-    const where = v.at.find(a => (a.doc ?? d.id) === d.id)?.point;
+    const where = d ? v.at.find(a => (a.doc ?? d.id) === d.id)?.point : v.at[0]?.point;
     if (where) body.push(el("p", "At " + where[0].toFixed(2) + ", " + where[1].toFixed(2), "drc-insp-where"));
+    if (waivedRec) {
+      const from = waivedRec.from ? " in " + waivedRec.from : "";
+      const note = waivedRec.note ? ": " + waivedRec.note : "";
+      const when = waivedRec.created ? " · " + String(waivedRec.created).slice(0, 10) : "";
+      body.push(el("p", "Waived" + from + note + when, "drc-insp-note"));
+    }
     const acts = el("div", null, "drc-insp-actions");
-    if (objs.length) acts.append(btn("Waive…", () => waiveProblem(v), "drc-insp-action is-primary"));
+    const canWaive = !v.final && (isAsm ? Array.isArray(v.places) && v.places.length > 0 : objs.length > 0);
+    if (waivedRec) {
+      if (waivedRec.store !== "child") acts.append(btn("Remove Waiver", () => unwaiveProblem(v, waivedRec), "drc-insp-action"));
+    } else if (canWaive) {
+      acts.append(btn("Waive…", () => waiveProblem(v), "drc-insp-action is-primary"));
+    }
     acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"));
     if (v.source === "erc") acts.append(btn("Options…", () => host.act("erc"), "drc-insp-action"));
-    body.push(acts, foot("sheet"));
+    body.push(acts);
+    if (v.final) body.push(el("p", "This problem cannot be waived. Correct it.", "drc-insp-note"));
+    body.push(foot(isAsm ? "tab" : "sheet"));
     root.replaceChildren(...body);
   }
   const captureFinding = v => {
-    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+    const current = WaffleProjectSession.capture(host, {document: v?.doc != null, revision: true});
     return () => current() && state?.v === v;
   };
-  // Waive… a schematic problem, as Waive violation (drc-waivers.js) does: a note, then one undoable edit (project.waivers).
-  async function waiveProblem(v) {
+  async function unwaiveProblem(v, rec) {
     const current = captureFinding(v), L = globalThis.WaffleLazy;
+    let W = globalThis.WaffleWaivers;
+    if (!W && L?.modules?.().includes("WaffleWaivers")) {
+      try { W = await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; }
+    }
+    if (!W || !rec?.id || !current()) return;
+    try { Waffle.editOrThrow(host, () => W.remove(host.project(), rec.id), undefined, W.touched(host.project())); }
+    catch (e) { host.info?.(e.message); return; }
+    host.invalidate?.();
+    host.info?.("Waiver removed: the problem is checked again.");
+    render(); after();
+  }
+  // Waive… a schematic or assembly problem: a note (required for assembly), then one undoable edit (project.waivers).
+  async function waiveProblem(v) {
+    const current = captureFinding(v), L = globalThis.WaffleLazy, isAsm = v.domain === "assembly";
     let UI, DW, W;
     try { [UI, DW, W] = await L.need(["WaffleUIKit", "WaffleDRCWaivers", "WaffleWaivers"]); } catch (e) { host.info?.(e.message); return; }
     if (!current()) return;
-    const at = new Set(v.objects.map(o => o.id)), list = navigable(host.doc().id).filter(x => x.check === v.check && x.objects?.some(o => at.has(o.id)));
-    const changes = DW.waiverEdits(host, () => [v, ...list].flatMap(x => x.objects), {store: () => host.project().waivers,
-      hint: () => W.touched(host.project()), changed: "The schematic changed. Open the problem again."});
+    const storeActive = K().problemReport(host.project()).active;
+    const at = new Set(v.objects.map(o => o.id));
+    const list = isAsm
+      ? storeActive.filter(x => x.domain === "assembly" && x.check === v.check)
+      : storeActive.filter(x => x.doc === v.doc && x.check === v.check && x.objects?.some(o => at.has(o.id)));
+    const targetObjects = () => isAsm
+      ? (v.places || []).map(pl => ({doc: null, path: pl.path, id: pl.id}))
+      : [v, ...list].flatMap(x => x.objects);
+    const changes = DW.waiverEdits(host, targetObjects, {store: () => host.project().waivers,
+      hint: () => W.touched(host.project()), document: v.doc != null,
+      changed: isAsm ? "The product changed. Open the problem again." : "The schematic changed. Open the problem again."});
     DW.ask(WaffleShell, UI, host, {title: "Waive problem", lead: WaffleFindings.title(v.check) + " · " + WaffleFindings.text(v, host.units?.()), finding: v, list,
-      help: "Why it is acceptable, for example a test point left open on purpose.",
+      required: isAsm,
+      help: isAsm ? "Required for product releases, for example mechanical review accepted the gap." : "Why it is acceptable, for example a test point left open on purpose.",
       commit(note, report, chosen) {
         if (!changes.edit(() => { for (const x of chosen) W.waive(host.project(), x, {note}); }, report)) return false;
-        host.invalidate?.(); after();
+        host.invalidate?.(); render(); after();
         host.info?.("Waived: " + WaffleFindings.title(v.check) + (chosen.length > 1 ? " (" + chosen.length + ")" : "") + ". Saved with the project; it is listed for review if its objects change.");
         return true;
       }});
@@ -157,8 +219,16 @@ globalThis.WaffleDRCInspector = (() => {
   function render() {
     if (!state) return;
     const root = mount(); if (!root) return;
-    if (unified(state.v)) { renderProblem(root, state.v, navigable(host.doc().id)); return; }
-    const v = state.v, unit = host.units?.() || "mm", d = host.doc(), list = navigable(d.id), at = list.indexOf(v);
+    if (unified(state.v)) {
+      const d = host.doc(), list = state.v.domain === "assembly"
+        ? K().problemReport(host.project()).active.filter(x => x.domain === "assembly")
+        : d ? navigable(d.id) : [];
+      renderProblem(root, state.v, list);
+      return;
+    }
+    const v = state.v, unit = host.units?.() || "mm", d = host.doc();
+    if (!d) { closeInspector(); return; }
+    const list = navigable(d.id), at = list.indexOf(v);
     const head = el("header", null, "drc-insp-head"), title = el("h3", null, "drc-insp-title");
     const close = closeBtn("Close violation details (Escape)");
     const prev = stepBtn(-1, "Previous violation");
@@ -230,7 +300,7 @@ globalThis.WaffleDRCInspector = (() => {
     state.el?.querySelector(".drc-fix-button")?.focus({preventScroll: true});
   }
   function selectObject(id) {
-    const d = host.doc(), item = d.items.find(i => i.id === id);
+    const d = host.doc(), item = d?.items?.find(i => i.id === id);
     if (!item) return;
     host.select?.([id], id);
     const b = C().itemBox?.(d, host.defs(), item);
@@ -239,11 +309,11 @@ globalThis.WaffleDRCInspector = (() => {
   async function waive(v) {
     const current = captureFinding(v), L = globalThis.WaffleLazy;
     if (!globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) { try { await L.need("WaffleDRCWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    if (current()) globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); }, V()?.violations?.(host.doc().id));
+    if (current() && host.doc()) globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); }, V()?.violations?.(host.doc().id));
   }
   function unwaive(v) {
     const W = globalThis.WaffleDRCWaivers, d = host.doc();
-    if (!W || !v.waived?.id) return;
+    if (!W || !d || !v.waived?.id) return;
     host.edit(() => W.remove(d, v.waived.id), undefined, W.touched(d));
     V()?.refresh?.();
     host.info?.("Waiver removed: the violation is checked again.");
@@ -293,12 +363,16 @@ globalThis.WaffleDRCInspector = (() => {
       if (!state) return;
       const d = host.doc();
       if (unified(state.v)) {
-        const found = navigable(d.id).find(x => x.key === state.v.key);
+        const rep = K().problemReport(host.project());
+        const pool = state.v.domain === "assembly"
+          ? rep.active.concat(rep.waived).filter(x => x.domain === "assembly")
+          : d ? navigable(d.id).concat(rep.waived.filter(x => x.doc === d.id)) : rep.active.concat(rep.waived);
+        const found = pool.find(x => x.key === state.v.key);
         if (found) { state.v = found; state.resolved = false; } else state.resolved = true;
-        globalThis.WaffleSchMarkers?.focus?.(found || null);
+        if (state.v.domain !== "assembly") globalThis.WaffleSchMarkers?.focus?.(found || null);
         render(); return;
       }
-      if (d.kind !== "pcb") { closeInspector(); return; }
+      if (d?.kind !== "pcb") { closeInspector(); return; }
       const pool = state.v?.waived ? V()?.waived?.(d.id) || [] : V()?.violations?.(d.id) || [];
       const found = relocate(state.v, pool);
       FU()?.clearPreview?.(); state.fixes = null;
@@ -310,6 +384,16 @@ globalThis.WaffleDRCInspector = (() => {
   function step(dir) {
     const h = host || globalThis.WaffleNavHost; host ||= h;
     const d = h?.doc?.();
+    if (state?.v?.domain === "assembly" || (!d && K()?.hasAssemblyRows?.(h?.project?.()))) {
+      const list = K().problemReport(h.project()).active.filter(x => x.domain === "assembly");
+      if (!list.length) { h.info?.("No assembly problems."); if (state) { state.resolved = true; render(); } return null; }
+      const cur = state && !state.resolved ? state.v : null;
+      let i = cur ? list.findIndex(x => x.key === cur.key) : -1;
+      i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+      open(h, list[i], {fly: false});
+      h.info?.("Problem " + (i + 1) + " of " + list.length + ": " + WaffleFindings.text(list[i], h.units?.()));
+      return list[i];
+    }
     if (d?.kind === "schematic") {
       const list = navigable(d.id);
       if (!list.length) { h.info?.(K() ? "No problems on this sheet." : "Compile the project[ ({compile})] to check this sheet."); if (state) { state.resolved = true; render(); } return null; }

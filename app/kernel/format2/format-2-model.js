@@ -55,7 +55,10 @@ globalThis.WaffleFormat2Model = (() => {
       const n = value.length, out = new Array(n);
       for (let i = 0; i < n; i++) {
         let v = value[i];
-        if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(String(i));
+        if (typeof v === "number") { out[i] = !Number.isFinite(v) ? null : v === 0 ? 0 : v; continue; }
+        if (typeof v === "string" || typeof v === "boolean" || v === null) { out[i] = v; continue; }
+        if (v === undefined || typeof v === "function" || typeof v === "symbol") { out[i] = null; continue; }
+        if (typeof v.toJSON === "function") v = v.toJSON(String(i));
         out[i] = v === undefined || typeof v === "function" || typeof v === "symbol" ? null : clone(v, "", true);
       }
       return out;
@@ -119,40 +122,93 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function sameNativeValue(a, b) {
     if (a === b) return true;
-    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameNativeValue(value, b[i]));
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!sameNativeValue(a[i], b[i])) return false;
+      return true;
+    }
     if (!object(a) || !object(b)) return false;
     const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every(key => has(b, key) && sameNativeValue(a[key], b[key]));
+    if (keys.length !== Object.keys(b).length) return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!has(b, key) || !sameNativeValue(a[key], b[key])) return false;
+    }
+    return true;
   }
   // Apply only semantic changes to the prior native value. Typed projections can
   // supply a display default or omit fields such as annotations on an asset reference.
   function retainedValue(raw, before, after) {
     if (before === after) return raw;
     if (object(raw) && object(before) && object(after)) {
-      const pairs = [];
-      for (const key of new Set([...Object.keys(raw), ...Object.keys(before), ...Object.keys(after)])) {
+      const rawKeys = Object.keys(raw);
+      if (rawKeys.length === 1 && rawKeys[0] === "$number" && has(before, "$number") && has(after, "$number") &&
+          typeof raw.$number === "string" && typeof before.$number === "string" && typeof after.$number === "string" &&
+          Object.keys(before).length === 1 && Object.keys(after).length === 1) {
+        return before.$number === after.$number ? raw : after;
+      }
+      const keys = new Set([...rawKeys, ...Object.keys(before), ...Object.keys(after)]);
+      const out = {};
+      let same = true, kept = 0;
+      for (const key of keys) {
         const previous = get(raw, key), requested = get(after, key);
         if (previous !== absent && key.startsWith("x-")) {
           if (requested !== absent && !sameNativeValue(get(before, key), requested)) {
             throw new F.FormatError("read-only-format", "This extension value requires its own reader.");
           }
-          pairs.push([key, previous]);
+          out[key] = previous; kept++;
         } else {
           const value = retainedValue(previous, get(before, key), requested);
-          if (value !== absent) pairs.push([key, value]);
+          if (value !== absent) {
+            if (key === "__proto__") Object.defineProperty(out, key, {value, writable: true, enumerable: true, configurable: true});
+            else out[key] = value;
+            kept++;
+            if (previous === absent || !Object.is(value, previous)) same = false;
+          } else if (previous !== absent) same = false;
         }
       }
-      return Object.fromEntries(pairs);
+      return same && kept === rawKeys.length ? raw : out;
     }
     if (Array.isArray(raw) && Array.isArray(before) && Array.isArray(after) && raw.length === before.length) {
-      const indexes = new Map(before.flatMap((item, index) => typeof item?.id === "string" ? [[item.id, index]] : []));
-      if (indexes.size === before.length && after.every(item => typeof item?.id === "string")) {
-        return after.map(item => {
-          const index = indexes.get(item.id);
-          return index === undefined ? item : retainedValue(raw[index], before[index], item);
-        });
+      const len = before.length;
+      let hasObjects = false, allHaveId = len > 0;
+      for (let i = 0; i < len; i++) {
+        const item = before[i];
+        if (item !== null && typeof item === "object") {
+          hasObjects = true;
+          if (typeof item.id !== "string") allHaveId = false;
+        } else allHaveId = false;
       }
-      if (after.length === before.length) return after.map((value, i) => retainedValue(raw[i], before[i], value));
+      if (!hasObjects) {
+        if (after.length !== len) return after;
+        let first = -1;
+        for (let i = 0; i < len; i++) if (before[i] !== after[i]) { first = i; break; }
+        if (first < 0) return raw;
+        const out = new Array(len);
+        for (let i = 0; i < first; i++) out[i] = raw[i];
+        for (let i = first; i < len; i++) out[i] = before[i] === after[i] ? raw[i] : after[i];
+        return out;
+      }
+      if (allHaveId && after.every(item => typeof item?.id === "string")) {
+        const indexes = new Map();
+        for (let i = 0; i < len; i++) indexes.set(before[i].id, i);
+        if (indexes.size === len) {
+          return after.map(item => {
+            const index = indexes.get(item.id);
+            return index === undefined ? item : retainedValue(raw[index], before[index], item);
+          });
+        }
+      }
+      if (after.length === len) {
+        let same = true;
+        const out = new Array(len);
+        for (let i = 0; i < len; i++) {
+          const v = retainedValue(raw[i], before[i], after[i]);
+          out[i] = v;
+          if (!Object.is(v, raw[i])) same = false;
+        }
+        return same ? raw : out;
+      }
     }
     return sameNativeValue(before, after) ? raw : after;
   }
@@ -422,12 +478,14 @@ globalThis.WaffleFormat2Model = (() => {
   }
   const itemEnvelope = new Set([...SOURCE_ITEM, "id", "kind", "order"]); // What an item record keeps outside its value, or not at all.
   const placedEnvelope = new Set([...itemEnvelope, "x", "y"]); // One with a point keeps it as at.
-  function itemRecord(item, owner, order, state, prior) {
+  const hasModelPayload = m => object(m) && (typeof m.stepText === "string" || typeof m.zlib === "string" || typeof m.sha256 === "string" || object(m.model));
+  function itemRecord(item, owner, order, state, prior, blobs) {
     if (tableItem(item) && Array.isArray(item.widget.state.rows)) fail("A full table needs its guarded native schematic records.");
     if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
     const hasPoint = !["image", "imageMarkup"].includes(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
     const out = fields(item, hasPoint ? placedEnvelope : itemEnvelope);
     let kind = item.kind;
+    if (kind === "part" && state && hasModelPayload(out.model3d)) out.model3d = modelLink(out.model3d, state, blobs);
     if (kind === "offsheet" && out.io === "unspecified") delete out.io;
     if (kind === "imageMarkup") {
       // The markup editor already supplies oriented UV integer coordinates and widths.
@@ -512,6 +570,7 @@ globalThis.WaffleFormat2Model = (() => {
       return {...body, kind: "textframe", text: tex, math: true, ...(em === undefined ? {} : {size: U.mm(em)})};
     }
     if (["richtext", "widget", "calculation"].includes(record.kind)) return {...value, kind: "textframe", text: value.text ?? ""};
+    if (record.kind === "part" && object(value.model3d)) restoreModel(value.model3d, options);
     if (record.kind === "image") {
       value.asset = imageRef(record.asset);
       const src = options.renderAsset?.(value.asset, value.id);
@@ -554,7 +613,7 @@ globalThis.WaffleFormat2Model = (() => {
     parts.push('},"geometry":', F.canonical(geometry), "}");
     return F.sha256(encodeText(parts.join("")));
   }
-  function memberRecords(data, definitions, owner, allocate, state, blobs, previous) {
+  function memberRecords(data, definitions, owner, allocate, state, blobs, previous, unchanged) {
     const records = [];
     for (const {keys, kind, side, terminalIdentity} of definitions) {
       const parent = parentAt(data, keys), field = keys.at(-1);
@@ -568,6 +627,15 @@ globalThis.WaffleFormat2Model = (() => {
         const ownedTerminal = terminalIdentity && (!item.nativeIdOwner || item.nativeIdOwner === owner);
         const nativeId = ownedTerminal && typeof item.nativeId === "string" && item.nativeId ? item.nativeId : undefined;
         const id = allocate(nativeId ?? previous?.(kind, side, item, index));
+        if (unchanged && kind !== "modelAlias") {
+          const hit = unchanged(kind, id, item);
+          if (hit) {
+            const kept = {kind, id, order: order[index], value: hit.raw.value};
+            unchanged.kept.set(kept, hit);
+            records.push(kept);
+            continue;
+          }
+        }
         const authored = typeof item.id === "string" && item.id ? item.id : null;
         const exact = state?.trackResiduals && !authored ? [] : null;
         const report = authored ? residual(state, owner, authored, kind) : exact ? (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical}) : undefined;
@@ -628,7 +696,7 @@ globalThis.WaffleFormat2Model = (() => {
       if (typeof text === "string") value.stepText = text;
     }
   }
-  function restoreMembers(data, definitions, records, options, ownerId) {
+  function restoreMembers(data, definitions, records, options, ownerId, decodedOut) {
     for (const {keys, kind, terminalIdentity} of definitions) {
       const selected = records.filter(item => item.kind === kind).sort(ordered);
       if (!selected.length) continue;
@@ -637,6 +705,7 @@ globalThis.WaffleFormat2Model = (() => {
         const value = V.decode(record.value);
         if (kind === "modelAlias") restoreModel(value, options);
         if (terminalIdentity) Object.assign(value,{nativeId:record.id, nativeIdOwner:ownerId});
+        if (decodedOut) decodedOut.set(record.id, value);
         return value;
       });
     }
@@ -687,7 +756,7 @@ globalThis.WaffleFormat2Model = (() => {
           yield {...itemRecord(packed.item,doc.id,rank,state),kind:"notebookTable"};
           yield* packed.parts;
         } else {
-          const row = itemRecord(item,doc.id,rank,state);
+          const row = itemRecord(item,doc.id,rank,state,undefined,blobs);
           if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
           yield row;
         }
@@ -781,23 +850,62 @@ globalThis.WaffleFormat2Model = (() => {
     const claimed = new Set();
     function allocate(preferred) {
       let id = preferred;
-      while (!id || claimed.has(id) || id === base.header.id || base.get(id) && !earlier.has(id)) id = newRecordId("owner/" + base.header.id);
+      while (!id || claimed.has(id) || id === base.header.id || !earlier.has(id) && base.get(id)) id = newRecordId("owner/" + base.header.id);
       claimed.add(id);
       return id;
     }
-    const projected = current && projectedRecord(base,current.id);
+    const projected = current && projectedRecord(base,current.id,current);
     const saved = projected ? V.decode(projected.value) : {};
-    restoreMembers(saved, subdocuments, [...earlier.values()].map(row => projectedRecord(base,row.id,row)), {});
+    const projectedEarlier = new Map(), decodedEarlier = new Map();
+    const projectedRows = [];
+    for (const row of earlier.values()) {
+      const old = projectedRecord(base, row.id, row);
+      projectedEarlier.set(row.id, old);
+      projectedRows.push(old);
+    }
+    restoreMembers(saved, subdocuments, projectedRows, {}, undefined, decodedEarlier);
     const visible = beforeSettings ?? {...documentDefaults(doc.kind),...saved};
     const values = retainedValue(saved,visible,nextSettings);
     const prior = priorMembers(base, earlier.values());
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, state, blobs, prior);
+    function sameEncodedMember(kind, decoded, item) {
+      if (decoded === item || sameNativeValue(decoded, item)) return true;
+      if (kind === "layer" || !object(decoded) || !object(item)) return false;
+      if (decoded.thickness !== undefined || item.thickness !== undefined ||
+          decoded.kind === "arc" || item.kind === "arc" ||
+          has(decoded, "$number") || has(decoded, "$literal") ||
+          has(item, "$number") || has(item, "$literal")) return false;
+      const keys = Object.keys(decoded);
+      if (keys.length !== Object.keys(item).length) return false;
+      const step = [""];
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!has(item, k)) return false;
+        const a = decoded[k], b = item[k];
+        if (sameNativeValue(a, b)) continue;
+        step[0] = k;
+        if (k.startsWith("x-") || !sameNativeValue(V.encode(a, k, step), V.encode(b, k, step))) return false;
+      }
+      return true;
+    }
+    const unchanged = (kind, id, item) => {
+      const raw = earlier.get(id), old = projectedEarlier.get(id);
+      if (!raw || !old || old.kind !== kind) return null;
+      return sameEncodedMember(kind, decodedEarlier.get(id), item) ? {raw, old} : null;
+    };
+    unchanged.kept = new WeakMap();
+    const rows = memberRecords(values, subdocuments, doc.id, allocate, state, blobs, prior, unchanged);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
+      const hit = unchanged.kept.get(row);
+      if (hit) {
+        rows[index] = row.order === hit.old.order ? hit.raw : {...hit.raw, order: row.order};
+        continue;
+      }
       const raw = earlier.get(row.id);
       if (!raw) continue;
-      const old = projectedRecord(base, row.id, raw);
-      rows[index] = retainedValue(raw, {kind:old.kind,id:old.id,order:old.order,value:V.encode(V.decode(old.value))}, row);
+      const old = projectedEarlier.get(row.id) ?? projectedRecord(base, row.id, raw);
+      const oldDecoded = decodedEarlier.has(row.id) ? decodedEarlier.get(row.id) : V.decode(old.value);
+      rows[index] = retainedValue(raw, {kind:old.kind,id:old.id,order:old.order,value:V.encode(oldDecoded)}, row);
     }
     const value = V.encode(values);
     if (current) {
@@ -808,7 +916,10 @@ globalThis.WaffleFormat2Model = (() => {
       // An owner without a settings row stays without one while its settings hold only member lists.
       rows.push({kind:"documentSettings",id:allocate(),value});
     }
-    return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),
+    return {rows:rows.filter(row => {
+      const previous = row.kind === "documentSettings" && current?.id === row.id ? current : earlier.get(row.id);
+      return row !== previous && !sameNativeValue(previous,row);
+    }),
       removed: [...earlier.keys()].filter(key => !claimed.has(key))};
   }
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
@@ -866,8 +977,8 @@ globalThis.WaffleFormat2Model = (() => {
         }
         for (const id of previous?.keys() ?? []) removed.add(id);
       }
-      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "");
-      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior);
+      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "") || item.kind === "part" && hasModelPayload(item.model3d);
+      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior, blobs);
       let row = edited;
       if (prior && !previousTable && !base.isOpaque(item.id)) {
         const source = projectedRecord(base, item.id, prior);
@@ -1156,7 +1267,7 @@ globalThis.WaffleFormat2Model = (() => {
     const metadata = V.encode(extra);
     const settings = {kind: "blockSettings", id: allocate(), value: metadata, size: V.encode(block.size, "points")};
     const items = block.items.map((item, index) => itemRecord(item.id ? item : {...item, id: allocate()},
-      id, order[index], state));
+      id, order[index], state, undefined, blobs));
     const libraryRows = block.library.map(definition => {
       const file = createLibrary(definition, {state, blobs});
       return {kind: "blockLibrary", id: allocate(),
@@ -2033,156 +2144,16 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return out;
   }
-  // Standard CAD items that quantize directly in place without special record projections
-  // (excludes textframe/math/richtext/widget/frame/calculation/image/imageMarkup/inkStroke).
-  const DIRECT_ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
-    "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness",
-    "noerc", "directive", "compilemask", "blanket", "notesLayer", "sticky", "callout", "reviewItem"]);
-  const DIRECT_LIB_OMIT = new Set(["id", "name", "sourceName", "source", "attribution", "layerSpellings"]);
-  const SYMBOL_MEMBER_KEYS = new Set(["pins", "shapes"]);
-  const FOOTPRINT_MEMBER_KEYS = new Set(["pads", "shapes", "bodies3d", "bodyModels"]);
-  const probeResidual = Object.assign(() => {}, {bailOnResidual: true});
-  function certifyCopperInPlace(current, project) {
-    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size && !current.verifyCustom?.size) return;
-    const engine = [...current.values()].some(ids => ids.length) || current.verifyCustom?.size ? copperEngine() : null;
-    const defs = new Map(project.library.map(d => [d.id, d]));
-    const byId = new Map(project.documents.map(d => [d.id, d]));
-    for (const [documentId, ids] of current) {
-      const board = byId.get(documentId);
-      const checkCustom = !!current.verifyCustom?.has(documentId);
-      if (!board || (!ids.length && !checkCustom)) continue;
-      const mirrorSignatures = new WeakMap(), sharedTable = {};
-      const inputs = engine.signatures(board, defs, {project, mirrorSignatures, sharedTable});
-      if (checkCustom && Object.values(inputs).includes(null)) {
-        if (board.pcbDrawing) {
-          board.pcbDrawing.sourceFill = true;
-          if (Array.isArray(board.pcbDrawing.pours)) for (const r of board.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
-        }
-        continue;
-      }
-      if (!ids.length) continue;
-      const boardInputs = project.rules != null && board.rules == null ? engine.signatures(board, defs, {boardOnly: true, mirrorSignatures, sharedTable}) : null;
-      const bases = engine.savedBases(board, inputs, ids, boardInputs);
-      if (bases.size) {
-        for (let i = 0; i < board.items.length; i++) {
-          const item = board.items[i];
-          if (item.kind === "polygon") {
-            const basis = bases.get(item.id);
-            if (basis !== undefined) item.copperBasis = basis;
-          }
-        }
-      }
-    }
-    for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
-      const board = byId.get(documentId);
-      if (!board) continue;
-      const stamp = current.stamps.has(documentId) && boardStamp().signature(board, defs, project) || board.sourcePourSignature;
-      const artwork = current.artwork.has(documentId) && boardStamp().artworkSignature(board, defs, project) || board.pcbDrawing?.importedPourSignature;
-      if (stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
-      board.sourcePourSignature = stamp;
-      if (artwork) board.pcbDrawing.importedPourSignature = artwork;
-    }
-  }
-  function quantizeItemFallback(doc, item, state, board, spellings) {
-    const row = itemRecord(Layers.itemAsWritten(doc, item), doc.id, "a", state);
-    const projected = itemProjection(F.written(row), {nativeAssets: true});
-    const back = board ? Layers.read(projected, row.id, spellings) : projected;
-    return asRead(item, back);
-  }
-  function bufferedResidual(state, owner, id, recordKind, pending) {
-    if (!state?.trackResiduals) return undefined;
-    if (state.exact) {
-      const report = (path, _q, _u, _v, number, physicalKind) => pending.push([owner, id, recordKind, path.slice(), number, physicalKind]);
-      report.numberOnly = true;
-      return report;
-    }
-    return residual(state, owner, id, recordKind);
-  }
-  function flushResiduals(state, pending) {
-    if (!pending.length || !state?.exact) return;
-    for (let i = 0; i < pending.length; i++) {
-      const e = pending[i];
-      state.exact.add(e[0], e[1], e[2], e[3], e[4], e[5]);
-    }
-    pending.length = 0;
-  }
-  function quantizeLibraryInPlace(definition, state, allocate) {
-    if (definition.layerSpellings || definition.model3d || definition.footprint?.model3d || definition.footprints ||
-        definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id) return false;
-    const owner = definition.id, path = [], trail = [], pending = [];
-    const bail = () => { V.unwind(trail); return false; };
-    try {
-      // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
-      for (const {keys, kind, terminalIdentity} of libraryMembers) {
-        const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
-        if (list !== undefined && !Array.isArray(list)) return bail();
-        if (!list?.length) continue;
-        for (let i = 0; i < list.length; i++) {
-          const entry = list[i];
-          if (!entry || typeof entry !== "object") return bail();
-          const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
-          const onRes = authored ? bufferedResidual(state, owner, authored, kind, pending) : probeResidual;
-          const r = V.quantize(entry, "", path, onRes, true, false, 0, terminalIdentity ? terminalProjection : null, trail);
-          if (r === V.FALLBACK) return bail();
-        }
-      }
-      // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
-      const keys = Object.keys(definition);
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (DIRECT_LIB_OMIT.has(k)) continue;
-        if (V.hasLoneSurrogate(k)) return bail();
-        const val = definition[k];
-        if (val === undefined) continue;
-        if (k === "symbol" || k === "footprint") {
-          if (!object(val)) {
-            const r = V.quantize(val, k, [k], undefined, true, false, 0, null, trail);
-            if (r === V.FALLBACK) return bail();
-            if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
-            continue;
-          }
-          const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
-          const r = V.quantize(val, k, [k], undefined, true, false, 0, skip, trail);
-          if (r === V.FALLBACK) return bail();
-        } else {
-          const r = V.quantize(val, k, [k], undefined, true, false, 0, null, trail);
-          if (r === V.FALLBACK) return bail();
-          if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
-        }
-      }
-    } catch (e) { V.unwind(trail); throw e; }
-    flushResiduals(state, pending);
-    if (typeof definition.name === "string") definition.name = F.repaired(definition.name);
-    // Repair strings inside kept attribution/source fields (matching librarySource/attribution).
-    const repairAttribution = v => {
-      for (const f of ["credit", "licence", "licenceText"]) if (typeof v[f] === "string") v[f] = F.repaired(v[f]);
-      for (const f of ["sourceUrl", "licenceUrl"]) if (typeof v[f] === "string" && ATTRIBUTION_URL.test(v[f])) v[f] = F.repaired(v[f]);
-    };
-    for (const k of ["source", "attribution"]) {
-      const v = definition[k];
-      if (object(v)) {
-        repairAttribution(v);
-        if (k === "source" && object(v.attribution)) repairAttribution(v.attribution);
-      }
-    }
-    // Assign terminal nativeId/nativeIdOwner from the project's allocate pool (matching buildFiles + memberRecords).
-    for (const {keys: mkeys, terminalIdentity} of libraryMembers) {
-      if (!terminalIdentity) continue;
-      const parent = parentAt(definition, mkeys), list = parent?.[mkeys.at(-1)];
-      if (!Array.isArray(list)) continue;
-      for (let i = 0; i < list.length; i++) {
-        const entry = list[i];
-        const owned = !entry.nativeIdOwner || entry.nativeIdOwner === owner;
-        const nativeId = owned && typeof entry.nativeId === "string" && entry.nativeId ? entry.nativeId : undefined;
-        entry.nativeId = allocate(nativeId, "owner/" + owner);
-        entry.nativeIdOwner = owner;
-      }
-    }
-    const readDef = Layers.readDefinition(definition);
-    delete readDef.layerSpellings;
-    return readDef;
-  }
-  function quantizeSlow(project, state, adopted) {
+  // An import holds what its native file will hold. The project is written as its first save writes it
+  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
+  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
+  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
+  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
+  function quantize(project, grid, adopted) {
+    assignMissingIds(project);
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
+      exact: U.exactWriter(grid)};
     const read = readBack(writeProject(project, {adopted}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
@@ -2221,143 +2192,6 @@ globalThis.WaffleFormat2Model = (() => {
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
-    return state.exact.text();
-  }
-  // An import holds what its native file will hold. The project is written as its first save writes it
-  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
-  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
-  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
-  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
-  function quantize(project, grid, adopted) {
-    assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
-      exact: U.exactWriter(grid)};
-    // Projects with frozen revisions, layout blocks, legacy layerSpellings or notebook tables use the full codec path.
-    if (project.revisions?.length || project.layoutBlocks?.length || project.layerSpellings ||
-        project.documents.some(d => d.layerSpellings || !Array.isArray(d.items) || d.items.some(tableItem))) {
-      return quantizeSlow(project, state, adopted);
-    }
-    const claimedIds = new Set();
-    for (const owner of [...project.documents, ...project.library]) {
-      if (!owner.id || claimedIds.has(owner.id)) fail("Duplicate or missing owner ID.");
-      claimedIds.add(owner.id);
-      for (const item of owner.items ?? []) if (item.id) {
-        if (claimedIds.has(item.id)) fail("Duplicate project object ID.");
-        claimedIds.add(item.id);
-      }
-    }
-    const allocate = idPool(claimedIds);
-    const id = allocate(project.id);
-    const currentCopper = currentCertifiedPours(project, undefined, adopted);
-    assignRuleIds(project);
-    const manifestPath = namePart(project.name, "Project") + ".waffle";
-    const pathFor = pathPool([manifestPath]);
-    const references = [];
-    const docOrder = initialOrder(project.documents.length), libraryOrder = initialOrder(project.library.length);
-    for (let di = 0; di < project.documents.length; di++) {
-      const doc = project.documents[di];
-      const suffix = F.documentSuffix[doc.kind];
-      if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
-      if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
-      const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
-      references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[di]});
-      const live = doc.items, board = doc.kind === "pcb", spellings = {};
-      const pathBuf = [], itemTrail = [], itemPending = [];
-      for (let i = 0; i < live.length; i++) {
-        const item = live[i];
-        if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
-        const hasPoint = DIRECT_ITEM_KINDS.has(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
-        if (!DIRECT_ITEM_KINDS.has(item.kind) || Object.hasOwn(item, "at") || V.hasLoneSurrogate(item.id)) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
-          continue;
-        }
-        itemTrail.length = 0; itemPending.length = 0;
-        const onRes = bufferedResidual(state, doc.id, item.id, item.kind, itemPending);
-        let r;
-        try {
-          if (hasPoint && V.quantizePoint(item, onRes, itemTrail) === V.FALLBACK) r = V.FALLBACK;
-          else { pathBuf.length = 0; r = V.quantize(item, "", pathBuf, onRes, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope, itemTrail); }
-        } catch (e) { V.unwind(itemTrail); throw e; }
-        if (r === V.FALLBACK) {
-          V.unwind(itemTrail);
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
-          continue;
-        }
-        flushResiduals(state, itemPending);
-        if (board) {
-          const readItem = Layers.read(item, item.id, spellings);
-          if (readItem !== item) live[i] = readItem;
-        }
-      }
-      // Quantize pcbDrawing.pours in place when every region is exact on the 1 nm grid (avoids cloning huge base64 rings);
-      // otherwise leave pours attached so createDocument's memberRecords handles exactAddress digests.
-      let detachedPours = null;
-      const rawPours = doc.pcbDrawing?.pours;
-      if (Array.isArray(rawPours) && rawPours.length) {
-        let poursOk = true;
-        itemTrail.length = 0; itemPending.length = 0;
-        try {
-          for (let pi = 0; pi < rawPours.length; pi++) {
-            const region = rawPours[pi];
-            if (!region || typeof region !== "object") { poursOk = false; break; }
-            const authored = typeof region.id === "string" && region.id ? region.id : null;
-            const onRes = authored ? bufferedResidual(state, doc.id, authored, "copperRegion", itemPending) : probeResidual;
-            pathBuf.length = 0;
-            if (V.quantize(region, "", pathBuf, onRes, true, false, 0, null, itemTrail) === V.FALLBACK) { poursOk = false; break; }
-          }
-        } catch (e) { V.unwind(itemTrail); throw e; }
-        if (poursOk) {
-          flushResiduals(state, itemPending);
-          detachedPours = rawPours;
-          doc.pcbDrawing.pours = [];
-        } else {
-          V.unwind(itemTrail);
-        }
-      }
-      // Document settings (outline, rooms, stackup, boardShape, sheet) stay on the full codec path so room key order is exact.
-      doc.items = [];
-      const settingsFile = createDocument(doc, {state, blobs: project.blobs, allocate});
-      const back = document(settingsFile, {name, nativeAssets: true});
-      const quantised = asRead(doc, back);
-      quantised.items = live;
-      if (detachedPours) {
-        quantised.pcbDrawing.pours = detachedPours;
-        if (board) {
-          Layers.readSettings(quantised);
-          delete quantised.layerSpellings;
-        }
-      }
-      if (quantised.pcbDrawing?.pourSignatures || quantised.pcbDrawing?.pourBoardSignatures) {
-        const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
-        void pourSignatures; void pourBoardSignatures; void pourSignatureVersion;
-        quantised.pcbDrawing = drawing;
-      }
-      project.documents[di] = quantised;
-    }
-    for (let li = 0; li < project.library.length; li++) {
-      if (li % 100 === 0) globalThis.gc?.();
-      const definition = project.library[li];
-      const path = pathFor("libraries/", definition.name, ".wlib");
-      references.push({kind: "library", id: definition.id, path, order: libraryOrder[li]});
-      const inPlace = quantizeLibraryInPlace(definition, state, allocate);
-      if (inPlace) {
-        project.library[li] = inPlace;
-      } else {
-        const file = createLibrary(definition, {state, blobs: project.blobs, allocate});
-        project.library[li] = asRead(definition, library(file));
-      }
-    }
-    // Manifest (rules, signals, variants, outputJobs, etc.) stays on the full codec path for exact rule key order and validation.
-    const root = createManifest(project, {id, references, state});
-    F.manifestMembers(root);
-    const {project: readManifest} = manifest(root);
-    for (const key of Object.keys(readManifest)) {
-      if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) {
-        project[key] = asRead(project[key], readManifest[key]);
-      }
-    }
-    certifyCopperInPlace(currentCopper, project);
     return state.exact.text();
   }
   // The save's writer: copper verified on the live values is certified again over the written ones.

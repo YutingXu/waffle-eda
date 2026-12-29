@@ -17,6 +17,7 @@ const namedElsewhere = {
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
   "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
+  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-release-dialog.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
@@ -233,6 +234,31 @@ async function main() {
   assert.equal(calls.at(-1).paths[0],"Main.wsch");assert.ok(!("path" in calls.at(-1)));
   reply({files:[{path:"Main.wsch",text:owner}]});assert.equal((await read).files[0].text,owner);
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
+  // folderOpenChild: child grant does not disturb parent folderGitGrant and propagates structured error.code.
+  const childFolder=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenChild");assert.equal(calls.at(-1).grant,"selected-A");
+  reply({grant:"child-1",manifest:"Card.waffle",name:"Card",draftScope:"scope1"});
+  assert.equal((await childFolder).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
+  const closeChild=host.folderClose({grant:"child-1"});reply(true);assert.equal(await closeChild,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a child grant leaves the parent folderGitGrant untouched");
+  const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});
+  reply({code:"no-access"},"The child project path is not allowed.");
+  await assert.rejects(badChild,err=>err.code==="no-access" && /not allowed/.test(err.message));
+  // folderOpenLocated: opaque read-only locator contract, preserving parent folderGitGrant and propagating error.code.
+  const locatedFolder=host.folderOpenLocated({locator:"loc-uuid-1",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenLocated");assert.equal(calls.at(-1).locator,"loc-uuid-1");assert.equal(calls.at(-1).projectId,"c1");
+  reply({grant:"located-1",manifest:"Card.waffle",name:"Card",draftScope:"scope2",locator:"loc-uuid-1"});
+  const gotLocated=await locatedFolder;
+  assert.equal(gotLocated.grant,"located-1");assert.equal(gotLocated.locator,"loc-uuid-1");assert.equal(host.folderGitGrant,"selected-A");
+  const childImportSrc=host.folderReadImportSource({grant:"located-1",lease:"lease-ro",bindingPath:".waffle/imports/abc/bindings-1.json",inputId:"input-000001"});
+  assert.equal(calls.at(-1).action,"folderReadImportSource");assert.equal(calls.at(-1).grant,"located-1");assert.equal(calls.at(-1).lease,"lease-ro");
+  reply({data:"SVNPLTEwMzAzLTIxOwo=",length:14,sha256:"0".repeat(64)});
+  assert.equal((await childImportSrc).length,14);
+  const closeLocated=host.folderClose({grant:"located-1"});reply(true);assert.equal(await closeLocated,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a located read-only grant leaves the parent folderGitGrant untouched");
+  const badLocated=host.folderOpenLocated({locator:"unknown-loc",projectId:"c1"});
+  reply({code:"not-found"},"The located project folder is no longer available.");
+  await assert.rejects(badLocated,err=>err.code==="not-found" && /no longer available/.test(err.message));
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
   // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
@@ -277,11 +303,15 @@ async function main() {
   reply([{name:"B.waffle",path:"/design/B.waffle",openedAt:2}]);
   assert.equal((await metadata)[0].path,"/design/B.waffle");
   const reopened=host.openRecent({path:"/design/A.waffle"});
-  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");assert.equal("readOnly" in calls.at(-1),false);
   reply([{name:"A.waffle",folderProject:{...descriptor,grant:"recent-A"}}]);
   const [again]=await reopened;const recentAdopt=host.folderAdopt({grant:again.folderProject.grant});
   assert.equal(calls.at(-1).action,"folderAdopt");assert.equal(calls.at(-1).grant,"recent-A");reply(true);
   await recentAdopt;assert.equal(host.folderGitGrant,"recent-A");
+  const roRecent=host.openRecent({path:"/design/B.waffle"},{readOnly:true});
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/B.waffle");assert.equal(calls.at(-1).activate,false);assert.equal(calls.at(-1).readOnly,true);
+  reply([{name:"B.waffle",folderProject:{...descriptor,grant:"recent-B"}}]);
+  await roRecent;
   // Library sources: picked files carry their path; readFile sends only absolute paths.
   await assert.rejects(host.readFile("../parts.atrlib"),/library file path/);
   await assert.rejects(host.readFile({path:"/x"}),/library file path/);
@@ -307,6 +337,22 @@ async function main() {
   // No payload can name the request id or action: every request's id is a fresh number, its action the method's.
   const numbered=calls.filter(c=>"id" in c);
   assert.ok(numbered.every(c=>typeof c.id==="number"),"request ids are numbers");
+  // Local CLI agent bridge surface (Phase 2) — verified before numeric request-id invariant below
+  assert.equal(host.agentAvailable,true);
+  const aList=host.agentList();assert.equal(calls.at(-1).action,"agentList");reply({platform:"macos",executable:"/Waffle",tools:{}});assert.equal((await aList).platform,"macos");
+  const aProbe=host.agentProbe([1,null,...Array.from({length:20},(_,i)=>"/bin/a"+i)]);assert.equal(calls.at(-1).paths.length,16);reply(["/bin/a0"]);assert.deepEqual(await aProbe,["/bin/a0"]);
+  const aChoose=host.agentChoose({id:"claude-code",name:"Claude Code",path:"/opt/homebrew/bin/claude"});assert.equal(calls.at(-1).agentId,"claude-code");reply({path:"/opt/homebrew/bin/claude",sha256:"0".repeat(64)});assert.equal((await aChoose).path,"/opt/homebrew/bin/claude");
+  const aPick=host.agentChoose({id:"codex",name:"Codex"});assert.equal("path" in calls.at(-1),false);reply(null);assert.equal(await aPick,null);
+  const aForget=host.agentForget("claude-code");assert.equal(calls.at(-1).agentId,"claude-code");reply(true);assert.equal(await aForget,true);
+  const aStart=host.agentStart({turnId:"t1",agentId:"claude-code",args:[]});assert.equal(calls.at(-1).action,"agentStart");reply({turnId:"t1",started:true});assert.equal((await aStart).started,true);
+  const aSend=host.agentSend("t1","hi\n");assert.equal(calls.at(-1).action,"agentSend");assert.equal(calls.at(-1).text,"hi\n");reply(true);assert.equal(await aSend,true);
+  host.agentMcpReply("t1:1",{jsonrpc:"2.0",id:1,result:{ok:true}});assert.equal(calls.at(-1).action,"agentMcpReply");assert.equal(calls.at(-1).requestId,"t1:1");
+  host.agentCancel("t1");assert.equal(calls.at(-1).action,"agentCancel");assert.equal(calls.at(-1).turnId,"t1");
+  const received=[];const off=host.onAgentEvent(ev=>received.push(ev));
+  window.__waffleAgentEvent({type:"stdout",turnId:"t1",text:"hi\n"});
+  off();
+  window.__waffleAgentEvent({type:"exit",turnId:"t1",code:0});
+  assert.deepEqual(received,[{type:"stdout",turnId:"t1",text:"hi\n"}]);
   assert.equal(new Set(numbered.map(c=>c.id)).size,numbered.length,"request ids are unique");
   const stray=host.writeSelection({id:"clip-7",action:"open",summary:"x",data:"{}"});
   assert.equal(calls.at(-1).action,"writeSelection");assert.equal(typeof calls.at(-1).id,"number");reply(true);assert.equal(await stray,true);

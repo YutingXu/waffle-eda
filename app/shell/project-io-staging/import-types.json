@@ -3,5 +3,5 @@
   ".waffle-block", ".waffle-rules", ".waffle-vias", ".waffle-fab", ".waffle-eco", ".waffle-ai", ".waffle-keys",
   ".json", ".csv", ".tsv", ".txt", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
   ".schdoc", ".pcbdoc", ".schlib", ".kicad_sym", ".stackup", ".rul", ".net", ".frp",
-  ".dxf", ".step", ".stp", ".emn", ".idf", ".brd", ".idx", ".xml", ".ibs", ".ibis", ".pkg"
+  ".dxf", ".step", ".stp", ".emn", ".emp", ".idf", ".brd", ".idx", ".xml", ".ibs", ".ibis", ".pkg"
 ]

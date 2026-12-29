@@ -87,7 +87,7 @@ globalThis.WaffleVariantsUI = (() => {
       const p = c.live(), v = find(p, id), isAct = (current(p)?.id ?? null) === id;
       const makeActive = {label: "Make active", enabled: !isAct, run: () => { activate(c, id); paint_(); }};
       return v ? [makeActive,
-        {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
+        {label: "Duplicate", run: () => run((pr, touched) => { const copy = duplicate(pr, v.id, undefined, touched); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
         {label: "Rename", run: () => renameVariant(v)},
         {label: "Edit description…", run: () => describeVariant(v)},
         "-",
@@ -183,7 +183,7 @@ globalThis.WaffleVariantsUI = (() => {
           close();
           // The choice and the focus go to the next row, else the previous one (the base design heads the list).
           const ids = list(c.live()).map(x => x.id), at = ids.indexOf(v.id), next = at + 1 < ids.length ? ids[at + 1] : at > 0 ? ids[at - 1] : null;
-          run(p => { remove(p, v.id); state.selectedId = next; state.selRows.clear(); return "Deleted " + v.name + "."; });
+          run((p, touched) => { remove(p, v.id, touched); state.selectedId = next; state.selRows.clear(); return "Deleted " + v.name + "."; });
           focusChosen();
         }});
         const box = el("div", null, "variants-confirm");

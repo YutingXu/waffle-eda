@@ -585,6 +585,30 @@ async function test(browser) {
     assert.ok(zip.members.length > 0, "the ZIP has members");
     assert.deepEqual(zip.members, zip.files, "the ZIP holds the build's files");
     assert.match(await tool.locator(".ui-status-text").textContent(), /^Exported /, "the status says it exported");
+    // One board of the panel is flipped over from its cell, and back with one undo.
+    const cells = () => page.evaluate(() => WaffleNavHost.doc().panel.cells), first = tool.locator('.pv-board[data-cell="0,0"]');
+    await first.focus(); await page.keyboard.press("Enter");
+    const flip = tool.getByRole("switch", {name: "Flipped (bottom side up)", exact: true});
+    await flip.focus(); await page.keyboard.press("Space");
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.cells?.["0,0"]?.mirror === true);
+    assert.match(await first.getAttribute("aria-label"), /, flipped$/);
+    assert.match(await first.getAttribute("class"), /\bis-flipped\b/);
+    assert.deepEqual([await first.locator("text").allTextContents(), await flip.isChecked()], [["1", "flipped"], true]);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => !WaffleNavHost.doc().panel.cells?.["0,0"]);
+    assert.equal(await flip.isChecked(), false);
+    await flip.check(); assert.deepEqual((await cells())["0,0"], {mirror: true});
+    await flip.uncheck(); assert.equal((await cells())?.["0,0"], undefined, "a cell with nothing set is not kept");
+    const emptySwitch = tool.getByRole("switch", {name: "Leave this cell empty", exact: true});
+    await emptySwitch.check();
+    assert.equal(await flip.isDisabled(), true, "skipping a cell disables Flipped switch");
+    await emptySwitch.uncheck();
+    assert.equal(await flip.isDisabled(), false, "un-skipping a cell re-enables Flipped switch");
+    // The separation is that of every gap: one set for a single gap goes.
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { d.panel = {...d.panel, cuts: {"y:0": "vscore"}}; }, undefined, [{doc: d, items: [], fields: ["panel"]}]); });
+    await tool.getByText("V-score", {exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.separation === "vscore");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().panel.cuts), undefined);
   });
 }
 

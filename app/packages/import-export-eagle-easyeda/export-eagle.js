@@ -263,12 +263,17 @@ globalThis.WaffleEagleExport = (() => {
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
       say(sink,doc,{id:def.id+"/shape/"+(index+1)},!out.length ? "dropped" : reason ? "approximated" : "kept",reason,"Footprint graphic");
     }
-    for (const [index] of (footprint.bodies3d || []).entries())
-      say(sink,doc,{id:def.id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.","3D body");
+    omit3d(sink,doc,def.id,footprint.bodies3d,def.model3d || footprint.model3d);
     if (footprint.netTie || footprint.netTieGroups?.length)
       say(sink,doc,{id:def.id},"approximated","Copper remains present, but the native net-tie exemption is not an EAGLE rule.","Net tie");
     if (placeholders) children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
     return {name,pads:padNames,node:el("package",{name},children)};
+  }
+  // The 3D bodies of an object, or the model it names, which its bodies replace (step-export.js model).
+  function omit3d(sink,doc,id,bodies,model) {
+    const list = bodies?.length ? bodies : model ? [model] : [];
+    for (const index of list.keys())
+      say(sink,doc,{id:id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.",list === bodies ? "3D body" : "3D model");
   }
   // The most common length-to-width ratio of the board's oblong through pads, which EAGLE draws as long
   // pads (one ratio per board); on a tie, the source's own elongation rule.
@@ -311,16 +316,18 @@ globalThis.WaffleEagleExport = (() => {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), footprint = def?.footprint;
-      if (!footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item);
+      if (!def?.footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
       // A part drawn by its own labels (even none) shows only those, as smashed attributes: its package has no placeholders.
-      const bottom = item.layer === "Bottom", mirror = !!item.mirror, own = [item.boardLabels,item.hiddenBoardLabels].some(Array.isArray);
+      // EAGLE turns a package and then mirrors it: a bottom element counts from the footprint turned over left to right.
+      const bottom = item.layer === "Bottom", {item:stands,footprint} = A.pcbMirror.framed(item,def.footprint,def,defs,bottom);
+      const mirror = !!item.mirror, own = [item.boardLabels,item.hiddenBoardLabels].some(Array.isArray);
       const key = JSON.stringify([def.id,footprint.name,bottom,mirror,own]);
       let entry = packages.get(key);
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry(def,"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -332,13 +339,14 @@ globalThis.WaffleEagleExport = (() => {
       }
       const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27],spare);
       elements.push(el("element",{name,library:entry.library,package:entry.name,value:item.value ?? def.value ?? "",
-        ...pos(item.x,item.y),rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),
+        ...pos(item.x,item.y),rot:rotation(bottom ? stands.angle || 0 : -(stands.angle || 0),bottom),
         locked:item.locked ? "yes" : undefined,populate:item.dnp ? "no" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
       const record = {name,package:entry,item};
       refs.set(item.id,record);
       if (item.link && !refsByLink.has(item.link)) refsByLink.set(item.link,record);
       const changed = name !== item.ref;
       say(sink,doc,item,changed ? "approximated" : "kept",changed ? "The reference was assigned a unique EAGLE name." : undefined);
+      omit3d(sink,doc,item.id,item.bodies3d,item.model3d);
     }
     for (const item of doc.items) {
       if (item.kind !== "pad" || item.plated === false) continue;
@@ -572,6 +580,7 @@ globalThis.WaffleEagleExport = (() => {
     plain.push(...retained.dimensions);
     const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
     if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
+    omit3d(sink,doc,doc.id,doc.bodies3d);
     const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,
       el("designrules",{name:"Waffle"},parameters),container("autorouter",[]),container("elements",catalogue.elements),
@@ -593,9 +602,9 @@ globalThis.WaffleEagleExport = (() => {
     return {units,shared};
   }
   // One gate's EAGLE pins: stacked pins with one label share a pin, and each gets the name it is written with.
-  function pinGroups(pins,pkg,def) {
-    const reserve = names("@"), groups = new Map();
-    const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
+  // match: the package the part is written with and the item whose footprint it is, which maps the pins to its pads.
+  function pinGroups(pins,match,def) {
+    const reserve = names("@"), groups = new Map(), pkg = match?.package;
     for (const pin of pins) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
       const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
@@ -604,7 +613,7 @@ globalThis.WaffleEagleExport = (() => {
       groups.get(key).numbers.push(number);
     }
     return [...groups.values()].map(group=>{
-      const pads = [...new Set(group.numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
+      const pads = [...new Set(group.numbers.flatMap(number=>Waffle.padsForPin(def,number,match?.item).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
       return {...group,pads,name:reserve(pads.length ? group.label : group.numbers[0] || group.label,"Pin")};
     });
   }
@@ -683,15 +692,16 @@ globalThis.WaffleEagleExport = (() => {
     const packageFor = (item,def,doc) => {
       const found = (item.link && linkedBoard?.refsByLink.get(item.link)) || linkedBoard?.byRef.get(item.ref);
       if (found) {packages.set(found.package.node,found.package); return found;}
-      if (def.footprint) {
-        if (!livePackages.has(def.id)) {
-          const name = reservePackage(def.footprint.name || def.name,"Package");
-          const pkg = packageGeometry(def,name,false,false,doc,sink,undefined,null,true,spare);
-          livePackages.set(def.id,pkg); packages.set(pkg.node,pkg);
+      const footprint = Waffle.resolveFootprint(def,item);
+      if (footprint) {
+        if (!livePackages.has(footprint)) {
+          const name = reservePackage(footprint.name || def.name,"Package");
+          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,true,spare);
+          livePackages.set(footprint,pkg); packages.set(pkg.node,pkg);
         }
-        return {package:livePackages.get(def.id)};
+        return {package:livePackages.get(footprint),item};
       }
-      const preferred = def.footprintName || def.footprint?.name;
+      const preferred = def.footprintName;
       if (!preferred) return null;
       const original = originalPackages.get(preferred);
       if (!original) {
@@ -711,22 +721,22 @@ globalThis.WaffleEagleExport = (() => {
     };
     // Each device's gates and EAGLE pin names, which depend only on the symbol, its package and the style.
     const layouts = new Map();
-    function layout(def,pkg,alternate) {
-      const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate]);
+    function layout(def,match,alternate) {
+      const pkg = match?.package, key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate]);
       if (!layouts.has(key)) {
         const {units,shared} = gateViews(def,alternate);
-        layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,pkg,def)})),shared:pinGroups(shared,pkg,def)});
+        layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,match,def)})),shared:pinGroups(shared,match,def)});
       }
       return layouts.get(key);
     }
-    function device(def,pkg,doc,alternate,passive) {
-      const passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
+    function device(def,match,doc,alternate,passive) {
+      const pkg = match?.package, passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
       const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
       if (saved) return saved;
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map(), library = pkg?.library || libraryName, {symbols,sets} = book(library);
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
-      const {units,shared} = layout(def,pkg,alternate);
+      const {units,shared} = layout(def,match,alternate);
       // Map uniform per-gate partSwapGroup values onto EAGLE integer gate swaplevel attributes.
       const gateSwapRaw = units.length > 1 ? units.map(({groups}) => {
         const vals = [...new Set(groups.flatMap(g => g.members).map(p => String(p.partSwapGroup ?? "").trim()).filter(v => v && v !== "0"))];
@@ -840,9 +850,9 @@ globalThis.WaffleEagleExport = (() => {
       slot.items.push({doc,item,unit});
       slotOf.set(item,slot);
     }
-    const passiveFor = (item,def,pkg) => {
+    const passiveFor = (item,def,match) => {
       const group = slotOf.get(item)?.items || [];
-      const {units,shared} = layout(def,pkg,!!item.alt), out = new Set();
+      const {units,shared} = layout(def,match,!!item.alt), out = new Set();
       const written = [...units.flatMap(view=>view.groups.map(g=>[g,false])),...shared.map(g=>[g,true])];
       for (const [{members},common] of written) for (const pin of members) {
         if (pin.electrical !== 7) continue;
@@ -861,8 +871,8 @@ globalThis.WaffleEagleExport = (() => {
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
       const match = matches.get(item), unit = item.unit || item.part || 1;
       if (!slotOf.has(item)) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
-      const passive = passiveFor(item,def,match?.package);
-      const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt,passive);
+      const passive = passiveFor(item,def,match);
+      const value = item.value ?? def.value ?? "", chosen = device(def,match,doc,!!item.alt,passive);
       const pins = chosen.pinMaps.get(unit);
       if (!pins) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
       const groupKey = JSON.stringify([item.ref,chosen.name,value]), group = byPart.get(groupKey) || [];

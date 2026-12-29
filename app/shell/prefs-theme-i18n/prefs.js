@@ -219,7 +219,7 @@ globalThis.WafflePrefs = (() => {
   on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
   on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
-  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
+  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
   // ------------------------------------------------------------------ pages
   const pages = [];
@@ -235,12 +235,17 @@ globalThis.WafflePrefs = (() => {
     ["Connect", {extensions:"chip", collaboration:"comment"}],
     ["Advanced", {}]
   ];
+  let searchEpoch = 0, lastSearch = null;
+  const pageSearchCache = new Map();
+  const resetSearchCache = () => { searchEpoch++; lastSearch = null; pageSearchCache.clear(); };
+  on(resetSearchCache);
   function registerPage(spec) {
     if (!spec?.id || typeof spec.render !== "function") throw Error("A preferences page needs an id and render().");
     const i = pages.findIndex(p => p.id === spec.id), page = {order: 100, keywords: "", ...spec};
     if (i >= 0) pages[i] = page; else pages.push(page);
     pages.sort((a, b) => a.order - b.order);
-    return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); }};
+    resetSearchCache();
+    return {dispose() { const k = pages.indexOf(page); if (k >= 0) { pages.splice(k, 1); resetSearchCache(); } }};
   }
   // Whether a page or its sections show a preference.
   const shows = (page, key) => key === "general.efficiency" ? page.id === "display"
@@ -439,13 +444,14 @@ globalThis.WafflePrefs = (() => {
     let stop;
     const note = el("p","prf-note","Loading search preferences…");
     c.append(note);
+    c.setAttribute("aria-busy","true");
     queueMicrotask(() => {
-      if (!c.isConnected) return;
-      c.setAttribute("aria-busy","true");
+      if (!c.isConnected) { c.removeAttribute("aria-busy"); return; }
       globalThis.WaffleLazy.need("WafflePalettePersonal").then(personal => {
         if (c.isConnected) {
           stop = personal.renderPreferences(c,api);
           prepareFields(c);
+          resetSearchCache();
         }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
@@ -477,6 +483,7 @@ globalThis.WafflePrefs = (() => {
   function extend(name, extra) {
     const fresh = !extras.has(name);
     extras.set(name, extra);
+    resetSearchCache();
     if (dialog?.open) {
       const group = ui.main.querySelector("#prf-settings-sync");
       if (fresh && group) extra.render(group, api);
@@ -584,7 +591,9 @@ globalThis.WafflePrefs = (() => {
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
     WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, scope:"app", defaultAction:false});
-    d.addEventListener("close", () => discard(main.querySelector(".prf-page-body"))); // the next open builds it again
+    d.addEventListener("close", () => { resetSearchCache(); discard(main.querySelector(".prf-page-body")); }); // the next open builds it again
+    main.addEventListener("click", resetSearchCache, true);
+    main.addEventListener("change", resetSearchCache, true);
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -686,6 +695,12 @@ globalThis.WafflePrefs = (() => {
     c.prepend(head); prepareFields(c);
   }
   function pageNavigation(list, shown) {
+    const sig = shown.map(({p}) => p.id + "\x01" + p.title).join("\x02");
+    if (ui.navSig === sig) {
+      for (const b of list.querySelectorAll(".prf-nav-item")) b.dataset.page === current ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+      return false;
+    }
+    ui.navSig = sig;
     const remaining = new Map(shown.map(({p}) => [p.id, p]));
     const addGroup = (title, entries) => {
       if (!entries.length) return;
@@ -693,6 +708,7 @@ globalThis.WafflePrefs = (() => {
       group.append(el("div", "prf-nav-label", title), options);
       for (const [p, symbol] of entries) {
         const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item", p.title, "quiet");
+        item.dataset.page = p.id;
         item.append(icon(symbol), el("span", null, p.title));
         if (p.id === current) item.setAttribute("aria-current", "page");
         li.append(item); options.append(li);
@@ -707,34 +723,49 @@ globalThis.WafflePrefs = (() => {
       if (title === "Advanced") entries.push(...[...remaining.values()].map(p => [p, "settings"]));
       addGroup(title, entries);
     }
+    return true;
+  }
+  function indexPage(p, c) {
+    const texts = [...c.querySelectorAll("[data-search]")].map(n => n.dataset.search);
+    if (!c.hasAttribute("aria-busy") && !c.querySelector('[aria-busy="true"]')) pageSearchCache.set(p.id, texts);
+    return texts;
   }
   function render(refresh = false, fade = false, again = false) {
+    if (refresh || again) resetSearchCache();
     const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main;
     const navFocused = list.contains(doc.activeElement), shown = [], old = main.querySelector(".prf-page-body"), built = [];
     const kept = p => again && main.dataset.shown === p.id && old;
+    const narrow = q && lastSearch?.epoch === searchEpoch && q.startsWith(lastSearch.q) ? lastSearch.ids : null;
     for (const p of catalog()) {
+      if (narrow && !narrow.has(p.id)) continue;
       const titleMatch = !q || titleText(p).includes(q);
       let c = refresh && main.dataset.shown === p.id ? old : null;
       if (c) refreshSections(c, p);
       if (!titleMatch) {
-        if (!c) built.push(c = pageBody(p, kept(p)));
-        if (![...c.querySelectorAll("[data-search]")].some(n => n.dataset.search.includes(q))) continue;
+        const cached = !c && !again ? pageSearchCache.get(p.id) : null;
+        if (cached) {
+          if (!cached.some(t => t.includes(q))) continue;
+        } else {
+          if (!c) built.push(c = pageBody(p, kept(p)));
+          if (!indexPage(p, c).some(t => t.includes(q))) continue;
+        }
       }
       shown.push({p, c, titleMatch});
     }
+    lastSearch = q ? {epoch: searchEpoch, q, ids: new Set(shown.map(({p}) => p.id))} : null;
     ui.searchBox.setCount?.(q ? String(shown.length) : null);
     if (!shown.some(x => x.p.id === current)) current = shown[0]?.p.id || current;
-    pageNavigation(list, shown);
-    const options = shown.map(({p}) => {
-      const option = el("option", null, p.title); option.value = p.id; return option;
-    });
-    ui.jump.replaceChildren(...options);
+    if (pageNavigation(list, shown)) {
+      ui.jump.replaceChildren(...shown.map(({p}) => { const o = el("option", null, p.title); o.value = p.id; return o; }));
+    }
     ui.jump.value = current;
     ui.jump.disabled = !shown.length;
     if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
     const page = shown.find(x => x.p.id === current);
+    const reuse = !!(page && !page.c && !again && !refresh && old && main.dataset.shown === page.p.id && old.dataset.prfEpoch === String(searchEpoch));
     // The shown page keeps the body it matched in; the others are released.
-    const body = page && (page.c || pageBody(page.p, kept(page.p)));
+    const body = page && (page.c || (reuse ? old : pageBody(page.p, kept(page.p))));
+    if (page && !pageSearchCache.has(page.p.id)) indexPage(page.p, body);
     for (const c of [old, ...built]) if (c !== body) discard(c);
     if (!page) {
       main.removeAttribute("aria-label"); delete main.dataset.shown;
@@ -750,9 +781,16 @@ globalThis.WafflePrefs = (() => {
       }
       main.replaceChildren(body);
     }
+    body.dataset.prfEpoch = String(searchEpoch);
     if (!page.titleMatch) {
       const matches = [...body.querySelectorAll("[data-search]")].filter(n => n.dataset.search.includes(q));
-      for (const n of body.querySelectorAll("[data-search],.ui-settings-group")) n.hidden = !matches.some(match => n.contains(match) || match.contains(n));
+      for (const n of body.querySelectorAll("[data-search],.ui-settings-group")) {
+        const hide = !matches.some(match => n.contains(match) || match.contains(n));
+        if (hide) { if (!n.hidden) { n.dataset.prfFiltered = "1"; n.hidden = true; } }
+        else if (n.dataset.prfFiltered) { delete n.dataset.prfFiltered; n.hidden = false; }
+      }
+    } else if (reuse || refresh) {
+      for (const n of body.querySelectorAll("[data-prf-filtered]")) { delete n.dataset.prfFiltered; n.hidden = false; }
     }
   }
   function selectPage(page) {
@@ -770,7 +808,7 @@ globalThis.WafflePrefs = (() => {
     if (!doc?.body) return null;
     if (!dialog) build();
     loadWindowControls();
-    const request = ++opening; pendingPage = page;
+    const request = ++opening; pendingPage = page; resetSearchCache();
     if (page) { ui.search.value = ""; selectPage(page); }
     render(); status("");
     const stay = host()?.focusMoved?.(); // the keyboard is elsewhere since this was asked for

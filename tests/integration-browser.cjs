@@ -808,6 +808,7 @@ const groups={
     "./pcb/browser-pour-open-connectivity.js",
     "./pcb/browser-near-rule-open.js",
     "./formats/browser-translator-surfaces.js",
+    "./formats/browser-kicad-models.cjs",
     "./pcb/browser-placement-identity.js",
     "./formats/browser-translator-exchange.js",
     "./formats/browser-translator-rule-views.js",

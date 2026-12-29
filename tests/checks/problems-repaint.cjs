@@ -25,13 +25,17 @@ globalThis.WaffleNavCommon = {
 
 // A check store that publishes the findings given, and counts the reads of their objects and points.
 const listeners = new Set();
-let revision = 0, active = [], reads = 0, stale = [], named = true;
+let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null;
 const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
   focus(_host, v) { focused.push(v); },
-  status: () => null, formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
+  status: () => drcStatus,
+  statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
+  note: () => null, hasAssemblyRows: () => false,
+  unchecked: () => uncheckedNote ? {...uncheckedNote} : null,
+  formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };
 // (named false: no engine has registered its checks, and a title is the check's id, as findings.js title())
 globalThis.WaffleFindings = {text: v => v.text, title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width"};
@@ -185,6 +189,96 @@ test("a row made before its check had a title is made again once it has one", ()
   const rows = M.problems();
   publish([v]);
   assert.equal(M.problems(), rows, "and kept from then on");
+});
+
+test("fresh {text, busy} unchecked note objects with equal values do not trigger redundant repaints", () => {
+  const tbody = document.querySelector(".msg-grid tbody"), origReplace = tbody.replaceChildren.bind(tbody);
+  let repaints = 0;
+  tbody.replaceChildren = (...args) => { repaints++; return origReplace(...args); };
+  try {
+    publish([]);
+    uncheckedNote = {text: "1 part not fully checked in 3D: run DRC for details", busy: false};
+    publish([]);
+    const notice = document.querySelector(".msg-notice");
+    assert.equal(notice.hidden, false);
+    assert.equal(document.querySelector(".msg-notice .ui-notice-text").textContent, uncheckedNote.text);
+    assert.equal(notice.dataset.tone, "warning");
+    repaints = 0;
+    // Unchecked returns a fresh object each time; 3 unchanged publications must trigger 0 repaints.
+    publish([]); publish([]); publish([]);
+    assert.equal(repaints, 0, "equal {text, busy} note objects must not trigger redundant render() repaints");
+    // Changing busy flips tone and triggers exactly 1 repaint.
+    uncheckedNote = {text: "1 part not fully checked in 3D: run DRC for details", busy: true};
+    publish([]);
+    assert.equal(repaints, 1);
+    assert.equal(notice.dataset.tone, "info");
+    // Transitioning drcStatus hides the notice and triggers 1 repaint; unchanged stay quiet.
+    drcStatus = "Checking…";
+    publish([]);
+    assert.equal(repaints, 2);
+    assert.equal(notice.hidden, true);
+    publish([]);
+    assert.equal(repaints, 2);
+    // Clearing status restores the notice; clearing note hides it.
+    drcStatus = null;
+    publish([]);
+    assert.equal(repaints, 3);
+    assert.equal(notice.hidden, false);
+    uncheckedNote = null;
+    publish([]);
+    assert.equal(repaints, 4);
+    assert.equal(notice.hidden, true);
+  } finally {
+    tbody.replaceChildren = origReplace;
+    drcStatus = null; uncheckedNote = null;
+  }
+});
+
+test("fit() skips header width reads in narrow list mode and reads once when wide, and 5k rows sort cleanly", () => {
+  const panel = document.querySelector(".msg-panel"), head = panel.querySelector(".msg-head");
+  let panelW = 320, headScrollW = 900, headClientW = 320, scrollReads = 0, clientReads = 0;
+  Object.defineProperty(panel, "clientWidth", {configurable: true, get() { return panelW; }});
+  Object.defineProperty(head, "scrollWidth", {configurable: true, get() { scrollReads++; return headScrollW; }});
+  Object.defineProperty(head, "clientWidth", {configurable: true, get() { clientReads++; return headClientW; }});
+
+  // Narrow dock (< 480 px): list mode + compact header with zero scrollWidth/clientWidth probes on head.
+  const fiveK = Array.from({length: 5000}, (_, n) => finding(n));
+  publish(fiveK);
+  assert.equal(M.problems().length, 5000);
+  assert.equal(panel.classList.contains("msg-list"), true, "narrow panel enters list mode");
+  assert.equal(panel.classList.contains("msg-compact"), true, "narrow panel uses compact header");
+  assert.equal(scrollReads, 0, "narrow list mode skips head.scrollWidth probe");
+  assert.equal(clientReads, 0, "narrow list mode skips head.clientWidth probe");
+
+  // Default ascending sort on 5,000 rows and descending reversal match exact row numbers.
+  const asc = M.sort(M.problems(), "no", 1), desc = M.sort(M.problems(), "no", -1);
+  assert.equal(asc[0].no, 1); assert.equal(asc[4999].no, 5000);
+  assert.equal(desc[0].no, 5000); assert.equal(desc[4999].no, 1);
+
+  // Equal or non-numeric row numbers keep stable ES2019 sort order on both directions.
+  const ties = [{no: 1, text: "A"}, {no: 1, text: "B"}, {no: 2, text: "C"}];
+  assert.deepEqual(M.sort(ties, "no", 1).map(m => m.text), ["A", "B", "C"], "ascending sort preserves tie order");
+  assert.deepEqual(M.sort(ties, "no", -1).map(m => m.text), ["C", "A", "B"], "descending sort preserves tie order");
+  const badNo = [{no: 2, text: "B"}, {no: NaN, text: "N"}, {no: 1, text: "A"}];
+  assert.deepEqual(M.sort(badNo, "no", 1).map(m => m.text),
+    badNo.slice().sort((a, b) => a.no - b.no).map(m => m.text), "NaN row numbers fall back to Array.sort");
+
+  // Wide dock (1200 px) where header fits (900 <= 1200): exits list and compact mode with one scrollWidth read.
+  panelW = 1200; headClientW = 1200; headScrollW = 900;
+  publish(fiveK.slice(0, 4999));
+  assert.equal(panel.classList.contains("msg-list"), false, "wide panel leaves list mode");
+  assert.equal(panel.classList.contains("msg-compact"), false, "wide header that fits leaves compact mode");
+  assert.equal(scrollReads, 1, "wide header measures scrollWidth once when content changed");
+  assert.equal(clientReads, 1, "wide header reads clientWidth once in the same pass");
+
+  // Wide dock (760 px) where header overflows (900 > 760): keeps table mode and enables compact header.
+  scrollReads = 0; clientReads = 0;
+  panelW = 760; headClientW = 760; headScrollW = 900;
+  publish(fiveK.slice(0, 4998));
+  assert.equal(panel.classList.contains("msg-list"), false, "760 px stays in table mode");
+  assert.equal(panel.classList.contains("msg-compact"), true, "overflowing wide header turns compact on");
+  assert.equal(scrollReads, 1, "measures scrollWidth once");
+  assert.equal(clientReads, 1, "reads clientWidth once without toggling compact back first");
 });
 
 console.log(passed + " problems-repaint tests passed");

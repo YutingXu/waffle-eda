@@ -64,6 +64,35 @@ async function objectsUnread() {
   }
 }
 
+// The STEP models a board gets with its settings (a pasted part, a body raised in 3D) are written with them, on the
+// desktop and by MCP, whether the file was text or packed. The same model again, in a later save, is the same file.
+async function boardModels() {
+  for (const name of ["revisions","proposal","sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  require("../../mcp/folder-save.js");
+  const board = owner("pcb","Board",1), design = Waffle.project("Models");
+  design.documents = [board];
+  const {manifest,manifestPath,files} = M.fromEditor(design), {path,file} = files.find(row => row.file.header.kind === "pcb"), engine = E.create();
+  await engine.run({op:"manifest",record:published(manifestPath,manifest)});
+  const model = M.manifest(manifest), {owner:open} = await engine.run({op:"owner",record:published(path,file),ref:model.members.find(row => row.id === board.id)});
+  const text = "ISO-10303-21;\nbody\nEND-ISO-10303-21;", latin = Uint8Array.from("ISO-10303-21;\nK\u00f6rper\nEND-ISO-10303-21;", c => c.charCodeAt(0));
+  const bodyModels = [{id:"text",file:"text.step",stepText:text},{id:"packed",file:"packed.step",zlib:WaffleZip.stepZlib(latin)}];
+  const {items,...settings} = {...open,bodyModels}, wanted = [utf8.encode(text),latin].map(F.sha256);
+  const saved = {root:manifest,manifest:model,version:"2.1",files:new Map([[path,file]])}, project = doc => ({...model.project,documents:[doc],library:[]});
+  const before = project(M.document(file)), after = project({...M.document(file),bodyModels});
+  const writes = [WaffleMCPFolderSave.plan(saved,before,after,manifestPath,WaffleProposal.diff(before,after)),
+    (await engine.run({op:"plan",changes:[{id:open.id,kind:"pcb",put:[],remove:[],settings}],attachments:[]})).plan];
+  for (const plan of writes) {
+    assert.deepEqual(plan.map(row => row.path),[...plan.slice(0,2).map(row => row.path),path],"the models before the board that names them");
+    for (const bytes of [utf8.encode(text),latin]) {
+      const sha256 = F.sha256(bytes), row = plan.find(row => row.path === "models/" + sha256 + ".step.gz");
+      assert.deepEqual([...WaffleFormat2Models.decode(E.bytesOf(row),{sha256,byteLength:bytes.length})],[...bytes]);
+    }
+  }
+  const inserted = writes.map(plan => plan.at(-1)).map(row => (row.splice?.edits ?? row.edits).map(edit => edit.insert).join(""));
+  for (const row of inserted) for (const sha of wanted) assert.ok(row.includes(sha),"the board names " + sha);
+  assert.equal(await engine.run({op:"matchesSaved",change:{id:open.id,kind:"pcb",put:[],remove:[],settings}}),false);
+}
+
 async function sharedDocumentSettings() {
   for (const name of ["revisions","proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -258,5 +287,6 @@ require("../support/async-suite.cjs")(async () => {
     console.log(kind + ": 1 encoded row, " + decoded.length + " decoded, " + planned.metrics.transferBytes + " bytes of splice text for " + file.byteLength + " authored bytes");
   }
   await objectsUnread();
+  await boardModels();
   await sharedDocumentSettings();
 });

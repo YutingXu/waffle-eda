@@ -898,7 +898,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     const go = ids => run(() => {
       const r = api.updateParts(project(), def, {sources: ids, touched});
       ctx.info?.("Updated " + WaffleI18n.plural(r.parts, "part") + ": " + r.retargeted + " retargeted, " + WaffleI18n.plural(r.rewired, "wire end") + " followed moved pins, " + (r.stubs ? WaffleI18n.plural(r.stubs, "stub") + " kept connections, " : "") +
-        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
+        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + "." + (r.bodies.length ? " " + WaffleBoardEdit.lostBodies(r.bodies) : ""));
     }, undefined, () => touched.length ? touched : NOTHING, ctx);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);

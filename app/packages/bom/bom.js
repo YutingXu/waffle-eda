@@ -323,6 +323,19 @@ globalThis.WaffleBOM = (() => {
     return result;
   }
 
+  // One list over the boards of a panel, from the list of each. A designator is that of its board (`scope`), so R1 of
+  // two boards is not one part used twice.
+  function combine(lists) {
+    const first = lists[0], all = key => lists.flatMap(c => c[key].map(e => ({...e, scope: c.board.id})));
+    const result = {...first, board: {...first.board, name: lists.map(c => c.board.name).join(", ")},
+      sheets: [...new Map(lists.flatMap(c => c.sheets).map(s => [s.id, s])).values()],
+      parts: all("parts"), excluded: all("excluded"), dnp: all("dnp"), mismatches: all("mismatches"),
+      notes: lists.flatMap(c => c.notes), params: [...new Set(lists.flatMap(c => c.params))].sort(naturalCompare)};
+    querySources.set(result, {...querySources.get(first)});
+    return result;
+  }
+  const refKey = e => upper(e.ref) + (e.scope ? "\0" + e.scope : "");
+
   // ---------------------------------------------------------------- columns
   const titleCase = s => s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
   // group:false columns can't be grouped; editable ones are written back to the parts. label is the column's name on
@@ -402,8 +415,8 @@ globalThis.WaffleBOM = (() => {
     const parts = settings.showDnp ? [...collected.parts, ...(collected.dnp || [])] : collected.parts;
     const groups = new Map(), refCount = new Map();
     for (const e of parts) {
-      const ref = upper(e.ref);
-      if (ref && !ref.includes("?")) refCount.set(ref, (refCount.get(ref) || 0) + 1);
+      const ref = refKey(e);
+      if (e.ref && !ref.includes("?")) refCount.set(ref, (refCount.get(ref) || 0) + 1);
       // Ungrouped rows are individual occurrences, even on repeated sheets.
       // Grouped DNP parts never share a line with fitted ones.
       const key = !groupBy.length ? e : (e.dnp ? "D" : "F") + JSON.stringify(groupBy.map(k => field(e, k, settings))) +
@@ -412,7 +425,7 @@ globalThis.WaffleBOM = (() => {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(e);
     }
-    const differs = new Set((collected.mismatches || []).map(m => upper(m.ref)));
+    const differs = new Set((collected.mismatches || []).map(refKey));
     const boards = Math.max(1, settings.boards || 1);
     const rows = [], natural = naturalComparer(), minRun = settings.minRun ?? 3;
     const byPartRef = (a, b) => natural(a.ref, b.ref);
@@ -451,8 +464,8 @@ globalThis.WaffleBOM = (() => {
         const first = upper(field(firstPart, k, settings));
         return list.some((p, i) => i > 0 && upper(field(p, k, settings)) !== first);
       })) status.push("unbalanced");
-      if (list.some(p => p.duplicate || refCount.get(upper(p.ref)) > 1)) status.push("duplicate");
-      if (differs.size && list.some(p => differs.has(upper(p.ref)))) status.push("mismatch");
+      if (list.some(p => p.duplicate || refCount.get(refKey(p)) > 1)) status.push("duplicate");
+      if (differs.size && list.some(p => differs.has(refKey(p)))) status.push("mismatch");
       if (solutions) {
         const sol = list.map(p => solutionFor(p, settings)).filter(Boolean);
         if (!dnp && sol.some(x => Number.isFinite(x.stock) && x.stock < list.length * boards)) status.push("out-of-stock");
@@ -1001,7 +1014,7 @@ globalThis.WaffleBOM = (() => {
     project(p, {normalize}) { if (normalize && p.bomViews != null) p.bomViews.forEach(v => normaliseView(v)); }
   }), "validator:bom");
   // The dialog (bom-ui.js) also uses localQueryMatches, viewVariant, gridDefaults, sortList, dnpValue and previousMismatchOrder.
-  return {collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
-    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,
+  return {collect, combine, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
+    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xml, xlsxFiles, xlsx, html, printable, fileName,
     previousMismatchOrder, defaults: {columns: defaultColumns, groupBy: defaultGroups}};
 })();

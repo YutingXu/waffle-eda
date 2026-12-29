@@ -115,6 +115,11 @@ globalThis.WaffleMessages = (() => {
   }
   const natural = new Intl.Collator("en", {numeric:true});
   function sort(list, key = "no", dir = 1) {
+    if (key === "no") {
+      let ordered = true;
+      for (let i = 1; i < list.length; i++) if (dir < 0 ? !(list[i].no > list[i - 1].no) : !(list[i].no >= list[i - 1].no)) {ordered = false; break;}
+      if (ordered) return dir >= 0 ? list.slice() : list.slice().reverse();
+    }
     const value = {class:m => RANK[m.class], time:m => m.time?.getTime?.() || 0, no:m => m.no};
     return list.slice().sort((a, b) => {
       const f = value[key];
@@ -167,6 +172,7 @@ globalThis.WaffleMessages = (() => {
     text:rowField("text", m => {const v = m.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(m));}),
     objectId:rowField("objectId", m => m.problem.objects[0]?.id || null),
     point:rowField("point", m => m.problem.at[0]?.point || null)};
+  const ROW_LOC_FIELDS = {objectId:ROW_FIELDS.objectId, point:ROW_FIELDS.point};
   // A finding's row is kept from one publication to the next while its finding is (the check store keeps
   // the findings a check did not replace), the unit and the document names are the same: the rows of a
   // publication are those of the one before, with rows made for the findings that came. A row whose check
@@ -188,17 +194,28 @@ globalThis.WaffleMessages = (() => {
   // (rowCache.titles: a row made with its check's id for a title, and that title)
   const titled = (C, m) => {const title = WaffleFindings.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
   function activeRow(C, v, docs, unit) {
-    const m = {class:SEV_CLASS[v.severity] || "Info", source:sourceOf(C, v)};
+    const by = rowCache.sources.get(v.check), cached = by?.get(v.ruleName);
+    const m = {class:SEV_CLASS[v.severity] || "Info", source:cached !== undefined ? cached : sourceOf(C, v)};
     Object.defineProperty(m, "text", ROW_FIELDS.text); TEXT_UNIT.set(m, unit);
-    m.document = docs.get(v.doc) || ""; m.documentId = v.doc;
-    Object.defineProperties(m, {objectId:ROW_FIELDS.objectId, point:ROW_FIELDS.point});
+    m.document = docs.get(v.doc) || (v.domain === "assembly" ? "Assembly" : ""); m.documentId = v.doc;
+    Object.defineProperties(m, ROW_LOC_FIELDS);
     m.time = null; m.problem = v;
     if (v.source === "drc") m.drc = v.raw;
     m.no = 0; m.group = "Problems";
-    return titled(C, m);
+    return cached !== undefined ? m : titled(C, m);
   }
-  const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + WaffleFindings.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
-    document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
+  function waivedNoteOf(v, p, notes) {
+    if (v.raw?.waived?.note) return v.raw.waived.note;
+    if (notes?.has(v)) return notes.get(v);
+    if (v.carried?.note) return v.carried.note;
+    const W = globalThis.WaffleWaivers;
+    return W && p ? W.match(p, [v]).waived[0]?.record?.note || "" : "";
+  }
+  const waivedRow = (C, v, docs, unit, p, notes) => {
+    const note = waivedNoteOf(v, p, notes);
+    return titled(C, {class:"Info", source:"Waived · " + WaffleFindings.title(v.check), text:problemText(v, unit) + (note ? " · " + note : ""),
+      document:docs.get(v.doc) || (v.domain === "assembly" ? "Assembly" : ""), documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
+  };
   // What a Problems row shows (not its time): two lists that show the same keep the time of the first.
   const shownValue = x => x == null ? "" : String(x);
   const sameShown = (a, b) => a === b || a.class === b.class && a.source === b.source && a.text === b.text && a.document === b.document &&
@@ -217,11 +234,14 @@ globalThis.WaffleMessages = (() => {
     const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
     const formats = C.formatters();
     if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
-      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
+      rowCache = {unit, names, project:p, formats, waivedStamp:report.stamp, active:new WeakMap(), waived:new WeakMap(), waivedNotes:null, sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
+    if (kept.waivedStamp !== report.stamp) { kept.waivedStamp = report.stamp; kept.waived = new WeakMap(); kept.waivedNotes = null; }
+    const STALE_PREFIX = {layout: "layout.", schematic: "schematic.", assembly: "assembly."};
     const inDomain = v => !state.domain || v.domain === state.domain;
     const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;
-    const stale = report.stale.filter(r => !state.domain || (r.check || "").startsWith(state.domain === "layout" ? "layout." : "schematic."));
+    const stalePrefix = state.domain ? STALE_PREFIX[state.domain] : null;
+    const stale = report.stale.filter(r => !stalePrefix || (r.check || "").startsWith(stalePrefix));
     const rows = new Array(all.length), retitled = m => {const title = kept.titles.get(m); return title !== undefined && WaffleFindings.title(m.problem.check) !== title;};
     for (let n = 0; n < all.length; n++) {
       const v = all[n];
@@ -229,18 +249,31 @@ globalThis.WaffleMessages = (() => {
       if (!m || retitled(m)) kept.active.set(v, m = activeRow(C, v, docs, unit));
       rows[n] = m;
     }
-    if (state.waived) for (const v of report.waived) if (inDomain(v)) {
-      let m = kept.waived.get(v);
-      if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit));
-      rows.push(m);
+    let waivedNotes = kept.waivedNotes;
+    if (state.waived) {
+      if (!waivedNotes) {
+        waivedNotes = new WeakMap();
+        const W = globalThis.WaffleWaivers;
+        if (W && p && report.waived.length) {
+          const list = report.waived.filter(v => !v.raw?.waived?.note);
+          if (list.length) for (const x of W.match(p, list).waived) waivedNotes.set(x.violation, x.record?.note || "");
+        }
+        kept.waivedNotes = waivedNotes;
+      }
+      for (const v of report.waived) if (inDomain(v)) {
+        let m = kept.waived.get(v);
+        if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit, p, waivedNotes));
+        rows.push(m);
+      }
     }
     const stales = new Map();
     for (const r of stale) {
       const text = (r.title || WaffleFindings.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
-      const shown = JSON.stringify([r.id, text, r.doc, objectId, point]);
+      const docName = docs.get(r.doc) || ((r.check || "").startsWith("assembly.") ? "Assembly" : "");
+      const shown = JSON.stringify([r.id, text, r.doc, docName, objectId, point]);
       let m = kept.stale.get(shown);
       if (m) m.staleWaiver = r;
-      else m = {class:"Warning", source:"Waiver to review", text, document:docs.get(r.doc) || "", documentId:r.doc, objectId, point, time:null, staleWaiver:r, no:0, group:"Problems"};
+      else m = {class:"Warning", source:"Waiver to review", text, document:docName, documentId:r.doc, objectId, point, time:null, staleWaiver:r, no:0, group:"Problems"};
       stales.set(shown, m); rows.push(m);
     }
     kept.stale = stales;
@@ -254,7 +287,7 @@ globalThis.WaffleMessages = (() => {
         places.set(m, k + 1);
         let more = kept.again.get(m);
         if (!more) kept.again.set(m, more = []);
-        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
+        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit, p, waivedNotes) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
       }
       m.no = n + 1;
     }
@@ -284,11 +317,12 @@ globalThis.WaffleMessages = (() => {
   // Group only the visible Problems rows. The check store, exports and locating a
   // particular finding still use the individual rows and their original identities.
   function groupNetPairs(rows, expanded) {
-    const groups = new Map(), membership = new Map();
-    let hasGroup = false;
+    let groups = null, membership = null, hasGroup = false;
     for (const m of rows) {
+      if (m.problem?.source !== "insights") continue;
       const pair = pairOf(m);
       if (!pair) continue;
+      groups ??= new Map(); membership ??= new Map();
       let g = groups.get(pair.key);
       if (g) hasGroup = true;
       else groups.set(pair.key, g = {pair, members:[]});
@@ -378,7 +412,10 @@ globalThis.WaffleMessages = (() => {
         repaint = 0;
         // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList) render();
+        const nextInfo = displayedStatusInfo(), nextStatus = nextInfo?.text || null, nextNote = nextStatus ? null : displayedNote(), nextAsm = assemblyNoticeInfo();
+        const sameNote = ui.drcNote === nextNote || !!ui.drcNote && !!nextNote && ui.drcNote.text === nextNote.text && !!ui.drcNote.busy === !!nextNote.busy;
+        const sameAsm = ui.asmNotice === nextAsm || !!ui.asmNotice && !!nextAsm && ui.asmNotice.kind === nextAsm.kind && ui.asmNotice.text === nextAsm.text && !!ui.asmNotice.busy === !!nextAsm.busy;
+        if (cleared || ui.drcStatus !== nextStatus || !sameNote || !sameAsm || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -400,6 +437,20 @@ globalThis.WaffleMessages = (() => {
   const ICONS = {};
   const iconFor = cls => (ICONS[cls] || (ICONS[cls] = icon(cls))).cloneNode(true);
   function button(text, fn, cls, title) {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;}
+  // What stands above the problems: checks that have not looked at everything, with the button that runs them.
+  function buildNotice() {
+    const notice = el("div", null, "ui-notice msg-notice"), noticeDot = el("span", null, "ui-dot"), noticeText = el("div", null, "ui-notice-text"),
+      noticeActs = el("div", null, "ui-notice-actions"),
+      noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button"),
+      noticeCheck = button("Check", () => {
+        const h = globalThis.WaffleNavHost;
+        if (h && K()?.checkDesign) K().checkDesign(h, {domains: ["assembly"]});
+      }, "ui-button", "Check product assembly");
+    notice.setAttribute("role", "status"); noticeDot.setAttribute("aria-hidden", "true");
+    noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = noticeCheck.dataset.size = "sm";
+    noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
+    return {notice, noticeDot, noticeText, noticeActs, noticeRun, noticeCheck, noticeBtn: noticeRun};
+  }
   function build() {
     panel = el("section", null, "msg-panel"); panel.setAttribute("role", "region"); panel.setAttribute("aria-label", "Messages");
     // Mod+P with the focus in Messages prints the listed messages (editor.js printTarget).
@@ -416,15 +467,16 @@ globalThis.WaffleMessages = (() => {
       e.preventDefault(); e.stopPropagation();
       setView(state.view === "problems" ? "log" : "problems"); tab[state.view].focus();
     });
-    // Problems chips: domain, Fab sign-off, Waived.
+    // Problems chips: domain, Fab sign-off, Waived. Assembly chip shows only for projects with assembly.* rows.
     const chips = el("div", null, "msg-filters msg-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Show problems");
     const chip = {};
     for (const [k, label, title] of [["schematic", "Schematic", "Only schematic problems (ERC)"], ["layout", "Layout", "Only layout problems (DRC, DFM)"],
-      ["fab", "Fab sign-off", "Only checks against the fab's limits"], ["waived", "Waived", "Also list waived problems"]]) {
+      ["assembly", "Assembly", "Only product assembly problems"], ["fab", "Fab sign-off", "Only checks against the fab's limits"], ["waived", "Waived", "Also list waived problems"]]) {
       const b = button(label, () => {
         if (k === "fab") state.fab = !state.fab; else if (k === "waived") state.waived = !state.waived; else state.domain = state.domain === k ? null : k;
         render();
       }, "msg-chip ui-chip", title);
+      if (k === "assembly") b.hidden = true;
       chip[k] = b; chips.append(b);
     }
     const filters = el("div", null, "msg-filters ui-toolbar-filter-actions"); filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Show message classes");
@@ -498,15 +550,32 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
+    const notices = buildNotice();
     const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
     line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
-    panel.append(grip, head, grid, foot);
-    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
+    panel.append(grip, head, notices.notice, grid, foot);
+    ui = {head, context, toggles, search, locateButton, rerun, options, extra, ...notices, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(panel);
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(entries => {
+        let panelSeen = false, grew = false;
+        for (const entry of entries) {
+          if (entry.target === ui.grid) {
+            const h = Math.round(entry.contentRect.height);
+            if (h > 0) {if (h > gridHeight) grew = true; gridHeight = h;}
+          } else if (entry.target === panel) {
+            const w = Math.round(entry.contentRect.width);
+            if (w > 0) {panelWidth = w; panelSeen = true;}
+          }
+        }
+        if (panelSeen) fit();
+        if (grew) paintRows(false);
+      });
+      ro.observe(panel); ro.observe(ui.grid);
+    }
     // perf-ui: virtualised rows follow the scroll position (scroll events arrive once per frame).
-    grid.addEventListener("scroll", () => paintRows(false), {passive:true});
+    grid.addEventListener("scroll", () => {scrolled = true; paintRows(false);}, {passive:true});
     const chooseNumber = no => choose(ui.rows.findIndex(m => m.no === no));
     // One click chooses a row; in Problems it also goes to it (both editors), as a click on a board marker does.
     tbody.onclick = e => {
@@ -606,21 +675,37 @@ globalThis.WaffleMessages = (() => {
   // List layout below LIST_W of panel width: the message is the first line, class · document · source the
   // second. The header goes compact (wraps, actions in ⋯) once its one-line width does not fit.
   const LIST_W = 480;
-  let headNeed = 0, headSig = "";
-  function fit(changed = false) {
-    if (!panel || panel.hidden || !ui) return;
-    const w = panel.clientWidth; if (!w) return;
+  let headNeed = 0, headSig = "", panelWidth = 0, gridHeight = 0, fitFrame = 0, scrolled = false;
+  function listMode(w) {
     const fixed = shownColumns().reduce((n, [k]) => k === "text" ? n : n + columnState().widths[k], 0);
-    const list = w < LIST_W || w - fixed < MIN_TEXT;
+    return w < LIST_W || w - fixed < MIN_TEXT;
+  }
+  function fit(changed = false) {
+    if (fitFrame) {cancelAnimationFrame(fitFrame); fitFrame = 0;}
+    if (!panel || panel.hidden || !ui) return;
+    if (changed) headNeed = 0;
+    const w = panelWidth || panel.clientWidth; if (!w) return;
+    const list = listMode(w);
     if (panel.classList.contains("msg-list") !== list) {panel.classList.toggle("msg-list", list); rowLayout++; ui.rowH = null; ui.win = null; paintRows(true);}
+    // In list mode the header is always compact; skip measuring its unwrapped width until the panel widens.
+    if (list) {panel.classList.add("msg-compact"); return;}
     // The header's one-line width is measured with the compact layout off, only when its content changed.
-    if (changed || !headNeed) {
-      const was = panel.classList.contains("msg-compact");
-      if (was) panel.classList.remove("msg-compact");
+    let headRoom;
+    if (!headNeed) {
+      if (panel.classList.contains("msg-compact")) panel.classList.remove("msg-compact");
       headNeed = ui.head.scrollWidth;
-      if (was) panel.classList.add("msg-compact");
+      headRoom = ui.head.clientWidth;
+    } else {
+      headRoom = ui.head.clientWidth;
     }
-    panel.classList.toggle("msg-compact", headNeed > ui.head.clientWidth + 1 || list);
+    panel.classList.toggle("msg-compact", headNeed > headRoom + 1);
+  }
+  function fitSoon() {
+    headNeed = 0;
+    if (!panel || panel.hidden || !ui) return;
+    if (panelWidth && listMode(panelWidth)) {panel.classList.add("msg-compact"); return;}
+    if (typeof requestAnimationFrame !== "function") {fit(true); return;}
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => {fitFrame = 0; fit();});
   }
   function moreMenu(trigger) {
     const sep = "-", entries = [];
@@ -667,18 +752,20 @@ globalThis.WaffleMessages = (() => {
     if (!/^(?:Delete|Backspace)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !globalThis.WaffleShell?.browserShortcut?.(e)) e.stopPropagation();
   }
   const selectedMessage = () => state.selected == null ? undefined : ui?.rows.find(m => m.no === state.selected);
-  // What a row can be gone to by: an object, or a place alone (a finding of copper that is no object of the board).
-  const placed = m => !!(m?.objectId || m?.point);
+  const isAssemblyWaiver = r => !!r && ((r.check || "").startsWith("assembly.") || (Array.isArray(r.places) && r.places.length > 0));
+  // What a row can be gone to by: an object, a place alone, an assembly finding, or a stale assembly waiver.
+  const placed = m => !!(m?.objectId || m?.point || m?.problem?.domain === "assembly" || isAssemblyWaiver(m?.staleWaiver));
   function syncActions(selected = selectedMessage()) {
     ui.locateButton.disabled = !placed(selected) && !selected?.activate;
     [...ui.extra.children].forEach((b, i) => {const a = state.actions[i]; b.disabled = a.enabled ? !a.enabled(selected) : false;});
   }
-  // A Problems row: the check store goes to the violation (document, camera, inspector); a stale waiver frames its objects.
+  // A Problems row: the check store goes to the violation (document, camera, inspector); a stale waiver frames its objects or assembly places.
   function goTo(m) {
     if (!m) return;
     if (m.netGroup) {togglePair(m.netGroup.key); return;}
     const host = globalThis.WaffleNavHost;
     if (m.problem && K()?.focus && host) {K().focus(host, m.problem); return;}
+    if (isAssemblyWaiver(m.staleWaiver) && K()?.focusWaiver && host) {K().focusWaiver(host, m.staleWaiver); return;}
     if (placed(m)) locate(m, true);
   }
   // Select a row by its index in the displayed order. Center scrolls it to the middle of the list (Show in
@@ -695,6 +782,7 @@ globalThis.WaffleMessages = (() => {
     // perf-ui: rows are virtualised; scroll the chosen row into view by index, then paint the window.
     const height = ui.grid.clientHeight;
     if (height) {
+      scrolled = true;
       const h = rowHeight(), head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
       if (center) ui.grid.scrollTop = Math.max(0, Math.round(at * h - (view - h) / 2));
       else if (at * h < top) ui.grid.scrollTop = at * h; else if ((at + 1) * h > top + view) ui.grid.scrollTop = (at + 1) * h - view;
@@ -735,24 +823,27 @@ globalThis.WaffleMessages = (() => {
     if (b) b.focus({preventScroll:true}); else ui.grid.focus({preventScroll:true});
   }
   // A filter keystroke: applied at once while the list is small (the usual case, and what scripts and tests
-  // expect), else once per frame with the latest text, so typing ahead never queues a repaint per key.
+  // expect), else coalesced in a microtask with the latest text so bursts repaint once before the next frame.
   const LIVE_FILTER_ROWS = 4000;
-  let filterFrame = 0;
+  let filterQueued = false;
   function filterSoon() {
-    if (filterFrame) return;
-    if (typeof requestAnimationFrame !== "function" || !ui.counted || ui.counted.length <= LIVE_FILTER_ROWS) {render(); return;}
-    filterFrame = requestAnimationFrame(() => {filterFrame = 0; render();});
+    if (filterQueued) return;
+    if (typeof queueMicrotask !== "function" || !ui.counted || ui.counted.length <= LIVE_FILTER_ROWS) {render(); return;}
+    filterQueued = true;
+    queueMicrotask(() => {if (!filterQueued) return; filterQueued = false; render();});
   }
   function render(animate = false) {
-    if (filterFrame) {cancelAnimationFrame(filterFrame); filterFrame = 0;}
+    filterQueued = false;
     if (!panel) return;
     if (!K()) state.view = "log";
     listenChecks();
+    const hasAsm = !!K()?.hasAssemblyRows?.(project());
+    if (!hasAsm && state.domain === "assembly") state.domain = null;
     const list = viewList(), problems = state.view === "problems", visible = visibleRows(list);
     if (ui.counted !== list) {ui.counted = list; ui.all = summarize(list);}
     const all = ui.all;
-    const status = ui.drcStatus = displayedStatus();
-    const busy = status === "Checking…";
+    const statusInfo = displayedStatusInfo(), status = ui.drcStatus = statusInfo?.text || null, note = ui.drcNote = status ? null : displayedNote();
+    const busy = statusInfo?.kind === "checking";
     ui.grid.setAttribute("aria-busy", String(busy));
     ui.exportMenu.hidden = busy || !!(state.detail && !problems && status);
     ui.paintedList = problems ? list : null;
@@ -769,7 +860,10 @@ globalThis.WaffleMessages = (() => {
     // The live Problems list changes with every edit: its count is not announced each time (Log's is).
     ui.line.setAttribute("aria-live", problems && !status ? "off" : "polite");
     ui.chips.hidden = !problems;
+    ui.chip.assembly.hidden = !hasAsm;
     for (const [k, b] of Object.entries(ui.chip)) b.setAttribute("aria-pressed", String(k === "fab" ? state.fab : k === "waived" ? state.waived : state.domain === k));
+    const asmInfo = ui.asmNotice = assemblyNoticeInfo(hasAsm);
+    const showAsmNotice = !!asmInfo && asmInfo.kind !== "checking";
     ui.clearButton.hidden = problems;
     ui.hint.textContent = problems ? "Click a problem to go to it." : "Double-click a message to locate it.";
     ui.context.textContent = problems ? "" : state.title || "";
@@ -784,6 +878,12 @@ globalThis.WaffleMessages = (() => {
     ui.rerun.textContent = L.rerunLabel || "Recompile"; ui.rerun.title = L.rerunTitle || "Compile the project again";
     ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Error reporting options";
     if (ui.extraFor !== state.actions) {ui.extraFor = state.actions; ui.extra.replaceChildren(...(state.actions || []).map(a => button(a.label, () => a.run(selectedMessage()), null, a.title)));}
+    // Sync list/table mode from the observed width before painting rows so we never paint twice.
+    if (!panel.hidden && panelWidth) {
+      const list = listMode(panelWidth);
+      if (panel.classList.contains("msg-list") !== list) {panel.classList.toggle("msg-list", list); rowLayout++; ui.rowH = null; ui.win = null;}
+      if (list) panel.classList.add("msg-compact");
+    }
     // Only rows in view (plus OVERSCAN) are in the DOM, between two spacer rows.
     // Animate explicit list changes while the grid is visible and unfiltered.
     ui.rows = display;
@@ -792,11 +892,27 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
+    if (showAsmNotice) {
+      const tone = asmInfo.kind === "unchecked" ? "info" : asmInfo.kind === "failed" ? "danger" : asmInfo.busy ? "info" : "warning";
+      ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
+      if (asmInfo.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
+      ui.noticeText.textContent = asmInfo.text;
+      if (ui.noticeBtn !== ui.noticeCheck) { ui.noticeActs.replaceChildren(ui.noticeCheck); ui.noticeBtn = ui.noticeCheck; }
+      ui.noticeActs.hidden = asmInfo.kind !== "unchecked" && asmInfo.kind !== "failed";
+    } else if (note) {
+      const tone = note.busy ? "info" : "warning";
+      ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
+      if (note.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
+      ui.noticeText.textContent = note.text;
+      if (ui.noticeBtn !== ui.noticeRun) { ui.noticeActs.replaceChildren(ui.noticeRun); ui.noticeBtn = ui.noticeRun; }
+      ui.noticeActs.hidden = !!note.busy;
+    } else ui.notice.hidden = true;
+    const infoNote = !status && problems && !state.fab && (state.domain === null || state.domain === "assembly") ? K()?.note("assembly") : null;
+    ui.summary.textContent = [infoNote, (!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
-    const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
+    const sig = [state.view, hasAsm, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
-    if (sig !== headSig) {headSig = sig; fit(true);}
+    if (sig !== headSig) {headSig = sig; fitSoon();}
   }
   // ---- Virtualised rows (perf-ui) ------------------------------------------------
   const OVERSCAN = 16;
@@ -844,14 +960,22 @@ globalThis.WaffleMessages = (() => {
     for (const [k] of COLUMNS) if (!hidden.has(k) || list && (k === "class" || k === "text")) tr.append(typeof cells[k] === "function" ? cells[k]() : cells[k]);
     return tr;
   }
-  function displayedStatus() {
+  function displayedStatusInfo() {
     syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status("drc") === "Checking…") return "Checking…";
-      return state.status;
+      const drc = state.detail === "DRC" && state.status === STALE_DRC_STATUS ? K()?.statusInfo("drc") : null;
+      if (drc?.kind === "checking") return drc;
+      return state.status ? {kind: state.status === "Checking…" ? "checking" : "unavailable", text: state.status} : null;
     }
-    return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
+    return state.fab ? null : K()?.statusInfo(state.domain) || null; // (a failure stands beside the count: render())
   }
+  function assemblyNoticeInfo(hasAsm = !!K()?.hasAssemblyRows(project())) {
+    if (state.view !== "problems" || !hasAsm || state.fab || (state.domain !== null && state.domain !== "assembly")) return null;
+    const said = K().statusInfo("assembly"), u = said ? null : K().unchecked("assembly");
+    return said || (u ? {kind: "unassessed", text: u.text, busy: !!u.busy} : null);
+  }
+  // What an engine's online check has not looked at (yet), shown as a notice above Problems.
+  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.(state.domain) || null : null;
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;
@@ -865,7 +989,7 @@ globalThis.WaffleMessages = (() => {
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
-    const h = rowHeight(), top = ui.grid.scrollTop, view = ui.grid.clientHeight || 600;
+    const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
     const a = Math.floor(top / h), b = Math.min(list.length, Math.ceil((top + view) / h));
     if (!force && ui.win && a >= ui.win[0] && b <= ui.win[1]) return;
     const first = Math.max(0, a - OVERSCAN), last = Math.min(list.length, b + OVERSCAN), frag = document.createDocumentFragment();
@@ -876,12 +1000,17 @@ globalThis.WaffleMessages = (() => {
     if (focusedPair) focusPair(focusedPair);
     // A repaint replaces the rows: the focus stays on the selected row, or on the list once it scrolled away.
     else if (focusedRow && !ui.tbody.contains(document.activeElement)) focusSelected();
-    if (!ui.rowH && panel.offsetParent !== null) rowHeight();
   }
   function project() {const ctx = state.ctx; return ctx?.currentProject?.() || ctx?.project;}
   function locate(m, keepFocus = false) {
     const ctx = state.ctx;
-    if (!m || !ctx) return false;
+    if (!m) return false;
+    if (isAssemblyWaiver(m.staleWaiver) && K()?.focusWaiver && globalThis.WaffleNavHost) {
+      K().focusWaiver(globalThis.WaffleNavHost, m.staleWaiver);
+      if (keepFocus) ui?.grid.focus();
+      return true;
+    }
+    if (!ctx) return false;
     if (m.activate) {
       m.activate();
       return true;
@@ -935,7 +1064,14 @@ globalThis.WaffleMessages = (() => {
     recordFailedCheck();
     if (typeof document === "undefined") return store;
     if (!panel) build();
-    if (!preserve) panel.hidden = false;
+    if (!preserve) {
+      panel.hidden = false;
+      // Adopt into the dock before the first render so the panel paints once in its dock width.
+      if (panel.parentElement === document.body && globalThis.WaffleDock?.register) {
+        globalThis.WaffleDock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
+        globalThis.WaffleDock.reveal?.("messages");
+      }
+    }
     const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && placed(m));
     if (!preserve || !viewList().some(m => m.no === state.selected)) {
       state.selected = first?.no ?? null; state.selectedKey = null; state.selectedPair = null;
@@ -988,7 +1124,7 @@ globalThis.WaffleMessages = (() => {
         if (!m) Object.assign(state, was);
         else {
           if (!m.waivedRow) state.waived = was.waived; else if (!was.waived) cleared.push("Waived");
-          if (was.domain) cleared.push(was.domain === "layout" ? "Layout" : "Schematic");
+          if (was.domain) cleared.push({layout: "Layout", schematic: "Schematic", assembly: "Assembly"}[was.domain] || was.domain);
           if (was.fab) cleared.push("Fab sign-off");
           if (!m.waivedRow && !was.waived) m = problemRows().find(pass) || m;
         }
@@ -1058,6 +1194,7 @@ globalThis.WaffleMessages = (() => {
   }
   function hide() {
     if (!panel) return;
+    if (fitFrame) {cancelAnimationFrame(fitFrame); fitFrame = 0;}
     if (panel.contains(document.activeElement)) {document.activeElement.blur(); globalThis.WaffleNavHost?.canvas?.()?.focus();}
     panel.hidden = true;
   }

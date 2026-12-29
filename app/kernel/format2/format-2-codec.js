@@ -102,7 +102,7 @@ globalThis.WaffleFormat2 = (() => {
   const SURROGATE_UNIT = /[\ud800-\udfff]/;
   const repaired = value => SURROGATE_UNIT.test(value) && /[\ud800-\udfff]/u.test(value) ? value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : value;
   function quote(value) {
-    if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/u.test(value)) return '"' + value + '"';
+    if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/.test(value)) return '"' + value + '"';
     value = repaired(value);
     if (!/["\\\u0000-\u001f\u2028\u2029]/.test(value)) return '"' + value + '"';
     return '"' + value.replace(/["\\\u0000-\u001f\u2028\u2029]/g, ch => {
@@ -151,7 +151,11 @@ globalThis.WaffleFormat2 = (() => {
   }
   function freeze(value) {
     if (value !== null && typeof value === "object") {
-      for (const v of Object.values(value)) freeze(v);
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) freeze(value[i]);
+      } else {
+        for (const k in value) if (own(value, k)) freeze(value[k]);
+      }
       Object.freeze(value);
     }
     return value;
@@ -573,16 +577,17 @@ globalThis.WaffleFormat2 = (() => {
   }
   function checkedRows(header, entries, options, policy) {
     let past = null;
-    const opaque = new Set();
+    const opaque = new Set(), headerId = header.id, headerKind = header.kind;
+    const hasTable = !!header.record.requires?.includes(tableFeature);
     for (const entry of entries) {
-      const {record} = entry;
-      if (record.id === header.record.id || past !== null && compare(past, record.id) >= 0) {
+      const {id, kind} = entry;
+      if (id === headerId || past !== null && compare(past, id) >= 0) {
         invalid("Native record IDs must be unique and sorted.");
       }
-      if (tableKinds.has(record.kind) && (header.record.kind !== "schematic" || !header.record.requires?.includes(tableFeature)))
+      if (tableKinds.has(kind) && (headerKind !== "schematic" || !hasTable))
         invalid("Table records require the notebook.table.v1 schematic feature.");
-      if (unknownKind(record, options)) { entry.opaque = true; opaque.add(record.id); }
-      past = record.id;
+      if (options.knownKinds && !options.knownKinds.has(kind)) { entry.opaque = true; opaque.add(id); }
+      past = id;
     }
     return handle(header, treeFromSorted(entries), options, policy, opaque);
   }
@@ -591,7 +596,7 @@ globalThis.WaffleFormat2 = (() => {
   }
   function create(header, data = [], options = {}) {
     const explicit = documentKinds.has(header?.kind) && header.formatVersion === FORMAT && header.requires === undefined;
-    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.record.id, b.record.id));
+    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.id, b.id));
     if (header?.kind === "project") {
       const formatVersion = manifestVersion(header, entries, entry => entry.record);
       if (formatVersion !== header.formatVersion) header = {...header, formatVersion};
@@ -840,7 +845,12 @@ globalThis.WaffleFormat2 = (() => {
     if (tables && !hasTable) invalid("The table project needs a declared schematic owner.");
     return result;
   }
-  function sha256(input) { return globalThis.WaffleSourceFile.sha256(input); }
+  function sha256(input) {
+    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("../../kernel/format2/source-file.js");
+    // @ts-ignore CommonJS callers may load format-2-model without preloading source-file.js.
+    if (!globalThis.WaffleSourceFile && typeof require === "function") require("./source-file.js");
+    return globalThis.WaffleSourceFile.sha256(input);
+  }
   function checkDigest(digest) {
     if (typeof digest !== "string" || !digestRE.test(digest)) invalid("Expected a lowercase SHA-256 digest.");
     return digest;
@@ -887,7 +897,7 @@ globalThis.WaffleFormat2 = (() => {
     return sha256(framed);
   }
 
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, repaired, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});

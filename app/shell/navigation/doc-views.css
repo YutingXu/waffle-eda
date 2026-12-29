@@ -9,3 +9,5 @@
 
 /* Keep dock and tab-strip geometry when switching between editor tabs. */
 .document-view-active .layer-bar {display:none}
+/* What floats at the foot of the window (the read-only strip, a fault notice) stays above the status line at the foot of a view. */
+.document-view-active {--view-foot:var(--chrome-row-height)}

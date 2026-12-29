@@ -66,8 +66,8 @@
    "lines": 57
   },
   "Sensor board-Fabrication-Readme.txt": {
-   "sha256": "ffc95c3bfaf385e8676bae15dd86dc3ca290f169a4244bb686d8dcb70a622c5a",
-   "bytes": 1712,
+   "sha256": "91a90e93a1f2f1b37e9a3d03650bbd47256aa96a043fd37be2d7d55bc606a172",
+   "bytes": 1669,
    "lines": 26
   }
  },
@@ -133,8 +133,8 @@
    "lines": 10682
   },
   "Dense signal board-Fabrication-Readme.txt": {
-   "sha256": "f2753e1b7fd2a4dec155787e3b8bbd269ec81888cd386ab8a20c5f17369331c0",
-   "bytes": 1650,
+   "sha256": "7ca7ff42e3af5be8c39616eedfa381e9517489ba8dea911f40385caa58ec1088",
+   "bytes": 1607,
    "lines": 25
   }
  },
@@ -210,8 +210,8 @@
    "lines": 361
   },
   "PiDP11IOExpander-Fabrication-Readme.txt": {
-   "sha256": "e245a67fab88983842cad99dacecfa2ca8d8cffef7d7c8a8a6989362020da52f",
-   "bytes": 2214,
+   "sha256": "41fd3b8883b3c68e2d6dfa4a54b78ce8aa790926d90603f8ed109732ed6b2d78",
+   "bytes": 2171,
    "lines": 31
   }
  }

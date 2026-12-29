@@ -1,0 +1,12 @@
+{
+  "commands": [
+    {"command": "assembly", "title": "Assembly", "category": "Tools", "reach": "views", "order": 3112},
+    {"command": "assembly-add-board", "title": "Add board from another project to the assembly…", "category": "Tools", "short": "Add board", "reach": "views"},
+    {"command": "assembly-connect", "title": "Connect boards of the assembly…", "category": "Tools", "short": "Connect boards", "reach": "views"},
+    {"command": "assembly-copy-pairing", "title": "Copy pairing to other boards of the assembly…", "category": "Tools", "short": "Copy pairing", "reach": "views"},
+    {"command": "assembly-review-update", "title": "Review update of a board in the assembly…", "category": "Tools", "short": "Review update", "reach": "views"},
+    {"command": "assembly-locate", "title": "Locate a board of the assembly…", "category": "Tools", "short": "Locate board", "reach": "views"},
+    {"command": "assembly-release", "title": "Release the assembly…", "category": "Tools", "short": "Release assembly", "reach": "views"},
+    {"command": "publish-interface", "title": "Publish interface of this board…", "category": "Tools", "when": "pcb"}
+  ]
+}

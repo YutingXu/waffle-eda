@@ -65,18 +65,21 @@ namespace Waffle.Windows
         public ExternalTools(string supportFolder, IHostFs fs) { this.fs = fs; storePath = Path.Combine(supportFolder, "external-tools.json"); }
 
         // ------------------------------------------------------------------ store
-        Dictionary<string, object> Read()
+        internal static Dictionary<string, object> ReadJsonStore(string path)
         {
-            try { return Json.Parse(File.ReadAllText(storePath, Encoding.UTF8)) as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+            try { return Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object> ?? new Dictionary<string, object>(); }
             catch (Exception) { return new Dictionary<string, object>(); }
         }
-        static Dictionary<string, object> Tools(Dictionary<string, object> s) => s.TryGetValue("tools", out var t) && t is Dictionary<string, object> d ? d : new Dictionary<string, object>();
+        internal static Dictionary<string, object> ToolsMap(Dictionary<string, object> s) => s.TryGetValue("tools", out var t) && t is Dictionary<string, object> d ? d : new Dictionary<string, object>();
         static List<object> Approvals(Dictionary<string, object> s) => s.TryGetValue("approvals", out var a) && a is List<object> l ? l : new List<object>();
-        void Write(Dictionary<string, object> s)
+        internal static void WriteJsonStore(IHostFs fs, string path, Dictionary<string, object> s)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(storePath));
-            fs.AtomicWrite(storePath, Encoding.UTF8.GetBytes(Json.Write(s)), privateFile: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            fs.AtomicWrite(path, Encoding.UTF8.GetBytes(Json.Write(s)), privateFile: true);
         }
+        Dictionary<string, object> Read() => ReadJsonStore(storePath);
+        static Dictionary<string, object> Tools(Dictionary<string, object> s) => ToolsMap(s);
+        void Write(Dictionary<string, object> s) => WriteJsonStore(fs, storePath, s);
 
         public Dictionary<string, object> Listing()
         {
@@ -94,7 +97,7 @@ namespace Waffle.Windows
             lock (gate) return Tools(Read()).TryGetValue(id, out var row) && row is Dictionary<string, object> r && r.TryGetValue("path", out var p) ? p as string : null;
         }
         public static bool Executable(string path) =>
-            path != null && path.Length < 4096 && Path.IsPathRooted(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
+            path != null && path.Length < 4096 && !path.Contains("\0") && Path.IsPathRooted(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
         public List<object> Probe(object paths)
         {
             var found = new List<object>();
@@ -130,7 +133,7 @@ namespace Waffle.Windows
             using (var sha = SHA256.Create())
             {
                 var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(Json.Write(new List<object>(args))));
-                return key + "\nargv:" + BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
+                return key + "\nargv:" + FolderFormat.Hex(digest);
             }
         }
         public bool Approved(string ext, string tool, string path, IList<string> args = null) { lock (gate) return Approvals(Read()).Contains(ApprovalKey(ext, tool, path, args)); }
@@ -313,12 +316,13 @@ namespace Waffle.Windows
                 ticket.Cancelled = true;
                 process = ticket.Child;
             }
-            if (process != null) Kill(process);
+            if (process != null) KillProcessTree(process, 5000);
         }
-        static void Kill(Process p)
+        internal static void KillProcessTree(Process p, int waitMs = 2000)
         {
+            if (p == null) return;
             var taskkill = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");
-            try { if (!p.HasExited) Process.Start(new ProcessStartInfo(taskkill, "/T /F /PID " + p.Id) { UseShellExecute = false, CreateNoWindow = true })?.WaitForExit(5000); } catch (Exception) { }
+            try { if (!p.HasExited) Process.Start(new ProcessStartInfo(taskkill, "/T /F /PID " + p.Id) { UseShellExecute = false, CreateNoWindow = true })?.WaitForExit(waitMs); } catch (Exception) { }
             try { if (!p.HasExited) p.Kill(); } catch (Exception) { }
         }
 
@@ -358,7 +362,7 @@ namespace Waffle.Windows
                     var errT = new Thread(() => stderr = Drain(p.StandardError.BaseStream, req.Cap, ref errTrunc));
                     outT.Start(); errT.Start();
                     bool timedOut = !p.WaitForExit(req.TimeoutMs);
-                    if (timedOut) { Kill(p); p.WaitForExit(5000); }
+                    if (timedOut) { KillProcessTree(p, 5000); p.WaitForExit(5000); }
                     outT.Join(5000); errT.Join(5000);
                     truncated = outTrunc || errTrunc;
                     var files = new List<object>(); long budget = req.Cap;
