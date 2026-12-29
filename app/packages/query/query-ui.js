@@ -406,7 +406,7 @@ globalThis.WaffleQueryUI = (() => {
   async function saveDialog(existing) {
     const h = host(), name = K.field({value:existing?.name ?? "", label:"Name", placeholder:"Low-value resistors"});
     const current = G.WaffleProjectSession.capture(h, {document:!existing, revision:true}), source = input.value.trim();
-    const where = K.segmented([["project", "Project"], ["document", h.doc().name]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
+    const where = K.segmented([["project", "Project"], ["document", "Document"]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
     const message = existing ? K.statusLine("", {tone:"danger"}) : K.el("span", "ui-prop-error");
     message.setAttribute("role", "alert");
     message.hidden = true;

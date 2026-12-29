@@ -1367,7 +1367,8 @@ async function segmentKeys(page) {
 
 // A segmented control at every width of a dock or a dialog's column, in each place that fills it: every label lies in
 // its segment on one line, every segment in the track and the track in its row, on whole pixels; segments are equal
-// where equal ones hold their words, and beside its caption the control starts on the value column.
+// where equal ones hold their words, and beside its caption the control starts on the value column. A user's text that is
+// longer than the line, in a table cell whose words do not wrap, takes more lines inside its segment.
 async function segmentRoom(page) {
   return page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit"), preset = WaffleTheme.get().preset;
@@ -1382,6 +1383,9 @@ async function segmentRoom(page) {
       ["setting", g => K.settingRow("Setting", g)], ["plain", plain]].map(([place, put]) => {
       const g = K.segmented(words, {value:words[0], label:words.join("/")}); box.append(put(g)); return {g, place, words};
     }));
+    const values = ["Schematic: a thick film resistor of 10 kΩ, 1 %, in 0402", "Board: " + "N".repeat(60)], conflict = K.segmented(values, {value:values[0], label:"Keep", size:"sm"});
+    const table = K.el("table", "ui-table"), cell = table.insertRow().insertCell();
+    cell.style.cssText = "inline-size:100%;max-inline-size:0"; cell.append(conflict); box.append(table); groups.push({g:conflict, place:"cell", words:values});
     for (const theme of ["light", "hc"]) {
       WaffleTheme.set({preset:theme});
       for (let width = 160; width <= 480; width += 5) {
@@ -1394,11 +1398,11 @@ async function segmentRoom(page) {
           for (const [i, s] of [...g.children].entries()) {
             const range = document.createRange(); range.selectNodeContents(s);
             const text = [...range.getClientRects()];
-            if (text.length !== 1 || !within(text[0], boxes[i])) fault("the label leaves its segment: " + words[i]);
+            if (place !== "cell" && text.length !== 1 || !text.every(line => within(line, boxes[i]))) fault("the label leaves its segment: " + words[i]);
             if (!within(boxes[i], track)) fault("a segment leaves the track: " + words[i]);
           }
           if (place !== "setting" && !within(track, box.getBoundingClientRect())) fault("the track leaves its row");
-          if (track.height !== Math.round(track.height)) fault("a height of " + track.height);
+          if (place !== "cell" && track.height !== Math.round(track.height)) fault("a height of " + track.height);
           if (tops > 1) seen.twoLines++;
           if (!place.startsWith("row")) continue;
           const caption = g.previousElementSibling, own = caption.getBoundingClientRect().bottom <= track.top;

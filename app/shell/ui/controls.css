@@ -566,7 +566,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}
 
 /* A segment is as wide as its words, and so is the group: where a line has no room for them all, the segments go on
-   the next one. Only a text longer than the whole line (a document's name) breaks inside its segment. */
+   the next one. Only a text longer than the whole line (a value in Update PCB's conflict) breaks inside its segment. */
 :where(.ui-segmented) {display:inline-flex;flex-wrap:wrap;align-items:stretch;min-width:fit-content;max-width:100%;row-gap:var(--ui-segment-line-gap,2px);padding-inline-start:1px}
 :where(.ui-segment):is(button,label) {
   position:relative;
@@ -576,6 +576,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   justify-content:center;
   min-height:var(--ui-control-height);
   min-width:fit-content;
+  white-space:normal; /* (a table cell's words do not wrap) */
   overflow-wrap:anywhere;
   padding:var(--s-2) var(--ctl-px);
   border:1px solid var(--button-line);

@@ -60,7 +60,7 @@
 .eco-what .ui-row-title {grid-column:1 / -1}
 .eco-badges {display:flex;align-items:center;gap:var(--s-4);margin-block:calc(-1 * var(--s-8))}
 .eco-term {color:var(--muted);font-size:var(--fs-11)}
-.eco-choice {display:inline-flex;margin-top:var(--s-4)}
+.eco-choice {margin-top:var(--s-4)}
 .eco-doc {color:var(--muted);white-space:nowrap}
 .eco-state {width:52px;text-align:center}
 .eco-ok {color:var(--ok-mark);font-weight:var(--fw-semibold)}
