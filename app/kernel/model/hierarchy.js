@@ -21,12 +21,7 @@ globalThis.WaffleHierarchy = (() => {
     const root = k => { let r = make(k); while (parent.get(r) !== r) r = parent.get(r); while (k !== r) { const n = parent.get(k); parent.set(k, r); k = n; } return r; };
     return {parent, make, root, join: (a, b) => { const x = root(a), y = root(b); if (x !== y) parent.set(y, x); }};
   };
-  const joinSegments = (coords, items, tol, join) => {
-    const rows = new Map(), cols = new Map();
-    for (const [k, p] of coords) { pushMap(rows, Math.round(p[1] * 1e4), [k, p]); pushMap(cols, Math.round(p[0] * 1e4), [k, p]); }
-    for (const [w, k] of items) for (let n = 1; n < w.points.length; n++) { const a = w.points[n - 1], b = w.points[n], cands = a[1] === b[1] ? rows.get(Math.round(a[1] * 1e4)) : a[0] === b[0] ? cols.get(Math.round(a[0] * 1e4)) : coords;
-      for (const [j, p] of cands || []) if (A.nearSegment(p, a, b) < tol) join(k, j); }
-  };
+  const joinSegments = (coords, items, tol, join) => Sem.joinSegments(coords, items, tol, join, 0);
   const sourceType = i => i.kind === "power" || i.kind === "port" || i.kind === "offsheet" ? i.kind : i.kind === "netlabel" ? (i.schPaint?.offSheet ? "offsheet" : i.schPaint?.type === "power" ? "power" : i.schPaint?.type === "port" ? "port" : "label") : null;
   const entryMembers = (doc, symbol, entry) => kicadNets(doc) ? members(entry.name).map(m => JSON.stringify([symbol.id, entry.id, m])) : members(entry.name);
   function kicadBusAliases(doc, buses, netNamed) {
@@ -187,7 +182,14 @@ globalThis.WaffleHierarchy = (() => {
     return overruled;
   }
   function entryIssues(insts, {L, children, issues}) {
-    for (const inst of insts) for (const s of symbolsOf(inst.doc)) for (const c of children(inst, s)) if (!c.channel?.index) {
+    const symsByDoc = new Map(), entryHarnessByDoc = new Map();
+    const docSyms = doc => { let l = symsByDoc.get(doc.id); if (!l) symsByDoc.set(doc.id, l = symbolsOf(doc)); return l; };
+    const docEntryHarness = doc => {
+      let m = entryHarnessByDoc.get(doc.id);
+      if (!m) { m = new Map(); for (const hn of L(doc).harnessNets || []) for (const x of hn.sheetEntries) if (!m.has(x.entry)) m.set(x.entry, x.harnessType || ""); entryHarnessByDoc.set(doc.id, m); }
+      return m;
+    };
+    for (const inst of insts) for (const s of docSyms(inst.doc)) for (const c of children(inst, s)) if (!c.channel?.index) {
       const ports = new Set(), portHarness = new Map(), typed = new Set(), childLoc = L(c.doc);
       for (const g of childLoc.nets) for (const src of g.sources) if (src.type === "port") ports.add(src.name);
       for (const b of childLoc.buses) if (b.type === "port") { ports.add(b.name); members(b.name).forEach(m => ports.add(m)); }
@@ -195,7 +197,7 @@ globalThis.WaffleHierarchy = (() => {
         portHarness.set(p.name, p.harnessType || ""); if (p.item.harnessType) typed.add(p.name); }
       const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name)), busMembers = new Set([...entries].filter(isBus).flatMap(members));
       for (const e of s.entries || []) {
-        const n = repeatEntry(e.name) || e.name, type = e.harnessType || typed.has(n) && (L(inst.doc).harnessNets || []).flatMap(hn => hn.sheetEntries).find(x => x.entry === e)?.harnessType || "";
+        const n = repeatEntry(e.name) || e.name, type = e.harnessType || typed.has(n) && docEntryHarness(inst.doc).get(e) || "";
         if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind: "unmatchedEntry", doc: inst.doc, item: s, entry: e, text: "Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
         else if ((e.harnessType || typed.has(n)) && String(type).trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
           issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item: s, entry: e, text: "Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
@@ -261,7 +263,7 @@ globalThis.WaffleHierarchy = (() => {
       groups.get(root(ks[i]))?.candidates.push({name, rank: RANK[sourceType(item)] / 10, depth: inst.depth, order: [inst.order, 0], inst, type: sourceType(item), overruled: isOverruled(inst, ks[i], sourceType(item))}));
     for (const [hk, info] of harnessFallbackNames) { const n = groups.get(root(hk)); if (n) { n.hierarchical = true;
         n.candidates.push({name: info.name, rank: 4, depth: info.depth, order: [info.order, 0], inst: info.inst, type: "harness"}); } }
-    const cmp = (a, b) => a.rank - b.rank || a.depth - b.depth || a.order[0] - b.order[0] || a.order[1] - b.order[1], used = new Map(), nets = [];
+    const cmp = (a, b) => a.rank - b.rank || a.depth - b.depth || a.order[0] - b.order[0] || a.order[1] - b.order[1], used = new Map(), dupNext = new Map(), nets = [];
     for (const n of list) {
       if (n.pins.length < 2 && !n.wires && !n.candidates.length && !n.hierarchical) continue;
       n.candidates.sort(n.candidates.every(c => kicadNets(c.inst.doc)) ? kicadOrder : cmp);
@@ -270,17 +272,19 @@ globalThis.WaffleHierarchy = (() => {
       if (!name) { const first = n.pins.slice().sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1])[0];
         name = first ? A.autoNetName(first.doc, n.pins.map(p => [p.ref, p.pin.number])) || "Net-" + first.ref + "-" + first.pin.number : "Net-" + (nets.length + 1); }
       n.sourceName = name;
-      if (used.has(name)) { const inst = best?.inst || n.local[0].inst; let alt = name + "_" + (inst.label || inst.doc.name).replace(/\s+/g, "_"), k = 2;
-        while (used.has(alt)) alt = name + "_" + k++; n.duplicate = name; name = alt; }
+      if (used.has(name)) { const inst = best?.inst || n.local[0].inst; let alt = name + "_" + (inst.label || inst.doc.name).replace(/\s+/g, "_"), k = dupNext.get(name) || 2;
+        if (used.has(alt)) { while (used.has(alt = name + "_" + k)) k++; dupNext.set(name, k + 1); } n.duplicate = name; name = alt; }
       used.set(name, n); n.name = name; n.names = [...new Set(n.candidates.filter(c => c.type !== "harness").map(c => c.name))];
       n.global = n.candidates.some(c => c.type !== "label" && !(strictHier && c.type === "power")) || !!n.hierarchical; nets.push(n);
     }
-    const byDoc = new Map(), byInstance = new Map();
+    const byDoc = new Map(), byInstance = new Map(), tagItemsByDoc = new Map();
     for (const inst of insts) {
       const byPin = new Map(), byWire = new Map(), byTag = new Map(), loc = L(inst.doc), names = loc.nets.map(g => groups.get(root(key(inst, g.index))).name);
       for (const g of loc.nets) { const name = names[g.index]; if (!name) continue; for (const c of g.pins) byPin.set(c.i.id + "/" + c.pin.number, name);
         for (const w of g.wires) byWire.set(w.id, name); }
-      for (const i of inst.doc.items) if (i.kind === "junction" || A.isNetTag(i)) { const name = names[loc.netOfKey(A.pointKey([i.x, i.y]))]; if (name) byTag.set(i.id, name); }
+      let tagItems = tagItemsByDoc.get(inst.doc.id);
+      if (!tagItems) tagItemsByDoc.set(inst.doc.id, tagItems = inst.doc.items.filter(i => i.kind === "junction" || A.isNetTag(i)));
+      for (const i of tagItems) { const name = names[loc.netOfKey(A.pointKey([i.x, i.y]))]; if (name) byTag.set(i.id, name); }
       const m = {instance: inst, byPin, byWire, byTag}; byInstance.set(inst.id, m); if (!byDoc.has(inst.doc.id)) byDoc.set(inst.doc.id, m);
     }
     if (hier) entryIssues(insts, {L, children, issues});

@@ -47,8 +47,9 @@ globalThis.WaffleNetTies = (() => {
     const out = [];
     for (const item of globalThis.WafflePackedBoard.ofKind(doc?.items || [], "part")) {
       if (!isTiePart(item, defs)) continue;
-      const def = defOf(defs, item), g = groups(def, "pcb"), pads = def.footprint.pads || [];
-      const nets = g.map(list => list.map(n => { const p = pads.find(q => String(q.number) === n); return p ? padNet(item, p) : ""; }));
+      const def = defOf(defs, item), g = groups(def, "pcb"), pads = def.footprint.pads || [], padByNum = new Map();
+      for (const q of pads) { const k = String(q.number); if (!padByNum.has(k)) padByNum.set(k, q); }
+      const nets = g.map(list => list.map(n => { const p = padByNum.get(n); return p ? padNet(item, p) : ""; }));
       out.push({item, def, groups: g, nets, tied: [...new Set(nets.flat().filter(Boolean))].sort()});
     }
     return out;
@@ -165,20 +166,38 @@ globalThis.WaffleNetTies = (() => {
   function erc({defs, graphs, report}) {
     const A = globalThis.Waffle;
     const reportShort = (doc, item, net, names, pick) => report("netTies", doc, "Nets " + names.join(" and ") + " are shorted outside net tie " + item.ref, (net.sources.find(pick) || net.sources[0])?.item || item);
-    for (const g of graphs || []) for (const item of g.doc.items) {
-      const def = item.kind === "part" ? defs.get(item.def) : null;
-      if (!def || !tieSymbol(def) && !(isTieDef(def) && def.symbol)) continue;
-      const pins = A.pins(item, def, "schematic"), tied = new Set();
-      for (const list of groups(def, "schematic")) {
-        const names = list.map(n => g.byPin.get(item.id + "/" + n)).filter(Boolean), distinct = [...new Set(names)];
-        if (names.length >= 2 && distinct.length === 1) {
-          const net = g.nets.find(x => x.name === distinct[0]);
-          if (net && net.names.size > 1) reportShort(g.doc, item, net, [...net.names].sort(), x => x.name !== net.name);
-          else report("netTies", g.doc, "Net tie " + item.ref + " connects net " + distinct[0] + " to itself", item, pins.find(p => list.includes(String(p.number)))?.at);
+    for (const g of graphs || []) {
+      let netByName = null, multiByAlias = null;
+      const ensureNets = () => {
+        if (netByName) return;
+        netByName = new Map(); multiByAlias = new Map();
+        for (let idx = 0; idx < g.nets.length; idx++) {
+          const net = g.nets[idx];
+          if (!netByName.has(net.name)) netByName.set(net.name, net);
+          if (net.names.size >= 2) for (const a of net.names) { let l = multiByAlias.get(a); if (!l) multiByAlias.set(a, l = []); l.push([idx, net]); }
         }
-        distinct.forEach(n => tied.add(n));
+      };
+      for (const item of g.doc.items) {
+        const def = item.kind === "part" ? defs.get(item.def) : null;
+        if (!def || !tieSymbol(def) && !(isTieDef(def) && def.symbol)) continue;
+        ensureNets();
+        const pins = A.pins(item, def, "schematic"), tied = new Set();
+        for (const list of groups(def, "schematic")) {
+          const names = list.map(n => g.byPin.get(item.id + "/" + n)).filter(Boolean), distinct = [...new Set(names)];
+          if (names.length >= 2 && distinct.length === 1) {
+            const net = netByName.get(distinct[0]);
+            if (net && net.names.size > 1) reportShort(g.doc, item, net, [...net.names].sort(), x => x.name !== net.name);
+            else report("netTies", g.doc, "Net tie " + item.ref + " connects net " + distinct[0] + " to itself", item, pins.find(p => list.includes(String(p.number)))?.at);
+          }
+          distinct.forEach(n => tied.add(n));
+        }
+        if (tied.size >= 2) {
+          const hits = new Map();
+          for (const n of tied) for (const [idx, net] of multiByAlias.get(n) || []) if (!hits.has(idx)) hits.set(idx, net);
+          const ordered = hits.size > 1 ? [...hits].sort((a, b) => a[0] - b[0]).map(e => e[1]) : [...hits.values()];
+          for (const net of ordered) { const both = [...net.names].filter(n => tied.has(n)); if (both.length >= 2) reportShort(g.doc, item, net, both, s => both.includes(s.name) && s.name !== net.name); }
+        }
       }
-      if (tied.size >= 2) for (const net of g.nets) { const both = [...net.names].filter(n => tied.has(n)); if (both.length >= 2) reportShort(g.doc, item, net, both, s => both.includes(s.name) && s.name !== net.name); }
     }
   }
   return Object.freeze({isTieDef, tieFootprint, tieSymbol, groups, check, mark, make, starter, isTiePart, partIds, parts, drcTies, bridgeNet, prepare, assign, skips, resolveContacts, allowedOrder, erc});

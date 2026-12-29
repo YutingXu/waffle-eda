@@ -49,16 +49,59 @@ globalThis.WaffleSchSemantics = (() => {
   function busNetworks(doc, {includeUnnamed = false} = {}) {
     const buses = doc.items.filter(i => i.kind === "bus" && i.points?.length > 1);
     if (!buses.length) return [];
-    const sets = globalThis.WaffleGeometry.unionFind(buses.length), root = n => sets.find(n), nets = new Map();
-    const on = (p, b) => b.points.some((q, n) => n && A().nearSegment(p, b.points[n - 1], q) < 1e-4);
-    const ensure = n => { const r = root(n); let g = nets.get(r); if (!g) nets.set(r, g = {names: [], buses: buses.filter((_, k) => root(k) === r)}); return g; };
-    buses.forEach((b, x) => buses.forEach((c, y) => { if (y > x && (b.points.some(p => on(p, c)) || c.points.some(p => on(p, b)))) sets.union(x, y); }));
-    const place = (p, info) => { const n = buses.findIndex(b => on(p, b)); if (n >= 0) ensure(n).names.push(info); };
+    const {unionFind, boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const sets = unionFind(buses.length), root = n => sets.find(n), near = A().nearSegment, tol = 1e-4;
+    const segs = [], levels = new Map(), fallback = [];
+    const span = (x0, y0, x1, y1, s) => (Math.floor(x1 / s) - Math.floor(x0 / s) + 1) * (Math.floor(y1 / s) - Math.floor(y0 / s) + 1);
+    const walkable = (x0, y0, x1, y1, s) => safeCell(Math.floor(x0 / s)) && safeCell(Math.floor(y0 / s)) && safeCell(Math.floor(x1 / s)) && safeCell(Math.floor(y1 / s));
+    for (let x = 0; x < buses.length; x++) {
+      const pts = buses[x].points;
+      for (let n = 1; n < pts.length; n++) {
+        const a = pts[n - 1], b = pts[n], id = segs.length;
+        segs.push({bus: x, a, b});
+        const x0 = Math.min(a[0], b[0]) - tol, y0 = Math.min(a[1], b[1]) - tol;
+        const x1 = Math.max(a[0], b[0]) + tol, y1 = Math.max(a[1], b[1]) + tol;
+        if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) { fallback.push(id); continue; }
+        let size = 4;
+        while (Number.isFinite(size) && (span(x0, y0, x1, y1, size) > 24 || !walkable(x0, y0, x1, y1, size))) size *= 4;
+        if (!Number.isFinite(size)) { fallback.push(id); continue; }
+        let grid = levels.get(size);
+        if (!grid) levels.set(size, grid = boxGrid(size));
+        grid.insert(id, x0, y0, x1, y1);
+      }
+    }
+    const queryPoint = (p, visit) => {
+      const px = p[0], py = p[1];
+      if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+      for (const grid of levels.values()) grid.query(px, py, px, py, visit);
+      for (let i = 0; i < fallback.length; i++) visit(fallback[i]);
+    };
+    for (let x = 0; x < buses.length; x++) for (const p of buses[x].points) {
+      queryPoint(p, id => { const seg = segs[id]; if (seg.bus !== x && near(p, seg.a, seg.b) < tol) sets.union(x, seg.bus); });
+    }
+    const busesByRoot = new Map();
+    for (let k = 0; k < buses.length; k++) {
+      const r = root(k); let list = busesByRoot.get(r);
+      if (!list) busesByRoot.set(r, list = []);
+      list.push(buses[k]);
+    }
+    const nets = new Map();
+    const place = (p, info) => {
+      let best = buses.length;
+      queryPoint(p, id => { const seg = segs[id]; if (seg.bus < best && near(p, seg.a, seg.b) < tol) best = seg.bus; });
+      if (best === buses.length) return;
+      const r = root(best);
+      if (!nets.has(r)) nets.set(r, {names: [], buses: busesByRoot.get(r)});
+      nets.get(r).names.push(info);
+    };
     for (const i of doc.items) {
       if (i.kind === "sheetsymbol") { for (const e of i.entries || []) if (isBus(e.name)) place(entryPoint(i, e), {name: e.name, item: i, entry: e}); }
       else if (NET_TAG.has(i.kind) && isBus(i.text)) place([i.x, i.y], {name: i.text.trim(), item: i});
     }
-    if (includeUnnamed) for (let n = 0; n < buses.length; n++) ensure(n);
+    if (includeUnnamed) for (let n = 0; n < buses.length; n++) {
+      const r = root(n);
+      if (!nets.has(r)) nets.set(r, {names: [], buses: busesByRoot.get(r)});
+    }
     return [...nets.values()];
   }
   const isFrame = i => i?.kind === "textframe" && i.role === "frame";
@@ -68,7 +111,74 @@ globalThis.WaffleSchSemantics = (() => {
     ["power", "port", "offsheet", "noerc", "directive"].includes(i.kind) ? [[i.x, i.y]] : [];
   const netSources = i => ["power", "port", "offsheet"].includes(i.kind) ? [[[i.x, i.y], !i.harnessType && i.text && !isBus(i.text) ? i.text : ""]] :
     i.kind === "sheetsymbol" ? (i.entries || []).map(e => [entryPoint(i, e), "", e.id]) : i.kind === "harnessconnector" ? SH()?.netSources(i) || [] : [];
+  // Joins polyline segments against indexed connection points within `tol` using lazily sorted
+  // orthogonal row/column buckets (O(log K + hits)) and a lazy spatial grid for diagonal segments.
+  function joinSegments(coords, items, tol, join, margin = 0) {
+    const near = A().nearSegment, rows = new Map(), cols = new Map();
+    const push = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = {items: [], sorted: false}); l.items.push(v); };
+    for (const [k, p] of coords) {
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      push(rows, Math.round(p[1] * 1e4), [k, p]); push(cols, Math.round(p[0] * 1e4), [k, p]);
+    }
+    let diagGrid = null, diagCell = 1, diagKeys = null, diagCoords = null, diagFallback = null;
+    const initDiag = () => {
+      const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+      diagKeys = []; diagCoords = []; diagFallback = [];
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const [k, p] of coords) {
+        const x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        diagKeys.push(k); diagCoords.push(p);
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      const span = minX <= maxX ? Math.hypot(maxX - minX, maxY - minY) : 0;
+      diagCell = Math.max(1, span / Math.sqrt(Math.max(1, diagKeys.length)));
+      diagGrid = boxGrid(diagCell);
+      for (let i = 0; i < diagKeys.length; i++) {
+        const p = diagCoords[i], x = p[0], y = p[1];
+        if (safeCell(Math.floor(x / diagCell)) && safeCell(Math.floor(y / diagCell))) diagGrid.insert(i, x, y, x, y);
+        else diagFallback.push(i);
+      }
+    };
+    const scanBucket = (bucket, axis, a, b, k) => {
+      const list = bucket.items;
+      if (list.length <= 16) {
+        for (let i = 0; i < list.length; i++) { const e = list[i]; if (near(e[1], a, b) < tol) join(k, e[0]); }
+        return;
+      }
+      if (!bucket.sorted) { list.sort((u, v) => u[1][axis] - v[1][axis]); bucket.sorted = true; }
+      const lo = Math.min(a[axis], b[axis]) - tol, hi = Math.max(a[axis], b[axis]) + tol;
+      let l = 0, r = list.length;
+      while (l < r) { const m = l + r >> 1; if (list[m][1][axis] < lo) l = m + 1; else r = m; }
+      for (let i = l; i < list.length && list[i][1][axis] <= hi; i++) {
+        const e = list[i]; if (near(e[1], a, b) < tol) join(k, e[0]);
+      }
+    };
+    for (const [w, k] of items) for (let n = 1; n < w.points.length; n++) {
+      const a = w.points[n - 1], b = w.points[n];
+      if (a[1] === b[1] || a[0] === b[0]) {
+        const horiz = a[1] === b[1], map = horiz ? rows : cols, axis = horiz ? 0 : 1, at = Math.round((horiz ? a[1] : a[0]) * 1e4);
+        for (let d = -margin; d <= margin; d++) { const bucket = map.get(at + d); if (bucket) scanBucket(bucket, axis, a, b, k); }
+      } else if (coords.size <= 32) {
+        for (const [j, p] of coords) if (near(p, a, b) < tol) join(k, j);
+      } else {
+        if (!diagGrid) initDiag();
+        const checkPt = idx => { if (near(diagCoords[idx], a, b) < tol) join(k, diagKeys[idx]); };
+        const steps = Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])) / diagCell);
+        if (steps > 4 && steps < diagGrid.cells) {
+          for (let s = 0; s < steps; s++) {
+            const t0 = s / steps, t1 = (s + 1) / steps;
+            const sx0 = a[0] + (b[0] - a[0]) * t0, sy0 = a[1] + (b[1] - a[1]) * t0;
+            const sx1 = a[0] + (b[0] - a[0]) * t1, sy1 = a[1] + (b[1] - a[1]) * t1;
+            diagGrid.query(Math.min(sx0, sx1) - tol, Math.min(sy0, sy1) - tol, Math.max(sx0, sx1) + tol, Math.max(sy0, sy1) + tol, checkPt);
+          }
+        } else diagGrid.query(Math.min(a[0], b[0]) - tol, Math.min(a[1], b[1]) - tol, Math.max(a[0], b[0]) + tol, Math.max(a[1], b[1]) + tol, checkPt);
+        for (let i = 0; i < diagFallback.length; i++) checkPt(diagFallback[i]);
+      }
+    }
+  }
   return Object.freeze({KINDS, GRID, isFrame, busGroup, isBus, busParts, busMembers, busWidth, busKind, busRange, busMalformed,
-    busAlias, busSlots, busNetworks, repeatOf, repeatEntry, entryPort, entryPoint, busEntryEnd, hotspots, netSources});
+    busAlias, busSlots, busNetworks, joinSegments, repeatOf, repeatEntry, entryPort, entryPoint, busEntryEnd, hotspots, netSources});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSchSemantics;

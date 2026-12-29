@@ -330,29 +330,104 @@ globalThis.WaffleGeometry = (() => {
         }
       };
     }
+    // 3-way median-of-3 quickselect partitioning order[start..end) around `mid` by `keys`.
+    function selectMid(order, keys, start, end, mid) {
+      let lo = start, hi = end - 1;
+      while (lo < hi) {
+        const m = (lo + hi) >>> 1;
+        const a = keys[order[lo]], b = keys[order[m]], c = keys[order[hi]];
+        const pivot = a < b ? (b < c ? b : a < c ? c : a) : (a < c ? a : b < c ? c : b);
+        let lt = lo, i = lo, gt = hi;
+        while (i <= gt) {
+          const v = keys[order[i]];
+          if (v < pivot) { const t = order[lt]; order[lt++] = order[i]; order[i++] = t; }
+          else if (v > pivot) { const t = order[i]; order[i] = order[gt]; order[gt--] = t; }
+          else i++;
+        }
+        if (mid < lt) hi = lt - 1;
+        else if (mid > gt) lo = gt + 1;
+        else return;
+      }
+    }
+    // Flat median-split 2D BVH over `n` finite boxes (ix0..iy1): O(N log N) build, strictly O(N)
+    // memory, immune to clustering and extreme aspect ratios. `trackLeaf` adds parent/live/leafOf.
+    function boxBvh(ix0, iy0, ix1, iy1, n, trackLeaf = false) {
+      const LEAF = 8, order = new Int32Array(n), cx = new Float64Array(n), cy = new Float64Array(n);
+      for (let i = 0; i < n; i++) { order[i] = i; cx[i] = ix0[i] + ix1[i]; cy[i] = iy0[i] + iy1[i]; }
+      const maxN = 4 * Math.ceil(n / LEAF) + 4;
+      const x0 = new Float64Array(maxN), y0 = new Float64Array(maxN), x1 = new Float64Array(maxN), y1 = new Float64Array(maxN);
+      const left = new Int32Array(maxN), right = new Int32Array(maxN);
+      const parent = trackLeaf ? new Int32Array(maxN).fill(-1) : null;
+      const live = trackLeaf ? new Int32Array(maxN) : null;
+      const leafOf = trackLeaf ? new Int32Array(n) : null;
+      let count = 0;
+      function build(start, end, p) {
+        let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
+        let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+        for (let k = start; k < end; k++) {
+          const i = order[k], x = cx[i], y = cy[i];
+          if (ix0[i] < lx) lx = ix0[i]; if (iy0[i] < ly) ly = iy0[i];
+          if (ix1[i] > hx) hx = ix1[i]; if (iy1[i] > hy) hy = iy1[i];
+          if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y;
+        }
+        const u = count++;
+        x0[u] = lx; y0[u] = ly; x1[u] = hx; y1[u] = hy;
+        if (trackLeaf) { parent[u] = p; live[u] = end - start; }
+        if (end - start <= LEAF) {
+          left[u] = ~start; right[u] = end;
+          if (trackLeaf) for (let k = start; k < end; k++) leafOf[order[k]] = u;
+          return u;
+        }
+        const mid = (start + end) >> 1;
+        if (cx1 > cx0 || cy1 > cy0) selectMid(order, cx1 - cx0 >= cy1 - cy0 ? cx : cy, start, end, mid);
+        left[u] = build(start, mid, u);
+        right[u] = build(mid, end, u);
+        return u;
+      }
+      build(0, n, -1);
+      return {order, x0, y0, x1, y1, left, right, parent, live, leafOf};
+    }
     // How far a closed outline crosses itself, or 0: the most by which the ends of two crossing edges pass each other.
     // Edges that only touch do not count.
     function selfCrossing(ring) {
       const n = ring.length, x = ring.map(p => p[0]), y = ring.map(p => p[1]);
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, length = 0;
-      for (let i = 0, j = n - 1; i < n; j = i++) {
-        x0 = Math.min(x0, x[i]); y0 = Math.min(y0, y[i]); x1 = Math.max(x1, x[i]); y1 = Math.max(y1, y[i]);
-        length += Math.max(Math.abs(x[i] - x[j]), Math.abs(y[i] - y[j]));
-      }
+      let length = 0;
+      for (let i = 0, j = n - 1; i < n; j = i++) length += Math.max(Math.abs(x[i] - x[j]), Math.abs(y[i] - y[j]));
       if (n < 4 || !(length > 0 && length < Infinity)) return 0;
-      // (A grid takes longer to make than a short ring takes to go through.)
-      const root = Math.sqrt(n), grid = n > 128 ? boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root) : null;
       const past = (a, b, c) => Math.abs(orient(a, b, c)) / Math.hypot(b[0] - a[0], b[1] - a[1]);
       let depth = 0;
+      const meet = (i, j, k) => {
+        const a = ring[j], b = ring[i], c = ring[(k || n) - 1], d = ring[k];
+        if (strictCrossing(a, b, c, d)) depth = Math.max(depth, Math.min(past(a, b, c), past(a, b, d), past(c, d, a), past(c, d, b)));
+      };
+      if (n <= 64) {
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const left = Math.min(x[i], x[j]), low = Math.min(y[i], y[j]), right = Math.max(x[i], x[j]), high = Math.max(y[i], y[j]);
+          for (let k = 0, m = n - 1; k < i; m = k++)
+            if (Math.min(x[k], x[m]) <= right && Math.max(x[k], x[m]) >= left && Math.min(y[k], y[m]) <= high && Math.max(y[k], y[m]) >= low) meet(i, j, k);
+        }
+        return depth;
+      }
+      const ex0 = new Float64Array(n), ey0 = new Float64Array(n), ex1 = new Float64Array(n), ey1 = new Float64Array(n);
       for (let i = 0, j = n - 1; i < n; j = i++) {
-        const left = Math.min(x[i], x[j]), low = Math.min(y[i], y[j]), right = Math.max(x[i], x[j]), high = Math.max(y[i], y[j]);
-        const meet = k => {
-          const a = ring[j], b = ring[i], c = ring[(k || n) - 1], d = ring[k];
-          if (strictCrossing(a, b, c, d)) depth = Math.max(depth, Math.min(past(a, b, c), past(a, b, d), past(c, d, a), past(c, d, b)));
-        };
-        if (grid) { grid.query(left, low, right, high, meet); grid.insert(i, left, low, right, high); }
-        else for (let k = 0, m = n - 1; k < i; m = k++)
-          if (Math.min(x[k], x[m]) <= right && Math.max(x[k], x[m]) >= left && Math.min(y[k], y[m]) <= high && Math.max(y[k], y[m]) >= low) meet(k);
+        ex0[i] = x[i] < x[j] ? x[i] : x[j]; ex1[i] = x[i] < x[j] ? x[j] : x[i];
+        ey0[i] = y[i] < y[j] ? y[i] : y[j]; ey1[i] = y[i] < y[j] ? y[j] : y[i];
+      }
+      const {order, x0, y0, x1, y1, left, right} = boxBvh(ex0, ey0, ex1, ey1, n);
+      const stack = new Int32Array(64);
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const ax0 = ex0[i], ay0 = ey0[i], ax1 = ex1[i], ay1 = ey1[i];
+        let sp = 1; stack[0] = 0;
+        while (sp) {
+          const u = stack[--sp];
+          if (x1[u] < ax0 || x0[u] > ax1 || y1[u] < ay0 || y0[u] > ay1) continue;
+          const l = left[u];
+          if (l >= 0) { stack[sp++] = right[u]; stack[sp++] = l; continue; }
+          for (let t = ~l, end = right[u]; t < end; t++) {
+            const k = order[t];
+            if (k < i && ex1[k] >= ax0 && ex0[k] <= ax1 && ey1[k] >= ay0 && ey0[k] <= ay1) meet(i, j, k);
+          }
+        }
       }
       return depth;
     }
@@ -468,7 +543,7 @@ globalThis.WaffleGeometry = (() => {
       return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
     return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
-      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, joinPath, boxPairs, selfCrossing,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, selectMid, boxBvh, boxGrid, joinPath, boxPairs, selfCrossing,
       unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
@@ -538,6 +613,63 @@ globalThis.WaffleGeometry = (() => {
   function polylineDistance(A, B, limit = Infinity) {
     if (!A || !B || A.length < 2 || B.length < 2) return Infinity;
     let best2 = limit * limit, best = limit;
+    const na = A.length - 1, nb = B.length - 1;
+    if (limit > 0 && na >= 16 && nb >= 16) {
+      // Build BVH on the shorter polyline (S) and query each segment of the longer (L): O((L + S) log S).
+      const S = na <= nb ? A : B, L = na <= nb ? B : A, ns = S.length - 1, nl = L.length - 1;
+      const sx0 = new Float64Array(ns), sy0 = new Float64Array(ns), sx1 = new Float64Array(ns), sy1 = new Float64Array(ns);
+      let ok = true;
+      for (let i = 0; i < ns; i++) {
+        const p = S[i], q = S[i + 1], px = p[0], py = p[1], qx = q[0], qy = q[1];
+        if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(qx) || !Number.isFinite(qy)) { ok = false; break; }
+        sx0[i] = px < qx ? px : qx; sx1[i] = px < qx ? qx : px;
+        sy0[i] = py < qy ? py : qy; sy1[i] = py < qy ? qy : py;
+      }
+      if (ok) for (let i = 0; i <= nl; i++) if (!Number.isFinite(L[i][0]) || !Number.isFinite(L[i][1])) { ok = false; break; }
+      if (ok) {
+        const {order, x0, y0, x1, y1, left, right} = base.boxBvh(sx0, sy0, sx1, sy1, ns);
+        const stack = new Int32Array(64), sdist = new Float64Array(64);
+        const boxDist2 = (ax0, ay0, ax1, ay1, u) => {
+          const dx = x0[u] > ax1 ? x0[u] - ax1 : ax0 > x1[u] ? ax0 - x1[u] : 0;
+          const dy = y0[u] > ay1 ? y0[u] - ay1 : ay0 > y1[u] ? ay0 - y1[u] : 0;
+          return dx * dx + dy * dy;
+        };
+        for (let i = 0; i < nl; i++) {
+          const a0 = L[i], a1 = L[i + 1];
+          const ax0 = a0[0] < a1[0] ? a0[0] : a1[0], ax1 = a0[0] < a1[0] ? a1[0] : a0[0];
+          const ay0 = a0[1] < a1[1] ? a0[1] : a1[1], ay1 = a0[1] < a1[1] ? a1[1] : a0[1];
+          const d0 = boxDist2(ax0, ay0, ax1, ay1, 0);
+          if (d0 > best2) continue;
+          let sp = 1; stack[0] = 0; sdist[0] = d0;
+          while (sp) {
+            const u = stack[--sp], d = sdist[sp];
+            if (d > best2) continue;
+            const l = left[u];
+            if (l < 0) {
+              for (let t = ~l, end = right[u]; t < end; t++) {
+                const j = order[t];
+                const dx = sx0[j] > ax1 ? sx0[j] - ax1 : ax0 > sx1[j] ? ax0 - sx1[j] : 0;
+                const dy = sy0[j] > ay1 ? sy0[j] - ay1 : ay0 > sy1[j] ? ay0 - sy1[j] : 0;
+                if (dx * dx + dy * dy > best2) continue;
+                const b0 = S[j], b1 = S[j + 1];
+                const d2 = base.segmentDistanceSquared(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]);
+                if (d2 < best2) { best2 = d2; if (d2 === 0) return 0; best = Math.sqrt(d2); }
+              }
+              continue;
+            }
+            const r = right[u], dl = boxDist2(ax0, ay0, ax1, ay1, l), dr = boxDist2(ax0, ay0, ax1, ay1, r);
+            if (dl <= dr) {
+              if (dr <= best2) { stack[sp] = r; sdist[sp++] = dr; }
+              if (dl <= best2) { stack[sp] = l; sdist[sp++] = dl; }
+            } else {
+              if (dl <= best2) { stack[sp] = l; sdist[sp++] = dl; }
+              if (dr <= best2) { stack[sp] = r; sdist[sp++] = dr; }
+            }
+          }
+        }
+        return best;
+      }
+    }
     for (let i = 1; i < A.length; i++) {
       const a0 = A[i - 1], a1 = A[i];
       const ax0 = a0[0] < a1[0] ? a0[0] : a1[0], ax1 = a0[0] < a1[0] ? a1[0] : a0[0];
@@ -717,31 +849,21 @@ globalThis.WaffleGeometry = (() => {
     const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
     const pts = new Array(n), xs = new Float64Array(n), ys = new Float64Array(n);
     const prev = new Int32Array(n), next = new Int32Array(n), alive = new Uint8Array(n);
-    let minGX = Infinity, minGY = Infinity, maxGX = -Infinity, maxGY = -Infinity;
+    let finite = true;
     for (let i = 0; i < n; i++) {
       const p = points[reverse ? n - 1 - i : i];
       pts[i] = p; xs[i] = p[0]; ys[i] = p[1];
       prev[i] = i ? i - 1 : n - 1; next[i] = i + 1 < n ? i + 1 : 0; alive[i] = 1;
-      if (p[0] < minGX) minGX = p[0]; if (p[0] > maxGX) maxGX = p[0];
-      if (p[1] < minGY) minGY = p[1]; if (p[1] > maxGY) maxGY = p[1];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) finite = false;
     }
-    // Uniform spatial grid for large rings turns O(N³) ear clipping into O(N) expected time
-    // while checking every remaining vertex inside the ear's AABB (exact even for slit/bridge rings).
-    let dim = 0, invX = 0, invY = 0, head = null, link = null;
-    if (n > 32 && maxGX > minGX && maxGY > minGY) {
-      const d = Math.min(64, Math.ceil(Math.sqrt(n)));
-      const ix = (d - 1e-9) / (maxGX - minGX), iy = (d - 1e-9) / (maxGY - minGY);
-      if (Number.isFinite(ix) && Number.isFinite(iy) && ix > 0 && iy > 0) {
-        dim = d; invX = ix; invY = iy;
-        head = new Int32Array(dim * dim); head.fill(-1); link = new Int32Array(n);
-        for (let i = 0; i < n; i++) {
-          const cx = Math.max(0, Math.min(dim - 1, Math.floor((xs[i] - minGX) * invX)));
-          const cy = Math.max(0, Math.min(dim - 1, Math.floor((ys[i] - minGY) * invY)));
-          const cell = cy * dim + cx;
-          link[i] = head[cell]; head[cell] = i;
-        }
-      }
-    }
+    // Median-split 2D BVH with per-node live counts keeps ear clipping O(N log N) even on dense
+    // clustered BGA / slit-bridged pours inside a large board while checking the exact remaining vertices.
+    const bvh = n > 32 && finite ? base.boxBvh(xs, ys, xs, ys, n, true) : null;
+    const stack = bvh ? new Int32Array(64) : null;
+    const dropVert = k => {
+      alive[k] = 0;
+      if (bvh) for (let u = bvh.leafOf[k]; u >= 0; u = bvh.parent[u]) bvh.live[u]--;
+    };
     const triangles = [];
     let covered = 0, remaining = n, cur = 0, scanned = 0, flat = -1, convex = -1;
     while (remaining > 3) {
@@ -758,25 +880,26 @@ globalThis.WaffleGeometry = (() => {
         const y0 = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
         const y1 = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
         let occupied = false;
-        if (head) {
-          const gx0 = Math.max(0, Math.min(dim - 1, Math.floor((x0 - minGX) * invX)));
-          const gx1 = Math.max(0, Math.min(dim - 1, Math.floor((x1 - minGX) * invX)));
-          const gy0 = Math.max(0, Math.min(dim - 1, Math.floor((y0 - minGY) * invY)));
-          const gy1 = Math.max(0, Math.min(dim - 1, Math.floor((y1 - minGY) * invY)));
-          outer: for (let gy = gy0; gy <= gy1; gy++) {
-            const row = gy * dim;
-            for (let gx = gx0; gx <= gx1; gx++) {
-              for (let k = head[row + gx]; k >= 0; k = link[k]) {
-                if (!alive[k] || k === pi || k === cur || k === ni) continue;
-                const px = xs[k], py = ys[k];
-                if (px < x0 || px > x1 || py < y0 || py > y1) continue;
-                const p = pts[k];
-                if (!sameCorner(p, a) && !sameCorner(p, b) && !sameCorner(p, c) &&
-                    turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0) {
-                  occupied = true; break outer;
-                }
+        if (bvh) {
+          const {order, x0: bx0, y0: by0, x1: bx1, y1: by1, left, right, live} = bvh;
+          let sp = 1; stack[0] = 0;
+          while (sp) {
+            const u = stack[--sp];
+            if (!live[u] || bx1[u] < x0 || bx0[u] > x1 || by1[u] < y0 || by0[u] > y1) continue;
+            const l = left[u];
+            if (l >= 0) { stack[sp++] = right[u]; stack[sp++] = l; continue; }
+            for (let t = ~l, end = right[u]; t < end; t++) {
+              const k = order[t];
+              if (!alive[k] || k === pi || k === cur || k === ni) continue;
+              const px = xs[k], py = ys[k];
+              if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+              const p = pts[k];
+              if (!sameCorner(p, a) && !sameCorner(p, b) && !sameCorner(p, c) &&
+                  turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0) {
+                occupied = true; break;
               }
             }
+            if (occupied) break;
           }
         } else {
           for (let k = next[ni]; k !== pi; k = next[k]) {
@@ -792,7 +915,7 @@ globalThis.WaffleGeometry = (() => {
         if (!occupied) {
           triangles.push([a, b, c]);
           if (requireCoverage) covered += winding;
-          next[pi] = ni; prev[ni] = pi; alive[cur] = 0; remaining--;
+          next[pi] = ni; prev[ni] = pi; dropVert(cur); remaining--;
           cur = pi; scanned = 0; flat = -1; convex = -1; cut = true;
         }
       }
@@ -804,7 +927,7 @@ globalThis.WaffleGeometry = (() => {
           if (pick < 0) return requireCoverage ? null : triangles;
           const ppi = prev[pick], pni = next[pick];
           if (pick !== flat) triangles.push([pts[ppi], pts[pick], pts[pni]]);
-          next[ppi] = pni; prev[pni] = ppi; alive[pick] = 0; remaining--;
+          next[ppi] = pni; prev[pni] = ppi; dropVert(pick); remaining--;
           cur = ppi; scanned = 0; flat = -1; convex = -1;
         }
       }

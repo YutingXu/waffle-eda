@@ -343,15 +343,41 @@ globalThis.WaffleEditSummary = (() => {
     });
   }
   function index(spec) {
-    const none = Object.freeze([]), keysOf = (item, doc, defs) => { let out = none; spec.keys(item, doc, defs, k => { if (out === none) out = [k]; else if (!out.includes(k)) out.push(k); }); return out; };
+    const none = Object.freeze([]), keysOf = (item, doc, defs) => {
+      let out = none, seen = null;
+      spec.keys(item, doc, defs, k => {
+        if (out === none) { out = [k]; return; }
+        if (seen) { if (!seen.has(k)) { seen.add(k); out.push(k); } return; }
+        if (out.includes(k)) return;
+        out.push(k);
+        if (out.length === 8) seen = new Set(out);
+      });
+      return out;
+    };
     const get = (st, doc, key) => { const list = st.lists.get(key); if (!list || !st.loose.has(key)) return list || none; const want = new Set(list), out = doc.items.filter(i => want.has(i)); st.lists.set(key, out); st.loose.delete(key); return out; };
     return docCache(spec, (st, S, doc, defs) => {
+      const bulk = S.objects.size > 8;
+      let docSet = null;
+      const dropByKey = bulk ? new Map() : null, addByKey = bulk ? new Map() : null;
       for (const [id, o] of S.objects) {
         const old = o.was ? st.byId.get(o.was.id) : undefined, now = o.now ? o.live : null, before = old ? st.keys.get(old) : none, after = now ? keysOf(now, doc, defs) : none;
         if (old === now && before.length === after.length && before.every((k, n) => k === after[n])) continue;
-        if (old && now && old !== now && doc.items.includes(old)) return false;
-        if (old) { for (const k of before) { const l = st.lists.get(k), at = l ? l.indexOf(old) : -1; if (at >= 0 && l.length > 1) l.splice(at, 1); else if (at >= 0) { st.lists.delete(k); st.loose.delete(k); } } st.byId.delete(o.was.id); st.keys.delete(old); }
-        if (now && after.length) { if (st.byId.has(id)) return false; for (const k of after) { const l = st.lists.get(k); if (l) { l.push(now); st.loose.add(k); } else st.lists.set(k, [now]); } st.byId.set(id, now); st.keys.set(now, after); }
+        if (old && now && old !== now && (bulk ? (docSet ??= new Set(doc.items)).has(old) : doc.items.includes(old))) return false;
+        if (old) {
+          if (bulk) for (const k of before) addSet(dropByKey, k, old);
+          else for (const k of before) { const l = st.lists.get(k), at = l ? l.indexOf(old) : -1; if (at >= 0 && l.length > 1) l.splice(at, 1); else if (at >= 0) { st.lists.delete(k); st.loose.delete(k); } }
+          st.byId.delete(o.was.id); st.keys.delete(old);
+        }
+        if (now && after.length) {
+          if (st.byId.has(id)) return false;
+          if (bulk) for (const k of after) { let a = addByKey.get(k); if (!a) addByKey.set(k, a = []); a.push(now); }
+          else for (const k of after) { const l = st.lists.get(k); if (l) { l.push(now); st.loose.add(k); } else st.lists.set(k, [now]); }
+          st.byId.set(id, now); st.keys.set(now, after);
+        }
+      }
+      if (bulk) {
+        for (const [k, gone] of dropByKey) { const l = st.lists.get(k); if (!l) continue; const kept = l.filter(x => !gone.has(x)); if (kept.length) st.lists.set(k, kept); else { st.lists.delete(k); st.loose.delete(k); } }
+        for (const [k, added] of addByKey) { const l = st.lists.get(k); if (l) { for (const item of added) l.push(item); st.loose.add(k); } else { st.lists.set(k, added); if (added.length > 1) st.loose.add(k); } }
       }
       return true;
     }, (doc, defs, store, project, at) => {
