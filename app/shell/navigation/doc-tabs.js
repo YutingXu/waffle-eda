@@ -141,7 +141,7 @@ globalThis.WaffleDocTabs = (() => {
   async function ask(title, lost, rows = [], boxes = []) {
     const el = (tag, text, cls) => { const n = D().createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
     const body = [el("p", lost), ...rows];
-    if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
+    if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "ui-section-note"));
     let choice = null;
     const one = !boxes.length;
     const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
