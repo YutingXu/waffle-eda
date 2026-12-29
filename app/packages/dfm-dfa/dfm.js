@@ -710,7 +710,8 @@ globalThis.WaffleDFM = (() => {
   }
   // Limits for a board: those of its recorded preset or profile, else of the job set's preset, else of the preset nearest
   // its copper count: the vendor's of the job set, or without one any, and then `instead` says so in the words every host
-  // shows beside the result. Null when that vendor has none.
+  // shows beside the result, and `skipped` what a check says that is not made against another fab's limits. Null when that
+  // vendor has none.
   function limitsFor(project, doc, set) {
     const FP = globalThis.WaffleFabPresets;
     if (!FP) return null;
@@ -723,11 +724,12 @@ globalThis.WaffleDFM = (() => {
     const p = FP.nearest(doc, n, vendor);
     if (!p) return null;
     const L = FP.limits(p.id), own = fabOf(doc), board = doc.name || "The board";
+    if (!vendor && own) L.skipped = noLimits(own);
     if (!vendor) L.instead = own ? "Waffle has no DFM limits for " + own + ", the fab profile of " + (doc.name || "the board") + ". The board was checked against " + p.name + " instead."
       : board + " has no fab profile. The board was checked against " + p.name + ", the nearest for its layer count. Design › Fab profiles… sets one.";
     return L;
   }
-  const fabOf = doc => doc?.fabProfile?.name || doc?.fabPreset?.name || null;
+  const fabOf = doc => doc?.fabProfile?.name || doc?.fabPreset?.name || null, noLimits = fab => "Waffle has no DFM limits for " + fab + ". Not checked.";
   function releaseGate(project, set, check) {
     set ??= {};
     if (set.gates?.dfm === false) return null;
@@ -751,8 +753,8 @@ globalThis.WaffleDFM = (() => {
       for (const i of r.issues) items.push(A().units.record({text: [i.title + ": ", i.said?.text || i.text, artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""],
         level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}}, "text"));
     }
-    const none = without.size ? "Waffle has no DFM limits for " + [...without].join(", ") + "." : "", label = "Manufacturability (DFM)";
-    if (!names.size) return none ? check("dfm", label, "skip", none + " Not checked.") : null;
+    const none = without.size ? noLimits([...without].join(", ")) : "", label = "Manufacturability (DFM)";
+    if (!names.size) return none ? check("dfm", label, "skip", none) : null;
     const presets = [...names].join(", ");
     const summary = counts.error ? counts.error + " DFM error" + (counts.error === 1 ? "" : "s") + (counts.warning ? ", " + counts.warning + " warning" + (counts.warning === 1 ? "" : "s") : "") + " against " + presets + "."
       : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + presets + ")." : "No DFM problems against " + presets + ".";
