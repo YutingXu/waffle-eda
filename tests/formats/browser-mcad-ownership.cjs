@@ -34,12 +34,12 @@ async function ownership(browser) {
       // Both boards have proposal p1. Complete the animation only after switching.
       globalThis.WaffleMotion = {enabled: () => true, duration: () => 100, animate: o => { finish = o.done; }};
       WaffleMCADPanel.toggle(true);
-      check(/Changed here since the import/.test(document.querySelector(".mcad-meta").textContent), "a local edit under a pending proposal is not pointed out");
-      const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click();
+      check(/Changed here since the import/.test(document.querySelector(".mcad-row .ui-row-detail").textContent), "a local edit under a pending proposal is not pointed out");
+      const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => [b.textContent, b.ariaLabel].includes(label)).click();
       click("Accept");
       active = right;
       finish();
-      click("Reject All");
+      click("Reject all");
       check(WaffleMCAD.pending(board(right)).length === 1 && revision === 0, "stale row changed the second board");
       active = left;
       click("Accept"); finish();

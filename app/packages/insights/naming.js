@@ -295,7 +295,7 @@ globalThis.WaffleNaming = (() => {
 
     // Try a name: the first thing to reach for when a suggestion or hint surprises you.
     {
-      const s = el("div", null, "nm-try"), lab = el("label", null, "nm-try-row"), field = el("input", null, "nm-try-input"), res = el("p", null, "nm-try-out");
+      const s = el("div", null, "nm-try"), lab = el("label", null, "nm-try-row"), field = el("input", null, "nm-try-input ui-field"), res = el("p", null, "nm-try-out");
       field.type = "text"; field.autocomplete = "off"; field.spellcheck = false; field.placeholder = t("naming.try_placeholder"); field.value = st.tryText; field.setAttribute("aria-label", t("naming.try"));
       res.setAttribute("aria-live", "polite");
       const say = () => {

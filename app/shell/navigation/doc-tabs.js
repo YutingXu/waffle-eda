@@ -36,7 +36,7 @@ globalThis.WaffleDocTabs = (() => {
     "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
     "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
     "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
-    "tabs.one_file": "Saving writes the project file, with the changes in every document.", "tabs.none_saved": "Every open document has unsaved changes."});
+    "tabs.one_file": "Saving writes the whole project file, so changes in documents that stay open are saved too.", "tabs.none_saved": "Every open document has unsaved changes."});
   const t = (k, a) => globalThis.WaffleI18n?.t?.(k, a) ?? k;
 
   function pick(cmd, id, ids, kindOf = () => "", saved = () => false) {

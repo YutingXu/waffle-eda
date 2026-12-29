@@ -304,7 +304,7 @@ globalThis.WafflePrint = (() => {
     }
     return s;
   }
-  function svg(w, h, list, o = {}) {
+  function svg(w, h, list, o = {}) { // o.minStroke: the thinnest line drawn, for a preview; a printed page keeps its own.
     const defs = [], body = [], ids = new Map(), mathGlyphs = new Set(), faces = new Map();
     let clip = null, depth = 0;
     const clipId = c => {
@@ -335,7 +335,7 @@ globalThis.WafflePrint = (() => {
         continue;
       }
       body.push("<path d=\"" + svgPath(op.d) + "\"" + (op.fill ? " fill=\"" + css(op.c) + "\"" + (op.eo ? " fill-rule=\"evenodd\"" : "")
-        : " fill=\"none\" stroke=\"" + css(op.c) + "\" stroke-width=\"" + N(op.w) + "\"" + (op.cap !== "butt" ? " stroke-linecap=\"" + op.cap + "\"" : "") +
+        : " fill=\"none\" stroke=\"" + css(op.c) + "\" stroke-width=\"" + N(Math.max(op.w, o.minStroke || 0)) + "\"" + (op.cap !== "butt" ? " stroke-linecap=\"" + op.cap + "\"" : "") +
           (op.join !== "miter" ? " stroke-linejoin=\"" + op.join + "\"" : "") + (op.dash ? " stroke-dasharray=\"" + op.dash.map(N).join(" ") + "\"" : "")) + alpha + "/>");
     }
     body.push("</g>".repeat(depth));

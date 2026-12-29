@@ -407,10 +407,10 @@ globalThis.WaffleMessages = (() => {
     panel.dataset.printTarget = ""; panel.addEventListener("atrium-print", e => {e.stopPropagation(); printReport(e.detail?.mode === "pdf" ? "pdf" : "print");});
     const grip = el("div", null, "msg-grip"); grip.setAttribute("aria-hidden", "true");
     const head = el("header", null, "msg-head ui-toolbar ui-toolbar-actions"), heading = el("h2", "Messages"), context = el("span", null, "msg-context"); head.dataset.table = "";
-    const tabs = el("div", null, "msg-filters msg-tabs ui-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Messages view");
+    const tabs = el("div", null, "msg-filters msg-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Messages view");
     const tab = {};
     for (const [v, label] of [["problems", "Problems"], ["log", "Log"]]) {
-      const b = button(label, () => setView(v), "msg-filter msg-tab ui-tab"); b.dataset.size = "sm"; b.setAttribute("role", "tab"); b.id = "msg-tab-" + v; tab[v] = b; tabs.append(b);
+      const b = button(label, () => setView(v), "msg-tab ui-tab"); b.setAttribute("role", "tab"); b.id = "msg-tab-" + v; tab[v] = b; tabs.append(b);
     }
     tabs.addEventListener("keydown", e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

@@ -227,8 +227,9 @@ async function browseExtensions(browser) {
     await d.getByText("Waffle samples · 1 extension", {exact:true}).waitFor();
     await d.getByText("Loaded waffle-samples.json. Choose each package file to install; it is checked against the index.").waitFor();
     for (const label of ["SHA-256", "Package", "Signature"]) await d.locator(".ui-prop-row", {hasText:label}).first().waitFor();
-    // Install from file… is a start utility acting on the selected package; it installs through the consent prompt.
-    const install = button(d.locator(".ui-split-foot-start"), "Install from file…");
+    // Install from file… is the main action on the selected package, beside a plain Close; it installs through the consent prompt.
+    const install = button(d, "Install from file…");
+    assert.deepEqual(await d.locator('.ui-split-foot [data-variant="primary"]').allTextContents(), ["Install from file…"]);
     await choose(page, install, {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
     const prompt = dialog(page, "Install Silkscreen Label Generator?");
     await button(prompt, "Install").click();

@@ -205,8 +205,13 @@ require("../support/async-suite.cjs")(async () => {
       const enter = async name => { await footer(d).getByRole("button", {name, exact: true}).focus(); await page.keyboard.press("Enter"); };
       await enter("Run checks"); assert.equal(await page.evaluate(() => document.activeElement === K.dialog), true, "the keyboard waits on the dialog"); await d.getByText(/Pre-flight passed|Fix or give a reason/).first().waitFor({timeout: 60000}); assert.equal(await at(), "Run checks");
       await d.getByRole("tab", {name: /Pre-flight/}).click(); await shot("release-checks");
-      const said = await d.locator(".ui-section .ui-list .ui-row-title").evaluateAll(all => all.map(t => getComputedStyle(t).textDecorationLine));
+      const said = await d.locator(".rel-pre .ui-list .ui-row-title").evaluateAll(all => all.map(t => getComputedStyle(t).textDecorationLine));
       assert.ok(said.length && said.every(line => line === "none"), "what a check found reads as it is, not struck through as gone: " + said);
+      // What a check found is inside its own row: the row opens and closes it, by the keyboard too, and nothing else stands between two checks.
+      const held = d.locator(".rel-check[aria-expanded]").first(); assert.ok(await held.count()); await held.focus();
+      const items = () => held.evaluate(row => { const n = []; for (let r = row.nextElementSibling; r && !r.matches(".rel-check"); r = r.nextElementSibling) n.push(r.matches(".ui-tree-row") && !r.hidden); return n; });
+      await page.keyboard.press("ArrowRight"); if (!(await items())[0]) await page.keyboard.press("ArrowRight"); assert.ok((await items()).length && (await items()).every(Boolean)); await shot("release-items");
+      await held.focus(); await page.keyboard.press("ArrowLeft"); assert.ok((await items()).every(shown => !shown)); assert.equal(await held.getAttribute("aria-expanded"), "false");
       for (const why of await d.getByRole("button", {name: "Override…"}).all()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
       await page.evaluate(() => { K.slow = 6000; });
       await enter("Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("release-progress"); assert.equal(await at(), "Cancel");
@@ -220,10 +225,13 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => { K.slow = 0; K.dialog = WaffleReleaseUI.open(K.ctx, {tab: "preflight"}); });
       await d.getByText(/Fix or give a reason|Pre-flight passed/).first().waitFor({timeout: 60000});
       while (await d.getByRole("button", {name: "Override…"}).count()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
-      await press(d, "Release"); await status.getByText(/^Released .*, not saved yet\. .*Save the package below\.$/).waitFor({timeout: 60000}); await shot("release-done");
-      const save = d.getByRole("button", {name: "Save package (.zip)"}); assert.equal(await at(), "Save package (.zip)");
+      await press(d, "Release"); await status.getByText(/^Released .*, not saved yet\. .*Save the package\.$/).waitFor({timeout: 60000}); await shot("release-done");
+      // The main button is the next step: saving the package, and Release again once it is saved.
+      const main = () => d.locator('button[data-variant="primary"]').allTextContents(), save = d.getByRole("button", {name: "Save package…"}); assert.equal(await at(), "Save package…"); assert.deepEqual(await main(), ["Save package…"]);
       assert.ok(await save.evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the package's Save is in view");
-      await save.click(); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); await d.getByText("Save single files (for upload forms)").click(); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
+      await save.focus(); await save.evaluate(b => { b.click(); b.click(); }); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); assert.deepEqual(await main(), ["Release"]);
+      assert.deepEqual([await at(), await page.evaluate(() => K.saved.length)], ["Close", 1], "two presses save the package once, and the keyboard stays in the footer");
+      await d.getByRole("region", {name: "Released packages"}).getByRole("treeitem").first().press("Enter"); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
       const r = await page.evaluate(() => ({saved: K.saved, record: WaffleRelease.list(WaffleNavHost.project()).at(-1).packages[0].files}));
       assert.match(r.saved[0][0], /\.zip$/); assert.equal(r.saved[1][1], r.record.find(f => /README/.test(f.path)).sha256, "a single file is its own bytes, not the archive's");
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});

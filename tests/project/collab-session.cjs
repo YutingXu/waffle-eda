@@ -394,7 +394,7 @@ require("../support/async-suite.cjs")(async () => {
   Live.leave(true);
   await globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
   const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session");
-  await joinButton.onclick({stopPropagation() {}});
+  joinButton.click(); await until(() => prefs.get("collab.relay") === "wss://collab.example.org");
   assert.equal(prefs.get("collab.relay"), "wss://collab.example.org");
   assert.equal(JSON.parse(stored.get("atrium.collab.hostToken")).name, "Alice");
   assert.ok(![...prefs.keys()].some(k => /host/i.test(k)), "the host token is not a preference (N5)");
@@ -413,7 +413,7 @@ require("../support/async-suite.cjs")(async () => {
   const joinField = [...document.querySelectorAll("dialog[open] textarea")][0];
   joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
   assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/);
-  await [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session").onclick({stopPropagation() {}});
+  [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session").click(); await until(() => document.querySelector("dialog[open] .ui-prop-error"));
   const refused = document.querySelector("dialog[open] .ui-prop-error");
   assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row"), "a reply pasted into Join is explained under the field, nothing connects");
   for (const d of document.querySelectorAll("dialog[open]")) d.close();

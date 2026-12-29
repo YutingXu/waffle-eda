@@ -30,7 +30,7 @@
 
 /* Pre-flight: an override's reason field under its check. */
 .rel-pre {display:flex;flex-direction:column;gap:var(--s-12)}
-.rel-override {display:flex;align-items:center;gap:var(--s-8);padding-block:var(--s-4)}
+.rel-override {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-4) var(--s-8) var(--s-4) 40px}
 .rel-override > .ui-field-with {flex:1 1 auto}
 
 /* Thumbnails (release-preview.js) */
