@@ -75,12 +75,13 @@ namespace Waffle.Windows.Tests
                 }
                 bool creating = args[3] == "create", openReadOnly = args[3] == "open-readonly";
                 if (creating) Directory.CreateDirectory(args[1]);
-                ui.Saves.Enqueue(args[1]);
+                // A child is opened from the manifest that the case names: its folder may hold a second one.
+                ui.Saves.Enqueue(args[3] == "folderOpenChild" ? Path.Combine(args[1], args[2]) : args[1]);
                 var choose = new Map { ["action"] = "chooseProjectFolder", ["mode"] = creating ? "create" : "open" };
                 if (creating) choose["name"] = args[2];
                 if (openReadOnly) choose["readOnly"] = true;
                 var chosen = Send(choose);
-                if (creating || args[3] == "open" || !(chosen.TryGetValue("result", out var opened) && opened is Map)) return Answer(chosen);
+                if (creating || args[3] == "open" || chosen.TryGetValue("error", out var refused) && refused != null || !(chosen.TryGetValue("result", out var opened) && opened is Map)) return Answer(chosen);
                 var grant = ((Map)opened)["grant"];
                 var request = Json.Parse(Console.In.ReadToEnd()) as Map ?? new Map();
                 if (openReadOnly)
