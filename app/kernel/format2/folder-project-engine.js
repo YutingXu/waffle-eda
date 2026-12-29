@@ -6,7 +6,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WaffleFolderProjectEngine = (() => {
   const Host = globalThis.WaffleKernelHost;
   const utf8 = new TextEncoder();
-  const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib"};
+  const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib", block: ".wblock"};
   const KINDS = Object.keys(DIR);
   const documentKeys = ["board", "sheet", "docId", "documentId"];
   const ownerReferenceKey = new RegExp('"(?:' + [...documentKeys, "sha256"].join("|") + ')":');
@@ -23,7 +23,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     return globalThis.WaffleBase64.decode(record.data);
   }
   const dataOf = globalThis.WaffleBase64.encode;
-  const isDoc = kind => KINDS.includes(kind) && kind !== "library";
+  const isDoc = kind => KINDS.includes(kind) && kind !== "library" && kind !== "block";
   // A step names what only an earlier worker held (folder-project.js projectWorker). worker-restarted: its operation has
   // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
   const replaced = code => Object.assign(Error("The project worker restarted during this step. Try again."),{code});
@@ -219,12 +219,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
       let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
-        if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
+        const isBlock = ref.kind === "block";
+        if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name && !isBlock)
           throw Error(refused);
-        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = staging();
+        const own = change.put.map(editItem), whole = change.owner && !isBlock && wholeDocument(change,own), put = whole?.items ?? own, state = staging();
         const previous = held ?? item;
         // (Nor who took out what only the disk has: it stays.)
-        const patch = editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);
+        const patch = isBlock ? model.blockEdits(previous.file, change.owner, {state,blobs:change.blobs}) : editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);
         if (state.models.size) throw Error(refused);
         for (const row of put) if (row.kind === "image" && !row.asset) inline.set(row.id,row);
         const conflicts = [...patch.put.map(r => r.id), ...patch.remove].filter(id =>
@@ -248,18 +249,38 @@ globalThis.WaffleFolderProjectEngine = (() => {
     // What an edit writes beside its own file: pictures and 3D models.
     const staging = () => ({payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false});
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
-    function editDocument(base, change, state, put = change.put.map(editItem)) {
+    // Objects the editor put before others, or in another order, get position keys between those around them there.
+    // runs: [object before, the edited objects in their order, object after], for each place (folder-project.js runsOf).
+    function editDocument(base, change, state, put) {
+      const edits = documentRows(base,change,state,put);
+      if (!change.runs) return edits;
+      const {file} = base, rows = new Map(edits.put.map(row => [row.id,row])), order = id => id === null ? null : file.get(id)?.order;
+      let {runs} = change;
+      // (Two changes merged outside Waffle can have one key for two objects, with none between them: the list is ordered whole.)
+      if (runs.some(([before,,after]) => order(before) >= order(after))) {
+        const placed = new Set(runs.flatMap(([,ids]) => ids)), behind = new Map(runs), ids = [...behind.get(null) || []];
+        for (const {id} of model.documentWithDependencies(file,{}).owner.items) if (!placed.has(id)) ids.push(id,...behind.get(id) || []);
+        runs = [[null,ids,null]];
+      }
+      for (const [before,ids,after] of runs)
+        for (const [id,key] of model.orderKeys(ids,order,{before:order(before),after:order(after),tail:file.tailOrder})) {
+          const row = rows.get(id) ?? file.get(id);
+          if (row && row.order !== key) rows.set(id,{...row,order:key});
+        }
+      return {...edits,put:[...rows.values()]};
+    }
+    function documentRows(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
       if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
       if (change.owner) {
         // A document that comes back whole can differ from the saved one: another draft's, say.
         const {items,...fields} = wholeDocument(change,put), here = new Set(items.map(item => item.id));
         const gone = model.documentWithDependencies(base.file,{}).owner.items.map(item => item.id).filter(id => !here.has(id));
-        const edits = model.documentEdits(base.file, fields, {put:items,remove:gone,settings:true,copperBases:change.copperBases,state});
+        const edits = model.documentEdits(base.file, fields, {put:items,remove:gone,settings:true,copperBases:change.copperBases,state,blobs:change.blobs});
         return {...edits,put:edits.put.filter(row => JSON.stringify(row) !== JSON.stringify(base.file.get(row.id)))};
       }
       return model.documentEdits(base.file, doc, {put,remove:change.remove,tableCells:change.tableCells,settings:!!change.settings,
-        copperBases:change.copperBases,state});
+        copperBases:change.copperBases,state,blobs:change.blobs});
     }
     const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
     function write(path, expected, file, edits) {
@@ -272,16 +293,20 @@ globalThis.WaffleFolderProjectEngine = (() => {
       for (const id of change.remove || []) items.delete(id);
       for (const item of put) items.set(item.id,item);
       for (const [id,copperBasis] of change.copperBases || []) if (items.has(id)) items.set(id,{...items.get(id),copperBasis});
-      return {...change.owner,...change.settings,items:[...items.values()]};
+      const inOrder = change.runs?.flatMap(([,ids]) => ids).map(id => items.get(id)).filter(Boolean);
+      return {...change.owner,...change.settings,items:inOrder ?? [...items.values()]};
     }
     function convertOwner(change,state,put) {
-      const factory = change.kind === "library" ? model.createLibrary : model.createDocument;
+      const options = {state,blobs:change.blobs};
       if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
-      if (change.kind === "library") return factory(change.owner,{state});
+      if (change.kind === "library") return model.createLibrary(change.owner,options);
       // (An edit of a listed document names the saved copy the worker held when it was captured.)
       if (!change.owner) throw members.has(change.id) ? replaced("worker-restarted") : Error("Read the new document before saving it.");
-      return factory(wholeDocument(change,put),{state});
+      if (change.kind === "block") return model.createBlock(change.owner,change.id,options);
+      return model.createDocument(wholeDocument(change,put),options);
     }
+    // A manifest row as the index of members has it (applyManifest).
+    const asMember = row => ({...row,name:row.name ?? stem(row.path),kind:row.docKind || (row.kind === "layoutBlock" ? "block" : row.kind)});
     function appendOrder(tail) { return (tail || "") + "V"; }
     const rawPath = (id,kind,name) => kind === "library" ? "libraries/" + filename(id,kind) : filename(name,kind);
     function parseNativeCopy({id,kind,bytes}) {
@@ -382,12 +407,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (paths.some(path => codec.pathKey(path) === codec.pathKey(filename(name,kind)))) name = model.pathStem(model.pathPool(paths)("",name,DIR[kind]),DIR[kind]);
         }
         const renamed = !!ref && isDoc(kind) && ref.name !== name;
-        const path = renamed ? ref.path.slice(0, ref.path.length - basename(ref.path).length) + filename(name, kind) :
+        // (A layout block keeps the path it was first saved to.)
+        const path = kind === "block" && !ref ? model.pathPool([manifest.path,...[...members.values(),...membership].map(row => row.path)])("libraries/",name,DIR.block) : renamed ? ref.path.slice(0, ref.path.length - basename(ref.path).length) + filename(name, kind) :
           ref ? ref.path : kind === "library" ? "libraries/" + filename(change.id, kind) : filename(name, kind);
         if (!base || renamed) {
           const old = ref && manifest.file.get(ref.id);
           tail ??= manifest.file.tailOrder;
-          membership.push({...old, kind: isDoc(kind) ? "document" : "library", id: change.id,
+          membership.push({...old, kind: isDoc(kind) ? "document" : kind === "block" ? "layoutBlock" : "library", id: change.id,
             ...(isDoc(kind) ? {docKind: kind} : {}), name, path, order:old?.order || (tail = appendOrder(tail))});
         }
         let result = null, file, schematicEdits;
@@ -397,8 +423,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
         else {
           if (base.upgrade) codec.checkMemberVersion(manifest.file, base.upgrade);
           const editing = base.upgrade ? {...base, file:base.upgrade} : base;
-          if (kind === "library" && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
-          const edits = kind === "library" ? model.libraryEdits(editing.file, change.owner, {state:encoded}) : editDocument(editing,change,encoded,put);
+          if (!isDoc(kind) && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
+          const edits = isDoc(kind) ? editDocument(editing,change,encoded,put) :
+            (kind === "block" ? model.blockEdits : model.libraryEdits)(editing.file,change.owner,{state:encoded,blobs:change.blobs});
           if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
           result = codec.applyDelta(editing.file, edits);
           if (base.upgrade) {
@@ -472,6 +499,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (next.path === gone.path) next.expected = gone.expected;
         else targets.splice(targets.indexOf(next), 0, gone);
       }
+      // The lists a member came into before the end, or moved in, in the order the editor has them. Members it has not
+      // read are not among them and keep their places.
+      for (const ids of message.lists || []) for (const [id,order] of model.orderKeys(ids,id => manifest.file.get(id)?.order,{tail:manifest.file.tailOrder})) {
+        const row = membership.find(row => row.id === id);
+        if (row) row.order = order;
+        else if (members.has(id) && manifest.file.get(id).order !== order) membership.push({...manifest.file.get(id),order});
+      }
       const importChanges = new Map(message.importIndexes?.map(ref => [ref.id, ref]));
       const detached = [];
       if (message.importIndexes) {
@@ -540,7 +574,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         total + (entry.data?.length || 0) + (entry.splice?.edits || []).reduce((n,row)=>n+utf8.encode(row.insert).length,0), 0);
       for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) stagedBytes += assetRef.byteLength;
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
-      return {token,plan,membership,dropped,upgraded,revisionPacks:newPacks,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
+      return {token,plan,membership:membership.map(asMember),dropped,upgraded,revisionPacks:newPacks,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
@@ -550,7 +584,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       drafts.delete(token);
       for (const scope of next.drawn || []) newIds.delete(scope);
       for (const id of [...next.dropped,...next.detached]) { saved.delete(id); members.delete(id); }
-      for (const r of next.membership) members.set(r.id, {...r, kind: r.docKind || r.kind});
+      for (const r of next.membership) members.set(r.id, asMember(r));
       for (const r of next.imports) members.set(r.id,{...r,kind:"import-index"});
       for (const [hash,{ref}] of next.assets) grantedAssets.set(hash,ref);
       for (const ref of next.packs) grantedAssets.set(ref.sha256,ref); // a written pack is kept by the next save as read
