@@ -371,8 +371,8 @@ globalThis.WafflePartBody = (() => {
     }
     const box = [x0, y0, x1, y1];
     const numRows = Math.min(4096, Math.max(8, n >> 2)), invSpan = y1 > y0 ? (numRows - 1) / (y1 - y0) : Infinity;
-    if (n <= 32 || !Number.isFinite(invSpan)) return {box, flat, has: (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inFlatRing(x, y, flat)};
-    const rowOf = y => { const r = Math.floor((y - y0) * invSpan); return r < 0 ? 0 : r >= numRows ? numRows - 1 : r; };
+    if (n <= 32 || !(invSpan > 0 && Number.isFinite(invSpan))) return {box, flat, has: (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inFlatRing(x, y, flat)};
+    const rowOf = y => { const r = Math.floor((y - y0) * invSpan); return r > 0 ? (r < numRows ? r : numRows - 1) : 0; };
     const rows = Array.from({length: numRows}, () => []);
     for (let i = 0, j = n - 1; i < n; j = i++) {
       const ay = flat[2 * i + 1], by = flat[2 * j + 1];
@@ -396,12 +396,13 @@ globalThis.WafflePartBody = (() => {
   }
   // Spatial-indexed vertex-to-polygon-boundary proximity check for O(|pts| + |poly|) expected matching.
   function polyWithin(pts, poly, tol, nearSeg, spatial) {
+    if (!(tol >= 0)) return !pts.length;
     const n = poly.length, segs = new Array(n);
     for (let i = 0; i < n; i++) {
       const u = poly[i], v = poly[i + 1 < n ? i + 1 : 0];
       segs[i] = {a: u, b: v, box: [u[0] < v[0] ? u[0] : v[0], u[1] < v[1] ? u[1] : v[1], u[0] > v[0] ? u[0] : v[0], u[1] > v[1] ? u[1] : v[1]]};
     }
-    const grid = spatial.create(segs, s => s.box, Math.max(tol * 4, 0.5));
+    const grid = spatial.create(segs, s => s.box, Number.isFinite(tol) ? Math.max(tol * 4, 0.5) : 4);
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], pad = tol + 4 * Number.EPSILON * (Math.abs(p[0]) + Math.abs(p[1]) + tol) + 1e-12;
       const hits = grid.query([p[0] - pad, p[1] - pad, p[0] + pad, p[1] + pad]);
@@ -411,22 +412,32 @@ globalThis.WafflePartBody = (() => {
     }
     return true;
   }
+  // Spatial-indexed polygon-set lookup for O(1) expected matching/membership on large polygon sets.
+  function polySetIndex(polys, tol, bounds, same, spatial) {
+    const entries = [], empty = [];
+    for (let k = 0; k < polys.length; k++) {
+      const box = polys[k]?.length ? bounds(polys[k]) : null;
+      if (box) entries.push({k, q: polys[k], box}); else empty.push(k);
+    }
+    const grid = entries.length > 8 ? spatial.create(entries, e => e.box) : null;
+    const pad = tol >= 0 ? tol + 1e-9 : 0;
+    return {
+      find(p, used = null) {
+        if (!p?.length) { const k = empty.find(i => !used?.has(i)); return k ?? -1; }
+        if (!(tol >= 0)) return -1;
+        const pb = bounds(p);
+        if (!pb) return -1;
+        const list = grid ? grid.query([pb[0] - pad, pb[1] - pad, pb[2] + pad, pb[3] + pad]) : entries;
+        const hit = list.find(e => !used?.has(e.k) && same(p, e.q, tol));
+        return hit ? hit.k : -1;
+      },
+      query(box) { return grid ? grid.query(box) : entries; }
+    };
+  }
   // Spatial-indexed unordered polygon-set equality for O(M) expected matching on large sets.
   function matchPolySet(a, b, tol, bounds, same, spatial) {
-    const used = new Set(), entries = [], empty = [];
-    for (let k = 0; k < b.length; k++) {
-      const box = b[k]?.length ? bounds(b[k]) : null;
-      if (box) entries.push({k, q: b[k], box}); else empty.push(k);
-    }
-    const grid = spatial.create(entries, e => e.box), pad = tol + 1e-9;
-    return a.every(p => {
-      if (!p?.length) { const k = empty.find(i => !used.has(i)); if (k == null) return false; used.add(k); return true; }
-      const pb = bounds(p);
-      if (!pb) return false;
-      const hit = grid.query([pb[0] - pad, pb[1] - pad, pb[2] + pad, pb[3] + pad]).find(e => !used.has(e.k) && same(p, e.q, tol));
-      if (!hit) return false;
-      used.add(hit.k); return true;
-    });
+    const used = new Set(), index = polySetIndex(b, tol, bounds, same, spatial);
+    return a.every(p => { const k = index.find(p, used); if (k < 0) return false; used.add(k); return true; });
   }
 
   // Spatial-indexed board/cutout ring containment for O(1) expected hole-to-body lookup.
@@ -483,5 +494,5 @@ globalThis.WafflePartBody = (() => {
   }
 
   return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
-    L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, matchPolySet, itemBatch});
+    L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, polySetIndex, matchPolySet, itemBatch});
 })();

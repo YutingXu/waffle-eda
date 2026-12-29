@@ -58,7 +58,7 @@ globalThis.WaffleCollision3D = (() => {
   let cachedTriangulate = null;
   function triangulateRings(rings) {
     if (!cachedTriangulate) {
-      cachedTriangulate = globalThis.WaffleSTEPImport?.core?.()?.triangulate || globalThis.WaffleSTEP?.triangulate || null;
+      cachedTriangulate = globalThis.WaffleSTEPTriangulation?.triangulate || globalThis.WaffleSTEPImport?.core?.()?.triangulate || globalThis.WaffleSTEP?.triangulate || null;
     }
     if (cachedTriangulate) {
       try { return cachedTriangulate(rings); } catch {
@@ -780,13 +780,8 @@ globalThis.WaffleCollision3D = (() => {
     const doubt = (b, reason) => { const key = Waffle.units.sentence(reason); if (!unsure.has(key)) unsure.set(key, {reason, parts: new Map()}); unsure.get(key).parts.set(b.id, b); };
     // An estimated height proves nothing: only a keep-out of any height speaks for such a body, and the others are left open.
     const guess = b => { if (!estimated.has(b.id)) estimated.set(b.id, b.source === "generated" && heights(b.item).height == null); return estimated.get(b.id); };
-    const ringBox = ring => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const p of ring) { if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1]; }
-      return [x0, y0, x1, y1];
-    };
     const bySide = {Top: [], Bottom: []};
-    spaces.forEach((s, idx) => { s.idx = idx; s.box2 = ringBox(s.rings[0]); bySide[s.side]?.push(s); });
+    spaces.forEach((s, idx) => { s.idx = idx; s.box2 = Waffle.bounds(s.rings[0]); bySide[s.side]?.push(s); });
     const spaceGrid = {
       Top: bySide.Top.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Top, s => s.box2) : null,
       Bottom: bySide.Bottom.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Bottom, s => s.box2) : null

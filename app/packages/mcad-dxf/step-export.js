@@ -47,7 +47,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     minHole: 0, boardColor: null, silkThickness: 0.015, deterministic: true /* byte-stable for an unchanged design: FILE_NAME carries opts.timestamp or a fixed date */};
 
   // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
-  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, bodyRingIndex,
+  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, ringTester, bodyRingIndex,
     paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
@@ -465,7 +465,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const depths = o.holes !== false && other.length ? material.cutterIndex(other) : null;
       function addRegion(r, name, area, hs, bored) {
         const drilled = material.carve(area, bored);
-        const own = hs.filter(h => WaffleGeometry.inRingAt(h.x, -h.y, r.points)).length;
+        const test = r.points.length > 32 && hs.length > 8 ? ringTester(r.points.flatMap(p => [p[0], p[1]])).has : (x, y) => WaffleGeometry.inRingAt(x, y, r.points);
+        const own = hs.filter(h => test(h.x, -h.y)).length;
         addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex, cover: r.cover});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});
       }
@@ -491,7 +492,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
     }
     for (const s of stiffeners) {
-      const flat = flattenLoop(s.loop, 0.005), own = holes.filter(h => WaffleGeometry.inFlatRing(h.x, h.y, flat)).length;
+      const flat = flattenLoop(s.loop, 0.005), test = flat.length > 64 && holes.length > 8 ? ringTester(flat).has : (x, y) => WaffleGeometry.inFlatRing(x, y, flat), own = holes.filter(h => test(h.x, h.y)).length;
       addBody(s.name, areaPrisms(material.carve(resolvedArea([s.loop]), drillLoops(holes).map(contourOf)), null, [s.z0, s.z1]), own, {stiffener: true, color: COLORS.grey});
     }
     const name = String(doc.name || project.name || "Board");

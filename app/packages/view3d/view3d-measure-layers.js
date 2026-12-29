@@ -1439,11 +1439,12 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     // Group triangles of one plane that share edges into faces, each kept in its first triangle, and detect feature edges.
     // Two leads can lie in one plane, with nothing between them.
     const edgeMap = new Map(), tris = [];
-    const faceOf = t => { while (t.in) t = t.in; return t; };
+    const faceOf = t => { while (t.in) { if (t.in.in) t.in = t.in.in; t = t.in; } return t; };
     const join = (t, u) => {
-      const a = faceOf(t), b = faceOf(u);
+      let a = faceOf(t), b = faceOf(u);
       if (a === b) return;
-      b.in = a; a.w += b.w; for (let k = 0; k < 3; k++) a.s[k] += b.s[k];
+      if (a.sz < b.sz) { const tmp = a; a = b; b = tmp; }
+      b.in = a; a.sz += b.sz; a.w += b.w; for (let k = 0; k < 3; k++) a.s[k] += b.s[k];
     };
     for (let t = 0; t < I.length; t += 3) {
       const ia = vRemap[I[t]], ib = vRemap[I[t + 1]], ic = vRemap[I[t + 2]];
@@ -1454,7 +1455,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const n = [cr[0] / area2, cr[1] / area2, cr[2] / area2];
       const planeD = dot3(n, a);
       const fKey = Math.round(n[0] * 50) + "," + Math.round(n[1] * 50) + "," + Math.round(n[2] * 50) + "," + Math.round(planeD * 50);
-      const tri = {fKey, in: null, w: area2, s: [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 * area2)};
+      const tri = {fKey, in: null, sz: 1, w: area2, s: [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 * area2)};
       tris.push(tri);
       for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
         const ek = u < v ? u + ":" + v : v + ":" + u;

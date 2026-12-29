@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex",
-  "board-edit", "pcb-draw", "step-export", "mcad", "mesh-distance", "collision-3d"
+  "board-edit", "pcb-draw", "step-export", "mcad", "mcad-step", "mesh-distance", "collision-3d", "view3d-measure-layers"
 ]) require(appFile(m + ".js"));
 
 const Tri = WaffleSTEPTriangulation;
@@ -120,6 +120,11 @@ const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
   assert.equal(tester.has(NaN, NaN), false, "ringTester large ring NaN xy");
   const subnormal = Array.from({length: 40}, (_, i) => [i, (i & 1) ? 1e-320 : 0]).flat();
   assert.equal(PB.ringTester(subnormal).has(5, 0), G.inFlatRing(5, 0, subnormal), "ringTester subnormal Y span fallback");
+  // Round 2 regression: huge Y span (+-1e308) overflows y1 - y0 to Infinity -> invSpan === 0 must fall back, not index rows[NaN]
+  const hugeSpan = Array.from({length: 40}, (_, i) => [i, (i & 1) ? 1e308 : -1e308]).flat();
+  const hugeTester = PB.ringTester(hugeSpan);
+  assert.equal(hugeTester.has(5, 1e308), G.inFlatRing(5, 1e308, hugeSpan), "ringTester huge Y span at +1e308");
+  assert.equal(hugeTester.has(5, 0), G.inFlatRing(5, 0, hugeSpan), "ringTester huge Y span at 0");
   assert.equal(PB.ringTester([0, 0, 10, 0, 5, 0]).has(5, 0), false, "zero-height flat ring");
   assert.equal(PB.ringTester([0, 0, 10, 0, 10, 10, 0, 10]).has(5, 5), true, "small square inside");
   assert.equal(PB.ringTester([0, 0, 10, 0, 10, 10, 0, 10]).has(15, 5), false, "small square outside");
@@ -215,6 +220,12 @@ const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
   for (const [a, b] of pairs) {
     assert.equal(MC.samePoly(a, b, 0.01), naiveSamePoly(a, b, 0.01), "samePoly parity");
   }
+  // Round 2 regression: NaN or negative tolerance must not loop in WaffleSpatial.create or misreport true
+  assert.equal(MC.samePoly(poly40, shifted, NaN), false, "samePoly NaN tol returns false without hanging");
+  assert.equal(MC.samePoly(poly40, shifted, -0.01), false, "samePoly negative tol returns false");
+  assert.equal(PB.polyWithin(poly40, shifted, NaN, Waffle.nearSegment, WaffleSpatial), false, "polyWithin NaN tol");
+  assert.equal(PB.polyWithin([], shifted, NaN, Waffle.nearSegment, WaffleSpatial), true, "polyWithin empty pts NaN tol");
+  assert.equal(PB.polySetIndex([poly40], NaN, Waffle.bounds, MC.samePoly, WaffleSpatial).find(shifted), -1, "polySetIndex NaN tol");
 
   // matchPolySet (> 8 polygons, duplicates, empty entries, shuffled order)
   const setA = Array.from({length: 14}, (_, i) => circle(24, 5, i * 15, (i % 3) * 15));
@@ -533,6 +544,153 @@ const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
   const flags = [];
   C3.areaDrc(pcb, defs, {flag: (r, f) => flags.push(f), skip: () => {}, tallies: new Map(), project: proj});
   assert.deepEqual(flags.map(f => f.refs[0]).sort(), ["U1", "U2", "U3"], "areaDrc exact hits on Top & Bottom");
+}
+
+// -----------------------------------------------------------------------------
+// 6. Round 2 algorithmic upgrades: compareBoard/matchHoles polySetIndex,
+//    refusals/resend O(R+N), step-solids stacked caps/around, mcad-step voids,
+//    step-export stiffener holes, view3d-measure-layers extractBodyFeatures UF
+// -----------------------------------------------------------------------------
+{
+  const circle = (n, r, cx = 0, cy = 0) =>
+    Array.from({length: n}, (_, i) => [cx + Math.cos(2 * Math.PI * i / n) * r, cy + Math.sin(2 * Math.PI * i / n) * r]);
+
+  // 6a. mcad.js compareBoard + matchHoles with 250 cutouts (polySetIndex O(C) + freeIdx O(H + C))
+  {
+    const BS = WaffleBoardShape, proj = WaffleParts.example(), pcb = proj.documents.find(d => d.kind === "pcb");
+    const C = 250, W = C * 6 + 40;
+    const polyContour = pts => pts.map((p, i) => BS.line(p, pts[(i + 1) % pts.length]));
+    const outline = [[0, 0], [W, 0], [W, 100], [0, 100]];
+    const boardCutouts = [], cutoutContours = [];
+    for (let i = 0; i < C; i++) {
+      const cx = 10 + i * 6, cy = 30;
+      const pts = i < 20 ? circle(12, 1.5, cx, cy) : [[cx - 1.5, cy - 1.5], [cx + 1.5, cy - 1.5], [cx + 1.5, cy + 1.5], [cx - 1.5, cy + 1.5]];
+      boardCutouts.push(pts);
+      cutoutContours.push(polyContour(pts));
+    }
+    BS.apply(pcb, {contour: polyContour(outline), cutouts: cutoutContours}, "test");
+    pcb.items = [];
+    // 1 modified cutout + 20 round cutouts expressed as STEP holes (tests freeIdx matching)
+    const designCutouts = boardCutouts.slice(20).map((pts, idx) => idx === 10 ? pts.map(([x, y]) => [x, y + 0.5]) : pts);
+    const designHoles = Array.from({length: 20}, (_, i) => ({ident: null, x: 10 + i * 6, y: 30, d: 3.0, plated: false}));
+    const design = {source: "step", kind: "baseline", full: true, board: {outline, cutouts: designCutouts}, holes: designHoles, keepouts: [], parts: []};
+    const t0 = now();
+    const props = MC.compare(proj, pcb, design);
+    assert.ok(now() - t0 < 3000, "compareBoard + matchHoles C=250 scaling guard");
+    assert.equal(props.filter(p => p.kind === "outline").length, 1, "1 outline proposal for the 1 shifted cutout");
+    assert.equal(props.filter(p => p.kind === "hole-add").length, 0, "all 20 round cutouts matched by freeIdx, 0 spurious hole-add");
+  }
+
+  // 6b. mcad.js refusals() & resend() O(R + N) parity (including flips + duplicate keys)
+  {
+    const proj = WaffleParts.example(), pcb = proj.documents.find(d => d.kind === "pcb");
+    const def = proj.library[0];
+    const N = 800, R = 400;
+    pcb.outline = [[0, 0], [500, 0], [500, 500], [0, 500]];
+    pcb.items = Array.from({length: N}, (_, i) => ({
+      id: "part_" + i, kind: "part", ref: "U" + (i + 1), def: def.id, x: 10 + (i % 40) * 10, y: 10 + Math.floor(i / 40) * 10, angle: 0, layer: i < R / 2 ? "Bottom" : "Top"
+    }));
+    const objects = {}, versions = {}, ids = {}, turned = [], below = [];
+    for (let i = 0; i < N; i++) {
+      const k = "part_" + i;
+      objects[k] = "h" + i; versions[k] = 2;
+      ids[k] = {s: "MCAD", n: "M_" + i};
+      if (i < R) turned.push(k);
+      if (i < R / 2) below.push(k);
+    }
+    pcb.mcad = {ids, baseline: {seq: 1, at: "2026-01-01T00:00:00", objects, versions, added: {}, turned: turned.slice(), below: below.slice()}, inbox: []};
+    const responses = Array.from({length: R}, (_, i) => ({ident: {scope: "MCAD", number: "M_" + i, version: 2}, accepted: false, comment: "conflict " + i}));
+    // Add duplicate refusal for part_0 to verify idempotent unflip
+    responses.push({ident: {scope: "MCAD", number: "M_0", version: 2}, accepted: false, comment: "dup"});
+    const t0 = now();
+    const rec = MC.receive(proj, pcb, {source: "idx", kind: "response", responses, notes: []}, {file: "resp.idx", at: "2026-01-01T00:01:00"});
+    assert.ok(now() - t0 < 2000, "refusals + resend R=400 N=800 scaling guard");
+    assert.equal(rec.refused.length, R + 1, "all refusals recorded");
+    assert.equal(pcb.mcad.baseline.turned.length, 0, "all refused flips removed from turned");
+    // part_0..R/2-1 were in below -> removed; part_R/2..R-1 were not in below -> added
+    const wantBelow = Array.from({length: R / 2}, (_, i) => "part_" + (R / 2 + i));
+    assert.deepEqual(pcb.mcad.baseline.below, wantBelow, "below flipped exactly once per refused key (idempotent on duplicate)");
+    assert.equal(pcb.mcad.baseline.objects.part_0, "pending", "refused object marked pending");
+  }
+
+  // 6c. step-solids.js stacked() caps O(N) & around ringTester O(H + V)
+  {
+    const V = 128, outerPts = circle(V, 120, 0, 0);
+    const outerLoop = PB.orient(PB.polyLoop(outerPts), true);
+    const H = 200, lowerLoops = [outerLoop], upperLoops = [outerLoop];
+    for (let i = 0; i < H; i++) {
+      const a = (i / H) * 2 * Math.PI, r = 30 + (i % 5) * 14, cx = Math.cos(a) * r, cy = Math.sin(a) * r;
+      const hole = PB.circleLoop([cx, cy], 0.5, false);
+      if (i % 2 === 0) lowerLoops.push(hole); // blind holes in lower band only
+      else { lowerLoops.push(hole); upperLoops.push(hole); } // through holes in both bands
+    }
+    const bodies = [
+      {name: "PCB", solid: "PCB", prism: {loops: lowerLoops, z0: 0, z1: 0.8}},
+      {name: "PCB", solid: "PCB", prism: {loops: upperLoops, z0: 0.8, z1: 1.6}}
+    ];
+    const t0 = now();
+    const solids = WaffleSTEPSolids.joined(bodies, PB.flattenLoop);
+    assert.ok(now() - t0 < 2000, "step-solids stacked V=128 H=200 scaling guard");
+    assert.equal(solids.length, 1, "joined into 1 multi-step solid");
+    assert.equal(solids[0].shells.length, 1, "single closed outer shell");
+    // 1 outer wall + 200 holes (100 shared through + 100 blind) = 201 walls
+    assert.equal(solids[0].shells[0].walls.length, 1 + H, "exact wall count");
+    // 1 bottom cap + 1 top cap + 100 blind hole step-bottom faces = 102 horizontal faces
+    assert.equal(solids[0].shells[0].faces.length, 2 + H / 2, "exact horizontal face count");
+
+    // Multi-prism band exercising caps() grouped() O(P)
+    const P = 300, multi = [];
+    for (let i = 0; i < P; i++) {
+      const x = i * 5, sq = PB.orient(PB.polyLoop([[x, 0], [x + 2, 0], [x + 2, 2], [x, 2]]), true);
+      multi.push({name: "B", solid: "B", prism: {loops: [sq], z0: 0, z1: 0.5}});
+    }
+    multi.push({name: "B", solid: "B", prism: {loops: [PB.orient(PB.polyLoop([[0, 10], [2, 10], [2, 12], [0, 12]]), true)], z0: 1.0, z1: 1.5}});
+    const tCaps0 = now();
+    const multiSolids = WaffleSTEPSolids.joined(multi, PB.flattenLoop);
+    assert.ok(now() - tCaps0 < 1000, "step-solids caps P=300 scaling guard");
+    assert.equal(multiSolids.length, P + 1, "all disjoint prisms preserved");
+  }
+
+  // 6d. mcad-step.js boardFromStep (voids ringTester cache) + step-export stiffener hole count
+  {
+    const proj = WaffleParts.example(), pcb = proj.documents.find(d => d.kind === "pcb");
+    const V = 96;
+    pcb.outline = circle(V, 60, 0, 0);
+    delete pcb.boardShape;
+    pcb.items = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * 2 * Math.PI, cx = Math.cos(a) * 30, cy = Math.sin(a) * 30;
+      pcb.items.push({id: "v" + i, kind: "via", x: cx, y: cy, drill: 1.0, diameter: 1.6});
+    }
+    const stepText = S.export(proj, pcb, {components: false, copper: false, silk: false});
+    const back = WaffleMCADStep.boardFromStep(stepText);
+    assert.equal(back.holes.length, 24, "boardFromStep voids extracts all 24 holes from 96-vertex curved outline");
+    assert.ok(back.board.outline.length >= 64, "boardFromStep outline recovered");
+  }
+
+  // 6e. view3d-measure-layers.js extractBodyFeatures Union-Find (path compression + union-by-size)
+  {
+    // Strip of T=4000 coplanar triangles sharing sequential edges (worst-case O(T^2) chain without path compression)
+    const cols = 2000, T = cols * 2;
+    const positions = new Float32Array((cols + 1) * 2 * 3);
+    for (let i = 0; i <= cols; i++) {
+      const b0 = i * 2 * 3, b1 = (i * 2 + 1) * 3;
+      positions[b0] = i; positions[b0 + 1] = 0; positions[b0 + 2] = 0;
+      positions[b1] = i; positions[b1 + 1] = 1; positions[b1 + 2] = 0;
+    }
+    const indices = new Uint32Array(T * 3);
+    for (let i = 0; i < cols; i++) {
+      const v0 = i * 2, v1 = v0 + 1, v2 = v0 + 2, v3 = v0 + 3, o = i * 6;
+      indices[o] = v0; indices[o + 1] = v2; indices[o + 2] = v1;
+      indices[o + 3] = v1; indices[o + 4] = v2; indices[o + 5] = v3;
+    }
+    const inst = {batch: {positions, indices}, matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), kind: "component", ref: "U_STRIP", id: "u_strip"};
+    const t0 = now();
+    const feat = WaffleView3DMeasureLayers.extractMeshFeatures(inst, {maxTriangles: 10000});
+    assert.ok(now() - t0 < 1000, "extractBodyFeatures T=4000 coplanar strip scaling guard");
+    assert.equal(feat.faces.length, 1, "all 4000 coplanar triangles merge into 1 face");
+    assert.ok(Math.abs(feat.faces[0].point[0] - cols / 2) < 1e-4 && Math.abs(feat.faces[0].point[1] - 0.5) < 1e-4, "merged face centroid exact");
+  }
 }
 
 console.log("PASS view3d-mcad-algo-parity");

@@ -80,7 +80,7 @@ globalThis.WaffleMCAD = (() => {
     return k != null && snap.index.has(k) ? k : null;
   }
   // The key an identifier stands for, on the board or not.
-  function keyFor(doc, ident) { return (ident.scope || SCOPE) === SCOPE ? ident.number === doc.id ? "board" : ident.number : idKeys(doc, {}).get(identKey(ident.scope, ident.number)); }
+  function keyFor(doc, ident, snap = {}) { return (ident.scope || SCOPE) === SCOPE ? ident.number === doc.id ? "board" : ident.number : idKeys(doc, snap).get(identKey(ident.scope, ident.number)); }
   // The board's keys by MCAD's identifiers.
   function idKeys(doc, snap) {
     if (!snap.idents) {
@@ -522,9 +522,9 @@ globalThis.WaffleMCAD = (() => {
     return m.baseline;
   }
   // What an object is called in a note. One that is no longer on the board is named by its identifier.
-  function nameOf(doc, key, ident) {
+  function nameOf(doc, key, ident, itemsById = null) {
     if (key === "board") return "the board outline";
-    const [id, pad] = String(key ?? "").split("/"), i = (doc.items || []).find(i => i.id === id);
+    const [id, pad] = String(key ?? "").split("/"), i = itemsById ? itemsById.get(id) : (doc.items || []).find(i => i.id === id);
     if (i?.kind === "part") return (pad ? "a footprint hole of " : "") + (i.ref || i.id);
     if (i && (i.kind === "pad" || i.kind === "via")) return ["the hole at ", where(i.x, i.y)];
     if (i && keepoutOf(i)) return ["the " + (keepoutKind(i) === "keepin" ? "keep-in" : "keep-out") + " at ", where(...centroid(i.points))];
@@ -534,11 +534,12 @@ globalThis.WaffleMCAD = (() => {
   // ("new": as added, "changed": over the version MCAD has, "removed": as removed), or null when a newer version was sent
   // since or it already waits.
   function refusals(doc, design) {
-    const m = peek(doc), base = m?.baseline, out = [];
-    for (const {ident, accepted, comment} of design.responses || []) if (!accepted && ident?.number) {
-      const key = keyFor(doc, ident), sent = key != null && Object.hasOwn(base?.objects || {}, key), last = base?.versions?.[key] ?? (sent ? 1 : null), first = base?.added?.[key] ?? 1;
+    const m = peek(doc), base = m?.baseline, out = [], responses = design.responses || [];
+    const identSnap = {}, itemsById = responses.length > 4 ? new Map((doc.items || []).map(i => [i.id, i])) : null;
+    for (const {ident, accepted, comment} of responses) if (!accepted && ident?.number) {
+      const key = keyFor(doc, ident, identSnap), sent = key != null && Object.hasOwn(base?.objects || {}, key), last = base?.versions?.[key] ?? (sent ? 1 : null), first = base?.added?.[key] ?? 1;
       const older = last != null && ident.version < last, waits = sent ? base.objects[key] === "pending" : base?.added?.[key] === last;
-      const state = last == null || older || waits ? null : !sent ? "removed" : last === first && !m.ids?.[key] ? "new" : "changed", name = nameOf(doc, key, ident), reason = String(comment || "").replace(/[.\s]+$/, "");
+      const state = last == null || older || waits ? null : !sent ? "removed" : last === first && !m.ids?.[key] ? "new" : "changed", name = nameOf(doc, key, ident, itemsById), reason = String(comment || "").replace(/[.\s]+$/, "");
       out.push(A().units.record({ident, key, name, comment: String(comment || ""), state, label: ["MCAD refused " + (state === "new" ? "to add " : state === "removed" ? "to remove " : state ? "the change of " : ""), name, (reason && ": " + reason) + "." +
         (state ? " It goes out again with the next IDX changes." : older ? " A newer version was sent since." : "")]}, "name", "label"));
     }
@@ -546,18 +547,17 @@ globalThis.WaffleMCAD = (() => {
   }
   // Puts refused objects back among those to send.
   function resend(doc, list) {
-    const base = peek(doc)?.baseline;
+    const base = peek(doc)?.baseline, turned = base?.turned?.length ? new Set(base.turned) : null, below = turned && new Set(base.below || []);
+    let flipped = false;
     for (const {key, state} of list) if (state === "new") {
       delete base.objects[key];
       (base.added ||= {})[key] = (base.versions ||= {})[key] ||= 1;
     } else if (state) {
       base.objects[key] = "pending";
       // MCAD keeps the outline it had before a refused flip.
-      if (base.turned?.includes(key)) {
-        base.turned = base.turned.filter(k => k !== key);
-        base.below = base.below.includes(key) ? base.below.filter(k => k !== key) : [...base.below, key];
-      }
+      if (turned?.delete(key)) { flipped = true; if (!below.delete(key)) below.add(key); }
     }
+    if (flipped) { base.turned = [...turned]; base.below = [...below]; }
   }
   // Objects added, changed or removed since the recorded baseline.
   function changesSince(doc, snap) {
@@ -577,19 +577,15 @@ globalThis.WaffleMCAD = (() => {
   // Two closed polygons describe the same outline within tol (every vertex of each lies on the other).
   function samePoly(a, b, tol = 0.01) {
     if (!a?.length || !b?.length) return !a?.length && !b?.length;
+    if (!(tol >= 0)) return false;
     if (a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) + Math.abs(p[1] - b[i][1]) <= tol)) return true;
     const box = A().bounds(a), other = A().bounds(b);
     if (!box || !other || box.some((v, k) => Math.abs(v - other[k]) > tol + 1e-9)) return false;
     if (a.length * b.length <= 256) return a.every(p => polyDist(p, b) <= tol) && b.every(p => polyDist(p, a) <= tol);
     return G.WafflePartBody.polyWithin(a, b, tol, A().nearSegment, G.WaffleSpatial) && G.WafflePartBody.polyWithin(b, a, tol, A().nearSegment, G.WaffleSpatial);
   }
-  function sameSet(a, b, tol) {
-    if ((a || []).length !== (b || []).length) return false;
-    if (!a?.length) return true;
-    if (a.length > 8) return G.WafflePartBody.matchPolySet(a, b, tol, A().bounds, samePoly, G.WaffleSpatial);
-    const used = new Set();
-    return a.every(p => { const j = b.findIndex((q, k) => !used.has(k) && samePoly(p, q, tol)); if (j < 0) return false; used.add(j); return true; });
-  }
+  const polyIndex = (list, tol) => G.WafflePartBody.polySetIndex(list, tol, A().bounds, samePoly, G.WaffleSpatial);
+  const sameSet = (a, b, tol) => (a || []).length === (b || []).length && (!a?.length || G.WafflePartBody.matchPolySet(a, b, tol, A().bounds, samePoly, G.WaffleSpatial));
   // A closed contour of board-shape segments (Y down) from a reader's edges in order: {a, b, arc?}.
   function contourOf(edges) {
     const out = [], gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6;
@@ -687,8 +683,9 @@ globalThis.WaffleMCAD = (() => {
         const copy = v => JSON.parse(JSON.stringify(v ?? null)), round = P => P.map(p => [r4(p[0]), r4(p[1])]);
         const own = i => ({points: copy(b.cutouts[i]), contour: copy(b.cutoutContours[i])}), used = new Set();
         const outer = samePoly(file.outline, b.outline, tol) ? {points: copy(b.outline), contour: copy(b.contour)} : {points: round(file.outline), contour: copy(file.contour)};
+        const cutIndex = file.cutouts && polyIndex(b.cutouts, tol);
         const cuts = file.cutouts ? file.cutouts.map((c, i) => {
-          const k = b.cutouts.findIndex((q, j) => !used.has(j) && samePoly(c, q, tol));
+          const k = cutIndex.find(c, used);
           if (k >= 0) { used.add(k); return own(k); }
           return {points: round(c), contour: copy(file.cutoutContours?.[i])};
         }) : b.cutouts.map((_, i) => own(i));
@@ -766,7 +763,7 @@ globalThis.WaffleMCAD = (() => {
     }
     // IDF 3.0 carries a slotted hole as a board cutout, and a STEP section reads a hole wider than 6.5 mm as one:
     // a cutout on a hole's outline is that hole.
-    const cutouts = design.board?.cutouts || [], own = c => snap.board.cutouts.some(bc => samePoly(c, bc, tol)), rings = new Map(), drop = new Set();
+    const cutouts = design.board?.cutouts || [], ownIdx = polyIndex(snap.board.cutouts, tol), own = c => ownIdx.find(c) >= 0, rings = new Map(), drop = new Set();
     const ring = h => { let r = rings.get(h.key); if (!r) rings.set(h.key, r = holeRing(h)); return r; };
     const holesAsCutouts = () => cutouts.forEach((c, i) => {
       if (drop.has(i)) return;
@@ -793,11 +790,12 @@ globalThis.WaffleMCAD = (() => {
     // A section through a STEP board reads every small round loop as a hole: one on a round board cutout
     // that the design does not otherwise carry is that cutout.
     if (design.board?.cutouts && design.holes?.length && snap.board.cutouts.length) {
-      const free = snap.board.cutouts.filter(bc => !design.board.cutouts.some(c => samePoly(c, bc, tol))), moved = [];
+      const hasCut = polyIndex(design.board.cutouts, tol), free = snap.board.cutouts.filter(bc => hasCut.find(bc) < 0), freeIdx = polyIndex(free, tol), taken = new Set(), moved = [];
       const holes = design.holes.filter(h => {
-        const k = h.ident || h.slot ? -1 : free.findIndex(bc => bc.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol));
-        if (k < 0) return true;
-        moved.push(free.splice(k, 1)[0]); return false;
+        if (h.ident || h.slot) return true;
+        const r = h.d / 2 + tol + 1e-6, hit = freeIdx.query([h.x - r, h.y - r, h.x + r, h.y + r]).find(e => !taken.has(e.k) && e.q.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol));
+        if (!hit) return true;
+        taken.add(hit.k); moved.push(free[hit.k]); return false;
       });
       if (moved.length) design = {...design, holes, board: {...design.board, cutouts: [...design.board.cutouts, ...moved]}};
     }
