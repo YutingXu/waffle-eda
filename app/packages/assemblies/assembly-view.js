@@ -5,7 +5,7 @@
 //   harnessText(mate) -> words for how a mate connection is made (single owner)
 globalThis.WaffleAssemblyView = (() => {
   const G = globalThis, K = G.WaffleUIKit, S = G.WaffleAssembly, Rows = G.WaffleAssemblyRows;
-  const Face = G.WaffleAssemblyFace, I = G.WaffleI18n;
+  const Face = G.WaffleAssemblyFace, {plural, small, byName, metaOf, inlineNumber} = G.WaffleAssemblyForm;
   const t = G.WaffleI18n.define({
     "assembly.empty.title": "This product has no boards yet.",
     "assembly.empty.text": "Add boards or sub-products from other Waffle projects, then connect them.",
@@ -203,16 +203,6 @@ globalThis.WaffleAssemblyView = (() => {
     "assembly.resize.3d": "Resize 3D details"
   });
 
-  const plural = (n, one, many) => I.plural(n, one, many);
-  const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric: true});
-  const small = (label, opts = {}) => K.button(label, {size: "sm", variant: "quiet", ...opts});
-  const metaOf = (...kids) => {
-    const list = kids.filter(Boolean);
-    if (!list.length) return null;
-    const span = K.el("span", "ui-row-meta");
-    list.forEach((k, i) => { if (i) span.append(typeof k === "string" && typeof list[i - 1] === "string" ? " · " : " "); span.append(k); });
-    return span;
-  };
   const revLabel = rev => !rev || rev === "working" ? t("assembly.working") : t("assembly.rev_letter", {letter: rev.letter || "?"});
   const timeText = ms => ms ? new Date(ms).toTimeString().slice(0, 5) : "";
   const severityTone = sev => sev === "fatal" || sev === "error" || sev === "Error" || sev === "Fatal" ? "danger" : sev === "warning" || sev === "Warning" ? "warning" : "info";
@@ -952,15 +942,9 @@ globalThis.WaffleAssemblyView = (() => {
     const {model, variant} = tab.state, part = model.parts.get(partId);
     if (!part) return paintProblemsDetail(tab);
     const settled = Rows.settled(part, variant?.id ?? null);
-    const qty = K.stepper({
-      value: settled.quantity || 1, min: 1, max: Rows.LIMIT.quantity, disabled: model.readOnly, label: t("assembly.detail.quantity"),
-      onChange: v => {
-        const n = Number(v);
-        if (Number.isInteger(n) && n >= 1) void tab.edit([variant ? {op: "choose", id: part.id, variant: variant.id, values: {quantity: n}} : {op: "set", id: part.id, values: {quantity: n}}]);
-      }
-    });
-    if (qty.input) qty.input.dataset.key = "part-qty";
-    return [K.section(part.name, {actions: !model.readOnly ? [small(t("assembly.remove"), {run: () => tab.edit([{op: "remove", id: partId}]).then(ok => { if (ok) tab.choose(null); })})] : []},
+    const qty = inlineNumber({stepper: true, key: "part-qty", value: settled.quantity || 1, min: 1, max: Rows.LIMIT.quantity, disabled: model.readOnly, label: t("assembly.detail.quantity"), host: tab.host,
+      commit: n => tab.edit([variant ? {op: "choose", id: part.id, variant: variant.id, values: {quantity: n}} : {op: "set", id: part.id, values: {quantity: n}}])});
+    return [K.section(part.name, {actions: !model.readOnly ? [small(t("assembly.remove"), {run: () => uiState.remove(partId)})] : []},
       K.propRow(t("assembly.detail.quantity"), qty), K.propRow(t("assembly.col.comment"), settled.part?.comment || "–"), K.propRow(t("assembly.col.mpn"), settled.part?.mpn || "–"),
       K.propRow(t("assembly.col.manufacturer"), settled.part?.manufacturer || "–"), ...(settled.thickness != null ? [K.propRow(t("assembly.detail.thickness"), settled.thickness + " mm")] : []))];
   }
@@ -988,11 +972,7 @@ globalThis.WaffleAssemblyView = (() => {
       varSel.dataset.key = "bar-variant";
       items.push(K.toolbarField(t("assembly.variant"), varSel));
     } else {
-      const prodStep = K.stepper({value: typeof build === "number" ? build : 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.products"), onChange: v => {
-        const n = Number(v);
-        if (Number.isInteger(n) && n >= 1) tab.set({build: n});
-      }});
-      if (prodStep.input) prodStep.input.dataset.key = "bar-products";
+      const prodStep = inlineNumber({stepper: true, key: "bar-products", value: typeof build === "number" ? build : 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.products"), host: tab.host, commit: n => tab.set({build: n})});
       items.push(K.toolbarField(t("assembly.products"), prodStep));
     }
     items.push(K.button(t("assembly.release"), {size: "sm", variant: "primary", disabled: !!reading || !model.instances.size, run: () => tab.command("assembly-release")}));

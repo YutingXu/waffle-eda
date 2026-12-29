@@ -61,6 +61,7 @@ function makeEl(tag, cls = "", text = "") {
 }
 globalThis.document = {createElement: tag => makeEl(tag), activeElement: null};
 globalThis.WaffleI18n = {define: map => (k, vars) => String(map[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => vars?.[n] ?? "")};
+globalThis.WaffleLazy = {numericField() {}};
 globalThis.WafflePointerDrag = {
   follow(handle, down, {move, end}) {
     const onMove = e => move?.(e), onUp = e => { handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", onUp); end?.(e); };
@@ -129,7 +130,7 @@ globalThis.WaffleUIKit = {
   empty(opts = {}) { const e = makeEl("div", "ui-empty", opts.title || ""); for (const a of opts.actions || []) e.append(a); return e; }
 };
 
-for (const m of ["project-session", "findings", "waivers", "assembly-findings", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-3d"]) {
+for (const m of ["project-session", "findings", "waivers", "assembly-findings", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-form", "assembly-3d"]) {
   require(appFile(m + ".js"));
 }
 const reader = require("../support/assembly-reader.cjs");

@@ -5,7 +5,7 @@
 // open-end indicators, cable labels, and fault callouts.
 //   create(stage, tab, uiState, onToggleMod) -> {update(refit), zoom(factor), fit(), close()}
 globalThis.WaffleAssemblyOverview = (() => {
-  const G = globalThis, K = G.WaffleUIKit, I = G.WaffleI18n;
+  const G = globalThis, K = G.WaffleUIKit, I = G.WaffleI18n, {plural, byName} = G.WaffleAssemblyForm;
   const t = I.define({
     "assembly.ov.not_installed": "Not installed",
     "assembly.ov.not_known": "Not known",
@@ -13,8 +13,6 @@ globalThis.WaffleAssemblyOverview = (() => {
     "assembly.ov.rev_letter": "Rev {letter}",
     "assembly.ov.aria": "Overview"
   });
-  const plural = (n, one, many) => I.plural(n, one, many);
-  const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric: true});
   const revLabel = rev => !rev || rev === "working" ? t("assembly.ov.working") : t("assembly.ov.rev_letter", {letter: rev.letter || "?"});
   const isErrorSev = sev => sev === "fatal" || sev === "error" || sev === "Error" || sev === "Fatal";
 

@@ -187,9 +187,7 @@ globalThis.WaffleAssemblyVariantsView = (() => {
       const mpnField = K.field({value: settled.part?.mpn || "", disabled: readOnly, label: t("assembly.variants.mpn")});
       mpnField.dataset.key = "part-mpn";
       mpnField.addEventListener("change", () => chooseEdit({part: {...(settled.part || {}), mpn: mpnField.value}}));
-      const qty = K.stepper({value: settled.quantity || 1, min: 1, max: tab.rows.LIMIT.quantity, disabled: readOnly, label: t("assembly.variants.quantity"),
-        onChange: v => { const n = Number(v); if (Number.isInteger(n) && n >= 1) chooseEdit({quantity: n}); }});
-      if (qty.input) qty.input.dataset.key = "part-qty";
+      const qty = G.WaffleAssemblyForm.inlineNumber({stepper: true, key: "part-qty", value: settled.quantity || 1, min: 1, max: tab.rows.LIMIT.quantity, disabled: readOnly, label: t("assembly.variants.quantity"), host: tab.host, commit: quantity => chooseEdit({quantity})});
       controls.push(K.propRow(t("assembly.variants.part"), commentField), K.propRow(t("assembly.variants.mpn"), mpnField), K.propRow(t("assembly.variants.quantity"), qty));
     }
 

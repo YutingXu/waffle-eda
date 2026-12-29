@@ -6,7 +6,7 @@
 //   sections(tab, instance) -> [Element]   Fit and Position (with Seat from connection) for Properties
 // Pure helpers exported for tests: pickScene, nextPickTarget, buildAssemblyParts.
 globalThis.WaffleAssembly3D = (() => {
-  const G = globalThis;
+  const G = globalThis, inlineNumber = spec => G.WaffleAssemblyForm.inlineNumber(spec);
   const t = G.WaffleI18n.define({
     "assembly.3d.fit": "Fit",
     "assembly.3d.toolbar": "3D view",
@@ -294,9 +294,7 @@ globalThis.WaffleAssembly3D = (() => {
     const row = model?.instances?.get(instance);
     if (!row) return null;
     const pose = row.pose || null, rows = [];
-    const applyPose = next => Promise.resolve(tab.edit([{op: "place", instance, pose: next}])).catch(err => {
-      if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err));
-    });
+    const applyPose = next => tab.edit([{op: "place", instance, pose: next}]);
     const headActions = pose
       ? [K.button(t("assembly.3d.clearPos"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose(null)})]
       : [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose({datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]})})];
@@ -308,17 +306,8 @@ globalThis.WaffleAssembly3D = (() => {
         const wrap = K.el("div", "asm-vec3");
         vec.forEach((v, idx) => {
           const axis = ["X", "Y", "Z"][idx];
-          const f = K.field({type: "number", value: String(v ?? 0), disabled: readOnly, label: label + " " + axis});
-          const inp = f.querySelector("input") || f;
-          inp.dataset.key = `${key}-${axis}`;
-          inp.placeholder = axis;
-          inp.addEventListener("change", () => {
-            const val = Number(inp.value);
-            if (!Number.isFinite(val)) return;
-            const next = [...vec]; next[idx] = val;
-            applyPose({...pose, [key]: next});
-          });
-          wrap.append(f);
+          wrap.append(inlineNumber({key: `${key}-${axis}`, value: v ?? 0, placeholder: axis, min: -G.WaffleAssemblyRows.LIMIT.coord, max: G.WaffleAssemblyRows.LIMIT.coord, disabled: readOnly, label: label + " " + axis, host: tab.host,
+            commit: n => applyPose({...pose, [key]: vec.map((old, i) => i === idx ? n : old)})}));
         });
         wrap.append(K.el("span", "ui-field-unit", unit));
         return K.propRow(label, wrap);
@@ -328,15 +317,14 @@ globalThis.WaffleAssembly3D = (() => {
     }
     const directMates = [...(model.mates?.values() || [])].filter(m => !m.harness && (m.from[0] === instance || m.to[0] === instance));
     if (directMates.length) {
-      let chosenMate = directMates[0].id, seatHeight = "";
+      let chosenMate = directMates[0].id, height;
       const sel = K.select(directMates.map(m => [m.id, m.name]), {value: chosenMate, disabled: readOnly, label: t("assembly.3d.seatFrom"), onChange: v => { chosenMate = v; }});
-      const hField = K.field({type: "number", value: "", unit: "mm", placeholder: "0", disabled: readOnly, label: t("assembly.3d.height"), onInput: v => { seatHeight = v; }});
+      const hField = inlineNumber({unit: "mm", placeholder: "0", min: -G.WaffleAssemblyRows.LIMIT.coord, max: G.WaffleAssemblyRows.LIMIT.coord, optional: true, disabled: readOnly, label: t("assembly.3d.height"), host: tab.host, commit: n => { height = n; }});
       const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: async () => {
         try {
           const session = G.WaffleProjectSession.capture(tab.host, {revision: true});
           const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
-          const h = seatHeight.trim() === "" ? undefined : Number(seatHeight);
-          const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(Number.isFinite(h) && {height: h})}, {signal: tab.signal});
+          const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(height !== undefined && {height})}, {signal: tab.signal});
           if (tab.signal?.aborted || !session()) return;
           await applyPose(nextPose);
         } catch (err) {
@@ -363,15 +351,10 @@ globalThis.WaffleAssembly3D = (() => {
   function createToolbar(K, tab, actions) {
     const rule = clearanceRuleOf(tab);
     let gapValue = rule.gap, sevValue = rule.severity || "warning";
-    const commit = () => {
-      if (tab.state.model?.readOnly || !Number.isFinite(gapValue) || gapValue < 0) return;
-      tab.edit([{op: "set_clearance", gap: gapValue, severity: sevValue}]);
-    };
-    const gapField = K.field({type: "number", value: String(gapValue), unit: t("assembly.3d.clearanceUnit"), label: t("assembly.3d.clearance"), disabled: !!tab.state.model?.readOnly});
-    gapField.classList?.add("asm-mm");
-    const gapInput = gapField.querySelector("input") || gapField;
-    gapInput.min = "0"; gapInput.step = "0.1";
-    gapInput.addEventListener("change", () => { const v = Number(gapInput.value); if (Number.isFinite(v) && v >= 0) { gapValue = v; commit(); } });
+    const commit = () => tab.edit([{op: "set_clearance", gap: gapValue, severity: sevValue}]);
+    const gapField = inlineNumber({value: gapValue, unit: t("assembly.3d.clearanceUnit"), label: t("assembly.3d.clearance"), min: 0, max: G.WaffleAssemblyRows.LIMIT.quantity, disabled: !!tab.state.model?.readOnly, host: tab.host, commit: async n => { gapValue = n; if (!await commit()) gapInput.value = String(clearanceRuleOf(tab).gap); }});
+    gapField.classList.add("asm-mm");
+    const gapInput = gapField.querySelector("input");
     const sevSelect = K.select([
       ["fatal", t("assembly.3d.sev.fatal")], ["error", t("assembly.3d.sev.error")], ["warning", t("assembly.3d.sev.warning")],
       ["hint", t("assembly.3d.sev.hint")], ["off", t("assembly.3d.sev.off")]
