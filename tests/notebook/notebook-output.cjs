@@ -1,52 +1,29 @@
 "use strict";
-const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");
-require("../../app/packages/fab-outputs/notebook-output.js");
-const O=WaffleNotebookOutput;
-const simple={id:"plain",kind:"schematic",items:[{kind:"textframe",text:"$19.99"}]};
-const rich={id:"notes",name:"Instructions",kind:"schematic",items:[{kind:"textframe",richText:{blocks:[{runs:[{type:"text",text:"See R1"}]}]}}]};
-const math={id:"eq",kind:"schematic",items:[{kind:"textframe",math:true,text:"x"}]};
-const p={documents:[simple,rich,math]};
-assert.deepEqual(O.roots(p,["plain"]),[]);assert.deepEqual(O.roots(p,[]),[]);
-assert.deepEqual(O.roots(p,["notes"]),["rich-text"]);
-assert.deepEqual(O.roots(p,["eq"]),["math"]);
-rich.items[0].richText.blocks[0].runs.push({type:"math",tex:"x^2"});
-assert.deepEqual(O.roots(p,["notes"]),["math","rich-text"]);assert.deepEqual(O.roots(p),["math","rich-text"]);
-assert.deepEqual(O.foreign(p,{documentId:"plain"}),[]);
-assert.deepEqual(O.foreign(p,{documentId:"INSTRUCTIONS"}),["math","notebook"]);
-assert.deepEqual(O.foreign(p,{scope:"project",documentId:"plain"}),["math","notebook"]);
-for (const kind of ["widget","calculation","sticky","callout"]) {
-  const annotated={documents:[{...simple,items:[{kind:"textframe",[kind]:{}}]}]};
-  assert.deepEqual(O.foreign(annotated,{documentId:"plain"}),["notebook"]);
-  assert.deepEqual(O.roots(annotated),[]);
+const {eq, deq, load} = require("../support/format2-test.cjs"); load("model", "notebook-output");
+const O = WaffleNotebookOutput, simple = {id: "plain", kind: "schematic", items: [{kind: "textframe", text: "$19.99"}]};
+const rich = {id: "notes", name: "Instructions", kind: "schematic", items: [{kind: "textframe", richText: {blocks: [{runs: [{type: "text", text: "See R1"}]}]}}]};
+const math = {id: "eq", kind: "schematic", items: [{kind: "textframe", math: true, text: "x"}]}, p = {documents: [simple, rich, math]};
+deq([O.roots(p, ["plain"]), O.roots(p, []), O.roots(p, ["notes"]), O.roots(p, ["eq"])], [[], [], ["rich-text"], ["math"]]);
+rich.items[0].richText.blocks[0].runs.push({type: "math", tex: "x^2"});
+for (const kind of ["widget", "calculation", "sticky", "callout"]) {
+  const ann = {documents: [{...simple, items: [{kind: "textframe", [kind]: {}}]}]}; deq([O.foreign(ann, {documentId: "plain"}), O.roots(ann)], [["notebook"], []]);
 }
-assert.deepEqual(O.job(p,[{kind:"kicad",options:{sheets:false}},{kind:"pdf",enabled:false}]),[]);
-assert.deepEqual(O.job(p,[{kind:"kicad"}]),["math","notebook"]);
-assert.deepEqual(O.job(p,[{kind:"pdf",options:{documents:["plain"]}},{kind:"kicad"}]),["math","notebook"]);
-assert.deepEqual(O.job(p,[{kind:"kicad"},{kind:"pdf",options:{documents:["notes"]}}]),["math","rich-text"]);
-const calculations={documents:[simple,{id:"calc",kind:"schematic",items:[{kind:"textframe",calculation:{languageVersion:1}}]}]};
-assert.deepEqual(O.roots(calculations,["plain"]),[]);
-assert.deepEqual(O.roots(calculations,["calc"]),["math","calculations","calculation-display"]);
-assert.deepEqual(O.foreign(calculations),["calculations"]);
-assert.deepEqual(O.job(calculations,[{kind:"kicad"}]),["calculations"]);
-assert.deepEqual(O.job(calculations,[{kind:"pdf"}]),["math","calculations","calculation-display"]);
-const table={id:"table",kind:"schematic",items:[{kind:"textframe",widget:{type:"table",state:{rows:[{
-  id:"r",part:{kind:"field"},value:{kind:"calculation",documentId:"calc",blockId:"frequency"}}]}}}]};
-const checklist={id:"check",kind:"schematic",items:[{kind:"textframe",widget:{type:"todo",state:{rows:[{threadId:"r"}]}}}]};
-const widgets={documents:[...calculations.documents,table,checklist]};
-assert.deepEqual(O.roots(widgets,["plain"]),[]);
-assert.deepEqual(O.roots(widgets,["table"]),["sheet-widgets","calculations"]);
-assert.deepEqual(O.roots(widgets,["check"]),["sheet-widgets","review-notes-model"]);
-assert.deepEqual(O.job(widgets,[{kind:"pdf",options:{documents:["plain"]}},{kind:"pdf",enabled:false}]),[]);
-const calls=[];
-globalThis.WaffleLazy={need:n=>{calls.push(n);return Promise.resolve(n);}};
-assert.equal(O.prepare(p,["plain"]),null);assert.deepEqual(calls,[]);
-assert(O.prepare(p,["eq"]) instanceof Promise);assert.deepEqual(calls,[["WaffleMath"]]);
-globalThis.WaffleMath={};
-assert.equal(O.prepare(p,["eq"]),null);
-O.prepare(p,["notes"]);assert.deepEqual(calls.at(-1),["WaffleRichText"]);
-globalThis.WaffleRichText={};
-const scopes=[];globalThis.WaffleNotebookFonts={prepareAssets(project,ids,resolver){scopes.push({project,ids,resolver});return null;}};
-const resolver=()=>{};assert.equal(O.prepare(p,["notes"],resolver),null);assert.equal(scopes.length,1);assert.deepEqual(scopes[0],{project:p,ids:["notes"],resolver});
-assert.equal(O.prepare(p,["plain"],resolver),null);assert.equal(scopes.length,1);
+for (const [jobs, want] of [[[{kind: "kicad", options: {sheets: false}}, {kind: "pdf", enabled: false}], []], [[{kind: "kicad"}], ["math", "notebook"]],
+  [[{kind: "pdf", options: {documents: ["plain"]}}, {kind: "kicad"}], ["math", "notebook"]], [[{kind: "kicad"}, {kind: "pdf", options: {documents: ["notes"]}}], ["math", "rich-text"]]])
+  deq(O.job(p, jobs), want);
+const calcs = {documents: [simple, {id: "calc", kind: "schematic", items: [{kind: "textframe", calculation: {languageVersion: 1}}]}]};
+const tbl = {id: "table", kind: "schematic", items: [{kind: "textframe",
+  widget: {type: "table", state: {rows: [{id: "r", part: {kind: "field"}, value: {kind: "calculation", documentId: "calc", blockId: "frequency"}}]}}}]};
+const chk = {id: "check", kind: "schematic", items: [{kind: "textframe", widget: {type: "todo", state: {rows: [{threadId: "r"}]}}}]};
+const widgets = {documents: [...calcs.documents, tbl, chk]};
+deq([O.roots(p, ["notes"]), O.roots(p), O.foreign(p, {documentId: "plain"}), O.foreign(p, {documentId: "INSTRUCTIONS"}), O.foreign(p, {scope: "project", documentId: "plain"}),
+  O.roots(calcs, ["plain"]), O.roots(calcs, ["calc"]), O.foreign(calcs), O.job(calcs, [{kind: "kicad"}]), O.job(calcs, [{kind: "pdf"}]),
+  O.roots(widgets, ["plain"]), O.roots(widgets, ["table"]), O.roots(widgets, ["check"]), O.job(widgets, [{kind: "pdf", options: {documents: ["plain"]}}, {kind: "pdf", enabled: false}])],
+[["math", "rich-text"], ["math", "rich-text"], [], ["math", "notebook"], ["math", "notebook"], [], ["math", "calculations", "calculation-display"], ["calculations"], ["calculations"],
+  ["math", "calculations", "calculation-display"], [], ["sheet-widgets", "calculations"], ["sheet-widgets", "review-notes-model"], []]);
+const calls = [], scopes = [], resolver = () => {}; globalThis.WaffleLazy = {need: n => (calls.push(n), Promise.resolve(n))};
+deq([O.prepare(p, ["plain"]), calls.length, O.prepare(p, ["eq"]) instanceof Promise, calls], [null, 0, true, [["WaffleMath"]]]);
+globalThis.WaffleMath = {}; eq(O.prepare(p, ["eq"]), null); O.prepare(p, ["notes"]); deq(calls.at(-1), ["WaffleRichText"]);
+globalThis.WaffleRichText = {}; globalThis.WaffleNotebookFonts = {prepareAssets(project, ids, res) { scopes.push({project, ids, resolver: res}); return null; }};
+deq([O.prepare(p, ["notes"], resolver), scopes, O.prepare(p, ["plain"], resolver), scopes.length], [null, [{project: p, ids: ["notes"], resolver}], null, 1]);
 console.log("PASS on-demand output dependencies for selected math, rich and plain sheets");
