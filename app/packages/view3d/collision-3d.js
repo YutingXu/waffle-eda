@@ -207,27 +207,31 @@ globalThis.WaffleCollision3D = (() => {
     return bvh;
   }
 
-  // World-space BVHs of STEP meshes, kept per tessellation and exact placement, so the next
-  // check (the other fold pass, the next DRC run, the 3D view's highlight) reuses those of parts
-  // that did not move. Each new body set drops the ones the last two sets did not use.
-  const meshBVHs = new WeakMap(), used = new Set();
-  let generation = 0, meshBuilds = 0;
-  function nextGeneration() {
-    generation++;
-    for (const m of used) {
-      for (const [k, e] of m) if (e.used < generation - 2) m.delete(k);
-      if (!m.size) used.delete(m);
+  // World-space BVHs of STEP meshes, by tessellation and exact placement, so the next check (the other fold pass, the next
+  // DRC run, an edit's check, the 3D view's highlight) reuses those of parts that did not move. The ones used last are kept,
+  // up to TREE_BYTES of them: letGo, at the end of a check, drops the others.
+  const TREE_BYTES = 64 * 1048576, trees = new Map(), meshIds = new WeakMap();
+  let treeBytes = 0, meshes = 0, meshBuilds = 0;
+  const bytesOf = tree => tree ? tree.tris.byteLength + tree.triBox.byteLength + tree.order.byteLength + tree.nodes.length * 160 : 0;
+  /** Drops the trees used longest ago until no more than `limit` bytes are held. -> the bytes held. */
+  function letGo(limit = TREE_BYTES) {
+    for (const [key, e] of trees) {
+      if (treeBytes <= limit) break;
+      trees.delete(key); treeBytes -= e.bytes;
     }
+    return treeBytes;
   }
   const exact = v => Object.is(v, -0) ? "-0" : String(v);
+  function meshKey(b, lift) {
+    if (!meshIds.has(b.stepResult)) meshIds.set(b.stepResult, ++meshes);
+    return meshIds.get(b.stepResult) + "|" + (lift ? [8, 9, 10, 12, 13, 14].map(i => exact(b.M[i])).join(",") + "|" : "") + b.stepMatrix.map(exact).join(",");
+  }
   function meshBVH(b, lift) {
-    const key = (lift ? [8, 9, 10, 12, 13, 14].map(i => exact(b.M[i])).join(",") + "|" : "") + b.stepMatrix.map(exact).join(",");
-    let m = meshBVHs.get(b.stepResult);
-    if (!m) meshBVHs.set(b.stepResult, m = new Map());
-    let e = m.get(key);
-    if (!e) { m.set(key, e = {bvh: stepBVH(b, lift), used: 0}); meshBuilds++; }
-    e.used = generation;
-    used.add(m);
+    const key = kept(b, lift ? "liftedKey" : "key", () => meshKey(b, lift));
+    let e = trees.get(key);
+    if (e) trees.delete(key);
+    else { const bvh = stepBVH(b, lift); e = {bvh, bytes: bytesOf(bvh)}; treeBytes += e.bytes; meshBuilds++; }
+    trees.set(key, e);
     return e.bvh;
   }
   // What is worked out from a body once. It hangs on the body itself, so that a copy placed elsewhere starts clean.
@@ -239,20 +243,23 @@ globalThis.WaffleCollision3D = (() => {
   }
   // A body's triangle tree; lifted, without what sits on the board (its seat and its leads).
   function bvhOf(b, lift = false) {
-    return kept(b, lift ? "lifted" : "bvh", () => b.hasStepMesh ? meshBVH(b, lift) : prismBVH(b, lift));
+    return b.hasStepMesh ? meshBVH(b, lift) : kept(b, lift ? "lifted" : "bvh", () => prismBVH(b, lift));
   }
 
   // ---------------------------------------------------------------- bodies
-  const {partlyRead, UNREAD, PARTLY, NO_BODY} = globalThis.WafflePartBody;
+  const {partlyRead, UNREAD, PARTLY, LATER, NO_BODY} = globalThis.WafflePartBody;
 
-  // What a check reads of a STEP model without a modelMesh of its caller: the shape of its text, or the one learnt from its file.
+  // What a check reads of a STEP model without a modelMesh of its caller: the shape learnt of it, or that of its text.
   function shapeOf(asset, text) {
+    const learnt = globalThis.WafflePartModels?.shape(text ? {stepText: text} : asset);
+    if (learnt) return learnt;
     try { text ||= asset.stepText || asset.zlib && globalThis.WaffleZip.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
-    return text ? globalThis.WaffleSTEPImport.ensure(text) : globalThis.WafflePartModels?.shape(asset);
+    return text ? globalThis.WaffleSTEPImport.ensure(text) : null;
   }
   // The solid of a placed STEP model: its box in the part's frame and its triangles, or null when it has none.
   function modelSolid(p, o) {
     const {asset, text, placement} = p.model, read = (o.modelMesh || shapeOf)(asset || text, text);
+    if (read === LATER) return LATER;
     if (!read?.bbox) return null;
     const [x0, y0, z0, x1, y1, z1] = globalThis.WaffleGeometry.affine3D.bounds(placement.matrix, read.bbox);
     const mesh = read?.parts?.some(g => g.indices?.length >= 3) || false;
@@ -292,14 +299,15 @@ globalThis.WaffleCollision3D = (() => {
   // gaps: [{id, ref, reason}], the parts whose own body is missing or incomplete. A stored outline or a generated body stands
   // in for a missing one. empty: nothing stands there (WafflePartBody.isEmpty). bare: that, or the footprint is
   // unplated holes and draws no body, so that the one estimated for it is none.
-  // o.holes: whether the model's board keeps its drilled holes (default: when it is folded).
+  // o.holes: whether the model's board keeps its drilled holes (default: when it is folded). o.items: the parts to make (default:
+  // all), and with them o.own: whether the board's own bodies are made too. o.modelMesh may answer LATER for a file that is
+  // still being read: the part has a gap then, and nothing stands in for it.
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, t0 = now();
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
-    nextGeneration();
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && hasBends(doc);
-    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant});
-    const list = [], gaps = new Map(), items = new Map((doc.items || []).map(i => [i.id, i]));
+    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant, items: o.items, include: o.include});
+    const list = [], gaps = new Map(), items = new Map((o.items || doc.items || []).map(i => [i.id, i]));
     const gap = (p, reason) => { if (!gaps.has(p.id)) gaps.set(p.id, {id: p.id, ref: p.ref, side: p.side, ...at(p, items.get(p.id)), reason}); };
     const at = (p, item) => ({item, xy: item ? [item.x, item.y] : [p.matrix?.[12] || 0, -(p.matrix?.[13] || 0)]});
     const bare = item => { const pads = globalThis.Waffle.placedFootprint(defs, item, doc)?.pads; return !!pads?.length && pads.every(q => q.drill > 0 && q.plated === false); };
@@ -313,13 +321,11 @@ globalThis.WaffleCollision3D = (() => {
       };
       list.push(o.mode === "boxes" ? boxed(b) : b);
     };
-    for (const p of m.missing) gap(p, p.reason);
-    for (const p of m.parts) {
-      if (p.source !== "model") { add(p, prismSolid(p)); continue; }
-      const solid = modelSolid(p, o);
-      if (!solid || solid.partly) gap(p, solid ? PARTLY : UNREAD);
-      if (solid) add(p, solid); else for (const q of [].concat(p.instead || [])) add(q, prismSolid(q));
-    }
+    const made = p => !o.items || o.own || p.id !== doc.id, parts = m.parts.filter(made);
+    for (const p of m.missing) if (made(p)) gap(p, p.reason);
+    const solids = new Map(parts.filter(p => p.source === "model").map(p => [p, modelSolid(p, o)]));
+    for (const [p, solid] of solids) if (solid === LATER) gap(p, LATER); else if (!solid || solid.partly) gap(p, solid ? PARTLY : UNREAD);
+    for (const p of S.standIn(parts, p => solids.get(p) === null)) if (solids.get(p) !== LATER) add(p, solids.get(p) || prismSolid(p));
     return {list, gaps: [...gaps.values()], model: m, folded, t: folded ? t : 0, ms: now() - t0};
   }
   // The body as its bounding box in the part's frame, for a rule that compares boxes.
@@ -557,16 +563,24 @@ globalThis.WaffleCollision3D = (() => {
   }
 
   // ---------------------------------------------------------------- the passes of a check
+  // Each pass is an iterator, with a step for each pair it measures. run.due: the ids of the parts to judge, against all the
+  // bodies that B has, and the board's when it is to be judged itself. Without it everything is.
+  const isDue = ({due}, id) => !due || due.has(id);
   // Every two bodies near each other, by the first rule that names both, in that rule's mode.
-  function pairPass({opts, B, R, least, stats, findings, unassessed}) {
+  function* pairPass(run) {
+    const {opts, B, R, least, stats, findings, unassessed} = run;
     const rules = R.now, H = r => r ? r.gap ?? 0.25 : opts.gap ?? 0, V = r => r ? r.vertical ?? 0.25 : opts.vertical ?? opts.gap ?? 0;
     if (rules && !rules.length) return;
     const across = rules ? Math.max(...rules.map(H)) : H(null), along = rules ? Math.max(...rules.map(V)) : V(null);
     const reach = (B.folded ? Math.max(across, along) : across) + EPS;
     const boxes = r => (r ? r.mode : opts.mode) === "boxes", list = B.list.filter(R.named);
-    const stand = rules ? rules.some(boxes) : boxes(null);
-    stats.pairs = pairs(stand ? list.map(b => ({box: boxed(b).box, body: b})) : list, reach, B.folded, (x, y) => {
+    const stand = rules ? rules.some(boxes) : boxes(null), near = [];
+    pairs(stand ? list.map(b => ({box: boxed(b).box, body: b})) : list, reach, B.folded, (x, y) => {
       const a = x.body || x, b = y.body || y;
+      if (isDue(run, a.id) || isDue(run, b.id)) near.push([a, b]);
+    }, B.folded ? reach : along + EPS);
+    stats.pairs = near.length;
+    const measure = (a, b) => {
       if (a.id === b.id) return;
       const r = R.pair(a, b);
       if (r === undefined) return;
@@ -574,7 +588,7 @@ globalThis.WaffleCollision3D = (() => {
         // The body an imported Altium rule measures is the part's own. Without one there is only an estimate.
         if (!a.component || !b.component) return;
         const own = b => b.source === "extruded" || b.hasStepMesh;
-        if (!(r?.skipMissingBody ?? opts.skipMissingBody)) for (const c of [a, b]) if (!own(c) && !c.empty) unassessed(c, NO_BODY);
+        if (!(r?.skipMissingBody ?? opts.skipMissingBody)) for (const [c, other] of [[a, b], [b, a]]) if (!own(c) && !c.empty) unassessed(c, NO_BODY, other);
         if (!own(a) || !own(b)) return;
       }
       if ((r?.skipMissingBody ?? opts.skipMissingBody) && (a.source === "generated" || b.source === "generated")) return;
@@ -584,13 +598,18 @@ globalThis.WaffleCollision3D = (() => {
       const on = (at, body) => flat && at ? [at[0], -at[1]] : body.xy;
       findings.push({a, b, rule: r, penetration: 0, ...found, at: on(middle || p, a), otherAt: on(middle || q, b),
         at3d: mesh ? p : centre(a), otherAt3d: mesh ? q : centre(b), folded: B.folded, foldProgress: B.t});
-    }, B.folded ? reach : along + EPS);
+    };
+    // In the order of the list, so that of two bodies of a part that are as near the same one is told on every run.
+    const nth = new Map(list.map((b, k) => [b, k]));
+    near.sort(([a, b], [c, d]) => nth.get(a) - nth.get(c) || nth.get(b) - nth.get(d));
+    for (const [a, b] of near) { measure(a, b); yield; }
   }
   // The folded board: against itself (flex-fold.js), told first, and the bodies against it.
-  function boardPass({doc, defs, B, R, stats, findings}) {
-    const board = r => r.board !== false, F = globalThis.WaffleFlexFold, own = R.now ? R.now.find(board) : null, bvh = boardBVH(B.model);
+  function* boardPass(run) {
+    const {doc, defs, B, R, stats, findings} = run, board = r => r.board !== false, F = globalThis.WaffleFlexFold, own = R.now ? R.now.find(board) : null, bvh = run.board ??= boardBVH(B.model);
     const common = {actual: 0, required: 0, folded: true, foldProgress: B.t};
-    if (bvh.count) for (const b of B.list) {
+    if (bvh.count) for (const b of B.list) if (isDue(run, b.id)) {
+      yield;
       const r = R.first(b, board);
       if (R.now && !r || boxBoxDistSq(b.box, bvh.box) > EPS * EPS) continue;
       const body = bvhOf(b, true);
@@ -600,7 +619,7 @@ globalThis.WaffleCollision3D = (() => {
       if (res && (res.hit || res.d <= EPS)) findings.push({...common, a: b, b: null, rule: r, kind: "board", penetration: round4(res.penetration),
         at: b.xy, otherAt: b.xy, at3d: res.pA, otherAt3d: res.pB, geometry: b.geometry});
     }
-    if (!R.now || own) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
+    if (isDue(run, doc.id) && (!R.now || own)) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
       const [a, b] = names.map((ref, k) => ({id: null, ref, side: "Board", board: true, xy: at[k]}));
       findings.unshift({...common, a, b, rule: own, board: true, kind: "self", penetration: 0, at: at[0], otherAt: at[1], at3d: p, otherAt3d: p, geometry: "board"});
     }
@@ -611,8 +630,8 @@ globalThis.WaffleCollision3D = (() => {
   // opts.enclosureBoard: true holds the flat board to the gap as well, false leaves the board out.
   // CONTACT covers what the chords of two curves that touch overlap by: 0.02 mm of a STEP file's (step-import.js) and CHORD.
   const CONTACT = 0.03, CHORD = 0.005;
-  function enclosurePass({doc, opts, B, R, least, stats, findings, ruled}, enc) {
-    const tree = enclosureBVH(enc), own = enclosureGapOf(opts.enclosureGap, doc, enc);
+  function* enclosurePass(run, enc) {
+    const {doc, opts, B, R, least, stats, findings, ruled} = run, tree = enclosureBVH(enc), own = enclosureGapOf(opts.enclosureGap, doc, enc);
     if (!tree?.count) return;
     const test = (b, bvh, contact) => {
       const r = R.own(b, r => r.enclosure != null || r.enclosureGap != null);
@@ -632,8 +651,8 @@ globalThis.WaffleCollision3D = (() => {
         actual: hit ? 0 : res.d, required: gap, penetration: hit ? round4(res.penetration) : 0,
         at, otherAt: at, at3d: res.pA, otherAt3d: res.pB, folded: B.folded, foldProgress: B.t, geometry: b.geometry});
     };
-    for (const b of B.list) if (!b.bare) test(b);
-    if (opts.enclosureBoard === false) return;
+    for (const b of B.list) if (!b.bare && isDue(run, b.id)) { yield; test(b); }
+    if (opts.enclosureBoard === false || !isDue(run, doc.id)) return;
     const contact = !B.folded && opts.enclosureBoard !== true, bvh = boardBVH(B.model, contact ? {inset: CONTACT, tolerance: CHORD} : {});
     const board = {id: null, ref: "Board", side: "Board", board: true, box: bvh.box, geometry: "board"};
     R.mark(board);
@@ -650,22 +669,26 @@ globalThis.WaffleCollision3D = (() => {
   function check(doc, defs, opts = {}) {
     const t0 = now(), builds = meshBuilds, found = resolveEnclosure(doc, opts), {enc} = found, missed = new Map();
     // What stands in an enclosure may go through the board's holes.
-    const B = bodies(doc, defs, {...opts, mode: undefined, holes: opts.holes ?? (enc ? true : undefined)});
-    const R = ruleset(opts.rules?.length || opts.gap == null ? opts.rules || null : null, defs, B.folded, hasBends(doc));
-    const run = {doc, defs, opts, B, R, least: opts.least || (v => v), findings: [], ruled: new Map(),
-      unassessed: (p, reason) => { if (!missed.has(p.id)) missed.set(p.id, {id: p.id, ref: p.ref, reason}); },
-      stats: {bodies: B.list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms}};
+    const B = bodies(doc, defs, {...opts, mode: undefined, holes: opts.holes ?? (enc ? true : undefined)}), R = rulesAt(doc, defs, opts, B);
+    const run = judging(doc, defs, opts, B, R, (p, reason) => { if (!missed.has(p.id)) missed.set(p.id, {id: p.id, ref: p.ref, reason}); });
     const {stats, findings} = run, unread = unreadEnclosure(found);
     for (const b of [...B.list, ...B.gaps]) R.mark(b);
     for (const g of B.gaps) if (enc || R.named(g)) run.unassessed(g, g.reason);
-    if (!opts.enclosureOnly) {
-      pairPass(run);
-      if (B.folded && opts.board !== false) boardPass(run);
-    }
-    if (enc) enclosurePass(run, enc);
+    for (const _ of passes(run, enc)) ;
+    letGo();
     stats.ms = Math.round((now() - t0) * 10) / 10;
     stats.meshBuilds = meshBuilds - builds;
     return {findings, unassessed: [...missed.values(), ...(unread ? [unread] : [])], ruled: [...run.ruled.values()], stats, folded: B.folded, t: B.t};
+  }
+  const rulesAt = (doc, defs, opts, B) => ruleset(opts.rules?.length || opts.gap == null ? opts.rules || null : null, defs, B.folded, hasBends(doc));
+  const judging = (doc, defs, opts, B, R, unassessed) => ({doc, defs, opts, B, R, least: opts.least || (v => v), findings: [], ruled: new Map(), unassessed,
+    stats: {bodies: B.list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms}});
+  function* passes(run, enc) {
+    if (!run.opts.enclosureOnly) {
+      yield* pairPass(run);
+      if (run.B.folded && run.opts.board !== false) yield* boardPass(run);
+    }
+    if (enc) yield* enclosurePass(run, enc);
   }
   // The finding of each pair that is worst in this fold state. `seen` holds those of the states before: what folding makes no
   // closer is told once, as it is flat.
@@ -777,6 +800,7 @@ globalThis.WaffleCollision3D = (() => {
       flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
     }
     for (const {reason, parts} of unsure.values()) skip("Component keep-outs are not checked in full", [...parts.values()], reason);
+    letGo();
     return {id: row.id, name: row.name, type: row.type, priority: 1, count: tallies.get(row.id)?.count || 0, description: "Component bodies keep to the component keep-outs and keep-ins"};
   }
 
@@ -804,34 +828,93 @@ globalThis.WaffleCollision3D = (() => {
       ...(f.enclosure && {enclosure: f.enclosure}), ...(f.board && {board: true}), ...(f.geometry && {geometry: f.geometry}), ...(subject && {subject}), refs: [f.a.ref, rhs]
     };
   }
+  // What the Component Clearance rules and the enclosure say of a board, in every fold state, kept part by part, so that an
+  // edit's parts can be judged again against the others: ledger() is one that nothing is known of yet.
+  //   due      the parts still to be judged (the board's id: the board itself), all of them when `states` is null
+  //   states   per fold state {bodies: part -> its bodies, gaps: part -> why it has not all of them, board: the folded board's tree}
+  //   rows     {ends: the one or two parts it is about, t, rule: its id or null, found: the violation}
+  //   without  part -> the parts near it that it could not be judged against, for want of a body of its own
+  const ledger = () => ({due: new Set(), states: null, rows: [], without: new Map()});
+  function strike(L, ids) {
+    L.rows = L.rows.filter(r => !r.ends.some(id => ids.has(id)));
+    for (const S of L.states) for (const id of ids) { S.bodies.delete(id); S.gaps.delete(id); }
+    for (const id of ids) L.without.delete(id);
+    for (const [id, others] of L.without) { for (const o of ids) others.delete(o); if (!others.size) L.without.delete(id); }
+  }
+  // Judges what is due, `size` parts at a time (default: all at once) and then twice as many, up to 8 times that, each pair of
+  // parts once. Yields between pairs. What was finished stands when the caller leaves it there, and the rest stays due.
+  // o: {rules, least, project, enc, enclosureGap, foldProgress, modelMesh, size, stats, include (the parts that are fitted, as
+  // WaffleSTEP.model takes it), order (WaffleSpatial.boardOrder of this board)}
+  function* settle(L, doc, defs, o) {
+    const at = states(doc, o.foldProgress), order = o.order || globalThis.WaffleSpatial.boardOrder(doc), include = o.include || globalThis.WaffleVariants?.includer(projectOf(doc, defs, o.project), undefined, defs);
+    if (L.states?.map(S => S.t).join() !== at.join()) Object.assign(L, ledger(), {states: at.map(t => ({t, bodies: new Map(), gaps: new Map(), board: null})),
+      due: new Set([doc.id, ...doc.items.filter(i => i.kind === "part").map(i => i.id)])});
+    const gone = new Set([...L.due].filter(id => id !== doc.id && !order.has(id)));
+    if (gone.size) { strike(L, gone); for (const id of gone) L.due.delete(id); }
+    const rank = id => id === doc.id ? -1 : order.ranks().get(id), inOrder = (a, b) => rank(a) - rank(b);
+    for (let size = o.size || Infinity; L.due.size; size = Math.min(size * 2, (o.size || Infinity) * 8)) {
+      yield;
+      const due = new Set([...L.due].sort(inOrder).slice(0, size)), items = [...due].filter(id => id !== doc.id).map(id => order.get(id)), seen = new Map(), rows = [], without = [], made = [];
+      for (const S of L.states) {
+        const B = bodies(doc, defs, {t: S.t, project: o.project, modelMesh: o.modelMesh, items, own: due.has(doc.id), include, holes: due.has(doc.id) && !!(S.t || o.enc)}), fresh = B.list, gaps = B.gaps;
+        yield;
+        const R = rulesAt(doc, defs, o, B);
+        for (const b of [...fresh, ...gaps]) R.mark(b);
+        const others = [...S.bodies].filter(([id]) => !L.due.has(id)).flatMap(([, list]) => list);
+        B.list = [...others, ...fresh].sort((a, b) => inOrder(a.id, b.id));
+        const run = Object.assign(judging(doc, defs, o, B, R, (p, reason, other) => { without.push([p, other.id]); }), {due, board: due.has(doc.id) ? null : S.board});
+        for (const _ of passes(run, o.enc)) yield;
+        made.push({S, fresh, gaps: gaps.filter(g => o.enc || R.named(g)), board: run.board});
+        for (const f of worst(run.findings, seen)) rows.push({ends: [f.a.id ?? doc.id, f.b ? f.b.id ?? doc.id : null], t: S.t, rule: f.rule?.id ?? null, found: violation(f, !!S.t)});
+        const k = S.t ? "folded" : "flat", before = o.stats?.[k];
+        if (o.stats) o.stats[k] = before ? Object.fromEntries(Object.entries(run.stats).map(([key, n]) => [key, key === "bodies" ? n : before[key] + n])) : run.stats;
+      }
+      strike(L, due);
+      for (const {S, fresh, gaps, board} of made) {
+        for (const b of fresh) (S.bodies.get(b.id) || S.bodies.set(b.id, []).get(b.id)).push(b);
+        for (const g of gaps) S.gaps.set(g.id, g);
+        S.board = board;
+      }
+      for (const [p, other] of without) (L.without.get(p.id) || L.without.set(p.id, new Set()).get(p.id)).add(other);
+      L.rows.push(...rows);
+      for (const id of due) L.due.delete(id);
+      letGo();
+    }
+    // As one list whatever came first: by fold state, then as the board has the parts.
+    const place = ({t, ends: [a, b], found}) => [t, rank(a), b == null ? -2 : rank(b), found.subject?.clearanceKey || ""];
+    L.rows = L.rows.map(r => [place(r), r]).sort(([p], [q]) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2] || (p[3] < q[3] ? -1 : 1)).map(([, r]) => r);
+    L.missed = missedOf(L, doc, inOrder);
+  }
+  // The parts not checked in full: [{id, ref, reason}].
+  function missedOf(L, doc, inOrder) {
+    const missed = new Map();
+    for (const {gaps} of L.states) for (const g of gaps.values()) missed.set(g.id, {id: g.id, ref: g.ref, reason: g.reason});
+    for (const id of L.without.keys()) if (!missed.has(id)) missed.set(id, {id, ref: L.states[0].bodies.get(id)?.[0].ref, reason: NO_BODY});
+    return [...missed.values()].sort((a, b) => inOrder(a.id, b.id));
+  }
   // The Component Clearance rules and the enclosure, in every fold state. An enclosure is checked with or without a rule:
   // returns the summary row of its own check, or null without one. skip(text, parts, reason) tells of what is not checked.
-  function drc(doc, defs, {rules, least, flag, skip, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress}) {
+  // kept: a ledger of this board that a caller has settled. What it has still due is not told here.
+  function drc(doc, defs, {rules, least, flag, skip, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress, kept: held = null}) {
     if (!rules.length && !hasEnclosure(doc, {enclosure})) return null;
     if (!globalThis.WaffleSTEP) { skip("Component clearance needs the 3D geometry module (step-export.js)"); return null; }
     const found = resolveEnclosure(doc, {enclosure}), {enc} = found, unread = unreadEnclosure(found), row = {id: "enclosure-clearance", type: "componentClearance", name: "EnclosureClearance", label: "Enclosure Clearance"};
     if (unread) skip(enc ? "The STEP file of enclosure \"" + unread.ref + "\" was only partly read, so clearance to its missing faces is not checked" :
       "Enclosure \"" + unread.ref + "\" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance");
     if (!rules.length && !enc) return null;
-    const seen = new Map(), missed = new Map(), all = states(doc, foldProgress);
-    let models = 0;
-    for (const t of all) {
-      const res = check(doc, defs, {t, rules, least, project, enclosure: enc || false, enclosureGap});
-      stats.candidates += res.stats.pairs + res.stats.enclosure;
-      stats.collision3d = {...stats.collision3d, [t ? "folded" : "flat"]: res.stats};
-      models = Math.max(models, res.stats.bodies);
-      for (const u of res.unassessed) if (u.id != null) missed.set(u.id, u);
-      for (const f of worst(res.findings, seen)) flag(f.rule || row, violation(f, !!t));
-    }
-    for (const reason of new Set([...missed.values()].map(u => u.reason)))
-      skip("Component clearance is not checked in full", [...missed.values()].filter(u => u.reason === reason), reason);
-    if (!models && !enc) notes.push("Component clearance: no component bodies to check.");
+    const L = held || ledger(), byId = new Map(rules.map(r => [r.id, r]));
+    if (!held) for (const _ of settle(L, doc, defs, {rules, least, project, enc, enclosureGap, foldProgress, stats: stats.collision3d = {}})) ;
+    for (const s of Object.values(stats.collision3d || {})) stats.candidates += s.pairs + s.enclosure;
+    for (const {rule, found: v} of L.rows) flag(byId.get(rule) || row, v);
+    for (const reason of new Set(L.missed.map(u => u.reason)))
+      skip("Component clearance is not checked in full", L.missed.filter(u => u.reason === reason), reason);
+    if (!enc && !L.states.some(S => S.bodies.size)) notes.push("Component clearance: no component bodies to check.");
     return enc && {id: row.id, name: row.name, type: row.type, priority: 1, count: tallies.get(row.id)?.count || 0,
-      description: Waffle.units.sentence(["3D enclosure clearance (" + enc.name + ", min ", enclosureGapOf(enclosureGap, doc, enc), (all.length > 1 ? ", flat and folded" : "") + ")"])};
+      description: Waffle.units.sentence(["3D enclosure clearance (" + enc.name + ", min ", enclosureGapOf(enclosureGap, doc, enc), (L.states.length > 1 ? ", flat and folded" : "") + ")"])};
   }
 
   return Object.freeze({
-    bodies, check, leftOut, enclosureCheck, drc, areaDrc, hasAreas, hasEnclosure, resolveEnclosure,
+    bodies, check, leftOut, enclosureCheck, ledger, settle, letGo, drc, areaDrc, hasAreas, hasEnclosure, resolveEnclosure,
     buildBVH, bvhMeshDistance, pointInsideBVH, bvhOf, boardBVH, pairs
   });
 })();

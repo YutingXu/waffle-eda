@@ -72,7 +72,7 @@ def drc_files():
     """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses, and the DFM check."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
     return list(dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
-                               "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/mcad-dxf/part-models.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
+                               "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/mcad-dxf/part-models.js", "packages/drc/drc-bodies.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():
@@ -90,7 +90,7 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store", "part-models"}
+    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store", "part-models", "gerber-components"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:

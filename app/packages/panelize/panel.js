@@ -184,7 +184,7 @@ globalThis.WafflePanel = (() => {
       if (extra.length) out[k] = {...out[k] || {}, ...Object.fromEntries(extra)};
     }
     if (plain(p.cells)) for (const [k, v] of Object.entries(p.cells)) if (plain(v) && /^\d+,\d+$/.test(k)) {
-      const extra = Object.entries(v).filter(([f]) => !["board", "rotation", "skip"].includes(f) && f !== "__proto__");
+      const extra = Object.entries(v).filter(([f]) => !["board", "rotation", "skip", "mirror"].includes(f) && f !== "__proto__");
       if (extra.length && out.cells[k] || extra.length && +k.split(",")[0] < out.rows && +k.split(",")[1] < out.cols) out.cells[k] = {...out.cells[k] || {}, ...Object.fromEntries(extra)};
     }
     if (typeof p.preset === "string" && PRESETS.some(x => x.id === p.preset)) out.preset = p.preset;
@@ -567,7 +567,7 @@ globalThis.WafflePanel = (() => {
       if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + lead.board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
       const turned = G.instances.find(i => i.board === b && i.mirror);
       const lost = turned && mirrorProblem(b, m.stack, turned.transform);
-      if (lost) problems.push({code: "mirror-stack", message: lost + " Turn mirroring off for this board."});
+      if (lost) problems.push({code: "mirror-stack", message: lost + " Clear Flipped for this board."});
     }
     // Polyimide cannot be scored, and the holes of a mouse bite start a tear.
     if (base.physicalStack?.main?.flex) {
@@ -581,7 +581,7 @@ globalThis.WafflePanel = (() => {
       if (seen.has(key)) continue;
       seen.add(key);
       const difference = seen.size > 1 && stackDifference(from, {board:i.board, defs:modelOf(i.board).defs, mirror:i.mirror});
-      const label = x => x.board.name + (x.mirror ? " (mirrored)" : "");
+      const label = x => x.board.name + (x.mirror ? " (flipped)" : "");
       if (difference) warnings.push(Waffle.units.record({code: "stack-difference", message: [label(from) + " and " + label(i) + " have different layer stacks: ", difference, ". A panel is made with one build-up."]}, "message"));
     }
     return {modelOf, problems, warnings};
@@ -1008,7 +1008,7 @@ globalThis.WafflePanel = (() => {
         const foils = r => r.layers.filter(S.isCopper), whole = mirror && !lead.mirror && R.regions.find(r => r.stack === made.get(board).main?.id);
         const turn = whole && foils(whole)[0].z0 + foils(whole).at(-1).z1, within = whole && R.regions.every(r => turn - foils(r).at(-1).z1 > top.z - 1e-6 && turn - foils(r)[0].z0 < bottom.end + 1e-6);
         const depth = id => { const r = within && R.regions.find(r => r.stack === id); return r && {depth: turn - foils(r).at(-1).z1}; };
-        if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (mirrored)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
+        if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (flipped)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
         stacks.set(key, new Map(S.substacks(board, defs).slice(1).map((s, n) => [s.id, {...s, id: "s" + index + "-" + n, turned: mirror, ...depth(s.id),
           layers: mirror ? s.layers.map(l => l.key ? {...l, key: layer(l.key)} : l).reverse() : s.layers}])));
       }
@@ -1528,7 +1528,7 @@ globalThis.WafflePanel = (() => {
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
     L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.topParts && f.bottomParts ? "top and bottom" : f.bottomParts ? "bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");

@@ -256,6 +256,7 @@ require("../support/async-suite.cjs")(async () => {
       "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",
       "the same answer, kept up to date": "WaffleConnectivityLive",
+      "WafflePartModels.changes() counts its changes, which unrecorded() has": "WaffleKiCadModels",
       "loads the change journal, which the list has by its own name": "WaffleUndoStore",
       "import, export and tables": "WaffleBase64 WaffleSHA256 WaffleXML WaffleZip WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };

@@ -28,7 +28,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 // Fabrication
 //   gerber    Gerber X2 + Excellon (WaffleFabOutputs options: units, format, origin,
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
-//             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
+//             drillUnits, drillFormat, drillOrigin, x3) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
 //   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
 //   ipc356    IPC-D-356A bare-board test netlist: units mm|in, origin, tentVias, includeUnplated,
@@ -85,7 +85,9 @@ globalThis.WaffleOutputJobs = (() => {
       ["profileOnly", "Plot the board profile only", "bool", false],
       ["omitUnconnectedMidLayerPads", "Omit isolated inner-layer pads", "bool", false],
       ["tentVias", "Tent vias", "bool", true], ["maskExpansion", "Mask expansion (mm)", "number", .1016], ["pasteExpansion", "Paste expansion (mm)", "number", 0],
-      ["overrideExpansions", "Override rule expansions", "bool", false], ["drill", "Drill files", "bool", true],
+      ["overrideExpansions", "Override rule expansions", "bool", false],
+      ["x3", "Component files (Gerber X3)", "bool", false, "The place, rotation, pins and part number of every fitted component, one file per side, and a job file."],
+      ["drill", "Drill files", "bool", true],
       ["drillUnits", "Drill units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
@@ -527,9 +529,9 @@ globalThis.WaffleOutputJobs = (() => {
       documentId:ctx.board.id, panelId:ctx.panel?.id, include:kinds, profileOnly:opt.profileOnly === true}), r =>
       finish({files:jobFiles(r), warnings:r.details.warnings, parts:r.details.files.find(f => f.kind === "pnp")?.stats.components}));
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
-    const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
-    const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
+    const writers = preparation(ctx), plan = F.filterPlan(F.plan(model,options,undefined,writers), f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
+    const extraWarnings = [], files = plan.files.map(f => { const r = F.generate(model,plan,f,writers); if (r.warnings?.length) extraWarnings.push(...r.warnings); return {name:f.name, data:r.content}; });
+    return finish({files, warnings:[...new Set([...F.warnings(model), ...(plan.extraWarnings || []), ...extraWarnings])], parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";
@@ -563,9 +565,13 @@ globalThis.WaffleOutputJobs = (() => {
         if (opt.drill !== false) kinds.push("drill", "drillmap", "drillreport");
         if (opt.readme !== false) kinds.push("readme");
       }
-      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme")}, r => {
+      // Component files are nothing but attributes, so a set without them (RS-274X alone) cannot have them.
+      const x3 = opt.x3 === true && opt.x2 !== false && opt.profileOnly !== true;
+      if (x3) kinds.push("components");
+      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme"), x3, revision:ctx.vars.rev}, r => {
+        if (opt.x3 === true && opt.x2 === false) r.warnings = [...r.warnings, "The component files were left out: this output writes Gerber without attributes, and they hold nothing else."];
         if (opt.x2 === false) r.files = r.files.map(f => /\.G[A-Z0-9]+$/i.test(f.name) ? {...f, data:stripX2(f.data)} : f);
-        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.GD1$/i.test(f.name)).length;
+        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.(GD1|GBR|GBRJOB)$/i.test(f.name)).length;
         const drills = r.files.filter(f => /\.TXT$/.test(f.name)).length;
         if (opt.pack) {
           const zipName = expand(opt.pack, ctx.vars) || "Gerber.zip";

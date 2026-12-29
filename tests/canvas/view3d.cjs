@@ -3,7 +3,7 @@
 // compaction, the build cache, GL resource lifetime against a recording mock
 // context, the WebGL fallback decision, and the editor's lazy loading.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["i18n-core","model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","part-models","part-files","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../support/3d-geometry.cjs");
 const A=Waffle,S=WaffleSTEP,V=Waffle3D,M=V.math;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
@@ -437,7 +437,8 @@ for(const version of [1,2]){
 }
 // Options and reduced motion work without a DOM.
 assert.equal(V.isOpen(),false);assert.equal(V.command("fit"),false);assert.equal(V.stats(),null);
-assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c===V.DEFAULTS.mask),"green solder mask by default");
+assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c==="#0d5426"),"a green solder mask can be picked");
+assert.ok(!("mask" in V.DEFAULTS),"the mask colour is the board's, not one for every board");
 assert.equal(typeof V.reducedMotion(),"boolean");
 
 // A real viewer using a minimal surface and recording GL context. A hidden edit
@@ -764,6 +765,30 @@ async function viewerLifetime(){
       S2.assignStack(board,flex.id,"main");
       for(const x of shown(board))assert.ok(near(x[3],x[0]==="board"?green:lift(green)),"a board without coverlay keeps the mask colour: "+x);
     }
+    // Each board is drawn in the solder mask colour of its own layer stack; one picked in the view stands for that board
+    // alone, and a colour an older version kept for every board is not used.
+    {
+      gl=mockGL(2).gl;
+      const S2=WaffleStackup,real=globalThis.localStorage;
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:()=>JSON.stringify({mask:"#123d8a"}),setItem(){},removeItem(){}}});
+      const make=(name,color)=>{const d=Waffle.sheet("pcb",name);d.outline=[[0,0],[40,0],[40,10],[0,10]];d.stackup=S2.preset(4);for(const l of d.stackup.layers)if(l.type==="Solder Mask"&&color)l.color=color;return d;};
+      const black=make("Black","#101010"),red=make("Red","#c01010"),plain=make("Plain"),session={localState:{},setView(x){this.localState={...this.localState,...x};}};
+      const openOn=(doc,more={})=>{const v=V.open({doc,document:()=>doc,stage:elt(),project:{...project,documents:[black,red,plain]},revision:()=>revision,...more});run(timers);run(frames);return v;};
+      const seen=v=>{v.renderNow();return v.scene().batches.flatMap(b=>b.instances).find(x=>x.kind==="board").rgba.slice(0,3).map(x=>Math.round(x*255));};
+      let a=openOn(black,{folder:()=>session});const b=openOn(red),c=openOn(plain);
+      assert.deepEqual([a,b,c].map(seen),[[16,16,16],[192,16,16],[13,84,38]]);
+      for(const l of black.stackup.layers)if(l.type==="Solder Mask")l.color="#e8eaed";
+      revision++;a.refresh();run(timers);run(frames);
+      assert.deepEqual(seen(a),[232,234,237],"a new colour in the layer stack shows");
+      a.setMask("#123d8a");
+      assert.deepEqual([a,b,c].map(seen),[[18,61,138],[192,16,16],[13,84,38]],"the colour picked in one view is for its board");
+      assert.deepEqual(session.localState.masks3d,{[black.id]:"#123d8a"},"kept in the folder's workspace state, not in the design");
+      assert.ok(!JSON.stringify(black).includes("#123d8a"));
+      a.close();run(timers);a=openOn(black,{folder:()=>session});assert.deepEqual(seen(a),[18,61,138],"and it is there when the view opens again");
+      a.setMask(null);assert.deepEqual(seen(a),[232,234,237],"until the layer stack's colour is chosen again");
+      for(const v of [a,b,c])v.close();run(timers);
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,writable:true,value:real});
+    }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;
     install("WaffleNavHost",{project:()=>project,boardGeometry:()=>null,
@@ -870,6 +895,29 @@ async function viewerLifetime(){
         assert.deepEqual([read,b.drawn()],[["c.step"],["u0","u2"]],"there is room for it now");assert.doesNotMatch(hud(),/omitted/);
         read=[];b.view.close();run(timers);
       }
+    }
+    {
+      // Models that KiCad finds in folders of its own. Without a chosen folder nothing is read and one line tells; then a body from the footprint
+      // stands in for the file that is not there, through edits, and only for that one.
+      let chosen=false,read=[];const heard={};install("addEventListener",(type,fn)=>{(heard[type]||=[]).push(fn);});const link=k=>"${KICAD10_3DMODEL_DIR}/A.3dshapes/"+k+".step";
+      install("WaffleKiCadModels",{known:()=>chosen,read:async l=>{read.push(l);if(!chosen)throw Error("No folder is chosen for KICAD10_3DMODEL_DIR under KiCad 3D model folders.");if(l===link("b"))throw Error("The KiCad 3D model "+l+" was not found.");return new Uint8Array(1);}});
+      let sent=[];install("WaffleSTEPJobs",{async readAssets(assets,o,receive){for(const a of assets){sent.push(a.link);let r=mesh();try{await o.readModel(a);}catch(e){r={parts:[],stats:{},notes:[],error:e.message};}receive(a,r);}}});
+      const b=boardOf(["a","b","b"].map(k=>({footprint:{model3d:{file:link(k),offset:[0,0,0],rotation:[0,0,0]}}}))),hud=()=>b.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      const seen=()=>b.view.scene().parts.filter(x=>x.id&&!x.boundsOnly).length;
+      await settle();
+      assert.deepEqual([sent,seen()],[[],3],"nothing is sent to the STEP reader, and every part has a body");assert.match(hud(),/2 KiCad 3D models were not found\. No folder is chosen for KICAD10_3DMODEL_DIR/);
+      chosen=true;read=[];for(const fn of heard["atrium-kicad-models-change"])fn();await settle();
+      assert.deepEqual([read.sort(),seen()],[[link("a"),link("b")],3]);
+      assert.match(hud(),/The KiCad 3D model .*b\.step was not found\. A body drawn from the footprint stands in for it\./);assert.doesNotMatch(hud(),/2 KiCad 3D models/);
+      read=[];await b.edit(()=>{b.d.items[0].x+=1;});
+      assert.deepEqual([read,seen()],[[],3],"an edit reads neither again");assert.match(hud(),/b\.step was not found/);
+      b.view.close();run(timers);
+      // A part with one model there and one lost shows the one, without a box round it, whichever of them is first and after an edit too.
+      const pose={offset:[0,0,0],rotation:[0,0,0]},two=boardOf([["a","b"],["b","a"]].map(([x,y])=>({footprint:{model3d:{file:"x.step",link:link(x),...pose,more:[{modelId:"m2",...pose}]},bodyModels:[{id:"m2",file:"y.step",link:link(y)}]}})));
+      const bodiesOf=()=>["u0","u1"].map(id=>two.view.scene().parts.filter(x=>x.id===id&&!x.boundsOnly).length),line=()=>two.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      await settle();assert.deepEqual(bodiesOf(),[1,1]);assert.match(line(),/b\.step was not found/);assert.doesNotMatch(line(),/stands? in for/);
+      await two.edit(()=>{two.d.items[0].x+=1;});assert.deepEqual(bodiesOf(),[1,1]);
+      two.view.close();run(timers);
     }
     {
       // A lost WebGL context: nothing is drawn, also when the part under the pointer changes colour, until the context is back.

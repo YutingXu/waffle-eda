@@ -227,6 +227,8 @@ interface WaffleModelAPI {
     keepsOldPose(def: any, model: any, defs?: Map<string, Definition> | Record<string, Definition>): boolean;
     /** The object with the model's file: the part's own model, or base, the one of its footprint. */
     modelHolder(part: any, base: any): any;
+    /** Whether two models have the same file, as far as both name one. */
+    sameModel(own: any, base: any): boolean;
     /** Whether the part's model was placed by hand: its pose is not just its definition's at another height. */
     modelPlaced(part: any, base: any): boolean;
     /** The attached model with its pose in the frame of the part as it stands. */
@@ -1020,6 +1022,7 @@ declare var WaffleFrameConversion: WaffleGen<"WaffleFrameConversion">; // app/fr
 declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-parts.js
 declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js
 declare var WaffleGeometry: WaffleGen<"WaffleGeometry">; // app/geometry.js
+declare var WaffleGerberComponents: WaffleGen<"WaffleGerberComponents">; // app/packages/fab-outputs/gerber-components.js
 declare var WaffleGerberDiff: WaffleGen<"WaffleGerberDiff">; // app/packages/fab-outputs/gerber-diff.js
 declare var WaffleGerberJobs: WaffleGen<"WaffleGerberJobs">; // app/packages/fab-outputs/gerber-jobs.js
 declare var WaffleGerberOverlay: WaffleGen<"WaffleGerberOverlay">; // app/packages/fab-outputs/gerber-overlay.js
@@ -1106,6 +1109,7 @@ declare var WaffleLibraryImportKiCad: WaffleGen<"WaffleLibraryImportKiCad">; // 
 declare var WaffleLibrarySources: WaffleGen<"WaffleLibrarySources">; // app/library-sources.js
 declare var WaffleLibrarySourcesUI: WaffleGen<"WaffleLibrarySourcesUI">; // app/library-sources-ui.js
 declare var WaffleLibraryStore: WaffleGen<"WaffleLibraryStore">; // app/library-store.js
+declare var WaffleLoadExportModules: WaffleGen<"WaffleLoadExportModules">; // app/packages/translator-worker/import-worker.js
 declare var WaffleLoadTranslator: WaffleGen<"WaffleLoadTranslator">; // app/import-worker.js
 declare var WaffleLogo: WaffleGen<"WaffleLogo">; // app/logo-creator.js
 declare var WaffleMacros: WaffleGen<"WaffleMacros">; // app/butter-macros.js
@@ -1162,6 +1166,9 @@ declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
 declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
 declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
 declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/kernel/model/body-models.js
+declare var WaffleDRCBodies: WaffleGen<"WaffleDRCBodies">; // app/packages/drc/drc-bodies.js
+declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packages/drc/drc-bodies-live.js
+declare var WaffleFindingTable: WaffleGen<"WaffleFindingTable">; // app/packages/drc/finding-table.js
 declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
 declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js
 declare var WaffleNotebookCompat: WaffleGen<"WaffleNotebookCompat">; // app/notebook-compat.js

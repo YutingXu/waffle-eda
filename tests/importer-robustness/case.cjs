@@ -98,7 +98,7 @@ async function stepReference(library, mode) {
   };
   const kept = new Map(); globalThis.localStorage = {getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); }};
   await WaffleKiCadModels.choose();
-  const text = await WaffleKiCadModels.load(model.file);
+  const text = await WaffleKiCadModels.read(model.link || model.file).then(b => new TextDecoder().decode(b), () => null);
   if (mode === "missing" || mode === "truncated") {
     assert.equal(text, null);
     assert.equal(reads, mode === "missing" ? 1 : 0);

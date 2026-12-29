@@ -77,6 +77,7 @@ globalThis.WaffleDropData = (() => {
   function attach(project,def,next) {
     const base = def.model3d || def.footprint.model3d, rows = [{owner:def,path:[...(def.model3d ? [] : ["footprint"]),"model3d"],after:next}];
     if (def.footprint.bodies3d?.length) rows.push({owner:def,path:["footprint","bodies3d"]});
+    if (def.footprint.bodyModels?.length) rows.push({owner:def,path:["footprint","bodyModels"]});
     for (const doc of project.documents) for (const part of doc.kind === "pcb" ? doc.items : []) if (part.kind === "part" && part.def === def.id)
       for (const [key,own] of [["bodies3d",part.bodies3d?.length],["model3d",part.model3d && G.Waffle.pcbMirror.modelHolder(part,base) === part.model3d]])
         if (own) rows.push({doc,owner:part,path:[key]});

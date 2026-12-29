@@ -1471,6 +1471,17 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(Path(f["path"]).parent, self.dir.resolve() / "Sensor-outputs" / "fabrication")
         top = next(Path(f["path"]) for f in fab["files"] if f["path"].endswith(".GTL")).read_text()
         self.assertIn("%MOIN*%", top)
+        # Gerber X3 component files, by option or by kind, of the parts that the rest of the set has.
+        when = {"date": "2026-01-02T03:04:05Z"}
+        named = lambda result: {Path(f["path"]).name: Path(f["path"]).read_text(encoding="utf-8") for f in result["files"]}
+        self.assertFalse([n for n in named(fab) if n.endswith((".gbr", ".gbrjob"))])
+        x3 = named(self.tool("generate_fabrication", {**when, "include": ["gerber", "components"], "output_dir": "x3"}))
+        self.assertEqual(named(self.tool("generate_fabrication", {**when, "gerber_x3": True, "include": ["gerber", "components"], "output_dir": "x3b"})), x3)
+        top = next(body for name, body in x3.items() if name.endswith("-Components-Top.gbr"))
+        self.assertIn("%TF.FileFunction,Component,L1,Top*%", top)
+        self.assertRegex(top, r"%TO\.C,\w+\*%\n%TO\.CRot,[\d.]+\*%")
+        job = json.loads(next(body for name, body in x3.items() if name.endswith(".gbrjob")))
+        self.assertEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
         packed = self.tool("generate_fabrication", {"zip": True, "output_dir": "release", "date": "2026-01-02T03:04:05Z", "units": "in",
                                                     "include": ["gerber", "drill", "pnp"]})
         import zipfile
@@ -2850,6 +2861,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
         self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
         self.assertIn("cell", self.tool("panelize", {"rows": 2, "cols": 2, "cells": {"2,0": {"skip": True}}}, error=True))
+        # One board flipped over: the others and the frame stay, and the parts of that one are on the bottom.
+        flipped = self.tool("panelize", {"rows": 1, "cols": 2, "cells": {"0,1": {"mirror": True}}, "generate": True, "output_dir": "flipped"})
+        self.assertEqual([i.get("mirror", False) for i in flipped["instances"]], [False, True])
+        self.assertEqual(flipped["panel"]["cells"], {"0,1": {"mirror": True}})
+        with zipfile.ZipFile(flipped["zip"]["path"]) as archive:
+            self.assertIn("flipped (bottom side up)", archive.read(next(n for n in archive.namelist() if n.endswith("-Panel.txt"))).decode())
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])

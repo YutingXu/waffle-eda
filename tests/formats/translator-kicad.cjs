@@ -125,7 +125,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.equal(results[0].pairing.paired, 2);
   assert.deepEqual(statuses(sink, "symbol-definition"), ["dropped", "kept", "approximated", "dropped", "dropped"]);
   assert.deepEqual(statuses(sink, "footprint-link"), ["kept", "kept"]);
-  assert.deepEqual(statuses(sink, "model3d"), ["approximated", "dropped", "approximated", "dropped"]);
+  assert.deepEqual(statuses(sink, "model3d"), ["approximated", "kept", "approximated", "kept"]);
   assert.equal(ofKind(sink, "pin").length, 1, "inheriting a body does not duplicate its source pin");
   assert.deepEqual(s.footprint.pads.map(p => p.w), [1]);
   assert.equal(s.source.footprint.sha256, WaffleSourceFile.sha256(selected[1].bytes));
@@ -498,7 +498,7 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   const exported = WaffleKiCad.exportProject(model);
   const pcbText = exported.files.find(f => f.name.endsWith(".kicad_pcb")).content;
   assert.ok(pcbText.includes('(model "fp-native.step"'), "KiCad PCB emits fp-native.step");
-  assert.ok(pcbText.includes('(model "doc-inline.step"'), "KiCad PCB emits doc-inline.step");
+  assert.ok(pcbText.includes('doc-inline.step"') && exported.files.some(f => f.name.endsWith("/doc-inline.step")), "KiCad PCB emits doc-inline.step into .3dshapes");
   assert.ok(!pcbText.includes("unrelated-board-model.step"), "colliding doc.bodyModels must not shadow fp.bodyModels");
   console.log("PASS KiCad export placedModels() respects footprintModel: true on colliding bodyModel IDs");
 }

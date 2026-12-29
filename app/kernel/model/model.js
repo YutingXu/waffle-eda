@@ -1359,7 +1359,7 @@ globalThis.Waffle = (() => {
       ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
       at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
     const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
-    // ---- A part's one attached model (model3d): one from its definition, or its own pose or model ----
+    // ---- A part's attached model (model3d; more: the others of its footprint, part-body.js modelsOf), from its definition or its own ----
     // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
@@ -1367,7 +1367,7 @@ globalThis.Waffle = (() => {
     const halfTurn=m=>m.flip==="y"?m:turnedPose(m);
     const turnedPose=m=>{
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
-      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180]};
+      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180],...(m.more&&{more:m.more.map(turnedPose)})};
     };
     // A definition is for the other side when it is an odd number of mirrors away from one that was drawn. Without
     // the one it was made from (a paste from another project), it says so itself (modelTurned).
@@ -1387,13 +1387,14 @@ globalThis.Waffle = (() => {
     };
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
+    // Whether two models name nothing that differs: the file is the same one.
+    const sameModel=(own,base)=>!["file","link","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]));
     // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
     // places nothing; it may hold the text of a model the definition only refers to. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
     function modelPlaced(part,base){
       const own=part?.model3d;
       if(!own)return false;
-      return !base||own.placed===true||["file","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
-        poseDiffers(own,base)&&!holdsTurn(own,base);
+      return !base||own.placed===true||!sameModel(own,base)||poseDiffers(own,base)&&!holdsTurn(own,base);
     }
     const poseDiffers=(own,base)=>{
       const differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
@@ -1555,7 +1556,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,sameModel,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

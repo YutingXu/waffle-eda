@@ -60,14 +60,14 @@ globalThis.WaffleDesignSession = (() => {
       async ready(signal, {again, shapes = false} = {}) {
         await WaffleLazy.need("WaffleImportWorkerSource");
         signal.throwIfAborted();   // no worker for a run that is over
-        const project = WaffleNavHost.project(), folder = shapes ? WaffleNavHost.folderProject() : null;
-        if (session && same(told, state()) && (shaped || !folder) && !again?.(scripts !== WaffleLazy.loadedFiles().length)) return false;
-        const models = folder ? await WafflePartModels.read(project, null, folder, {signal}) : [];
+        const project = WaffleNavHost.project();
+        if (session && same(told, state()) && (shaped || !shapes) && !again?.(scripts !== WaffleLazy.loadedFiles().length)) return false;
+        const models = shapes ? await WafflePartModels.read(project, null, WaffleNavHost.folderProject(), {signal}) : [];
         signal.throwIfAborted();
         if (WaffleNavHost.project() !== project) throw Error(refusal);
         const files = WaffleLazy.loadedFiles();
         session?.close();
-        session = WaffleJobHost.open({init: () => parts(files, models), worker, holding}); told = state(); shaped = !!folder; scripts = files.length;
+        session = WaffleJobHost.open({init: () => parts(files, models), worker, holding}); told = state(); shaped = shapes; scripts = files.length;
         return true;
       },
       run(kind, input) { if (!session) throw Error("The design's worker is closed."); return session.run(kind, input); },

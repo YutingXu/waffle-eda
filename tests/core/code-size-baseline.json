@@ -121,7 +121,6 @@
   "packages/library/symbol-wizard-ui.js|function": 1,
   "packages/mcad-dxf/dxf.js|function": 1,
   "packages/mcad-dxf/mcad-idx.js|function": 1,
-  "packages/mcad-dxf/step-export.js|file": 1,
   "packages/mcad-dxf/step-export.js|function": 1,
   "packages/mcad-dxf/step-import.js|function": 2,
   "packages/notebook-authoring/math-editor.js|function": 2,

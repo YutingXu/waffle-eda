@@ -386,7 +386,9 @@ globalThis.WaffleMessages = (() => {
         repaint = 0;
         // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList) render();
+        const nextStatus = displayedStatus(), nextNote = nextStatus ? null : displayedNote();
+        const sameNote = ui.drcNote === nextNote || !!ui.drcNote && !!nextNote && ui.drcNote.text === nextNote.text && !!ui.drcNote.busy === !!nextNote.busy;
+        if (cleared || ui.drcStatus !== nextStatus || !sameNote || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -506,10 +508,15 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
+    const notice = el("div", null, "ui-notice msg-notice"), noticeDot = el("span", null, "ui-dot"), noticeText = el("div", null, "ui-notice-text"),
+      noticeActs = el("div", null, "ui-notice-actions"),
+      noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button");
+    noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = "sm";
+    noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
     const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
     line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
-    panel.append(grip, head, grid, foot);
-    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
+    panel.append(grip, head, notice, grid, foot);
+    ui = {head, context, toggles, search, locateButton, rerun, options, extra, notice, noticeDot, noticeText, noticeActs, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") {
@@ -793,7 +800,7 @@ globalThis.WaffleMessages = (() => {
     const list = viewList(), problems = state.view === "problems", visible = visibleRows(list);
     if (ui.counted !== list) {ui.counted = list; ui.all = summarize(list);}
     const all = ui.all;
-    const status = ui.drcStatus = displayedStatus();
+    const status = ui.drcStatus = displayedStatus(), note = ui.drcNote = status ? null : displayedNote();
     const busy = status === "Checking…";
     ui.grid.setAttribute("aria-busy", String(busy));
     ui.exportMenu.hidden = busy || !!(state.detail && !problems && status);
@@ -840,6 +847,12 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
+    if (note) {
+      const tone = note.busy ? "info" : "warning";
+      ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
+      if (note.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
+      ui.noticeText.textContent = note.text; ui.noticeActs.hidden = !!note.busy;
+    } else ui.notice.hidden = true;
     ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
@@ -900,6 +913,8 @@ globalThis.WaffleMessages = (() => {
     }
     return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
   }
+  // What an engine's online check has not looked at (yet), shown as a notice above Problems.
+  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.() || null : null;
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;

@@ -158,6 +158,12 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   // Board colour option and no components
   const t2=S.export(project,pcb,{deterministic:true,components:false,boardColor:"#ff0000"});
   const c2=checkStepShell(S.parse(t2));assert.equal(c2.solids,1);assert.ok(byType(c2.E,"COLOUR_RGB").some(c=>c.args[1]===1&&c.args[2]===0));
+  // The solder mask colour of the layer stack is the board's, in STEP and glTF; one asked for goes before it.
+  const black=structuredClone(project),bpcb=black.documents.find(d=>d.id===pcb.id);
+  bpcb.stackup=WaffleStackup.preset(2);for(const l of bpcb.stackup.layers)if(l.type==="Solder Mask")l.color="#ff0033";
+  const glbBoard=o=>{const g=S.build(black,bpcb.id,{format:"glb",components:false,...o}).data,j=JSON.parse(new TextDecoder().decode(g.slice(20,20+new DataView(g.buffer,g.byteOffset).getUint32(12,true))));return j.materials.find(m=>m.name==="board").pbrMetallicRoughness.baseColorFactor.map(v=>Math.round(v*255));};
+  assert.deepEqual(glbBoard(),[255,0,51,255]);assert.deepEqual(glbBoard({boardColor:"#0000ff"}),[0,0,255,255]);
+  assert.ok(byType(checkStepShell(S.parse(S.export(black,bpcb,{deterministic:true,components:false}))).E,"COLOUR_RGB").some(c=>c.args[1]===1&&c.args[2]===0&&Math.abs(c.args[3]-.2)<1e-6));
   // Copper and silkscreen
   const t3=now(),m3=S.model(project,pcb,{copper:true,silk:true}),s3=S.step(m3,{deterministic:true}),ms3=now()-t3;
   assert.ok(m3.layers.some(l=>l.kind==="copper")&&m3.layers.some(l=>l.kind==="silk"));
@@ -261,17 +267,16 @@ async function partStates(){
   d.outline=[[0,0],[200,0],[200,20],[0,20]];
   d.items.push(...["real","hidden","scaled","lost","none","broken","bare"].map((id,i)=>part("U"+(i+1),id,10+20*i)),part("U8","real",150,{mirror:true}),part("U9","lost",170));
   const states=m=>[...m.components.values()].map(c=>c.ref+" "+c.state).join(", "),notes=[
-    "U3: the 3D model has a scale, which a STEP file cannot place. It is drawn at its own size.",
     "U4, U9: the 3D model soic8.step is not in the project. A body drawn from the footprint stands in for it.",
     "U6: the 3D model could not be read (The STEP text has no DATA section). A body drawn from the footprint stands in for it.",
     "U7: the part has no 3D model, and its footprint has no pads or body outline to draw a body from.",
     "U8: the part is mirrored, its 3D model is not."];
   const m=S.model(p,d,{});
-  assert.equal(states(m),"U1 real, U2 missing, U3 approximated, U4 simplified, U5 simplified, U6 simplified, U7 missing, U8 approximated, U9 simplified");
+  assert.equal(states(m),"U1 real, U2 missing, U3 real, U4 simplified, U5 simplified, U6 simplified, U7 missing, U8 approximated, U9 simplified");
   assert.deepEqual(m.notes,notes);
   assert.ok(!m.parts.some(q=>q.ref==="U2"),"a hidden model shows nothing, and no other body stands in for it");
   const off=S.model(p,d,{generated:false});
-  assert.equal(states(off),"U1 real, U2 missing, U3 approximated, U4 missing, U5 missing, U6 missing, U7 missing, U8 approximated, U9 missing");
+  assert.equal(states(off),"U1 real, U2 missing, U3 real, U4 missing, U5 missing, U6 missing, U7 missing, U8 approximated, U9 missing");
   assert.ok(off.notes.includes("U4, U9: the 3D model soic8.step is not in the project. The part is left out."),off.notes.join(" | "));
   // The mesh file has the surfaces of the models, whichever way it is made and however the model is held.
   const boxes=r=>{const json=JSON.parse(new TextDecoder().decode(r.data.subarray(20,20+new DataView(r.data.buffer,r.data.byteOffset).getUint32(12,true))));

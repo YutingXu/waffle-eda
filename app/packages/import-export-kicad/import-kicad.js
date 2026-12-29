@@ -814,9 +814,9 @@ globalThis.WaffleKiCadImport = (() => {
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
             angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
-        else if (head === "model") notes.add("3D model references were not imported");
         else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
       }
+      const models = KR.readModels(all(fp, "model"));
       for (const k of fp) {
         if (!isL(k)) continue;
         const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
@@ -837,7 +837,7 @@ globalThis.WaffleKiCadImport = (() => {
             // A library footprint keeps its rule areas as its own keep-outs (library-import-kicad.js), not its copper zones.
             observeZone(audit, k, doc, first, storedFills, !libraryFootprint, libraryFootprint && !one(k, "keepout"));
           } else if (k[0] === "model") {
-            if (!libraryFootprint) audit.record("model3d", "dropped", k, null, "Board placements omit KiCad 3D model references.");
+            for (const {node, model, reason} of models.rows) if (node === k) audit.record("model3d", !model ? "dropped" : reason ? "approximated" : "kept", k, model, reason);
           } else if (FOOTPRINT_GRAPHIC.test(k[0]) || k[0] === "fp_text_box" || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
             audit.record(k[0] === "dimension" ? "dimension" : k[0].includes("text") ? "label" : "graphic", "dropped", k, null, "The footprint drawing has no supported geometry, text or layer.");
           } else if (k[0] === "fp_text" || k[0] === "property") {
@@ -865,7 +865,7 @@ globalThis.WaffleKiCadImport = (() => {
         ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
         ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
       // Pad nets live on the placement; identical footprints share one definition.
-      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp)};
+      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp), ...models.kept};
       doc.items.push(item);
       if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
       const entry = {fp, item, fpName, fpId, about, footprint, attrs, children, pads, unusedPads};

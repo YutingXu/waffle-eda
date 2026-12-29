@@ -2,21 +2,17 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // 3D layout view (key 3; key 2 returns to 2D). Loaded on first use by editor.js.
 //
-// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with
-// ANGLE_instanced_arrays + OES_element_index_uint). Geometry comes from
-// WaffleSTEP.model/mesh (board prisms with true arcs, generated or boxed
-// component bodies, optional copper and silk); identical bodies share arrays
-// and are drawn instanced.
+// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with ANGLE_instanced_arrays +
+// OES_element_index_uint). Geometry comes from WaffleSTEP.model/mesh (board prisms with true arcs, generated or
+// boxed component bodies, optional copper and silk); identical bodies share arrays and are drawn instanced.
 //
-// Rendering is on demand only: input, camera animation, option changes and
-// editor refreshes request a single animation frame. Nothing runs while idle.
-// Meshes follow the committed board, library and assembly data. They are
-// built and uploaded on demand while visible and deleted on close.
+// Rendering is on demand only: input, camera animation, option changes and editor refreshes request a single
+// animation frame. Nothing runs while idle. Meshes follow the committed board, library and assembly data. They
+// are built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
 // Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
-// The first camera looks straight down over the 2D framing; the last one is kept per document
-// (storeCamera: in memory, and in a folder project's local workspace state).
+// The first camera looks straight down over the 2D framing; the last one is kept per document (keep3d).
 //
 // API (editor.js):
 //   open(ctx)            ctx: {doc, defs, project, stage, info, revision(), and optionally
@@ -602,10 +598,10 @@ void main(){
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, edge: true, measureSnap: true};
   function loadOptions() {
-    // Hidden inner layers are not an option of every board (hiddenInner); a stored text may still have them.
-    try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
+    // Hidden inner layers and the mask colour are not options of every board (hiddenInner, maskOf); a stored text may still have them.
+    try { const {hiddenInnerLayers: _, mask: __, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }
   function saveOptions(o) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(o)); } catch { /* private window */ } }
@@ -633,7 +629,7 @@ void main(){
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleJournal?.documentVersions?.(doc, project, committed) ?? null;
-  const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
+  const bodyKey = asset => asset.zlib || asset.stepText || asset.link || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
   const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
   // The shapes this view has read, as WaffleSTEP.mesh takes them.
   const shapesOf = doc => (asset, text) => {
@@ -682,8 +678,8 @@ void main(){
     c.layers = null; c.layerError = null; c.layerGeneration++; c.layerJob?.cancel();
   }
   function cachedMesh(project, doc, revision, versions, folder, geometry, build = buildMesh) {
-    const c = cache.get(doc);
-    if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
+    const c = cache.get(doc), mc = globalThis.WaffleKiCadModels?.changes?.() || 0;
+    if (!c || c.invalid || c.modelChanges !== mc || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
     if (c.modelsReady || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
     // No part names the definition that the active variant fits in its place.
@@ -713,26 +709,26 @@ void main(){
       // A pending job held the old view. Keep its dirty layers for the new view.
       c.layerJob?.cancel();
     }
-    c.revision = revision;
-    c.versions = versions;
-    c.geometryView = geometry;
-    c.geometryRevision = next;
+    Object.assign(c, {revision, versions, geometryView: geometry, geometryRevision: next});
     return c;
+  }
+  // Puts the bodies that stand in for the lost parts in the model, and gives them. standIn: that of WaffleSTEP.
+  const standIns = (standIn, model, lost) => { const had = new Set(model.parts); model.parts = standIn(model.parts, lost); return model.parts.filter(p => !had.has(p)); };
+  // The files of KiCad's folders that a board still names and that were not found: the bodies that stand in for them are drawn at once.
+  function stillMissing(standIn, model, lost) {
+    const linkOf = p => p.model?.asset?.link, missingLinks = new Map();
+    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) missingLinks.set(linkOf(p), lost.get(linkOf(p)));
+    return {missingLinks, standing: missingLinks.size ? standIns(standIn, model, p => missingLinks.has(linkOf(p))).length : 0};
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
     const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
-    const external = new Set(), M = globalThis.WaffleKiCadModels;
-    const resolveModel = m3 => {
-      if (!/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file)) return null;
-      const text = M?.cached(m3.file);
-      if (text === undefined) external.add(m3.file);
-      return text;
-    };
-    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i), resolveModel,
-      deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
+    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i),
+      deferBodyModels: true, deferNativeModels: true, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
+    const modelChanges = globalThis.WaffleKiCadModels?.changes?.() || 0, sameLinks = same && old.modelChanges === modelChanges;
+    const {missingLinks, standing} = stillMissing(S.standIn, model, sameLinks && old.missingLinks);
     // What this board uses stays with it, whatever the importer's shared cache drops.
     // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
     const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
@@ -748,7 +744,7 @@ void main(){
     for (const p of model.parts) {
       const a = p.model?.asset;
       if (!a) continue;
-      const key = bodyKey(a), retained = same && old.nativeBodies.get(key);
+      const key = bodyKey(a), retained = (a.link ? sameLinks : same) && old.nativeBodies.get(key);
       if (retained) {
         if (!nativeBodies.has(key)) { nativeBodies.set(key, retained); bodyBytes += retained.bytes; }
         continue;
@@ -785,8 +781,9 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false, modelChanges,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
+    tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -820,32 +817,51 @@ void main(){
         const parts = c.pendingBodies.get(asset);
         c.pendingBodies.delete(asset);
         const bytes = r.parts.reduce((n, g) => n + g.positions.byteLength + g.normals.byteLength + g.indices.byteLength, 0);
-        const key = bodyKey(asset);
-        if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
+        const key = bodyKey(asset), draw = (parts, modelMesh) => {
+          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh});
+          for (const p of more.parts) c.meshed.parts.push(p);
+          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles;
+        };
+        if (asset.link && !r.parts.length) {
+          c.missingLinks.set(asset.link, r.error || "No readable faces.");
+          const left = new Set(parts), stands = standIns(c.standIn, c.model, p => left.has(p));
+          c.standing += stands.length;
+          draw(stands);
+          tellMissing(c);
+        } else if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
           const warning = "STEP body " + (asset.file || asset.id) + " was omitted. " + (r.error || (bytes ? "The view exceeds its 128 MB component mesh limit." : "No readable faces."));
           c.model.notes.push(warning);
           c.bodyWarnings.push(warning);
           if (bytes) c.leftOut.set(key, {bytes, warning});
           else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
-          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
-          for (const p of more.parts) c.meshed.parts.push(p);
-          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
+          draw(parts, () => r); c.bodyBytes += bytes;
           c.nativeBodies.set(key, {mesh: r, bytes});
         }
         c.bodyRevision++;
         update?.();
       };
-      const assets = [...first].map(([asset]) => asset);
-      await importer.readAssets(assets, {
+      const assets = [...first].map(([asset]) => asset), M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
+      const linked = assets.filter(a => a.link), K = linked.length && (globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels"));
+      const open = asset => M.open({ownerId: asset.ownerId, slot: asset}, c.project, c.folder, signal);
+      // Without a folder for them there is nothing to give the STEP reader.
+      const lost = new Set(linked.filter(a => !K.known(a.link, c.project.id)));
+      for (const asset of lost) accept(asset, {parts: [], error: await open(asset).catch(e => e.message)});
+      await importer.readAssets(lost.size ? assets.filter(a => !lost.has(a)) : assets, {
         signal,
         readModel: asset => {
-          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
+          return open(asset).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // One line for all the files of KiCad's folders that are not there: a board can name hundreds.
+  function tellMissing(c) {
+    const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
+    const fate = !c.standing ? "" : more.length ? " Bodies drawn from the footprints stand in for them." : " A body drawn from the footprint stands in for it.";
+    c.missingNote = link && (more.length ? WaffleI18n.plural(c.missingLinks.size, "KiCad 3D model") + " were not found. " : "") + why + fate;
+    for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.
   function readAgain(c) {
@@ -1024,7 +1040,7 @@ void main(){
   }
 
   // ---------------------------------------------------------------- viewer
-  const viewers = new Map();
+  const viewers = new Map(), recolorAll = d => { for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.(); };
   // A closed view's board keeps its build a minute, for a 3D view opened on it again (retain), else loses it
   // now. The timer holds the board weakly, so a board closed with its project goes at once, with its build.
   // (Made here, not inside a view: a view's own closures would hold its board through the view's scope.)
@@ -1038,20 +1054,19 @@ void main(){
     };
     if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
   }
-  // The last 3D camera of each board: for this session by document, and for a folder project in the
-  // folder's local workspace state (session.setView, cameras3d by document id) beside the 2D cameras,
-  // so it survives a reopen. UI state only: the design files are never written.
-  const cameras3d = new WeakMap();
-  function storedCamera(ctx, d) {
-    if (!d) return null;
-    return cameras3d.get(d) || ctx.folder?.()?.localState?.cameras3d?.[d.id] || null;
-  }
-  function storeCamera(ctx, d, cam) {
+  // What the 3D view keeps of each board, its last camera (cameras3d) and a mask colour picked in it (masks3d): for this
+  // session by document, and for a folder project in the folder's local workspace state (session.setView, by document id)
+  // beside the 2D cameras, so it survives a reopen. UI state only: the design files are never written.
+  const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap()};
+  const recall = (ctx, d, kind) => d && (kept3d[kind].has(d) ? kept3d[kind].get(d) : ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
+  function keep3d(ctx, d, kind, value) {
     if (!d) return;
-    cameras3d.set(d, cam);
+    kept3d[kind].set(d, value);
     const session = ctx.folder?.();
-    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
+    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({[kind]: {...session.localState?.[kind], [d.id]: value}})).catch(() => {});
   }
+  // The mask colour a board is drawn in: the one picked in its view, else its layer stack's, else green.
+  const maskOf = (ctx, d) => recall(ctx, d, "masks3d") || globalThis.WaffleStackup?.maskColor(d) || MASKS[0][1];
   // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
   const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
@@ -1357,7 +1372,12 @@ void main(){
     function toggleInnerLayer(key) {
       const d = docOf(), hidden = hiddenInner(d);
       hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
-      for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.();
+      recolorAll(d);
+    }
+    function setMask(color) {
+      const d = docOf();
+      keep3d(ctx, d, "masks3d", color); recolorAll(d);
+      return maskOf(ctx, d);
     }
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
@@ -1382,21 +1402,15 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const isMaskPreset = c => MASKS.some(m => m[1].toLowerCase() === String(c || "").toLowerCase());
-      const mask = K.select([...MASKS, ...(isMaskPreset(opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
+      const picked = recall(ctx, docOf(), "masks3d"), isPreset = c => !c || MASKS.some(m => m[1].toLowerCase() === String(c).toLowerCase());
+      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(isPreset(picked) ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour"});
       const syncMask = value => {
-        const preset = MASKS.find(m => m[1].toLowerCase() === String(value || "").toLowerCase());
-        let custom = [...mask.options].find(o => !isMaskPreset(o.value));
-        if (preset) { custom?.remove(); mask.value = preset[1]; pick.value = preset[1]; }
-        else {
-          if (!custom) { custom = el("option", null, "Custom"); mask.append(custom); }
-          custom.value = value; mask.value = value; pick.value = value;
-        }
+        const preset = value && MASKS.find(m => m[1].toLowerCase() === String(value).toLowerCase()), custom = [...mask.options].find(o => !isPreset(o.value));
+        if (!value || preset) { custom?.remove(); mask.value = preset ? preset[1] : ""; pick.value = setMask(preset ? preset[1] : null); }
+        else { const optEl = custom || mask.appendChild(el("option", null, "Custom")); optEl.value = value; mask.value = value; pick.value = setMask(value); }
       };
-      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour",
-        onInput: value => { setOpt("mask", value); syncMask(value); },
-        onChange: value => { setOpt("mask", value); syncMask(value); }});
-      mask.addEventListener("change", () => { setOpt("mask", mask.value); syncMask(mask.value); });
+      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: syncMask, onChange: syncMask});
+      mask.addEventListener("change", () => syncMask(mask.value));
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
@@ -1481,31 +1495,12 @@ void main(){
           for (const view of views()) view.refresh();
         }});
     }
-    async function externalModelsSoon(c, d, project) {
-      if (!c.external.size || c.loadingExternal) return;
-      const L = globalThis.WaffleLazy, current = () => visible() && cache.get(d) === c && docOf() === d && projectOf() === project;
-      c.loadingExternal = true;
-      let loaded = false;
-      try {
-        const M = globalThis.WaffleKiCadModels || await L?.need("WaffleKiCadModels");
-        if (!M?.list().length) { c.external.clear(); return; }
-        for (const file of c.external) {
-          if (!current()) break;
-          if (await M.load(file)) loaded = true;
-          c.external.delete(file);
-        }
-        if (loaded && cache.get(d) === c) {
-          c.invalid = true;
-          for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
-        }
-      } finally { c.loadingExternal = false; }
-    }
-    const modelsChanged = () => {
-      const c = cache.get(docOf());
-      if (c) c.invalid = true;
+    const modelsChanged = e => {
+      const c = cache.get(docOf()), only = e?.detail?.links?.length ? new Set(e.detail.links) : null;
+      if (c) { c.invalid = true; for (const {model} of c.model.parts) { const l = model?.asset?.link; if (l && (!only || only.has(l))) { c.missingLinks.delete(l); c.nativeBodies.delete(l); } } if (!only) c.missingLinks.clear(); }
       rebuild();
     };
-    globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
+    for (const ev of ["atrium-kicad-models-change", "atrium-kicad-models-refresh"]) globalThis.addEventListener?.(ev, modelsChanged);
     function cancelBodies() { bodyJob?.controller.abort(); bodyJob = null; }
     function bodiesSoon(c, d) {
       if (bodyJob && (bodyJob.cache !== c || !opt.components)) cancelBodies();
@@ -1629,7 +1624,6 @@ void main(){
         }
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
-        externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
         if (d.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(d)) enclosureSoon(d, ctx);
         const curUnit = displayUnit();
         if (curUnit !== lastUnit) {
@@ -1663,7 +1657,7 @@ void main(){
         invalidate(); collisionsSoon();
       } catch (error) { span?.end("failed"); endOpening("failed"); throw error; }
     }
-    // ---- camera memory: the board's last 3D camera (storeCamera, or ctx.camera3d when given),
+    // ---- camera memory: the board's last 3D camera (keep3d, or ctx.camera3d when given),
     // else straight down over what the 2D view showed, so pressing 3 only adds depth.
     let savedCam = null, camTimer = 0;
     function validCamera(x) {
@@ -1673,7 +1667,7 @@ void main(){
     }
     function initialCamera(c) {
       let saved = null;
-      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : storedCamera(ctx, docOf())); } catch { saved = null; }
+      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : recall(ctx, docOf(), "cameras3d")); } catch { saved = null; }
       if (saved) return saved;
       return cameraFrom2D(ctx.view2d?.(), c.model.board.thickness, size()) || cameraFor(scene.box, aspect(), TOP);
     }
@@ -1682,7 +1676,7 @@ void main(){
       if (!cam || cam === savedCam || anim) return;
       savedCam = cam;
       const keep = {target: cam.target.slice(), dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov};
-      try { if (ctx.camera3d) ctx.camera3d(keep); else storeCamera(ctx, built.doc, keep); } catch { /* view state is best effort */ }
+      try { if (ctx.camera3d) ctx.camera3d(keep); else keep3d(ctx, built.doc, "cameras3d", keep); } catch { /* view state is best effort */ }
     }
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
@@ -1694,7 +1688,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -2321,7 +2315,7 @@ void main(){
       globalThis.removeEventListener?.("blur", cancelInput);
       if (!offPower) document.removeEventListener?.("visibilitychange", powerChanged);
       globalThis.removeEventListener?.("atrium-theme", onTheme);
-      globalThis.removeEventListener?.("atrium-kicad-models-change", modelsChanged);
+      for (const ev of ["atrium-kicad-models-change", "atrium-kicad-models-refresh"]) globalThis.removeEventListener?.(ev, modelsChanged);
       canvas.removeEventListener("webglcontextlost", onLost); canvas.removeEventListener("webglcontextrestored", onRestored);
       const had = R.live(); R.dispose(); v.freed = {buffers: had, live: R.live()};
       if (scene) for (const b of scene.batches) b.gl = null;
@@ -2360,7 +2354,7 @@ void main(){
     Object.assign(v, {command, refresh, close, stats, renderNow, invalidate, screenshot, doc: () => built.doc, visible, wantLayers, progress, pending: pendingText,
       // Test and automation hooks.
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
-      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt,
+      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
       edit: () => editCtrl, ensureEdit,

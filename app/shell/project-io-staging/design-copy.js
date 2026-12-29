@@ -91,7 +91,7 @@ globalThis.WaffleDesignCopy = (() => {
   }
   function project() {
     if (!held?.project) throw Error("This worker has no design.");
-    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); }
+    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); globalThis.WafflePartModels?.clear(); }
     return held.project;
   }
   return Object.freeze({design, again, cut, place, take, project, worker: Object.freeze({file: "packages/translator-worker/import-worker.js",

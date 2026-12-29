@@ -72,7 +72,8 @@ globalThis.WaffleReleaseSession = (() => {
     const begin = body => {
       if (closed) throw Error("The release's session is closed.");
       current?.cancel();
-      return current = task(body);
+      // A 3D model of KiCad's folders that is another file by now is a change (WaffleRules.unrecorded).
+      return current = task(async x => { await globalThis.WaffleKiCadModels?.look(WaffleNavHost.project()); return body(x); });
     };
     // The worker's copy is good for one state of the design. A check also needs the page's own modules, no more and no
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.

@@ -162,7 +162,7 @@
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../app/kernel/trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("../app/kernel/journal/fixed-journal.js");
 globalThis.WaffleHeadless = (() => {
-  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
+  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null, models: new Set()};
   // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
   // live-pour workers install theirs: the project commands read, and the session version as the library
   // version, which every edit moves through touched(). An editor journal loaded first is left in place.
@@ -389,16 +389,21 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- DRC and rules
   // The STEP files that a check of these boards measures and this session has not read. A project of a folder holds only
   // references to them (part-models.js), so the operation stops here and says which it needs: the host reads each, gives
-  // its text to model_shape and asks again (automation.py js).
+  // its text to model_shape and asks again (automation.py js). What a link names, and a file that was missing, are asked for in
+  // each operation: another file can be there by then. S.models: the keys asked for in this one.
   class ModelsWanted extends Error {}
   function measureBodies(p, doc, rules = WaffleRules.stored(doc, p) || WaffleRules.defaults()) {
-    if (!WaffleRules.measuresBodies(rules, doc)) return;
-    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, [doc]);
+    if (WaffleRules.measuresBodies(rules, doc)) wantBodies(p, [doc]);
+  }
+  function wantBodies(p, docs) {
+    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, docs, S.models);
     if (files.length) throw Object.assign(new ModelsWanted("The check needs the 3D models of the parts."), {files});
   }
-  // body: the file's text. Without one, it could not be read, and the check says so of its parts.
-  function modelShape({sha256, byteLength}, body) {
-    WafflePartModels.learn([{key: sha256 + "/" + byteLength, text: body}], WaffleSTEPImport);
+  // body: the file's text. Without one, it could not be read, and the check says so of its parts. same: it is as it was learnt.
+  function modelShape({same, stamp, ...ref}, body) {
+    const key = ref.link || ref.sha256 + "/" + ref.byteLength;
+    S.models.add(key);
+    if (!same && WafflePartModels.learn([{key, stamp, text: body}], WaffleSTEPImport)) { S.baseCache.clear(); S.cache.clear(); }
     return {};
   }
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
@@ -409,6 +414,8 @@ globalThis.WaffleHeadless = (() => {
     const R = WaffleRules;
     const mode = R.checkMode({types, checkMode});
     const key = "drc|" + doc.id + "|" + (types?.join(",") ?? "*") + "|" + (ruleSet || "") + "|" + mode + "|" + antennae;
+    const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
+    measureBodies(p, doc, rules);
     return cached(key, () => {
       const defs = defsOf(p);
       // Link imported fill (or pour Eagle polygons that store none) on a private copy so reading DRC never mutates the design.
@@ -420,8 +427,6 @@ globalThis.WaffleHeadless = (() => {
         globalThis.WaffleSignals?.bindOwner?.(checkDoc, checkProj);
         globalThis.WafflePolygonPour.adopt(checkDoc, defs, {project: checkProj, detached: true});
       }
-      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(checkProj, checkDoc, ruleSet) : R.stored(checkDoc, checkProj) || R.defaults();
-      measureBodies(p, doc, rules);
       const connections = () => globalThis.WaffleConnectivity ? (checkDoc === doc ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p}), p) : WaffleConnectivity.inspect(checkDoc, defs, undefined, {project:checkProj})) : null;
       const result = need("WaffleDRC", "packages/drc/drc.js").batch(checkDoc, defs, rules, {types, limit:Infinity, connections, project:checkProj, checkMode:mode});
       if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, checkDoc, defs, {types:["netAntennae"], checkMode:mode});
@@ -2457,7 +2462,10 @@ globalThis.WaffleHeadless = (() => {
     return {...summary, examined:Waffle.examined([], checks, String(body).split("\n").filter(line => line.trim()).length), untrusted_design_text:{diagnostics}};
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
-  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => {
+    wantBodies(project(), project().documents.filter(d => d.kind === "pcb"));
+    return need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body);
+  }; // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, afterwards, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Number fields an edit reaches are worked out after it, on a detached copy, before it can be reported, proposed or
@@ -2554,11 +2562,12 @@ globalThis.WaffleHeadless = (() => {
     let out;
     try { out = dispatch(fn, inLayerKeys(h.args || {}), body, companion); }
     catch (error) {
-      if (!(error instanceof ModelsWanted)) throw error;
+      if (!(error instanceof ModelsWanted)) { S.models.clear(); throw error; }
       if (S.work !== work) { S.work = work; touched(); }
       return JSON.stringify({modelsWanted: error.files});
     }
     left = {version: S.version, checkedButter: S.checkedButter, fab: S.fab};
+    if (fn !== modelShape) S.models.clear();
     const [head, raw] = Array.isArray(out) ? out : [out];
     const modules = h.op !== "settlement" && before !== S.version ? settlementModules(S.work) : [];
     if (modules.length) { head.settlementModules = modules; owed = found; }
