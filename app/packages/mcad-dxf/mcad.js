@@ -831,9 +831,11 @@ globalThis.WaffleMCAD = (() => {
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle, side},
         {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"}), ...(c.instance && {instance: c.instance}), ...(several && {choice: true})}, moves);
     }
-    // A mechanical tool that writes the file again leaves out that it began as one of an older Waffle (mcad-idf.js).
-    if (under.some(([a, b]) => angDiff(a, b) > ANG) && under.every(([a, b]) => angDiff(a, -b) <= ANG))
-      add("info", null, null, "All components on the bottom have their angle counted the other way round, as in a file that Waffle 0.8.9 or earlier exported. Reject their rotations if nobody turned them, and export a new IDF file for MCAD.", null, null);
+    // A mechanical tool that writes the file again leaves out that it began as one of an older Waffle (mcad-idf.js), and somebody
+    // edited it. So most of the angles that tell the two counts apart decide, and one that is the board's own speaks against it.
+    const telling = under.filter(([a, b]) => angDiff(a, b) > ANG || angDiff(b, -b) > ANG);
+    if (telling.filter(([a, b]) => angDiff(a, -b) <= ANG).length * 2 > telling.length)
+      add("info", null, null, "The angles of components on the bottom look counted the other way round, as in a file that Waffle 0.8.9 or earlier exported. Reject the rotations that nobody made, and export a new IDF file for MCAD.", null, null);
     if (heights.size) add("info", null, null, ["MCAD has another component height: ", few([...heights.values()]), " (not applied; edit it in Waffle if intended)."], null, null);
     if (unread.size) add("info", null, null, ["The heights of these components were not compared, because their 3D models are not loaded: ", few([...unread]), "."], null, null);
     if (seats.size) add("info", null, null, ["MCAD has another mounting height over the board: ", few([...seats.values()]), " (not applied)."], null, null);
