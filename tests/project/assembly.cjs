@@ -483,11 +483,17 @@ const direct = D.build({harness: false});
   assert.deepEqual(merged.conflicts, []);
   const model = S.read(merged.project), names = [...model.instances.values()].map(i => i.name);
   assert.deepEqual([model.problems, names.includes("Fifth") && names.includes("Sixth") && names.includes("Far right"), model.mates.get(d.mates[0]).name], [[], true, "First bay"]);
-  // Two revisions chosen for one board are conflicts, one per field, and a mixture of the two is refused, not read.
+  // One row is one answer: two revisions of one board, or a new place and an offset from the old one, are a conflict and no mixture.
   const source = sourceOf(d, "Card"), next = D.release((R.newFrom(d.card, d.revisions.card.id, {}), d.card), "C"), listed = d.card.revisions.map(ref);
   const [x, y] = [next, listed.find(r => r.letter === "B")].map(revision => { const p = copy(d.product); S.edit(p, {op: "update_revision", source, revision}); return p; });
   const {conflicts} = M.merge(d.product, x, y);
-  assert.deepEqual(conflicts.map(c => c.path.slice(1).join(".")).sort(), ["revision.id", "revision.letter", "revision.root"]);
+  assert.deepEqual(conflicts.map(c => [c.path, c.fields, c.name]), [[["assembly." + source], ["revision"], "Card"]]);
+  const left = d.instances.cards[0], placed = pose => { const p = copy(d.product); S.edit(p, {op: "place", instance: left, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0], ...pose}}); return p; };
+  const on = placed({on: {instance: d.instances.host, contact: null}}), at = placed({at: [5, 5, 5]});
+  S.edit(at, {op: "set", id: left, values: {name: "Far left"}});
+  const both = M.merge(placed({}), on, at), asTheirs = M.resolve(both, {[both.conflicts[0].id]: "theirs"});
+  assert.deepEqual(both.conflicts.map(c => c.fields), [["pose"]]);
+  assert.deepEqual([row(both.project, left), row(asTheirs, left)], [{...row(on, left), name: "Far left"}, row(at, left)], "each choice is one side's place, and the new name stays with both");
   row(x, source).revision.root = row(y, source).revision.root;
   assert.equal(only(S.report(x, D.load(x, d.owners)), "child-unavailable").reason, "revision-changed");
 }
