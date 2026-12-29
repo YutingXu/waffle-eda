@@ -190,6 +190,7 @@ globalThis.WaffleAgentSnip = (() => {
     pinEl.hidden = true;
     shield.append(boxEl, pinEl);
 
+    parent.append(shield);
     let banner = null;
     if (G.WaffleUIKit?.notice) {
       const cancelBtn = G.WaffleUIKit.button("Cancel", {variant: "quiet", size: "sm", doc: d, run: () => cleanup(true)});
@@ -200,7 +201,6 @@ globalThis.WaffleAgentSnip = (() => {
       banner.classList.add("agent-preview-bar");
       parent.append(banner);
     }
-    parent.append(shield);
 
     let startPt = null, dragging = false, tapFirst = null, done = false;
     const rel = ev => {
