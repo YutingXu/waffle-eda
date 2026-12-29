@@ -382,6 +382,7 @@ const direct = D.build({harness: false});
   refuse({op: "set", id: "gone", values: {}}, /no row gone/);
   refuse({op: "set", id: mates[0], values: {type: "instance"}}, /cannot be changed/);
   refuse({op: "set", id: mates[0], values: {name: " "}}, /has no name/);
+  refuse({op: "set", id: instances.host, values: {name: "Host ".repeat(100)}}, /^Error: The installed board Host Host .*… has a name of more than 160 characters\.$/);
   refuse({op: "set", id: mates[0], values: {harness: null}}, /not in its list/);
   refuse({op: "set", id: instances.host, values: {source: uuid()}}, /no longer in this product/);
   refuse({op: "connect", from: [uuid(), m.from[1]], to: m.to, pins: []}, /no installed board/);

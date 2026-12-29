@@ -41,7 +41,6 @@ globalThis.WaffleAssemblyCable = (() => {
     cable(r) {
       if (unknownWord(r.kind, ["ribbon", "ffc", "table"]) || unknownWord(r.supply, ["parts", "drawing", "ready"])) return "newer";
       if (objects(r.ends) && r.ends.some(e => unknownWord(e.face, ["front", "back"]) || unknownWord(e.stripe, ["first", "last"]))) return "newer";
-      if (!text(r.name)) return "has no name";
       if (!["ribbon", "ffc", "table"].includes(r.kind) || !["parts", "drawing", "ready"].includes(r.supply)) return "does not say what kind of cable it is";
       const ribbon = r.kind === "ribbon", table = r.kind === "table";
       if (table) {
@@ -66,7 +65,6 @@ globalThis.WaffleAssemblyCable = (() => {
     },
     run(r) {
       if (objects(r.plugs) && r.plugs.some(p => unknownWord(p.contacts, SIDES))) return "newer";
-      if (!text(r.name)) return "has no name";
       if (!id(r.cable)) return "does not name its cable";
       if (!objects(r.plugs) || r.plugs.length > LIMIT.ends || !distinct(r.plugs) || !r.plugs.every(p => id(p.id) && Array.isArray(p.on) && p.on.length === 2 && p.on.every(id) && maybe(p.turned, flag) && maybe(p.behind, flag) && maybe(p.contacts, v => typeof v === "string"))) return "has a damaged plug";
       if (r.plugs.length >= 2 && new Set(r.plugs.map(p => p.on[0])).size === 1) return "newer";

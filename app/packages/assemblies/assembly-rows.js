@@ -98,18 +98,16 @@ globalThis.WaffleAssemblyRows = (() => {
   const CHECK = {
     source: r => {
       if (unknownWord(r.supply, ["bought", "none"])) return "newer";
-      if (!text(r.name)) return "has no name";
       if (!text(r.project?.id) || !optional(r.project.name) || !optional(r.project.path, LIMIT.path) || r.pcb !== null && !text(r.pcb)) return "does not name a project and a board";
       if (r.revision !== "working" && !(text(r.revision?.id) && /^[0-9a-f]{32}$/.test(r.revision.root) && optional(r.revision.letter))) return "does not name a revision";
       if (r.supply !== undefined && !["bought", "none"].includes(r.supply)) return "has an unknown supply";
       return r.bought !== undefined && !stocks(r.bought) ? "has a damaged bought part" : null;
     },
-    instance: r => !text(r.name) ? "has no name" : !UUID.test(r.source) ? "does not name its board" : r.variant !== null && !text(r.variant) ? "does not name its variant" :
+    instance: r => !UUID.test(r.source) ? "does not name its board" : r.variant !== null && !text(r.variant) ? "does not name its variant" :
       r.empty !== undefined && !emptyList(r.empty) ? "has a damaged list of empty connectors" :
       r.pose !== undefined && !pose(r.pose) ? "has a damaged position" : null,
     mate: r => {
       if (unknownWord(r.partIsBoard, ["from", "to"])) return "newer";
-      if (!text(r.name)) return "has no name";
       if (!side(r.from) || !side(r.to)) return "does not name two connectors";
       if (r.from[0] === r.to[0]) return "newer";
       if (!Array.isArray(r.pins) || r.pins.length > LIMIT.contacts || !r.pins.every(p => text(p?.from) && text(p.to))) return "has a damaged list of pins";
@@ -121,7 +119,6 @@ globalThis.WaffleAssemblyRows = (() => {
       return r.pins.every(p => p.via === undefined || parts.some(q => q.id === p.via)) ? null : "names a harness part that is not in its list";
     },
     part: r => {
-      if (!text(r.name)) return "has no name";
       if (!many(r.quantity)) return "does not say how many";
       if (!buys(r.part)) return "does not say what is bought";
       if (r.on !== undefined && !UUID.test(r.on)) return "does not name its connection";
@@ -129,11 +126,10 @@ globalThis.WaffleAssemblyRows = (() => {
       if (r.thickness !== undefined && !pos(r.thickness)) return "has a damaged thickness";
       return r.body !== undefined ? bodyCheck(r.body) : null;
     },
-    clearance: r => !text(r.name) ? "has no name" :
+    clearance: r =>
       !(typeof r.gap === "number" && Number.isFinite(r.gap) && r.gap >= 0 && r.gap <= LIMIT.quantity) ? "does not state a clearance distance" :
       !SEVERITIES.has(r.severity) ? "has an unknown severity" : null,
     interface: r => {
-      if (!text(r.name)) return "has no name";
       if (r.on !== undefined) return !side(r.on) ? "does not name the connector that it publishes" : contacts(r, c => text(c.of)) ? null : "has a damaged list of contacts";
       if (!text(r.pcb) || r.project !== undefined && !text(r.project)) return "does not name its board";
       if (r.for !== undefined && !(r.project !== undefined && text(r.for))) return "does not name its interface";
@@ -159,10 +155,10 @@ globalThis.WaffleAssemblyRows = (() => {
       return "has a damaged list of what is installed";
     let wrong = CHECK[kind](row);
     for (const v of Object.keys(row.choices ?? {})) wrong ??= CHECK[kind](settled(row, v));
-    return wrong;
+    return wrong === "newer" || text(row.name) ? wrong : text(row.name, Infinity) ? "has a name of more than " + LIMIT.name + " characters" : "has no name";
   }
   const WORD = {source: "The board", instance: "The installed board", mate: "The connection", cable: "The cable", run: "The installed cable", part: "The loose part", clearance: "The clearance rule", interface: "The interface", assembly: "The assembly row"};
-  const called = (kind, row, id) => WORD[kind] + " " + (text(row?.name) ? row.name : id);
+  const called = (kind, row, id) => WORD[kind] + " " + (text(row?.name, Infinity) ? row.name.length > LIMIT.name ? row.name.slice(0, 40) + "…" : row.name : id);
 
   // One row's type and problem. newer: this build cannot tell what the row says.
   function inspect(prefix, id, row) {
