@@ -7,7 +7,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
 require("../../app/packages/pcb-placement/designator-place.js");require("../../app/packages/pcb-placement/designator-plan.js");
 const D = globalThis.WaffleDesignators, A = globalThis.Waffle;
-const now = () => globalThis.performance.now();
+const {now, checkThroughput} = require("../analysis/timing-check.js");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 
@@ -267,16 +267,17 @@ test("a locked part's designator stays, the others keep clear of it, and the pla
 });
 
 test("1,500-part synthetic board under 100 ms", () => {
-  const doc = synthetic(1500);
-  D.plan(doc, catalogue); // warm the JIT
-  const t0 = now();
-  const r = D.plan(doc, catalogue);
-  const ms = now() - t0;
-  D.apply(doc, r);
-  verify(doc, catalogue);
+  const base = synthetic(1500);
+  D.plan(base, catalogue); // warm the JIT
+  const {doc, r, ms} = checkThroughput(clock => {
+    const doc = {...base, items: base.items.map(i => ({...i}))};
+    const t0 = clock(), r = D.plan(doc, catalogue), ms = clock() - t0;
+    D.apply(doc, r);
+    verify(doc, catalogue);
+    assert.ok(r.stats.placed >= 1490);
+    return {doc, r, ms};
+  }, "1,500-part designator plan took", 100);
   console.log("  1500 parts: " + ms.toFixed(1) + " ms total (setup " + r.stats.setupMs + " ms), placed " + r.stats.placed + ", shrunk " + r.stats.shrunk + ", unplaced " + r.stats.unplaced + ", " + r.stats.evaluated + " candidate evaluations, " + r.stats.rounds + " rounds");
-  assert.ok(ms < 100, "plan under 100 ms: " + ms);
-  assert.ok(r.stats.placed >= 1490);
   // Relayout of a handful of moved parts is interactive-fast.
   const moved = doc.items.filter(i => i.kind === "part").slice(700, 705);
   for (const m of moved) { m.x += 1.1; m.angle = (m.angle + 90) % 360; }
@@ -288,14 +289,15 @@ test("1,500-part synthetic board under 100 ms", () => {
   console.log("  relayout 5 moved parts: " + rms.toFixed(1) + " ms, " + rr.moves.length + " designators moved, " + rr.stats.kept + " kept");
 });
 test("dense 2,000-part board", () => {
-  const doc = synthetic(2000, .82);
-  const t0 = now();
-  const r = D.plan(doc, catalogue);
-  const ms = now() - t0;
-  D.apply(doc, r);
-  verify(doc, catalogue);
+  const base = synthetic(2000, .82);
+  const {r, ms} = checkThroughput(clock => {
+    const doc = {...base, items: base.items.map(i => ({...i}))};
+    const t0 = clock(), r = D.plan(doc, catalogue), ms = clock() - t0;
+    D.apply(doc, r);
+    verify(doc, catalogue);
+    return {r, ms};
+  }, "dense 2,000-part designator plan took", 150);
   console.log("  2000 dense parts: " + ms.toFixed(1) + " ms, placed " + r.stats.placed + ", shrunk " + r.stats.shrunk + ", unplaced " + r.stats.unplaced);
-  assert.ok(ms < 150, "dense plan time " + ms);
 });
 
 console.log(passed + " designator tests passed");

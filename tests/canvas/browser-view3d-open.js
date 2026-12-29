@@ -7,7 +7,9 @@
 // Budgets (Chromium, headless):
 //   LONG_TASK 100 ms: the longest main-thread task from the key press until the view is complete. 100 ms
 //     is where a response stops feeling immediate (RAIL); the time-sliced build measures 0-60 ms here and
-//     55-80 ms in WKWebView on GargantuRAM, the densest public board.
+//     55-80 ms in WKWebView on GargantuRAM, the densest public board. Enforced on hardware-accelerated
+//     WebGL (WaffleCanvasGPUPref.decision(true)); report-only on software WebGL (SwiftShader, llvmpipe,
+//     Mesa software), where software rasterization and shader compilation run on the main thread.
 //   FIRST_FRAME 1000 ms: key press to the first drawn 3D frame, including loading view3d.js and the STEP
 //     geometry module from disk on the first press (about 40-70 ms measured; the margin is for slow CI).
 // Boards: the vendored PiDP-11 I/O expander always; GargantuRAM (11k objects, 236 parts, 44 STEP bodies)
@@ -101,11 +103,28 @@ async function checkOpen(page, board) {
   await page.waitForFunction(() => globalThis.Waffle3D?.isOpen() && __open3d.first > 0, null, {timeout: 30000});
   const viewer = () => "[...Waffle3D.viewers.values()][0]";
   await page.waitForFunction(v => { const view = eval(v); return view.stats && !view.pending(); }, viewer(), {timeout: 60000});
-  const open = await page.evaluate(() => ({first:__open3d.first, long:__open3d.tasks(), status:document.getElementById("status").textContent,
-    parts:WaffleNavHost.doc().items.filter(i => i.kind === "part").length}));
+  const open = await page.evaluate(async v => {
+    const first = __open3d.first, long = __open3d.tasks().slice();
+    await WaffleLazy.need("WaffleCanvasGPUPref");
+    const hardware = WaffleCanvasGPUPref.decision(true);
+    const gl = eval(v).R.gl, ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+    return {
+      first, long,
+      status: document.getElementById("status").textContent,
+      parts: WaffleNavHost.doc().items.filter(i => i.kind === "part").length,
+      hardware: !!(hardware.use && !hardware.software),
+      renderer: hardware.device || renderer,
+      reason: hardware.reason
+    };
+  }, viewer());
   const longest = Math.max(0, ...open.long);
-  console.log("3D open on " + board.name + ": first frame " + Math.round(open.first) + " ms, longest task " + longest + " ms");
-  assert.ok(longest <= LONG_TASK, board.name + ": pressing 3 blocks the page for " + longest + " ms (budget " + LONG_TASK + " ms)");
+  if (open.hardware) {
+    console.log("3D open on " + board.name + ": first frame " + Math.round(open.first) + " ms, longest task " + longest + " ms");
+    assert.ok(longest <= LONG_TASK, board.name + ": pressing 3 blocks the page for " + longest + " ms (budget " + LONG_TASK + " ms)");
+  } else {
+    console.log("3D open on " + board.name + ": first frame " + Math.round(open.first) + " ms, longest task " + longest + " ms (report-only on software WebGL: " + (open.renderer || open.reason || "software renderer") + ")");
+  }
   assert.ok(open.first <= FIRST_FRAME, board.name + ": the first 3D frame took " + Math.round(open.first) + " ms (budget " + FIRST_FRAME + " ms)");
   assert.match(open.status, new RegExp("3D layout mode · " + open.parts + " components"), "the status line counts every placed component");
 
@@ -171,7 +190,9 @@ async function checkOpen(page, board) {
   const again = await page.evaluate(v => ({pending:eval(v).pending(), long:__open3d.tasks()}), viewer());
   assert.equal(again.pending, null, "reopening uses the cached copper and bodies");
   assert.deepEqual(await page.evaluate(v => eval(v).camera(), viewer()), turned, "3 returns to the last 3D camera");
-  assert.ok(Math.max(0, ...again.long) <= LONG_TASK, "reopening does not block");
+  const reopenLongest = Math.max(0, ...again.long);
+  if (open.hardware) assert.ok(reopenLongest <= LONG_TASK, "reopening does not block (" + reopenLongest + " ms, budget " + LONG_TASK + " ms)");
+  else console.log("3D reopen on " + board.name + ": longest task " + reopenLongest + " ms (report-only on software WebGL)");
 
   // Pressing 2 while copper is still building stops the job: an edit invalidates the cache, then 3 and 2.
   await page.keyboard.press("2");
