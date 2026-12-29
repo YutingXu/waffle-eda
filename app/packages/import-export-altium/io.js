@@ -224,8 +224,45 @@ globalThis.WaffleAltiumIO = (() => {
     if(!parsed.documents.length&&!parsed.library.length)throw Error("No supported documents or library entries were found.");
     return parsed;
   }
-  const modelLinks = (all, designs, files, pathOf) => globalThis.WaffleSourceFile.modelLinks(all, designs, files, pathOf);
-  const modelNotes = (parsed, count) => globalThis.WaffleSourceFile.modelNotes(parsed, count);
+  // Only exact, unambiguous names from the user's selected project members can supply model bytes.
+  const modelOwners = parsed => [...(parsed.documents || []), ...(parsed.library || []).map(d => d.footprint).filter(fp => fp?.bodyModels)];
+  function* modelLinks(all, designs, files, pathOf = f => f.name) {
+    const clean = path => {
+      const s = String(path || "").replace(/\\/g, "/").normalize("NFC").toLowerCase();
+      if (!s || s.length > 1024 || /[:\x00-\x1f\x7f]|^\//.test(s) || s.split("/").includes("..")) return "";
+      return s.split("/").filter(p => p && p !== ".").join("/");
+    };
+    const choices = new Map();
+    for (const f of files) {
+      const key = clean(pathOf(f));
+      if (key && /\.(stp|step)$/.test(key)) choices.set(key, choices.has(key) ? null : f);
+    }
+    for (const [index, parsed] of all.entries()) for (const d of modelOwners(parsed)) {
+      const dir = clean(pathOf(designs[index])).split("/").slice(0, -1).join("/");
+      for (const asset of d.bodyModels || []) {
+        const path = clean(asset.file);
+        if (asset.zlib || asset.stepText || asset.assetId || !path) continue;
+        const local = dir ? dir + "/" + path : path;
+        const keys = [...new Set([local, path])].filter(k => choices.has(k));
+        if (keys.length === 1 && choices.get(keys[0])) yield {asset, f: choices.get(keys[0]), parsed};
+      }
+    }
+  }
+  function modelNotes(parsed, count) {
+    let unresolved = 0;
+    for (const doc of modelOwners(parsed)) {
+      const supplied = new Map();
+      for (const a of doc.bodyModels || []) {
+        if (a.stepText && supplied.has(a.stepText)) { a.assetId = supplied.get(a.stepText); delete a.stepText; }
+        else if (a.stepText) supplied.set(a.stepText, a.id);
+        else if (!a.zlib && !a.assetId) unresolved++;
+      }
+    }
+    const update = notes => notes.filter(n => !/^\d+ STEP body reference(?:\(s\)|s)? needs? a matching project model\.$/.test(n))
+      .concat(count + (count === 1 ? " supplied STEP model linked." : " supplied STEP models linked."), ...(unresolved ? [unresolved + (unresolved === 1 ? " STEP model unresolved." : " STEP models unresolved.")] : []));
+    parsed.notes = update(parsed.notes);
+    for (const d of parsed.documents || []) if (d.bodyModels) d.notes = update(d.notes);
+  }
   return {read,streams,modelLinks,modelNotes};
 })();
 Object.assign(globalThis.WaffleIO ??= {}, globalThis.WaffleAltiumIO);

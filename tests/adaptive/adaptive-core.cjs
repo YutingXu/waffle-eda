@@ -38,7 +38,7 @@ function makeStorage() {
 }
 
 // Helper: save/restore global properties safely
-const HOST_SLOTS = { WafflePrefs: "prefs", WaffleNavHost: "editor", WaffleI18n: "i18n" };
+const HOST_SLOTS = { WafflePrefs: "prefs", WaffleNavHost: "editor", WaffleI18n: "i18n", WafflePower: "power" };
 function withGlobals(overrides, fn) {
   const saved = new Map();
   const savedSlots = new Map();

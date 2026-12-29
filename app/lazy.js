@@ -450,7 +450,7 @@ globalThis.WaffleLazy = (() => {
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/library-panel-ui.js": "WaffleLibraryPanelUI", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-wizard-ui.js": "WaffleFootprintWizardUI", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
   Object.assign(DEFINES, {"kernel/journal/fixed-journal.js": "WaffleFixedJournal", "kernel/journal/journal.js": "WaffleJournal", "kernel/transactions/undo-store.js": "WaffleUndoStore", "shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "packages/drc/drc-live.js": "WaffleDRCLive", "packages/dfm-dfa/dfm-live.js": "WaffleDFMLive", "packages/cross-checks/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "shell/workbench/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
-  Object.assign(ALIAS, {WaffleJournal: "WaffleUndoStore", WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawingUI", WaffleFontDejaVuSans: "WafflePDFFonts"});
+  Object.assign(ALIAS, {WaffleJournal: "WaffleUndoStore", WaffleProjectSelection: "WaffleRevisionStore", WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawingUI", WaffleFontDejaVuSans: "WafflePDFFonts"});
 
   // Editor action -> modules it needs. {pcb:[...]} limits the need to one document kind.
   const ACTIONS = {}, builtinEntries = new WeakSet();
@@ -488,12 +488,11 @@ globalThis.WaffleLazy = (() => {
   // Board revisions (revisions.js) and their dialog, chip and banner (revisions-ui.js).
   // A revision's snapshot is the native files of its design: the folder writer and reader, and their upgrades.
   register("WaffleRevisionStore", {scripts: ["kernel/format2/format-2-upgrades.js", "kernel/model/revision-store.js"], deps: ["WaffleSHA256", "WaffleFormat2Closure", "WaffleTranslatorProvenance"]});
-  register("WaffleProjectSelection", {scripts: ["kernel/model/project-selection.js"], deps: ["WaffleRevisionStore"]});
-  register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleProjectSelection"]});
+  register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleRevisionStore"]});
   // Product assemblies: pure findings adapter (depends only on WaffleFindings, never pulls WaffleAssemblySource),
   // and the boards of other projects a product is made of (assembly.js).
   register("WaffleAssemblyFindings", {scripts: ["packages/assemblies/assembly-findings.js"], deps: ["WaffleFindings"]});
-  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly-rows.js", "packages/assemblies/assembly-tree.js", "packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent", "WaffleAssemblyFindings", "WaffleWaivers"]});
+  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly-rows.js", "packages/assemblies/assembly-tree.js", "packages/assemblies/assembly.js"], deps: ["WaffleRevisionStore", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent", "WaffleAssemblyFindings", "WaffleWaivers"]});
   register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-cable-route.js", "packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
   register("WaffleAssemblyStep", {scripts: ["packages/assemblies/assembly-step.js"], deps: ["WaffleAssemblyFit", "WaffleSTEP"]});
   // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
