@@ -1,9 +1,9 @@
 "use strict";
 // WebGL2-safe Canvas Region Snip for Agent Workbench (WaffleAgentSnip).
 // Lets the user drag (or 2-tap on touch) a bounding box over the live schematic/PCB canvas,
-// captures both a WebGL2-safe PNG crop (capped <= 1600px, <= 1.5 MiB) with a chip thumbnail,
-// and exact world mm bounding box + intersecting component designators and net names.
-// Pure geometry helper (intersectRegion, formatBoundsLabel) runs headless without DOM access.
+// captures a WebGL2-safe thumbnail (plus optional bounded PNG crop) and exact world mm
+// bounding box + intersecting component designators and net names in O(N).
+// Pure geometry helpers (intersectRegion, formatBoundsLabel) run headless without DOM access.
 globalThis.WaffleAgentSnip = (() => {
   const G = globalThis;
   const MAX_SIDE = 1600;
@@ -18,10 +18,6 @@ globalThis.WaffleAgentSnip = (() => {
     return a && b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   }
 
-  function itemBox(doc, defs, item) {
-    return G.WaffleAgentOverlay.resolveTargetBounds(doc, defs, {itemIds: [item.id]});
-  }
-
   function intersectRegion(doc, defs, bounds) {
     if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) {
       return {parts: [], nets: [], itemIds: []};
@@ -31,7 +27,7 @@ globalThis.WaffleAgentSnip = (() => {
     const nets = [], seenNets = new Set();
     const itemIds = [];
     for (const item of doc.items) {
-      const b = itemBox(doc, defs, item);
+      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item);
       if (!b || !boxesOverlap(norm, b)) continue;
       if (itemIds.length < 64) itemIds.push(item.id);
       if (item.kind === "part" && item.ref && !seenParts.has(item.ref)) {
@@ -63,15 +59,23 @@ globalThis.WaffleAgentSnip = (() => {
     return "Snip " + w + "×" + h + " " + unit;
   }
 
-  function encodeCroppedPng(srcCanvas, gpuCanvas, rectCss) {
+  function cropCoords(canvas, cssW, cssH, rectCss) {
+    const rx = canvas.width / cssW, ry = canvas.height / cssH;
+    const sx = Math.max(0, Math.round(rectCss.x * rx));
+    const sy = Math.max(0, Math.round(rectCss.y * ry));
+    const sw = Math.max(1, Math.min(canvas.width - sx, Math.round(rectCss.w * rx)));
+    const sh = Math.max(1, Math.min(canvas.height - sy, Math.round(rectCss.h * ry)));
+    return [sx, sy, sw, sh];
+  }
+
+  function safeToDataURL(canvas) {
+    try { return canvas.toDataURL("image/png"); } catch { return ""; } // silent: probe
+  }
+
+  function encodeCroppedPng(srcCanvas, gpuCanvas, rectCss, {includePng = false} = {}) {
     const cssW = Math.max(1, srcCanvas.clientWidth || srcCanvas.width);
     const cssH = Math.max(1, srcCanvas.clientHeight || srcCanvas.height);
-    const sxRatio = srcCanvas.width / cssW;
-    const syRatio = srcCanvas.height / cssH;
-    const sx = Math.max(0, Math.round(rectCss.x * sxRatio));
-    const sy = Math.max(0, Math.round(rectCss.y * syRatio));
-    const sw = Math.max(1, Math.min(srcCanvas.width - sx, Math.round(rectCss.w * sxRatio)));
-    const sh = Math.max(1, Math.min(srcCanvas.height - sy, Math.round(rectCss.h * syRatio)));
+    const [sx, sy, sw, sh] = cropCoords(srcCanvas, cssW, cssH, rectCss);
 
     const renderCrop = sideCap => {
       const k = Math.min(1, sideCap / Math.max(sw, sh));
@@ -84,55 +88,56 @@ globalThis.WaffleAgentSnip = (() => {
       g.fillStyle = bg;
       g.fillRect(0, 0, dw, dh);
       if (gpuCanvas && !gpuCanvas.hidden && gpuCanvas.width > 0 && gpuCanvas.height > 0) {
-        const gsx = Math.max(0, Math.round(rectCss.x * (gpuCanvas.width / cssW)));
-        const gsy = Math.max(0, Math.round(rectCss.y * (gpuCanvas.height / cssH)));
-        const gsw = Math.max(1, Math.min(gpuCanvas.width - gsx, Math.round(rectCss.w * (gpuCanvas.width / cssW))));
-        const gsh = Math.max(1, Math.min(gpuCanvas.height - gsy, Math.round(rectCss.h * (gpuCanvas.height / cssH))));
+        const [gsx, gsy, gsw, gsh] = cropCoords(gpuCanvas, cssW, cssH, rectCss);
         try { g.drawImage(gpuCanvas, gsx, gsy, gsw, gsh, 0, 0, dw, dh); } catch { /* silent: probe */ }
       }
       try { g.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, dw, dh); } catch { /* silent: probe */ }
       return out;
     };
 
-    let side = MAX_SIDE, crop = renderCrop(side), pngDataUrl = crop.toDataURL("image/png");
-    while (pngDataUrl.length > MAX_DATA_URL_BYTES && side > 320) {
+    let side = includePng ? MAX_SIDE : 128;
+    let crop = renderCrop(side);
+    let pngDataUrl = includePng ? safeToDataURL(crop) : "";
+    while (includePng && pngDataUrl.length > MAX_DATA_URL_BYTES && side > 320) {
+      crop.width = crop.height = 1;
       side = Math.round(side * 0.72);
       crop = renderCrop(side);
-      pngDataUrl = crop.toDataURL("image/png");
+      pngDataUrl = safeToDataURL(crop);
     }
 
     const thumb = srcCanvas.ownerDocument.createElement("canvas");
     thumb.width = 32; thumb.height = 32;
-    const tg = thumb.getContext("2d");
-    tg.drawImage(crop, 0, 0, 32, 32);
-    const thumbDataUrl = thumb.toDataURL("image/png");
+    thumb.getContext("2d").drawImage(crop, 0, 0, 32, 32);
+    const thumbDataUrl = safeToDataURL(thumb);
     crop.width = crop.height = 1;
     thumb.width = thumb.height = 1;
     return {pngDataUrl, thumbDataUrl};
   }
 
-  function captureRegionPNG(host, rectCss) {
-    const canvas = host?.canvas?.(), view = host?.view?.(), doc = host?.doc?.();
-    if (!canvas || !view || !doc) return null;
-    // Force a synchronous redraw immediately before copying so WebGL2's backbuffer is live in this frame.
-    try { host.redraw?.(true); } catch { /* silent: probe */ }
-    const gpuCanvas = canvas.parentElement?.querySelector?.("canvas.atrium-gpu-board") || null;
-    const {pngDataUrl, thumbDataUrl} = encodeCroppedPng(canvas, gpuCanvas, rectCss);
+  function worldBoundsForRect(view, rectCss) {
     const corners = [
       view.screenToWorld([rectCss.x, rectCss.y]),
       view.screenToWorld([rectCss.x + rectCss.w, rectCss.y]),
       view.screenToWorld([rectCss.x, rectCss.y + rectCss.h]),
       view.screenToWorld([rectCss.x + rectCss.w, rectCss.y + rectCss.h])
     ].filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
-    let bounds = null;
-    if (corners.length) {
-      bounds = [
-        Math.min(...corners.map(p => p[0])),
-        Math.min(...corners.map(p => p[1])),
-        Math.max(...corners.map(p => p[0])),
-        Math.max(...corners.map(p => p[1]))
-      ];
-    }
+    if (!corners.length) return null;
+    return [
+      Math.min(...corners.map(p => p[0])),
+      Math.min(...corners.map(p => p[1])),
+      Math.max(...corners.map(p => p[0])),
+      Math.max(...corners.map(p => p[1]))
+    ];
+  }
+
+  function captureRegionPNG(host, rectCss, opts = {}) {
+    const canvas = host?.canvas?.(), view = host?.view?.(), doc = host?.doc?.();
+    if (!canvas || !view || !doc) return null;
+    // Force a synchronous redraw immediately before copying so WebGL2's backbuffer is live in this frame.
+    try { host.redraw?.(true); } catch { /* silent: probe */ }
+    const gpuCanvas = canvas.parentElement?.querySelector?.("canvas.atrium-gpu-board") || null;
+    const {pngDataUrl, thumbDataUrl} = encodeCroppedPng(canvas, gpuCanvas, rectCss, opts);
+    const bounds = worldBoundsForRect(view, rectCss);
     const unit = host.units?.() || "mm";
     const hit = bounds ? intersectRegion(doc, host.defs?.(), bounds) : {parts: [], nets: [], itemIds: []};
     const label = formatBoundsLabel(bounds, unit);
@@ -143,8 +148,8 @@ globalThis.WaffleAgentSnip = (() => {
       token,
       label,
       icon: "snip",
-      thumb: thumbDataUrl,
-      pngDataUrl,
+      thumb: thumbDataUrl || undefined,
+      ...(pngDataUrl ? {pngDataUrl} : {}),
       docId: doc.id,
       docName: doc.name || doc.id,
       bounds,
@@ -165,13 +170,13 @@ globalThis.WaffleAgentSnip = (() => {
 
   function start(host, {onCapture, onCancel} = {}) {
     cancel();
-    const canvas = host?.canvas?.();
+    const canvas = host?.canvas?.(), view = host?.view?.();
     if (!canvas || !canvas.parentElement) {
       host?.info?.("Open a schematic or PCB canvas to snip a region.");
       return null;
     }
     const owner = G.WaffleProjectSession.capture(host, {document: true});
-    const d = canvas.ownerDocument;
+    const d = canvas.ownerDocument, win = d.defaultView || G;
     const parent = canvas.parentElement;
     const shield = d.createElement("div");
     shield.className = "agent-snip-shield";
@@ -180,7 +185,21 @@ globalThis.WaffleAgentSnip = (() => {
     const boxEl = d.createElement("div");
     boxEl.className = "agent-snip-box";
     boxEl.hidden = true;
-    shield.append(boxEl);
+    const pinEl = d.createElement("div");
+    pinEl.className = "agent-snip-pin";
+    pinEl.hidden = true;
+    shield.append(boxEl, pinEl);
+
+    let banner = null;
+    if (G.WaffleUIKit?.notice) {
+      const cancelBtn = G.WaffleUIKit.button("Cancel", {variant: "quiet", size: "sm", doc: d, run: () => cleanup(true)});
+      banner = G.WaffleUIKit.notice({
+        tone: "accent", floating: true, title: "Snip region",
+        text: "Drag or tap two corners", actions: [cancelBtn], doc: d
+      });
+      banner.classList.add("agent-preview-bar");
+      parent.append(banner);
+    }
     parent.append(shield);
 
     let startPt = null, dragging = false, tapFirst = null, done = false;
@@ -199,15 +218,31 @@ globalThis.WaffleAgentSnip = (() => {
       boxEl.style.top = Math.round(y) + "px";
       boxEl.style.width = Math.round(w) + "px";
       boxEl.style.height = Math.round(h) + "px";
+      if (banner && view && w >= MIN_DRAG_PX && h >= MIN_DRAG_PX) {
+        const bnd = worldBoundsForRect(view, {x, y, w, h});
+        const t = banner.querySelector(".ui-notice-title");
+        if (t && bnd) t.textContent = formatBoundsLabel(bnd, host.units?.() || "mm");
+      }
       return {x, y, w, h};
     };
+
+    const offLeft = G.WaffleProjectSession.whenLeft(host, () => cleanup(true));
+    const onBlur = () => cleanup(true);
+    const onKey = ev => {
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
+    };
+    d.addEventListener("keydown", onKey, true);
+    win.addEventListener?.("blur", onBlur);
 
     const cleanup = (cancelled = false) => {
       if (done) return;
       done = true;
       if (activeCancel === stopFn) activeCancel = null;
+      offLeft?.();
       d.removeEventListener("keydown", onKey, true);
+      win.removeEventListener?.("blur", onBlur);
       shield.remove();
+      banner?.remove();
       if (cancelled) onCancel?.();
     };
     const stopFn = () => cleanup(true);
@@ -215,7 +250,7 @@ globalThis.WaffleAgentSnip = (() => {
 
     const finishRect = rect => {
       cleanup(false);
-      if (owner && !owner()) { onCancel?.(); return; }
+      if (!owner()) { onCancel?.(); return; }
       const result = captureRegionPNG(host, rect);
       if (result) {
         if (result.bounds) {
@@ -229,21 +264,13 @@ globalThis.WaffleAgentSnip = (() => {
       }
     };
 
-    const onKey = ev => {
-      if (ev.key === "Escape") {
-        ev.preventDefault(); ev.stopPropagation();
-        cleanup(true);
-      }
-    };
-    d.addEventListener("keydown", onKey, true);
-
     shield.addEventListener("pointerdown", ev => {
       if (ev.button && ev.button !== 0) return;
       ev.preventDefault();
       const pt = rel(ev);
       if (ev.pointerType === "touch" && tapFirst) {
         const rect = paintBox(tapFirst, pt);
-        tapFirst = null;
+        tapFirst = null; pinEl.hidden = true;
         if (rect.w >= MIN_DRAG_PX && rect.h >= MIN_DRAG_PX) { finishRect(rect); return; }
       }
       startPt = pt;
@@ -264,7 +291,11 @@ globalThis.WaffleAgentSnip = (() => {
         finishRect(rect);
       } else if (ev.pointerType === "touch") {
         tapFirst = startPt;
-        host.info?.("Tap the opposite corner to complete the region snip. Escape cancels.");
+        boxEl.hidden = true;
+        pinEl.hidden = false;
+        pinEl.style.left = Math.round(startPt[0]) + "px";
+        pinEl.style.top = Math.round(startPt[1]) + "px";
+        host.info?.("Tap the opposite corner to complete the region snip.");
       } else {
         boxEl.hidden = true;
         startPt = null;
@@ -272,7 +303,6 @@ globalThis.WaffleAgentSnip = (() => {
     });
     shield.addEventListener("pointercancel", () => cleanup(true));
 
-    host.info?.("Drag over the canvas to snip a region for the Agent (Escape cancels).");
     return stopFn;
   }
 

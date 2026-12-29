@@ -11,6 +11,7 @@ globalThis.WaffleAgentStore = (() => {
   const MAX_TURNS_PER_THREAD = 60;
   const MAX_TEXT = 4096;
   const MAX_ARTIFACTS_PER_TURN = 6;
+  const MAX_THREAD_BYTES = 2 * 1024 * 1024;
 
   let dbPromise = null;
   let seq = 0;
@@ -21,10 +22,12 @@ globalThis.WaffleAgentStore = (() => {
     const project = typeof hostOrSpec?.project === "function" ? hostOrSpec.project() : hostOrSpec?.project;
     const projectId = String(project?.id || hostOrSpec?.projectId || "untitled");
     const folder = typeof hostOrSpec?.folderProject === "function" ? hostOrSpec.folderProject() : hostOrSpec?.folderProject;
-    const projectScope = folder?.id || folder?.rootName || (project?.filePath ? "file:" + project.filePath : "session");
+    const projectScope = folder?.path || folder?.name || folder?.rootName || (project?.filePath ? "file:" + project.filePath : "session");
+    const working = project ? G.WaffleRevisionRecord.working(project) : null;
     const draftId = String(
-      project?.revisions?.activeDraftId ||
-      project?.revisions?.draft?.id ||
+      working?.id ||
+      working?.letter ||
+      (project ? G.WaffleRevisionRecord.workingId(project) : "") ||
       hostOrSpec?.draftId ||
       "base"
     );
@@ -80,19 +83,24 @@ globalThis.WaffleAgentStore = (() => {
         : []
     };
     if (turn.result && typeof turn.result === "object") {
+      // Ephemeral in-memory revision counters reset on reopen, so persisted proposals are never pending.
+      const keepProposal = turn.proposal && turn.proposal !== "pending";
       out.result = {
         status: turn.result.status || "answered",
         text: cleanStr(turn.result.text, MAX_TEXT),
         citations: Array.isArray(turn.result.citations) ? cloneJson(turn.result.citations.slice(0, 16)) || [] : [],
         ...(turn.result.citationsOmitted ? {citationsOmitted: turn.result.citationsOmitted} : {}),
         ...(turn.result.suggestionRefused ? {suggestionRefused: cleanStr(turn.result.suggestionRefused, 400)} : {}),
-        ...(turn.result.proposal ? {proposal: cloneJson(turn.result.proposal), proposalRevision: turn.result.proposalRevision ?? null} : {})
+        ...(turn.result.proposal ? {proposal: keepProposal ? cloneJson(turn.result.proposal) : {format: "atrium-ai", version: 2, summary: cleanStr(turn.result.proposal.summary, 240), ops: []}} : {})
       };
     }
     if (turn.proposal) {
-      out.proposal = turn.proposal;
-      out.proposalBaseRevision = turn.proposalBaseRevision ?? null;
-      if (turn.proposalError) out.proposalError = cleanStr(turn.proposalError, 320);
+      const wasPending = turn.proposal === "pending";
+      out.proposal = wasPending ? "stale" : turn.proposal;
+      out.proposalBaseRevision = null;
+      out.proposalError = wasPending
+        ? "Session reloaded — ask again for a fresh suggestion."
+        : cleanStr(turn.proposalError, 320) || undefined;
       if (turn.applied != null) out.applied = turn.applied;
       if (turn.appliedRevision != null) out.appliedRevision = turn.appliedRevision;
       if (turn.enabledOps) out.enabledOps = Array.from(turn.enabledOps);
@@ -108,7 +116,30 @@ globalThis.WaffleAgentStore = (() => {
     if (Array.isArray(t.enabledOps)) t.enabledOps = new Set(t.enabledOps);
     if (!Array.isArray(t.reads)) t.reads = [];
     if (!Array.isArray(t.artifacts)) t.artifacts = [];
+    if (t.proposal === "pending") {
+      t.proposal = "stale";
+      t.proposalBaseRevision = null;
+      t.proposalError = "Session reloaded — ask again for a fresh suggestion.";
+    }
     return t;
+  }
+
+  function enforceThreadBudget(record) {
+    let encoded = JSON.stringify(record);
+    if (encoded.length <= MAX_THREAD_BYTES) return record;
+    // Evict oldest artifact HTML payloads first, then oldest turns, keeping recent context intact.
+    for (const turn of record.turns) {
+      if (encoded.length <= MAX_THREAD_BYTES) break;
+      if (turn.artifacts?.length) {
+        turn.artifacts = [];
+        encoded = JSON.stringify(record);
+      }
+    }
+    while (encoded.length > MAX_THREAD_BYTES && record.turns.length > 1) {
+      record.turns.shift();
+      encoded = JSON.stringify(record);
+    }
+    return record;
   }
 
   function deriveTitle(turns, fallback = "New thread") {
@@ -127,7 +158,7 @@ globalThis.WaffleAgentStore = (() => {
       createdAt: now,
       updatedAt: now,
       draftText: cleanStr(opts.draftText, 2000),
-      trustMode: opts.trustMode || "review",
+      trustMode: opts.trustMode === "read" || opts.trustMode === "write" ? opts.trustMode : "review",
       turns: []
     };
   }
@@ -171,34 +202,35 @@ globalThis.WaffleAgentStore = (() => {
     });
   }
 
-  async function listThreads(scope) {
-    const key = scopeKey(scope);
+  async function rawScopeRows(key) {
     const db = await openDb();
-    let rows = [];
     if (db) {
       try {
         const tx = db.transaction(STORE_NAME, "readonly");
         const idx = tx.objectStore(STORE_NAME).index("scopeKey");
-        rows = (await reqPromise(idx.getAll(key))) || [];
+        return (await reqPromise(idx.getAll(key))) || [];
       } catch {
         // silent: optional-cache
-        rows = [...memoryStore.values()].filter(r => r.scopeKey === key);
       }
-    } else {
-      rows = [...memoryStore.values()].filter(r => r.scopeKey === key);
     }
+    return [...memoryStore.values()].filter(r => r.scopeKey === key);
+  }
+
+  async function listThreads(scope) {
+    const rows = await rawScopeRows(scopeKey(scope));
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(r => ({...r, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
   }
 
-  async function saveThread(thread) {
+  async function saveThread(thread, {checkRetention = false} = {}) {
     if (!thread || !thread.id) return null;
+    const isNew = !memoryStore.has(String(thread.id));
     const serializedTurns = (thread.turns || [])
       .slice(-MAX_TURNS_PER_THREAD)
       .map(serializeTurn)
       .filter(Boolean);
-    const record = {
+    const record = enforceThreadBudget({
       id: String(thread.id),
       scopeKey: scopeKey(thread.scopeKey),
       title: deriveTitle(serializedTurns, cleanStr(thread.title, 80) || "New thread"),
@@ -207,18 +239,22 @@ globalThis.WaffleAgentStore = (() => {
       draftText: cleanStr(thread.draftText, 2000),
       trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
       turns: serializedTurns
-    };
+    });
     memoryStore.set(record.id, cloneJson(record));
     const db = await openDb();
+    let persistError = null;
     if (db) {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         tx.objectStore(STORE_NAME).put(record);
         await txDone(tx);
-      } catch { /* silent: optional-cache */ }
+      } catch (err) {
+        // silent: optional-cache
+        persistError = err?.message || "Unable to save agent thread to local storage.";
+      }
     }
-    await enforceRetention(record.scopeKey);
-    return record;
+    if (isNew || checkRetention) await enforceRetention(record.scopeKey);
+    return persistError ? {...record, persistError} : record;
   }
 
   async function deleteThread(id) {
@@ -236,9 +272,10 @@ globalThis.WaffleAgentStore = (() => {
   }
 
   async function enforceRetention(scope) {
-    const all = await listThreads(scope);
-    if (all.length <= MAX_THREADS_PER_SCOPE) return;
-    for (const stale of all.slice(MAX_THREADS_PER_SCOPE)) {
+    const key = scopeKey(scope);
+    const rows = (await rawScopeRows(key)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (rows.length <= MAX_THREADS_PER_SCOPE) return;
+    for (const stale of rows.slice(MAX_THREADS_PER_SCOPE)) {
       await deleteThread(stale.id);
     }
   }
@@ -246,7 +283,7 @@ globalThis.WaffleAgentStore = (() => {
   function clearMemory() { memoryStore.clear(); }
 
   return Object.freeze({
-    DB_NAME, MAX_THREADS_PER_SCOPE, MAX_TURNS_PER_THREAD,
+    DB_NAME, MAX_THREADS_PER_SCOPE, MAX_TURNS_PER_THREAD, MAX_THREAD_BYTES,
     scopeKey, createThreadRecord, serializeTurn, hydrateTurn, deriveTitle,
     listThreads, saveThread, deleteThread, clearMemory
   });

@@ -3,14 +3,21 @@
 // Single owner of live MCP tool metadata, permission gating, @mention/#query tokens,
 // live analysis & offline datasheet tool dispatch, render_artifact events,
 // WaffleProjectSession guards, canvas_highlight events, and revision-guarded WaffleProposal v2.
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 if (!globalThis.WaffleProposal && typeof require === "function") require("../../kernel/transactions/proposal.js");
+if (!globalThis.WaffleAgentArtifact && typeof require === "function") require("./agent-artifact.js");
 globalThis.WaffleAgentBridge = (() => {
   const G = globalThis;
   const PROTOCOL_VERSION = "2025-03-26";
   const MAX_ROWS = 64, MAX_COORD = 1e6, MAX_DATASHEET_BYTES = 32 * 1024;
+  const MAX_SNIP_BYTES = 1_500_000, MAX_ARTIFACTS_PER_TURN = 6;
+  const MAX_PDN_CELLS = 200_000, MAX_THERMAL_NODES = 100_000, MAX_THERMAL_PARTS = 100;
   const FULL_REGION = [0, 0, 1e6, 1e6];
+  const ALLOWED_SPICE_ANALYSES = new Set(["op", "dc", "ac", "tran"]);
+  const ALLOWED_SPICE_ENGINES = new Set(["builtin", "ngspice-wasm"]);
+  const ALLOWED_SPICE_NUMERIC = new Set(["stop", "step", "fstart", "fstop", "points", "vstart", "vstop", "vstep", "temp"]);
   const FIELD_KINDS = Object.freeze({
     ref: new Set(["part"]),
     value: new Set(["part"]),
@@ -40,7 +47,9 @@ globalThis.WaffleAgentBridge = (() => {
   const itemNet = item => item.net || (G.Waffle?.netTagName ? G.Waffle.netTagName(item) : "");
   const docOrder = (project, doc) => doc ? [doc, ...(project?.documents || []).filter(d => d !== doc)] : (project?.documents || []);
   const clampLimit = v => Math.max(1, Math.min(MAX_ROWS, Number.isFinite(v) ? Math.floor(v) : MAX_ROWS));
-  const truncateBytes = (str, max = MAX_DATASHEET_BYTES) => {
+  const clampBudget = (v, cap) => Number.isFinite(v) && v > 0 ? Math.min(cap, Math.floor(v)) : undefined;
+
+  function truncateBytes(str, max = MAX_DATASHEET_BYTES) {
     const s = String(str || "");
     if (s.length * 3 <= max) return {text: s, truncated: false};
     let bytes = 0, i = 0;
@@ -52,7 +61,7 @@ globalThis.WaffleAgentBridge = (() => {
       i += step === 4 ? 2 : 1;
     }
     return {text: s.slice(0, i), truncated: i < s.length};
-  };
+  }
 
   const TOOLS = Object.freeze([
     {name: "get_context", readOnly: true, description: "Return active project, document, revision, trust mode and selection summary.",
@@ -74,13 +83,13 @@ globalThis.WaffleAgentBridge = (() => {
     {name: "si_analysis", readOnly: true, description: "Run Signal Integrity impedance, return-path, crosstalk and diff-pair analysis on the board.",
       inputSchema: {type: "object", properties: {document_id: {type: "string"}, nets: {type: "array", items: {type: "string"}}, failing_only: {type: "boolean"}, detail: {type: "boolean"}, rise_time_ns: {type: "number"}, target: {type: "number"}, diff_target: {type: "number"}}, additionalProperties: false}},
     {name: "pdn_analyze", readOnly: true, description: "Run PDN DC IR drop and AC impedance analysis on the board.",
-      inputSchema: {type: "object", properties: {document_id: {type: "string"}, temperature: {type: "number"}, setups: {type: "array"}}, additionalProperties: false}},
+      inputSchema: {type: "object", properties: {document_id: {type: "string"}, temperature: {type: "number"}, max_cells: {type: "number"}, setups: {type: "array"}}, additionalProperties: false}},
     {name: "thermal_analyze", readOnly: true, description: "Run steady-state PCB thermal rise and junction temperature analysis on the board.",
-      inputSchema: {type: "object", properties: {document_id: {type: "string"}, ambient: {type: "number"}, air: {type: "string"}, coupled: {type: "boolean"}, include_pdn: {type: "boolean"}, max_hotspots: {type: "number"}}, additionalProperties: false}},
+      inputSchema: {type: "object", properties: {document_id: {type: "string"}, ambient: {type: "number"}, air: {type: "string"}, coupled: {type: "boolean"}, include_pdn: {type: "boolean"}, max_nodes: {type: "number"}, max_parts: {type: "number"}, max_hotspots: {type: "number"}}, additionalProperties: false}},
     {name: "stress_check", readOnly: true, description: "Run component electrical/thermal stress and derating check on the project.",
       inputSchema: {type: "object", properties: {variant: {type: "string"}, ambient: {type: "number"}, failing_only: {type: "boolean"}, refs: {type: "array", items: {type: "string"}}}, additionalProperties: false}},
-    {name: "spice_sim", readOnly: true, description: "Run a SPICE simulation (op, dc, ac, tran) when the SPICE simulator is available.",
-      inputSchema: {type: "object", properties: {analysis: {type: "string"}, params: {type: "object"}}, additionalProperties: false}},
+    {name: "spice_sim", readOnly: true, description: "Run a built-in SPICE simulation (op, dc, ac, tran) when the SPICE simulator is available.",
+      inputSchema: {type: "object", properties: {analysis: {type: "string", enum: ["op", "dc", "ac", "tran"]}, params: {type: "object"}}, additionalProperties: false}},
     {name: "datasheet_list", readOnly: true, description: "List offline PDF datasheets attached to the active project.",
       inputSchema: {type: "object", properties: {}, additionalProperties: false}},
     {name: "datasheet_outline", readOnly: true, description: "Read the bookmark outline / table of contents of a project datasheet.",
@@ -103,6 +112,23 @@ globalThis.WaffleAgentBridge = (() => {
   function isToolAllowed(name, mode = "read") {
     const spec = TOOL_MAP.get(name);
     return !!spec && (spec.readOnly || mode !== "read");
+  }
+
+  // Single owner for edit-lock checks across both MCP bridge and UI trust toggles.
+  function writeLockReason(project, host = null) {
+    if (host?.isMirror?.() === true || G.WaffleProjectWindowClient?.isMirror?.() === true) {
+      return {code: "read_only_revision", message: "Mirror windows are read-only for agent edits. Switch to the main project window."};
+    }
+    if (host?.folderProject?.()?.readOnly) {
+      return {code: "read_only_revision", message: "This project folder is read-only."};
+    }
+    if (project && G.WaffleRevisionRecord.locked(project)) {
+      return {code: "read_only_revision", message: G.WaffleRevisionRecord.message(project)};
+    }
+    if (project?.atriumCompat?.readOnly) {
+      return {code: "read_only_revision", message: "This imported design is read-only. Convert to a native project to edit."};
+    }
+    return null;
   }
 
   // ------------------------------------------------------------------ @mention & #query context extraction
@@ -197,8 +223,7 @@ globalThis.WaffleAgentBridge = (() => {
   function queryCandidates(query, {project, doc} = {}, limit = 12) {
     const raw = String(query || "").replace(/^#/, "").trim();
     const low = raw.toLowerCase();
-    const out = [];
-    const seen = new Set();
+    const out = [], seen = new Set();
     const push = (token, detail) => {
       if (seen.has(token.toLowerCase())) return;
       seen.add(token.toLowerCase());
@@ -256,27 +281,27 @@ globalThis.WaffleAgentBridge = (() => {
     return found;
   }
 
-  // ------------------------------------------------------------------ live-editor tool execution
-  function checkWriteLock(project) {
-    if (G.WaffleRevisionRecord.locked(project)) {
-      return {code: "read_only_revision", message: G.WaffleRevisionRecord.message(project)};
-    }
-    if (project?.atriumCompat?.readOnly) {
-      return {code: "read_only_revision", message: "This imported design is read-only. Convert to a native project to edit."};
-    }
-    return null;
-  }
-
+  // ------------------------------------------------------------------ live-editor tool helpers
   function resolveDoc(project, activeDoc, docId) {
     if (docId) return project?.documents?.find(d => d.id === docId) || null;
     return activeDoc || project?.documents?.[0] || null;
   }
 
   function resolveBoard(project, activeDoc, docId) {
-    const picked = docId ? project?.documents?.find(d => d.id === docId && d.kind === "pcb")
-      : (activeDoc?.kind === "pcb" ? activeDoc : project?.documents?.find(d => d.kind === "pcb"));
-    if (!picked) throw rpcErr("No PCB board document found for this analysis.", -32002, "no_board");
-    return picked;
+    if (docId) {
+      const picked = project?.documents?.find(d => d.id === docId && d.kind === "pcb");
+      if (!picked) throw rpcErr("PCB board not found: " + docId, -32002, "not_found");
+      return picked;
+    }
+    if (activeDoc?.kind === "pcb") return activeDoc;
+    const current = G.Waffle?.currentBoard?.(project);
+    if (current) return current;
+    const boards = (project?.documents || []).filter(d => d.kind === "pcb");
+    if (boards.length === 1) return boards[0];
+    if (boards.length > 1) {
+      throw rpcErr("Multiple PCB boards exist (" + boards.map(b => b.id).join(", ") + "). Pass document_id to select one.", -32602, "ambiguous_board");
+    }
+    throw rpcErr("No PCB board document found for this analysis.", -32002, "no_board");
   }
 
   function makeAnalysisHost(rt, project, activeDoc) {
@@ -284,10 +309,7 @@ globalThis.WaffleAgentBridge = (() => {
       project: () => project,
       board: (p, id) => resolveBoard(p || project, activeDoc, id),
       documentFor: (p, id) => resolveDoc(p || project, activeDoc, id),
-      defsOf: p => {
-        if (rt.host.defs) return rt.host.defs();
-        return new Map(((p || project).library || []).map(d => [d.id, d]));
-      },
+      defsOf: p => rt.host.defs ? rt.host.defs() : new Map(((p || project).library || []).map(d => [d.id, d])),
       page: (items, a) => {
         const limit = clampLimit(a?.limit);
         return {total: items.length, truncated: items.length > limit, items: items.slice(0, limit)};
@@ -301,6 +323,18 @@ globalThis.WaffleAgentBridge = (() => {
     return null;
   }
 
+  function headlessAnalysisTool(moduleName, label, transform) {
+    return async ({rt, project, doc, input, guard}) => {
+      const mod = await needModule(moduleName);
+      ensureCurrent(guard);
+      if (!mod?.headless) throw rpcErr(label + " engine is unavailable.", -32004, "unavailable");
+      const safeInput = transform ? transform(input) : input;
+      const res = mod.headless(safeInput, makeAnalysisHost(rt, project, doc));
+      ensureCurrent(guard);
+      return res;
+    };
+  }
+
   function normalizeRegion(region) {
     if (region == null) return FULL_REGION;
     if (!Array.isArray(region) || region.length !== 4 || !region.every(n => typeof n === "number" && Number.isFinite(n))) {
@@ -311,12 +345,21 @@ globalThis.WaffleAgentBridge = (() => {
     return [l, t, r, b];
   }
 
+  function parseDatasheetInput(input, {needPage = false, allowRegion = false} = {}) {
+    const id = typeof input.id === "string" ? input.id.trim() : "";
+    if (!id) throw rpcErr("id is required.", -32602, "invalid_arguments");
+    const page = needPage ? (Number.isFinite(input.page) ? Math.max(1, Math.floor(input.page)) : 0) : null;
+    if (needPage && !page) throw rpcErr("positive page is required.", -32602, "invalid_arguments");
+    const region = allowRegion ? normalizeRegion(input.region) : FULL_REGION;
+    return {id, page, region};
+  }
+
   async function withDatasheetReader(rt, project, id, guard, fn) {
     const D = await needModule("WaffleDatasheets");
     if (!D) throw rpcErr("Datasheet module is unavailable.", -32004, "unavailable");
     ensureCurrent(guard);
-    const refs = datasheetList(project);
-    const ref = refs.find(r => r.id === id || r.title === id);
+    // Match strictly by stored ID (never by display title).
+    const ref = datasheetList(project).find(r => r.id === id);
     if (!ref) throw rpcErr("Datasheet not found: " + id, -32002, "not_found");
     const reader = await D.createReader(ref, {load: D.loadFor?.(project.id, rt.host), current: guard});
     try {
@@ -327,6 +370,36 @@ globalThis.WaffleAgentBridge = (() => {
     } finally {
       try { reader?.close?.(); } catch { /* silent: best-effort-cleanup */ }
     }
+  }
+
+  function sanitizeSpicePayload(input) {
+    const raw = typeof input.analysis === "string" && input.analysis.trim() ? input.analysis.trim().toLowerCase() : "op";
+    if (!ALLOWED_SPICE_ANALYSES.has(raw)) {
+      throw rpcErr("Unsupported SPICE analysis: " + raw + ". Allowed: op, dc, ac, tran.", -32602, "invalid_arguments");
+    }
+    const payload = {analysis: raw, engine: "builtin"};
+    if (plain(input.params)) {
+      if (own(input.params, "netlist")) {
+        throw rpcErr("Raw SPICE netlist injection is not permitted via live MCP.", -32003, "forbidden_argument");
+      }
+      if (own(input.params, "engine")) {
+        const eng = String(input.params.engine || "").trim();
+        if (!ALLOWED_SPICE_ENGINES.has(eng)) {
+          throw rpcErr("External SPICE engines cannot be invoked via read-only MCP.", -32003, "forbidden_argument");
+        }
+        payload.engine = eng;
+      }
+      if (typeof input.params.source === "string" && input.params.source.trim().length <= 40) {
+        payload.source = input.params.source.trim();
+      }
+      if (Array.isArray(input.params.nodes)) {
+        payload.nodes = input.params.nodes.filter(n => typeof n === "string").slice(0, 32).map(n => n.slice(0, 64));
+      }
+      for (const k of ALLOWED_SPICE_NUMERIC) {
+        if (typeof input.params[k] === "number" && Number.isFinite(input.params[k])) payload[k] = input.params[k];
+      }
+    }
+    return payload;
   }
 
   function resolveEditTarget(doc, input) {
@@ -400,22 +473,6 @@ globalThis.WaffleAgentBridge = (() => {
 
   function ensureCurrent(guard) {
     if (!guard()) throw rpcErr("The active project, draft, or revision changed. Stale result discarded.", -32001, "stale_source");
-  }
-
-  function normalizeArtifactPayload(input) {
-    if (G.WaffleAgentArtifact?.normalizeSpec) return G.WaffleAgentArtifact.normalizeSpec(input);
-    const html = typeof input.html === "string" ? input.html.trim() : "";
-    if (!html) throw rpcErr("Artifact html is required.", -32602, "invalid_arguments");
-    if (html.length > 262144) throw rpcErr("Artifact HTML exceeds the 256 KiB limit.", -32602, "invalid_arguments");
-    return {
-      id: "art-" + Date.now().toString(36),
-      title: typeof input.title === "string" && input.title.trim() ? input.title.trim().slice(0, 120) : "Interactive visual",
-      summary: typeof input.summary === "string" ? input.summary.trim().slice(0, 240) : "",
-      kind: "html",
-      placement: input.placement === "pane" ? "pane" : "inline",
-      height: Number.isFinite(input.height) ? Math.max(56, Math.min(720, Math.round(input.height))) : null,
-      html
-    };
   }
 
   const TOOL_HANDLERS = {
@@ -513,41 +570,16 @@ globalThis.WaffleAgentBridge = (() => {
       const list = Array.isArray(res?.violations) ? res.violations : Array.isArray(res) ? res : [];
       return {total: list.length, truncated: list.length > limit, violations: list.slice(0, limit)};
     },
-    async si_analysis({rt, project, doc, input, guard}) {
-      const SI = await needModule("WaffleSI");
-      ensureCurrent(guard);
-      if (!SI?.headless) throw rpcErr("Signal Integrity engine is unavailable.", -32004, "unavailable");
-      const res = SI.headless(input, makeAnalysisHost(rt, project, doc));
-      ensureCurrent(guard);
-      return res;
-    },
-    async pdn_analyze({rt, project, doc, input, guard}) {
-      const PDN = await needModule("WafflePDN");
-      ensureCurrent(guard);
-      if (!PDN?.headless) throw rpcErr("PDN analysis engine is unavailable.", -32004, "unavailable");
-      const res = PDN.headless(input, makeAnalysisHost(rt, project, doc));
-      ensureCurrent(guard);
-      return res;
-    },
-    async thermal_analyze({rt, project, doc, input, guard}) {
-      const TH = await needModule("WaffleThermal");
-      ensureCurrent(guard);
-      if (!TH?.headless) throw rpcErr("Thermal analysis engine is unavailable.", -32004, "unavailable");
-      const res = TH.headless(input, makeAnalysisHost(rt, project, doc));
-      ensureCurrent(guard);
-      return res;
-    },
-    async stress_check({rt, project, doc, input, guard}) {
-      const ST = await needModule("WaffleStress");
-      ensureCurrent(guard);
-      if (!ST?.headless) throw rpcErr("Component stress engine is unavailable.", -32004, "unavailable");
-      const res = ST.headless(input, makeAnalysisHost(rt, project, doc));
-      ensureCurrent(guard);
-      return res;
-    },
+    si_analysis: headlessAnalysisTool("WaffleSI", "Signal Integrity"),
+    pdn_analyze: headlessAnalysisTool("WafflePDN", "PDN analysis", a => ({...a, max_cells: clampBudget(a.max_cells, MAX_PDN_CELLS) ?? MAX_PDN_CELLS})),
+    thermal_analyze: headlessAnalysisTool("WaffleThermal", "Thermal analysis", a => ({
+      ...a,
+      max_nodes: clampBudget(a.max_nodes, MAX_THERMAL_NODES) ?? MAX_THERMAL_NODES,
+      max_parts: clampBudget(a.max_parts, MAX_THERMAL_PARTS) ?? MAX_THERMAL_PARTS
+    })),
+    stress_check: headlessAnalysisTool("WaffleStress", "Component stress"),
     async spice_sim({rt, input, guard}) {
-      const analysis = typeof input.analysis === "string" && input.analysis.trim() ? input.analysis.trim() : "op";
-      const payload = {analysis, ...(plain(input.params) ? input.params : {})};
+      const payload = sanitizeSpicePayload(input);
       if (typeof rt.options.spiceSim === "function") {
         const res = await rt.options.spiceSim(payload);
         ensureCurrent(guard);
@@ -567,17 +599,16 @@ globalThis.WaffleAgentBridge = (() => {
       return {count: list.length, datasheets: list};
     },
     async datasheet_outline({rt, project, input, guard}) {
-      const id = typeof input.id === "string" ? input.id.trim() : "";
-      if (!id) throw rpcErr("id is required.", -32602, "invalid_arguments");
+      const {id} = parseDatasheetInput(input);
       return withDatasheetReader(rt, project, id, guard, async (reader, ref) => {
         const items = (await reader.outline()) || [];
         return {id: ref.id, title: ref.title || ref.id, outline: items.slice(0, 128)};
       });
     },
     async datasheet_search({rt, project, input, guard}) {
-      const id = typeof input.id === "string" ? input.id.trim() : "";
+      const {id} = parseDatasheetInput(input);
       const query = typeof input.query === "string" ? input.query.trim() : "";
-      if (!id || !query) throw rpcErr("id and query are required.", -32602, "invalid_arguments");
+      if (!query) throw rpcErr("query is required.", -32602, "invalid_arguments");
       const start = Number.isFinite(input.start) ? Math.max(1, Math.floor(input.start)) : 1;
       const maxPages = Number.isFinite(input.max_pages) ? Math.max(1, Math.min(20, Math.floor(input.max_pages))) : 8;
       return withDatasheetReader(rt, project, id, guard, async (reader, ref) => {
@@ -587,10 +618,7 @@ globalThis.WaffleAgentBridge = (() => {
       });
     },
     async datasheet_read_text({rt, project, input, guard}) {
-      const id = typeof input.id === "string" ? input.id.trim() : "";
-      const page = Number.isFinite(input.page) ? Math.max(1, Math.floor(input.page)) : 0;
-      if (!id || !page) throw rpcErr("id and positive page are required.", -32602, "invalid_arguments");
-      const region = normalizeRegion(input.region);
+      const {id, page, region} = parseDatasheetInput(input, {needPage: true, allowRegion: true});
       return withDatasheetReader(rt, project, id, guard, async (reader, ref) => {
         const r = await reader.text({page, region});
         const fields = r?.fields || [];
@@ -604,10 +632,7 @@ globalThis.WaffleAgentBridge = (() => {
       });
     },
     async datasheet_read_table({rt, project, input, guard}) {
-      const id = typeof input.id === "string" ? input.id.trim() : "";
-      const page = Number.isFinite(input.page) ? Math.max(1, Math.floor(input.page)) : 0;
-      if (!id || !page) throw rpcErr("id and positive page are required.", -32602, "invalid_arguments");
-      const region = normalizeRegion(input.region);
+      const {id, page, region} = parseDatasheetInput(input, {needPage: true, allowRegion: true});
       return withDatasheetReader(rt, project, id, guard, async (reader, ref) => {
         const r = await reader.table({page, region});
         const rows = Array.isArray(r?.rows) ? r.rows.slice(0, 120) : [];
@@ -615,41 +640,34 @@ globalThis.WaffleAgentBridge = (() => {
       });
     },
     async datasheet_snip_image({rt, project, input, guard}) {
-      const id = typeof input.id === "string" ? input.id.trim() : "";
-      const page = Number.isFinite(input.page) ? Math.max(1, Math.floor(input.page)) : 0;
-      if (!id || !page) throw rpcErr("id and positive page are required.", -32602, "invalid_arguments");
-      const region = normalizeRegion(input.region);
-      const side = Number.isFinite(input.side) ? Math.max(128, Math.min(1200, Math.floor(input.side))) : 640;
+      const {id, page, region} = parseDatasheetInput(input, {needPage: true, allowRegion: true});
+      const side = Number.isFinite(input.side) ? Math.max(128, Math.min(1024, Math.floor(input.side))) : 640;
       return withDatasheetReader(rt, project, id, guard, async (reader, ref) => {
         const r = await reader.snip({page, region, side});
         const bytes = r?.png instanceof Uint8Array ? r.png : (r?.png ? new Uint8Array(r.png) : new Uint8Array());
-        let b64 = "";
-        if (G.WaffleBase64?.encode) b64 = G.WaffleBase64.encode(bytes);
-        else if (typeof btoa === "function") {
-          let bin = "";
-          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-          b64 = btoa(bin);
-        } else {
-          const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-          for (let i = 0; i < bytes.length; i += 3) {
-            const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
-            b64 += ALPHA[(n >> 18) & 63] + ALPHA[(n >> 12) & 63] +
-              (i + 1 < bytes.length ? ALPHA[(n >> 6) & 63] : "=") +
-              (i + 2 < bytes.length ? ALPHA[n & 63] : "=");
-          }
+        if (bytes.length > MAX_SNIP_BYTES) {
+          throw rpcErr("Datasheet snip image (" + bytes.length + " bytes) exceeds the 1.5 MiB cap; request a smaller side or tighter region.", -32005, "payload_too_large");
         }
-        return {id: ref.id, page, mimeType: "image/png", byteLength: bytes.length, base64: b64};
+        const b64 = G.WaffleBase64.encode(bytes);
+        return {
+          _mcpImage: {mimeType: "image/png", data: b64},
+          id: ref.id, page, mimeType: "image/png", byteLength: bytes.length
+        };
       });
     },
     render_artifact({rt, input}) {
+      if (rt.artifactsInTurn >= MAX_ARTIFACTS_PER_TURN) {
+        throw rpcErr("Maximum of " + MAX_ARTIFACTS_PER_TURN + " artifacts per turn reached.", -32005, "rate_limited");
+      }
       let artifact;
-      try { artifact = normalizeArtifactPayload(input); }
+      try { artifact = G.WaffleAgentArtifact.normalizeSpec(input); }
       catch (err) { throw rpcErr(err.message || "Invalid artifact payload.", -32602, "invalid_arguments"); }
+      rt.artifactsInTurn++;
       rt.emit({type: "artifact_created", artifact});
       return {rendered: true, id: artifact.id, title: artifact.title, placement: artifact.placement};
     },
     propose_edit({rt, project, doc, input, guard}) {
-      const lockErr = checkWriteLock(project);
+      const lockErr = writeLockReason(project, rt.host);
       if (lockErr) throw rpcErr(lockErr.message, -32003, lockErr.code);
       const item = resolveEditTarget(doc, input);
       if (item.locked === true || G.Waffle?.locks?.is?.(item)) {
@@ -718,6 +736,15 @@ globalThis.WaffleAgentBridge = (() => {
       }
       try {
         const data = await dispatchTool(rt, params.name, params.arguments, rt.captureGuard());
+        // Emit binary images once as standard MCP image content rather than duplicating base64 in text + structuredContent.
+        if (data && data._mcpImage) {
+          const {_mcpImage, ...meta} = data;
+          return reply(rpcOk(id, {
+            content: [{type: "image", data: _mcpImage.data, mimeType: _mcpImage.mimeType}, {type: "text", text: JSON.stringify(meta)}],
+            structuredContent: meta,
+            isError: false
+          }));
+        }
         return reply(rpcOk(id, {
           content: [{type: "text", text: JSON.stringify(data)}],
           structuredContent: data,
@@ -749,7 +776,8 @@ globalThis.WaffleAgentBridge = (() => {
       stagedOps: [],
       stagedRevision: host.revision?.() ?? 0,
       stagedGuard: null,
-      clearStaged() { rt.stagedOps.length = 0; rt.stagedGuard = null; },
+      artifactsInTurn: 0,
+      clearStaged() { rt.stagedOps.length = 0; rt.stagedGuard = null; rt.artifactsInTurn = 0; },
       pruneStaleStaged() { if (rt.stagedGuard && !rt.stagedGuard()) rt.clearStaged(); },
       buildProposal({tool = "agent.turn", summary = "Proposed agent edits"} = {}) {
         rt.pruneStaleStaged();
@@ -782,7 +810,8 @@ globalThis.WaffleAgentBridge = (() => {
   }
 
   return Object.freeze({
-    PROTOCOL_VERSION, TOOLS, isToolAllowed, findingToken,
+    PROTOCOL_VERSION, TOOLS, MAX_ARTIFACTS_PER_TURN, MAX_SNIP_BYTES,
+    isToolAllowed, writeLockReason, findingToken,
     createSession, mentionCandidates, queryCandidates, extractMentions
   });
 })();

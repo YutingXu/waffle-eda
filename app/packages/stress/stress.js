@@ -372,22 +372,22 @@ globalThis.WaffleStress = (() => {
     wrap.querySelectorAll("th").forEach((th, i) => { if (i >= 3 && i <= 6) th.classList.add("is-number"); });
     const tbody = wrap.querySelector("tbody");
     const netsBody = el("div", null, "stress-net-grid");
-    const askAgentBtn = K.button("Ask Agent", {variant: "quiet", title: "Open Agent Workbench with this component stress summary", run: async () => {
-      const cur = WaffleProjectSession.capture(host, {document: false});
-      try {
-        const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
-        if (!mod) return;
-        const UI = await globalThis.WaffleLazy.need(mod);
-        if (!cur() || !UI?.open) return;
-        const c = rep?.counts;
-        const summary = c ? c.fail + " over rating, " + c.warn + " over derated limit, " + c.missing + " missing rating" : "component stress results";
-        await UI.open({prompt: "Review the component stress analysis (" + summary + ") and recommend derating or part changes."});
-      } catch (e) { host.info?.(e.message); }
-    }});
     const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
-      toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn, askAgentBtn],
+      toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
-      actions: [{label: "Export CSV", role: "utility", run: async () => {
+      actions: [{label: "Ask Agent", role: "utility", run: async () => {
+        const cur = WaffleProjectSession.capture(host, {document: false});
+        try {
+          const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
+          if (!mod) return false;
+          const UI = await globalThis.WaffleLazy.need(mod);
+          if (!cur() || !UI?.open) return false;
+          const c = rep?.counts;
+          const summary = c ? " (" + c.fail + " over rating, " + c.warn + " over derated limit, " + c.missing + " missing rating)" : "";
+          await UI.open({prompt: "Review the component stress analysis" + summary + " and recommend derating or part changes."});
+        } catch (e) { host.info?.(e.message); }
+        return false;
+      }}, {label: "Export CSV", role: "utility", run: async () => {
         if (!rep) return false;
         // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
         const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };

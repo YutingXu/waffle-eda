@@ -2458,6 +2458,7 @@
   "menu.arrange_within_board": "Arrange within board",
   "menu.arrange_within_rectangle": "Arrange within rectangle",
   "menu.arrange_within_room": "Arrange within room",
+  "menu.ask_agent_about_this_violation_more": "Ask Agent about this violation…",
   "menu.ask_agent_more": "Ask Agent…",
   "menu.ask_to_edit_document": "Ask to edit document",
   "menu.assembly_variant": "Assembly variant",

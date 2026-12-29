@@ -3233,9 +3233,10 @@ globalThis.WaffleSI = (() => {
           const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
           if (!mod) return;
           globalThis.WaffleLazy.need(mod).then(UI => {
-            if (!cur()) return;
+            if (!cur() || !UI?.open) return;
             const net = focusNet || selectedNet();
-            const prompt = "Review the Signal Integrity results" + (net ? " for @" + net : "") + (summary.textContent ? " (" + summary.textContent.trim() + ")" : "") + " and explain any impedance, return-path, or crosstalk issues.";
+            const note = last && summary.textContent ? " (" + summary.textContent.trim() + ")" : "";
+            const prompt = "Review the Signal Integrity results" + (net ? " for @" + net : "") + note + " and explain any impedance, return-path, or crosstalk issues.";
             void UI.open({prompt, attachment: net ? {kind: "net", token: "@" + net, label: "@" + net, icon: "netlabel", docId: H.doc()?.id || null, net} : null});
           }, err => H.info?.(err.message));
         }, "ui-button", "Open Agent Workbench with this SI summary");

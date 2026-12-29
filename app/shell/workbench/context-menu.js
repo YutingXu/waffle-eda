@@ -189,6 +189,7 @@ globalThis.WaffleContextMenu = (() => {
     marker: [
       ["Fix", "drc-fix", {enabled:ctx => fixable(ctx.marker), label:ctx => fixable(ctx.marker) ? "Fix…" : "Fix (no automatic fix)"}],
       ["Explain", "drc-explain"],
+      ["Ask Agent…", "agent-toggle", {borrowed:true, label:() => "Ask Agent about this violation…", run:askAgent}],
       ["Ignore until next check", "drc-ignore"],
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
@@ -328,10 +329,17 @@ globalThis.WaffleContextMenu = (() => {
   // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
   async function askAgent(ctx) {
     const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
-    if (!globalThis.WaffleAskUI && L?.modules?.().includes("WaffleAskUI")) await L.need("WaffleAskUI");
-    if (!ctx.isCurrent()) return;
-    const UI = globalThis.WaffleAskUI;
-    if (!UI?.open) return;
+    const mod = L?.forAction?.("agent-toggle")?.[0];
+    if (!mod) return;
+    const UI = await L.need(mod);
+    if (!ctx.isCurrent() || !UI?.open) return;
+    if (ctx.marker) {
+      const m = ctx.marker;
+      const finding = {key: m.key || m.id || m.ruleName || m.type, kind: "drc", severity: m.severity || "error",
+        title: m.typeTitle || m.ruleName || m.type || "DRC", text: m.detail || "", documentId: ctx.doc?.id || null, at: m.at || null};
+      ctx.host.afterWait(focusMoved, () => { void UI.open({finding, focusMoved}); });
+      return;
+    }
     const item = ctx.item, ref = item?.ref || ctx.net || (item ? item.kind + ":" + String(item.id).slice(-4) : "");
     const attachment = ref ? {
       kind: item?.kind === "part" ? "part" : ctx.net ? "net" : "item",

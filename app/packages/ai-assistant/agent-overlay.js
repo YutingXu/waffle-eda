@@ -173,40 +173,60 @@ globalThis.WaffleAgentOverlay = (() => {
   let host = null, offRenderer = null, offDoc = null, offLeft = null;
   let halo = null, haloGuard = null;
   let preview = null, previewGuard = null;
-  let previewBarEl = null;
+  let previewBarEl = null, previewBarProposal = null, previewBarTitleEl = null, previewBarApplyEl = null;
 
   function removePreviewBar() {
     if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
+    previewBarProposal = null; previewBarTitleEl = null; previewBarApplyEl = null;
+  }
+
+  function previewTargetsDoc(doc) {
+    return !!(preview?.proposal && doc && preview.proposal.ops?.some(op => op.target === "item" && op.document === doc.id));
   }
 
   function mountPreviewBar() {
-    removePreviewBar();
-    if (!preview?.proposal || !preview.bar || typeof G.document === "undefined" || !G.WaffleUIKit?.notice) return;
-    const canvas = host?.canvas?.();
-    const container = canvas?.parentElement;
-    if (!container) return;
-    const K = G.WaffleUIKit;
+    if (!preview?.proposal || !preview.bar || typeof G.document === "undefined" || !G.WaffleUIKit?.notice) {
+      removePreviewBar();
+      return;
+    }
+    const doc = host?.doc?.();
+    if (doc && !previewTargetsDoc(doc)) { removePreviewBar(); return; }
     const count = preview.enabledOpIds ? preview.enabledOpIds.size : (preview.proposal.ops?.length || 0);
-    if (!count) return;
-    const d = container.ownerDocument;
+    if (!count) { removePreviewBar(); return; }
+    const title = "Previewing " + count + (count === 1 ? " proposed edit" : " proposed edits");
+    // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
+    if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
+      if (previewBarTitleEl) previewBarTitleEl.textContent = title;
+      if (previewBarApplyEl) previewBarApplyEl.textContent = "Apply " + count;
+      return;
+    }
+    removePreviewBar();
+    const canvas = host?.canvas?.(), container = canvas?.parentElement;
+    if (!container) return;
+    const K = G.WaffleUIKit, d = container.ownerDocument;
+    const guardRun = fn => () => {
+      if (previewGuard && !previewGuard()) { clearProposalPreview(); return; }
+      fn?.();
+    };
     const actions = [];
     if (typeof preview.bar.onCompare === "function") {
-      actions.push(K.button("Compare…", {variant: "quiet", size: "sm", doc: d, run: () => preview?.bar?.onCompare?.()}));
+      actions.push(K.button("Compare…", {variant: "quiet", size: "sm", doc: d, run: guardRun(() => preview?.bar?.onCompare?.())}));
     }
     if (typeof preview.bar.onApply === "function") {
-      actions.push(K.button("Apply " + count, {variant: "primary", size: "sm", doc: d, run: () => preview?.bar?.onApply?.()}));
+      previewBarApplyEl = K.button("Apply " + count, {variant: "primary", size: "sm", doc: d, run: guardRun(() => preview?.bar?.onApply?.())});
+      actions.push(previewBarApplyEl);
     }
     actions.push(K.iconButton("close", "Hide canvas preview", {size: "sm", doc: d, run: () => {
       const dismiss = preview?.bar?.onDismiss;
       clearProposalPreview();
       dismiss?.();
     }}));
-    const title = "Previewing " + count + (count === 1 ? " proposed edit" : " proposed edits");
-    const notice = K.notice({tone: "accent", title, text: preview.bar.summary || "", actions, doc: d});
-    notice.dataset.floating = "";
+    const notice = K.notice({tone: "accent", floating: true, title, text: preview.bar.summary || "", actions, doc: d});
     notice.classList.add("agent-preview-bar");
     container.append(notice);
     previewBarEl = notice;
+    previewBarProposal = preview.proposal;
+    previewBarTitleEl = notice.querySelector(".ui-notice-title");
   }
 
   function readTokens() {
@@ -344,7 +364,7 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   function paintProposal(ctx, doc, defs, px, env, tokens) {
-    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; return; }
+    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
     if (!preview?.proposal) return;
     const project = host?.project?.();
     const unit = host?.units?.() || "mm";
@@ -426,7 +446,11 @@ globalThis.WaffleAgentOverlay = (() => {
     detach();
     host = h;
     if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {overlay: (ctx, env) => paint(ctx, env, doc)} : null);
-    offDoc = h.on?.("document", () => { if (halo) clearInspectionHalo(); });
+    offDoc = h.on?.("document", () => {
+      if (halo) clearInspectionHalo();
+      if (preview && !previewTargetsDoc(h.doc?.())) removePreviewBar();
+      else if (preview?.bar) mountPreviewBar();
+    });
     armWhenLeft();
   }
 
@@ -503,7 +527,7 @@ globalThis.WaffleAgentOverlay = (() => {
 
   function state() {
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; }
-    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; }
+    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); }
     return {halo: halo ? {...halo} : null, preview: preview ? {...preview} : null};
   }
 
@@ -511,6 +535,6 @@ globalThis.WaffleAgentOverlay = (() => {
   return Object.freeze({
     attach, detach, setInspectionHalo, clearInspectionHalo,
     setProposalPreview, clearProposalPreview, clearAll, state,
-    resolveTargetBounds, projectProposalGhosts, formatDelta, paint
+    itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });
 })();

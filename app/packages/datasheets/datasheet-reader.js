@@ -1030,13 +1030,19 @@ globalThis.WaffleDatasheetReader = (() => {
   async function sendSnipToAgent(o, page, region, art, done) {
     const current = G.WaffleProjectSession.capture(host, {document: false});
     try {
+      const mod = G.WaffleLazy.forAction("agent-toggle")?.[0];
+      if (!mod) { host.info("Agent Workbench is not available."); return; }
       const thumbCanvas = document.createElement("canvas");
       thumbCanvas.width = 32; thumbCanvas.height = 32;
       thumbCanvas.getContext("2d").drawImage(art, 0, 0, 32, 32);
       const thumb = thumbCanvas.toDataURL("image/png");
       thumbCanvas.width = thumbCanvas.height = 1;
-      const askUI = await G.WaffleLazy.need("WaffleAskUI");
-      if (!current()) return;
+      const [askUI, textRes] = await Promise.all([
+        G.WaffleLazy.need(mod),
+        o.pagesReader.text({page, region}).catch(() => { /* silent: optional-cache */ return null; })
+      ]);
+      if (!current() || !askUI?.open) return;
+      const excerpt = joinFields(textRes?.fields || []).replace(/\s+/g, " ").slice(0, 280);
       const slug = String(o.ref.title || o.ref.id).replace(/\s+/g, "_").slice(0, 48);
       done({disarm: true});
       await askUI.open({
@@ -1044,7 +1050,9 @@ globalThis.WaffleDatasheetReader = (() => {
           kind: "datasheet", token: "@datasheet:" + slug + ":p" + page,
           label: (o.ref.title || "Datasheet") + " p." + page,
           thumb, datasheetId: o.ref.id, page, region,
-          summary: "Datasheet snip from " + (o.ref.title || o.ref.id) + " page " + page
+          summary: excerpt
+            ? "Datasheet " + (o.ref.title || o.ref.id) + " p." + page + ": " + excerpt
+            : "Datasheet snip from " + (o.ref.title || o.ref.id) + " page " + page
         }
       });
     } catch (error) {

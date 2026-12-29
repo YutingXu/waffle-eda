@@ -1,9 +1,60 @@
 "use strict";
-// Activity and Access views for the Agent Workbench (WaffleAgentAccessUI).
-// Extracted from ai-ui.js so each Agent Workbench view stays concise and single-purpose.
+// Activity, Access views, and credential / local-CLI pinning actions for Agent Workbench (WaffleAgentAccessUI).
 globalThis.WaffleAgentAccessUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const smBtn = (label, run, opts = {}) => K.button(label, {variant: "quiet", size: "sm", run, ...opts});
+  const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
+
+  function copyText(host, text, label = "Copied to clipboard.") {
+    const clip = G.navigator?.clipboard;
+    if (clip && typeof clip.writeText === "function") {
+      clip.writeText(String(text)).then(() => host()?.info?.(label), () => host()?.info?.("Unable to write to the clipboard."));
+    } else {
+      host()?.info?.("Clipboard is unavailable here.");
+    }
+  }
+
+  async function runLocalCliAction(host, refresh, adapter, fn) {
+    if (!hasDesktopAgent() || !adapter) return;
+    const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
+    try {
+      const result = await fn();
+      if (owner && !owner()) return;
+      if (result !== null) await refresh();
+    } catch (error) {
+      if (!owner || owner()) host()?.info?.(error.message);
+    }
+  }
+
+  const pinLocalCli = (host, refresh, adapter, detectedPath) => runLocalCliAction(host, refresh, adapter, () =>
+    G.WaffleHost.agentChoose({id: adapter.id, name: adapter.label, ...(detectedPath ? {path: detectedPath} : {})})
+  );
+  const forgetLocalCli = (host, refresh, adapter) => runLocalCliAction(host, refresh, adapter, () => G.WaffleHost.agentForget(adapter.id));
+
+  async function configure({host, credential, getState, render}, provider) {
+    const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
+    const res = await credential(provider, "configure");
+    const st = getState();
+    if ((owner && !owner()) || !st) return;
+    st.credentials.set(provider, res);
+    render();
+  }
+
+  async function forget({host, credential, getState, render}, provider) {
+    const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
+    const d = G.WaffleShell.dialog({
+      scope: "app", title: "Forget this key?",
+      body: [K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Forget", role: "primary", variant: "danger"}]
+    });
+    if (await d.done !== "Forget") return;
+    if (owner && !owner()) return;
+    await credential(provider, "forget");
+    const st = getState();
+    if ((owner && !owner()) || !st) return;
+    st.credentials.set(provider, {state: "missing"});
+    render();
+  }
 
   async function renderActivity({hasButter, readCmd, applyCmd, state, host, maxLog, onRefresh}) {
     if (!hasButter()) return [K.empty({text: "Enable AI providers to record request activity."})];
@@ -44,9 +95,9 @@ globalThis.WaffleAgentAccessUI = (() => {
     if (await d.done === "Clear" && (!owner || owner())) onRefresh();
   }
 
-  function renderLocalCliSection({state, adapters, copyText, pinLocalCli, forgetLocalCli}) {
+  function renderLocalCliSection({state, adapters, host, refresh}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = smBtn("Copy external MCP config", () => copyText(snippet, "Copied external MCP config snippet (mcp/server.py)."));
+    const copyBtn = smBtn("Copy external MCP config", () => copyText(host, snippet, "Copied external MCP config snippet (mcp/server.py)."));
     if (!state?.desktopAgent) {
       return K.section("Local CLI agents", {actions: [copyBtn]},
         K.notice({
@@ -59,18 +110,18 @@ globalThis.WaffleAgentAccessUI = (() => {
       if (pinned) {
         return K.row({
           title: adapter.label, detail: pinned.resolvedPath || pinned.path, meta: K.badge("Pinned", "success"),
-          actions: [smBtn("Change…", () => pinLocalCli(adapter)), smBtn("Forget", () => forgetLocalCli(adapter))], reveal: false, role: "listitem"
+          actions: [smBtn("Change…", () => pinLocalCli(host, refresh, adapter)), smBtn("Forget", () => forgetLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
         });
       }
       if (detectedPath) {
         return K.row({
           title: adapter.label, detail: detectedPath, meta: K.badge("Detected", "accent"),
-          actions: [smBtn("Pin…", () => pinLocalCli(adapter, detectedPath), {variant: "primary"}), smBtn("Choose…", () => pinLocalCli(adapter))], reveal: false, role: "listitem"
+          actions: [smBtn("Pin…", () => pinLocalCli(host, refresh, adapter, detectedPath), {variant: "primary"}), smBtn("Choose…", () => pinLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
         });
       }
       return K.row({
         title: adapter.label, detail: 'Install and run "' + adapter.loginCmd + '"', meta: K.badge("Not found"),
-        actions: [smBtn("Choose…", () => pinLocalCli(adapter))], reveal: false, role: "listitem"
+        actions: [smBtn("Choose…", () => pinLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
       });
     });
     return K.section("Local CLI agents", {
@@ -80,7 +131,7 @@ globalThis.WaffleAgentAccessUI = (() => {
   }
 
   async function renderAccess(ctx) {
-    const {hasButter, state, tools, maxSelection, applyCmd, host, refresh, configure, forget} = ctx;
+    const {hasButter, state, tools, maxSelection, applyCmd, host, refresh} = ctx;
     const out = [];
     if (!hasButter()) {
       out.push(renderLocalCliSection(ctx), K.empty({text: "Enable AI providers in Preferences to also manage extension providers."}));
@@ -92,9 +143,9 @@ globalThis.WaffleAgentAccessUI = (() => {
       if (provider.credential) {
         if (key.state === "saved") {
           badges.push(K.badge("Key in keychain", "success"));
-          actions.push(smBtn("Replace…", () => configure(provider.id)), smBtn("Forget", () => forget(provider.id)));
+          actions.push(smBtn("Replace…", () => configure(ctx, provider.id)), smBtn("Forget", () => forget(ctx, provider.id)));
         } else if (key.state === "unavailable") badges.push(K.badge("Keychain unavailable", "warning"));
-        else { badges.push(K.badge("No key")); actions.push(smBtn("Add key…", () => configure(provider.id))); }
+        else { badges.push(K.badge("No key")); actions.push(smBtn("Add key…", () => configure(ctx, provider.id))); }
       } else badges.push(K.badge("No key needed"));
       const meta = K.el("span", "intel-row-badges");
       meta.append(...badges);
@@ -137,5 +188,5 @@ globalThis.WaffleAgentAccessUI = (() => {
     return out;
   }
 
-  return Object.freeze({renderActivity, renderAccess});
+  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, copyText});
 })();

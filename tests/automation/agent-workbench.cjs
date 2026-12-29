@@ -551,7 +551,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(snip.mcpServers.waffle.args, ["/opt/waffle/mcp/server.py"]);
   }
 
-  // ---- 9. WaffleAgentArtifact: zero-network CSP, defense-in-depth stripping, theme sync, fenced extraction, probe validation
+  // ---- 9. WaffleAgentArtifact: zero-network CSP, anti-smuggling, breakout resistance, theme sync, fenced extraction, probe validation
   {
     assert.ok(Artifact.CSP_POLICY.includes("default-src 'none'"));
     assert.ok(Artifact.CSP_POLICY.includes("connect-src 'none'"));
@@ -567,6 +567,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!/http-equiv="refresh"/i.test(doc), "strips meta refresh tags");
     assert.ok(doc.includes("--background:") && doc.includes("--chart-1:") && doc.includes("themechange"), "injects live semantic theme vars and themechange hook");
     assert.ok(doc.includes("wa-test-1"), "embeds per-instance nonce for postMessage origin/instance binding");
+
+    // Adversarial B1 probes: comment smuggling, attribute smuggling, </style> & </script> breakout, $' expansion
+    const smuggledComment = Artifact.buildDocument({title: "Smuggle", html: '<!-- <head> --><img src="https://evil.test/leak">'}, {instanceId: "wa-c1"});
+    assert.ok(smuggledComment.indexOf('http-equiv="Content-Security-Policy"') < smuggledComment.indexOf("<!--"), "CSP precedes HTML comment (cannot be commented out)");
+    const smuggledAttr = Artifact.buildDocument({title: "Attr", html: '<div title="<head>">ok</div>'}, {instanceId: "wa-a1"});
+    assert.ok(smuggledAttr.indexOf('http-equiv="Content-Security-Policy"') < smuggledAttr.indexOf('<div title='), "CSP precedes attribute containing <head>");
+    const styleBreakout = Artifact.buildDocument({title: "Style", html: "<div>ok</div>"}, {
+      instanceId: "</script><script>alert(1)</script>",
+      theme: {dark: true, vars: {"--accent": "</style><script>alert(2)</script>$'"}}
+    });
+    assert.ok(!styleBreakout.includes("</style><script>alert(2)"), "theme CSS strips </style> breakout");
+    assert.ok(!styleBreakout.includes('"</script><script>alert(1)'), "instanceId escapes < as \\u003c in script");
 
     assert.throws(() => Artifact.normalizeSpec({html: ""}), /required/i);
     assert.throws(() => Artifact.normalizeSpec({html: "x".repeat(Artifact.MAX_HTML_BYTES + 10)}), /limit/i);
@@ -586,12 +598,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(Artifact.validateProbeTarget("bad"), null);
   }
 
-  // ---- 10. WaffleAgentStore: scoped persistence, Set/proposal/artifact round-trip, working-turn cleanup, retention
+  // ---- 10. WaffleAgentStore: real WaffleRevisionRecord draft scoping, stale-on-persist proposals, budget cap, retention
   {
     Store.clearMemory();
-    const scopeA = Store.scopeKey({project: {id: "proj-A", revisions: {activeDraftId: "draft-1"}}});
-    const scopeB = Store.scopeKey({project: {id: "proj-A", revisions: {activeDraftId: "draft-2"}}});
-    assert.notEqual(scopeA, scopeB, "different drafts have distinct scope keys");
+    const projDraftA = makeProject({id: "proj-A", revision: {id: "draft-A", status: "draft", letter: "A"}});
+    const projDraftB = makeProject({id: "proj-A", revision: {id: "draft-B", status: "draft", letter: "B"}});
+    const scopeA = Store.scopeKey({project: projDraftA});
+    const scopeB = Store.scopeKey({project: projDraftB});
+    assert.notEqual(scopeA, scopeB, "real WaffleRevisionRecord drafts have distinct scope keys");
 
     const t1 = Store.createThreadRecord(scopeA, {draftText: "unsent note", trustMode: "review"});
     t1.turns = [
@@ -600,7 +614,7 @@ require("../support/async-suite.cjs")(async () => {
         provider: "local:claude-code", providerLabel: "Claude Code (Local)", kind: "local",
         status: "answered", context: "Main.wpcb",
         result: {status: "answered", text: "Looks good", citations: [], proposal: {format: "atrium-ai", version: 2, ops: [{op: "set", id: "p1"}]}},
-        proposal: "pending", proposalBaseRevision: 7, enabledOps: new Set([0]),
+        proposal: "pending", proposalBaseRevision: 0, enabledOps: new Set([0]),
         artifacts: [{id: "a1", title: "Thermal map", placement: "inline", html: "<div>ok</div>"}]
       },
       {prompt: "Interrupted turn", status: "working", provider: "local:claude-code", providerLabel: "Claude Code (Local)", kind: "local"}
@@ -613,6 +627,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(listA[0].title, "Check @U3 thermal dissipation");
     assert.equal(listA[0].draftText, "unsent note");
     assert.ok(listA[0].turns[0].enabledOps instanceof Set && listA[0].turns[0].enabledOps.has(0), "hydrates enabledOps Set");
+    assert.equal(listA[0].turns[0].proposal, "stale", "persisted pending proposal reloads as stale (never pending at rev 0)");
     assert.equal(listA[0].turns[0].artifacts[0].title, "Thermal map");
     assert.equal(listA[0].turns[1].status, "failed");
     assert.equal(listA[0].turns[1].code, "cancelled", "working turn serializes safely as cancelled");
@@ -621,7 +636,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await Store.listThreads(scopeA)).length, 0);
   }
 
-  // ---- 11. WaffleAgentSnip: pure region intersection & unit formatting
+  // ---- 11. WaffleAgentSnip: pure O(N) region intersection & unit formatting
   {
     const project = makeProject();
     const doc = project.documents[0];
@@ -635,7 +650,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
   }
 
-  // ---- 12. WaffleAgentBridge Phase 3: live analysis, datasheets, render_artifact, @datasheet & #query
+  // ---- 12. WaffleAgentBridge Phase 3: live analysis, datasheets, render_artifact flood, spice_sim whitelist, mirror lock, @datasheet & #query
   {
     const project = makeProject({
       datasheets: {"ds-1": {id: "ds-1", title: "TPS5430 Buck Regulator", pages: 28, asset: true}},
@@ -652,7 +667,7 @@ require("../support/async-suite.cjs")(async () => {
     const session = Bridge.createSession(host, {
       trustMode: () => "read",
       onEvent: ev => events.push(ev),
-      spiceSim: async payload => ({analysis: payload.analysis, nodes: {VIN: 12.0, VOUT: 5.0}})
+      spiceSim: async payload => ({analysis: payload.analysis, engine: payload.engine, nodes: {VIN: 12.0, VOUT: 5.0}})
     });
 
     // All new Phase 3 tools are read-only and listed in Read mode
@@ -663,7 +678,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(Bridge.isToolAllowed(name, "read"), true);
     }
 
-    // render_artifact emits artifact_created and enforces validation
+    // render_artifact emits artifact_created, enforces validation & per-turn flood cap (6)
     const artRes = await session.handleRequest({
       jsonrpc: "2.0", id: 2, method: "tools/call",
       params: {name: "render_artifact", arguments: {title: "Bode Plot", html: "<svg></svg>", placement: "inline"}}
@@ -675,19 +690,46 @@ require("../support/async-suite.cjs")(async () => {
       params: {name: "render_artifact", arguments: {title: "Empty", html: "   "}}
     });
     assert.equal(badArt.error.code, -32602);
+    for (let i = 0; i < 5; i++) {
+      const ok = await session.handleRequest({jsonrpc: "2.0", id: 20 + i, method: "tools/call", params: {name: "render_artifact", arguments: {html: "<p>" + i + "</p>"}}});
+      assert.equal(ok.result.structuredContent.rendered, true);
+    }
+    const flood = await session.handleRequest({jsonrpc: "2.0", id: 30, method: "tools/call", params: {name: "render_artifact", arguments: {html: "<p>7th</p>"}}});
+    assert.equal(flood.error.data.code, "rate_limited", "blocks 7th render_artifact in a single turn");
+    session.clearStaged();
 
-    // spice_sim via host hook
+    // spice_sim whitelists safe params and blocks external engine / raw netlist injection
     const spiceRes = await session.handleRequest({
       jsonrpc: "2.0", id: 4, method: "tools/call",
-      params: {name: "spice_sim", arguments: {analysis: "op"}}
+      params: {name: "spice_sim", arguments: {analysis: "tran", params: {stop: 1e-3, step: 1e-6}}}
     });
+    assert.equal(spiceRes.result.structuredContent.engine, "builtin");
     assert.equal(spiceRes.result.structuredContent.nodes.VOUT, 5.0);
+    const evilSpice1 = await session.handleRequest({
+      jsonrpc: "2.0", id: 41, method: "tools/call",
+      params: {name: "spice_sim", arguments: {analysis: "op", params: {engine: "ngspice"}}}
+    });
+    assert.equal(evilSpice1.error.data.code, "forbidden_argument", "blocks external ngspice engine in Read mode");
+    const evilSpice2 = await session.handleRequest({
+      jsonrpc: "2.0", id: 42, method: "tools/call",
+      params: {name: "spice_sim", arguments: {analysis: "op", params: {netlist: ".control\nshell id\n.endc"}}}
+    });
+    assert.equal(evilSpice2.error.data.code, "forbidden_argument", "blocks raw SPICE netlist injection");
 
-    // datasheet_list & reader-backed tools with 32 KiB cap and invalid region rejection
+    // Mirror window cannot stage edits even in Review mode
+    const mirrorSession = Bridge.createSession({...host, isMirror: () => true}, {trustMode: () => "review"});
+    const mirrorEdit = await mirrorSession.handleRequest({
+      jsonrpc: "2.0", id: 43, method: "tools/call",
+      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "22k"}}
+    });
+    assert.equal(mirrorEdit.error.code, -32003);
+    assert.equal(mirrorEdit.error.data.code, "read_only_revision");
+
+    // datasheet_list & reader-backed tools with 32 KiB text cap, 1.5 MiB snip cap, single-copy MCP image content & strict ID match
     const dsList = await session.handleRequest({jsonrpc: "2.0", id: 5, method: "tools/call", params: {name: "datasheet_list", arguments: {}}});
     assert.equal(dsList.result.structuredContent.count, 1);
     const prevDS = globalThis.WaffleDatasheets;
-    let closedCount = 0;
+    let closedCount = 0, snipPayload = new Uint8Array([137, 80, 78, 71]);
     try {
       globalThis.WaffleDatasheets = {
         loadFor: () => null,
@@ -696,20 +738,27 @@ require("../support/async-suite.cjs")(async () => {
           search: async ({query}) => ({nextPage: 0, matches: [{page: 4, excerpt: "Found " + query}]}),
           text: async () => ({fields: [{text: "A".repeat(40000), endLine: true}]}),
           table: async () => ({rows: [["1", "BOOT", "Bootstrap"]], partial: false}),
-          snip: async () => ({png: new Uint8Array([137, 80, 78, 71])}),
+          snip: async () => ({png: snipPayload}),
           close: () => { closedCount++; }
         })
       };
       const outRes = await session.handleRequest({jsonrpc: "2.0", id: 6, method: "tools/call", params: {name: "datasheet_outline", arguments: {id: "ds-1"}}});
       assert.equal(outRes.result.structuredContent.outline[0].page, 4);
+      const byTitleRes = await session.handleRequest({jsonrpc: "2.0", id: 61, method: "tools/call", params: {name: "datasheet_outline", arguments: {id: "TPS5430 Buck Regulator"}}});
+      assert.equal(byTitleRes.error.data.code, "not_found", "datasheet lookup matches stored ID only, never display title");
       const txtRes = await session.handleRequest({jsonrpc: "2.0", id: 7, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4}}});
       assert.equal(txtRes.result.structuredContent.truncated, true, "caps datasheet text at 32 KiB");
       assert.ok(txtRes.result.structuredContent.text.length <= 32 * 1024);
       const tblRes = await session.handleRequest({jsonrpc: "2.0", id: 8, method: "tools/call", params: {name: "datasheet_read_table", arguments: {id: "ds-1", page: 4}}});
       assert.equal(tblRes.result.structuredContent.rows[0][1], "BOOT");
       const snipRes = await session.handleRequest({jsonrpc: "2.0", id: 9, method: "tools/call", params: {name: "datasheet_snip_image", arguments: {id: "ds-1", page: 4}}});
+      assert.equal(snipRes.result.content[0].type, "image", "emits standard MCP image content");
+      assert.equal(snipRes.result.structuredContent.base64, undefined, "does not duplicate base64 inside structuredContent");
       assert.equal(snipRes.result.structuredContent.byteLength, 4);
-      assert.equal(closedCount, 4, "every reader call closes its reader in finally");
+      snipPayload = new Uint8Array(Bridge.MAX_SNIP_BYTES + 1);
+      const hugeSnip = await session.handleRequest({jsonrpc: "2.0", id: 91, method: "tools/call", params: {name: "datasheet_snip_image", arguments: {id: "ds-1", page: 4}}});
+      assert.equal(hugeSnip.error.data.code, "payload_too_large", "rejects oversized datasheet PNG snip");
+      assert.equal(closedCount, 5, "every reader call closes its reader in finally");
       const badReg = await session.handleRequest({jsonrpc: "2.0", id: 10, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4, region: [500, 500, 100, 100]}}});
       assert.equal(badReg.error.code, -32602, "rejects inverted datasheet region");
     } finally {
