@@ -291,7 +291,7 @@ async function numbers(page, faults, fresh) {
     else if (now.text !== typed.before.text) fault(where + `"${typed.before.text}" is "${now.text}"`);
     else if (given) {
       const landed = await page.evaluate(mark => Typed.holds(mark), left.mark), entered = await enter(page, typed.mark);
-      for (const [field, ok] of [[from, landed], [to, entered]]) if (!ok) { await page.keyboard.press("Escape"); await open(page); if (await gives(page, within, field)) fault(where + field.split("|")[1] + " gave nothing to the project"); }
+      for (const [field, ok] of [[from, landed], [to, entered]]) if (!ok) { await page.keyboard.press("Escape"); if (entered) await act(page, "undo"); await open(page); if (await gives(page, within, field)) fault(where + field.split("|")[1] + " gave nothing to the project"); }
     }
   });
 }
