@@ -92,7 +92,7 @@ if (!isMainThread) {
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    for (const file of ["kernel-host.js", "layers.js", "trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+    for (const file of ["kernel-host.js", "layers.js", "trace.js", "faults.js", "holdings.js", "holdings-host.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
       "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
@@ -317,7 +317,7 @@ if (!isMainThread) {
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
       const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
       assert.deepEqual(progress, [0, 1, 2], "progress after each file");
-      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*ends too early/);
       require(appFile("import-link.js"));
       // The project the read joins signs the source's fill, over its own rules.
       const joined = ({documents, library}) => {

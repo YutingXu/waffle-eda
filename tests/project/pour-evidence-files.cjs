@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "merge3", "collab-crdt", "pour-manager", "command-broker",
-  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author",
+  "follow", "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author",
   "project-history-summary", "format-2-git", "window-workspace"])
   require(paths.appFile(name + ".js"));
 require("../../mcp/folder-save.js");
@@ -300,10 +300,11 @@ const cases = {
       assert.deepEqual(states(), {top: "stale", bottom: "stale"});
       assert.match(call("proposal", {tool: "test"}).body, /"after": "6:/);
       assert.equal(planned().match(/"inputs":"6:/g).length, 2);
-      // A Butter edit of one object reads the boards it wrote again and keeps the rest of the loaded project.
+      // A Butter edit that nothing follows (the project's name; the objects of a board with pours settle, as at any
+      // edit) reads the files it wrote again and keeps the rest of the loaded project.
       load();
       const p = open(given.files, given.manifestPath), q = structuredClone(p);
-      boardOf(q).items.find(i => i.id === "part").value = "Changed";
+      q.name = "Changed";
       WaffleButter.register("evidence", {value: () => ({result: {}, ops: WaffleProposal.diff(p, q)})});
       assert.equal(call("butter_command", {feature: "evidence", spec: {id: "value", kind: "edit", properties: {}}, args: {}, mode: "write", allowWrite: true,
         sourceRevision: "a", enabled: ["evidence"], nested: {}}).result.changes, 1);

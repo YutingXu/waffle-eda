@@ -12,11 +12,14 @@ globalThis.setTimeout = fn => { timers.set(++serial, fn); return serial; };
 globalThis.clearTimeout = id => timers.delete(id);
 globalThis.WafflePower = {visible: () => true, efficient: () => false, onChange: () => () => {}};
 // As much of a page as the card of a finding needs.
-const element = (tag, cls = "", text = "") => ({tag, cls, text, dataset: {}, style: {}, children: [], on: {},
+const element = (tag, cls = "", text = "") => ({tag, cls, text, dataset: {}, style: {}, children: [], on: {}, classList: {add() {}},
   append(...rows) { this.children.push(...rows); }, replaceChildren(...rows) { this.children = rows; }, setAttribute() {}, removeAttribute() {}, contains: () => false, matches: () => false,
   querySelector: () => null, addEventListener(name, fn) { (this.on[name] ||= []).push(fn); }, getBoundingClientRect: () => ({left: 0, top: 0, right: 9, bottom: 9, width: 9, height: 9})});
 const body = element("body");
 const page = {...element("document"), body, getElementById: () => null, querySelector: () => null, documentElement: element("html"), activeElement: null, createElement: tag => element(tag), querySelectorAll: () => []};
+// (the kit's card: its parts in a row, and a button that runs what it is given)
+globalThis.WaffleUIKit = {button: (text, {run}) => Object.assign(element("button", "", text), {on: {click: [run]}}), badge: text => element("span", "", text),
+  popover: ({body, actions}) => ({childNodes: [...body, ...actions], getAttribute: () => ""})};
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
 globalThis.innerWidth = globalThis.innerHeight = 800;
 globalThis.WaffleLayer = {placed: (node, put) => put()};
@@ -31,7 +34,7 @@ globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () 
 const paged = require("../support/follow.cjs").page(), {jobs} = paged;
 globalThis.WaffleFollowHost.attach(WaffleNavHost);
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
-for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "i18n", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore, J = WaffleJournal;
 U.reset(); J.touch(project); J.sync(project);
 globalThis.document = page; // (the modules above read none)
@@ -55,8 +58,8 @@ async function settle() {
 }
 const reply = message => answer({mode: "full", ms: 1, ran: [], notes: [], insights: [{key: "k", check, doc: "s", severity: "tip", title: "T", message, why: "W", objects: ["a"], at: [0, 0], fix: {label: "Fix", command: {type: "rename", from: "A", to: "B"}}}]});
 const shows = () => UI.current().map(x => x.message);
-const find = (e, cls) => e.cls === cls || e.className?.includes(cls) ? e : e.children.map(c => typeof c === "object" ? find(c, cls) : null).find(Boolean);
-const fix = () => { UI.open(UI.current()[0]); for (const f of find(body, "insight-fix").on.click) f({stopPropagation() {}}); };
+const find = (e, action) => e.dataset.action === action ? e : e.children.map(c => find(c, action)).find(Boolean);
+const fix = () => { UI.open(UI.current()[0]); for (const f of find(body, "fix").on.click) f({stopPropagation() {}}); };
 
 require("../support/async-suite.cjs")(async () => {
   await settle(); reply("opened"); await settle();

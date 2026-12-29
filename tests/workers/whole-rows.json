@@ -6,8 +6,8 @@
  },
  "files": {
   "kernel/geometry/board-shape-core.js": {
-   "count": 3,
-   "why": "Segments of a contour and the region they bound, not rows."
+   "count": 4,
+   "why": "Segments of a contour, the region they bound and the board's outline shape, not rows."
   },
   "kernel/geometry/copper.js": {
    "count": 1,
@@ -85,6 +85,10 @@
    "count": 3,
    "why": "Parameter tables and findings, not rows."
   },
+  "packages/dfm-dfa/dfm.js": {
+   "count": 1,
+   "why": "An edge of a panel with the distance it needs, not a row."
+  },
   "packages/drc/creepage.js": {
    "count": 7,
    "why": "Parameter tables, voltages, pairs of features and options, not rows."
@@ -118,8 +122,8 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 52,
-   "why": "Rule records, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
+   "count": 53,
+   "why": "Rule records and the options of their fields, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
    "count": 1,
@@ -146,16 +150,16 @@
    "why": "A schematic's compiled pins; sheets stay plain."
   },
   "packages/fab-outputs/fab-outputs.js": {
-   "count": 12,
+   "count": 11,
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
   "packages/fab-outputs/fab-presets.js": {
-   "count": 9,
+   "count": 8,
    "why": "Preset data, the plan shown, its limits and hashes, the board's stackup record and the rule book, not rows."
   },
   "packages/fab-outputs/fab-profiles.js": {
-   "count": 4,
-   "why": "Profile records and the rule book, not rows."
+   "count": 5,
+   "why": "Profile records, their limits and the rule book, not rows."
   },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,
@@ -220,6 +224,14 @@
   "kernel/geometry/pcb-pours.js": {
    "count": 11,
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
+  },
+  "kernel/jobs/jobs.js": {
+   "count": 1,
+   "why": "A job's definition that is registered again, not a row."
+  },
+  "kernel/runtime/project-session.js": {
+   "count": 5,
+   "why": "putBack() writes the editor's own project back after a refused edit: no worker calls it."
   },
   "packages/pcb-pours/polygon-pour.js": {
    "count": 32,
@@ -336,10 +348,6 @@
   "shared/parsers/altium-records.js": {
    "count": 6,
    "why": "Fields of an imported record, and texts and part fields as a file export writes them. No mirror exports to Altium."
-  },
-  "packages/translator-worker/import-formats.js": {
-   "count": 2,
-   "why": "Fields of a parsed net class, not rows."
   },
   "shell/loader-workers/design-worker.js": {
    "count": 4,

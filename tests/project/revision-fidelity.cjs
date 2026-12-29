@@ -17,6 +17,7 @@ for (const m of ["uuid-v7", "model", "project-session", "parts", "bom", "source-
   "format-2-units", "format-2-values", "format-2-model", "revisions", "proposal", "collab-crdt", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data",
   "table-format", "diff", "legacy-command-contract", "commit", "headless-keeper", "commands-headless"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../mcp/folder-save.js");
+require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/project-io-staging/autosave.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, P = WaffleProposal, Save = WaffleMCPFolderSave;
 const ROOT = path.join(__dirname, "../fixtures/format-2");

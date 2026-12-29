@@ -349,7 +349,7 @@ try{
         propertyFields:()=>(parent,label,val,onChange,opts)=>{
           const f=makeNode("field");f.label=label;f.value=val;f.onChange=onChange;f.opts=opts;parent.append(f);return f;
         },
-        stage:()=>({render(){},observe(){},fit(){},zoom(){},scale:()=>1,toScreen:p=>p}),
+        stage:()=>({render(){},observe(){},fit(){},zoom(){},reveal(){},scale:()=>1,toScreen:p=>p}),
         paletteSurface:(_d,_k,_c,_s,api)=>{paletteApi=api;},
         showSurface:()=>{}
       };

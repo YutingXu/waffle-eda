@@ -128,6 +128,7 @@ function makeUIKit() {
     section: (title, _o, ...kids) => { const n = makeElement("section", "ui-section", title); n.append(...kids); return n; },
     button: (label, o = {}) => { const b = makeElement("button", "ui-button", label); b.onclick = o.run; return b; },
     badge: text => makeElement("span", "ui-badge", text),
+    dot: () => makeElement("span", "ui-dot"),
     empty: ({text = ""} = {}) => makeElement("div", "ui-empty", text),
     notice: ({items = [], text = ""} = {}) => {
       const n = makeElement("div", "ui-notice", text || items.join("\n"));
