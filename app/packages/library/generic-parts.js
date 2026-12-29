@@ -702,7 +702,7 @@ globalThis.WaffleGenericParts = (() => {
             else droppedPins.push(p.at);
           }
         } else i.def = def.id;
-        if (!sch && globalThis.WaffleBoardEdit.leaveBody(i, {def: oldDef, footprintName: i.footprintName}, def)) report.bodies.push(i.ref);
+        if (!sch && Lib.leaveBody(i, {def: oldDef, footprintName: i.footprintName}, def)) report.bodies.push(i.ref);
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
       }
