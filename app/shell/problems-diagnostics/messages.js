@@ -1057,6 +1057,14 @@ globalThis.WaffleMessages = (() => {
     try {if (await (ctx?.exportFile || globalThis.WaffleIO?.exportFile)?.(name, text)) ctx?.info?.("Exported " + name);}
     catch (error) {ctx?.info?.(error.message);}
   }
+  // Shows the panel. The dock takes it in before its first render, so it paints once, in its dock width, and keeps the
+  // scroll position it is given. True when the dock did so now.
+  function dockPanel() {
+    panel.hidden = false;
+    const dock = globalThis.WaffleDock, own = panel.parentElement === document.body && !!dock?.register;
+    if (own) dock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
+    return own;
+  }
   // ctx.focusMoved: of the command that asked, when it had steps of its own to wait for (messageContext).
   const focusMoved = ctx => !!(ctx?.focusMoved || globalThis.WaffleNavHost?.focusMoved)?.();
   function show(ctx, {title, group = "Messages", messages:list = [], rerun = null, options = null, rerunLabel = "Recompile", rerunTitle = "Compile the project again",
@@ -1074,12 +1082,7 @@ globalThis.WaffleMessages = (() => {
     if (typeof document === "undefined") return store;
     if (!panel) build();
     if (!preserve) {
-      panel.hidden = false;
-      // Adopt into the dock before the first render so the panel paints once in its dock width.
-      if (panel.parentElement === document.body && globalThis.WaffleDock?.register) {
-        globalThis.WaffleDock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
-        globalThis.WaffleDock.reveal?.("messages");
-      }
+      if (dockPanel()) globalThis.WaffleDock?.reveal?.("messages");
     }
     const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && placed(m));
     if (!preserve || !viewList().some(m => m.no === state.selected)) {
@@ -1159,9 +1162,10 @@ globalThis.WaffleMessages = (() => {
       const pair = pairOf(m);
       if (pair) state.expandedPairs.add(pair.key);
     }
-    panel.hidden = false;
+    dockPanel();
     globalThis.WaffleDock?.reveal?.("messages");
     render();
+    fit();   // (the table or the two-line list: the rows' height decides where the row is)
     const settle = () => {
       if (!m) {if (focus) ui.grid.focus({preventScroll:true}); return;}
       // The shown row of that message (Problems rows are rebuilt by each check pass: match the finding).

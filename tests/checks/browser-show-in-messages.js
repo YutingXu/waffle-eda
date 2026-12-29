@@ -9,7 +9,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const editor = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
-async function open(browser, options) {
+async function open(browser, {copies = 0, ...options} = {}) {
   const context = await browser.newContext({viewport: {width: 1400, height: 900}, ...options});
   const page = await context.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -17,31 +17,34 @@ async function open(browser, options) {
   await page.goto(editor);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items.length);
-  // Real problems on the demo board: a track dropped across another net (clearance, short).
-  await page.evaluate(async () => {
+  // Real problems on the demo board: a track dropped across another net (clearance, short), copied `copies` times
+  // and left to the live checks (Check Design opens Messages).
+  await page.evaluate(async copies => {
     const h = WaffleNavHost, p = h.project();
     await WaffleLazy.need(["WaffleChecks", "WaffleDRCView", "WaffleDRCMarkers", "WaffleMessages"]);
     const pcb = p.documents.find(d => d.kind === "pcb");
     h.selectDocument(pcb.id);
     const tracks = pcb.items.filter(i => i.kind === "track"), t = tracks[0], other = tracks.find(x => x.net !== t.net);
-    h.edit(() => { const dx = other.points[0][0] - t.points[0][0], dy = other.points[0][1] - t.points[0][1] + .15; t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); });
-    await WaffleChecks.checkDesign(h, {});
-  });
+    h.edit(() => { const dx = other.points[0][0] - t.points[0][0], dy = other.points[0][1] - t.points[0][1] + .15; t.points = t.points.map(q => [q[0] + dx, q[1] + dy]);
+      for (let n = 1; n <= copies; n++) pcb.items.push({...structuredClone(t), id: Waffle.id(), points: t.points.map(q => [q[0] + n * .02, q[1]])}); });
+    if (!copies) await WaffleChecks.checkDesign(h, {});
+  }, copies);
   await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).length, null, {timeout: 15000});
   return {context, page, errors};
 }
 
-// A DRC marker on screen (fitted board) and the violation the hover card names for it.
-async function marker(page) {
+// A DRC marker on screen (fitted board), the first or the last of them, and the violation the hover card names for it.
+async function marker(page, last = false) {
   await page.evaluate(async () => {
     const h = WaffleNavHost, d = h.doc();
     h.zoomTo(d.items.map(i => WaffleNavCommon.itemBox(d, h.defs(), i)).filter(Boolean).reduce(WaffleNavCommon.union));
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
   await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
-  const m = await page.evaluate(() => {
+  const m = await page.evaluate(last => {
     const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active), rect = pane.canvas.getBoundingClientRect();
-    for (const v of WaffleDRCView.violations(d.id)) {
+    const violations = [...WaffleDRCView.violations(d.id)];
+    for (const v of last ? violations.reverse() : violations) {
       const at = v.at || v.otherAt; if (!at) continue;
       const s = pane.view.worldToScreen(at), x = rect.left + s[0], y = rect.top + s[1];
       if (x < rect.left + 60 || y < rect.top + 60 || x > rect.right - 60 || y > rect.bottom - 60) continue;
@@ -52,7 +55,7 @@ async function marker(page) {
       return {x: rect.left + c[0], y: rect.top + c[1]};
     }
     return null;
-  });
+  }, last);
   assert.ok(m, "a DRC marker on screen");
   return m;
 }
@@ -103,7 +106,25 @@ async function fixesInTable(page, least, label) {
   assert.deepEqual(rows.filter(r => !r.whole || r.row < least), [], label + ": no Fix button is cut by its row, and no row is lower than " + least + " px");
 }
 
+// The first opening of Messages in the window, by a marker's card, with a list much longer than the panel: the panel
+// moves into the dock and becomes a two-line list, and the chosen row still ends in view with the focus.
+async function firstOpening(page) {
+  const m = await marker(page, true);
+  const before = await page.evaluate(() => ({built: !!document.querySelector(".msg-panel"), at: WaffleMessages.problems().findIndex(p => p.problem?.raw === globalThis.__wanted || p.drc === globalThis.__wanted), count: WaffleMessages.problems().length}));
+  assert.ok(!before.built && before.at > 30, "Messages is not opened yet, and the row is far down: " + JSON.stringify(before));
+  await page.mouse.move(m.x + 1, m.y + 1, {steps: 4});
+  await page.locator("#waffle-problem-card .ui-tooltip-actions button", {hasText: "Show in messages"}).click();
+  await page.waitForFunction(() => document.querySelector(".msg-panel.msg-list")?.closest(".dock-group, [data-dock-panel]") && !globalThis.WaffleMotion?.active());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  revealed(await shown(page), "the first opening, row " + before.at + " of " + before.count);
+}
+
 module.exports = async function showInMessages(browser) {
+  const first = await open(browser, {copies: 60});
+  try {
+    await firstOpening(first.page);
+    assert.deepEqual(first.errors, []);
+  } finally { await first.context.close(); }
   const {context, page, errors} = await open(browser);
   try {
     // ---- the problem hover card
