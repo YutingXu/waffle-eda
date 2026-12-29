@@ -176,6 +176,33 @@ globalThis.Waffle = (() => {
     }
     return out;
   }
+  // A footprint and a schematic part whose links name no other are one part when the designator is theirs alone on the
+  // board and its sheets, as in the bill of materials. Returns the parts of such pairs that a marker on their other half
+  // leaves out. excluded: the parts with one of their own. fixed: the parts a user fitted explicitly.
+  function leftOutByDesignator(project, excluded, fixed) {
+    const out = new Set(), drawn = new Set(), partsOf = doc => doc.items.filter(i => i.kind === "part");
+    for (const doc of project.documents) if (doc.kind === "schematic") for (const item of doc.items) if (item.kind === "part") drawn.add(item.link);
+    if (!drawn.size) return out;
+    const refOf = item => { const ref = upper(item.ref); return ref.includes("?") ? "" : ref; };
+    const loose = part => !(part.link && drawn.has(part.link)) && !drawn.has(channelSource(part) || null) && refOf(part), pairs = [];
+    let placed;
+    for (const board of project.documents) if (board.kind === "pcb") {
+      const byRef = new Map(partsOf(board).filter(loose).map(part => [refOf(part), {part, gates: [], used: 0}]));
+      if (!byRef.size) continue;
+      const sheets = boardSheets(project, board);
+      placed ??= new Set(project.documents.filter(d => d.kind === "pcb").flatMap(partsOf).flatMap(i => [i.link, channelSource(i)]));
+      for (const doc of project.documents) if (doc === board || sheets.has(doc.id)) for (const item of doc.items) {
+        const pair = item.kind === "part" && byRef.get(refOf(item));
+        if (pair) doc === board ? pair.used++ : pair.gates.push(item);
+      }
+      for (const pair of byRef.values()) if (pair.used === 1 && pair.gates.length && !pair.gates.some(i => i.link && placed.has(i.link))) pairs.push(pair);
+    }
+    // The schematic parts first, since boards may share them.
+    const left = item => out.has(item) || excluded(item);
+    for (const {part, gates} of pairs) if (left(part) || gates.some(left)) for (const gate of gates) if (!fixed(gate)) out.add(gate);
+    for (const {part, gates} of pairs) if (!fixed(part) && gates.some(left)) out.add(part);
+    return out;
+  }
   // A DNP marker on any linked gate or footprint applies to the whole assembly part.
   function notFittedParts(project, defs = new Map((project.library || []).map(d => [d.id, d])), override,
       variant = project.variantApplied && variants.find(project, project.variantApplied)) {
@@ -196,6 +223,7 @@ globalThis.Waffle = (() => {
         if (override?.(gate, entry) ?? isDnp(gate, defs.get(gate.def))) links.add(link);
       }
     }
+    if (links.size || ids.size) for (const item of leftOutByDesignator(project, excluded, i => i.dnp === false || override?.(i) === false)) (item.link ? links : ids).add(keyOf(item));
     // Repeated schematic gates exist before a footprint is synchronized.
     // Resolve each occurrence from its source unless it has its own entry.
     if (!links.size) return excluded;
@@ -2647,7 +2675,7 @@ globalThis.Waffle = (() => {
     // field may take there (an enum value, a frame shape kind) is accepted and kept; renderers fall back.
     const lenient=!!(p&&typeof p==="object"&&p.atriumCompat&&(p.atriumCompat.newer||p.atriumCompat.readOnly));
     const invalid=()=>{throw Error("Invalid Waffle editor model.");};
-    if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
+    if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length&&!Object.keys(p).some(k=>k.startsWith("assembly.")))invalid();
     if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
     if(p.rules!=null&&!obj(p.rules))invalid();

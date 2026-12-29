@@ -12,7 +12,7 @@ globalThis.WaffleMCADEnclosure = (() => {
   async function stored(e) {
     if (typeof e.text === "string") return {name: e.name, bytes: new TextEncoder().encode(e.text)};
     await G.WaffleNavHost.folderProject()?.ensureImportReports?.();
-    const R = G.WaffleImportReports, of = p => p.files?.find(f => (f.path || f.name) === p.enclosure.file), group = R?.provenance().findLast(p => p.enclosure?.digest === e.digest && of(p));
+    const R = G.WaffleImportReports, of = p => MC.enclosureFile(p, e.digest), group = R?.provenance().findLast(of);
     if (!group) return null;
     const [read] = of(group).bytes ? [group] : await R.withOriginals([group], undefined, group.enclosure.documentId);
     return of(read).bytes ? of(read) : null;

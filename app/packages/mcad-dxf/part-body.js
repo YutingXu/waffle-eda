@@ -57,8 +57,8 @@ globalThis.WafflePartBody = (() => {
     const made = new Map();
     return owner => { if (!made.has(owner)) made.set(owner, new Map((owner?.bodyModels || []).map(a => [a.id, a]))); return made.get(owner); };
   }
-  // The STEP text of a part's model: inline, in project.blobs (format 1.4), or via WaffleLibraryStore.
-  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText, globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3)].find(t => typeof t === "string") ?? null;
+  // The STEP text of a part's model: inline, in project.blobs (format 1.4), WaffleLibraryStore, or non-mutating WafflePartModels.kept.
+  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText, globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3), globalThis.WafflePartModels?.keptOf?.(m3?.holder || m3)?.stepText].find(t => typeof t === "string") ?? null;
   // A model's file that KiCad finds through a folder of its own (kicad-records.js modelPath), "${KICAD10_3DMODEL_DIR}/R.3dshapes/R.step", for
   // a slot (a model3d, or a row of a catalogue) that holds no file itself; "" for any other. kicad-models.js opens it.
   const normLink = s => String(s || "").replace(/\\/g, "/");

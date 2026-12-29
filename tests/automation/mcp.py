@@ -30,6 +30,7 @@ HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets", "apply_proposal"}
 HEADLESS_TOOLS |= {"list_translators", "import_design", "export_design"}
 HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
+HEADLESS_TOOLS |= {"assembly_report", "edit_assembly", "export_assembly_step", "release_assembly"}  # product assemblies
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
 HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
@@ -3035,7 +3036,7 @@ class HeadlessToolTests(HeadlessFixture):
         revision = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["schema"]
         for schema, result in ((package, plan), (revision, review)):
             check = schema["properties"]["overrides"]["items"]["properties"]["check"]
-            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]])
+            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]] + ["assembly"])  # (a gate of products only)
 
         for gate, reason, field in (("unknown", "Reviewed", "check"), ("dfm", "no", "reason"), ("dfm", "   ", "reason")):
             invalid = dict(args, overrides=[{"check": gate, "reason": reason}])

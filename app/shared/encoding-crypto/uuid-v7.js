@@ -67,12 +67,29 @@ globalThis.WaffleUUID = (() => {
   const isV7 = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 
   // Deterministic RFC 4122 UUIDv5 under Waffle's namespace (2777f222-749b-4685-a1d8-4996d0fa5821).
+  // Pure-JS UTF-8 avoids requiring TextEncoder in bare headless/JSC/vm contexts.
+  function utf8(s) {
+    const out = [];
+    for (let i = 0; i < s.length; i++) {
+      let c = s.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        const lo = s.charCodeAt(i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00); i++; }
+        else c = 0xfffd;
+      } else if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return Uint8Array.from(out);
+  }
   const NS = Uint8Array.from([0x27, 0x77, 0xf2, 0x22, 0x74, 0x9b, 0x46, 0x85, 0xa1, 0xd8, 0x49, 0x96, 0xd0, 0xfa, 0x58, 0x21]);
   const W = new Int32Array(80), HEX = Array.from({length: 256}, (_, i) => (i < 16 ? "0" : "") + i.toString(16));
-  let enc = null, block = new Uint8Array(128), blockView = new DataView(block.buffer);
+  let block = new Uint8Array(128), blockView = new DataView(block.buffer);
   const byteHex = (v, s) => HEX[(v >>> s) & 255];
   function v5(name) {
-    const text = (enc ??= new TextEncoder()).encode(String(name ?? "")), length = 16 + text.length, size = Math.ceil((length + 9) / 64) * 64;
+    const text = utf8(String(name ?? "")), length = 16 + text.length, size = Math.ceil((length + 9) / 64) * 64;
     if (block.length < size) { block = new Uint8Array(size * 2); blockView = new DataView(block.buffer); }
     const input = block, view = blockView;
     input.fill(0, 0, size); input.set(NS); input.set(text, 16); input[length] = 128; view.setUint32(size - 4, length * 8);

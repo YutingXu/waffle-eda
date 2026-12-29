@@ -845,7 +845,12 @@ globalThis.WaffleFormat2 = (() => {
     if (tables && !hasTable) invalid("The table project needs a declared schematic owner.");
     return result;
   }
-  function sha256(input) { return globalThis.WaffleSourceFile.sha256(input); }
+  function sha256(input) {
+    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("../../kernel/format2/source-file.js");
+    // @ts-ignore CommonJS callers may load format-2-model without preloading source-file.js.
+    if (!globalThis.WaffleSourceFile && typeof require === "function") require("./source-file.js");
+    return globalThis.WaffleSourceFile.sha256(input);
+  }
   function checkDigest(digest) {
     if (typeof digest !== "string" || !digestRE.test(digest)) invalid("Expected a lowercase SHA-256 digest.");
     return digest;
@@ -892,7 +897,7 @@ globalThis.WaffleFormat2 = (() => {
     return sha256(framed);
   }
 
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, repaired, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});

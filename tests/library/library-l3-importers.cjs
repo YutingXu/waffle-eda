@@ -540,6 +540,37 @@ async function run() {
     console.log("PASS 5: Downstream pinMap across model, pairing, store, families, diff, match, ECO v1/v2, pinSwap, fabOutputs");
   }
 
+  // An alternate footprint has a pin map of its own: every reader of a placed part uses that part's.
+  {
+    const pads = names => names.map((number, k) => rectPad(number, k * 4, 0));
+    const fet = {id: "def-fet", name: "FET", prefix: "Q", value: "FET",
+      symbol: {pins: [["1", "G"], ["2", "S"], ["3", "D"]].map(([number, name], k) => ({number, name, x: 0, y: k * 2.54, electrical: 4, ...(k && {swapGroup: "SD"})})), shapes: []},
+      footprint: {name: "SOT23", pads: pads(["1", "2", "3"]), shapes: []},
+      footprints: [{name: "TO252", pinMap: {1: "1", 2: "3", 3: "4"}, pads: pads(["1", "3", "4"]), shapes: []}]};
+    const p = A.project("Alternates", [fet]), [sheet, board] = p.documents, defs = new Map([[fet.id, fet]]);
+    const place = (doc, id, ref, x, more) => doc.items.push({id, kind: "part", def: fet.id, ref, x, y: 5, angle: 0, link: ref, ...more});
+    for (const [ref, x, more] of [["Q1", 5, {}], ["Q2", 25, {footprintName: "TO252"}]]) place(sheet, "s" + ref, ref, x * 2, more);
+    place(board, "bQ1", "Q1", 5, {pinNets: {1: "GATE", 2: "SRC", 3: "DRAIN"}});
+    place(board, "bQ2", "Q2", 25, {footprintName: "TO252", pinNets: {1: "GATE", 3: "SRC", 4: "DRAIN"}});
+    board.outline = [[0, 0], [45, 0], [45, 20], [0, 20]];
+    const named = {Q1: {1: "G", 2: "S", 3: "D"}, Q2: {1: "G", 3: "S", 4: "D"}};
+    assert.deepEqual(Object.fromEntries(WaffleNetlist.extract(p, {source: "pcb"}).components.map(c => [c.ref, Object.fromEntries(c.pins.map(q => [q.number, q.name]))])), named, "netlist pin names");
+    const flashes = WaffleFabOutputs.analyse(p, board.id, {pourCheck: false}).layers.get("Top").filter(f => f.t === "flash");
+    const plotted = {Q1: {}, Q2: {}};
+    for (const f of flashes) plotted[f.ref][f.pin] = f.pinName;
+    assert.deepEqual(plotted, named, "Gerber pin names");
+    assert.deepEqual(WafflePinSwap.planPin(board, defs, "bQ2", "3", "4").pairs, [["3", "4"]]);
+    assert.throws(() => WafflePinSwap.planPin(board, defs, "bQ1", "1", "3"), /not swap-equivalent/);
+    // EAGLE connects each device's pins to the pads of the package it names, with a board and without one.
+    for (const [scope, documents] of [["pair", p.documents], ["schematic alone", [sheet]]]) {
+      const text = WaffleEagleExport.export({...p, documents}, {scope: "project"}, {add() {}}).files.find(f => /\.sch$/.test(f.name)).text;
+      const devices = Object.fromEntries([...text.matchAll(/<device name="" package="([^"]+)">(.*?)<\/device>/gs)].map(([, pkg, body]) =>
+        [pkg, Object.fromEntries([...body.matchAll(/pin="(\w)" pad="(\w+)"/g)].map(m => [m[2], m[1]]))]));
+      assert.deepEqual(devices, {SOT23: named.Q1, TO252: named.Q2}, "EAGLE " + scope);
+    }
+    console.log("PASS 5b: a placed alternate footprint's own pin map, across netlist, Gerber, pin swap and EAGLE");
+  }
+
   // ------------------------------------------------------------------
   // 6. P1/P2 fixes: lazy load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, safety caps
   // ------------------------------------------------------------------

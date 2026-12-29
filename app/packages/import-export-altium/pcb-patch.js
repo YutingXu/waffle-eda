@@ -196,18 +196,7 @@ globalThis.WafflePCBPatch = (() => {
         fail(label,"This pad record is too short for pad stack mode changes.");
       if(isTmb){
         geom[62]=1;
-        let {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
-        if(!fieldSet.has("padStack")&&(fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio"))){
-          const syncRow=r=>{
-            const next={...r};
-            if(fieldSet.has("w")&&(r===topR||r.w===before.w))next.w=after.w;
-            if(fieldSet.has("h")&&(r===topR||r.h===before.h))next.h=after.h;
-            if(fieldSet.has("shape")&&(r===topR||r.shape===before.shape))next.shape=after.shape;
-            if(fieldSet.has("roundrectRadiusRatio")&&(r===topR||r.roundrectRadiusRatio===before.roundrectRadiusRatio))next.roundrectRadiusRatio=after.roundrectRadiusRatio;
-            return next;
-          };
-          topR=syncRow(topR);midR=syncRow(midR);botR=syncRow(botR);
-        }
+        const {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
         for(const [r,off] of [[topR,21],[midR,29],[botR,37]]){
           if(r.w<0||r.h<0||Boolean(r.w)!==Boolean(r.h))fail(label,"Invalid TMB pad stack dimensions.");
           dv.setInt32(off,units(r.w,label),true);dv.setInt32(off+4,units(r.h,label),true);
@@ -263,6 +252,14 @@ globalThis.WafflePCBPatch = (() => {
     const origSlice=sourceBytes.subarray(row.at,row.end);
     const changed=full.length!==origSlice.length||full.some((v,i)=>v!==origSlice[i]);
     return {bytes:full,changed};
+  }
+  // Whether a pad with a land per layer has a new size or shape of its own that no reader of the file finds: Altium keeps the
+  // lands alone, and the first of them is read as the pad's own (pcb-import.js stackPad), or the hole where no layer has one.
+  function ownLandLost(before,after){
+    if(after.stackMode!=="tmb"||!after.padStack)return false;
+    const own=p=>[Math.round(p.w/UNIT),Math.round(p.h/UNIT),R.legacyPadShape(p.shape),isRoundRectShape(p.shape)&&padCornerPct(after,p)].join();
+    const {Top,Mid,Bottom}=after.padStack,first=[Top,Mid,Bottom].find(r=>r?.w>0)||{...Top,w:after.drill,h:after.drill};
+    return own(after)!==own(before)&&own(after)!==own(first);
   }
   const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11,componentbodies6:12,shapebasedcomponentbodies6:12};
   // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (WafflePCB.primitiveLocked).
@@ -345,8 +342,8 @@ globalThis.WafflePCBPatch = (() => {
         if(patched.changed){
           g.rebuilt.set(row.at,{end:row.end,record:patched.bytes});
           if(!g.touched.includes(index))g.touched.push(index);
+          for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
         }
-        for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
         continue;
       }
       if(fields.includes("locked")){
@@ -2339,6 +2336,10 @@ globalThis.WafflePCBPatch = (() => {
       for(const [k,v] of next.appended||[])result.appended.set(k,v);
       for(const [k,v] of next.renamed||[])result.renamed.set(k,v);
     }
+    const lost=result.lostPads=[...copperEdits.map(e=>[e.before,e.after,describeItem(e.after),e.after]),
+      ...(context.footprintPadEdits||[]).map(e=>[e.beforePad,e.afterPad,describeItem(e.afterPart)+" pad "+(e.afterPad.number||e.padIndex+1),e.afterPart])]
+      .filter(e=>ownLandLost(...e)).map(([,,name,item])=>({name,item}));
+    if(lost.length)(result.notes||=new Set()).add("For a pad with a land per layer Altium keeps those lands and no size or shape of the pad itself. The copy has the lands as the project draws them, but not the size or shape set for the pad itself: "+lost.map(p=>p.name).join("; ")+".");
     return result;
   }
   const CANONICAL_PCB_SECTIONS = {

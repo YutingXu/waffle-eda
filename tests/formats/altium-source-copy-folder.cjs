@@ -19,8 +19,47 @@ function otherValue(text) {
   writer.add(row.owner,row.id,row.recordKind,row.property.slice(1).split("/"),row.nativeValue/1e6+.00000254,"length");
   return writer.text();
 }
+// The importers hand one point, outline or font to several owners. Of an imported project each owner has its own, or an edit of
+// one would change the others.
+function nothingShared(project,file) {
+  const seen=new Map();
+  (function visit(value,at) {
+    if(value===null || typeof value!=="object")return;
+    assert.ok(!seen.has(value),file+" has one object as "+seen.get(value)+" and "+at);
+    seen.set(value,at);
+    for(const key of Object.keys(value))visit(value[key],at+"/"+key);
+  })(project,"");
+}
+// The exact values that an import keeps beside its rounded design are those that a save of the unrounded design records:
+// each number the file rounds has its value, whoever shares it (a region's sides share their corners and its outline).
+// Without one of them the import's source copy is refused, and an export writes the rounded number.
+async function everyExactValue() {
+  const fixtures=path.join(__dirname,"../fixtures"), altium="altium/pidp11-io-expander/PiDP11IOExpander";
+  for(const [file,translator] of [[altium+".PcbDoc","altium"],[altium+".SchDoc","altium"],["altium/pairs-xsignals/PairsXSignals.PcbDoc","altium"],
+    ["import/demo.kicad_pcb","kicad"],["census/kicad/census.kicad_pcb","kicad"],["census/eagle/census.brd","eagle"]]) {
+    const source={name:path.basename(file),bytes:new Uint8Array(fs.readFileSync(path.join(fixtures,file)))};
+    const realm=realms.at(-1), model=realm.WaffleFormat2Model;
+    let recorded;
+    realm.WaffleFormat2Model={...model,quantize(project,...rest){recorded=model.fromEditor(project).residuals;return model.quantize(project,...rest);}};
+    const read=await C.import([source],{translator});
+    nothingShared(read.model,file);
+    const result=received(read);
+    realm.WaffleFormat2Model=model;
+    const text=row=>[row.owner,row.id,row.recordKind,row.property,row.unit,row.nativeValue,row.numerator,row.denominator].join(" ");
+    const kept=exactRows(result.provenance.exactValues).map(row=>({...row,numerator:String(BigInt(row.numerator)-BigInt(row.nativeValue)*BigInt(row.denominator))}))
+      .filter(row=>!WaffleFormat2Units.sweepRounding(row.property.split("/").at(-1),row));
+    assert.ok(recorded.length,file+" has values between the native nanometres");
+    assert.deepEqual(kept.map(text).sort(),Array.from(recorded,text).sort(),file);
+    if(translator!=="altium")continue;
+    const saved=reopenAltium(result,source,undefined,{loadModels:false}), document=saved.model.documents.find(d=>d.sourceSha256 || d.items.length);
+    const copy=await C.export("altium-source-copy",saved.model,{scope:"document",documentId:document.id,original:source,provenance:[saved.retained]});
+    assert.deepEqual(copy.files[0].bytes,source.bytes,file+" saved and reopened gives its source back");
+  }
+  console.log("PASS every import shares no object between owners and keeps the exact value of each number its save rounds, and an Altium one gives its source back after a reopen");
+}
 async function main(){
   const imported=received(await C.import([original],{translator:"altium"}));
+  await everyExactValue();
   const firstBoard=imported.model.documents.find(d=>d.kind==="pcb");
   const initial=await C.export("altium-source-copy",imported.model,{scope:"document",documentId:firstBoard.id,
     original,provenance:[imported.provenance]});
@@ -48,7 +87,8 @@ async function main(){
   await assert.rejects(()=>copy(changed),/outline field changed/);
   const changedTerminal=structuredClone(project), placed=board.items.find(i=>i.ref==="J4");
   const definition=changedTerminal.library.find(row=>row.id===placed.def);
-  definition.footprint.pads[0].w+=0.0254;
+  const widened=definition.footprint.pads[0];
+  widened.w=widened.padStack.Top.w+=0.0254;
   const padEdited=await copy(changedTerminal);
   assert.ok(Array.from(padEdited.details.records).some(r=>r.startsWith("pads6/data#")));
   const changedShape=structuredClone(project), shapeDef=changedShape.library.find(row=>row.id===placed.def);

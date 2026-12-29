@@ -6,6 +6,13 @@ globalThis.WaffleEditorKeys = (() => {
   const KM=globalThis.WaffleKeymap,{REACH}=KM;
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
+  // Editable document views (e.g. Assembly tab) mark their root with data-editor-history so Mod+Z/Shift+Mod+Z work outside form fields.
+  const docHistory=(e,s)=>{
+    if(!s.docView||isForm(e.target))return false;
+    if(e.target?.closest?.("[data-editor-history]"))return true;
+    const d=e.target?.ownerDocument;
+    return e.target===d?.body&&!!d.querySelector(".doc-view:not([hidden]) [data-editor-history]");
+  };
   // A control with nothing typed in it that handsBack() marked: Undo and Redo there are the design's.
   const untyped=el=>el?.dataset?.editorHistory==="field"&&isForm(el);
   // The docked panel a control is in. Properties shows the selection itself, so its keys are the drawing's.
@@ -57,7 +64,7 @@ globalThis.WaffleEditorKeys = (() => {
       if(e.defaultPrevented||e.isComposing||e.key==="Process"||!e.key)return false;
       const k=KM.eventKey(e);
       if(k<0)return false;
-      const place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history||untyped(e.target));
+      const place=placeOf(e,s),history=s.modal&&ownsHistory(e.target)||docHistory(e,s),accept=acceptIn(place,history||untyped(e.target));
       if(place>=REACH.fields&&!history){
         if(formBinding(e,s,KM.table(),k,accept))return true;
         return !s.modal&&(e.metaKey||!KM.mac&&e.ctrlKey)&&!e.altKey&&/^[a-z]$/i.test(e.key)&&!/[acvxyz]/i.test(e.key);
@@ -84,7 +91,7 @@ globalThis.WaffleEditorKeys = (() => {
     }
     function handle(e,s){
       if(e.defaultPrevented || e.isComposing || e.key==="Process" || !e.key)return false;
-      const t=KM.table(),k=KM.eventKey(e),place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history||untyped(e.target));
+      const t=KM.table(),k=KM.eventKey(e),place=placeOf(e,s),history=s.modal&&ownsHistory(e.target)||docHistory(e,s),accept=acceptIn(place,history||untyped(e.target));
       if(place>=REACH.fields&&!history){
         clear();
         // Save commits the active inspector field. Text editing retains native undo/clipboard handling.

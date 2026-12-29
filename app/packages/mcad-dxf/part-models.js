@@ -39,7 +39,7 @@ globalThis.WafflePartModels = (() => {
   }
   /** Whether the checks of this board measure the bodies of parts. */
   const measured = (project, doc) => G.WaffleRules.measuresBodies(G.WaffleRules.stored(doc, project), doc);
-  // One of each file.
+  /** One slot for each file that these documents refer to: [{ownerId, slot}]. */
   const files = (project, docs) => [...new Map([...references(project, docs)].map(r => [keyOf(r.slot), r])).values()];
 
   // ---------------------------------------------------------------- where a design is checked (drc-worker.js, headless.js)
@@ -117,12 +117,27 @@ globalThis.WafflePartModels = (() => {
       kept.set(key, own);
     }
   }
+  function keptOf(slot) {
+    if (!kept.size || !slot) return null;
+    const key = keyOf(slot);
+    return key ? kept.get(key) || null : null;
+  }
   function fill(project) {
     // A file from KiCad's folders keeps its path, which tells it apart in an exchange.
-    if (kept.size) for (const {slot} of references(project)) { const own = kept.get(keyOf(slot)), link = linkOf(slot); if (own) Object.assign(slot, own, link && {link}); }
+    // Returns a restore function so callers holding cached designs can revert any temporary payload properties.
+    const added = [];
+    if (kept.size) for (const {slot} of references(project)) {
+      const own = kept.get(keyOf(slot)), link = linkOf(slot);
+      if (!own) continue;
+      const keys = [];
+      for (const [k, v] of Object.entries(own)) if (!(k in slot)) { slot[k] = v; keys.push(k); }
+      if (link && !("link" in slot)) { slot.link = link; keys.push("link"); }
+      if (keys.length) added.push([slot, keys]);
+    }
+    return () => { for (const [slot, keys] of added) for (const k of keys) delete slot[k]; };
   }
   const clear = () => kept.clear();
   const isProjectLink = link => G.WafflePartBody.isProjectLink(link);
   // On the page part-files.js adds open, read, send, meshes and changes.
-  return /** @type {any} */ ({writers, measured, files, named, keyOf, unread, linkOf, isProjectLink, contentOf, learn, learnt, linkChanges, shape, lacking, wanted, forget, keep, fill, clear});
+  return /** @type {any} */ ({writers, measured, files, named, keyOf, unread, linkOf, isProjectLink, contentOf, learn, learnt, linkChanges, shape, lacking, wanted, forget, keep, keptOf, fill, clear});
 })();

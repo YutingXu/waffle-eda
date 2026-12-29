@@ -429,6 +429,114 @@
    "target": "room"
   },
   {
+   "action": "assembly",
+   "commands": [
+    "assembly"
+   ],
+   "labels": [
+    "Assembly"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "assembly_report"
+  },
+  {
+   "action": "assembly-add-board",
+   "commands": [
+    "assembly-add-board"
+   ],
+   "labels": [
+    "Add board from another project to the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "edit_assembly"
+  },
+  {
+   "action": "assembly-connect",
+   "commands": [
+    "assembly-connect"
+   ],
+   "labels": [
+    "Connect boards of the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "edit_assembly"
+  },
+  {
+   "action": "assembly-copy-pairing",
+   "commands": [
+    "assembly-copy-pairing"
+   ],
+   "labels": [
+    "Copy pairing to other boards of the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "edit_assembly"
+  },
+  {
+   "action": "assembly-locate",
+   "commands": [
+    "assembly-locate"
+   ],
+   "labels": [
+    "Locate a board of the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "edit_assembly"
+  },
+  {
+   "action": "assembly-release",
+   "commands": [
+    "assembly-release"
+   ],
+   "labels": [
+    "Release the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "release_assembly"
+  },
+  {
+   "action": "assembly-review-update",
+   "commands": [
+    "assembly-review-update"
+   ],
+   "labels": [
+    "Review update of a board in the assembly\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "assembly_report"
+  },
+  {
    "action": "autoplace-proposal",
    "commands": [
     "autoplace-proposal"
@@ -7038,6 +7146,25 @@
    "target": "project_history"
   },
   {
+   "action": "publish-interface",
+   "commands": [
+    "publish-interface"
+   ],
+   "labels": [
+    "Publish interface of this board\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "packages/assemblies/assembly-dialogs.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "publish_interface"
+  },
+  {
    "action": "query-clear",
    "commands": [
     "query-clear"
@@ -11652,6 +11779,7 @@
   "panel_report",
   "panel_setup",
   "place_designators",
+  "publish_interface",
   "query",
   "related_components",
   "release_revision",
@@ -11685,11 +11813,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 141,
-  "headless": 322,
+  "command": 142,
+  "headless": 330,
   "interactive": 349,
   "missing": 0,
-  "tool": 181,
-  "total": 671
+  "tool": 188,
+  "total": 679
  }
 }

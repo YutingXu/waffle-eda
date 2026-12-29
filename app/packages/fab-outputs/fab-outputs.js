@@ -753,7 +753,7 @@ globalThis.WaffleFabOutputs = (() => {
       const number = p.number != null ? String(p.number).trim() : "";
       const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid, ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
-      const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
+      const pinName = parent && meta.pin != null ? pinNameOf(parent, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
       // A land no larger than its hole is drilled away. It is plotted only when the source tool
       // plots it (pad.plotLand: Altium imports), so the copper films match that tool's.
@@ -1445,17 +1445,20 @@ globalThis.WaffleFabOutputs = (() => {
     return {isOpen, openAt, count: shapes.length};
   }
   // The schematic pin name of a component's pad, or "" when it says no more than the pad number.
+  // By footprint: a placed alternate may map the pins to other pads.
   function pinNamer(defs) {
     const named = new Map();
-    return (defId, number) => {
-      if (!named.has(defId)) {
+    return (part, number) => {
+      const isId = typeof part === "string", defId = isId ? part : part?.def;
+      const key = isId ? part : defId + "\0" + (part?.footprintName || "");
+      if (!named.has(key)) {
         const def = defs.get(defId), m = new Map();
-        for (const q of def?.symbol?.pins || []) for (const pad of A.padsForPin ? A.padsForPin(def, q.number) : [String(q.number)])
+        for (const q of def?.symbol?.pins || []) for (const pad of A.padsForPin ? A.padsForPin(def, q.number, isId ? undefined : part) : [String(q.number)])
           if (!m.has(pad)) m.set(pad, String(q.name ?? ""));
-        named.set(defId, m);
+        named.set(key, m);
       }
-      const name = named.get(defId).get(number) || "";
-      return name !== number ? name : "";
+      const name = named.get(key).get(number) || "";
+      return name && name !== number ? name : "";
     };
   }
 
@@ -2479,7 +2482,7 @@ globalThis.WaffleFabOutputs = (() => {
     const say = (text = "") => { message = text; d?.update({status: text || stats}); };
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
     // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
-    const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
+    const check = (on, label, onChange) => { const box = K.checkbox(label, {checked: on, hideLabel: true}); box.querySelector("input").onchange = onChange; return box; };
     // A length kept in mm, shown and typed in the project's unit.
     const U = Waffle.units, unit = U.normal(ctx.project.units);
     const number = (mm, label) => {

@@ -96,11 +96,12 @@ globalThis.WaffleDRCWaivers = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const kit = () => globalThis.WaffleLazy.need("WaffleUIKit");
   const WAIVED_FACTS = "It stays listed under Waived in Messages and DRC reports, turns stale if it gets worse or its objects are deleted, and is never removed without you.";
-  // The note of a waiver: a 3-row box on the caption column, "Optional" as its placeholder and the example as its help line.
+  // The note of a waiver: a 3-row box on the caption column, "Optional" (or "Required" for assembly) as its placeholder.
   let helps = 0;
-  function noteRow(K, help) {
+  function noteRow(K, help, required = false) {
     const note = el("textarea", null, "ui-field drc-waive-note");
-    note.rows = 3; note.maxLength = NOTE; note.placeholder = "Optional";
+    note.rows = 3; note.maxLength = NOTE; note.placeholder = required ? "Required" : "Optional";
+    if (required) note.required = true;
     // The row is the box's label and holds the help line too: the caption alone names the box, the help describes it.
     const row = K.propRow("Note", note, {help}), line = row.querySelector(".ui-prop-help");
     line.id = "drc-waive-help-" + ++helps; note.setAttribute("aria-label", "Note"); note.setAttribute("aria-describedby", line.id);
@@ -109,6 +110,7 @@ globalThis.WaffleDRCWaivers = (() => {
   // What a waiver applies to, v being a finding: that problem, or with it those of its check and rule in `list` at one of
   // its parts, each with a waiver of its own. row is null when there is nothing to choose.
   function applyTo(K, doc, v, list) {
+    if (!doc || !Array.isArray(doc.items) || v?.domain === "assembly") return {row: null, chosen: () => [v]};
     const like = list.filter(x => x.check === v.check && x.ruleName === v.ruleName), sets = [[v]], options = [["0", "This problem only"]];
     for (const {id} of v.objects) {
       const part = doc.items.find(i => i.id === id && i.kind === "part"); if (!part) continue;
@@ -118,27 +120,44 @@ globalThis.WaffleDRCWaivers = (() => {
     const pick = K.select(options, {label:"Apply to"});
     return {row:sets.length > 1 ? K.propRow("Apply to", pick, {help:"Each problem gets a waiver of its own."}) : null, chosen:() => sets[+pick.value]};
   }
-  // The dialog of Waive violation and of Waive problem (drc-inspector.js). o: {title, lead, help, finding, list} and
+  // The dialog of Waive violation and of Waive problem (drc-inspector.js). o: {title, lead, help, finding, list, required?} and
   // commit(note, report, chosen).
   function ask(S, K, host, o) {
-    const {row, note} = noteRow(K, o.help), apply = applyTo(K, host.doc(), o.finding, o.list);
+    const required = !!o.required || o.finding?.domain === "assembly";
+    const {row, note} = noteRow(K, o.help, required), apply = applyTo(K, host.doc?.() || null, o.finding, o.list || []);
     return S.dialog({title:o.title, className:"drc-waive-dialog", labelWidth:120, body:[el("p", o.lead), el("p", WAIVED_FACTS), row, apply.row].filter(Boolean),
-      actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:d => o.commit(note.value.trim(), status => d.update({status}), apply.chosen())}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:d => {
+        const text = note.value.trim();
+        if (required && !text) { d.update({status: "Enter a reason to waive this problem."}); note.focus(); return false; }
+        return o.commit(text, status => d.update({status}), apply.chosen());
+      }}]});
   }
   const REOPEN = "The board changed. Open DRC waivers again.";
   const CHANGED = "The board changed. Run the design rule check again.";
-  // A waiver belongs to the measurement it was asked for, so what was measured (objects(doc): findings' {doc, id}) and the
+  // A waiver belongs to the measurement it was asked for, so what was measured (objects(doc): findings' {doc, id, path?}) and the
   // waivers there must still be as they were; a refilled pour or an edit elsewhere leaves them so. A manager can apply
-  // several edits, and goes on from its own. o: a sheet's waivers (drc-inspector.js) instead of the board's.
-  function waiverEdits(host, objects, {store = () => host.doc().drcWaivers, hint = () => touched(host.doc()), changed = CHANGED} = {}) {
-    const PS = WaffleProjectSession, held = PS.capture(host, {document:true, object:false});
-    const signed = o => { const doc = o.doc === host.doc().id ? host.doc() : host.project().documents.find(d => d.id === o.doc); return doc && W().signatures(doc, o.id); };
-    const capture = () => PS.holdValue(() => [store(), objects(host.doc()).map(signed)]);
+  // several edits, and goes on from its own. o: a sheet's or product's waivers (drc-inspector.js) instead of the board's.
+  function waiverEdits(host, objects, {store = () => host.doc()?.drcWaivers, hint = () => touched(host.doc()), changed = CHANGED, document = true} = {}) {
+    const PS = WaffleProjectSession, held = PS.capture(host, {document, object:false});
+    const signed = o => {
+      const p = host.project();
+      if (o?.doc === null) {
+        const top = o.path ? String(o.path).split("/")[0] : o.id;
+        if (top && Object.hasOwn(p, "assembly." + top)) return ["a", top, p["assembly." + top]];
+        if (top && Object.hasOwn(p, "interface." + top)) return ["i", top, p["interface." + top]];
+        if (o.id && Array.isArray(p.variants)) return ["v", o.id, p.variants.find(x => x?.id === o.id) ?? null];
+        return null;
+      }
+      const cur = host.doc?.();
+      const doc = cur && o.doc === cur.id ? cur : (p.documents || []).find(d => d.id === o.doc);
+      return doc && W().signatures(doc, o.id);
+    };
+    const capture = () => PS.holdValue(() => [store(), objects(host.doc?.() || null).map(signed)]);
     let same = capture();
     const current = () => held() && same();
     return {current, edit(fn, report) {
       if (!current()) { report(changed); return false; }
-      try { Waffle.editOrThrow(host, () => fn(host.doc()), undefined, hint()); }
+      try { Waffle.editOrThrow(host, () => fn(host.doc?.() || null), undefined, hint()); }
       catch (e) { report(e.message); return false; }
       same = capture();
       return true;

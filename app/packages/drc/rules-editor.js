@@ -30,6 +30,32 @@ globalThis.WaffleRulesEditor = (() => {
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
   let nextSubject=null,openEditor=null,ercTurn=0;
   function rulesFor(subject){nextSubject=subject&&typeof subject==="object"?subject:null;}
+  const ASM_SEVS=[...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]];
+  function assemblyClearanceDialog(ctx,K,P){
+    const project=ctx.project,cur=P.betweenBoards(project),unit=initialUnit(ctx);
+    const gap=el("input",null,"ui-field");gap.type="text";gap.value=formatLength(cur.gap,unit);gap.setAttribute("aria-label","Clearance between boards");
+    const sev=K.select(ASM_SEVS,{value:cur.severity,label:"Severity"});
+    const body=[el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"),
+      K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),
+      K.propRow("Severity",sev,{help:"Off turns off clearance warnings without disabling collisions."})];
+    const S=globalThis.WaffleShell;
+    if(!S?.dialog)return null;
+    const held=WaffleProjectSession.capture(globalThis.WaffleNavHost,{object:false});
+    return S.dialog({title:"Clearance between boards",className:"rules-asm-clearance-dialog",labelWidth:120,body,
+      actions:[{label:"Cancel",role:"dismiss"},{label:"Save",role:"primary",run:async dlg=>{
+        const report=e=>{dlg.update({status:e?.message||String(e)});return false;};
+        const parsed=parseLength(gap.value,unit);
+        if(!Number.isFinite(parsed)||parsed<0||parsed>1e6){gap.focus();return report("Enter a non-negative clearance.");}
+        let Asm;
+        try{Asm=await globalThis.WaffleLazy.need("WaffleAssembly");}catch(e){return report(e);}
+        if(ctx.isCurrent?.()===false||!held())return false;
+        let keys=[];
+        try{A.editOrThrow(ctx,()=>{keys=Asm.edit(ctx.project,{op:"set_clearance",gap:parsed,severity:sev.value}).keys;},"Set clearance between boards",()=>[{fields:keys}]);}
+        catch(e){return report(e);}
+        ctx.info?.("Clearance between boards updated.");
+        return true;
+      }}]});
+  }
   // The Rules and Constraints Editor: non-modal, from the schematic or the layout (the project's board), one
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
   // their severity and boards, and the schematic (ERC) rules; Signals and Tags are the signal model's.
@@ -53,7 +79,11 @@ globalThis.WaffleRulesEditor = (() => {
       return globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>turn===ercTurn?WaffleERCUI.options(ctx):null,e=>ctx.info?.(e.message));
     };
     let doc=A.currentBoard(project,ctx.doc);
-    if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
+    if(!doc){
+      if(globalThis.WaffleLazy.hasAssemblyRows(project)&&P)return assemblyClearanceDialog(ctx,K,P);
+      if(E)return ercOptions();
+      ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;
+    }
     const V=globalThis.WaffleDocViews;
     if(openEditor){
       if(openEditor.open&&openEditor.unsaved?.()){
@@ -73,6 +103,8 @@ globalThis.WaffleRulesEditor = (() => {
     let ercWork=book?copyRules(book.list.filter(r=>P.isErc(r.type)&&r.type!==P.CALCULATION)):[];
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
+    const hasAsm=globalThis.WaffleLazy.hasAssemblyRows(project)&&!!P;
+    let asmClear=hasAsm?P.betweenBoards(project):null,asmBase=JSON.stringify(asmClear);
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
     let openedRules=stored(doc,project);
     let working=migrate(openedRules),baseline=JSON.stringify(working);
@@ -257,6 +289,7 @@ globalThis.WaffleRulesEditor = (() => {
       // Net classes, differential pairs and their classes are signals and tags (signals.js), edited there.
       if(!q||matches("Signals and tags"))add("Signals and tags",{kind:"signals"},1);
       if(E&&(!q||matches("Schematic")))add("Schematic",{kind:"schematic"},1,{count:ercWork.length});
+      if(hasAsm&&(!q||matches("Clearance between boards")))add("Clearance between boards",{kind:"assembly-clearance"},1);
       if(project.documents.some(d=>d.kind==="schematic")&&(!q||matches("Calculations"))){
         const calc={kind:"calculations"};
         add("Calculations",calc,1,{expandable:calcRules.length>0,count:calcRules.length});
@@ -312,6 +345,7 @@ globalThis.WaffleRulesEditor = (() => {
       if(sel.kind==="rule")return ruleView(byId(sel.id));
       if(sel.kind==="signals")return signalsView();
       if(sel.kind==="schematic")return schematicView();
+      if(sel.kind==="assembly-clearance")return assemblyClearanceView();
       if(sel.kind==="calculations"||sel.kind==="calculation-sheet")return calculationView();
       if(sel.kind==="for")return forView();
       if(sel.kind==="newer")return newerView();
@@ -940,7 +974,10 @@ globalThis.WaffleRulesEditor = (() => {
       const nextCheckSel=normalizeCheckSel(checkSel),checkSelNow=JSON.stringify(nextCheckSel),checkSelChanged=checkSelNow!==checkSelBase;
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
       const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
+      const asmChanged=hasAsm&&JSON.stringify(asmClear)!==asmBase;
       const writesRules=limitsChanged||calculationChanged||fieldDrafts.size;
+      let AsmMod=null;
+      if(asmChanged)AsmMod=await globalThis.WaffleLazy.need("WaffleAssembly");
       if(!current()||sourcesNow()!==openedSources||
           (writesRules&&stored(doc,project)!==openedRules)||
           (checkSelChanged&&JSON.stringify(normalizeCheckSel(readCheckSel(doc.ruleCheckSelection)))!==checkSelBase))
@@ -953,7 +990,7 @@ globalThis.WaffleRulesEditor = (() => {
         else delete doc.ruleCheckSelection;
       };
       let ids=null;
-      if(writesRules||sourcesChanged||checkSelChanged)A.editOrThrow(ctx,()=>{
+      if(writesRules||sourcesChanged||checkSelChanged||asmChanged)A.editOrThrow(ctx,()=>{
         let adopted;
         if(sourcesChanged){
           const positions=sourcePositions(sources);
@@ -973,9 +1010,10 @@ globalThis.WaffleRulesEditor = (() => {
         }else if(checkSelChanged){
           applyCheckSel();
         }
-        const at=t=>({...t,ruleId:ids.get(t.ruleId)??t.ruleId});
+        const at=t=>({...t,ruleId:ids?.get(t.ruleId)??t.ruleId});
         for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,at(target),entry&&{...entry,target:at(entry.target)});
         if(calculationChanged)P.edit(project,b=>P.setCalculationOptions(b,calcRules,calcBase,calcDefaults,calcDefaultsBase));
+        if(asmChanged&&AsmMod)AsmMod.edit(project,{op:"set_clearance",gap:asmClear.gap,severity:asmClear.severity});
         if(adopted){
           if(sources.length!==openedSources.length||sources.some((line,i)=>line!==openedSources[i]))doc.sourceRulesReplaced=true;
           if(doc.sourceRules!==undefined)doc.sourceRules=sources.slice();
@@ -999,7 +1037,7 @@ globalThis.WaffleRulesEditor = (() => {
         if(sel.kind==="rule")sel={...sel,id:ids.get(sel.id)??sel.id};
         paintTree();paintPane();
       }
-      calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
+      calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};asmBase=JSON.stringify(asmClear);
       baseline=JSON.stringify(normalize(working));extrasBase=JSON.stringify([...extras]);savedDraft=snapshot();ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
@@ -1067,6 +1105,15 @@ globalThis.WaffleRulesEditor = (() => {
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);
       pane.append(wrap,button("Connection matrix and options…",ercOptions,"rules-view-link"));
+    }
+    function assemblyClearanceView(){
+      pane.append(el("h3","Clearance between boards"),el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"));
+      const gap=el("input",null,"ui-field");gap.type="text";gap.value=formatLength(asmClear.gap,unit);gap.setAttribute("aria-label","Clearance between boards");
+      gap.onchange=()=>{const v=parseLength(gap.value,unit);if(!Number.isFinite(v)||v<0||v>1e6){gap.value=formatLength(asmClear.gap,unit);return report(Error("Enter a non-negative clearance."));}asmClear={...asmClear,gap:v};gap.value=formatLength(v,unit);feedback.textContent="";};
+      const sev=K.select(ASM_SEVS,{value:asmClear.severity,label:"Severity"});
+      sev.onchange=()=>{asmClear={...asmClear,severity:sev.value};};
+      pane.append(K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),
+        K.propRow("Severity",sev,{help:"Off turns off clearance warnings without disabling collisions."}));
     }
     function calculationView(){
       const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
@@ -1136,7 +1183,7 @@ globalThis.WaffleRulesEditor = (() => {
     // What Save would write: the rules, their project fields, the schematic and calculation rules, the check selection,
     // adopted source rules and typed field values.
     const snapshot=()=>JSON.stringify([working,[...extras],ercWork,normalizeCheckSel(checkSel),sources===openedSources?null:sources,
-      [...fieldDrafts],calcRules,calcDefaults]);
+      [...fieldDrafts],calcRules,calcDefaults,asmClear]);
     let savedDraft=snapshot();
     const tabbed=!!(V&&globalThis.document&&ctx.tab!==false);
     const guard=tabbed&&WaffleLeaveProject.editor(d,{name:()=>"Rules and constraints",reveal:()=>V.show("rules"),save:safe(saveRules),

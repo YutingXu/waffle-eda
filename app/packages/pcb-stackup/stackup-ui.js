@@ -1843,8 +1843,8 @@ globalThis.WaffleStackupUI = (() => {
         td(K.select(subsList.map(x => [x.id, stackLabel(x)]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
         tr.append(el("td", areaText(g.area), "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"));
         // One region stays flat and the rest fold around it (flex-fold.js); without a choice it is the largest rigid one.
-        const flat = K.checkbox("", {checked:g.fixed, onChange:v => flexEdit(b => RF.fixRegion(b, g.id, v, defs))}).querySelector("input");
-        flat.setAttribute("aria-label", g.name + " stays flat when the board folds"); td(flat);
+        const flat = K.checkbox(g.name + " stays flat when the board folds", {checked:g.fixed, hideLabel:true, onChange:v => flexEdit(b => RF.fixRegion(b, g.id, v, defs))}).querySelector("input");
+        td(flat);
         flat.disabled = !g.fixed && (res.regions.length < 2 || g.flex && res.regions.some(x => !x.flex));
         tr.append(el("td", [g.flex ? "Flex" : "Rigid", ...names].join(" · ")));
         td(res.regions.length > 1 ? rowActions(K.menuButton("Merge with", () => mergeItems(g, res.regions), {title:"Merge " + g.name + " with a region beside it"})) : "");
@@ -1866,8 +1866,7 @@ globalThis.WaffleStackupUI = (() => {
         td(txt(own.width ? show(own.width) : "", "Bend zone width", set("width"), "length", {placeholder:showAuto(b.width), optional:true}));
         // Fold order (flex-fold.js): lower folds first in the 3D view; empty folds with the first group.
         td(txt(b.order ? String(b.order) : "", "Fold order", q => set("order")(q || null), "number", {optional:true}));
-        const dyn = K.checkbox("", {checked:b.dynamic, onChange:set("dynamic")}).querySelector("input");
-        dyn.setAttribute("aria-label", "Dynamic flexing"); td(dyn);
+        td(K.checkbox("Dynamic flexing", {checked:b.dynamic, hideLabel:true, onChange:set("dynamic")}).querySelector("input"));
         const need = b.flex ? RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, r) : null;
         tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "×)" : b.region ? "Rigid region" : "—", need && Math.min(b.radius, b.zoneRadius) + 1e-6 < least(need.radius, 1e-6) ? "stk-warn" : "",
           need ? {title:need.ratio + " times the region's " + show(b.thickness) + " " + unit + " thickness"} : undefined));

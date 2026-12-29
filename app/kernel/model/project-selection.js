@@ -3,16 +3,18 @@
 // its direct placements, using already opened sources. Paths contain local
 // placement IDs, never project names, board IDs or array positions. Working
 // designs are borrowed for this read. Use snapshots to compare across edits.
+// A placement may name the one board of its project it installs, by document ID.
+// designs: a WeakMap (or Map) the caller keeps to decode each frozen revision once across several reads of the same projects.
 if (!globalThis.WaffleRevisionStore && typeof require === "function") require("./revision-store.js");
 globalThis.WaffleProjectSelection = (() => {
   const R = globalThis.WaffleRevisionStore;
 
-  function resolve(root, {children, release = false} = {}) {
+  function resolve(root, {children, release = false, designs = new WeakMap()} = {}) {
     const sources = new Map(), ancestors = new Set(), result = [];
     const pending = [{link: root, path: []}];
     // A frozen design is decoded once even when several placements use it
     // with different variants. Views share the design and its documents.
-    function select({project: owner, revision, variant}, path) {
+    function select({project: owner, revision, variant, board}, path) {
       if (!Array.isArray(owner?.documents)) throw Error("Missing project at " + path.join("/") + ".");
       if (ancestors.has(owner.id || owner)) throw Error("Project cycle at " + path.join("/") + ".");
       if (owner.variantApplied !== undefined) throw Error("Select a variant from the original project.");
@@ -22,13 +24,15 @@ globalThis.WaffleProjectSelection = (() => {
         if (!entry) throw Error("There is no revision " + (revision.id ?? revision) + " in " + owner.name + ".");
       }
       const pinned = release && path.length > 0;
-      if (pinned && (entry?.status !== "released" || entry.id !== (revision?.id ?? revision)))
+      // An obsolete revision is frozen as well. Whether it may still be built is for the caller to ask.
+      if (pinned && (!["released", "obsolete"].includes(entry?.status) || entry.id !== (revision?.id ?? revision)))
         throw Error("Release requires a released revision ID at " + path.join("/") + ".");
       let versions = sources.get(owner);
       if (!versions) sources.set(owner, versions = new Map());
       let state = versions.get(entry);
       if (!state) {
-        const source = entry ? R.designOf(owner, entry) : owner;
+        if (entry && !designs.has(entry)) designs.set(entry, R.designOf(owner, entry));
+        const source = entry ? designs.get(entry) : owner;
         versions.set(entry, state = {source, views: new Map()});
       }
       const {source, views} = state;
@@ -45,7 +49,9 @@ globalThis.WaffleProjectSelection = (() => {
         }
         views.set(id, project);
       }
-      return {path, owner, source, project, revision: entry, variant: chosen};
+      if (board != null && !source.documents.some(d => d.kind === "pcb" && d.id === board))
+        throw Error("There is no board " + board + " in " + owner.name + " at " + path.join("/") + ".");
+      return {path, owner, source, project, revision: entry, variant: chosen, board: board ?? null};
     }
 
     while (pending.length) {

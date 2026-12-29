@@ -336,7 +336,7 @@ globalThis.WaffleHeadless = (() => {
   const calculationSheets = p => p.documents.filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "textframe" && i.calculation)).map(d=>d.id);
   function load(a, body) {
     const parsed = JSON.parse(body);
-    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0) {
+    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0 && !Object.keys(parsed).some(k => k.startsWith("assembly."))) {
       throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
     }
     const p = Waffle.validate(parsed);
@@ -383,15 +383,13 @@ globalThis.WaffleHeadless = (() => {
     const summary = documentId == null ? r.summary : "Selected document: " +
       [counts.Fatal + " fatal", counts.Error + " errors", counts.Warning + " warnings", counts.Info + " informational"].join(", ");
     return {passed, summary, counts, sheets: r.sheets, by_check: byCheck, classes,
-      ...(r.complete === false ? {complete: false, diagnostics: r.diagnostics.slice(0, limit)} : {})};
+      ...(r.complete === false ? {complete: false, diagnostics: r.diagnostics.slice(0, limit)} : {}),
+      ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
 
   // ---------------------------------------------------------------- DRC and rules
-  // The STEP files that a check of these boards measures and this session has not read. A project of a folder holds only
-  // references to them (part-models.js), so the operation stops here and says which it needs: the host reads each, gives
-  // its text to model_shape and asks again (automation.py js). What a link names, and a file that was missing, are asked for in
-  // each operation: another file can be there by then. S.models: the keys asked for in this one.
   class ModelsWanted extends Error {}
+  class AssemblyWanted extends Error {}
   function measureBodies(p, doc, rules = WaffleRules.stored(doc, p) || WaffleRules.defaults()) {
     if (WaffleRules.measuresBodies(rules, doc)) wantBodies(p, [doc]);
   }
@@ -521,7 +519,8 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, passed: !diagnostics.length && !unassessed.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
       ...(diagnostics.length || unassessed.length ? {complete:false, ...(diagnostics.length && {diagnostics:diagnostics.slice(0, a.limit ?? 50)}), ...(unassessed.length && {unassessed})} : {}),
-      ...(S.work ? drcChange(a, doc, open) : {})};
+      ...(S.work ? drcChange(a, doc, open) : {}),
+      ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).
   function drcWaivers(a) {
@@ -1856,9 +1855,11 @@ globalThis.WaffleHeadless = (() => {
   function adopt(a, body) {
     const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
-    S.work = next; touched(); edit.judged = true;
+    adoptWork(next); edit.judged = true;
     return {};
   }
+  // A design made on a copy becomes the working one. dispatch() judges the change, unless whoever made it did.
+  function adoptWork(p) { S.work = p; touched(); }
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = design();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
@@ -2446,8 +2447,20 @@ globalThis.WaffleHeadless = (() => {
   OPS.dfm_check = a => need("WaffleDFM", "packages/dfm-dfa/dfm.js").headless(a, {project}); // fab-presets
   OPS.list_insights = a => need("WaffleInsights", "packages/insights/insights.js").headless(a, {project}); // Design Insights (read-only advice)
   // Unified checks (app/shell/problems-diagnostics/checks.js): view and waive findings from the same batch as run_drc.
-  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
-    {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true})});
+  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => {
+    const assembly = (p, req) => {
+      const H = globalThis.WaffleAssemblyHeadless, AF = globalThis.WaffleAssemblyFindings;
+      const space = !AF || AF.wantsSpace(req.checks);
+      if (!H?.isReady?.()) throw Object.assign(new AssemblyWanted("The check needs the boards of this product."), {wanted: {variant: req.variant ?? null, space}});
+      return H.evaluateForCheck(p, req);
+    };
+    try {
+      return need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
+        {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true}), assembly});
+    } finally {
+      if (globalThis.WaffleAssemblyHeadless?.isReady?.()) globalThis.WaffleAssemblyHeadless.afterCall({project});
+    }
+  };
   for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "packages/pcb-placement/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "packages/pcb-routing/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "packages/pcb-pours/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
   OPS.read_netlist = a => {
     const d = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").compile(project(), {board:a.document_id});
@@ -2468,6 +2481,8 @@ globalThis.WaffleHeadless = (() => {
     wantBodies(project(), project().documents.filter(d => d.kind === "pcb"));
     return need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body);
   }; // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure", "assembly_report", "assembly_edit", "assembly_plan", "assembly_release", "assembly_record", "assembly_step"]) OPS[op] = (a, body) =>
+    need("WaffleAssemblyHeadless", "packages/assemblies/assembly.js").headless(op, a, {project, mutable, touched, page, scratch, adoptWork, designFiles, state: S}, body); // product assemblies (mcp/assembly.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, afterwards, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Number fields an edit reaches are worked out after it, on a detached copy, before it can be reported, proposed or
@@ -2564,6 +2579,10 @@ globalThis.WaffleHeadless = (() => {
     let out;
     try { out = dispatch(fn, inLayerKeys(h.args || {}), body, companion); }
     catch (error) {
+      if (error instanceof AssemblyWanted) {
+        if (S.work !== work) { S.work = work; touched(); }
+        return JSON.stringify({assemblyWanted: error.wanted});
+      }
       if (!(error instanceof ModelsWanted)) { S.models.clear(); throw error; }
       if (S.work !== work) { S.work = work; touched(); }
       return JSON.stringify({modelsWanted: error.files});

@@ -106,11 +106,17 @@ STATEFUL = {
     "sch-sync-entries": "Synchronize Sheet Entries and Ports dialog, when a sheet symbol links to a child sheet",
     "board-channel-overrides": "Board-Level Channel Designators dialog, when the project has multichannel instances",
     "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",
+    "assembly-connect": "Connect dialog, when the assembly has two or more installed boards",
+    "assembly-copy-pairing": "Copy Pairing dialog, when the assembly has a direct or harness connection",
+    "assembly-locate": "Locate dialog/folder picker, when the assembly has at least one board source",
+    "assembly-review-update": "Review Update dialog, when the assembly has at least one board source",
 }
 # Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",
                    "board-properties": "a double-click on the object (editor.js)",
-                   "agent-mode-toggle": "the EDA / Agent switch in the Agent panel (ai-ui.js)"}
+                   "agent-mode-toggle": "the EDA / Agent switch in the Agent panel (ai-ui.js)",
+                   **dict.fromkeys(("assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"),
+                                   "the toolbar and the properties of the Assembly tab (assembly-view.js)")}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour properties…": "the pour's properties dialog"}

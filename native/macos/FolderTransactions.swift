@@ -9,8 +9,9 @@ struct FolderFailure: LocalizedError {
     let state: String
     let message: String
     let paths: [String]
-    init(_ message: String, state: String = "recoveryPending", paths: [String] = []) {
-        self.message = message; self.state = state; self.paths = paths
+    let code: String?
+    init(_ message: String, state: String = "recoveryPending", paths: [String] = [], code: String? = nil) {
+        self.message = message; self.state = state; self.paths = paths; self.code = code
     }
     var errorDescription: String? { message + (paths.isEmpty ? "" : " (" + paths.joined(separator: ", ") + ")") }
     static func conflict(_ path: String) -> FolderFailure {
@@ -387,6 +388,39 @@ private func portableParts(_ path: String) throws -> [String] {
         }
     }
     return parts
+}
+private func childPortableParts(_ path: String) throws -> [String] {
+    func refuse(_ message: String = "The child project path is not allowed.") -> FolderFailure {
+        FolderFailure(message, code: "no-access")
+    }
+    guard !path.isEmpty, path.utf8.count <= 4096, !path.hasPrefix("/"),
+          !path.contains("\\"), !path.contains(":"),
+          path.utf8.allSatisfy({ $0 < 128 }) ||
+          path.utf8.elementsEqual(path.precomposedStringWithCanonicalMapping.utf8) else { throw refuse() }
+    let parts = path.utf8.contains(UInt8(ascii: "/")) ? path.components(separatedBy: "/") : [path]
+    guard parts.count <= 64 else { throw refuse() }
+    for (index, p) in parts.enumerated() {
+        var stem = p.components(separatedBy: ".")[0]
+        while stem.hasSuffix(" ") { stem.removeLast() }
+        let upper = stem.uppercased()
+        let numberedDevice = ["COM", "LPT"].contains(String(upper.prefix(3))) &&
+            upper.count == 4 && "123456789¹²³".contains(upper.last!)
+        guard !p.isEmpty, !p.hasPrefix("."), p.utf8.count <= 255, !p.hasSuffix("."), !p.hasSuffix(" "),
+              !p.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 || (0x80...0x9f).contains($0.value) || "<>:\"\\|?*".unicodeScalars.contains($0) }),
+              !portableDevices.contains(upper), !numberedDevice else { throw refuse() }
+        if index < parts.count - 1,
+           [".wsch", ".wpcb", ".wdraw", ".wpanel", ".wlib", ".waffle"].contains(where: p.lowercased().hasSuffix) {
+            throw refuse("A native document path cannot be used as a directory.")
+        }
+    }
+    return parts
+}
+private func checkChildProjectId(_ value: String) throws -> String {
+    guard !value.isEmpty, value.utf8.count <= 1024,
+          !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 || (0x80...0x9f).contains($0.value) }) else {
+        throw FolderFailure("The child project identifier is invalid.", code: "no-access")
+    }
+    return value
 }
 private func folded(_ s: String) -> String {
     if s.utf8.allSatisfy({ $0 < 128 }) { return s.lowercased() }
@@ -1027,6 +1061,11 @@ private final class BoundTree {
         root = try FD(Darwin.open(url.path, dirFlags), "Opening the selected project folder")
         try checkRoot()
     }
+    init(openedRoot: FD, url: URL) throws {
+        self.url = url
+        self.root = openedRoot
+        try checkRoot()
+    }
     func checkRoot() throws {
         var current = stat()
         guard lstat(url.path, &current) == 0, sameFile(try root.info(), current) else {
@@ -1152,6 +1191,7 @@ final class FolderTransactions {
     let grant = uuidName()
     let manifest: String
     let rootURL: URL
+    let readOnly: Bool
     private let tree: BoundTree
     private let point: Checkpoint
     private var leases = [String:ReadSnapshot]()
@@ -1164,17 +1204,215 @@ final class FolderTransactions {
     private var lastMembership: (stat, [String:Member])?
     // All calls on an instance run on the host's serial folder queue. Different
     // instances and processes coordinate through the same stable project lock.
-    init(root: URL, manifest: String, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
+    init(root: URL, manifest: String, readOnly: Bool = false, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
         let parts = try portableParts(manifest)
         guard parts.count == 1, !manifest.hasPrefix("."), manifest.hasSuffix(".waffle") else { throw folderBad }
-        self.manifest = manifest; tree = try BoundTree(root); rootURL = tree.url; point = checkpoint
+        self.manifest = manifest; tree = try BoundTree(root); rootURL = tree.url; point = checkpoint; self.readOnly = readOnly
+    }
+    private init(boundTree: BoundTree, manifest: String, projectID: String, readOnly: Bool, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
+        let parts = try portableParts(manifest)
+        guard parts.count == 1, !manifest.hasPrefix("."), manifest.hasSuffix(".waffle") else { throw folderBad }
+        self.manifest = manifest; tree = boundTree; rootURL = tree.url; point = checkpoint
+        self.readOnly = readOnly; self.projectID = projectID
+    }
+    private func requireWritableGrant() throws {
+        if readOnly { throw FolderFailure("This folder grant is read-only.", code: "no-access") }
+    }
+    private static func childHeader(_ fd: FD) throws -> (id: String, header: [String:Any]) {
+        guard let h = try Self.header(fd), h["kind"] as? String == "project",
+              let version = h["formatVersion"] as? String,
+              let id = h["id"] as? String, !id.isEmpty, id.utf8.count <= 1024 else {
+            throw FolderFailure("The child project manifest is damaged.", code: "damaged")
+        }
+        let major = Int(version.split(separator: ".").first ?? "") ?? -1
+        if major >= 3 { throw FolderFailure("The child project was saved by a newer Waffle.", code: "newer-format") }
+        guard major == 2 else { throw FolderFailure("The child project manifest is damaged.", code: "damaged") }
+        return (id, h)
+    }
+    func openChild(path: String, projectId expectedProjectId: String) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        guard !readOnly else { throw FolderFailure("A child folder grant cannot open another child project.", code: "no-access") }
+        let expectedId = try checkChildProjectId(expectedProjectId)
+        let parts = try childPortableParts(path)
+        do { try tree.checkRoot() } catch { throw FolderFailure(error.localizedDescription, code: "no-access") }
+        let rootInfo = try tree.root.info()
+        var parentId = projectID
+        if parentId == nil, let parentFile = try? regular(tree.root, manifest), let h = try? Self.header(parentFile) {
+            parentId = h["id"] as? String
+        }
+        if parts.count == 1 && parts[0].hasSuffix(".waffle") {
+            if parts[0] == manifest || parentId == expectedId {
+                throw FolderFailure("A project cannot open itself as a child.", code: "own-project")
+            }
+            throw FolderFailure("A child project must live in a subfolder below the parent project.", code: "no-access")
+        }
+        if let pid = parentId, pid == expectedId {
+            throw FolderFailure("A project cannot open itself as a child.", code: "own-project")
+        }
+        let dirParts: [String]
+        var manifestName: String?
+        if parts.last!.hasSuffix(".waffle") {
+            guard parts.last! != ".waffle" else { throw FolderFailure("The child project path is not allowed.", code: "no-access") }
+            dirParts = Array(parts.dropLast())
+            manifestName = parts.last!
+        } else {
+            dirParts = parts
+            manifestName = nil
+        }
+        var chain: [(dir: FD, name: String)] = []
+        var current = tree.root
+        for part in dirParts {
+            let n = openat(current.value, part, dirFlags)
+            if n < 0 {
+                let err = errno
+                if err == ELOOP || err == EMLINK { throw FolderFailure("Symbolic links are not allowed in a child project path.", code: "no-access") }
+                if err == EACCES || err == EPERM { throw FolderFailure("Permission denied opening the child project folder.", code: "no-access") }
+                if err == ENOENT { throw FolderFailure("The child project folder was not found.", code: "not-found") }
+                if err == ENOTDIR {
+                    var st = stat()
+                    if fstatat(current.value, part, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                        throw FolderFailure("Symbolic links are not allowed in a child project path.", code: "no-access")
+                    }
+                    throw FolderFailure("The child project folder was not found.", code: "not-found")
+                }
+                throw FolderFailure("The child project folder could not be opened.", code: "no-access")
+            }
+            let next = try FD(n, "Opening a child project directory")
+            let info = try next.info()
+            guard info.st_dev == rootInfo.st_dev else {
+                throw FolderFailure("The child project must stay on the same volume as the parent project.", code: "no-access")
+            }
+            guard next.spelling() == part else {
+                throw FolderFailure("The child project folder was not found.", code: "not-found")
+            }
+            guard let entry = try entryInfo(current, part), (entry.st_mode & S_IFMT) == S_IFDIR, sameFile(info, entry) else {
+                throw FolderFailure("The child project folder changed while opening.", code: "no-access")
+            }
+            chain.append((next, part))
+            current = next
+        }
+        let childDir = current
+        let childDirInfo = try childDir.info()
+        if sameFile(childDirInfo, rootInfo) {
+            throw FolderFailure("A project cannot open itself as a child.", code: "own-project")
+        }
+        func verifyChain() throws {
+            do { try tree.checkRoot() } catch { throw FolderFailure("The parent project folder changed.", code: "no-access") }
+            var parent = tree.root
+            for step in chain {
+                guard let entry = try entryInfo(parent, step.name), (entry.st_mode & S_IFMT) == S_IFDIR,
+                      sameFile(try step.dir.info(), entry) else {
+                    throw FolderFailure("The child project folder changed while opening.", code: "no-access")
+                }
+                parent = step.dir
+            }
+        }
+        try verifyChain()
+        // An interrupted save in a child is never recovered (never write to a child); it counts as damaged.
+        func openChildSub(_ parent: FD, _ subName: String) throws -> FD? {
+            let num = openat(parent.value, subName, dirFlags)
+            if num < 0 {
+                let err = errno
+                if err == ELOOP || err == EMLINK {
+                    throw FolderFailure("Symbolic links are not allowed in a child project.", code: "no-access")
+                }
+                if err == EACCES || err == EPERM {
+                    throw FolderFailure("Permission denied inspecting the child project.", code: "no-access")
+                }
+                if err == ENOTDIR {
+                    var st = stat()
+                    if fstatat(parent.value, subName, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                        throw FolderFailure("Symbolic links are not allowed in a child project.", code: "no-access")
+                    }
+                }
+                return nil
+            }
+            return try FD(num, "Inspecting child journal")
+        }
+        if let waffleDir = try openChildSub(childDir, ".waffle") {
+            guard try waffleDir.info().st_dev == rootInfo.st_dev else {
+                throw FolderFailure("The child project crosses a volume.", code: "no-access")
+            }
+            if let journalDir = try openChildSub(waffleDir, "journal") {
+                var activeStat = stat()
+                if fstatat(journalDir.value, "active", &activeStat, AT_SYMLINK_NOFOLLOW) == 0 {
+                    throw FolderFailure("The child project has an unfinished save and cannot be read.", code: "damaged")
+                }
+            }
+        }
+        if manifestName == nil {
+            let allNames = try names(childDir).filter { !$0.hasPrefix(".") && $0.hasSuffix(".waffle") }
+            if allNames.count > 64 { throw FolderFailure("The child folder contains too many project manifests.", code: "damaged") }
+            var valid = [String](), sawAccess = false, sawNewer = false, sawBad = false
+            for name in allNames {
+                let mn = openat(childDir.value, name, fileFlags)
+                if mn < 0 {
+                    if errno == ELOOP || errno == EMLINK || errno == EACCES || errno == EPERM { sawAccess = true }
+                    continue
+                }
+                let mfd = try FD(mn, "Inspecting a child manifest")
+                let s = try mfd.info()
+                guard (s.st_mode & S_IFMT) == S_IFREG, s.st_nlink == 1, s.st_dev == rootInfo.st_dev else {
+                    sawAccess = true; continue
+                }
+                do {
+                    _ = try Self.childHeader(mfd)
+                    valid.append(name)
+                } catch let f as FolderFailure {
+                    if f.code == "newer-format" { sawNewer = true } else { sawBad = true }
+                }
+            }
+            if valid.count == 1 { manifestName = valid[0] }
+            else if valid.count > 1 { throw FolderFailure("The child folder contains more than one Waffle project manifest.", code: "damaged") }
+            else if sawAccess { throw FolderFailure("The child project manifest could not be accessed safely.", code: "no-access") }
+            else if sawNewer { throw FolderFailure("The child project was saved by a newer Waffle.", code: "newer-format") }
+            else if sawBad { throw FolderFailure("The child project manifest is damaged.", code: "damaged") }
+            else { throw FolderFailure("The child folder contains no Waffle project manifest.", code: "not-found") }
+        }
+        let chosenManifest = manifestName!
+        let mn = openat(childDir.value, chosenManifest, fileFlags)
+        if mn < 0 {
+            let err = errno
+            if err == ELOOP || err == EMLINK { throw FolderFailure("Symbolic links are not allowed in a child project path.", code: "no-access") }
+            if err == EACCES || err == EPERM { throw FolderFailure("Permission denied opening the child project manifest.", code: "no-access") }
+            if err == ENOENT || err == ENOTDIR { throw FolderFailure("The child project manifest was not found.", code: "not-found") }
+            throw FolderFailure("The child project manifest could not be opened.", code: "no-access")
+        }
+        let mfd = try FD(mn, "Opening the child project manifest")
+        let minfo = try mfd.info()
+        if (minfo.st_mode & S_IFMT) == S_IFDIR {
+            throw FolderFailure("The child project manifest was not found.", code: "not-found")
+        }
+        guard mfd.spelling() == chosenManifest else {
+            throw FolderFailure("The child project manifest was not found.", code: "not-found")
+        }
+        guard (minfo.st_mode & S_IFMT) == S_IFREG, minfo.st_nlink == 1, minfo.st_dev == rootInfo.st_dev else {
+            throw FolderFailure("The child project manifest is linked or is not a regular file.", code: "no-access")
+        }
+        guard let mEntry = try entryInfo(childDir, chosenManifest), sameContents(minfo, mEntry) else {
+            throw FolderFailure("The child project manifest changed while opening.", code: "no-access")
+        }
+        let (childId, _) = try Self.childHeader(mfd)
+        guard sameContents(minfo, try mfd.info()) else {
+            throw FolderFailure("The child project manifest changed while opening.", code: "no-access")
+        }
+        try verifyChain()
+        if let pid = parentId, childId == pid {
+            throw FolderFailure("A project cannot open itself as a child.", code: "own-project")
+        }
+        if childId != expectedId {
+            throw FolderFailure("The child project has a different identifier than expected.", code: "wrong-project")
+        }
+        let childURL = dirParts.reduce(rootURL) { $0.appendingPathComponent($1, isDirectory: true) }
+        let childTree = try BoundTree(openedRoot: childDir, url: childURL)
+        let store = try FolderTransactions(boundTree: childTree, manifest: chosenManifest, projectID: childId, readOnly: true)
+        return (store, store.selection)
     }
     private var draftScope: String? {
         guard let s = try? tree.root.info() else { return nil }
         return sha(Data("\(s.st_dev)/\(s.st_ino)/\(s.st_birthtimespec.tv_sec)/\(s.st_birthtimespec.tv_nsec)".utf8))
     }
     var selection: [String:Any] {
-        var result = ["grant":grant,"manifest":manifest,"name":rootURL.lastPathComponent]
+        var result = ["grant":grant,"manifest":manifest,"name":rootURL.lastPathComponent.precomposedStringWithCanonicalMapping]
         result["draftScope"] = draftScope
         return result
     }
@@ -1182,22 +1420,61 @@ final class FolderTransactions {
     /// folder and names the manifest after it: the page's suggested name only fills the save panel, so it is
     /// not a parameter. Opening selects the folder's manifest after recovery; a recovery that cannot settle
     /// leaves `status` in the selection for review.
-    static func chosen(_ url: URL, creating: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
-        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true) }
+    static func openLocated(_ url: URL, projectId expectedProjectId: String) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let expectedId = try checkChildProjectId(expectedProjectId)
+        var s = stat()
+        let isFolder = lstat(url.path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
+        let root = isFolder ? url : url.deletingLastPathComponent()
+        let chosenManifest = try isFolder ? selectedManifest(in: root) : url.lastPathComponent
+        let store = try FolderTransactions(root: root, manifest: chosenManifest, readOnly: true)
+        if try store.hasActive() {
+            throw FolderFailure("The child project has an unfinished save and cannot be read.", code: "damaged")
+        }
+        let mn = openat(store.tree.root.value, chosenManifest, fileFlags)
+        if mn < 0 {
+            let err = errno
+            if err == ELOOP || err == EMLINK { throw FolderFailure("Symbolic links are not allowed in a child project path.", code: "no-access") }
+            if err == EACCES || err == EPERM { throw FolderFailure("Permission denied opening the child project manifest.", code: "no-access") }
+            if err == ENOENT || err == ENOTDIR { throw FolderFailure("The child project manifest was not found.", code: "not-found") }
+            throw FolderFailure("The child project manifest could not be opened.", code: "no-access")
+        }
+        let mfd = try FD(mn, "Opening the child project manifest")
+        let minfo = try mfd.info()
+        guard (minfo.st_mode & S_IFMT) == S_IFREG, minfo.st_nlink == 1 else {
+            throw FolderFailure("The child project manifest is linked or is not a regular file.", code: "no-access")
+        }
+        let (childId, _) = try Self.childHeader(mfd)
+        guard childId == expectedId else {
+            throw FolderFailure("The child project has a different identifier than expected.", code: "wrong-project")
+        }
+        store.projectID = childId
+        return (store, store.selection)
+    }
+
+    static func chosen(_ url: URL, creating: Bool, readOnly: Bool = false) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true, readOnly:false) }
         var s = stat()
         let isFolder = lstat(url.path,&s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
         return try offer(root:isFolder ? url : url.deletingLastPathComponent(), manifest:isFolder ? nil : url.lastPathComponent,
-                         newProject:false)
+                         newProject:false, readOnly:readOnly)
     }
-    private static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
-        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root))
+    private static func offer(root: URL, manifest: String?, newProject: Bool, readOnly: Bool = false) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let ro = readOnly && !newProject
+        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root), readOnly:ro)
         var pending: [String:Any]?
         if !newProject {
             guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
-            do { try store.recover(); try store.confirmSelection() }
-            catch {
-                guard (try? store.hasActive()) == true else { throw error }
-                pending = store.status()
+            if ro {
+                if try store.hasActive() {
+                    throw FolderFailure("The child project has an unfinished save and cannot be read.", code: "damaged")
+                }
+                try store.confirmSelection()
+            } else {
+                do { try store.recover(); try store.confirmSelection() }
+                catch {
+                    guard (try? store.hasActive()) == true else { throw error }
+                    pending = store.status()
+                }
             }
         }
         var selected = store.selection
@@ -1486,6 +1763,7 @@ final class FolderTransactions {
         return (lease,nonce)
     }
     func readVerified(_ request: [String:Any]) throws -> [String:Any] {
+        try requireWritableGrant()
         guard request["grant"] as? String == grant, let identity = Self.modelReadIdentity(request),
               let paths = request["paths"] as? [String], (1...8).contains(paths.count),
               paths.allSatisfy({ $0.utf8.count <= 4096 }), Set(paths.map(folded)).count == paths.count,
@@ -1762,6 +2040,7 @@ final class FolderTransactions {
     }
 
     func commitHeadless(_ request: [String:Any], readSet: [String:String], nativeCopyHashes:[String:String] = [:], acknowledged: ([String:Any]) -> Void) throws {
+        try requireWritableGrant()
         guard request["manifest"] as? String == manifest, let id = request["projectId"] as? String,
               !id.isEmpty, id.utf8.count <= 1024 else { throw folderBad }
         let lock = try tree.lock(write:true,beforeCreating:{
@@ -1952,6 +2231,7 @@ final class FolderTransactions {
         e as? FolderFailure ?? FolderFailure(e.localizedDescription)
     }
     func recover() throws {
+        try requireWritableGrant()
         // Ordinary opens are read-only; a fresh clone acquires no ignored files.
         do {
             let l = try acquire()
@@ -2114,7 +2394,8 @@ final class FolderTransactions {
         return ["assetToken":token,"ownerId":owner,"assetRef":["sha256":desired.sha256,"byteLength":desired.length,"mediaType":media] as [String:Any]]
     }
     func stageAsset(source: FileHandle, owner: String, mediaType: String) throws -> [String:Any] {
-        try stageAsset(owner:owner,media:mediaType) { out,cap in
+        try requireWritableGrant()
+        return try stageAsset(owner:owner,media:mediaType) { out,cap in
             let input = try FD(dup(source.fileDescriptor),"Holding the selected attachment")
             var hash = SHA256(), size = 0
             try input.rawChunks(cap:cap) { try out.write($0); hash.update(bufferPointer:$0); size += $0.count }
@@ -2122,7 +2403,8 @@ final class FolderTransactions {
         }
     }
     func stageAsset(bytes: Data, owner: String, mediaType: String) throws -> [String:Any] {
-        try stageAsset(owner:owner,media:mediaType) { out,cap in
+        try requireWritableGrant()
+        return try stageAsset(owner:owner,media:mediaType) { out,cap in
             guard bytes.count <= cap else { throw folderBad }
             try out.write(bytes); return Desired(sha256:sha(bytes),length:bytes.count)
         }
@@ -2151,6 +2433,7 @@ final class FolderTransactions {
         return SymmetricKey(data:bytes)
     }
     func draftAsset(_ r: [String:Any], profile: URL, restore: Bool) throws -> [String:Any] {
+        try requireWritableGrant()
         try tree.checkRoot()
         guard let scope = draftScope, let owner = r["ownerId"] as? String, !owner.isEmpty, owner.utf8.count <= 1024,
               let ref = r["assetRef"] as? [String:Any], let hash = ref["sha256"] as? String, isDigest(hash),
@@ -2182,6 +2465,7 @@ final class FolderTransactions {
         return ["data":Data(bytes).base64EncodedString(),"offset":offset,"length":done,"eof":offset+done == size]
     }
     func readAsset(lease: String?, stagedToken: String? = nil, owner: String, asset: [String:Any], purpose: String, offset: Int, length: Int) throws -> [String:Any] {
+        try requireWritableGrant()
         guard let digest = asset["sha256"] as? String, isDigest(digest),
               let size = countValue(asset["byteLength"],max:folderCap), let media = asset["mediaType"] as? String,
               !owner.isEmpty, !purpose.isEmpty, (0...size).contains(offset), (1...(1<<20)).contains(length) else { throw folderBad }
@@ -2234,6 +2518,7 @@ final class FolderTransactions {
         return try range(copy,size:size,offset:offset,length:length)
     }
     func localState(_ newValue: [String:Any]?) throws -> [String:Any] {
+        try requireWritableGrant()
         let name = "workspace-v1.json"
         let lock = try tree.lock(write:newValue != nil)
         return try withExtendedLifetime(lock) {
@@ -2313,6 +2598,7 @@ extension FolderTransactions {
         return (descriptor,stage,bytes)
     }
     func conflict() throws -> [String:Any] {
+        try requireWritableGrant()
         let lock = try tree.lock(write:false)
         return try withExtendedLifetime(lock) {
             guard let j = try tree.journal() else { throw folderBad }
@@ -2328,6 +2614,7 @@ extension FolderTransactions {
         }
     }
     func conflictRead(transaction: String, path: String, side: String, offset: Int, length: Int) throws -> [String:Any] {
+        try requireWritableGrant()
         let lock = try tree.lock(write:false)
         return try withExtendedLifetime(lock) {
             guard let j = try tree.journal(), (1...(1<<20)).contains(length) else { throw folderBad }
@@ -2355,6 +2642,7 @@ extension FolderTransactions {
     /// Supersede a committed plan only following the user's explicit per-path
     /// decisions. Both old sides survive in the private conflict archive.
     func resolve(_ request:[String:Any], acknowledged: ([String:Any]) -> Void) throws {
+        try requireWritableGrant()
         let lock = try tree.lock(write:true)
         try withExtendedLifetime(lock) {
             guard let j = try tree.journal(), let tx = request["transaction"] as? String,
@@ -2458,12 +2746,14 @@ extension FolderTransactions {
         return (try tree.walk([".waffle","cache","images-v1",digest],create:create),variant+".png")
     }
     func readImageDerivative(digest: String, variant: String) throws -> Data? {
+        try requireWritableGrant()
         let (dir,name) = try imageCache(digest,variant:variant,create:false)
         guard let dir = dir, let file = try regular(dir,name) else { return nil }
         let bytes = try file.read(8<<20)
         return bytes.starts(with:[0x89,80,78,71,13,10,26,10]) ? bytes : nil
     }
     func writeImageDerivative(digest: String, variant: String, png: Data) throws {
+        try requireWritableGrant()
         guard png.count <= 8<<20, png.starts(with:[0x89,80,78,71,13,10,26,10]) else { throw folderBad }
         let (candidate,name) = try imageCache(digest,variant:variant,create:true)
         guard let dir = candidate else { throw folderBad }

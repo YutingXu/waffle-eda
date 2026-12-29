@@ -33,7 +33,10 @@ let drcStatus = null; // (what the DRC engine tells: its page side asks the view
 let startPageOpen = false;
 globalThis.WaffleChecks = {
   on(fn) { checkListeners.add(fn); return () => checkListeners.delete(fn); },
-  status: () => drcStatus, formatter: () => null, formatters: () => "",
+  status: () => drcStatus,
+  statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
+  note: () => null, unchecked: () => null, hasAssemblyRows: () => false,
+  formatter: () => null, formatters: () => "",
   problemReport() { return {revision: 1, stamp: 1, active: [], waived: [], stale: []}; }
 };
 globalThis.WaffleStartPage = {isOpen: () => startPageOpen};

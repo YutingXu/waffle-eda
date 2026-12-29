@@ -428,9 +428,8 @@ globalThis.WaffleGerberViewer = (() => {
         const sw = kit.el("span", "gv-swatch");
         sw.style.setProperty("--swatch", item.color);
 
-        const visLabel = kit.checkbox("", { checked: item.visible });
+        const visLabel = kit.checkbox("Toggle " + item.name, { checked: item.visible, hideLabel: true });
         const visInput = visLabel.querySelector("input");
-        visInput.setAttribute("aria-label", "Toggle " + item.name);
         visLabel.addEventListener("click", e => e.stopPropagation());
         visInput.addEventListener("change", () => {
           item.visible = visInput.checked;

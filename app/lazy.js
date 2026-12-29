@@ -492,6 +492,23 @@ globalThis.WaffleLazy = (() => {
   register("WaffleRevisionStore", {scripts: ["kernel/format2/format-2-upgrades.js", "kernel/model/revision-store.js"], deps: ["WaffleSHA256", "WaffleFormat2Closure", "WaffleTranslatorProvenance"]});
   register("WaffleProjectSelection", {scripts: ["kernel/model/project-selection.js"], deps: ["WaffleRevisionStore"]});
   register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleProjectSelection"]});
+  // Product assemblies: pure findings adapter (depends only on WaffleFindings, never pulls WaffleAssemblySource),
+  // and the boards of other projects a product is made of (assembly.js).
+  register("WaffleAssemblyFindings", {scripts: ["packages/assemblies/assembly-findings.js"], deps: ["WaffleFindings"]});
+  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly-rows.js", "packages/assemblies/assembly-tree.js", "packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent", "WaffleAssemblyFindings", "WaffleWaivers"]});
+  register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-cable-route.js", "packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
+  register("WaffleAssemblyStep", {scripts: ["packages/assemblies/assembly-step.js"], deps: ["WaffleAssemblyFit", "WaffleSTEP"]});
+  // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
+  register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFindings", "WaffleWaivers", "WaffleJobs"]});
+  register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
+  register("WaffleAssemblyLive", {scripts: ["packages/assemblies/assembly-live.js"], deps: ["WaffleChecks", "WaffleAssemblySource", "WaffleAssemblyFindings"]});
+  register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
+  register("WaffleAssemblyForm", {scripts: ["packages/assemblies/assembly-form.js"], deps: ["WaffleUIKit"]});
+  register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleAssemblyForm", "WaffleAssemblyJobs"]});
+  register("WaffleAssemblyVariantsView", {scripts: ["packages/assemblies/assembly-variants-view.js"], deps: ["WaffleAssemblyForm"]});
+  register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-release-dialog.js", "packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleAssemblyForm"]}, ["publish-interface"]);
+  register("WaffleAssemblyUI", {scripts: ["packages/assemblies/assembly-overview.js", "packages/assemblies/assembly-view.js", "packages/assemblies/assembly-ui.js"], css: ["packages/assemblies/assembly.css"], deps: ["WaffleAssemblySource", "WaffleAssemblyFace", "WaffleDocViews", "WaffleAssemblyForm"]},
+    ["assembly", "assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"]);
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");
@@ -1692,8 +1709,12 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
+  // Strictly assembly.* rows — never interface.* alone (child boards publish interfaces without loading assembly modules).
+  const hasAssemblyRows = project => !!project && typeof project === "object" && Object.keys(project).some(k => k.startsWith("assembly."));
+  const checkEngineFor = (domain, project) => domain === "assembly" && hasAssemblyRows(project) ? "WaffleAssemblyLive" : null;
+  const checkEngines = (project, domains) => hasAssemblyRows(project) && (!domains || domains.includes("assembly")) ? ["WaffleChecks", "WaffleAssemblyLive"] : ["WaffleChecks"];
   // Before a check: the saved enclosures of the boards that have one, read again from the project (mcad-enclosure.js).
   const enclosures = async docs => { const own = docs.filter(d => d.mcad?.enclosure); if (own.length) await (await need("WaffleMCADEnclosure")).ready(own); };
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, forProject, forContent, forPart, failed, boardRenderers, register, files, loadedFiles, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, hasAssemblyRows, checkEngineFor, checkEngines, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, forProject, forContent, forPart, failed, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

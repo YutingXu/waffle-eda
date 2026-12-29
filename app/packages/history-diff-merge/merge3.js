@@ -13,7 +13,8 @@
 //   changed the same way on both sides  -> that version
 //   changed differently on both sides   -> merged field by field; a field changed differently on both
 //                                          sides (or an edit against a delete) is a conflict
-// Other values (names, grids, rules, arrays without ids) merge as whole values. Import bookkeeping
+// Other values (names, grids, rules, arrays without ids) merge as whole values, and so do a row of a product, apart from
+// its name, and what one variant chose for it. Import bookkeeping
 // (where an object sits in its source file, the file's hash) never conflicts: both sides re-importing
 // one Altium design move record indexes, so a field both changed keeps ours. So does a pour's copperBasis, always whole:
 // it says which copper was made from which inputs, and one side's inputs with the other's copper would vouch for a stale fill.
@@ -53,6 +54,7 @@ globalThis.WaffleMerge3 = (() => {
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   const BOOKKEEPING = new Set(["sourceRecord", "schSource", "sourceSha256", "sourcePourSignature", "layerSpellings", "copperBasis"]);
   const bookkeeping = path => BOOKKEEPING.has(path[path.length - 1]);
+  const productRow = path => /^assembly\./.test(path[0]);
   // Arrays whose entries are all objects with distinct string ids merge per entry.
   function keyed(arr) {
     if (arr === undefined) return true;
@@ -246,6 +248,7 @@ globalThis.WaffleMerge3 = (() => {
     }
     // What an object is called: its kind (or its collection, "library") and its name.
     function naming(obj, path) {
+      if (path.length === 1 && productRow(path) && isObj(obj) && obj.name) return {noun: "", name: called(obj)};
       // A field that holds an object without an id (a board's stackup) is called by its place, as other values are.
       if (!isObj(obj) || typeof path.at(-1) === "string" && !obj.id) {
         let at = [O, T, B];
@@ -264,7 +267,9 @@ globalThis.WaffleMerge3 = (() => {
       if (same(b, o)) { if (record) note(path, "theirs", b, t); return clone(t); }
       if (same(b, t)) { if (record) note(path, "ours", b, o); return clone(o); }
       if (bookkeeping(path)) return clone(prefer === "theirs" ? t : o);
-      if (isObj(o) && isObj(t)) return (record && path.length === 3 && path[2] === "stackup" ? boardStack : object)(isObj(b) ? b : {}, o, t, path, prefer, record);
+      // What a variant of a product chose for one row (assembly-rows.js) is one answer: half of each would be nobody's.
+      const row = productRow(path), choice = row && path.length === 3 && path[1] === "choices";
+      if (!choice && isObj(o) && isObj(t)) return (row && path.length === 1 ? assemblyRow : record && path.length === 3 && path[2] === "stackup" ? boardStack : object)(isObj(b) ? b : {}, o, t, path, prefer, record);
       if ((Array.isArray(o) || o === undefined) && (Array.isArray(t) || t === undefined) && keyed(b) && keyed(o) && keyed(t) && (o || t))
         return collection(b || [], o || [], t || [], path, prefer, record);
       const set = boardSet(path[path.length - 1], b, o, t);
@@ -280,6 +285,17 @@ globalThis.WaffleMerge3 = (() => {
         if (v !== undefined) out[k] = v;
       }
       return out;
+    }
+    // So is the row itself: an offset is measured from what the board stands on, a plug is turned for its cable, and pins join the
+    // contacts of their two ends. Its name, its note and the variants merge apart.
+    function assemblyRow(b, o, t, path, prefer, record) {
+      const APART = ["name", "info", "choices"], part = (row, apart) => Object.fromEntries(Object.entries(row).filter(([k]) => APART.includes(k) === apart));
+      const [was, mine, other] = [b, o, t].map(row => part(row, false));
+      if (same(mine, other) || same(was, mine) || same(was, other)) return object(b, o, t, path, prefer, record);
+      const keep = side => ({...object(part(b, true), part(o, true), part(t, true), path, side, false), ...clone(side === "ours" ? mine : other)});
+      const left = keep("ours"), right = keep("theirs");
+      if (record) conflict(path, b, o, t, Object.keys({...mine, ...other}).filter(k => !same(mine[k], other[k])), left, right);
+      return prefer === "theirs" ? right : left;
     }
     function boardStack(b, o, t, path, prefer) {
       const firstConflict = conflicts.length, firstChange = changes.length, {docId, docName} = owner(path);

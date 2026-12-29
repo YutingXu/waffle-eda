@@ -131,6 +131,7 @@
       failure = Error("The verified read did not match its native lease.");
     else if (error) {
       failure = Error(error);
+      if (typeof result?.code === "string" && result.code) failure.code = result.code;
       if (/^The export destination (?:changed|grant expired)/.test(error))
         Object.assign(failure,{code:"stale_destination"});
     }
@@ -754,6 +755,8 @@
     toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},
+    folderOpenChild(payload){return request("folderOpenChild", payload);},
+    folderOpenLocated(payload){return request("folderOpenLocated", payload);},
     async folderAdopt({fromSave = false,...payload}){
       const generation = projectGeneration;
       const attempt = pendingAdopt = {grant:payload.grant};
@@ -1006,7 +1009,7 @@
       return request("recentFiles").then(list=>{recent=Array.isArray(list)?list:[];return recent;},()=>recent);
     },
     linkRecentProjects(projectId){return request("linkRecentProjects",{projectId});},
-    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true})).map(makeFile);},
+    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true,...(options?.readOnly===true?{readOnly:true}:{})})).map(makeFile);},
     // run:external (app/external-tools.js) and local CLI agents (native/agent_tools.py, AgentTools.swift, AgentTools.cs):
     // isolated stores, native binary confirmation, no shell.
     externalToolList(){return request("externalToolList");},
