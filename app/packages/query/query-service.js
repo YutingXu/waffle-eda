@@ -372,7 +372,7 @@ globalThis.WaffleQueryService = (() => {
     const result = {status:"complete",complete:true,record:copy(record)};
     const stopped = options.check();
     if (stopped) return {result:stopped,ops:[]};
-    if (existing && (G.WaffleProposal?.equal(existing,record) ?? G.WaffleFormat2.canonical(existing) === G.WaffleFormat2.canonical(record)))
+    if (existing && G.WaffleFormat2Model.sameNativeValue(existing,record))
       return {result,ops:[]};
     return change(project,previous,after,result);
   }

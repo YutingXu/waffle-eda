@@ -241,9 +241,10 @@ async function main() {
   });
   assert.equal((await at.open.save({all: true})).clean, true, "a save of an untouched file writes nothing");
   { // A draft whose rule with a name is gone is the file that has no such rule.
-    const all = {rules: {list: [{id: FREE, excluded: ["Bottom Layer"]}]}}, draft = L.readRules(copy(all)), same = (left, right) => WaffleFolderProjectEngine.create().run({op: "sameSettings", left, right});
-    assert.equal(await same(all, draft), true);
-    draft.rules.list = []; assert.ok(draft.layerSpellings); assert.equal(await same({rules: {list: []}}, draft), true); assert.equal(await same(all, draft), false);
+    const all = M.parse(fileBytes("Layers.waffle")), draft = copy(M.manifest(all).project), row = all.records().find(r => r.kind === "rule" && r.value.id === FREE);
+    assert.equal(M.sameManifest(all, draft), true);
+    draft.rules.list = draft.rules.list.filter(r => r.id !== FREE);
+    assert.ok(draft.layerSpellings); assert.equal(M.sameManifest(F.edit(all, {remove: [row.id]}), draft), true); assert.equal(M.sameManifest(all, draft), false);
   }
   check("its stored copper, waiver and release hash hold", () => {
     held(at, "opened");

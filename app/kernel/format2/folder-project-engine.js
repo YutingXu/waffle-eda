@@ -700,7 +700,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       switch (op) {
         case "restore": return restore(m);
         case "manifest": {
-          const root = applyManifest(m.record, m.install !== false, undefined, m.stage);
+          const item = parsedMember(m.record, codec, model, {kind: "project"}), root = applyManifest(m.record, m.install !== false, item, m.stage);
+          if (m.settings) root.sameSettings = model.sameManifest(item.file, m.settings);
           if (m.held) root.removed = m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key));
           if (m.stage && m.local) root.edits = model.manifestChanges(manifest.file, m.local, root.project);
           return root;
@@ -885,7 +886,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
           return dataOf(bytes);
         }
-        case "sameSettings": { const written = settings => codec.canonical(globalThis.WaffleLayers.projectAsWritten(settings)); return written(m.left) === written(m.right); }
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan({...m,draft:true,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);

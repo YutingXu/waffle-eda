@@ -403,7 +403,74 @@ async function main() {
   await heldChunksInDraft();
   await restoredSheetSavedElsewhereThenUndone();
   await draftFailureWarningAndDiagnostics();
+  await settingsAsASaveWritesThem();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
+}
+// What the editor holds of a project's settings is not what its file has: lengths are decimals in millimetres, and a field
+// can be undefined. A draft with a change of them is offered in the next session and restores, once a save wrote the same
+// it is not offered any more, and a draft that cannot be compared is offered with the reason, beside the others.
+async function settingsAsASaveWritesThem() {
+  const {appFile}=require("../support/app-source-paths.cjs"), fs=require("node:fs"), path=require("node:path");
+  for (const m of ["rules","format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","revision-store","folder-project"])
+    require(appFile(m+".js"));
+  const M=WaffleFormat2Model, clone=v=>JSON.parse(JSON.stringify(v)), notes="Kept in the draft";
+  const ruled=Waffle.project("Decimal rules");
+  ruled.rules=WaffleRules.normalize({list:[WaffleRules.make("width","Width",{min:.2,preferred:.25,max:2.54})]});
+  ruled.outputJobs=[{id:"job",name:"Job",outputs:[{id:"o",kind:"pdf",name:"PDF",options:{scale:.75}}]}];
+  WaffleRevisionStore.start(ruled,{letter:"A"}); WaffleRevisionStore.freeze(ruled); WaffleRevisionStore.newFrom(ruled,null);
+  const made=M.fromEditor(ruled,{}), files=new Map([...made.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)]),...made.assets.map(a=>[a.path,a.bytes])]);
+  // (A project with a release of an older Waffle: its letter is undefined in the editor.)
+  const dir=path.join(__dirname,"../fixtures/format-2/instrument"), read=name=>new Uint8Array(fs.readFileSync(path.join(dir,name)));
+  const released=M.manifest(M.parse(read("Instrument.waffle"))).members.map(ref=>ref.path);
+  for (const [manifestPath,design] of [[made.manifestPath,files],["Instrument.waffle",new Map(["Instrument.waffle",...released].map(name=>[name,read(name)]))]]) {
+    const folder=Object.assign(WaffleBrowserProject.create(manifestPath,design,{temporary:false}),{draftScope:"decimals"}), store=shelf(), sessions=[];
+    const open=async () => {
+      const w={}, host={project:()=>w.session.project,info(){},markUnsaved(){},edit(fn) {
+        fn();
+        w.session.record(w.session.project.documents.map(d=>({id:d.id,kind:d.kind,put:d.items.map(clone)})).concat({id:w.session.project.id,kind:"project",settings:WaffleFolderProject.projectSettings(w.session.project)}),{atomic:true});
+        return true;
+      }};
+      const restoreDraft=await captureRestore(host,()=>w.session), engine=WaffleFolderProjectEngine.create();
+      w.session=await WaffleFolderProject.open(folder,{host:{...folder.host,folderClose(){}},draftStore:store,restoreDraft,
+        workerFactory:()=>({run:async (op,args,read,readBatch)=>structuredClone(await engine.run({op,...args,read,readBatch})),close(){}})});
+      for (const d of w.session.documents()) await w.session.ensureDocument(d.id,{purpose:"test"});
+      sessions.push(w.session);
+      return Object.assign(w,{host,meaning:()=>clone({...WaffleFolderProject.projectSettings(w.session.project),documents:w.session.project.documents})});
+    };
+    try {
+      const lost=await open();
+      lost.host.edit(() => {
+        const p=lost.session.project, sheet=p.documents.find(d=>d.kind==="schematic");
+        sheet.items.push({id:"wire-1",kind:"wire",points:[[2.54,2.54],[5.08,2.54]]});
+        p.notes=notes;
+      });
+      await lost.session.flushDrafts({required:true});
+      const [draft]=[...store.data.values()], next=await open(), [offer,...more]=await next.session.listDrafts();
+      assert.deepEqual([offer?.state,more.length],["matches",0],"the draft is offered");
+      // A later draft that is damaged hides nothing, and says what is wrong with it.
+      const head={...clone(draft.head),writer:"damaged",stamp:"damaged",written:draft.head.written+1,rows:null};
+      store.data.set("damaged",{head,members:new Map(),originals:new Map()});
+      const offers=await next.session.listDrafts();
+      assert.deepEqual(offers.map(o=>[o.head.writer,o.state]),[["damaged","changed"],[draft.head.writer,"matches"]]);
+      assert.ok(offers[0].fault && !offers[1].fault);
+      store.data.delete("damaged");
+      // Settings that a save refuses are kept by their draft alone.
+      const {value}=draft.head.settings;
+      draft.head.settings.value={...value,savedViews:[{id:"no view"}]};
+      assert.equal((await next.session.listDrafts())[0]?.state,"matches");
+      draft.head.settings.value=value;
+      await next.session.resolveDraft(offer,"restore");
+      assert.equal(next.session.project.notes,notes);
+      assert.deepEqual(next.meaning(),lost.meaning(),"the draft restores what was lost");
+      const kept=new Map(store.data);
+      assert.ok((await next.session.save({all:true})).saved);
+      await next.session.flushDrafts();
+      assert.equal(store.data.size,0,"the save retires the draft");
+      // The same draft again: everything in it is in the folder now.
+      for (const [key,entry] of kept) store.data.set(key,entry);
+      assert.deepEqual((await (await open()).session.listDrafts()).map(o=>o.state),[],"what is saved is not offered");
+    } finally { for (const session of sessions) await session.close(); }
+  }
 }
 // Issue #869: restoring a draft that added a sheet, saving that sheet in another window, then undoing
 // the restore must never deadlock later drafts, designFiles, save, or copyTo — and must not silently

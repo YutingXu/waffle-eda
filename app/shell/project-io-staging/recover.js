@@ -127,13 +127,15 @@ globalThis.WaffleRecover = (() => {
     async function render() {
       const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = all.length ? [intro] : [];
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
-      const foreign = await A.foreignHeads?.() || [];
+      // (What cannot be listed hides nothing else.)
+      let unlisted;
+      const listed = async (what, read) => {
+        try { return await read?.(); }
+        catch (e) { fail(unlisted = what + " could not be listed. Reopen this window to try again. " + e.message); }
+      };
+      const foreign = await listed("Imported drafts", A.foreignHeads) || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
-      // (The snapshots are listed all the same.)
-      let kept, unlisted;
-      try { kept = await A.folderDrafts?.(); }
-      catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
-      const {drafts = [], ...left} = kept || {}, discard = async head => {
+      const {drafts = [], ...left} = await listed("The drafts of project folders", A.folderDrafts) || {}, discard = async head => {
         if (!await WaffleShell.confirm("Its unsaved changes are lost. The project folder stays as it was last saved.",
           {title: "Discard the draft of “" + (head.name || "this project") + "”?", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);

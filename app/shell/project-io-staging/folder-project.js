@@ -1493,7 +1493,8 @@ globalThis.WaffleFolderProject = (() => {
     }
     async function checkDraft(reader,head,unresolved) {
       const [root] = await reader.read([manifestPath]);
-      const disk = await worker.run("manifest",{record:root,install:false});
+      const settings = head.settings && WaffleRevisionRecord.withoutSnapshotData(head.settings.value);
+      const disk = await worker.run("manifest",{record:root,install:false,settings});
       if (disk.project.id !== project.id) throw Error("The saved project identity changed. Reopen its folder.");
       // Older records without a draft state are still recoverable as separate copies, even for equal bytes.
       if (head.settings && !sameState(head,draftState(head.settings.value))) return "changed";
@@ -1515,14 +1516,11 @@ globalThis.WaffleFolderProject = (() => {
           if (dirty.has(row.id) || conflicts.has(row.id) || digest !== row.baseHash) matches = false;
         }
       }
-      if (head.settings) {
-        const {documents,library,blobs,...current} = disk.project, {withoutSnapshotData} = WaffleRevisionRecord;
-        const equivalent = await worker.run("sameSettings",{left:withoutSnapshotData(current),right:withoutSnapshotData(head.settings.value)});
-        if (!equivalent) {
-          unresolved?.add(project.id);
-          same = false;
-          if (head.settings.baseHash !== root.sha256 || sharedEdit) matches = false;
-        }
+      // (Layout blocks have files of their own: a draft with others than this window has read can be the only copy of one.)
+      if (settings && !(disk.sameSettings && JSON.stringify(settings.layoutBlocks ?? []) === JSON.stringify(project.layoutBlocks ?? []))) {
+        unresolved?.add(project.id);
+        same = false;
+        if (head.settings.baseHash !== root.sha256 || sharedEdit) matches = false;
       }
       if (!sameState(state,draftState(project)) || WaffleRevisionRecord.locked(project)) return "changed";
       return same ? "saved" : matches ? "matches" : "changed";

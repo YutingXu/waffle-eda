@@ -1537,6 +1537,16 @@ globalThis.WaffleFormat2Model = (() => {
     const delta = retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks, snapshot));
     return {...delta, ...(project.name !== base.header.name ? {header:{...base.header,name:project.name}} : {})};
   }
+  // Whether a save of these settings would write nothing: they are what the manifest has, whatever numbers and empty
+  // fields the editor holds them with. (Not the packs of the frozen revisions, which only a save can name.)
+  function sameManifest(base, project) {
+    const revisions = manifest(base).project.revisions ?? [];
+    if (!sameNativeValue(V.encode(revisions), V.encode(project.revisions ?? []))) return false;
+    try {
+      const {put, remove, header} = manifestEdits(base, {...project, revisions});
+      return !put.length && !remove.length && !header;
+    } catch { return false; } // silent: probe (settings a save refuses are not what the file has)
+  }
   function manifest(file) {
     const members = F.manifestMembers(file), lists = new Map(), settings = Object.create(null), releases = [], revisionValues = [];
     for (const row of file.projectedRecords?.() ?? file.records()) {
@@ -2252,6 +2262,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, heldBytes, stageHeld, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, sameManifest, sameNativeValue, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();
