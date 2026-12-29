@@ -586,6 +586,7 @@ body > .statusbar {order:2}
 .about-dialog :is(.about-notice,.about-renderer) {font-size:var(--fs-11)}
 /* A library gap, in one place until the library has it: a code block of a fixed height (K.codeBlock has no height). */
 :is(.about-licence-text,.input-diagnostics-log) {block-size:240px}
+.input-diagnostics-dialog {inset:auto 16px 16px auto;margin:0}
 /* Column widths: a reference table's columns share its width; a component's name and its licence share what the
    version leaves. A cut cell shows its whole text as its tooltip. */
 .cam-ref {table-layout:fixed}

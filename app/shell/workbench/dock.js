@@ -1227,8 +1227,8 @@ globalThis.WaffleDock = (() => {
     else {const c = D.getElementById("canvas"); if (visible(c)) out.push({kind: "pane", el: c});}
     out.push(...grp("bottom"), ...grp("right"));
     for (const w of D.querySelectorAll(".dock-float:not([hidden]) > .dock-group")) if (visible(w)) out.push({kind: "group", el: w});
-    // Non-modal tool windows (Thermal, Signal Integrity) and the menu bar are parts too.
-    for (const w of D.querySelectorAll("dialog.work-dialog[open]")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
+    // Non-modal tool windows (the extension console) and the menu bar are parts too; Input diagnostics only watches.
+    for (const w of D.querySelectorAll("dialog.work-dialog[open]:not(.input-diagnostics-dialog)")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
     const bar = D.querySelector(".menubar");
     if (visible(bar?.querySelector(".work-menu > summary"))) out.push({kind: "menu", el: bar});
     return out;

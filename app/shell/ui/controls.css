@@ -626,6 +626,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   color:var(--ink);
   box-shadow:var(--elev-3);
   font:inherit;
+  overflow-wrap:break-word; /* a long path breaks where a line would run past the edge */
 }
 /* Dialogs use the same window safe area below the title bar and clear of the edges. */
 :where(dialog:modal,dialog.ui-dialog[data-ui-modeless]) {

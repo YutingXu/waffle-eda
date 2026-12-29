@@ -1,5 +1,13 @@
-/* Customise Waffle (welcome.js): the open step beside the dialog's list of steps scrolls on its own. */
+/* Customise Waffle (welcome.js): the open step beside the dialog's list of steps scrolls on its own. Its parts are the
+   library's; the many short options of a theme stand in columns, each with its colours at the row's end. */
 .wl-main {display:block}
+.wl-main .wl-grid {grid-template-columns:repeat(auto-fill,minmax(240px,1fr));column-gap:var(--s-24);align-items:start}
+.wl-main .wl-accents {grid-template-columns:repeat(4,minmax(0,1fr));column-gap:var(--s-24);align-items:start}
+.wl-main .ui-radio-row[data-detail] > .wl-dot {margin-block-start:calc((1lh - 12px) / 2)}
+/* On touch the option with a second line keeps its first on the others' line. */
+@media (any-pointer:coarse) {.wl-main :is(.wl-grid,.wl-accents) > .ui-radio-row[data-detail] {padding-block-start:calc((var(--ctl-h-touch) - 1lh) / 2)}}
+.wl-main .wl-text {margin-block-end:var(--s-8)}
+.wl-main .wl-swatch {flex:none;inline-size:48px;block-size:var(--s-16)}
 /* Get set up (welcome.js), inside the start page's right column. Colours are theme tokens; motion uses the tokens, so Animations Off/Reduced apply. */
 .wl-panel {display:flex;flex-direction:column;gap:10px;padding:10px 0 4px}
 .wl-top {display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
@@ -26,11 +34,12 @@
 .wl-skipped .wl-state {border-style:dashed}
 .wl-body {padding:0 10px 10px 34px}
 .wl-body[hidden] {display:none}
-.wl-inner {display:flex;flex-direction:column;gap:10px;animation:atrium-reveal var(--motion-base) var(--ease-decelerate)}
+.wl-inner,.wl-group {display:flex;flex-direction:column;gap:10px}
+.wl-inner {animation:atrium-reveal var(--motion-base) var(--ease-decelerate)}
 .wl-options {display:grid;gap:6px}
 .wl-options.wl-list {grid-template-columns:1fr}
 .wl-options.wl-row {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
-.wl-motion-options {grid-template-columns:repeat(2,minmax(0,1fr))}
+.wl-options.wl-motion-options {grid-template-columns:repeat(2,minmax(0,1fr))}
 .wl-options.wl-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,118px),1fr))}
 .wl-option {--ui-checked-line:var(--accent);--ui-checked-halo:inset 0 0 0 calc(var(--s-2) / 2) var(--accent);--ui-choice-focus-width:2px;--ui-choice-focus-offset:1px;display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);cursor:default}
 .wl-option:hover {background:var(--hover)}
@@ -43,19 +52,17 @@
 .wl-swatch {display:grid;grid-template-columns:2fr 2fr 1fr;grid-template-rows:1fr 1fr;width:100%;height:30px;border-radius:var(--r-sm);overflow:hidden;border:1px solid var(--swatch-edge)}
 .wl-swatch-app {grid-row:1/3}
 .wl-swatch-panel {grid-row:1/3}
-.wl-accents {display:flex;flex-direction:column;gap:4px}
-.wl-accents .wl-option {align-items:center}
 .wl-dot {flex:none;width:12px;height:12px;border-radius:50%;border:1px solid var(--swatch-edge)}
 .wl-dot-theme {background:var(--accent)}
-.wl-label {color:var(--muted);font-size:var(--fs-11);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.wl-accents .wl-option {align-items:center}
+.wl-label {color:var(--ink);font-size:var(--fs-12);font-weight:var(--fw-semibold)}
 .wl-fields {display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end}
 .wl-field {display:flex;flex-direction:column;gap:3px;font-size:var(--fs-12);color:var(--muted);min-width:0}
 .wl-field select {max-width:100%}
 .wl-check {display:flex;align-items:center;gap:6px;font-size:var(--fs-12);min-height:var(--ctl-h-lg);cursor:default}
-.wl-preview {margin:0;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:var(--r-md);background:var(--chrome);display:flex;flex-direction:column;gap:6px}
-.wl-preview figcaption {color:var(--muted);font-size:var(--fs-11)}
+.wl-preview {margin:0;padding:8px 10px;border-radius:var(--r-md);background:var(--chrome);display:flex;flex-direction:column;gap:6px}
 .wl-keys {display:grid;grid-template-columns:max-content 1fr;gap:3px 12px;margin:0;font-size:var(--fs-12)}
-.wl-keys dt {font-family:var(--mono);font-size:var(--fs-11);color:var(--ink);white-space:nowrap}
+.wl-keys dt {color:var(--ink);white-space:nowrap}
 .wl-keys dd {margin:0;color:var(--muted)}
 .wl-note {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:1.4}
 .wl-text {margin:0;font-size:var(--fs-12);line-height:1.45;color:var(--ink)}
@@ -80,10 +87,9 @@
 .wl-mock-pad {position:absolute;left:12%;top:38%;width:10px;height:14px;border-radius:2px;background:var(--icon-pcb)}
 .wl-mock-pad2 {left:auto;right:16%}
 .wl-mock-status {height:10px;background:var(--bar-bg);border-top:1px solid var(--bar-line)}
-.wl-gridpic {width:100%;max-width:320px;height:auto;fill:var(--muted)}
+.wl-gridpic {fill:var(--muted)}
+.wl-preview .wl-gridpic {width:100%;max-width:320px;height:auto}
 .wl-gridpic-track {fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
-.wl-fab {display:flex;flex-direction:column;gap:4px;font-size:var(--fs-12)}
-.wl-fab > span {color:var(--muted);line-height:1.4}
 /* Changing the animation preference should animate the live preview only. */
 .work-dialog.sp-welcome-on[open],.work-dialog.sp-welcome-on[open]::backdrop,.wl-step[data-step=motion] .wl-inner {animation:none}
 .wl-motion-stage {height:auto;min-height:126px}
@@ -109,7 +115,6 @@
 .wl-motion-stage .wl-mock-prop > strong {font-weight:var(--fw-medium);color:var(--ink);font-variant-numeric:tabular-nums}
 .wl-motion-stage .wl-mock-switch {display:flex;align-items:center;min-block-size:22px;font-size:var(--fs-11);color:var(--muted)}
 .wl-motion-list {margin:0;padding-left:18px;color:var(--muted);font-size:var(--fs-12);line-height:1.5}
-.wl-preview > .wl-small {align-self:flex-start}
 @media(max-width:700px) {.wl-body {padding-left:10px}}
 @media(any-pointer:coarse) {
   .wl-motion-stage {min-height:164px}

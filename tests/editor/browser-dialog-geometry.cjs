@@ -523,13 +523,13 @@ async function shortcuts(page, session, profile, report) {
 
   // The reference is another real surface using the keycap variant of the tooltip.
   await page.evaluate(() => WaffleNavHost.act("shortcuts"));
-  const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
+  const reference = page.getByRole("dialog", {name:"Shortcut reference", exact:true});
   const saveDescription = reference.locator("dt").filter({hasText:/^Save(?: project)?$/i}).first();
   await saveDescription.scrollIntoViewIfNeeded();
   samples.push(await renderedShortcut(saveDescription.locator("xpath=following-sibling::dd[1]").locator(shortcut).first(), "Shortcut reference"));
   await auditDialogs(page, session, report, "Shortcut reference", "shortcuts", new Set());
   // The cheat sheet has no action footer, so it closes with its heading's Close button (docs/ui-library.md#close).
-  await reference.getByRole("button", {name:"Close keyboard shortcuts", exact:true}).click();
+  await reference.getByRole("button", {name:"Close shortcut reference", exact:true}).click();
   await reference.waitFor({state:"hidden"});
 
   await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));

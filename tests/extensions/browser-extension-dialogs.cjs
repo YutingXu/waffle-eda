@@ -457,8 +457,63 @@ async function bundledCommands(browser) {
   } finally { await page.close(); }
 }
 
+// What an extension asks: its own questions, leave to change the design, and the review of a change. The extension picks
+// the moment, so an Enter meant for the design neither accepts nor disables anything; Escape decides nothing for good.
+async function extensionAsks(browser) {
+  const page = await demo(browser), id = "test.asks", ask = page.locator("dialog.ext-prompt[open]");
+  try {
+    await page.evaluate(async id => {
+      const h = WaffleNavHost, commands = ["input", "pick", "confirm", "write"];
+      h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id);
+      const tracks = h.doc().items.filter(i => i.kind === "track").slice(0, 12).map(i => i.id);
+      await WaffleLazy.need("WaffleExtensions");
+      window.asks = WaffleExtensions.install({
+        "waffle-extension.json": JSON.stringify({id, name:"Track helper with a long name", version:"1.0.0", apiVersion:1, main:"main.js",
+          permissions:["read:project", "ui:command", "propose:edits", "write:edits"], activationEvents:commands.map(c => "onCommand:asks." + c)}),
+        "main.js":`let n = 0; exports.activate = api => {
+          const add = (name, run) => api.commands.register("asks." + name, run);
+          add("input", () => api.ui.showInputBox({title:"Label", value:"REV A"}));
+          add("pick", () => api.ui.showQuickPick([{label:"Top", detail:"12 labels"}, "Bottom"], {title:"Layer"}));
+          add("confirm", () => api.ui.confirm("Every label is replaced.", {title:"Replace the labels?", confirm:"Replace"}));
+          add("write", () => { n++; return api.transaction("Move tracks", tx => { for (const id of ${JSON.stringify(tracks)}) tx.move(id, n, 0); }).then(r => r.applied); });
+        };`});
+    }, id);
+    await button(page.locator("dialog.ext-consent[open]"), "Install").click();
+    await page.evaluate(() => window.asks);
+    const live = () => page.evaluate(id => [WaffleExtensions.list().find(e => e.id === id).status, WaffleExtensions.permissions(id).live["write:edits"]], id);
+    const answers = async (command, ...presses) => {
+      const answer = page.evaluate(command => WaffleExtensions.execute("asks." + command), command);
+      answer.catch(() => {}); // Disable extension rejects it before the click has returned
+      for (const press of presses) {
+        await ask.waitFor();
+        const out = await ask.evaluate(d => {
+          const box = d.getBoundingClientRect(), pad = parseFloat(getComputedStyle(d).paddingInlineStart);
+          return [...d.querySelectorAll(".work-actions button, input")].filter(n => { const r = n.getBoundingClientRect(); return r.width < 12 || r.left < box.left + pad - 1 || r.right > box.right - pad + 1; }).length;
+        });
+        assert.equal(out, 0, command + ": every button and checkbox keeps its size inside the dialog's padding");
+        await (typeof press === "string" ? page.keyboard.press(press) : ask.getByRole("button", press).click());
+      }
+      return answer;
+    };
+    const named = name => ({name, exact:true});
+    assert.equal(await answers("input", "Enter"), "REV A");
+    assert.equal(await answers("pick", {name:/^Bottom/}), "Bottom");
+    assert.equal(await answers("confirm", named("Replace")), true);
+    assert.equal(await answers("confirm", "Enter"), false, "Enter as the question opens declines it");
+    assert.equal(await answers("write", named("Review…"), named("Apply selected")), 12);
+    assert.equal(await answers("write", named("Allow once")), 12);
+    assert.equal(await answers("write", "Enter", "Escape", "Escape"), 0);
+    assert.deepEqual(await live(), ["active", "ask"], "neither key disabled the extension or answered for later edits");
+    assert.equal(await answers("write", named("Deny")), 0);
+    assert.deepEqual(await live(), ["active", false], "Deny is remembered");
+    assert.equal(await answers("input", named("Cancel")), null);
+    await answers("confirm", named("Disable extension")).catch(() => {});
+    assert.equal((await live())[0], "disabled");
+  } finally { await page.close(); }
+}
+
 async function extensionDialogs(browser) {
-  for (const check of [bundledCommands, panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+  for (const check of [bundledCommands, panelReopen, installConsent, extensionAsks, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }

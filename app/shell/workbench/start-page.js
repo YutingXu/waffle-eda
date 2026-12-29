@@ -536,7 +536,7 @@ globalThis.WaffleStartPage = (() => {
     const link = (text, fn) => button(text, fn, null, "quiet", "sm");
     const tutorial = link("Your first board · 10 min", () => run("tutorial"));
     learn.append(el("span", "sp-learn-label", "Learn"), tutorial, link("Getting started", openGuide),
-      link("Keyboard shortcuts", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
+      link("Shortcut reference", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
     const welcome = el("div", "sp-welcome");
     const st = el("p", "sp-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     right.append(rightHead, coming, recentSection, templates, learn, welcome, st);

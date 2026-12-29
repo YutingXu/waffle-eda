@@ -226,19 +226,9 @@ globalThis.WaffleAdaptivePrefs = (() => {
     learnedGroup.dataset.search = "learned locally timing hit rate transitions suppression naming priors routing habits summary export import habits privacy";
 
     // What has been learned, or the empty state in its place.
-    const list = el("ul", "ui-list");
-    list.dataset.layout = "stacked";
-    list.setAttribute("role", "list");
-    const none = api.kit().empty({title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
-    learnedGroup.append(list, none);
+    const show = api.facts(learnedGroup, {title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
 
-    const refresh = () => {
-      if (disposed) return;
-      const lines = summaryLines(globalThis.WaffleAdaptive);
-      list.replaceChildren(...lines.map(line => el("li", null, line)));
-      list.hidden = !lines.length;
-      none.hidden = !!lines.length;
-    };
+    const refresh = () => { if (!disposed) show(summaryLines(globalThis.WaffleAdaptive).map(line => [line])); };
     refresh();
 
     api.actionRow(learnedGroup, "Timing data", "Clear timing data…", async () => {
@@ -273,7 +263,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     let stopAdaptive = null;
     let stopPrefs = null;
     let boundDlg = null;
-    const activeDialog = () => list.closest?.("dialog") || findDialog();
+    const activeDialog = () => learnedGroup.closest?.("dialog") || findDialog();
     const dispose = () => {
       if (disposed) return;
       disposed = true;
@@ -288,7 +278,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
       if (containerDisposers.get(container) === dispose) containerDisposers.delete(container);
     };
     const isAlive = () => {
-      if (disposed || list.isConnected === false) return false;
+      if (disposed || learnedGroup.isConnected === false) return false;
       const dlg = activeDialog();
       if (dlg && dlg.open === false) return false;
       return true;

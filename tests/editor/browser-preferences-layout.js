@@ -163,6 +163,17 @@ async function checkPageLayout(pane, title, narrow) {
         if (texts[i].text !== texts[j].text && overlap(texts[i].box, texts[j].box)) out.push("overlapping text " + texts[i].text.textContent + " / " + texts[j].text.textContent);
       }
     }
+    // A reference table's words fit their column (a narrow window shows the rest on hover).
+    if (!narrow) for (const cell of [...node.querySelectorAll("td")].filter(shown)) if (cell.scrollWidth > cell.clientWidth + 1) out.push("cut table text " + cell.textContent);
+    // An action stands at the end of its heading or of a captioned row, never loose on the page.
+    for (const action of [...node.querySelectorAll("button")].filter(shown))
+      if (!action.closest(".prf-content-head,.ui-section-actions,.thg-tools,.thp-heading,.ui-settings-row,.prf-row,.thp-field,.thp-swatches,.ui-row")) out.push("loose action " + action.textContent);
+    // The line of the row after what a group has learned, or after its empty state, does not touch the text.
+    for (const text of [...node.querySelectorAll(".ui-settings-group > .ui-empty,.ui-settings-group > .ui-list > li")].filter(shown)) {
+      const next = text.nextElementSibling || text.parentElement.parentElement.querySelector(":scope > .ui-list ~ .ui-settings-row");
+      const last = [...text.querySelectorAll("p,.ui-settings-label,.ui-settings-help")].at(-1) || text;
+      if (next && shown(next) && rect(next).top - rect(last).bottom < 8) out.push("text against the next row " + last.textContent);
+    }
     const font = document.createElement("canvas").getContext("2d");
     for (const select of [...node.querySelectorAll("select")].filter(shown)) {
       const style = getComputedStyle(select), option = select.selectedOptions[0];
@@ -238,6 +249,11 @@ async function checkStorageWalk(browser) {
     assert.deepEqual(actual[id]?.restore, page.restore, id + ": Restore defaults… takes back what it did on main");
   }
   assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), "the same pages");
+  // One setting has one control: a control that also writes what another control shows is that setting a second time.
+  const all = Object.values(actual).flatMap(page => page.edits || []), names = new Set(all.map(([name]) => name));
+  const twice = all.flatMap(([name, writes]) => (Array.isArray(writes) ? writes : []).map(([path]) => "#prf-" + path.split(" › ").at(-1).replaceAll(".", "-"))
+    .filter(other => other !== name && names.has(other)).map(other => name + " also sets " + other));
+  assert.deepEqual(twice, [], "each setting stands on one page");
   console.log("PASS every control's storage writes and every page's Restore defaults match main (" +
     Object.values(expected).reduce((n, page) => n + (page.edits?.length || 0), 0) + " controls)");
 }
@@ -401,6 +417,12 @@ module.exports = async function preferencesLayout(browser) {
         assert.doesNotMatch(await pane.innerText(), /This page failed to load/, title);
         assert.ok(await pane.evaluate(el => el.clientWidth >= el.scrollWidth - 1), `${title} fits ${name}`);
         await checkPageLayout(pane, `${name} ${title}`, touch);
+        if (id === "routing") { // and once something is learned, which the Adaptive page lists too
+          await page.evaluate(() => WaffleRouteHabits.save(WaffleNavHost.project(), {...WaffleRouteHabits.empty(), routes:14, corners:{"45":20,"90":1,any:0,arc:0}}));
+          await pane.getByText("Learned from 14 routes.", {exact:true}).waitFor();
+          await checkPageLayout(pane, `${name} ${title} with habits`, touch);
+        }
+        if (id === "adaptive") await pane.getByText("Routing habits: Learned from 14 routes.", {exact:true}).waitFor();
         captionRows += await checkCaptions(page, pane, `${name} ${title}`);
         if (evidence) {
           if (id === "appearance") await page.waitForFunction(() => {

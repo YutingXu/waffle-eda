@@ -356,6 +356,10 @@ async function scrollbars(browser) {
     for (const a of ["messages", "library-panel"]) await page.evaluate(a => WaffleNavHost.act(a), a);
     await page.locator('[data-dock-panel="messages"]').waitFor({state:"attached"});
     await page.locator('[data-dock-panel="library"]').waitFor();
+    await page.locator('[data-dock-panel="library"] .ui-tree-row > .ui-count').first().waitFor();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ui-tree-row > :not(.ui-row-text)")].filter(part => part.checkVisibility() &&
+      part.getBoundingClientRect().top >= part.parentElement.querySelector(".ui-row-text").getBoundingClientRect().bottom - 1).map(part => part.parentElement.textContent)),
+      [], "every part of a tree row stands on its line");
     await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); });
     const preferences = page.getByRole("dialog", {name:"Preferences", exact:true});
     await preferences.waitFor();

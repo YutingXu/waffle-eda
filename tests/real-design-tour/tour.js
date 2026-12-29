@@ -228,7 +228,7 @@ globalThis.__uiProbes = {async run(only, input) {
       mark("open-original-legacy"); deliver(files(input.original));
       const dialog = await wait(() => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Legacy KiCad 4/5 files are not supported")), "Missing original legacy import explanation");
       check(h.isStarter(), "Original legacy import refused atomically");
-      report.legacyRefused = true; button(dialog, "Done").click(); await paint();
+      report.legacyRefused = true; button(dialog, "Close").click(); await paint();
     }
     mark("open"); const old = h.project(); deliver(files(input.current));
     await wait(() => h.project() !== old && !h.isStarter() && !$(".import-cancel"), "The editor did not adopt the selected design", 180000);

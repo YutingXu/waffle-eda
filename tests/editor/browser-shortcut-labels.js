@@ -365,7 +365,7 @@ module.exports = async function shortcutLabels(browser) {
       await page.keyboard.press("Escape");
 
       await page.evaluate(() => WaffleNavHost.act("shortcuts"));
-      const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
+      const reference = page.getByRole("dialog", {name:"Shortcut reference", exact:true});
       await reference.waitFor();
       for (const [width, height, columns] of [[1400, 960, 3], [390, 780, 1]]) {
         await page.setViewportSize({width, height});
@@ -384,7 +384,7 @@ module.exports = async function shortcutLabels(browser) {
       await reference.getByRole("searchbox", {name:"Filter shortcuts"}).fill("Undo");
       assert.ok(await reference.locator(".kcs-row[hidden]").count() > 0, "search hides unrelated rows");
       await assertReferenceColumns(reference, 1);
-      await reference.getByRole("button", {name:"Close keyboard shortcuts", exact:true}).press("Enter");
+      await reference.getByRole("button", {name:"Close shortcut reference", exact:true}).press("Enter");
       await reference.waitFor({state:"hidden"});
 
       await page.setViewportSize({width: 900, height: 620});

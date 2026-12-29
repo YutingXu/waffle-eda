@@ -356,6 +356,12 @@ function measureCutText(root, {room, whole}) {
       break;
     }
   }
+  // A row's title is cut only for what stands after it (a gap and the padding count as that), never beside free room.
+  for (const title of root.querySelectorAll(".ui-row .ui-row-title")) if (title.checkVisibility() && title.scrollWidth > title.clientWidth + 1) {
+    const row = title.closest(".ui-row"), style = getComputedStyle(row), end = row.getBoundingClientRect().right - parseFloat(style.paddingInlineEnd);
+    const used = Math.max(...[...row.children].filter(n => n.checkVisibility()).map(n => n.getBoundingClientRect().right));
+    result.push({kind:"title cut beside free room", label:title.textContent.trim(), actual:Math.max(0, Math.floor(end - used - 24)), expected:0});
+  }
   for (const column of root.querySelectorAll(".ui-workspace-controls,.ui-workspace-stage")) if (column.checkVisibility())
     result.push({kind:"workspace column scrolls sideways", label:column.classList[0], actual:column.scrollWidth - column.clientWidth, expected:0});
   return result;

@@ -230,7 +230,7 @@ globalThis.WaffleVSKeys = (() => {
     if (cs?.d.open) { closeSheet(); return; }
     const K = KM(), d = el("dialog", "kcs-dialog"); d.setAttribute("aria-labelledby", "kcs-title");
     if (motionOff()) d.classList.add("no-motion");
-    const head = el("header", "kcs-head"), h = el("h2", null, t("Keyboard shortcuts")); h.id = "kcs-title";
+    const head = el("header", "kcs-head"), h = el("h2", null, t("Shortcut reference")); h.id = "kcs-title";
     const filter = el("input", "kcs-filter ui-field"); filter.type = "search"; filter.placeholder = t("Filter by command or key"); filter.setAttribute("aria-label", t("Filter shortcuts"));
     const scope = WaffleUIKit.select([["schematic", t("Schematic")], ["pcb", t("PCB layout")]], {
       label: t("Shortcut scope"), value: host?.doc?.()?.kind === "pcb" ? "pcb" : "schematic", onChange: render
@@ -242,16 +242,19 @@ globalThis.WaffleVSKeys = (() => {
     }});
     const presetBadge = el("span", "ui-badge kcs-preset"); presetBadge.dataset.tone = "accent";
     head.append(h, presetBadge, scope, WaffleUI.searchField(filter), edit,
-      WaffleUIKit.closeButton(() => closeSheet(), t("Close keyboard shortcuts")));
-    const body = el("div", "kcs-body"), foot = el("p", "kcs-foot");
+      WaffleUIKit.closeButton(() => closeSheet(), t("Close shortcut reference")));
+    const body = el("div", "kcs-body"), list = el("div", "kcs-columns"), foot = el("p", "kcs-foot"), none = WaffleUIKit.empty({title: t("No shortcuts match.")});
+    body.append(list, none);
     function filterRows() {
       const q = filter.value.trim().toLowerCase();
       for (const r of body.querySelectorAll(".kcs-row")) r.hidden = !!q && !r.dataset.q.includes(q);
-      for (const g of body.querySelectorAll(".kcs-group")) g.hidden = ![...g.querySelectorAll(".kcs-row")].some(r => !r.hidden);
+      let any = false;
+      for (const g of body.querySelectorAll(".kcs-group")) { g.hidden = !g.querySelector(".kcs-row:not([hidden])"); any ||= !g.hidden; }
+      none.hidden = any;
     }
     function render() {
       presetBadge.textContent = K.presets().find(p => p.id === K.preset())?.title || K.preset();
-      body.replaceChildren();
+      list.replaceChildren();
       const kind = scope.value, pend = pending(kind), groups = sheet(kind);
       if (pend?.rows.length) groups.unshift({group: t("keys.after_keys"), rows: pend.rows, pending: true});
       groups.forEach((g, i) => {
@@ -265,7 +268,7 @@ globalThis.WaffleVSKeys = (() => {
           if (r.where) dt.append(el("small", "kcs-where", r.where));
           const wrap = el("div", "kcs-row"); wrap.dataset.q = [r.title, r.id, ...r.keys.flatMap(k => [k, K.display(k), K.display(k, true)])].join(" ").toLowerCase(); wrap.append(dt, dd); dl.append(wrap);
         }
-        col.append(dl); body.append(col);
+        col.append(dl); list.append(col);
       });
       foot.replaceChildren(...WaffleNavCommon.shortcutParts(t("keys.cheatsheet_foot"), {escape:"Escape", key:opener()}));
       filterRows();

@@ -526,8 +526,7 @@ globalThis.WaffleBars = (() => {
     new MutationObserver(() => render()).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
     let frame = 0;
     new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }).observe(bar.parentElement || bar);
-    // workbench.bars and workbench.barFaces.
-    const prefs = P => P?.on?.("workbench.bar", () => later());
+    const prefs = P => { for (const key of [PREF, FACES]) P?.on?.(key, () => later()); };
     if (G.WafflePrefs) prefs(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs").then(prefs, () => {});
     // View › Customise active bar… (a built-in command; lazy.js loads this module for it).
     G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));

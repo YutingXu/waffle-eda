@@ -768,13 +768,13 @@ async function draftFailureWarningAndDiagnostics() {
     assert.equal(warnings.length, beforeClose, "late WaffleRecover load after project close does not show stale warning");
 
     // 5. Real WaffleRecover.warning / hideWarning isolates independent owners (autosave vs folder session).
-    const prevNavCommon = globalThis.WaffleNavCommon;
+    const prevNavCommon = globalThis.WaffleNavCommon, prevKit = globalThis.WaffleUIKit, prevToast = globalThis.WaffleToast;
     try {
       const children = [];
       const makeEl = (tag, text, cls) => {
         const node = {
           tag, textContent: text ?? "", className: cls || "", dataset: {}, children: [], isConnected: false,
-          setAttribute() {},
+          setAttribute() {}, classList: {add() {}},
           append(...items) { for (const x of items) { this.children.push(x); if (this.isConnected) x.isConnected = true; } },
           remove() { this.isConnected = false; const i = children.indexOf(this); if (i >= 0) children.splice(i, 1); },
           querySelector(sel) {
@@ -787,30 +787,39 @@ async function draftFailureWarningAndDiagnostics() {
       };
       globalThis.document = {body: {append(node) { node.isConnected = true; children.push(node); }}};
       globalThis.WaffleNavCommon = {el: makeEl};
+      globalThis.WaffleToast = {notice(node, old) { old?.remove(); if (node) globalThis.document.body.append(node); }};
+      globalThis.WaffleUIKit = {
+        button: (text, {run}) => Object.assign(makeEl("button", text), {onclick: run}),
+        notice({text, actions}) {
+          const node = makeEl("div"), foot = makeEl("div");
+          foot.append(...actions); node.append(makeEl("div", text, "ui-notice-text"), foot);
+          return node;
+        }
+      };
       const recoverPath = require("../support/app-source-paths.cjs").appFile("recover.js");
       delete require.cache[require.resolve(recoverPath)];
       require(recoverPath);
       const R = globalThis.WaffleRecover, autosaveOwner = {id: "autosave"}, folderOwner = {id: "folder"};
       const bar1 = R.warning({}, host, "Autosave quota full", autosaveOwner);
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Autosave quota full");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Autosave quota full");
       assert.equal(children.length, 1);
       // Hiding an unrelated owner leaves autosave's warning untouched.
       R.hideWarning(folderOwner);
       assert.equal(children.length, 1);
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Autosave quota full");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Autosave quota full");
       // Folder warning takes front; autosave succeeding does not hide the folder warning.
       R.warning({}, host, "Folder draft failed", folderOwner);
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Folder draft failed");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Folder draft failed");
       R.hideWarning(autosaveOwner);
       assert.equal(children.length, 1);
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Folder draft failed");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Folder draft failed");
       // Re-raising autosave warning beneath folder warning: parking folder restores autosave's warning.
       R.warning({}, host, "Autosave quota full again", autosaveOwner);
       R.warning({}, host, "Folder draft failed again", folderOwner);
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Folder draft failed again");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Folder draft failed again");
       R.hideWarning(folderOwner);
       assert.equal(children.length, 1, "parking folder session restores underlying autosave warning");
-      assert.equal(bar1.querySelector(".recover-warning-text").textContent, "Autosave quota full again");
+      assert.equal(bar1.querySelector(".ui-notice-text").textContent, "Autosave quota full again");
       // Clicking Recover… in a detached mirror window delegates to host.act("recover") for main-window handover.
       const prevWindowClient = globalThis.WaffleProjectWindowClient, acted = [];
       try {
@@ -829,6 +838,8 @@ async function draftFailureWarningAndDiagnostics() {
       assert.equal(children.length, 0, "Dismiss button clears the warning bar even when passed a DOM event");
     } finally {
       if (prevNavCommon === undefined) delete globalThis.WaffleNavCommon; else globalThis.WaffleNavCommon = prevNavCommon;
+      if (prevKit === undefined) delete globalThis.WaffleUIKit; else globalThis.WaffleUIKit = prevKit;
+      if (prevToast === undefined) delete globalThis.WaffleToast; else globalThis.WaffleToast = prevToast;
     }
   } finally {
     if (activeSession) await activeSession.close().catch(() => {});
