@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
 // 3D part editing and STEP face snapping (lazy-loaded on first use by view3d.js).
 //
@@ -162,17 +163,9 @@ globalThis.WaffleView3DEdit = (() => {
 
   // ------------------------------------------------------------------ model 3D offset helpers
   const NO_STANDOFF = "A standoff needs a 3D model or STEP body; a generated box sits flush on the board.";
+  // The body of the part itself (part-body.js): an edit goes to the part, so a variant's alternate has no say in it.
   function partBodyInfo(part, def, defs, doc) {
-    const map = defs || (def && part?.def ? new Map([[part.def, def]]) : null);
-    if (G.WafflePartBody?.bodySource && part && map) {
-      const src = G.WafflePartBody.bodySource(null, doc || null, part, map);
-      if (src) return src;
-    }
-    const fp = map && part ? G.Waffle.placedFootprint(map, part, doc) : G.Waffle.resolveFootprint(def, part);
-    const records = part?.bodies3d?.length ? part.bodies3d : fp?.bodies3d?.length ? fp.bodies3d : null;
-    const primary = G.Waffle.resolveFootprint(def);
-    const defM3 = (!primary || fp === primary ? def?.model3d : null) || fp?.model3d || null;
-    return {def, fp, records, defM3, m3: records ? null : G.Waffle.pcbMirror.modelOn(part, def, defM3, defs)};
+    return part && def && G.WafflePartBody.bodySource(null, doc || null, part, defs || new Map([[part.def, def]])) || {def, fp: null, records: null, defM3: null, m3: null};
   }
   function hasAdjustable3DModel(part, def, defs) {
     const src = partBodyInfo(part, def, defs);
