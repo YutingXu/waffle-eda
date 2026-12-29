@@ -635,9 +635,26 @@ class FolderTests(unittest.TestCase):
                 found = call("run_drc", {})
                 self.assertEqual([row["title"] for row in found["items"] if row["type"] == "componentArea"], ["U1 is in a component keep-out that starts 5 mm above the board"])
                 self.assertEqual(len(reads), 2)
+                # A release checks each board. A second one has a model of its own, and the plan waits for both.
+                other = [json.loads(line) for line in board.read_bytes().splitlines()]
+                first, tray = other[0]["id"], (ROOT / "tests/fixtures/mcad/tray.step").read_bytes()
+                own = {"byteLength": len(tray), "mediaType": "model/step", "sha256": digest(tray)}
+                for row in other:
+                    row["id"] = row["id"].replace(first, "second") if first in row["id"] else "second-" + row["id"]
+                    if row["kind"] == "modelAlias" and "model" in row["value"]:
+                        row["value"]["model"] = own
+                other[1:] = sorted(other[1:], key=lambda row: row["id"])
+                (root / "Second.wpcb").write_bytes(b"".join(json.dumps(row, separators=(",", ":")).encode() + b"\n" for row in other))
+                with manifest.open("ab") as file:
+                    file.write(json.dumps({"kind": "document", "id": "second", "docKind": "pcb", "name": "Second", "order": "x", "path": "Second.wpcb"},
+                                          separators=(",", ":")).encode() + b"\n")
                 self.assertFalse(service.automation.loaded_models)
             finally:
                 service.close()
+        plan = self.cli(manifest, "release", {"definition": {"name": "Notes", "outputs": [{"kind": "bom"}]}, "date": "2026-01-02T00:00:00Z"},
+                        "--allow-write", output_root=outputs)
+        self.assertIn("checks", plan)
+        self.assertNotIn("modelsWanted", plan)
 
     def test_transplant_brings_saved_models_along(self):
         root, vendor, utf8, _ = self.encoded_step_folder()
