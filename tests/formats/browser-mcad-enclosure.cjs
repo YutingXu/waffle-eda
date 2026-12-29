@@ -53,7 +53,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(r.before, false); assert.deepEqual(r.notes, []); assert.ok(r.hits > 0, "the DRC checks the enclosure"); assert.equal(+r.box[2].toFixed(3), -3.25);
     const panel = await page.evaluate(async () => {
-      const text = () => [...document.querySelectorAll(".panel-mcad .mcad-note, .panel-mcad button")].map(n => n.textContent).join("|"), idle = () => new Promise(r => setTimeout(r, 200));
+      const text = () => [...document.querySelectorAll(".panel-mcad .ui-section-note, .panel-mcad button")].map(n => n.textContent).join("|"), idle = () => new Promise(r => setTimeout(r, 200));
       await WaffleLazy.need("WaffleMCADPanel"); WaffleMCADPanel.toggle(true); await idle();
       const shown = text(), d = WaffleNavHost.doc();
       WaffleMCADPanel.toggle(false);
@@ -61,7 +61,7 @@ require("../support/async-suite.cjs")(async () => {
       WaffleMCADPanel.toggle(true); await idle();
       return [shown, text(), document.getElementById("status").textContent];
     });
-    assert.match(panel[0], /tray\.step · \d+ triangles/); assert.match(panel[1], /its STEP file is not in this project\|Import Enclosure…/); assert.match(panel[2], /Import it again/);
+    assert.match(panel[0], /tray\.step · \d+ triangles/); assert.match(panel[1], /\|Import enclosure…\|tray\.step · its STEP file is not in this project/); assert.match(panel[2], /Import it again/);
     assert.deepEqual(errors, []); await close();
     // A release's own check in the background.
     const s = await open();
@@ -83,7 +83,7 @@ require("../support/async-suite.cjs")(async () => {
       H.act("view3d-collisions"); await until(() => /tray\.step/.test(hud()));
       const loaded = hud();
       // Undoing the import of another enclosure brings this one back, in the view and in the panel.
-      const note = () => [...document.querySelectorAll(".panel-mcad .mcad-note")].map(n => n.textContent).join("|");
+      const note = () => [...document.querySelectorAll(".panel-mcad .ui-section-note")].map(n => n.textContent).join("|");
       globalThis.WaffleIO = {...WaffleIO, pickFile: async () => new File([other], "other.step")};
       await WaffleLazy.need("WaffleMCADPanel"); await WaffleMCADPanel.importEnclosure(); await until(() => /other\.step · \d+ triangles/.test(note()));
       const replaced = note();
@@ -124,8 +124,8 @@ require("../support/async-suite.cjs")(async () => {
     const left = () => p.evaluate(() => Math.min(...WaffleMCAD.pending(WaffleNavHost.doc())[0].after.outline.map(q => q[0])));
     // Does it and waits until the box is drawn anew.
     const redrawn = async does => {
-      await p.evaluate(() => { globalThis.shownGrid = document.querySelector(".panel-mcad .mcad-grid"); });
-      await does(); await p.waitForFunction(() => !shownGrid.isConnected);
+      await p.evaluate(() => { globalThis.shownField = document.querySelector(".panel-mcad [aria-label=Clearance]"); });
+      await does(); await p.waitForFunction(() => !shownField.isConnected);
     };
     const clear = () => redrawn(() => p.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { WaffleMCAD.store(d).inbox = []; }, "Clear", [{doc: d, items: [], fields: ["mcad"]}]); }));
     await p.evaluate(async () => { await WaffleLazy.need("WaffleMCADPanel"); WaffleMCADPanel.toggle(true); });
@@ -133,7 +133,7 @@ require("../support/async-suite.cjs")(async () => {
     await press("Derive"); await pending(1); const before = await left(); await clear();
     await type("Inset", "0.8"); await type("Z", "-0.5"); await press("Derive"); await pending(1);
     assert.ok(Math.abs(await left() - before - .3) < 1e-6, "derived with the inset that was typed"); assert.equal(await control("Inset").inputValue(), "0.8");
-    await redrawn(async () => { await type("Z", "-0.25"); await press("Accept All"); await pending(0); });
+    await redrawn(async () => { await type("Z", "-0.25"); await press("Accept all"); await pending(0); });
     // The height of a face turned down moves with the enclosure, also when Derive is pressed before the redraw.
     await control("Derive from").selectOption("face");
     await control("Height").selectOption("4.75|0");
@@ -155,11 +155,11 @@ require("../support/async-suite.cjs")(async () => {
     await units();
     assert.deepEqual([await control("Clearance").inputValue(), await control("Inset").inputValue()], ["78.74", "19.685"]);
     const clrBox = await p.evaluate(() => {
-      const inp = document.querySelector('.panel-mcad [aria-label="Clearance"]'), grid = document.querySelector(".panel-mcad .mcad-grid");
-      return {clientW: inp.clientWidth, scrollW: inp.scrollWidth, rowW: Math.round(inp.closest("label").getBoundingClientRect().width), gridW: Math.round(grid.getBoundingClientRect().width)};
+      const inp = document.querySelector('.panel-mcad [aria-label="Clearance"]'), row = inp.closest(".ui-prop-row"), wide = n => Math.round(n.getBoundingClientRect().width);
+      return {clientW: inp.clientWidth, scrollW: inp.scrollWidth, rowW: wide(row), sectionW: wide(row.parentElement)};
     });
-    assert.ok(clrBox.scrollW <= clrBox.clientW + 1 && Math.abs(clrBox.rowW - clrBox.gridW) <= 2, "Clearance spans full grid width without clipping mil values: " + JSON.stringify(clrBox));
-    await press("Check Clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".mcad-enclosure").innerText(), /\d mm/);
+    assert.ok(clrBox.scrollW <= clrBox.clientW + 1 && Math.abs(clrBox.rowW - clrBox.sectionW) <= 2, "Clearance spans its section without clipping mil values: " + JSON.stringify(clrBox));
+    await press("Check clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".ui-section", {has: p.locator('[aria-label="Clearance"]')}).first().innerText(), /\d mm/);
     await redrawn(async () => { await type("Z", "10"); await p.keyboard.press("Enter"); await p.waitForFunction(() => Math.abs(WaffleNavHost.doc().mcad.enclosure.offset[2] - .254) < 1e-9, null, {timeout: 10000}); });
     await type("Inset", "40"); await press("Derive"); await pending(1);
     assert.ok(Math.abs(await left() - before - .516) < 1e-3, "derived with an inset of 40 mil"); await clear(); await units();
@@ -170,7 +170,7 @@ require("../support/async-suite.cjs")(async () => {
     await p.evaluate(() => WafflePrefs.set("butter.numericFields", true)); await type("Inset", "0.6"); await p.keyboard.press("Tab");
     await redrawn(() => type("Z", "0.25").then(() => p.keyboard.press("Enter")));
     await type("Inset", "wide"); await press("Derive");
-    await box.locator(".mcad-derive").getByText("Choose a design field for wide.").waitFor({timeout: 10000}); await pending(0);
+    await box.getByText("Choose a design field for wide.").waitFor({timeout: 10000}); await pending(0);
     assert.deepEqual(w.errors, []); await w.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }

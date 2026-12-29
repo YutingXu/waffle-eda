@@ -27,9 +27,9 @@ if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.
 //  * Heat. Component power (part parameter "Power Dissipation", "Pd", "Thermal Power" or "Power",
 //    W; the active variant's parameters and fitting count; or a value typed in the panel) is
 //    spread over the part's pads on its side by pad area (no pads: a 2 mm square at its origin).
-//    PDN Analyzer results add I²R per grid cell (ρJ²·t·A), per 1D track piece (I·ΔV) and are
+//    PDN analyser results add I²R per grid cell (ρJ²·t·A), per 1D track piece (I·ΔV) and are
 //    scaled so the total equals the PDN's I²R power exactly.
-//  * Solve. The symmetric conductance matrix is solved with the PDN Analyzer's MIC(0)-
+//  * Solve. The symmetric conductance matrix is solved with the PDN analyser's MIC(0)-
 //    preconditioned conjugate gradients (pdn.js), in a Web Worker in the editor.
 // Not modelled: component bodies and their own convection and radiation (all component heat
 // enters the board under its pads, so parts with large bodies or heatsinks read hot), air flow
@@ -277,7 +277,7 @@ globalThis.WaffleThermal = (() => {
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   const pdnCore = () => globalThis.WaffleCopperSolver?.core || (globalThis.WaffleCopperRasterCore ? WaffleCopperRasterCore() : null);
   let coreInst = null;
-  const core = () => coreInst || (coreInst = WaffleThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the shared copper solver module (copper-solver.js)."); })()));
+  const core = () => coreInst || (coreInst = WaffleThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the shared copper solver module."); })()));
 
   // ---------------------------------------------------------------- setup (doc.thermal)
   function normSink(s, i) {
@@ -889,7 +889,7 @@ globalThis.WaffleThermal = (() => {
     "Vias and plated holes conduct through their plating only (k·π(d+t)·t/Δz).",
     "Component heat enters the board under the part's pads; bodies do not convect or radiate on their own.",
     "Convection plus radiation as one h per face; edges and heatsinks as set.",
-    "One temperature for copper resistance (the PDN Analyzer's); no self-heating feedback."]);
+    "One temperature for copper resistance (the PDN analyser's); no self-heating feedback."]);
   function partAt(doc, p, parts) {
     let best = null, bd = 5;
     for (const i of parts) { const d = Math.hypot(i.x - p[0], i.y - p[1]); if (d < bd) { bd = d; best = i; } }
@@ -965,7 +965,7 @@ globalThis.WaffleThermal = (() => {
     const overTj = partRows.filter(p => p.status === "fail").length;
     const totalPower = j.meta.sources.parts.reduce((s, p) => s + p.power, 0) + j.meta.sources.pdn + (j.meta.sources.pdnSeries || 0);
     const notes = [...j.meta.notes, ...(res.notes || [])];
-    if (!(totalPower > 0)) notes.push("No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN Analyzer's losses.");
+    if (!(totalPower > 0)) notes.push("No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN analyser's losses.");
     if (Math.abs(res.balance) > .02 && res.power > 0) notes.push("Energy balance is off by " + (res.balance * 100).toFixed(1) + " %; raise the solver accuracy (finer pitch).");
     const hasTwoResistor = j.meta.sources.parts.some(s => s.pkg?.rTop != null);
     const assumptions = [
@@ -998,10 +998,10 @@ globalThis.WaffleThermal = (() => {
   // Its currents, and so its heat, are those of WafflePDN.currentsOf, which the current capacity check reads too.
   function planPdn(doc, defs, {pdnSetup, project}) {
     const P = globalThis.WafflePDN, notes = [], failed = [];
-    if (!P) return {notes: ["PDN losses need the PDN Analyzer module."], failed, solves: 0};
+    if (!P) return {notes: ["PDN losses need the PDN analyser module."], failed, solves: 0};
     const saved = pdnSetup ? P.normalize(pdnSetup) : P.read(doc), enabled = saved.nets.filter(x => x.enabled);
     const onFail = (n, e) => { failed.push({net: n.net || "(no net)", reason: e.message}); notes.push("PDN " + n.net + ": " + e.message); };
-    if (!enabled.length) notes.push("No PDN Analyzer setup is saved with this board, so I²R losses are not included.");
+    if (!enabled.length) notes.push("No PDN analyser setup is saved with this board, so I²R losses are not included.");
     for (const n of enabled) if (!n.net) onFail(n, Error("Choose the power net."));
     const plan = P.prepareSystem(doc, defs, saved, {project, autoUpstream: true, currents: true, onFail});
     return {rho: P.rhoAt(saved.temperature), notes, failed, plan, solves: P.currentsOf(plan).jobs.length};

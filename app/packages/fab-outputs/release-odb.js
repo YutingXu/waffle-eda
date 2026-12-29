@@ -47,7 +47,7 @@ globalThis.WaffleODBCard = (() => {
     if (/disabled in Experimental features|Enable ODB\+\+ output|ODB\+\+ output is disabled/i.test(text))
       return {key:"disabled", text:"ODB++ is turned off."};
     if (!board || /no PCB layout/i.test(text))
-      return {key:"no-board", text:"This project has no PCB. ODB++ needs a board or a panel.", action:["Add PCB…", "add-pcb"]};
+      return {key:"no-board", text:"This project has no PCB. ODB++ needs a board or a panel.", action:["Add PCB layout…", "add-pcb"]};
     if (/closed board shape|board outline|board shape|profile cutout/i.test(text))
       return {key:"no-outline", text:row.message || "Define a closed board shape before exporting ODB++.", action:["Board shape…", "board-shape"]};
     if (/worker|No worker/i.test(text))

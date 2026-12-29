@@ -655,7 +655,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         const allowed = Object.hasOwn(kindKeys, i.kind) ? kindKeys[i.kind] : null;
         if (allowed) {
           const unknown = Object.keys(i).filter(k => !commonKeys.has(k) && !allowed.has(k));
-          if (unknown.length) fail("items[" + idx + "]." + unknown[0] + ": unknown key(s): " + unknown.join(", ") +
+          if (unknown.length) fail("items[" + idx + "]." + unknown[0] + ": unknown " + (unknown.length === 1 ? "key" : "keys") + ": " + unknown.join(", ") +
             unknown.filter(k => allowed.has(NEAR_KEYS[k])).map(k => " (" + k + ": did you mean " + NEAR_KEYS[k] + "?)").join("") +
             ". A " + i.kind + " takes " + [...allowed].join(", ") + "; every item also takes " + [...commonKeys].join(", ") + ".");
         }
@@ -677,7 +677,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, added: kept.map(item => item.id), ids: newIds(kept), ...(layers.length ? {layers} : {}), ...(warning ? {warnings: [warning]} : {})};
     }},
     sheet_cross_refs: {run(p, a) {
-      // Tools › Cross references: the generated [sheet zone] text beside ports and off-sheet connectors.
+      // Tools › Update sheet cross references: the generated [sheet zone] text beside ports and off-sheet connectors.
       const CT = need("WaffleChannelTabs", "packages/schematic-authoring/channel-tabs.js");
       if (a.action === "clear") return {cleared: CT.clearCrossReferences(p)};
       need("WaffleSheetConnections", "packages/schematic-authoring/sheet-connections.js");

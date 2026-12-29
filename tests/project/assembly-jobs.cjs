@@ -138,7 +138,174 @@ require("../support/async-suite.cjs")(async () => {
   for (const [k, c] of direct.children) J.compute("assembly.child", {load: "seat", keys: [k], owner: c.owner});
   S.edit(direct.product, {op: "place", instance: direct.instances.host, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
   const seated = J.compute("assembly.seat", {load: "seat", product: J.given(direct.product), variant: null, mate: direct.mates[0], instance: direct.instances.cards[0], height: 2}).value;
-  assert.ok(Array.isArray(seated.at) && seated.at.length === 3, "assembly.seat returns a pose");
+  assert.deepEqual([seated.op, seated.instance, seated.pose.at.length], ["place", direct.instances.cards[0], 3], "assembly.seat returns the edit that puts the board there");
+
+  // Every edit reads the boards as the shown variant has them. Here US has a revision of the card with another connector: a wider pitch and a fourth contact.
+  {
+    const def = D.component("Header", ["1", "2", "3"]), base = D.project("Base", [D.placed(def, "J1", 10, 10, {"1": "A", "2": "B", "3": "C"})], [def]), names = n => ["1", "2", "3", "4"].slice(0, n);
+    const offer = (p, n) => { const old = D.faceOf(p, "J1"); D.publish(p, "J1", names(n).map((k, i) => ({...D.contact("P" + k, "signal", D.boardOf(p).items[0].id, k), ...(old?.contacts[i] && {id: old.contacts[i].id})})), {id: old?.id}); };
+    offer(base, 3);
+    const card = Object.assign(plain(base), {id: globalThis.WaffleUUID.next(), name: "Header card"}), revA = D.release(card, "A"), hostA = D.release(base, "A");
+    globalThis.WaffleRevisions.newFrom(card, revA.id, {letter: "B"});
+    const wide = card.library.find(l => l.footprint);
+    wide.symbol = D.component("Header", names(4)).symbol;
+    wide.footprint = {...wide.footprint, pads: D.component("Header", names(4)).footprint.pads.map(pad => ({...pad, x: pad.x * 1.25}))};
+    D.boardOf(card).items[0].pinNets["4"] = "D";
+    offer(card, 4);
+    const revB = D.release(card, "B"), p = globalThis.Waffle.project("Two headers"), owners = [base, card], face = D.faceOf(card, "J1"), fourth = face.contacts[3].id;
+    const add = (name, owner, revision) => { S.edit(p, {op: "add_board", name, project: D.about(owner), pcb: D.boardOf(owner).id, revision, variant: null}); return D.idOf(p, "instance", name); };
+    const host = add("Host", base, hostA), [one, two, three, four] = ["One", "Two", "Three", "Four"].map(name => add(name, card, revA)), end = id => [id, face.id], us = globalThis.WaffleVariants.create(p, {name: "US"}).id;
+    S.edit(p, {op: "place", instance: host, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+    S.edit(p, {op: "connect", name: "Touch", from: [host, D.faceOf(base, "J1").id], to: end(one), pins: names(3).map((_, k) => ({from: D.faceOf(base, "J1").contacts[k].id, to: face.contacts[k].id}))});
+    const touch = D.idOf(p, "mate", "Touch"), shown = reader(owners);
+    for (const id of [one, two, three, four]) S.edit(p, {op: "choose", id, variant: us, values: {revision: revB}}, D.load(p, owners));
+    await shown.load(p);
+    const edit = async (variant, ...edits) => { const {rows} = await shown.ask("assembly.edit", {product: J.given(p), variant, edits}); for (const [key, row] of Object.entries(rows)) if (row) p[key] = row; else delete p[key]; return rows; };
+    const distance = async variant => (await shown.ask("assembly.report", {product: J.given(p), variant})).boards.find(b => b.instance === one).joints[face.id]?.at;
+    const say = (variant, at) => edit(variant, {op: "set_connector", on: end(one), kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at, play: {}});
+    // What is said of a connector is for the revision that is shown, and each revision keeps its own.
+    await say(null, 5);
+    assert.deepEqual([await distance(null), await distance(us)], [5, undefined], "Rev B has another connector: nothing is said of it");
+    await say(us, 7);
+    assert.deepEqual([await distance(null), await distance(us)], [5, 7]);
+    await say(null, 6);
+    assert.deepEqual([await distance(null), await distance(us)], [6, 7]);
+    // A position that the connection gives in US only is stored for US.
+    const seat = async variant => shown.ask("assembly.seat", {product: J.given(p), variant, mate: touch, instance: one, height: 2}), seatUs = await seat(us), seatBase = await seat(null);
+    assert.deepEqual([seatBase.op, seatUs.op, seatUs.variant], ["place", "choose", us]);
+    assert.notDeepEqual(seatUs.values.pose.at, seatBase.pose.at);
+    // The fourth contact is there in US. In the base design it is not, and the edit says so.
+    const pins = [{from: fourth, to: fourth}];
+    await edit(us, {op: "connect", name: "Fourth", from: end(one), to: end(two), pins, harness: {name: "Lead", parts: []}});
+    const copies = {op: "copy_pairing", mate: D.idOf(p, "mate", "Fourth"), to: [{name: "Copy", from: end(three), to: end(four)}]}, offered = {op: "publish", name: "Out", on: end(four), contacts: [{name: "X", of: fourth}]};
+    for (const e of [copies, offered]) await assert.rejects(edit(null, e), /J1 has no contact/, e.op + " in the base design");
+    await edit(us, copies, offered);
+    assert.deepEqual(S.read(p).mates.get(D.idOf(p, "mate", "Copy")).pins.map(x => [x.from, x.to]), [[fourth, fourth]]);
+    // A cable that says no number of ways has that of the connector shown, also as the choice of one variant.
+    const cable = {kind: "ffc", supply: "ready", ends: [{along: 0, face: "front"}, {along: 50, face: "front"}]}, plugs = [three, four].map(id => ({on: end(id)}));
+    const made = rows => Object.values(rows).find(row => row?.type === "cable").ways, connect = {op: "connect_cable", cable, plugs};
+    assert.deepEqual([made(await edit(null, {...connect, name: "W1"})), made(await edit(us, {...connect, name: "W2"}))], [3, 4]);
+    const run = S.read(p).runs.get(D.idOf(p, "run", "W1"));
+    assert.equal(made(await edit(null, {op: "choose", id: run.id, variant: us, values: {cable: {...cable, ends: run.plugs.map((plug, k) => ({...cable.ends[k], id: plug.id}))}}})), 4);
+    // Another revision for one board of a source that only US has is a choice of US. The base design keeps its own.
+    const sourceIn = (id, variant) => p["assembly." + globalThis.WaffleAssemblyRows.settled(p["assembly." + id], variant).source].revision, source = p["assembly." + one].choices[us].source;
+    await edit(us, {op: "update_revision", source, revision: "working", instances: [one]});
+    assert.deepEqual([one, two].flatMap(id => [sourceIn(id, null).letter, sourceIn(id, us).letter ?? sourceIn(id, us)]), ["A", "working", "A", "B"]);
+    assert.equal((await shown.ask("assembly.try", {product: J.given(p), variant: us, edits: [{op: "remove", id: touch}]})).changes.length, 3, "what would change is told for what is shown");
+  }
+
+  // Two revisions of a board with a connector without contacts, X1 and X2. Rev B has another X2.
+  {
+    const coil = D.component("Coil", ["1"]), next = D.component("Coil B", ["1"]), card = D.project("Coils", [D.placed(coil, "X1", 10, 10, {"1": "A"}), D.placed(coil, "X2", 30, 10, {"1": "B"})], [coil, next]);
+    S.edit(card, {op: "publish", name: "Magnet", pcb: D.boardOf(card).id, contacts: []});
+    const revA = D.release(card, "A");
+    globalThis.WaffleRevisions.newFrom(card, revA.id, {letter: "B"});
+    D.boardOf(card).items[1].def = next.id;
+    const revB = D.release(card, "B"), p = globalThis.Waffle.project("Two references"), us = globalThis.WaffleVariants.create(p, {name: "US"}).id, owners = [card], [x1, x2] = D.boardOf(card).items.map(i => i.id), shown = reader(owners);
+    const [one, two] = [["Reference", revB, revA], ["Reference 2", revA, revB]].map(([name, revision, other]) => {
+      S.edit(p, {op: "add_board", name, project: D.about(card), pcb: D.boardOf(card).id, revision, variant: null});
+      const id = D.idOf(p, "instance", name);
+      S.edit(p, {op: "choose", id, variant: us, values: {revision: other}}, D.load(p, owners));
+      return id;
+    });
+    await shown.load(p);
+    // An update says which uses of the revision change besides the boards shown, before and after it is accepted.
+    const source = p["assembly." + one].choices[us].source, update = (variant, more) => ({product: J.given(p), variant, edits: [{op: "update_revision", source, revision: "working", ...more}]});
+    for (const job of ["assembly.try", "assembly.edit"]) {
+      assert.deepEqual((await shown.ask(job, update(us))).notes, ["Also changed: Reference 2 in the base design."], job);
+      assert.deepEqual((await shown.ask(job, update(null))).notes, ["Also changed: Reference in US."], job);
+      assert.deepEqual((await shown.ask(job, update(us, {instances: [one]}))).notes, ["Not changed: Reference 2 in the base design."], job);
+    }
+    // Each revision keeps the statement that counts there, whichever part of the connector it is about, and every reader takes that one.
+    const {source: a} = p["assembly." + two], on = [two, D.faceOf(card, "Magnet").id];
+    for (const [id, variant] of [[one, null], [two, us]]) assert.notEqual(globalThis.WaffleAssemblyRows.settled(p["assembly." + id], variant).source, a);
+    const say = async (variant, at, part) => { const {rows} = await shown.ask("assembly.edit", {product: J.given(p), variant, edits: [{op: "set_connector", on, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at, play: {}, ...(part && {part})}]}); Object.assign(p, rows); };
+    const read = async variant => { const asked = {product: J.given(p), variant}, joint = await shown.ask("assembly.proposeJoint", {...asked, end: on}); return [(await shown.ask("assembly.report", asked)).boards.find(b => b.instance === two).joints[on[1]]?.at, joint.part, joint.states[1]]; };
+    const both = async () => [await read(null), await read(us)];
+    await say(null, 5, x2); await say(us, 7, x1);
+    assert.deepEqual(await both(), [[5, x2, 5], [7, x1, 7]]);
+    await say(null, 6); await say(us, 8); // Without a part it is about the one that counts.
+    assert.deepEqual(await both(), [[6, x2, 6], [8, x1, 8]]);
+    await say(null, 4, x1); // X1 is the same in both, and nothing needs X2 any more.
+    assert.deepEqual(await both(), [[4, x1, 4], [4, x1, 4]]);
+    assert.equal(D.faceOf(p, "X2 connector").connectors.length, 1);
+    // A merge can leave a second row for the connector. What is saved is still what is shown.
+    p["interface." + globalThis.WaffleUUID.next()] = {...p["interface." + D.faceOf(p, "X2 connector").id], name: "Merged"};
+    await say(null, 3, x1);
+    assert.deepEqual(await both(), [[3, x1, 3], [3, x1, 3]]);
+  }
+
+  // A connector without contacts under random edits: two or three parts, two to four revisions, some with a statement in the child. After every edit
+  // the window, the proposal and the placement have what was saved for the board shown. Another board has what it had, or that when it is about a part
+  // that is the same there, and then a note names it.
+  {
+    let seed = 11, saved = 0, chosen = 0;
+    const rand = n => (seed = seed * 48271 % 2147483647) % n, pick = list => list[rand(list.length)], V = globalThis.WaffleVariants;
+    const defs = ["Coil", "Coil B"].map(name => D.component(name, ["1"])), joint = {kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, play: {}}, magnet = p => D.faceOf(p, "Magnet").id;
+    const board = (name, items) => { const p = D.project(name, items, defs); S.edit(p, {op: "publish", name: "Magnet", pcb: D.boardOf(p).id, contacts: []}); return p; };
+    const state = (p, part, at) => S.edit(p, {op: "set_connector", pcb: D.boardOf(p).id, interface: magnet(p), part, ...joint, at});
+    const pole = board("Pole", [D.placed(defs[0], "X1", 10, 10, {"1": "N"})]);
+    state(pole, D.boardOf(pole).items[0].id, 0);
+    const poleA = D.release(pole, "A");
+    for (let round = 0; round < 40; round++) {
+      const parts = Array.from({length: 2 + rand(2)}, (_, k) => D.placed(defs[0], "X" + (k + 1), 10 + k * 20, 10, {"1": "N" + k})), card = board("Coils", parts), key = "interface." + magnet(card), blank = plain(card[key]), child = rand(2), revisions = [];
+      for (const letter of ["A", "B", "C", "D"].slice(0, 2 + rand(3))) {
+        if (revisions.length) globalThis.WaffleRevisions.newFrom(card, revisions.at(-1).id, {letter});
+        const items = D.boardOf(card).items = parts.map(i => ({...i, x: i.x + revisions.length, def: pick(defs).id})).filter((_, k) => k === round % parts.length || rand(4));
+        card[key] = plain(blank);
+        if (child && rand(3)) state(card, pick(items).id, 900 + revisions.length);
+        revisions.push({...D.release(card, letter), parts: new Map(items.map(i => [i.id, i.def]))});
+      }
+      const p = globalThis.Waffle.project("Product"), owners = [card, pole], shown = reader(owners), has = new Map(), boards = [null, "US", "EU", "AS"].map(name => name && V.create(p, {name}).id);
+      const add = (name, owner, {id, root, letter}) => { S.edit(p, {op: "add_board", name, project: D.about(owner), pcb: D.boardOf(owner).id, revision: {id, root, letter}, variant: null}); return D.idOf(p, "instance", name); };
+      for (const v of boards) has.set(v, pick(revisions));
+      const host = add("Host", pole, poleA), one = add("Reference", card, has.get(null)), on = [one, magnet(card)];
+      S.edit(p, {op: "place", instance: host, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+      S.edit(p, {op: "connect", name: "Hold", from: [host, magnet(pole)], to: on, pins: []});
+      for (const v of boards) if (v) { const {id, root, letter} = has.get(v); S.edit(p, {op: "choose", id: one, variant: v, values: {revision: {id, root, letter}}}, D.load(p, owners)); }
+      await shown.load(p);
+      const read = async () => new Map(await Promise.all(boards.map(async variant => {
+        const asked = {product: J.given(p), variant}, value = (await shown.ask("assembly.report", asked)).boards.find(b => b.instance === one).joints[on[1]]?.at, {part, source, states} = await shown.ask("assembly.proposeJoint", {...asked, end: on}) ?? {};
+        if (value === undefined) return [variant, {}];
+        const {pose = null, values} = await shown.ask("assembly.seat", {...asked, mate: D.idOf(p, "mate", "Hold"), instance: one}), z = (pose ?? values.pose).at[2];
+        assert.deepEqual([/^Said before/.test(source), states[1], Math.abs(z % 1 - .09) < 1e-6, Math.floor(z) - 3], [true, value, true, value], "every reader has the same");
+        return [variant, {value, part}];
+      })));
+      let before = await read();
+      for (let k = 1; k <= 10; k++) {
+        const variant = pick(boards), {parts: there} = has.get(variant), part = rand(3) ? pick([...there.keys()]) : before.get(variant).part, at = round * 10 + k;
+        if (!part) continue;
+        const {rows, notes} = await shown.ask("assembly.edit", {product: J.given(p), variant, edits: [{op: "set_connector", on, ...joint, at, ...(part !== before.get(variant).part && {part})}]});
+        Object.assign(p, rows);
+        const after = await read(), where = "round " + round + ", edit " + k, others = boards.filter(v => v !== variant && after.get(v).value !== before.get(v).value);
+        assert.deepEqual(after.get(variant), {value: at, part}, where);
+        for (const v of others) assert.deepEqual([after.get(v), has.get(v).parts.get(part)], [{value: at, part}, there.get(part)], where);
+        for (const v of boards) if (before.get(v).part === part && has.get(v).parts.get(part) === there.get(part)) assert.equal(after.get(v).value, at, where + ": the same connector follows");
+        for (const v of [null, ...boards.slice(1)]) assert.equal((notes[0] ?? "").includes(v ? V.find(p, v).name : "the base design"), others.includes(v), where + ": " + notes);
+        before = after; saved++; chosen += Object.values(p).some(row => row?.picks);
+      }
+    }
+    assert.ok(saved > 300 && chosen > 50, saved + " edits, " + chosen + " with a choice of parts");
+  }
+
+  // A revision with the connector published anew reads what was said with the old one, and goes on doing so when something is said of the new one for another revision.
+  {
+    const defs = ["Coil", "Coil B"].map(name => D.component(name, ["1"])), card = D.project("Coils", [D.placed(defs[0], "X1", 10, 10, {"1": "A"})], defs), publish = () => S.edit(card, {op: "publish", name: "Magnet", pcb: D.boardOf(card).id, contacts: []}), faces = [], revisions = [];
+    for (const letter of ["A", "B", "C"]) {
+      if (letter !== "A") globalThis.WaffleRevisions.newFrom(card, revisions.at(-1).id, {letter});
+      if (letter === "B") delete card["interface." + faces[0]];
+      if (letter === "C") D.boardOf(card).items[0].def = defs[1].id;
+      if (letter !== "C") publish();
+      faces.push(D.faceOf(card, "Magnet").id); revisions.push(D.release(card, letter));
+    }
+    const p = globalThis.Waffle.project("Published anew"), shown = reader([card]), kids = () => D.load(p, [card]), variants = [null, ...["US", "EU"].map(name => globalThis.WaffleVariants.create(p, {name}).id)];
+    S.edit(p, {op: "add_board", name: "Reference", project: D.about(card), pcb: D.boardOf(card).id, revision: revisions[0], variant: null});
+    const id = D.idOf(p, "instance", "Reference"), say = (k, at) => S.edit(p, {op: "set_connector", on: [id, faces[k]], part: D.boardOf(card).items[0].id, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at, play: {}}, kids(), variants[k]);
+    for (const k of [1, 2]) S.edit(p, {op: "choose", id, variant: variants[k], values: {revision: revisions[k]}}, kids());
+    say(0, 5); say(2, 8);
+    await shown.load(p);
+    assert.deepEqual(await Promise.all(variants.map(async (variant, k) => (await shown.ask("assembly.report", {product: J.given(p), variant})).boards[0].joints[faces[k]].at)), [5, 5, 8]);
+  }
 
   // Worker parity: given(project) forwards rules (ercPinMatrix), legacy erc, and waivers.
   const parity = D.build();

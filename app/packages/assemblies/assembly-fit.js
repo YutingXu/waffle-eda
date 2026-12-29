@@ -4,6 +4,7 @@
 //
 //   poses(product, children, {variant})               -> {matrices: Map(instance -> 16 numbers, column-major), findings}
 //   seat(product, children, mate, {instance, height, variant}) -> the pose that puts one board of a direct connection on the other
+//   seating(…)                                        the same as the edit that stores it
 //   clearance(product, children, {variant, gap, modelMesh, propose}) -> {complete, gap, findings, mates, simplified, cables}
 //   cables(product, children, {variant, propose, modelMesh}) -> {cables, findings}, the way and the length of the flat cables alone
 //   cableBodies(product, children, {variant, modelMesh}) -> [{run, cable, name, parts}], the cables as they stand in the product
@@ -200,41 +201,19 @@ globalThis.WaffleAssemblyFit = (() => {
   function jointOf(view, inst, faceId) {
     const conn = view.connector([inst, faceId]);
     if (!conn) return null;
-    const {chosen: s, stated, face} = conn;
-    const doc = boardOf(s), defs = defsOf(s.project, s), Cable = G.WaffleAssemblyCable;
-    const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined).map(c => c.ownerId))];
-    const jointDecl = face.connectors?.find(c => c?.kind === "joint")?.part;
-    const statedJointPart = () => {
-      const allJoints = stated.filter(x => x.statement?.kind === "joint" && itemOf(s, x.statement.part));
-      if (!allJoints.length) return null;
-      const byOwn = list => { const own = list.filter(x => x.own); return own.length ? own : list; };
-      const exact = byOwn(allJoints.filter(x => x.face === face.id));
-      if (exact.length) return exact[0].statement.part;
-      const contactParts = new Set(s.interfaces.flatMap(f => f.contacts.map(c => c.ownerId)));
-      const knownFaces = new Set(s.interfaces.map(f => f.id));
-      const contactless = byOwn(allJoints.filter(x => !contactParts.has(x.statement.part) && !knownFaces.has(x.face)));
-      return contactless.length === 1 ? contactless[0].statement.part : null;
-    };
-    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (statedJointPart() ?? jointDecl ?? null) : null);
-    const item = partId ? itemOf(s, partId) : null;
-    if (item && partId) {
-      const about = s.contacts.part(partId);
-      if (about) {
-        const hasExactFace = stated.some(x => x.face === face.id && x.statement?.kind === "joint" && x.statement.part === partId && (!partOwners.length || x.own));
-        const useStated = hasExactFace ? stated.filter(x => x.face === face.id) : stated;
-        const said = Cable.statementFor(useStated, "joint", partId, Cable.seenOf(about));
-        const st = said.statement?.states;
-        if (st && st[0] && typeof st[1] === "number" && Number.isFinite(st[1])) {
-          const [opens, at, play] = st, tb = partToBoard(view, s, item);
-          const origin = tb.pt(opens.at), dir = norm(tb.vec(opens.dir));
-          const allPads = face.contacts.flatMap(c => padsByTerminal(s, c.ownerId, c.terminal));
-          const ref = opens.ref ? norm(tb.vec(opens.ref)) : padAxisOf(view, s, allPads);
-          const mating = add3(origin, scale(at, dir));
-          return {mode: "stated", instance: inst, face: faceId, part: partId, refName: item.ref || face.name, origin, dir, ref, at, mating,
-            play: {nearer: play?.nearer ?? 0, farther: play?.farther ?? 0, beside: play?.beside ?? 0, bend: play?.bend ?? 0},
-            bare: false, basis: orthoBasis(dir, ref), explicitRef: !!opens.ref};
-        }
-      }
+    const {chosen: s, face} = conn;
+    const doc = boardOf(s), defs = defsOf(s.project, s);
+    const {part: partId, said} = G.WaffleAssemblyCable.jointFor(conn), item = partId ? itemOf(s, partId) : null;
+    const st = said?.states;
+    if (st && st[0] && typeof st[1] === "number" && Number.isFinite(st[1])) {
+      const [opens, at, play] = st, tb = partToBoard(view, s, item);
+      const origin = tb.pt(opens.at), dir = norm(tb.vec(opens.dir));
+      const allPads = face.contacts.flatMap(c => padsByTerminal(s, c.ownerId, c.terminal));
+      const ref = opens.ref ? norm(tb.vec(opens.ref)) : padAxisOf(view, s, allPads);
+      const mating = add3(origin, scale(at, dir));
+      return {mode: "stated", instance: inst, face: faceId, part: partId, refName: item.ref || face.name, origin, dir, ref, at, mating,
+        play: {nearer: play?.nearer ?? 0, farther: play?.farther ?? 0, beside: play?.beside ?? 0, bend: play?.bend ?? 0},
+        bare: false, basis: orthoBasis(dir, ref), explicitRef: !!opens.ref};
     }
     // Check if all contacts on this interface are bare lands (free pads, contact.land, unfitted, or mechanical componentKind === 3).
     const allBare = face.contacts.length > 0 && face.contacts.every(c => {
@@ -521,6 +500,14 @@ globalThis.WaffleAssemblyFit = (() => {
     const T = C.mul4(C.mul4(innerBase, Tfolded), invertRigid(inner));
     const minePt = point(inner, datumOf(view, s, pairs[0].own.pads)), onPt = point(innerBase, datumOf(view, under, pairs[0].on.pads));
     return {datum: end.as?.contact ?? end.contact, on: {instance: base, contact: stood.as?.contact ?? stood.contact}, at: sub(point(T, minePt), onPt).map(v => round(v, 6)), turn: turnOf(T)};
+  }
+  // A position belongs to every variant. One that the connection gives in this variant only, or where the variant has its own, is stored for it alone.
+  function seating(product, children, id, {instance, height, variant = null}) {
+    const pose = seat(product, children, id, {instance, height, variant}), same = () => {
+      try { return G.WaffleRevisionStore.canon(seat(product, children, id, {instance, height})) === G.WaffleRevisionStore.canon(pose); }
+      catch { return false; } // silent: probe. The connection gives no position in the base design.
+    };
+    return variant === null || !product["assembly." + instance].choices?.[variant]?.pose && same() ? {op: "place", instance, pose} : {op: "choose", id: instance, variant, values: {pose}};
   }
   // The turn and shift in the plane that lay one pad of each contact over one of its partner's: list is [pads, partner's pads] of
   // each, a pad {p: [x, y]}. off: what is left between them, squared. rest: the same for every pad, which tells the place where
@@ -1182,9 +1169,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const view = open(product, children, {variant}), at = S.open(product, children, {variant}).connector(end);
     if (!at) return null;
     const {instance, chosen, stated, face} = at, s = view.at.get(instance), doc = boardOf(s), defs = defsOf(s.project);
-    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId
-      ?? stated.find(x => x.own && x.face === face.id && x.statement?.kind === "joint")?.statement.part
-      ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+    const {part, said} = G.WaffleAssemblyCable.jointFor(at), partId = part ?? face.contacts.find(c => c.terminal !== undefined)?.ownerId;
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
     if (!item) {
@@ -1195,8 +1180,8 @@ globalThis.WaffleAssemblyFit = (() => {
         source: "Bare land on the board face", note: "Confirm with the user before saving; never used automatically."};
     }
     const about = chosen.contacts.part(partId), seen = G.WaffleAssemblyCable.seenOf(about);
-    const prior = stated.find(({statement: st}) => st.kind === "joint" && G.WaffleRevisionStore.canon(st.seen) === G.WaffleRevisionStore.canon(seen));
-    if (prior) return {proposal: true, part: partId, ref: item.ref || face.name, seen, states: JSON.parse(JSON.stringify(prior.statement.states)),
+    const alike = stated.filter(({statement: st}) => st.kind === "joint" && G.WaffleRevisionStore.canon(st.seen) === G.WaffleRevisionStore.canon(seen)), prior = said ?? (alike.find(x => x.statement.part === partId) ?? alike[0])?.statement;
+    if (prior) return {proposal: true, part: partId, ref: item.ref || face.name, seen, states: JSON.parse(JSON.stringify(prior.states)),
       source: "Said before for the same part in this product", note: "Confirm with the user before saving; never used automatically."};
     // Inspect part's 3D body and footprint in part-local 3D coordinates (X right, Y up, Z away from board copper).
     const def = defs.get(item.def), localPads = about.pads.map(([, x, y]) => [x, -y]);
@@ -1445,6 +1430,6 @@ globalThis.WaffleAssemblyFit = (() => {
     return {parts, folded: isFolded, color: model.board.color, thickness: model.board.thickness, hasEnclosure: !!enc};
   }
 
-  return Object.freeze({poses, seat, clearance, cables, cableBodies, cableMeshes, partBodies, meshes, evaluateJoint, proposeJoint});
+  return Object.freeze({poses, seat, seating, clearance, cables, cableBodies, cableMeshes, partBodies, meshes, evaluateJoint, proposeJoint});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;

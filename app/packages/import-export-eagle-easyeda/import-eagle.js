@@ -640,7 +640,7 @@ globalThis.WaffleEagleImport = (() => {
       const hits = touched(doc, at), other = hits.find(n => n.toUpperCase() !== upper);
       if (other) {
         evidence?.use(inst, null, "Power pin " + pin + " is on no net, so Eagle joins it to " + net + ", but net " + other + " touches it there; the join would merge the two nets, so it is left out; review the connection.");
-        notes.add("Unwired power pins that another net touches are not joined; the Import Report lists them for review");
+        notes.add("Unwired power pins that another net touches are not joined; the import report lists them for review");
         continue;
       }
       if (hits.length) continue;
@@ -660,7 +660,7 @@ globalThis.WaffleEagleImport = (() => {
         if (!power.length) continue;
         evidence?.use(sourcePart, null, "Gate " + g.attrs.name + (g.attrs.addlevel ? " (add level " + g.attrs.addlevel + ")" : "") + " is not placed; Eagle joins its power pins " +
           power.join(", ") + " to the nets named after them, and the schematic does not show those connections; review them.");
-        notes.add("Power pins of gates that are not placed have no schematic connection; the Import Report lists them for review");
+        notes.add("Power pins of gates that are not placed have no schematic connection; the import report lists them for review");
       }
     }
     if (sheets.length > 1) notes.add("Each Eagle sheet became a schematic document. Nets join across sheets by name");
@@ -1145,9 +1145,9 @@ globalThis.WaffleEagleImport = (() => {
     const stack = stackOf(dr, [1, ...inner, 16]);
     if (stack) {
       doc.stackup = stack;
-      notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer Stack Manager");
+      notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer stack manager");
       if (evidence) for (const key of ["mtCopper", "mtIsolate"]) evidence.use(ruleSources.get(key), null, "The thicknesses of the copper layers in use are kept in the layer stack.");
-    } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
+    } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer stack manager");
     own.name(doc);
     for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "Eagle")) notes.add(n);
     // Pour the signal polygons on first inspection (WafflePolygonPour.adopt), so they count for connectivity.

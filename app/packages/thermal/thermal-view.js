@@ -98,8 +98,8 @@ globalThis.WaffleThermalView = (() => {
         const tabs = WaffleUIKit.tabs([["map", "Temperature rise map"], ["current", "Current capacity (IPC-2152)"]],
           {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
-        const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
-        const status = WaffleUIKit.statusLine("Steady-state thermal estimate");
+        const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in messages");
+        const status = WaffleUIKit.statusLine("Steady-state estimate");
         status.setAttribute("aria-live", "polite");
         footStart.append(msgBtn, status);
         const footEnd = el("div", null, "ui-split-foot-end");
@@ -447,12 +447,12 @@ globalThis.WaffleThermalView = (() => {
     const M = globalThis.WaffleMessages, R = state.check;
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
-    const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + Waffle.units.told(v, "detail", H.units()), document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
-    list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
-    list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
-    if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
+    const list = R.res.violations.map(v => ({class: v.severity, source: "Current capacity", text: v.title + ": " + Waffle.units.told(v, "detail", H.units()), document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
+    list.unshift(...notSolvedMessage(R.res.summary, "Current capacity", name, R.docId));
+    list.push({class: "Info", source: "Current capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
+    if (show) M.show(H.messageContext?.(), {title: "Current capacity", group: "Current capacity", messages: list, focus: true}); else M.set("Current capacity", list);
   }
-  // Design › Rules › Current Capacity: the Rules editor, opened on that rule type.
+  // Design › Design rules › Current Capacity: the Rules editor, opened on that rule type.
   function rulesEditor() {
     if (!board()) { H.info("Open a board layout first."); return; }
     H.act("rules");
@@ -483,7 +483,7 @@ globalThis.WaffleThermalView = (() => {
     const held = WaffleProjectSession.capture(H, {document: true});
     const ext = globalThis.WaffleExtensions;
     if (!ext?.execute) {
-      say("SPICE extension is not loaded. Run a transient simulation in Tools › SPICE simulation first.", "warn");
+      say("SPICE extension is not loaded. Run a transient simulation in Design › Simulate first.", "warn");
       return;
     }
     try {

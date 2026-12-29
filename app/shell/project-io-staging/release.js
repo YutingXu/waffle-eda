@@ -30,7 +30,7 @@
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleRelease = (() => {
   const VERSION = 1, MAX_RECORDS = 200, MAX_FILES = 2000;
-  const J = () => globalThis.WaffleOutputJobs || fail("Release needs output-jobs.js.");
+  const J = () => globalThis.WaffleOutputJobs || fail("The output jobs module is not loaded.");
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };
@@ -177,7 +177,7 @@ globalThis.WaffleRelease = (() => {
     const items = [...errors, ...warns].map(m => ({finding: findingOf("erc", m), text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
     return check("erc", "Electrical rules (ERC)", errors.length ? "fail" : warns.length ? "warn" : "pass",
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
-      items, {action: "compile", label: "Open Messages"});
+      items, {action: "compile", label: "Open messages"});
   }
   function bomCheck(project, selected, tgts) {
     const {set} = selected;
@@ -250,7 +250,7 @@ globalThis.WaffleRelease = (() => {
     if (g.dirty) items.push({text: "The saved project differs from Git commit " + String(g.commit || "").slice(0, 10) + ".", level: "fail", target: null});
     if (g.conflicted) items.push({text: "The project has unresolved merge conflicts.", level: "fail", target: null});
     return check("git", "Saved and committed", items.length ? "fail" : "pass", items.length ? items.map(i => i.text).join(" ") : "Committed at " + String(g.commit || "").slice(0, 10) + (g.branch ? " on " + g.branch : "") + ".", items,
-      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open History"} : null);
+      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open history"} : null);
   }
   function outputsCheck(set) {
     const K = J().KINDS, items = [];
@@ -799,7 +799,7 @@ globalThis.WaffleRelease = (() => {
     const p = h.project();
     const setOf = () => {
       let set = J().resolve(p, a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."), a);
-      if (a.package) set = {...set, package: a.package === "vendor" ? {mode: "vendor", vendor: a.vendor || set.package?.vendor || "JLCPCB"} : {mode: a.package}, zip: a.package === "zip"};
+      if (a.package || a.vendor) set = J().repack(set, a.package || set.package.mode, a.vendor);
       if (a.board != null) set.board = h.board(p, a.board).id;
       return set;
     };

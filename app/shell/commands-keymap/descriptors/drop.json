@@ -1,11 +1,11 @@
 {
   "feature": "drop",
-  "title": "Drag and Drop",
+  "title": "Drag and drop",
   "mcpAdapter": true,
   "commands": [
     {
       "id": "inspect",
-      "title": "Inspect Drop",
+      "title": "Inspect drop",
       "kind": "read",
       "properties": {
         "source": {
@@ -118,7 +118,7 @@
     },
     {
       "id": "open-design",
-      "title": "Open Dropped Design",
+      "title": "Open dropped design",
       "kind": "read",
       "properties": {
         "files": {
@@ -141,7 +141,7 @@
     },
     {
       "id": "place-library",
-      "title": "Place Library Component",
+      "title": "Place library component",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -174,7 +174,7 @@
     },
     {
       "id": "scope-rule",
-      "title": "Scope Rule to Net",
+      "title": "Scope rule to net",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -209,7 +209,7 @@
     },
     {
       "id": "resolve-result",
-      "title": "Resolve Dropped Result",
+      "title": "Resolve dropped result",
       "kind": "read",
       "properties": {
         "documentId": {
@@ -245,7 +245,7 @@
     },
     {
       "id": "export-bom",
-      "title": "Export Dropped BOM",
+      "title": "Export dropped BOM",
       "kind": "output",
       "properties": {
         "view": {
@@ -270,7 +270,7 @@
     },
     {
       "id": "export-frame",
-      "title": "Export Dropped Frame",
+      "title": "Export dropped frame",
       "kind": "output",
       "properties": {
         "documentId": {
@@ -302,7 +302,7 @@
     },
     {
       "id": "export-selection",
-      "title": "Export Dragged Selection",
+      "title": "Export dragged selection",
       "kind": "output",
       "properties": {
         "documentId": {
@@ -350,7 +350,7 @@
     },
     {
       "id": "attach-model",
-      "title": "Attach Dropped STEP Model",
+      "title": "Attach dropped STEP model",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -389,7 +389,7 @@
     },
     {
       "id": "import-table",
-      "title": "Append Dropped CSV to Table",
+      "title": "Append dropped CSV to table",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -428,7 +428,7 @@
     },
     {
       "id": "bind-calculation",
-      "title": "Bind Calculation to Dropped Part Field",
+      "title": "Bind calculation to dropped part field",
       "kind": "edit",
       "properties": {
         "documentId": {

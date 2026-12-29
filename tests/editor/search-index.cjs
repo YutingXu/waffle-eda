@@ -512,9 +512,8 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     assert.ok(steps >= 1, "generous idle slice advances the generator");
   } finally { globalThis.WaffleIdle = origIdle; }
 }
-// Palette reopen source caching: reopening with unchanged state performs 0 IX.setGroup calls,
-// command-mode open defers files/settings, and keymap, doc-kind, alias, file, unit/grid and usage
-// changes invalidate immediately with exact parity against an uncached rebuild.
+// Palette reopen: a reopening with unchanged state indexes nothing, command-mode open defers files/settings,
+// and a change to any source, told or not, is in the next opening.
 {
   const p = WaffleParts.example();
   const pcbDoc = p.documents.find(d => d.kind === "pcb");
@@ -554,8 +553,10 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     querySelectorAll: () => [],
     addEventListener() {}, close() { this.open = false; }
   };
+  // A source that tells nobody of its changes, as the macros and the names of the sheets are.
+  let quiet = [];
   const builtinEntriesFn = ctx => ctx.kind === "pcb"
-    ? [{key: "insert:pcb-tune", kind: "command", label: "Tune track length", detail: "Routing", run() {}}]
+    ? [...quiet.map(([id, label]) => ({key: "insert:macro-" + id, kind: "command", label, detail: "Run on selection", run() {}})), {key: "insert:pcb-tune", kind: "command", label: "Tune track length", detail: "Routing", run() {}}]
     : [{key: "insert:sch-port", kind: "insert", label: "Port", detail: "Schematic", run() {}}];
   const personalEntriesFn = ctx => [
     ...quicklinksArr.map(l => ({key: "personal:quicklink:" + l.id, kind: "command", label: l.name, detail: "example.invalid", run() {}})),
@@ -587,7 +588,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     on(prefix, fn) { prefListeners.push([prefix, fn]); return () => {}; }
   };
   const emitPref = key => { for (const [pre, fn] of prefListeners) if (key.startsWith(pre)) fn({key}); };
-  globalThis.WafflePalettePersonal = {aliases: k => aliasesObj[k] || [], entries: personalEntriesFn};
+  globalThis.WafflePalettePersonal = {allAliases: () => new Map(Object.entries(aliasesObj)), entries: personalEntriesFn};
   globalThis.requestAnimationFrame = () => 0;
   globalThis.cancelAnimationFrame = () => {};
   globalThis.WaffleIdle = {afterFrame(fn) { deferredCallbacks.push(fn); }, idle: () => 0, cancel() {}};
@@ -599,9 +600,9 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     unreg.push(P.registerProvider("sheet-widgets", widgetProviderFn));
     P.startIndex();
     const ix = P.index();
-    const setCalls = [];
+    const setCalls = []; // the sources whose records an opening wrote
     const origSetGroup = ix.setGroup;
-    ix.setGroup = (name, list) => { setCalls.push(name); return origSetGroup(name, list); };
+    ix.setGroup = (name, list) => { const was = ix.version(); origSetGroup(name, list); if (ix.version() !== was) setCalls.push(name); };
     const openMode = (mode, text = "") => {
       deferredCallbacks.length = 0;
       fakeDialog.open = true;
@@ -633,15 +634,20 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     setCalls.length = 0;
     openMode(">");
     flushDeferred();
-    assert.deepEqual(setCalls, [], "unchanged command-mode reopen with saved aliases/quicklinks performs 0 IX.setGroup calls");
+    assert.deepEqual(setCalls, [], "unchanged command-mode reopen with saved aliases/quicklinks indexes nothing");
     assert.deepEqual(rendered.map(e => e.key), firstKeys, "cached reopen matches initial results");
     P.close(false);
 
     // 3. Keymap/command invalidation refreshes commands immediately.
     setCalls.length = 0;
-    P.invalidateCommands();
-    openMode(">");
-    assert.ok(setCalls.includes("commands"), "invalidateCommands forces command re-index");
+    const late = WaffleKeymap.registerCommand({id: "test.late", title: "Late arrival", category: "View", run() {}});
+    openMode(">", "Late arrival");
+    assert.deepEqual(setCalls, ["commands"], "a command registered late is indexed");
+    assert.equal(rendered[0]?.key, "cmd:test.late", "a command registered late is found");
+    P.close(false);
+    late.dispose();
+    openMode(">", "Late arrival");
+    assert.ok(!rendered.some(e => e.key === "cmd:test.late"), "a command taken away is no longer offered");
     P.close(false);
 
     // 4. Direct WafflePrefs 'search.' edit invalidates commands and personal provider immediately.
@@ -653,10 +659,10 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     assert.equal(rendered[0]?.key, "cmd:route", "new personal alias ranks the aliased command first");
     P.close(false);
 
-    // 5. All-mode reopen with unchanged state performs 0 IX.setGroup calls.
+    // 5. All-mode reopen with unchanged state indexes nothing.
     setCalls.length = 0;
     openMode("", "Alpha");
-    assert.deepEqual(setCalls, [], "unchanged All-mode reopen performs 0 IX.setGroup calls");
+    assert.deepEqual(setCalls, [], "unchanged All-mode reopen indexes nothing");
     assert.ok(rendered.some(e => e.key === "file:/tmp/Alpha.waffle"), "recent file appears in All mode");
     P.close(false);
 
@@ -694,7 +700,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     P.close(false);
 
     // 8. PCB '>' -> Schematic '>': stale PCB builtin commands are purged immediately on command-mode open,
-    //    and a second unchanged Schematic '>' reopen performs 0 IX.setGroup calls.
+    //    and a second unchanged Schematic '>' reopen indexes nothing.
     mockHost.selectDocument(schDoc.id);
     setCalls.length = 0;
     openMode(">", "Tune track length");
@@ -704,7 +710,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
 
     setCalls.length = 0;
     openMode(">");
-    assert.deepEqual(setCalls, [], "second unchanged Schematic command-mode reopen performs 0 IX.setGroup calls");
+    assert.deepEqual(setCalls, [], "second unchanged Schematic command-mode reopen indexes nothing");
     P.close(false);
 
     // 9. Multi-sheet sheet-widgets provider invalidation (Sheet 1 -> Sheet 2, same kind 'schematic'):
@@ -718,7 +724,6 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     mockHost.selectDocument(schDoc2.id);
     setCalls.length = 0;
     openMode("", "Checklist widget");
-    assert.ok(setCalls.includes("provider:sheet-widgets"), "switching Schematic Sheet 1 -> Sheet 2 invalidates provider:sheet-widgets");
     const w2 = rendered.find(e => e.key === "insert:widget-checklist");
     assert.ok(w2, "sheet widget indexed on Sheet 2");
     assert.equal(w2.run(), schDoc2.id, "sheet widget executes against Sheet 2 without stale capture error");
@@ -726,10 +731,28 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
 
     setCalls.length = 0;
     openMode("", "Checklist widget");
-    assert.deepEqual(setCalls, [], "unchanged Sheet 2 reopen performs 0 IX.setGroup calls");
+    assert.deepEqual(setCalls, [], "unchanged Sheet 2 reopen indexes nothing");
     P.close(false);
 
-    // 10. Usage cache invalidates immediately on remember().
+    // 10. A source that changes without a word: new, renamed and deleted rows, and rows that swap names.
+    mockHost.selectDocument(pcbDoc.id);
+    for (const next of [[["a", "Sweep vias"]], [["a", "Sweep vias twice"]], [["a", "Sweep vias twice"], ["b", "Count pads"]],
+      [["a", "Count pads"], ["b", "Sweep vias twice"]], [["b", "Sweep vias twice"]], []]) {
+      quiet = next;
+      openMode(">");
+      flushDeferred();
+      const offered = ix.source("provider:builtin").filter(e => e.key.startsWith("insert:macro-")).map(e => [e.key.slice(13), e.label]);
+      assert.deepEqual(offered, next, "an opening offers the source as it is now");
+      P.close(false);
+      for (const label of ["Sweep vias", "Sweep vias twice", "Count pads"]) {
+        openMode(">", label);
+        assert.deepEqual(rendered.filter(e => e.label === label && e.detail === "Run on selection").map(e => e.key.slice(13)),
+          next.filter(row => row[1] === label).map(row => row[0]), "searching finds " + label + " only while it is there");
+        P.close(false);
+      }
+    }
+
+    // 11. Usage cache invalidates immediately on remember().
     const pick = P.entries(">").find(e => e.key === "cmd:fit");
     assert.ok(pick);
     P.remember(pick.key);
@@ -754,7 +777,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   }
 }
 // Quick-open typing on a 25.6k-object board + 62 documents stays well under 50 ms synchronously,
-// and object previews forward netBox/netIds/viewQuery to avoid full-board rescans in scene previews.
+// and object previews forward netBox/viewQuery to avoid full-board rescans in scene previews.
 {
   const stressProj = Waffle.project("Stress quick-open", WaffleParts.catalogue);
   const oldBoard = stressProj.documents.find(x => x.kind === "pcb");

@@ -69,7 +69,7 @@ async function dockBeta(browser) {
         headOverflow: head.scrollWidth - head.clientWidth, gridOverflow: panel.querySelector(".msg-grid").scrollWidth - panel.querySelector(".msg-grid").clientWidth,
         outside: [], clipped: [], narrowText: [], actionsShown: [], more: visible(panel.querySelector(".msg-more"))};
       // Every visible control and cell sits inside the panel.
-      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head :is(.msg-filter,.msg-counter), tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
+      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head :is(.msg-tab,.msg-counter), tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
         if (!visible(n)) continue;
         const r = n.getBoundingClientRect(); if (!r.width) continue;
         if (r.left < box.left - .5 || r.right > box.right + .5) out.outside.push((n.className.baseVal ?? n.className) + " " + Math.round(r.left) + "–" + Math.round(r.right));
@@ -80,10 +80,10 @@ async function dockBeta(browser) {
         if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow !== "ellipsis") out.clipped.push(n.className + ": " + n.textContent.slice(0, 30));
       }
       for (const td of panel.querySelectorAll("tbody tr[data-no] td.msg-col-text")) if (td.getBoundingClientRect().width < 200) out.narrowText.push(Math.round(td.getBoundingClientRect().width));
-      for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close,.msg-filter), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
+      for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
       const row = panel.querySelector("tbody tr[data-no]"), meta = row && [...row.querySelectorAll(".msg-col-class > span, .msg-col-document, .msg-col-source")].map(n => n.getBoundingClientRect().top);
       out.twoLines = !!meta && meta.every(t => t > row.querySelector(".msg-col-text").getBoundingClientRect().bottom - 1);
-      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
+      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter:not([hidden])")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
       return out;
     });
     assert.ok(narrow.width < 400, "Messages sits in the right side dock: " + narrow.width);
@@ -93,7 +93,7 @@ async function dockBeta(browser) {
     assert.deepEqual(narrow.clipped, [], "nothing is clipped without an ellipsis");
     assert.deepEqual(narrow.narrowText, [], "the message line keeps the panel's width");
     assert.ok(narrow.twoLines, "class, document and source sit on the second line");
-    assert.deepEqual(narrow.counters, [true, true, true, true], "the four severity counters are visible");
+    assert.deepEqual(narrow.counters, [true, true, true, true], "the log's four counters are visible");
     assert.deepEqual(narrow.actionsShown, [], "the toolbar actions moved into ⋯");
     assert.ok(narrow.more, "the ⋯ menu button is visible");
     await page.locator(".msg-panel .msg-more").click();

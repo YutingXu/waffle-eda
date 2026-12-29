@@ -3,7 +3,11 @@ if (!globalThis.WaffleTrace && typeof require === "function") require("../trace/
 // Long calculations as jobs (app/kernel/jobs/jobs.js): pure state machine for WaffleJobHost & runNow.
 globalThis.WaffleJobs = (() => {
   const T = globalThis.WaffleTrace, works = new Map(), kinds = new Map(), jobs = new Map();
-  const register = (map, def) => { if (map.has(def.id)) throw Error(def.id + " is registered twice."); map.set(def.id, Object.freeze({...def})); };
+  // A script that runs again, as after a load that failed (lazy.js), registers the same with what it did not have before
+  // (a worker of the script that failed): its last run counts.
+  const text = value => JSON.stringify(value, (key, v) => typeof v === "function" ? String(v) : v);
+  const again = (was, def) => Object.keys(was).every(key => was[key] == null || text(was[key]) === text(def[key]));
+  const register = (map, def) => { if (map.has(def.id) && !again(map.get(def.id), def)) throw Error(def.id + " is registered twice."); map.set(def.id, Object.freeze({...def})); };
   const find = (map, id) => { if (!map.has(id)) throw Error(id + " is not registered."); return map.get(id); };
   const end = (job, state, res) => { jobs.delete(job.id); if (job.request) T.close(job.request.id, state); T.close(job.id, state); return {do: "end", id: job.id, state, revision: job.revision, ...res}; };
   const fail = (job, error) => end(job, "failed", {error});

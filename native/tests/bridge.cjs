@@ -10,7 +10,7 @@ const vm = require("node:vm");
 // format of translators.json) and, after "!", endings in a script that are not of a file it saves.
 const root = path.join(__dirname, "../.."), member = ".waffle .wsch .wpcb .wdraw .wpanel .wlib .wblock";
 const namedElsewhere = {
-  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js",
+  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js !.port",
   "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
   "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
   "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
@@ -60,7 +60,7 @@ function exportTypes() {
 // pick the types of import-types.json, no more and no fewer, and open the import formats of translators.json. Listed here
 // is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
 const askedElsewhere = {
-  "runtime/atrium-api.js":{"ext":"", 'accept.length ? accept : [".txt"]':".txt"}, "extension-host/extensions.js":{"accept":""},
+  "runtime/atrium-api.js":{"S.ext":"", "exts":".txt", "S":""}, "extension-host/extensions.js":{"accept":""},
   "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
   "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
   "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}
@@ -110,7 +110,8 @@ function importTypes() {
     "workbench/context-menu.js":[...members, ...registry.list("import").filter(row => row.group === "design").flatMap(row => row.extensions)],
     "workbench/editor.js":[] // openFilePicker passes its caller's list on.
   };
-  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/g;
+  // (H.open({init, …}) opens a worker's session: that H is WaffleJobHost.)
+  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\((?!\{init:)[^)\n]/g;
   const openers = Array.from(scripts(/openFilePicker|\.open\b/)).flatMap(([file, code]) => Array.from(code.matchAll(opener), () => file.split("/").slice(-2).join("/")));
   assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each ask that names designs to open is listed here");
   const formats = [...members, ...globalThis.WaffleTranslatorTable.filter(row => row.import).flatMap(row => row.extensions)];
@@ -321,7 +322,7 @@ async function main() {
   reply({name:"parts.atrlib",path:"/libs/parts.atrlib",text:'{"defs":[]}'});
   const reloaded=await reread;assert.equal(reloaded.path,"/libs/parts.atrlib");assert.equal(await reloaded.text(),'{"defs":[]}');
   console.log("Passed native folder leases, private draft checks, recent files and library reload requests.");
-  // Preferences › External Tools: the tool id travels as toolId; the request id is always the bridge's
+  // Preferences › External tools: the tool id travels as toolId; the request id is always the bridge's
   // own number (a payload "id" once overwrote it, so Choose…, Use <path> and Forget never completed).
   const ids=new Set(calls.map(c=>c.id));
   const forgot=host.externalToolForget("kicad-cli");

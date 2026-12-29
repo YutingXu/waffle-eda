@@ -177,7 +177,7 @@ globalThis.waffleUiProbe = async function(options = {}) {
   K.publish(d.id, "drc", findings, v => WaffleDRCFindings.fromDRC(v, d.id));
   const listed = () => {checks.messagesListed = M.view() === "problems" ? M.problems().length : 0; if (checks.messagesListed !== 5000) throw Error("Messages lists " + checks.messagesListed + " findings, not the 5,000 of this check.");};
   for (let r = 0; r < 4 * REPS; r++) {
-    await sample("messages-show-5k", () => M.show(ctx, {title: "Design Rule Check", group: "DRC"}));
+    await sample("messages-show-5k", () => M.show(ctx, {title: "Design rule check", group: "DRC"}));
     await settle(30);
     if (r < 3) {await sample("messages-close", () => M.close()); await settle(20);}
   }

@@ -273,7 +273,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     if (!crossed.size) return [...over];
     const boolean = overlay();
-    if (!boolean) throw Error("Overlapping copper pours cannot be ordered because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
+    if (!boolean) throw Error("Overlapping copper pours cannot be ordered because the pour engine is not loaded. No outputs were made.");
     // Copper counts where it is wide enough to hold the corners of a square of that width, however long the rest
     // is. An area above the width times the perimeter proves such a place without the second overlay.
     const corners = [[0, 0], [ERASED_WIDTH, 0], [0, ERASED_WIDTH], [ERASED_WIDTH, ERASED_WIDTH]];
@@ -381,10 +381,10 @@ globalThis.WaffleFabOutputs = (() => {
     const engine = stored.some(r => r.polygon != null) || (doc.items || []).some(i => i.kind === "polygon" && !i.shelved && !i.cutout);
     if (!stored.length && !engine) return {state: "none", regions: [], filled: [], pending: [], imported: null};
     if (!globalThis.WafflePCBPours || engine)
-      throw Error("The copper pours cannot be checked or filled because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
+      throw Error("The copper pours cannot be checked or filled because the pour engine is not loaded. No outputs were made.");
     return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: imported(stored.filter(r => r.polygon == null).length)};
   }
-  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No Net") + " on " + (p?.layer || "?")); };
+  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No net") + " on " + (p?.layer || "?")); };
   // Which copper data the outputs use, for the readme and the dialog.
   function copperText(model) {
     const c = model.copper, n = model.pourRegions, out = [];
@@ -916,7 +916,7 @@ globalThis.WaffleFabOutputs = (() => {
       for (const [k, n] of off) {
         const [from, to] = k.split("|");
         layerIssues.push({kind: "drillPair", from, to, count: n, action: "flagged"});
-        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer Stack Manager > Drill Pairs). They have their own drill file; define the pair or change the vias.", n);
+        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer stack manager › Via types). They have their own drill file; define the pair or change the vias.", n);
       }
     }
     if (options?.strictLayers) enforceLayers(layerIssues);
@@ -2458,13 +2458,13 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "pnp") return pickPlace(model, p.options, prepared);
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
     if (file.kind === "components") {
-      if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files (gerber-components.js) are not available in this build.");
+      if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files are not available in this build.");
       const r = WaffleGerberComponents.generate(model, p, file, prepared);
       if (r.warnings?.length && p) (p.extraWarnings ??= []).push(...r.warnings);
       return r;
     }
     if (file.kind === "ipc356") {
-      if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
+      if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export is not available in this build.");
       const r = WaffleIPC356.build(model.project, model.doc, {...p.options, model});
       const c = WaffleIPC356.check(r.content);
       if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
@@ -2501,7 +2501,7 @@ globalThis.WaffleFabOutputs = (() => {
   // ---------------------------------------------------------------------------
   // Dialog
   const remembered = new WeakMap();
-  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit > Origin)" : "Board origin, else lower-left corner"],
+  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit › Origin)" : "Board origin, else lower-left corner"],
     ["outline", "Board lower-left corner"], ["absolute", "Design origin (absolute)"]];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   async function open(ctx) {
@@ -2688,9 +2688,9 @@ globalThis.WaffleFabOutputs = (() => {
       const numeric = (key, input) => change(() => { const v = U.toMm(Number(input.value), unit); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say(U.sentence(["Enter an expansion between ", U.length(-1, undefined, "#"), " and ", 1, "."], unit)); });
       mask.onchange = numeric("maskExpansion", mask); paste.onchange = numeric("pasteExpansion", paste);
       const masks = [];
-      if (model.expansionRules) masks.push(row("Override rules", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
+      if (model.expansionRules) masks.push(row("Override rule expansions", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
         "Use the values below instead of the solder mask and paste mask rules. Pad and via overrides still apply."));
-      masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rules." : "Common default 0.1016 mm (4 mil)."),
+      masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rule expansions." : "Common default 0.1016 mm (4 mil)."),
         row("Tent vias", check(options.tentVias, "Tent vias", change(t => { options.tentVias = t.checked; })), "No mask openings over vias."), row("Paste expansion", pasteBox));
       panel.gerber.replaceChildren(K.section("Files and format", {}, ...files), K.section("Layers to plot", {}, layers, ...copperText(model).map(line => el("p", line, "ui-section-note"))), K.section("Solder mask and paste", {}, ...masks),
         K.section("Bare-board test", {}, row("IPC-D-356 test netlist", check(!!options.ipc356, "IPC-D-356 test netlist", change(t => { options.ipc356 = t.checked; })),

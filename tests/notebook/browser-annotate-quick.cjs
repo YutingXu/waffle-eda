@@ -23,37 +23,15 @@ module.exports = async function run(browser) {
       };
     });
 
-    // 1. Submenu visibility: hidden on PCB, visible on Schematic with exact items.
-    await page.evaluate(id => WaffleNavHost.selectDocument(id), ids.pcb);
-    await page.waitForFunction(id => WaffleNavHost.currentId() === id, ids.pcb);
-    const pcbSubHidden = await page.evaluate(() => {
-      const sub = document.getElementById("sub-tools-annotation");
-      return !sub || sub.hidden || getComputedStyle(sub).display === "none";
-    });
-    assert.equal(pcbSubHidden, true, "Tools › Annotation submenu is hidden on PCB");
-
-    await page.evaluate(id => WaffleNavHost.selectDocument(id), ids.sch);
-    await page.waitForFunction(id => WaffleNavHost.currentId() === id, ids.sch);
-    const schSub = await page.evaluate(() => {
-      const sub = document.getElementById("sub-tools-annotation");
-      const items = [...sub.querySelectorAll('.submenu-items [data-action]')].map(b => ({
-        action: b.dataset.action,
-        label: WaffleNavCommon.menuLabel(b)
-      }));
-      return {
-        hidden: sub.hidden || getComputedStyle(sub).display === "none",
-        trigger: WaffleNavCommon.menuLabel(sub.querySelector(".submenu-trigger")),
-        items
-      };
-    });
-    assert.equal(schSub.hidden, false, "Tools › Annotation submenu is visible on Schematic");
-    assert.equal(schSub.trigger, "Annotation");
-    assert.deepEqual(schSub.items, [
-      { action: "annotate", label: "Annotate schematics…" },
-      { action: "annotate-quiet", label: "Annotate schematics quietly" },
-      { action: "annotate-force", label: "Force annotate all schematics" },
-      { action: "annotate-reset", label: "Reset schematic designators" }
-    ]);
+    // 1. Tools › Annotation shows the rows of the document in front.
+    const rows = async id => {
+      await page.evaluate(to => WaffleNavHost.selectDocument(to), id);
+      await page.waitForFunction(to => WaffleNavHost.currentId() === to, id);
+      return page.evaluate(() => [...document.querySelectorAll("#sub-tools-annotation .submenu-items [data-action]")].filter(b => !b.hidden).map(b => WaffleNavCommon.menuLabel(b)));
+    };
+    const BOARD = "Board-level channel designators…";
+    assert.deepEqual(await rows(ids.pcb), ["Positional re-annotate PCB…", BOARD]);
+    assert.deepEqual(await rows(ids.sch), ["Annotate schematics…", "Annotate schematics quietly", "Force annotate all schematics", "Reset schematic designators", BOARD]);
 
     // 2. Menu click: Reset schematic designators leaves PCB untouched, shows toast, and single Undo reverts.
     const boardBeforeReset = await page.evaluate(() =>

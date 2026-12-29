@@ -84,7 +84,7 @@ async function run() {
     let page = await open();
     const selectPreset = async () => {
       await menu(page, "design", "fab-preset");
-      const dialog = page.locator("dialog.fps-dialog[open]");
+      const dialog = page.locator("dialog.fab-profiles-dialog[open]");
       await dialog.getByRole("option").filter({hasText: /JLCPCB 4-layer \(/}).first().click();
       return dialog;
     };
@@ -110,16 +110,16 @@ async function run() {
       await menu(page, "design", "fabProfiles");
       const dialog = page.locator("dialog.fab-profiles-dialog[open]");
       await dialog.getByRole("option").filter({hasText: "OSH Park 2-layer"}).click();
-      await dialog.getByRole("button", {name: "Apply profile", exact: true}).click();
-      await dialog.getByRole("status").filter({hasText: /Applied\./}).waitFor();
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({state: "hidden"});
+      return dialog;
     };
-    await profile();
+    await (await profile()).getByRole("button", {name: "Apply profile", exact: true}).click();
+    await page.locator("dialog.fab-profiles-dialog[open]").waitFor({state: "hidden"});
     const profiled = await current(page);
     assertIds(profiled);
     assert.ok(profiled.some(([, key]) => key?.startsWith("fab-oshpark-2l-")));
-    await profile();
+    const same = await profile();
+    assert.equal(await same.getByRole("button", {name: "Applied", exact: true}).isDisabled(), true);
+    await same.getByRole("button", {name: "Cancel", exact: true}).click();
     assert.deepEqual(await current(page), profiled);
     await save(page, profiled);
 

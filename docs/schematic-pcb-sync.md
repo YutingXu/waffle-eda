@@ -1,6 +1,6 @@
 # Schematic ↔ PCB sync and support placement
 
-Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB from schematics** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
+Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB document** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
 
 ![The sync dialog](images/sync-dialog.png)
 
@@ -57,7 +57,7 @@ The check is cheap. When the editor is idle after an edit, Waffle takes a finger
 - **Moving a group.** Each group is labelled with its sheet name. Drag the label to move the whole group (one undo step). The label disappears once the group's parts are on the board.
 - **Rooms.** **Create a room per sheet** (remembered between sessions) adds a room around each group, as Altium does.
 - **Arranging inside the board.** **Arrange new parts inside the board** packs the parts inside the outline instead (off by default).
-- **The hint.** A small hint explains the groups the first time. It has a "Don't show again" box. **Sync settings › Show the grouping hint again** brings it back.
+- **The hint.** A small hint explains the groups the first time. It has a "Don’t show again" box. **Sync settings › Show the grouping hint again** brings it back.
 
 ## Place support components
 

@@ -21,7 +21,7 @@ if (!globalThis.WafflePartBody && typeof require === "function") require("./part
 globalThis.WaffleMCADStep = (() => {
   const G = globalThis, D2R = Math.PI / 180, Q = 1e3;
   const now = () => G.performance?.now ? performance.now() : Date.now();
-  const SI = () => G.WaffleSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader (step-import.js)."); })();
+  const SI = () => G.WaffleSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader."); })();
   function digest(text) {
     let a = 0x811c9dc5, b = 0x01000193 ^ text.length;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822519) + (b >>> 13); }
@@ -78,7 +78,7 @@ globalThis.WaffleMCADStep = (() => {
   // bends (o.t: one fold state only). -> {findings, incomplete: [{id, ref, reason}], ruled (held to
   // another gap by a rule, or exempt: gap null), gap, stats, ...}
   function clearance(project, doc, enc, o = {}) {
-    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
+    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module."); })();
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     return C.enclosureCheck(doc, defs, enc, {
       project, gap: o.gap, t: o.t, board: o.board, mode: o.mode, variant: o.variant, modelMesh: o.modelMesh
@@ -86,7 +86,7 @@ globalThis.WaffleMCADStep = (() => {
   }
   // Closed-solid containment test delegated to WaffleCollision3D's watertight 3-axis BVH test.
   function insideMesh(enc, p) {
-    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure containment test needs the 3D collision module (collision-3d.js)."); })();
+    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure containment test needs the 3D collision module."); })();
     if (!enc?.tris?.length) return false;
     const bvh = enc.bvh && enc.bvh.tris === enc.tris ? enc.bvh : (enc.bvh = C.buildBVH(enc.tris));
     return C.pointInsideBVH(bvh, p);

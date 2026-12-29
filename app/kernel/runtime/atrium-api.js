@@ -122,7 +122,7 @@ globalThis.WaffleAPI = (() => {
     "ui:widgets": "Render notebook widgets and update their own state on interaction",
     "ui:command": "Add commands, menu items, toolbar buttons, shortcuts and status items",
     "ui:decorations": "Draw read-only labels, probes and markers on the canvas (removed when it stops)",
-    "run:external": "Run programs you installed and choose in Preferences › External Tools (you approve each one)"
+    "run:external": "Run programs you installed and choose in Preferences › External tools (you approve each one)"
   });
   const PERMISSIONS = Object.freeze(Object.keys(PERMISSION_DESCRIPTIONS)), NETWORK_PERMISSION = /^network:(([a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?|localhost)$/;
   const isNetworkPermission = p => typeof p === "string" && NETWORK_PERMISSION.test(p), isManifestPermission = p => PERMISSIONS.includes(p) || isNetworkPermission(p);

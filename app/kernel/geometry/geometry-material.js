@@ -39,7 +39,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   const cutterIndex = bores => G.WaffleSpatial.create(Array.from(bores, bore => ({bore, box: cutterBounds(bore)})), e => e.box);
   const clip = (area, index, z) => !area.length || !z ? area : subtract(area, index.query(areaBox(area)).filter(({bore}) => overlapsZ(bore.z, z)));
   function datum(doc, defs) {
-    const S = Host.get("stackup"); if (!S) throw Error("WaffleStackup is required to resolve board geometry");
+    const S = Host.get("stackup"); if (!S) throw Error("The layer stack is required to resolve board geometry");
     const stored = S.stored(doc), stack = stored || S.derive(doc, defs), depths = S.layerDepths(stack);
     const diel = depths.filter(p => p.row.type === "Dielectric"), origin = diel.at(-1)?.end, top = diel[0]?.z;
     const resolved = (doc.stackup == null || !!stored) && origin > top, topCu = stack.layers.findIndex(S.isCopper);
@@ -130,7 +130,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   function visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose, substrate) {
     const via = pad.kind === "via", d = pad.drill; if (!(d > 0)) return;
-    const PCB = pcb(), VS = Host.get("viaStack"), at = PCB.padCenter(pad, parent); if (!VS && via) throw Error("WaffleViaStack is required to resolve via bores");
+    const PCB = pcb(), VS = Host.get("viaStack"), at = PCB.padCenter(pad, parent); if (!VS && via) throw Error("The via structures are required to resolve via bores");
     const plated = via || PCB.padPlated(pad, parent), through = [keys[0], keys.at(-1)];
     const authored = via || plated && WaffleLayers.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;
     const [from, to] = authored || [pad.fromLayer ?? through[0], pad.toLayer ?? through[1]], A = copper.get(from), B = copper.get(to);

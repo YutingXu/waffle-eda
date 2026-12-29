@@ -641,7 +641,7 @@ globalThis.WaffleSchPlace = (() => {
     power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
     put, transformItems, transformCommand, report, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
-// Edit › Auto-increment toggle, registered once the navigation host exists.
+// Place › Auto-increment on placement toggle, registered once the navigation host exists.
 globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {
   const on = WaffleSchPlace.toggleAutoIncrement();
   WaffleNavHost.info("Auto-increment on placement " + (on ? "on: designators and labels step after each click." : "off: each copy keeps the same name."));

@@ -4,9 +4,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Altium chords that need a tool of their own (lazy: lazy.js loads it on first use).
 //
-//   S T                  Select Touching Line: click two points; everything the line crosses is selected.
-//   S C                  Select Connection: the tracks and vias between two pads (it stops at pads).
-//   S P                  Select Physical Connection: all copper joined to the seed, through pads too.
+//   S T                  Select touching line: click two points; everything the line crosses is selected.
+//   S C                  Select connection: the tracks and vias between two pads (it stops at pads).
+//   S P                  Select physical connection: all copper joined to the seed, through pads too.
 //   Edit › Align › Align…  (E G A, A A on sheets) horizontal and vertical alignment, distribution,
 //                        fixed spacing and grid snap in one undo step. E G … mirrors the A … chords.
 //   Increase / Decrease Horizontal / Vertical Spacing (Edit › Align, boards): ± one grid step.
@@ -232,7 +232,7 @@ globalThis.WaffleAltiumTools = (() => {
 
   async function selectTouching() {
     const d = host.doc(); if (d.kind === "panel") return;
-    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
+    const a = await host.pickPoint("Select touching line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
     linePick = a;
     let b;
     try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.", {reads:true, moved:() => host.redraw()});}
@@ -243,7 +243,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
   async function selectConnection(physical) {
     if (host.only2D?.()) return;
-    const d = host.doc(), what = physical ? "Select Physical Connection" : "Select Connection";
+    const d = host.doc(), what = physical ? "Select physical connection" : "Select connection";
     if (d.kind !== "pcb") {info(what + " works on a board layout.[ On a sheet, {select-net} selects a net.]"); return;}
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";
     let seeds = host.selection().filter(id => usable(d.items.find(i => i.id === id) || {}));
@@ -342,13 +342,13 @@ globalThis.WaffleAltiumTools = (() => {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     if (!current()) return;
     let room = roomAt(d, host.defs(), host.selection(), null);
-    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels.", {focusMoved}); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
+    if (!room) {const p = await host.pickPoint("Auto route room: click inside a room. Escape cancels.", {focusMoved}); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
     const parts = roomParts(d, host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}
     host.select(parts);
     host.act("autoroute-component");
-    info("Auto Route Room " + (room.name || "") + ": " + plural(parts.length, "component") + " chosen. Press Route Component to start.");
+    info("Auto route room " + (room.name || "") + ": " + plural(parts.length, "component") + " chosen. Press Route component to start.");
   }
 
   // + / −: copper and non-copper layers. A route steps through the layers its rules allow.

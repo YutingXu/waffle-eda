@@ -10,7 +10,7 @@ globalThis.WaffleRevisions = (() => {
   // Bill of materials for a variant (and optionally a frozen revision): grouped lines. children, release and designs
   // are WaffleProjectSelection.resolve's.
   function bom(p, {variant, revision, children, release, designs} = {}) {
-    const B = G.WaffleBOM || fail("The bill of materials needs bom.js.");
+    const B = G.WaffleBOM || fail("The bill of materials module is not loaded.");
     const selected = G.WaffleProjectSelection.resolve({project: p, revision, variant}, {children, release, designs});
     const {clean} = G.Waffle.partParameters, natural = B.naturalCompare;
     // Order placements once, so equal designators and their occurrences don't depend on traversal.
@@ -40,7 +40,7 @@ globalThis.WaffleRevisions = (() => {
       return {rows, omitted: dnp.map(e => e.ref), unplaced: parts.filter(e => !on(e)).map(e => e.ref), unlisted};
     }
     for (const {project, path, variant: chosen, board} of selected) {
-      if (chosen && !G.WaffleVariants) fail("Assembly variants need variants.js.");
+      if (chosen && !G.WaffleVariants) fail("The variants module is not loaded.");
       let boards = reports.get(project);
       if (!boards) reports.set(project, boards = new Map());
       if (!boards.has(board)) boards.set(board, prepare(project, board));
@@ -117,7 +117,7 @@ globalThis.WaffleRevisions = (() => {
           lines: w.items, next_offset: w.next_offset, not_fitted: r.notFitted};
       }
       case "compare_revisions": {
-        const D = G.WaffleDiff || fail("Comparing revisions needs diff.js.");
+        const D = G.WaffleDiff || fail("The comparison module is not loaded.");
         const before = a.before, after = a.after || null;
         const working = isWorkingRef(p, before) || isWorkingRef(p, after) ? host.designFiles?.(p) : undefined;
         const c = compare(p, before, after, {working});
@@ -155,7 +155,7 @@ globalThis.WaffleRevisions = (() => {
       }
       case "set_revision_status": { const r = setStatus(p, a.revision, a.status); return {revision: r.letter, status: r.status}; }
       case "variant_edit": {
-        const V = G.WaffleVariants || fail("Variants need variants.js.");
+        const V = G.WaffleVariants || fail("The variants module is not loaded.");
         // Designators are resolved whatever the operation: one that names no component is refused, never ignored.
         const byRef = new Map();
         if (a.designators?.length) for (const row of V.rows(p)) {

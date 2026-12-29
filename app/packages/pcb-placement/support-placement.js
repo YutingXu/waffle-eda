@@ -30,7 +30,7 @@ if (!globalThis.WaffleRegionLimits && typeof require === "function") require("..
 globalThis.WaffleSupportPlace = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
-  const Draw = () => globalThis.WafflePCBDraw || fail("Support placement needs the board drawing module (pcb-draw.js) for keep-outs.");
+  const Draw = () => globalThis.WafflePCBDraw || fail("Support placement needs the board drawing module for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const snap = (v, g = 0.05) => r4(Math.round(v / g) * g);

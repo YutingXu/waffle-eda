@@ -5,6 +5,7 @@
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/kernel/model/model.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");

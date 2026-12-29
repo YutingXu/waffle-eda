@@ -272,8 +272,8 @@ function run(doc, defs, project, rounds, label) {
   // (A tile holds 25 objects of the board and a query about one end meets two or three, each looked at once or twice.)
   assert.ok(via.asked && via.looked <= 10 * via.asked, "a via: " + via.looked + " objects looked at by " + via.asked + " queries");
   assert.ok(part.asked && part.looked <= 25 * part.asked, "a part: " + part.looked + " by " + part.asked);
-  assert.ok(all.asked >= polygons.length && all.looked <= 30 * all.asked, "every polygon: " + all.looked + " by " + all.asked);
-  console.log("ok - on a board of 400 polygons a query looks at what is near it: " + [via, part, all].map(r => (r.looked / r.asked).toFixed(1)).join(", ") + " objects for a via, a part and every polygon");
+  assert.deepEqual([all.asked, all.looked], [0, 0], "every polygon: an end lies in poured copper, never in the outline, so their edit asks nothing");
+  console.log("ok - on a board of 400 polygons a query looks at what is near it: " + [via, part].map(r => (r.looked / r.asked).toFixed(1)).join(", ") + " objects for a via and a part");
 }
 {
   // A Repour All edits every pour polygon, and each holds much of the board: the tracks of its net are looked through

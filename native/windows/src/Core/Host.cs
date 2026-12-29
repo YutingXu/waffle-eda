@@ -377,8 +377,8 @@ namespace Waffle.Windows
             if (ExternalUi == null) throw new HostError("External tools are not available in this build.");
             var req = ExternalTools.Check(value);
             var path = external.PathOf(req.Tool);
-            if (path == null) throw new HostError(req.ToolName + " is not set up. Choose it in Preferences \u203a External Tools.");
-            if (!ExternalTools.Executable(path)) throw new HostError(req.ToolName + " was not found at " + path + ". Choose it again in Preferences \u203a External Tools.");
+            if (path == null) throw new HostError(req.ToolName + " is not set up. Choose it in Preferences \u203a External tools.");
+            if (!ExternalTools.Executable(path)) throw new HostError(req.ToolName + " was not found at " + path + ". Choose it again in Preferences \u203a External tools.");
             path = fs.Canonical(path);
             var need = external.ApprovalNeeded(req, path);
             var ticket = external.Reserve(req);

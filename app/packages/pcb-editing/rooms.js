@@ -247,7 +247,7 @@ globalThis.WaffleRooms = (() => {
   // The rooms that the island of each wanted track or via lies wholly in (a pad by its centre).
   function islandRooms(doc, defs, project, rooms, boxes, wanted) {
     const C = globalThis.WaffleConnectivity;
-    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module (connectivity.js).");
+    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module.");
     const byId = new Map(doc.items.map(i => [i.id, i])), out = new Map();
     for (const group of C.islands(doc, defs, {project, pours:false})) {
       if (!group.some(e => wanted.has(e.id))) continue;
@@ -445,7 +445,7 @@ globalThis.WaffleRooms = (() => {
   }
   // Move Room: pick a room, it follows the pointer, a second click places it (as in Altium).
   async function moveRoom(doc) {
-    const room = await pickRoom(doc, "Move Room"); if (!room) return;
+    const room = await pickRoom(doc, "Move room"); if (!room) return;
     if (room.locked) {H.info("Room " + room.name + " is locked."); return;}
     const start = H.pointer?.() || bbox(room.points).slice(0, 2);
     drag = {room:room.id, start:H.snapAt(start), delta:[0, 0], follow:true};
@@ -478,7 +478,7 @@ globalThis.WaffleRooms = (() => {
   async function deleteCommand(doc) {
     const picked = [...new Set(H.selection().map(id => roomFor(doc, {selection:[id]})).filter(Boolean))];
     if (picked.length) {deleteRooms(picked); return;}
-    const room = await pickRoom(doc, "Delete Room");
+    const room = await pickRoom(doc, "Delete room");
     if (room) deleteRooms([room]);
   }
   // Delete Room: the rooms go, their components and copper stay. One undo step; locked rooms are kept.

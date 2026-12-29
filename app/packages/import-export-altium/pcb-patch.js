@@ -2065,7 +2065,7 @@ globalThis.WafflePCBPatch = (() => {
         const pos=place([p.x,p.y]);
         if(p.kind==="via"){
           if(p.stackMode&&p.stackMode!=="simple"||p.backdrill||p.shape&&p.shape!=="round")
-            fail(label,"A footprint via with a layer stack, a shape of its own or a backdrill cannot be written to this Altium source format yet. Make it a plain via in the footprint, or export as KiCad / Save as Waffle project.");
+            fail(label,"A footprint via with a layer stack, a shape of its own or a back-drill cannot be written to this Altium source format yet. Make it a plain via in the footprint, or export as KiCad / Save as Waffle project.");
           const vIdx=pushPrim("vias6",buildBinaryVia(p,pos,owner,netIdx,label));
           noteGuid("vias6",vIdx,"via/"+item.id+"/"+vIdx);
           continue;

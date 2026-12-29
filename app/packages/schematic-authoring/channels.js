@@ -3089,7 +3089,7 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Cancel", role: "dismiss"},
         {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             remove(() => {
@@ -3103,7 +3103,7 @@ globalThis.WaffleSchChannels = (() => {
             }, "Unlink " + chLabel + " and " + verb.toLowerCase(), targetIds);
           };
         }},
-        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", run: () => {
           choice = () => {
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
             const dropIds = new Set();
@@ -3569,7 +3569,7 @@ globalThis.WaffleSchChannels = (() => {
       if (fitBounds) HOST.zoomTo?.(fitBounds, {margin: 0.14});
       startExplosion(doc, plan);
       const hasPcb = HOST.project()?.documents?.some(d => d.kind === "pcb");
-      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy Room Formats." : ""));
+      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy room formats." : ""));
     }
 
     // Enter repeats from any field, as the Repeat button does.

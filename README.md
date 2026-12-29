@@ -39,7 +39,7 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 | | |
 | --- | --- |
 | ![Schematic sheet](docs/images/schematic.png) | ![3D view of the sample board](docs/images/3d-view.png) |
-| ![Schematic and board side by side](docs/images/split-light.png) | ![Quick Search](docs/images/quick-search.png) |
+| ![Schematic and board side by side](docs/images/split-light.png) | ![Quick search](docs/images/quick-search.png) |
 
 ## Notes directly on schematics
 
@@ -98,7 +98,7 @@ See [MCP and CLI](docs/mcp-and-cli.md).
 ## Privacy
 
 - No telemetry, no account, no background network traffic.
-- Network features are opt-in: supplier pricing, the AI Assistant, and extensions you allow to
+- Network features are opt-in: supplier pricing, the AI assistant, and extensions you allow to
   reach a named host.
 - API keys never go into project files.
 - Projects that carry an extension keep it blocked until you trust that exact package.
@@ -130,7 +130,7 @@ design real boards is the most useful contribution of all.
 ## License and disclaimer
 
 Waffle EDA is released under the [MIT License](LICENSE). Bundled third-party components keep their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licenses**.
+own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licences and notices…**.
 
 Waffle is provided as is, without warranty of any kind. You are responsible for verifying any
 design, check result or fabrication output before you build hardware with it.

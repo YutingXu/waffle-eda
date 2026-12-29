@@ -16,7 +16,7 @@ globalThis.WaffleRevisionStore = (() => {
   const newId = () => G.Waffle?.id?.() || "rev-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const sha256 = t => G.WaffleSHA256.text(t), chunkHash = t => sha256(t).slice(0, 32), fingerprint = d => sha256(JSON.stringify(d));
   const cutAt = (s, n) => s.length <= n ? s.length : n - (s.charCodeAt(n - 1) >= 0xd800 && s.charCodeAt(n - 1) <= 0xdbff ? 1 : 0), cut = (s, n) => s.slice(0, cutAt(s, n));
-  const model = () => G.WaffleFormat2Model || fail("Board revisions need the native project format (format-2-model.js).");
+  const model = () => G.WaffleFormat2Model || fail("Board revisions need the native project format.");
   const ownerError = (exp, act) => exp && exp !== act ? "The frozen copy belongs to a different project." : null;
   const canon = v => v === null || typeof v !== "object" ? (v === undefined || typeof v === "function" ? "null" : JSON.stringify(v))
     : Array.isArray(v) ? "[" + v.map(canon).join(",") + "]"

@@ -1246,7 +1246,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
       if (bdBuf.i.length) {
         parts.push({
-          name: "Backdrill clearance bores",
+          name: "Back-drill clearance bores",
           kind: "backdrill-bore",
           side: "Multi",
           color: BACKDRILL_BORE_COLOR.slice(),
@@ -1381,7 +1381,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return {
       vertices: c.map(p => ({point: p, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id})),
       edges: edgePairs.map(([u, v]) => ({a: c[u], b: c[v], kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id})),
-      faces: facePts.map(p => ({point: p, kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}))
+      faces: facePts.map(p => ({point: p, kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face centre", ref: labelBase, id}))
     };
   }
 
@@ -1488,7 +1488,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       rawFaces = rawFaces.slice(0, maxFaces);
       truncated = true;
     }
-    const faces = rawFaces.map(f => ({point: f.s.map(v => v / f.w), kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}));
+    const faces = rawFaces.map(f => ({point: f.s.map(v => v / f.w), kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face centre", ref: labelBase, id}));
 
     let keptVerts;
     if (vList.length <= maxVertices) {
@@ -1608,7 +1608,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const botLayer = botBd ? botBd.stopLayer : span.to;
         const topSuffix = topBd ? topBd.stopLayer + " stub" : span.from;
         const botSuffix = botBd ? botBd.stopLayer + " stub" : span.to;
-        const tag = item.net ? "Via " + item.net : "Via center";
+        const tag = item.net ? "Via " + item.net : "Via centre";
         if (layerSnapVisible(topLayer)) {
           points.push({point: mapPt([item.x, -item.y, zTop]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + topSuffix + ")", layer: topLayer, id: item.id || null});
           stats.vias++;
@@ -1652,7 +1652,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             const pts = round(s) ? BS.arcPoints(s, 0.05) : [s.a, s.b];
             // Two arcs of one circle meet without a corner.
             if (!sameCircle(s, contour.at(i - 1))) { point(pts[0], z(pts[0]), "corner"); stats.boardVertices++; }
-            if (round(s) && !contour.slice(0, i).some(o => sameCircle(s, o))) point(s.c, z(pts[0]), "arc center");
+            if (round(s) && !contour.slice(0, i).some(o => sameCircle(s, o))) point(s.c, z(pts[0]), "arc centre");
             for (let k = 1; k < pts.length; k++) {
               const h = z(pts[k - 1]);
               if (h !== z(pts[k])) continue;

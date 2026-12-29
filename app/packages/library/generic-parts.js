@@ -505,7 +505,7 @@ globalThis.WaffleGenericParts = (() => {
     const n = normalise(spec, project);
     if (EXTRA[n.family]) return finishDef(EXTRA[n.family].make(n), n);
     const f = FAMILIES[n.family], P = PACKAGES[n.package];
-    if (!L()?.buildSymbol || !W()?.generate) fail("Generic parts need the library modules (library-panel.js, footprint-wizard.js).");
+    if (!L()?.buildSymbol || !W()?.generate) fail("Generic parts need the library modules.");
     const s = SYMBOLS[n.family](n.style, n.subtype);
     const fp = P.make(n.family);
     const sub = f.subtypes?.find(([k]) => k === n.subtype)?.[1];

@@ -244,7 +244,10 @@ globalThis.WaffleAskUI = (() => {
   // ------------------------------------------------------------------ workspace [EDA | Agent] mode
   async function setWorkspaceMode(next) {
     if (next !== "eda" && next !== "agent") return;
-    const dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    const h = host(), focusMoved = h.watchFocus(), dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    h.afterWait(focusMoved, () => applyWorkspaceMode(next, dock));
+  }
+  function applyWorkspaceMode(next, dock) {
     if (next === workspaceMode) { ui?.modeSeg?.select?.(workspaceMode); return; }
     const hState = isOpen() ? handle.hostState?.() : null;
     const keepDetached = hState?.host === "window" || hState?.host === "float";
@@ -446,10 +449,9 @@ globalThis.WaffleAskUI = (() => {
     if (b?.code === "loading") return [K.statusLine("Checking providers…", {busy: true})];
     if (b?.code === "none") return [K.empty({title: "No AI provider",
       text: "Providers come from extensions. Install one, then allow it for this project.",
-      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})], centred: true})];
+      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]})];
     if (!turns.length) return [K.empty({
-      text: "Ask about " + (host()?.doc?.()?.name || "this design") + ". Type @ to mention parts, nets, sheets or findings; select a source to inspect it on the canvas.",
-      centred: true})];
+      text: "Ask about " + (host()?.doc?.()?.name || "this design") + ". Type @ to mention parts, nets, sheets or findings; select a source to inspect it on the canvas."})];
     const transcript = K.el("div", "ui-transcript intel-transcript");
     transcript.setAttribute("role", "log");
     transcript.setAttribute("aria-live", "polite");
@@ -569,7 +571,7 @@ globalThis.WaffleAskUI = (() => {
         }});
       const diffNode = op.op === "add" ? K.badge("Added", "success")
         : op.op === "remove" ? K.badge("Removed", "danger")
-        : K.diff(U.short(op.before), U.short(op.after));
+        : U.opDiff(op);
       row.append(cb, diffNode);
       row.addEventListener("pointerenter", () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, index); });
       row.addEventListener("pointerleave", () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, null); });
@@ -847,7 +849,7 @@ globalThis.WaffleAskUI = (() => {
       text: entry.finalText || turn.streamText, hasStaged, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
-    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent Workbench: " + entry.adapter.label}) : null;
+    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent workbench: " + entry.adapter.label}) : null;
     settleTurn(turn, {
       ok: true,
       result: {
@@ -960,15 +962,14 @@ globalThis.WaffleAskUI = (() => {
       note: requests.length >= MAX_LOG ? "Full: the oldest request is dropped as each new one is added."
         : "The last " + MAX_LOG + " requests for this project, kept on this computer. Prompts and answers are shortened and redacted; keys and raw tool data are never kept."});
     if (!requests.length) { head.append(K.empty({text: "No requests yet for this project."})); return [head]; }
-    const time = at => new Date(at).toLocaleString(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
     const tone = {answered: "success", stale_source: "warning", cancelled: undefined, permission_denied: "warning"};
     const label = {answered: "Answered", stale_source: "Out of date", permission_denied: "Not allowed", cancelled: "Stopped"};
     const rows = requests.map(r => {
       const fields = new Set((r.readTools ?? []).flatMap(t => t.fields ?? []));
       const rowsRead = (r.readTools ?? []).reduce((n, t) => n + t.rows, 0);
-      const detail = [time(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
+      const detail = [WaffleNavCommon.when(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
       const row = K.row({title: r.promptExcerpt || "(empty)", detail, meta: K.badge(label[r.result] ?? "Failed", r.result in tone ? tone[r.result] : "danger"), role: "listitem"});
-      row.title = [names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");
+      row.title = [detail, names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");
       return row;
     });
     head.append(K.list(rows, {role: "list", label: "Recent requests"}));
@@ -984,7 +985,7 @@ globalThis.WaffleAskUI = (() => {
 
   function renderLocalCliAccessSection() {
     const snippet = Adapters ? Adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = smBtn("Copy external MCP config", () => copyText(snippet, "Copied external MCP config snippet (mcp/server.py)."));
+    const copyBtn = smBtn("Copy MCP config", () => copyText(snippet, "Copied external MCP config."));
     if (!state?.desktopAgent) {
       return K.section("Local CLI agents", {actions: [copyBtn]},
         K.notice({tone: "info", title: "Desktop app only.",
@@ -1017,21 +1018,27 @@ globalThis.WaffleAskUI = (() => {
     }
     const p = state.policy, butterProviders = state.providers.filter(pr => pr.kind !== "local");
     const providerRows = butterProviders.map(provider => {
-      const key = state.credentials.get(provider.id), actions = [], badges = [];
+      const key = state.credentials.get(provider.id);
+      // The panel is narrow: what is in order stands in the row's second line, and only a fault takes a badge.
+      const actions = []; let words = "No key needed", fault;
       if (provider.credential) {
         if (key.state === "saved") {
-          badges.push(K.badge("Key in keychain", "success"));
-          actions.push(smBtn("Replace…", () => configure(provider.id)), smBtn("Forget", () => forget(provider.id)));
-        } else if (key.state === "unavailable") badges.push(K.badge("Keychain unavailable", "warning"));
-        else { badges.push(K.badge("No key")); actions.push(smBtn("Add key…", () => configure(provider.id))); }
-      } else badges.push(K.badge("No key needed"));
-      const meta = K.el("span", "intel-row-badges");
-      meta.append(...badges);
-      return K.row({title: provider.label, detail: provider.hosts.length ? provider.hosts.join(", ") : "Runs on this computer", meta, actions, reveal: false, role: "listitem"});
+          words = "Key in keychain";
+          actions.push(K.button("Replace…", {variant: "quiet", size: "sm", run: () => configure(provider.id)}),
+            K.button("Forget", {variant: "quiet", size: "sm", run: () => forget(provider.id)}));
+        } else if (key.state === "unavailable") { words = null; fault = K.badge("Keychain unavailable", "warning"); }
+        else { words = "No key"; actions.push(K.button("Add key…", {variant: "quiet", size: "sm", run: () => configure(provider.id)})); }
+      }
+      const detail = [words, provider.hosts.length ? provider.hosts.join(", ") : "Runs on this computer"].filter(Boolean).join(" · ");
+      const row = K.row({title: provider.label, detail, meta: fault, actions, reveal: false, role: "listitem"});
+      row.title = provider.label + "\n" + detail;
+      return row;
     });
-    for (const e of state.pending) providerRows.push(K.row({title: e.name, detail: "Waiting for approval in Extensions",
-      meta: K.badge("Approval required", "warning"), actions: [smBtn("Review…", () => G.WaffleExtensions?.openManager?.())], reveal: false, role: "listitem"}));
-    out.push(K.section("Providers", {}, providerRows.length ? K.list(providerRows, {role: "list"}) : K.empty({text: "No provider is installed. Providers come from extensions."})));
+    for (const e of state.pending) providerRows.push(K.row({title: e.name, detail: "Waiting for approval in extensions",
+      actions: [K.button("Review…", {variant: "quiet", size: "sm", run: () => G.WaffleExtensions?.openManager?.()})], reveal: false, role: "listitem"}));
+    // Each row keeps its own columns, so a provider without buttons has the whole width of a narrow dock for its name.
+    const providers = K.list(providerRows, {role: "list", label: "Providers"}); delete providers.dataset.columns; providers.dataset.wrap = "";
+    out.push(K.section("Providers", {}, providerRows.length ? providers : K.empty({text: "No provider is installed. Providers come from extensions."})));
     out.push(renderLocalCliAccessSection());
     const setPolicy = next => applyCmd("butter.ai.set-policy", next).then(() => refresh(), error => host().info(error.message));
     const allow = K.switchRow("Allow AI requests for this project", {checked: p.allowed,
@@ -1048,8 +1055,9 @@ globalThis.WaffleAskUI = (() => {
     out.push(K.section("This project", {note: "Applies to this project on this computer. A request shares only the active document, up to " +
       MAX_SELECTION + " selected objects and the tools allowed here. Nothing is sent until you choose Ask."},
       allow, K.section("Read tools", {quiet: true, level: 4}, toolGroup,
-        ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])), propose,
-      ...(canPropose ? [] : [K.el("p", "ui-section-note", "Suggested edits need a provider with the propose edits permission.")])));
+        ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])),
+      K.section("Suggested edits", {quiet: true, level: 4}, propose,
+        ...(canPropose ? [] : [K.el("p", "ui-section-note", "Suggested edits need a provider with the propose edits permission.")]))));
     return out;
   }
 
@@ -1124,7 +1132,7 @@ globalThis.WaffleAskUI = (() => {
     const tabs = K.tabs([["ask", "Ask"], ["activity", "Activity"], ["access", "Access"]], {value: tab, strip: true, label: "Agent views", onChange: setTab});
     const modeSeg = K.segmented([["eda", "EDA"], ["agent", "Agent"]], {value: workspaceMode, size: "sm", label: "Workspace mode", onChange: setWorkspaceMode});
     const trustSeg = K.segmented([["read", "Read"], ["review", "Review"], ["write", "Write", {tone: "warning"}]], {value: trust, size: "sm", label: "Trust mode", onChange: v => { trust = v; }});
-    const followBtn = K.iconButton("locate", "Follow Agent on canvas", {size: "sm", pressed: followAgent, run: () => {
+    const followBtn = K.iconButton("locate", "Follow agent on canvas", {size: "sm", pressed: followAgent, run: () => {
       followAgent = !followAgent;
       followBtn.setAttribute("aria-pressed", String(followAgent));
     }});
@@ -1201,7 +1209,7 @@ globalThis.WaffleAskUI = (() => {
     offHost.push(G.WafflePrefs?.on?.("butter.ai", () => refresh()));
   }
 
-  async function open({prompt, finding, focusMoved} = {}) {
+  async function open({prompt, finding, focusMoved = host()?.watchFocus()} = {}) {
     const h = host();
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});

@@ -19,7 +19,7 @@ const profiles = [
 ];
 const surfaces = '[data-geometry-surface]';
 const modal = 'dialog[open]:visible';
-const fixtureGroups = ["core", "native", "library", "canvas", "extensions", "review", "pcb-tools", "notebook", "automation", "workflows", "narrow"];
+const fixtureGroups = ["core", "native", "library", "canvas", "extensions", "review", "pcb-tools", "notebook", "automation", "workflows", "assemblies", "narrow"];
 const platformPanels = [
   {platform:"macOS", source:"native/macos/main.swift", flow:"Native save confirmation, imported first Save, stale member decision and system file/directory pickers"},
   {platform:"Linux", source:"native/linux/waffle.py", flow:"GTK confirmation and system file/directory pickers"},
@@ -523,22 +523,22 @@ async function shortcuts(page, session, profile, report) {
 
   // The reference is another real surface using the keycap variant of the tooltip.
   await page.evaluate(() => WaffleNavHost.act("shortcuts"));
-  const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
+  const reference = page.getByRole("dialog", {name:"Shortcut reference", exact:true});
   const saveDescription = reference.locator("dt").filter({hasText:/^Save(?: project)?$/i}).first();
   await saveDescription.scrollIntoViewIfNeeded();
   samples.push(await renderedShortcut(saveDescription.locator("xpath=following-sibling::dd[1]").locator(shortcut).first(), "Shortcut reference"));
   await auditDialogs(page, session, report, "Shortcut reference", "shortcuts", new Set());
   // The cheat sheet has no action footer, so it closes with its heading's Close button (docs/ui-library.md#close).
-  await reference.getByRole("button", {name:"Close keyboard shortcuts", exact:true}).click();
+  await reference.getByRole("button", {name:"Close shortcut reference", exact:true}).click();
   await reference.waitFor({state:"hidden"});
 
   await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));
-  const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
+  const editor = page.getByRole("dialog", {name:"Keyboard shortcuts"});
   await editor.waitFor();
   const row = editor.locator('[data-command="save"]');
   await row.scrollIntoViewIfNeeded();
-  samples.push(await renderedShortcut(row.locator(shortcut).first(), "Keyboard shortcuts editor"));
-  await auditDialogs(page, session, report, "Keyboard shortcuts editor", "shortcuts", new Set());
+  samples.push(await renderedShortcut(row.locator(shortcut).first(), "Keyboard shortcuts"));
+  await auditDialogs(page, session, report, "Keyboard shortcuts", "shortcuts", new Set());
   report.columns = await editor.locator(".km-table").evaluate(table => {
     const rows = [...table.querySelectorAll("tbody tr[data-command]")].filter(row => row.getClientRects().length);
     return rows.flatMap(row => {
@@ -587,7 +587,7 @@ async function actions(page, kind) {
     const dialogCommand = title => /(?:…|\.{3})$/.test(title.trim());
     const menu = [...document.querySelectorAll(".menu-items [data-action]")]
       .filter(node => (dialogCommand(node.textContent) || node.getAttribute("aria-haspopup") === "dialog") &&
-        (!node.dataset.scope || node.dataset.scope === kind))
+        WaffleNavCommon.inScope(node.dataset.scope, kind))
       .map(node => node.dataset.action);
     const commands = WaffleKeymap.commands().filter(command => dialogCommand(command.title) &&
       (!command.whenTest || command.whenTest(state, true))).map(command => command.action || command.id);
@@ -640,7 +640,7 @@ async function auditDialogs(page, session, report, action, context, original) {
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
-      measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator), ...await G.cutText(locator));
+      measurements.push(...await G.sectionHeads(locator), ...await G.partGaps(locator), ...await G.tableGeometry(locator), ...await G.cutText(locator));
       if (report.profile === "light") measurements.push(...await G.fitMinimum(page, session, locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
@@ -937,7 +937,7 @@ async function run(browser, options = {}) {
   // Cut-text leftovers (#528): an exhaustive run fails on an entry that is no longer cut, so the list shrinks.
   if (exhaustive) {
     const stale = G.staleCuts("dialogs", reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
-      ...(report.narrowPreferences || []), ...report.dialogs]));
+      ...(report.narrowPreferences || []), ...report.dialogs]), {smallest:reports.some(report => report.profile === "light")});
     if (stale.length) {
       console.error(`No longer cut; remove them from CUT_LEFTOVERS: ${JSON.stringify(stale)}`);
       failures += stale.length;

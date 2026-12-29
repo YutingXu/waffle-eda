@@ -43,7 +43,7 @@ globalThis.WaffleViaStack = (() => {
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
-  const MODES = [["simple", "Simple"], ["tmb", "Top-Middle-Bottom"], ["full", "Full Stack"]];
+  const MODES = [["simple", "Simple"], ["tmb", "Top-Middle-Bottom"], ["full", "Full stack"]];
   const SHAPES = [["round", "Round"], ["rect", "Square"], ["octagon", "Octagonal"]];
   // IPC-4761 via protection types. covered: solder mask (or dry film) over the
   // hole on the applied side(s); sided: has -a (one side) and -b (both) forms.
@@ -339,7 +339,7 @@ globalThis.WaffleViaStack = (() => {
     const board = opt.board || (source?.kind === "pcb" ? source : null), msgs = [];
     const say = (level, code, text, layer) => msgs.push(Waffle.units.record({level, code, text, ...(layer ? {layer} : {})}, "text"));
     const M = measure(via, source, opt.defs, opt._ctx), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
-    const profile = opt.profile || board?.fabProfile || null, drill = via.drill || 0;
+    const profile = opt.profile || (globalThis.WaffleFabProfiles ? WaffleFabProfiles.ofBoard(board) : board?.fabProfile) || null, drill = via.drill || 0;
     if (!(drill > 0)) say("error", "drill", "The via has no drill size.");
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
     for (const k of missing) say("error", "span", "Layer " + k + " is not in the layer stack.");
@@ -820,7 +820,7 @@ globalThis.WaffleViaStack = (() => {
         const r = first("layerPairs", o);
         if (r && r.enforce !== false) {
           if (!st.ok) flag(r, {id:v.id, title, what:"Layer pair", detail:st.reason, at});
-          else if (st.kind !== "through" && st.stored && !st.defined) flag(r, {id:v.id, title, what:"Layer pair", detail:L(a) + "–" + L(b) + " is not a drill pair of the layer stack (Layer Stack Manager › Via Types)", at});
+          else if (st.kind !== "through" && st.stored && !st.defined) flag(r, {id:v.id, title, what:"Layer pair", detail:L(a) + "–" + L(b) + " is not a drill pair of the layer stack (Layer stack manager › Via types)", at});
         }
       }
       if (!hv) continue;

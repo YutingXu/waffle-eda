@@ -82,7 +82,7 @@ function cases(page) {
       await button(install(), "Install").click();
       await target.getByText(sampleManifest.name + " " + sampleManifest.version + " installed.").waitFor();
       await button(target.locator(".ui-manager-bar"), "Uninstall").click();
-      await button(dialog("Uninstall " + sampleManifest.name), "Uninstall").waitFor();
+      await button(dialog("Uninstall " + sampleManifest.name + "?"), "Uninstall").waitFor();
     }, async finish() {
       await page.evaluate(id => WaffleExtensions.list().some(e => e.id === id) && WaffleExtensions.uninstall(id), sampleManifest.id);
     }},
@@ -139,6 +139,13 @@ function cases(page) {
       // A floating extension panel is a tool: its dock tab names it and closes it.
       await page.locator('[data-tool-surface^="ext:geometry.inspect-parts:"]').getByRole("table").waitFor();
     }},
+    {name:"Question asked by an extension", async open() {
+      await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleExtensions");
+        void WaffleExtensions.runScript('await api.ui.confirm("Every label on the silkscreen is replaced.", {title:"Replace the labels?", confirm:"Replace"});');
+      });
+      await button(page.locator("dialog.ext-prompt[open]"), "Replace").waitFor();
+    }},
     {name:"Save a script in the current project without executing it", async open() {
       await action("scripting-console");
       const console = page.locator("#script-console");
@@ -149,8 +156,8 @@ function cases(page) {
       await target.getByRole("combobox", {name:"Save location"}).selectOption("project");
     }},
     {name:"VS Code shortcut sheet filtered by an assigned key", async open() {
-      await action("cheatsheet");
-      const target = dialog("Keyboard shortcuts");
+      await action("shortcuts");
+      const target = dialog("Shortcut reference");
       await target.getByRole("searchbox", {name:"Filter shortcuts"}).fill("undo");
       await target.getByText("Undo", {exact:true}).first().waitFor();
     }},

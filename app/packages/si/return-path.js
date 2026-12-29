@@ -230,7 +230,7 @@ globalThis.WaffleReturnPath = (() => {
   }
   function drc(doc, defs, {rules, most = v => v, flag, notes, project, boardNetsDoc}) {
     const SI = globalThis.WaffleSI;
-    if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
+    if (!SI) { notes.push("Return path checks need the signal integrity module."); return; }
     const nets = new Set();
     for (const i of doc.items || []) if (i.kind === "track" && i.net && !isPower(i.net)) nets.add(i.net);
     // Nets by the first rule that scopes them; one analysis per rule (its distances).
@@ -259,9 +259,9 @@ globalThis.WaffleReturnPath = (() => {
         const allRefs = [...(x.refsFrom || []), ...(x.refsTo || [])];
         const netNames = [...new Set(allRefs.map(q => q.net).filter(isRef))];
         const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => q.layer))];
-        const detail = x.kind === "missing-via" ? ["Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within ", r.distance, ". Fix: ", ...(sug ? ["add a " + sug.net + " via at (", sug.at[0], ", ", sug.at[1], ")."] : ["add a via of the reference net next to the signal via (Tools › Stitching › Return Path Vias)."])]
+        const detail = x.kind === "missing-via" ? ["Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within ", r.distance, ". Fix: ", ...(sug ? ["add a " + sug.net + " via at (", sug.at[0], ", ", sug.at[1], ")."] : ["add a via of the reference net next to the signal via (Tools › Via stitching › Return path vias…)."])]
           : x.kind === "net-change" ? ["Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within ", r.capDistance, ". Fix: place a capacitor between " + (netNames.join(" and ") || "the reference planes") + " next to the via."]
-          : x.kind === "unassigned-plane" ? "Layer change " + x.from + " → " + x.to + ": reference plane " + (unassignedLayers.join(" and ") || "layer") + " has no assigned net. Fix: name the plane layer after a board net in the Layer Stack Manager or pour a plane polygon so return-path stitching can be verified."
+          : x.kind === "unassigned-plane" ? "Layer change " + x.from + " → " + x.to + ": reference plane " + (unassignedLayers.join(" and ") || "layer") + " has no assigned net. Fix: name the plane layer after a board net in the Layer stack manager or pour a plane polygon so return-path stitching can be verified."
           : "No reference plane on one side of the layer change " + x.from + " → " + x.to + ".";
         flag(r, {id: x.via, title: "Net " + x.net + " via " + x.from + " → " + x.to, what: "Return path", detail, at: x.at, kind: x.kind, ...(x.status === "warn" ? {severity: "warning"} : {}), ...(sug ? {fix: sug} : {}), ...(x.distance != null ? {actual: x.distance} : {})});
       }

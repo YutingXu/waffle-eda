@@ -133,7 +133,8 @@ require("../support/async-suite.cjs")(async () => {
       const waived = priorWaived.concat(merged.filter(v => hidden.has(v)));
       return {
         total: active.length + m.stale.length,
-        bad: active.some(v => v.severity === "fatal" || v.severity === "error"),
+        worst: active.some(v => v.severity === "fatal" || v.severity === "error") ? "error"
+          : m.stale.length || active.some(v => v.severity === "warning") ? "warning" : active.length ? "hint" : null,
         staleIds: m.stale.map(r => r.id).sort(),
         activeKeys: active.map(v => v.key).sort(),
         waivedKeys: waived.map(v => v.key).sort()
@@ -142,10 +143,10 @@ require("../support/async-suite.cjs")(async () => {
 
     const assertParity = (label, drcList, waivedList, netList, dfmList, insList) => {
       const rep = K.problemReport(project);
-      const {total, bad} = rep;
+      const {total, worst} = rep;
       const want = oracle(drcList, waivedList, netList, dfmList, insList);
       assert.equal(total, want.total, label + ": total");
-      assert.equal(bad, want.bad, label + ": bad");
+      assert.equal(worst, want.worst, label + ": worst");
       assert.deepEqual(rep.stale.map(r => r.id).sort(), want.staleIds, label + ": stale");
       assert.deepEqual(rep.active.map(v => v.key).sort(), want.activeKeys, label + ": active");
       assert.deepEqual(rep.waived.map(v => v.key).sort(), want.waivedKeys, label + ": waived");
@@ -166,7 +167,7 @@ require("../support/async-suite.cjs")(async () => {
     K.publish("b1", "drc-net", netList, drcAdapt, {batch: false});
     const r0 = K.problemReport(project);
     assert.equal(r0.total, 551);
-    assert.equal(r0.bad, true);
+    assert.equal(r0.worst, "error");
     assert.equal(adaptCalls, 0, "solo mergeable checks skip fromDRC adaptation when no other engine reports them");
 
     // Meta-only pending flip must not adapt anything or change shadowVersion.
@@ -267,13 +268,13 @@ require("../support/async-suite.cjs")(async () => {
     K.publish("b-merge", "drc", [silkV], drcMAdapt, {pending: false});
     K.publish("b-merge", "insights", [hintSilk], insAdapt, {});
     const repMuted = K.problemReport(projM);
-    assert.deepEqual({total: repMuted.total, active: repMuted.active.length, waived: repMuted.waived.length, bad: repMuted.bad},
-      {total: 1, active: 1, waived: 0, bad: true},
+    assert.deepEqual({total: repMuted.total, active: repMuted.active.length, waived: repMuted.waived.length, worst: repMuted.worst},
+      {total: 1, active: 1, waived: 0, worst: "error"},
       "muted shadowed layout.hint.silk must not waive merged DRC layout.silkToMask");
     projM.insights = {muted: {}, dismissed: {"silk:t0": {at: 1}}};
     const repDismissed = K.problemReport(projM);
-    assert.deepEqual({total: repDismissed.total, active: repDismissed.active.length, waived: repDismissed.waived.length, bad: repDismissed.bad},
-      {total: 1, active: 1, waived: 0, bad: true},
+    assert.deepEqual({total: repDismissed.total, active: repDismissed.active.length, waived: repDismissed.waived.length, worst: repDismissed.worst},
+      {total: 1, active: 1, waived: 0, worst: "error"},
       "dismissed shadowed layout.hint.silk must not waive merged DRC layout.silkToMask");
 
     // Finding 2 regression: DFM published BEFORE DRC (scope.held = [dfm, drc]) with waiver on merged finding
@@ -287,8 +288,8 @@ require("../support/async-suite.cjs")(async () => {
     K.publish("b-merge", "dfm", [dfmM], dfmMAdapt, {});
     K.publish("b-merge", "drc", [silkV], drcMAdapt, {pending: false});
     const repOrder = K.problemReport(projOrder);
-    assert.deepEqual({total: repOrder.total, active: repOrder.active.length, waived: repOrder.waived.length, bad: repOrder.bad},
-      {total: 0, active: 0, waived: 1, bad: false},
+    assert.deepEqual({total: repOrder.total, active: repOrder.active.length, waived: repOrder.waived.length, worst: repOrder.worst},
+      {total: 0, active: 0, waived: 1, worst: null},
       "DFM published before DRC with waiver on merged silkPad/silkToMask matches oracle");
 
     // Finding 4 regression: repeated meta-only publishes without problemReport() collapse prev links

@@ -128,7 +128,7 @@ test("IPC-2152 track width through WaffleCalc; without WaffleCalc or IPC-2152 pl
   assert.ok(b.width > a.width);
   assert.equal(a.method, "IPC-2152 (Brooks & Adam, WaffleCalc)");
   assert.equal(a.width, WaffleCalc.calculate("track_width", {current: 1, rise: 10, copper: 1, layer: "external"}).values.width);
-  for (const [name, message] of [["WaffleCalc", /calculators module \(calculators\.js\), which is not loaded/], ["WaffleIPC2152", /IPC-2152 module \(ipc2152\.js\) is not loaded/]]) {
+  for (const [name, message] of [["WaffleCalc", /calculators module, which is not loaded/], ["WaffleIPC2152", /IPC-2152 module is not loaded/]]) {
     const loaded = globalThis[name];
     delete globalThis[name];
     try { assert.throws(() => PL.trackWidth(1, 10, 0.035, false), message, name); } finally { globalThis[name] = loaded; }

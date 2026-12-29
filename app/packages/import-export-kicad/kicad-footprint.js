@@ -146,10 +146,11 @@ globalThis.WaffleKiCadFootprint = (() => {
     const fpAssets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
     const docAssets = docBodyModels?.length ? new Map(docBodyModels.filter(a => a?.id != null).map(a => [a.id, a])) : null;
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
-    // A file that KiCad finds in a folder of its own models keeps that path. One of the KiCad project goes with the board.
+    // A file that KiCad finds in a folder of its own models keeps that path. One of the KiCad project goes with the board. A name
+    // without a folder is KiCad's from the project folder: it is written, and reported, as the reader takes it.
     const add = (m, asset) => {
       const link = asset && (asset.link || P.linkOf(asset)), named = link && !P.isProjectLink(link);
-      const model = {file: String(named || !m.file ? link : m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
+      const name = String(named || !m.file ? link : m.file), model = {file: KR.modelPath(name).link || name, offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
       const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4), model.scale, model.hidden]);
       if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && !named && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
     };

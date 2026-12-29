@@ -52,7 +52,7 @@ globalThis.WaffleInsightsSch = (() => {
     "insights.placeholder.message": "{ref} is a {what} placeholder. Resolve it to a real component before ordering.",
     "insights.placeholder.why": "A placeholder stands in for a chip you have not chosen yet. It has no manufacturer part, and its footprint is provisional or missing, so the BOM and fabrication outputs are not final.",
     "insights.placeholder.pref_help": "Flag parts with placeholder names or values.",
-    "insights.placeholder.learn": "Every placed part whose definition is a placeholder (Place › Placeholder). Resolve… offers the library components whose pins cover every connected function. Dismiss the hint per part while the choice is open.",
+    "insights.placeholder.learn": "Every placed part whose definition is a placeholder (Place › Generic component › Placeholder). Resolve… offers the library components whose pins cover every connected function. Dismiss the hint per part while the choice is open.",
     "insights.placeholder.fix": "Resolve…"
   });
   const N = v => String(Math.round(v * 100) / 100);

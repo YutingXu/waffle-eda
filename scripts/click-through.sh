@@ -115,6 +115,8 @@ const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","pa
   "drc-clear", // drc-clear with no markers is a valid no-op
   // View-only camera commands: turning the view changes no DOM, and Zoom to Selected Object keeps a fitted view.
   "camera-zoom-selection","camera-turn-left","camera-turn-right","camera-turn-reset"]);
+// The menu rows of a feature that a browser has not (WaffleNavCommon.showMenuRow): project windows. Any other hidden row fails.
+const HIDDEN=new Set(["list-windows","move-tab-to-new-window","merge-all-windows"].map(command=>"butter.windows."+command));
 // A module that failed to load, or a feature reported missing, is a failure even with a status.
 const MISSING=/unavailable in this build|Couldn.t load|did not load|is not loaded|not available in this build|support is not loaded|on the way/i;
 // Board-only actions do nothing on a schematic, and schematic-only ones nothing on a board.
@@ -187,9 +189,11 @@ async function runOne(a,loadWait){
   const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
-  const otherScope='[data-scope]:not([data-scope="'+KIND+'"])';
-  const n=candidates.find(node=>!node.closest(otherScope));
-  if(!n && candidates.length)return {a,skip:"out-of-scope"};
+  const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
+  const offered=candidates.filter(node=>!node.closest(otherScope));
+  if(!offered.length && candidates.length)return {a,skip:"out-of-scope"};
+  const n=offered.find(node=>!node.closest(".work-menu [hidden]"));
+  if(!n && offered.length)return HIDDEN.has(a)?{a,skip:"hidden"}:{a,ok:false,changed:false,status:"",missing:[],errors:["its menu row is hidden"]};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
   const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);

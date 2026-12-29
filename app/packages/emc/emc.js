@@ -830,10 +830,12 @@ globalThis.WaffleEMC = (() => {
       const rec = {v, r, box: [v.x - r, v.y - r, v.x + r, v.y + r]};
       for (const l of viaLayerSpan(bd, v)) push(viaLists, l, rec);
     }
+    // A plated-through pad meets copper on every layer, also on one that the layer stack does not list.
+    const used = new Set([...bd.tracks, ...bd.polygons].map(c => c.layer));
     for (const p of bd.pads) {
       const r = Math.max(0.4, Math.max(p.w, p.h) * 0.7);
       const rec = {p, r, box: [p.x - r, p.y - r, p.x + r, p.y + r]};
-      const ls = p.layer === "Multi" ? bd.cuLayerKeys : [p.layer];
+      const ls = p.layer === "Multi" ? used : [p.layer];
       for (const l of ls) push(padLists, l, rec);
     }
     for (const pg of bd.polygons) push(polyLists, pg.layer, pg);

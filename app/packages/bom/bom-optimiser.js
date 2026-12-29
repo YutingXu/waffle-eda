@@ -19,7 +19,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   const upper = PP?.upper || (v => clean(v).toUpperCase());
   const paramKey = PP?.paramKey || (k => upper(k).replace(/[_\s]+/g, " "));
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
-  const BOM = () => globalThis.WaffleBOM || (() => { throw Error("The Bill of Materials module is unavailable."); })();
+  const BOM = () => globalThis.WaffleBOM || (() => { throw Error("The bill of materials module is unavailable."); })();
   const compress = refs => globalThis.WaffleBOM?.compress ? WaffleBOM.compress(refs) : [...refs].join(", ");
   const naturalCompare = (a, b) => globalThis.WaffleBOM?.naturalCompare ? WaffleBOM.naturalCompare(a, b) : String(a).localeCompare(String(b));
   function hash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
@@ -699,7 +699,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     }
     add("missing-mpn", "warning", "Missing manufacturer part number", "Lines without an MPN can't be priced exactly or ordered unambiguously.",
       noMpn.map(l => ({refs: lineRefs(l), text: l.comment || "(no comment)"})));
-    add("choices-dnu", "warning", "All part choices marked Do Not Use", "Promote or add an approved alternate MPN for these lines.",
+    add("choices-dnu", "warning", "All part choices marked Do not use", "Promote or add an approved alternate MPN for these lines.",
       dnuOnly.map(l => ({refs: lineRefs(l), text: l.comment || l.spec.mpn || "(part)"})));
     add("missing-manufacturer", "info", "Missing manufacturer", "These lines have a part number but no manufacturer.",
       lineList.filter(l => l.spec.mpn && !l.spec.manufacturer).map(l => ({refs: lineRefs(l), text: l.spec.mpn})));
@@ -1410,7 +1410,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       return row;
     });
     const now = options.now ? new Date(options.now) : new Date();
-    return {title: "Optimised Bill of Materials", project: clean(project.name) || "Untitled",
+    return {title: "Optimised bill of materials", project: clean(project.name) || "Untitled",
       source: (analysis.source === "pcb" ? "Board" : "Schematic") + (costing ? " · " + plural(costing.boards, "board") + " · " + costing.currency + " " + costing.total.toFixed(2) + " per build" : ""),
       ...(analysis.variant ? {variant: analysis.variant.name} : {}),
       date: options.date || now.toISOString().slice(0, 10), created: options.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
@@ -1596,7 +1596,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       // Hidden from the Lines grid (bom-ui.js hints): say so, and offer it back.
       if (host.dismissed?.has?.(p.id)) {
         const row = el("p", null, "bomopt-note bomopt-dismissed");
-        row.append(el("span", host.text?.hidden || "Hidden in Lines"), quiet(host.text?.restore || "Show again", () => { host.restore?.(p.id); row.remove(); }));
+        row.append(el("span", host.text?.hidden || "Hidden in lines"), quiet(host.text?.restore || "Show again", () => { host.restore?.(p.id); row.remove(); }));
         li.append(row);
       }
       return li;
@@ -1640,7 +1640,10 @@ globalThis.WaffleBOMOptimiser = (() => {
             input.onchange = () => { const value = input.value.trim(); change(c => { c[f.key] = value; }); };
             keys.append(input);
           }
-          keys.append(quiet("Forget key", () => { change(c => { for (const f of def.fields) delete c[f.key]; }); paintCost(); }));
+          keys.append(quiet("Forget key…", async () => {
+            if (!await ctx.confirm("Prices from this supplier stop until you add a key again.", {title: "Forget the key for " + def.name + "?", scope: "app", confirmLabel: "Forget", danger: true})) return;
+            change(c => { for (const f of def.fields) delete c[f.key]; }); paintCost();
+          }));
           row.append(keys);
         }
         if (def.id === "jlc-library" && conf.enabled) row.append(quiet(catalogue.value ? "Replace CSV…" : "Import CSV…", importCatalogue));

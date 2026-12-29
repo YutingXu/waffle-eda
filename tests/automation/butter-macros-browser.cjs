@@ -29,8 +29,8 @@ async function run(browser) {
     const recordingStart = performance.now();
     await page.keyboard.press("F1");
     const palette = page.locator("#palette[open]");
-    await palette.getByRole("combobox").fill("Start Macro Recording");
-    await palette.getByText("Start Macro Recording", {exact:true}).first().click();
+    await palette.getByRole("combobox").fill("Start macro recording");
+    await palette.getByText("Start macro recording", {exact:true}).first().click();
     await waitUntil(page, async () => globalThis.WaffleMacros &&
       (await WaffleButter.run("butter.macros.record-status")).result.status === "recording");
     const tracks = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && !i.locked)
@@ -319,7 +319,7 @@ async function run(browser) {
       await Promise.all([invoke(value), (async () => {
         await review.waitFor();
         assert.deepEqual(await getWidths(), originals, "the sandboxed command waits for existing edit approval");
-        await review.getByRole("button", {name:accept ? "Apply selected" : "Discard", exact:true}).click();
+        await review.getByRole("button", {name:accept ? "Apply selected" : "Discard changes", exact:true}).click();
       })()]);
       assert.deepEqual(await getWidths(), accept ? [value, value] : originals);
     }

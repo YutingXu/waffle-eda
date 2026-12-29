@@ -235,7 +235,7 @@ globalThis.WaffleZClearance = (() => {
   }
   function check(doc, defs, rules) {
     const R = globalThis.WaffleRules;
-    if (!R?.drc) throw Error("Z-axis clearance needs the rules module (rules.js).");
+    if (!R?.drc) throw Error("Z-axis clearance needs the rules module.");
     return R.drc(doc, defs, rules ?? R.stored(doc) ?? R.defaults(), {types: ["zClearance"], limit: 5000}).violations.filter(v => v.type === "zClearance");
   }
   // Overlay: a ring and a cross-section tag at each violation, in world coordinates.
@@ -256,7 +256,7 @@ globalThis.WaffleZClearance = (() => {
       ctx.restore();
     };
   }
-  // View → Z-axis clearance overlay: violations of the board's zClearance rules, refreshed after edits.
+  // View → Overlays → Z-axis clearance overlay: violations of the board's zClearance rules, refreshed after edits.
   let enabled = false, host = null, cache = null;
   function list(d) {
     const rev = host?.revision?.();
@@ -275,7 +275,7 @@ globalThis.WaffleZClearance = (() => {
       enabled = !enabled; cache = null;
       globalThis.WaffleNavCommon?.setChecked?.("z-clearance-overlay", enabled);
       const d = h.doc(), n = enabled && d?.kind === "pcb" ? list(d).length : 0;
-      h.info?.(enabled ? (n ? n + " Z-axis clearance violation" + (n === 1 ? "" : "s") + " shown." : "Z-axis clearance overlay on: no violations (add a Z-Axis Clearance rule in Design → Rules).") : "Z-axis clearance overlay off.");
+      h.info?.(enabled ? (n ? n + " Z-axis clearance violation" + (n === 1 ? "" : "s") + " shown." : "Z-axis clearance overlay on: no violations (add a Z-Axis Clearance rule in Design → Design rules).") : "Z-axis clearance overlay off.");
       h.invalidate?.();
     });
     h.addRenderer?.(d => {
@@ -283,7 +283,6 @@ globalThis.WaffleZClearance = (() => {
       const l = list(d);
       return l.length ? {overlay: overlay(d, h.defs(), l)} : null;
     });
-    try { globalThis.WaffleNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-axis clearance overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({dielectric, drc, check, overlay, attach, get enabled() { return enabled; }});

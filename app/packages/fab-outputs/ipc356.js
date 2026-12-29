@@ -22,7 +22,7 @@ globalThis.WaffleIPC356 = (() => {
   const VERSION = "1.0";
   const FORMAT = "IPC-D-356A";
   const F = () => globalThis.WaffleFabOutputs || (() => {
-    throw Error("IPC-D-356 export needs the fabrication outputs module (fab-outputs.js).");
+    throw Error("IPC-D-356 export needs the fabrication outputs module.");
   })();
 
   // ---------------------------------------------------------------- text helpers

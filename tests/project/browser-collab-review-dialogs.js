@@ -77,15 +77,18 @@ async function liveSession(page) {
   await act(page, "collab-live");
   const d = page.getByRole("dialog", {name: "Live session", exact: true});
   await d.getByRole("button", {name: "Turn on live sessions"}).waitFor();
-  assert.equal(await focused(page), "Close", "Live session (off): focus starts on Close");
-  await page.keyboard.press("Enter");
+  assert.equal(await focused(page), "Turn on live sessions", "Live session (off): focus starts on the primary");
+  await page.keyboard.press("Escape");
   await closed(page);
-  assert.equal(await page.evaluate(() => WafflePref.get("collab.realtime")), false, "Live session (off): Enter closes and turns nothing on");
+  assert.equal(await page.evaluate(() => WafflePref.get("collab.realtime")), false, "Live session (off): Escape turns nothing on");
   await act(page, "collab-live");
-  await d.getByRole("button", {name: "Turn on live sessions"}).click();
+  await d.getByRole("button", {name: "Turn on live sessions"}).waitFor();
+  await page.keyboard.press("Enter");
   await d.getByRole("button", {name: "Start session"}).waitFor();
   assert.equal(await page.evaluate(() => WafflePref.get("collab.realtime")), true, "Live session (off): the primary turns live sessions on and opens the form");
   assert.equal(await focused(page), "Start session", "Live session: focus starts on Start session");
+  const main = () => d.locator('[data-variant="primary"]').allTextContents();
+  assert.deepEqual(await main(), ["Start session"], "Live session: the action the person came for is filled, not Close");
   await d.getByRole("textbox", {name: "Your display name"}).press("Enter");
   assert.ok(await d.isVisible(), "Live session: Enter in the name changes nothing");
   await d.getByRole("button", {name: "Join session"}).click();
@@ -96,6 +99,7 @@ async function liveSession(page) {
   assert.equal(await focused(page), "https://collab.example.org/join#…", "Live session: the refused field takes the focus");
   await invite.fill("atrium-reply.z.AAAA");
   assert.match(await row.locator(".ui-prop-help[aria-live]").textContent(), /pairing reply/, "Live session: the field says what was pasted");
+  assert.deepEqual(await main(), ["Join session"], "Live session: with an invitation, Join is the main action");
   await page.keyboard.press("Escape");
   await closed(page);
 }
@@ -116,16 +120,11 @@ async function localNetwork(page) {
     return {d, ask};
   };
   let {d, ask} = await start();
-  assert.equal(await focused(page), "Cancel", "Local network: focus starts on Cancel");
-  await page.keyboard.press("Enter");
-  await ask.waitFor({state: "detached"});
-  assert.deepEqual(await page.evaluate(() => [WafflePref.get("collab.lanExplained"), lanStarts]), [false, 0], "Local network: Enter cancels; nothing is remembered or started");
-  await d.getByRole("button", {name: "Start session"}).click();
-  await ask.waitFor();
+  assert.equal(await focused(page), "Continue", "Local network: focus starts on the primary");
   await page.keyboard.press("Escape");
   await ask.waitFor({state: "detached"});
   assert.ok(await d.isVisible(), "Local network: Escape leaves the Live session open");
-  assert.deepEqual(await page.evaluate(() => [WafflePref.get("collab.lanExplained"), lanStarts]), [false, 0], "Local network: Escape cancels too");
+  assert.deepEqual(await page.evaluate(() => [WafflePref.get("collab.lanExplained"), lanStarts]), [false, 0], "Local network: Escape cancels; nothing is remembered or started");
   await d.getByRole("button", {name: "Start session"}).click();
   await ask.getByRole("button", {name: "Continue"}).click();
   await d.locator(".ui-dialog-status", {hasText: "The fixture starts no listener."}).waitFor();
@@ -174,16 +173,37 @@ async function saveBeforeJoining(page) {
     return save;
   };
   let save = await ask();
-  assert.equal(await focused(page), "Cancel", "Save before joining: focus starts on Cancel");
-  await page.keyboard.press("Enter");
-  await closed(page);
-  assert.deepEqual(await page.evaluate(() => [saves, WaffleCollabLive.active()]), [0, false], "Save before joining: Enter cancels; nothing saves or joins");
-  save = await ask();
+  assert.equal(await focused(page), "Save and join", "Save before joining: focus starts on the primary");
   await page.keyboard.press("Escape");
   await closed(page);
-  assert.deepEqual(await page.evaluate(() => [saves, WaffleCollabLive.active()]), [0, false], "Save before joining: Escape cancels");
-  // Saving fails to clean the project: the dialog stays with the reason.
-  await page.evaluate(() => { WaffleNavHost.saveProject = async () => { saves++; return false; }; });
+  assert.deepEqual(await page.evaluate(() => [saves, WaffleCollabLive.active()]), [0, false], "Save before joining: Escape cancels; nothing saves or joins");
+  // Don't save joins with the changes unsaved; an edit made after that answer keeps the project.
+  const discard = async late => {
+    save = await ask();
+    assert.deepEqual(await save.getByRole("button").allTextContents(), ["Don’t save", "Cancel", "Save and join"], "Save before joining: the three answers of a save question");
+    await page.evaluate(late => {
+      const h = WaffleNavHost, T = WaffleCollabTransport;
+      window.left = h.project(); window.leftDirty = h.isDirty();
+      if (late) window.WaffleCollabTransport = {...T, connect(o) { window.WaffleCollabTransport = T; h.edit(() => { h.project().name += "."; }, "Late edit"); return T.connect(o); }};
+    }, late);
+    await save.getByRole("button", {name: "Don’t save"}).click();
+  };
+  await discard(false);
+  await page.waitForFunction(() => !!WaffleCollabLive.session()?.r);
+  assert.deepEqual(await page.evaluate(() => [leftDirty, WaffleNavHost.project() === left, saves]), [true, false, 0], "Save before joining: Don't save joins, and saves nothing");
+  await page.evaluate(() => { document.querySelector("dialog[open]")?.close(); WaffleCollabLive.leave(); const h = WaffleNavHost; h.edit(() => { h.project().name += " again"; }, "Edit project name"); });
+  await closed(page);
+  await discard(true);
+  await page.waitForFunction(() => !WaffleCollabLive.active() && /Kept your current project/.test(document.getElementById("status").textContent));
+  assert.deepEqual(await page.evaluate(() => [leftDirty, WaffleNavHost.project() === left, saves]), [true, true, 0], "Save before joining: a change made after Don't save is not lost");
+  await closed(page);
+  // Another project opened meanwhile: the answer belongs to the one that left, so the question closes and nothing joins.
+  save = await ask();
+  await page.evaluate(async () => { const h = WaffleNavHost, other = structuredClone(h.project()); other.id = crypto.randomUUID(); window.left = h.project(); await h.replaceProject(other, {force: true}); });
+  await save.getByRole("button", {name: "Don’t save"}).click();
+  await closed(page);
+  assert.equal(await page.evaluate(() => WaffleCollabLive.active()), false, "Save before joining: an answer for a project that left joins nothing");
+  await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { h.project().name += " again"; }, "Edit project name"); h.saveProject = async () => { saves++; return false; }; });
   save = await ask();
   await save.getByRole("button", {name: "Save and join"}).click();
   await save.getByText(/still open, with its changes unsaved/).waitFor();
@@ -317,13 +337,16 @@ async function exportDesign(page) {
   // Select all ticks every document (and bundles them as a KiCad project); Only current goes back to one.
   const ticked = () => d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox", {checked: true}).count();
   assert.equal(await ticked(), 1, "Export design: the current document is ticked");
+  const ready = () => page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled), null, {timeout: 30000});
+  const box = async () => { await ready(); const {y, height} = await d.boundingBox(); return [y, height]; }, before = await box();
   await d.getByRole("button", {name: "Select all"}).click();
   assert.equal(await ticked(), await d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox").count(), "Export design: Select all ticks every document");
   assert.match(await d.getByText(/^\d+ of \d+$/).textContent(), /^(\d+) of \1$/, "Export design: the count says all");
   assert.equal(await d.getByRole("combobox", {name: "Format"}).inputValue(), "kicad-project", "Export design: several documents export as a KiCad project");
+  assert.deepEqual(await box(), before, "Export design: the window keeps its size as the format and its notes change");
   await d.getByRole("button", {name: "Only current"}).click();
   assert.equal(await ticked(), 1, "Export design: Only current ticks one again");
-  await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled), null, {timeout: 30000});
+  await ready();
   let downloads = 0;
   const count = () => { downloads++; };
   page.on("download", count);

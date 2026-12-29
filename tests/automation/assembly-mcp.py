@@ -196,6 +196,32 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual(self.report()["items"], [])
             self.assertEqual(authored_files(self.root / "Product"), before)
 
+    def test_in_reads_the_boards_of_that_variant(self):
+        # US has Rev B of the host, with a connector that Rev A of the base design does not have.
+        joint = {"kind": "joint", "opens": {"at": [0, 0, 2], "dir": [0, 0, 1]}, "play": {}}
+        with self.server(self.root / "Host/Host.waffle", "--allow-write"):
+            self.command("new_revision", {"letter": "B"})
+            self.command("publish_interface", {"name": "Magnet", "contacts": [], "connector": {"object": "X1", "at": 0, **joint}})
+            self.command("release_revision", {"letter": "B", "overrides": [{"check": "drc", "reason": "Bench fixture"}]})
+        with self.product("--allow-write"):
+            self.command("variant_edit", {"op": "create", "name": "US"})
+            self.edit([{"op": "choose", "id": "Host", "in": "US", "revision": "B"}], "write")
+            for edit in ({"op": "set_connector", "connector": ["Host", "Magnet"], "at": 3, **joint}, {"op": "publish", "name": "Out", "on": ["Host", "Magnet"], "contacts": []}):
+                self.assertIn("Magnet", self.edit([edit], "write", error=True))
+                self.edit([dict(edit, **{"in": "US"})], "write")
+            rows = [r for k, r in read_design(self.path).items() if k.startswith("interface.")]
+            self.assertEqual(sorted((len(r.get("connectors", [])), r["name"]) for r in rows), [(0, "Out"), (1, "X1 connector")])
+            # Edits that take no `in` name the contacts of the base design.
+            on = {"on": ["Host", "Bay 1", "P1"]}
+            self.edit([{"op": "place", "id": "Left", "pose": dict(on, datum=["Edge", "P1"], at=[0, 0, 2])}, {"op": "add_part", "name": "Shim", "part": {"comment": "Shim"}, "pose": dict(on, at=[0, 0, 1])},
+                       {"op": "set", "id": "Shim", "pose": dict(on, at=[0, 0, 3])}], "write")
+            rows = {r["name"]: r for r in read_design(self.path).values() if isinstance(r, dict) and "pose" in r}
+            self.assertEqual({name: (r["pose"]["at"][2], bool(r["pose"]["on"]["contact"])) for name, r in rows.items()}, {"Left": (2, True), "Shim": (3, True)})
+            # Another revision is tried where it is asked about, and the base design has Rev A already.
+            host, = [i["instance"] for i in self.report(section="instances")["items"] if i["name"] == "Host"]
+            tried = {"try": {"id": host, "revision": "A"}}
+            self.assertEqual([[f["kind"] for f in self.report(**tried, **more)["findings"]["new"]] for more in ({}, {"variant": "US"})], [[], ["child-newer"]])
+
     def test_edits(self):
         # Every edit, one after another, each on what the last one wrote. The children are read before each write.
         with self.product("--allow-write"):

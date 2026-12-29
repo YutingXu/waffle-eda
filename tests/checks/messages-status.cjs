@@ -64,33 +64,33 @@ require("../../app/shell/problems-diagnostics/messages.js");
 
 const emptyText = () => document.querySelector(".ui-empty")?.textContent || "";
 const footText = () => document.querySelector(".msg-foot")?.textContent || "";
-const showFailedDrc = (status = "Could not run Design Rule Check. The board worker could not start.") =>
-  WaffleMessages.show({project}, {title: "Design Rule Check · Board 1", group: "DRC", detail: true, messages: [], status});
+const showFailedDrc = (status = "Could not run the design rule check. The board worker could not start.") =>
+  WaffleMessages.show({project}, {title: "Design rule check · Board 1", group: "DRC", detail: true, messages: [], status});
 
 // 1. Failed Manual DRC shows the failure message while the revision is unchanged.
 drcStatus = "DRC unavailable";
 showFailedDrc();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
-assert.match(footText(), /Could not run Design Rule Check\. The board worker could not start\./);
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.");
+assert.match(footText(), /Could not run the design rule check\. The board worker could not start\./);
 
 // Another failed check-store publish while still unavailable keeps the failure message.
 emitChecks();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.");
 
 // 1b. Transient "Checking…" on the same revision must NOT prematurely clear the failed DRC status.
 drcStatus = "Checking…";
 emitChecks();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.",
   "transient Checking… does not clear failed DRC status");
 drcStatus = "DRC unavailable";
 emitChecks();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.");
 
 // 1c. Start Page open (with which the check tells no status) must NOT clear failed DRC status.
 startPageOpen = true;
 drcStatus = null;
 emitChecks();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.",
   "Start Page open does not prematurely clear failed DRC status");
 startPageOpen = false;
 drcStatus = "DRC unavailable";
@@ -108,7 +108,7 @@ assert.match(footText(), /Run DRC to check this revision\./);
 // 3. Recovery via Online DRC on the same revision (without an edit) also clears the failed status.
 drcStatus = "DRC unavailable";
 showFailedDrc();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.");
 drcStatus = null;
 emitChecks();
 assert.equal(emptyText(), "Run DRC to check this revision.", "Online DRC recovery clears the failed status even without an edit");
@@ -159,7 +159,7 @@ currentDoc = undefined;
 project = undefined;
 drcStatus = "DRC unavailable";
 showFailedDrc();
-assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+assert.equal(emptyText(), "Could not run the design rule check. The board worker could not start.",
   "undefined doc()/project() normalizes to null without premature stale reset");
 currentDoc = savedDoc;
 project = savedProject;
@@ -169,17 +169,17 @@ assert.equal(emptyText(), "Run DRC to check this revision.");
 
 // 9. A load-failure status when DRC was not unavailable stays until an edit or doc change.
 drcStatus = null;
-showFailedDrc("Could not run Design Rule Check. Injected DRC load failure");
+showFailedDrc("Could not run the design rule check. Injected DRC load failure");
 emitChecks();
-assert.equal(emptyText(), "Could not run Design Rule Check. Injected DRC load failure", "load failure stays before any edit");
+assert.equal(emptyText(), "Could not run the design rule check. Injected DRC load failure", "load failure stays before any edit");
 rev = 5;
 emitHost("change");
 assert.equal(emptyText(), "Run DRC to check this revision.", "load failure clears after a subsequent edit");
 
 // 10. Without WaffleNavHost (headless/no-board message), status is preserved.
 globalThis.WaffleNavHost = null;
-showFailedDrc("Open a board in the editor to run Design Rule Check.");
-assert.equal(emptyText(), "Open a board in the editor to run Design Rule Check.");
+showFailedDrc("Open a board in the editor to run the design rule check.");
+assert.equal(emptyText(), "Open a board in the editor to run the design rule check.");
 
 // 11. Findings of poured copper that is no object of the board have a place and the copper's name: Locate goes to the
 // place, and Show in Messages finds the row of the same copper after a re-check.

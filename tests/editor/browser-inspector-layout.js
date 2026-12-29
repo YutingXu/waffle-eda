@@ -1,6 +1,6 @@
 "use strict";
 
-// Beta feedback 0.5.0: library buttons ("New component…", "Symbol wizard…", "IPC wizard…") had no
+// Beta feedback 0.5.0: library buttons ("New component…", "Symbol wizard…", "IPC footprint wizard…") had no
 // visible box, and a long MPN squeezed the other values in the part's Properties. In both themes:
 // every text button in the library dialog, Library panel and Nets panel reads as a button, and
 // Properties keeps one label/value grid where long labels and values wrap in their own column.
@@ -237,14 +237,14 @@ module.exports = async function inspectorLayout(browser) {
         clipped:n.scrollWidth > n.clientWidth + 1 || getComputedStyle(n).textOverflow === "ellipsis" && n.scrollWidth > n.clientWidth
       })));
       assert.ok(names.some(n => n.text === "Manufacturer Part Number") && names.every(n => !n.clipped), theme + ": schematic parameter names wrap instead of hiding behind an ellipsis " + JSON.stringify(names));
-      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component catalogue… (Place › Component opens the Library dock)
+      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component library… (Place › Component opens the Library dock)
       const catalogue = page.getByRole("dialog", {name: "Component library", exact: true});
       await catalogue.getByRole("button", {name: "New"}).waitFor();
       await buttons("the component library");
       // The four creation commands are the head's New menu (a quiet menu button), not outlined buttons.
       await catalogue.getByRole("button", {name: "New"}).click();
       await page.getByRole("menuitem").first().waitFor();
-      assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC wizard…"], theme + ": the New menu");
+      assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC footprint wizard…"], theme + ": the New menu");
       await page.keyboard.press("Escape");
       await catalogue.getByRole("button", {name: "Place", exact: true}).focus();
       await page.keyboard.press("Shift+Tab");

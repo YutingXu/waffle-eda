@@ -540,7 +540,7 @@ globalThis.WaffleKiCad = (() => {
       list.push(r);
     }
     // A pour, or the pour of a poured region.
-    const pourName=o=>{const p=o.kind==="polygon"?o:itemsById.get(o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
+    const pourName=o=>{const p=o.kind==="polygon"?o:itemsById.get(o.polygon);return p?.name||((p?.net||o.net||"No net")+" on "+(p?.layer||o.layer||"?"));};
     const contours=region=>WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
     function storedFill(region){
       try{
@@ -827,7 +827,7 @@ globalThis.WaffleKiCad = (() => {
     if(doc.sourceRules?.length)diagnostics.push("The source design's original rule records ("+doc.sourceRules.length+") are not transferred; only Waffle's rules are.");
     diagnostics.push("Mask and paste openings use the board-wide expansion"+(useStack?"":"; the physical stackup and dielectric properties are not represented")+", or a pad's own where it has one.");
     if(stack&&!useStack)diagnostics.push("The layer stack was not written because KiCad needs an even number of copper layers matching the board objects.");
-    if(!stack&&doc.thickness==null)diagnostics.push("No layer stack is saved for this board, so the KiCad board uses the default stack thickness of "+n(defaultThickness)+" mm shown in the Layer Stack Manager. Save the stack there to export its layers.");
+    if(!stack&&doc.thickness==null)diagnostics.push("No layer stack is saved for this board, so the KiCad board uses the default stack thickness of "+n(defaultThickness)+" mm shown in the Layer stack manager. Save the stack there to export its layers.");
     if(!useStack&&innerCount>Math.max(maxInner,stackInner))diagnostics.push("An unused inner copper layer was included to make an even KiCad layer stack.");
     diagnostics.push(...notes.list());
     return {name:base+".kicad_pcb",content,diagnostics,counts,files:[...design.files.map(f=>({name:base+f.ext,content:f.content})),...(exported?.files||[])]};

@@ -927,13 +927,15 @@ globalThis.WaffleSearchIndex = (() => {
     const ric = globalThis.WaffleIdle?.idle || globalThis.requestIdleCallback || (f => setTimeout(() => f({timeRemaining: () => 8, didTimeout: false}), 1));
     const cancel = globalThis.WaffleIdle?.cancel || globalThis.cancelIdleCallback || clearTimeout;
     const timing = globalThis.WaffleDiagnostics?.performance?.queue("search", "build");
-    let stopped = false, handle;
+    let stopped = false, waited = false, handle;
     const step = (deadline, finishing = false) => {
       if (stopped && !finishing) return;
-      if (deadline && !deadline.didTimeout && deadline.timeRemaining && deadline.timeRemaining() < 2) {
-        handle = ric(step, {timeout: 1000});
+      // (One wait for a longer idle period, then a step all the same: a busy page may never have one.)
+      if (!waited && deadline && !deadline.didTimeout && deadline.timeRemaining && deadline.timeRemaining() < 2) {
+        waited = true; handle = ric(step, {timeout: 1000});
         return;
       }
+      waited = false;
       timing?.start();
       const t0 = deadline && now();
       try {

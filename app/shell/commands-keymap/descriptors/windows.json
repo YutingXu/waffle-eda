@@ -3,7 +3,7 @@
   "title": "Window",
   "modules": {"editor": ["WaffleProjectWindowClient"], "mcp": ["window-workspace"]},
   "commands": [
-    {"id":"list-windows", "title":"List Windows", "kind":"read", "mcpAdapter":true, "properties":{}, "required":[]},
+    {"id":"list-windows", "title":"List windows", "kind":"read", "mcpAdapter":true, "properties":{}, "required":[]},
     {"id":"move-tab-to-new-window", "title":"Move tab to new window", "kind":"state", "mcpAdapter":true,
       "properties":{"tab":{"type":"string","minLength":1}}, "required":[]},
     {"id":"merge-all-windows", "title":"Merge all windows", "kind":"state", "mcpAdapter":true, "properties":{}, "required":[]},

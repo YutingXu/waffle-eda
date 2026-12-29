@@ -298,6 +298,13 @@ const log = s => globalThis.print ? print(s) : console.log(s);
   const pathBoard = {kind: "pcb", id: "b-path", name: "Path", outline: [[-5, -10], [35, -10], [35, 20], [-5, 20]], stackup: stack2, items: pathItems};
   const rPath = P.extract(pathBoard, dDefs, {nets: ["PWR"], from: {ref: "J1", pin: "1"}, to: {ref: "J2", pin: "1"}});
   assert.equal(rPath.loop.segmentCount, 3, "binary-heap Dijkstra selects exact 3-segment 30 mm shortest path");
+  // Two routes of one length: the one whose nodes were reached first is taken, not the one the heap happens to hold on top.
+  const w = (id, width, ...points) => ({id, kind: "track", net: "N", layer: "Top", width, points});
+  const j = (ref, x) => ({id: ref, kind: "part", ref, def: "P", x, y: 0, angle: 0, layer: "Top", pinNets: {"1": "N"}});
+  const twin = {kind: "pcb", id: "b-twin", name: "Twin", outline: [[-20, -20], [30, -20], [30, 20], [-20, 20]], stackup: stack2, items: [j("J1", 0), j("J2", 10),
+    w("stub", .2, [0, 0], [0, 2]), w("wide1", 1, [0, 0], [5, 5]), w("thin1", .1, [0, 0], [5, -5]), w("wide2", 1, [5, 5], [10, 0]), w("thin2", .1, [5, -5], [10, 0])]};
+  const rTwin = P.extract(twin, new Map([["P", {id: "P", footprint: {pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, shape: "rect", layers: ["Top"]}]}}]]), {nets: ["N"], from: {ref: "J1", pad: "1"}, to: {ref: "J2", pad: "1"}});
+  assert.ok(Math.abs(rTwin.summary.loopResistanceMOhm - 7.1033) < 1e-3, "the wide route, reached first: " + rTwin.summary.loopResistanceMOhm);
   assert.ok(rPath.filaments.filter(f => f.layer === "PTH").length === 2, "spatial PTH barrel detection finds both J1 and J2 barrels");
 
   // Round 2 regressions: ULP boundary PTH barrel detection (>8 track endpoints), non-finite track/pad guards, lower-tri PD projection.

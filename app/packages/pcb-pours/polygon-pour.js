@@ -3945,7 +3945,7 @@ globalThis.WafflePolygonPour=(()=>{
       regions.map(r=>[has(r),r.points]),fastHasher(true))};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
-    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer stack manager.":"";
   // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
   function regionsWarning(doc,defs,options={},list=polygons(doc)){
     const B=boardRegions(doc,defs);
@@ -10031,7 +10031,6 @@ globalThis.WafflePolygonPour=(()=>{
       // from the copper replaced here.
       if(!options.only){token.whole=doc;WaffleFollow.cancel("refill");live.client?.release();}
       if(up)main+=up.main;rev=revisionOf(H);if(rev!==rev0||H.drag?.()?.before)basis=null;
-      info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
@@ -10486,6 +10485,7 @@ globalThis.WafflePolygonPour=(()=>{
     const n=before-earlierPours(doc).length;
     return "Polygon pours repoured"+(n>0?", including "+n+" last filled by an earlier version of Waffle":"");
   };
+  // info hears what came of it, never that it began: a run that is stopped would leave that in the status line for good.
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -10503,14 +10503,11 @@ globalThis.WafflePolygonPour=(()=>{
       specOnChange();
       const start=()=>{
         if(!owned())return;
-        if(pooled!=null)return info("Repouring polygon pours…");
+        if(pooled!=null)return;
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
-        info("Repouring polygon pours…");
-        return WaffleLazy.need("WaffleWorkerPool").then(start,start);
-      }
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need)return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       return start();
     }
     const before=earlierPours(doc).length;
@@ -10844,7 +10841,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const k of want){
       const p=byId.get(k);
       if(!p||p.kind!=="polygon")throw Error("That object is not a polygon pour.");
-      if(p.shelved)throw Error("This pour is shelved. Restore it in the Polygon Manager to pour it.");
+      if(p.shelved)throw Error("This pour is shelved. Restore it in the polygon pour manager to pour it.");
     }
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
     const ids=affected(doc,want,defs);
@@ -12031,7 +12028,7 @@ globalThis.WafflePolygonPour=(()=>{
       wasVisible=state.visible;
       wakeSettle(); // (a hidden window's refill rests, so a Save stops waiting for it)
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the polygon pour manager.");});
     noteKnown();
     specListen();
     bindDragPause();
@@ -12067,8 +12064,6 @@ globalThis.WafflePolygonPour=(()=>{
       prefs?.on?.("schematic.singleNegation",()=>schedule());
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
-      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
     // The board shown before this engine loaded.
@@ -12786,7 +12781,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gone.length)bumpTiles(gone);
     return gone.length>0;
   }
-  // What the tile patches change on screen, for the canvas's retained board (WafflePCBPours.view and
+  // What the tile patches change on screen, for the canvas's retained board (WafflePourPaint.view and
   // viewDamage): every display version records the clip rectangles of the patches it shows, hides,
   // fades or replaces (null: unknown). A patch draws only inside its rectangles (paintPatch), and so
   // does the clipping out of the stored copper under it.

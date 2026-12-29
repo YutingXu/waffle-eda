@@ -1,5 +1,5 @@
 {
   "commands": [
-    {"command": "sch-calculation", "title": "Place calculation", "category": "Place", "when": "schematic", "short": "Calculation", "order": 1200}
+    {"command": "sch-calculation", "title": "Place calculation…", "category": "Place", "when": "schematic", "short": "Calculation", "order": 1200}
   ]
 }

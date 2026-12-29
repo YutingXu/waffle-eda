@@ -632,14 +632,14 @@ globalThis.WafflePEEC = (() => {
       adj.get(f.n1).push({to: f.n2, idx, sign: 1, len: f.lengthMm});
       adj.get(f.n2).push({to: f.n1, idx, sign: -1, len: f.lengthMm});
     });
-    const dMap = new Map([[startNode, 0]]), prev = new Map(), seen = new Set();
-    // Binary min-heap of [dist, node] for O((V + E) log V) shortest path.
-    const heap = [[0, startNode]];
+    const dMap = new Map([[startNode, 0]]), prev = new Map(), seen = new Set(), rank = new Map([[startNode, 0]]);
+    // Binary min-heap of [dist, node, rank] for O((V + E) log V) shortest path. Of equally near nodes the one reached first goes first.
+    const heap = [[0, startNode, 0]], before = (a, b) => a[0] < b[0] || a[0] === b[0] && a[2] < b[2];
     const heapPush = item => {
       heap.push(item);
       for (let i = heap.length - 1; i > 0;) {
         const p = (i - 1) >> 1;
-        if (heap[p][0] <= heap[i][0]) break;
+        if (!before(heap[i], heap[p])) break;
         const t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p;
       }
     };
@@ -650,8 +650,8 @@ globalThis.WafflePEEC = (() => {
         for (let i = 0, n = heap.length; ;) {
           const l = 2 * i + 1, r = l + 1;
           let m = i;
-          if (l < n && heap[l][0] < heap[m][0]) m = l;
-          if (r < n && heap[r][0] < heap[m][0]) m = r;
+          if (l < n && before(heap[l], heap[m])) m = l;
+          if (r < n && before(heap[r], heap[m])) m = r;
           if (m === i) break;
           const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m;
         }
@@ -668,7 +668,8 @@ globalThis.WafflePEEC = (() => {
         if (nd < (dMap.get(e.to) ?? Infinity)) {
           dMap.set(e.to, nd);
           prev.set(e.to, {from: u, idx: e.idx, sign: e.sign});
-          heapPush([nd, e.to]);
+          if (!rank.has(e.to)) rank.set(e.to, rank.size);
+          heapPush([nd, e.to, rank.get(e.to)]);
         }
       }
     }
@@ -764,7 +765,7 @@ globalThis.WafflePEEC = (() => {
     }
     pairs.sort((a, b) => Math.abs(b.k) - Math.abs(a.k));
     if (pairs.length > maxCouplings) {
-      warnings.push("SPICE .subckt capped at " + maxCouplings + " strongest couplings (of " + pairs.length + " above k_min).");
+      warnings.push("Couplings above the minimum |k|: " + pairs.length + ". The SPICE .subckt has only the strongest " + maxCouplings + ".");
       pairs.length = maxCouplings;
     }
 

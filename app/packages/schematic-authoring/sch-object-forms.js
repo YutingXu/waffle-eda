@@ -2,54 +2,34 @@
 
 // Sheet symbols, sheet entries and free text open a form only when their placement needs input.
 globalThis.WaffleSchObjectForms = (() => {
-  // A small modal form. fields: [{key,label,value,options?,type?}]. Resolves values or null. ok names the result
-  // (Place while placing, Add for an entry).
-  function ask(ctx, title, fields, {quick = null, note = "", ok: okLabel = "Place"} = {}) {
-    const {el, button} = ctx, current = WaffleProjectSession.capture(ctx, {document:true, object:false});
-    return new Promise(resolve => {
-      const d = el("dialog", null, "message-dialog sch-ask"); d.setAttribute("aria-label", title);
-      const form = el("form"); form.method = "dialog"; form.append(el("h2", title));
-      if (note) form.append(el("p", note, "side-note"));
-      const inputs = {};
-      let settled = false;
-      // Settle directly from the buttons; the close event (Escape) only cancels.
-      const done = value => {
-        if (settled) return; settled = true;
-        if (d.open) d.close();
-        d.remove();
-        if (!current()) return resolve(null);
-        resolve(value); ctx.canvas?.focus?.();
-      };
-      if (quick) {
-        const row = el("div", null, "sch-quick");
-        for (const q of quick) {const b = button(q.label, () => done(q.values)); b.title = q.title || q.label; row.append(b);}
-        form.append(row);
-      }
-      for (const f of fields) {
-        const l = el("label", null, "field-row"); l.append(el("span", f.label));
-        let input;
-        if (f.options) {input = el("select"); for (const [v, t] of f.options) input.add(new Option(t, v));}
-        else if (f.type === "textarea") {input = el("textarea"); input.rows = 4;}
-        else {input = el("input"); input.type = f.type || "text"; input.autocomplete = "off"; input.spellcheck = false;}
-        if (f.required) {input.required = true; input.pattern = ".*\\S.*";}
-        if (f.maxLength) input.maxLength = f.maxLength;
-        if (f.type === "checkbox") input.checked = !!f.value; else input.value = f.value ?? "";
-        input.setAttribute("aria-label", f.label); inputs[f.key] = input; l.append(input); form.append(l);
-      }
-      const ok = el("button", okLabel, "is-primary"); ok.type = "submit";
-      const actions = el("div", null, "work-actions"); actions.append(button("Cancel", () => done(null)), ok);
-      form.append(actions); d.append(form); document.body.append(d);
-      form.onsubmit = e => {
-        e.preventDefault(); const result = {};
-        for (const [k, input] of Object.entries(inputs)) result[k] = input.type === "checkbox" ? input.checked : input.value.trim();
-        done(result);
-      };
-      d.onclose = () => done(null);
-      const initialFocus = Object.values(inputs)[0] || d.querySelector("button");
-      globalThis.WaffleShell?.adoptDialog?.(d, {title:form.firstElementChild, body:form, actions, initialFocus});
-      d.showModal(); initialFocus?.focus();
-      if (initialFocus?.tagName === "INPUT") initialFocus.select(); // typing replaces the suggested text
-    });
+  // A small form. fields: [{key,label,value,options?,type?}]. Resolves values or null. ok names the result (Place while
+  // placing, Add for an entry). quick: presets that answer the form at once.
+  async function ask(ctx, title, fields, {quick = null, note = "", ok = "Place"} = {}) {
+    const K = globalThis.WaffleUIKit, current = WaffleProjectSession.capture(ctx, {document:true, object:false});
+    const inputs = {}, body = K.el("div");
+    let answer = null;
+    for (const f of fields) {
+      const input = inputs[f.key] = f.options ? K.select(f.options, {value:f.value}) : f.type === "textarea" ? K.el("textarea", "ui-field") : K.field({value:f.value ?? "", placeholder:f.placeholder});
+      if (f.type === "textarea") {input.rows = 4; input.value = f.value ?? "";}
+      if (!f.options) {input.autocomplete = "off"; input.spellcheck = false;}
+      if (f.required) {input.required = true; input.pattern = ".*\\S.*";}
+      if (f.maxLength) input.maxLength = f.maxLength;
+      body.append(K.propRow(f.label, input, {top:f.type === "textarea"}));
+    }
+    const presets = quick && K.toolbar(quick.map(q => K.button(q.label, {size:"sm", run:() => {answer = q.values; dialog.close();}})), {label:"Presets", wrap:true});
+    const first = Object.values(inputs)[0];
+    const dialog = WaffleShell.dialog({title, size:"small", labelWidth:120, form:true, className:"sch-ask", initialFocus:first,
+      body:[note && K.el("p", "ui-section-note", note), presets, body],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:ok, role:"primary", run:() => {
+        const empty = Object.values(inputs).find(input => !input.checkValidity());
+        if (empty) {empty.reportValidity(); return false;}
+        answer = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]));
+      }}]});
+    if (first.matches("input")) first.select(); // typing replaces the suggested text
+    await dialog.done;
+    if (!current()) return null;
+    ctx.canvas?.focus?.();
+    return answer;
   }
   async function sheetSymbol(c, begin) {
     const A = globalThis.Waffle, sheets = A.everyDocument(c.project()).filter(d => d.kind === "schematic"), others = sheets.filter(d => d.id !== c.doc().id);
@@ -101,9 +81,9 @@ globalThis.WaffleSchObjectForms = (() => {
     const quick = presets.map(([name, entries]) => ({label: name, values: {harnessType: name, entries: entries.join(", "), side: "right"}}));
     const r = await ask(c, "Place harness connector", [
       {key: "harnessType", label: "Harness type", value: "SPI", required: true},
-      {key: "entries", label: "Entries (comma-separated)", value: "SCK, MOSI, MISO, CS"},
+      {key: "entries", label: "Entries", value: "SCK, MOSI, MISO, CS"},
       {key: "side", label: "Harness pin side", value: "right", options: [["right", "Right"], ["left", "Left"], ["top", "Top"], ["bottom", "Bottom"]]}
-    ], {quick, note: "Choose a preset or enter a harness type and signal names. Connect matching harness connectors with a Signal Harness."});
+    ], {quick, note: "Choose a preset or enter a harness type and its signal names, separated by commas. Connect matching harness connectors with a signal harness."});
     if (!r?.harnessType) return;
     const entries = String(r.entries || "").split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
     begin("harnessconnector", {harnessType: r.harnessType, side: r.side || "right", entries}, "Click to place " + r.harnessType + " harness connector.");
@@ -118,7 +98,7 @@ globalThis.WaffleSchObjectForms = (() => {
     let conn = hit.item;
     const r = await ask(ctx, "Add harness entry", [
       {key: "name", label: "Signal name", value: "SIG" + ((conn.entries?.length || 0) + 1), required: true},
-      {key: "harnessType", label: "Nested harness type (optional)", value: ""}
+      {key: "harnessType", label: "Nested harness type", value: "", placeholder: "Optional"}
     ], {ok: "Add"});
     if (!r?.name) return;
     doc = ctx.doc(); conn = doc.items.find(i => i.id === conn.id);

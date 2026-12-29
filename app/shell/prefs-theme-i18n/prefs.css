@@ -89,10 +89,9 @@
 .prf-stepper {--ui-stepper-width:var(--prf-stepper-width)}
 .prf-stepper[data-wide] {--prf-stepper-width:max(188px,calc(188px * var(--fs-scale)))}
 .prf-step-value .prf-unit {line-height:var(--prf-help-line)}
-.prf-note {color:var(--muted);margin:0}
+.prf-note {color:var(--muted)}
+.prf-page .ui-settings-group > .ui-empty:not(:last-child) {margin-block-end:var(--s-12)}
 .prf-inline-actions {display:flex;gap:8px;flex-wrap:wrap}
-.prf-page-body > .prf-appearance + .prf-inline-actions {margin-block-start:var(--s-24)}
-.prf-page-body > .prf-inline-actions + .prf-inline-actions {margin-block-start:var(--s-8)}
 /* Appearance (theme-picker.js) keeps its own rows: one hairline above each, the caption and control on the settings rows' lines. */
 .prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches)::before,.prf-appearance .thp-follow > .thp-field::before {
   content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none;
@@ -130,7 +129,7 @@
    row so the row is the pointer target; a button row puts a lone button in the control column. */
 .prf-row.prf-check,.prf-row.prf-link {grid-template-columns:minmax(0,1fr)}
 .prf-check > .prf-help {grid-area:2 / 1;margin-inline-end:calc(var(--ui-switch-w) + var(--s-8))}
-.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(240px,55%))}
+.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(var(--settings-control-width),55%))}
 .prf-link > .prf-button:only-of-type {grid-area:1 / 2;justify-self:end;max-inline-size:100%;white-space:normal}
 .prf-link:has(> .prf-button:only-of-type) > .prf-help {grid-area:1 / 1}
 .prf-button {justify-self:start}
@@ -175,5 +174,5 @@
 /* A same-row Appearance caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md ›
    Field text alignment). A window of 620 px or less stacks it above the control, where it keeps its line. */
 @supports (text-box: trim-both cap alphabetic) {
-  @container not (max-width:620px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) .prf-appearance label.thp-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+  @container not (max-width:620px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover) .prf-appearance label.thp-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
 }

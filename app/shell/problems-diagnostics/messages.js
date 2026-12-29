@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFindings && typeof require === "function") require("../../kernel/findings/findings.js");
 // An Altium-style Messages panel. Features feed it groups of messages:
 //   WaffleMessages.show(ctx, {title, group, messages:[{class, source, text, document, documentId, objectId, point, time, activate}]})
 // Showing a group replaces that group's earlier messages and keeps the others.
@@ -22,13 +23,12 @@ globalThis.WaffleMessages = (() => {
     "messages.net_pair.show_label": "Show all {count} findings for {pair}",
     "messages.net_pair.hide_label": "Collapse findings for {pair}"
   });
-  const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  const LABEL = {Fatal:"Fatal error", Error:"Error", Warning:"Warning", Info:"Info"};
+  // A message's class: a finding's severity (WaffleFindings.SEVERITY has its word, tone and symbol), or a note of the log.
+  const {fatal, error, warning, hint} = globalThis.WaffleFindings.SEVERITY;
+  const CLASS = {Fatal:fatal, Error:error, Warning:warning, Hint:hint, Info:{word:"Info", many:"info", tone:"info", symbol:"info"}};
+  const CLASSES = Object.keys(CLASS), LABEL = Object.fromEntries(CLASSES.map(c => [c, CLASS[c].word]));
   // Exports (CSV, HTML, the printed report) are data that other tools read: their class words stay as they were written.
-  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error"};
-  const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
-  const TONE = {Error:"danger", Warning:"warning", Info:"info"};
-  const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
+  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error", Hint:"Info"};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
   const ROW_LIMIT = 5000;
   let store = [], panel = null, ui = null;
@@ -99,13 +99,13 @@ globalThis.WaffleMessages = (() => {
   }
   const messages = () => store.slice();
   function counts(list) {
-    const c = {Fatal:0, Error:0, Warning:0, Info:0};
+    const c = Object.fromEntries(CLASSES.map(k => [k, 0]));
     for (const m of list) c[m.class]++;
     return c;
   }
   function summarize(list) {
     const c = counts(list);
-    const parts = CLASSES.filter(k => c[k]).map(k => c[k] + " " + (c[k] === 1 ? LABEL[k].toLowerCase() : PLURAL[k]));
+    const parts = CLASSES.filter(k => c[k]).map(k => c[k] + " " + (c[k] === 1 ? LABEL[k].toLowerCase() : CLASS[k].many));
     return {counts:c, text:list.length ? list.length + " message" + (list.length === 1 ? "" : "s") + " · " + parts.join(", ") : "No messages"};
   }
   // perf-ui: the lower-case search text of a message is built once, not on every keystroke.
@@ -122,7 +122,7 @@ globalThis.WaffleMessages = (() => {
       for (let i = 1; i < list.length; i++) if (dir < 0 ? !(list[i].no > list[i - 1].no) : !(list[i].no >= list[i - 1].no)) {ordered = false; break;}
       if (ordered) return dir >= 0 ? list.slice() : list.slice().reverse();
     }
-    const value = {class:m => RANK[m.class], time:m => m.time?.getTime?.() || 0, no:m => m.no};
+    const value = {class:m => CLASSES.indexOf(m.class), time:m => m.time?.getTime?.() || 0, no:m => m.no};
     return list.slice().sort((a, b) => {
       const f = value[key];
       const r = f ? f(a) - f(b) : natural.compare(String(a[key] ?? ""), String(b[key] ?? ""));
@@ -149,7 +149,7 @@ globalThis.WaffleMessages = (() => {
   }
 
   // ---- Problems (the check store) ------------------------------------------------------
-  const SEV_CLASS = {fatal:"Fatal", error:"Error", warning:"Warning", hint:"Info"};
+  const SEV_CLASS = {fatal:"Fatal", error:"Error", warning:"Warning", hint:"Hint"};
   let problemCache = {key:null, rows:[]};
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
@@ -427,10 +427,11 @@ globalThis.WaffleMessages = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) {const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n;}
   function icon(cls) {
-    const s = svg("svg", {viewBox:"0 0 12 12", class:"msg-icon msg-icon-" + cls.toLowerCase(), "aria-hidden":"true"});
-    if (cls === "Fatal") s.append(svg("path", {d:"M4 .5h4L11.5 4v4L8 11.5H4L.5 8V4z", class:"msg-shape"}), svg("path", {d:"M6 3v3.6M6 8.3v.3", class:"msg-glyph"}));
-    else if (cls === "Error") s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M4 4l4 4M8 4l-4 4", class:"msg-glyph"}));
-    else if (cls === "Warning") s.append(svg("path", {d:"M6 .7l5.6 10.3H.4z", class:"msg-shape"}), svg("path", {d:"M6 4.3v3.3M6 9v.2", class:"msg-glyph"}));
+    const s = svg("svg", {viewBox:"0 0 12 12", class:"msg-icon", "data-tone":CLASS[cls].tone, "aria-hidden":"true"}), {symbol} = CLASS[cls];
+    if (symbol === "octagon") s.append(svg("path", {d:"M4 .5h4L11.5 4v4L8 11.5H4L.5 8V4z", class:"msg-shape"}), svg("path", {d:"M6 3v3.6M6 8.3v.3", class:"msg-glyph"}));
+    else if (symbol === "cross") s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M4 4l4 4M8 4l-4 4", class:"msg-glyph"}));
+    else if (symbol === "diamond") s.append(svg("path", {d:"M6 .8L11.2 6 6 11.2.8 6z", class:"msg-shape"}));
+    else if (symbol === "triangle") s.append(svg("path", {d:"M6 .7l5.6 10.3H.4z", class:"msg-shape"}), svg("path", {d:"M6 4.3v3.3M6 9v.2", class:"msg-glyph"}));
     else s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M6 5.3v3.6M6 3.2v.2", class:"msg-glyph"}));
     return s;
   }
@@ -448,7 +449,7 @@ globalThis.WaffleMessages = (() => {
         const h = globalThis.WaffleNavHost;
         if (h && K()?.checkDesign) K().checkDesign(h, {domains: ["assembly"]});
       }, "ui-button", "Check product assembly");
-    notice.setAttribute("role", "status"); noticeDot.setAttribute("aria-hidden", "true");
+    notice.setAttribute("role", "status"); noticeText.id = "msg-notice-text"; notice.setAttribute("aria-labelledby", noticeText.id); noticeDot.setAttribute("aria-hidden", "true");
     noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = noticeCheck.dataset.size = "sm";
     noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
     return {notice, noticeDot, noticeText, noticeActs, noticeRun, noticeCheck, noticeBtn: noticeRun};
@@ -459,10 +460,10 @@ globalThis.WaffleMessages = (() => {
     panel.dataset.printTarget = ""; panel.addEventListener("atrium-print", e => {e.stopPropagation(); printReport(e.detail?.mode === "pdf" ? "pdf" : "print");});
     const grip = el("div", null, "msg-grip"); grip.setAttribute("aria-hidden", "true");
     const head = el("header", null, "msg-head ui-toolbar ui-toolbar-actions"), heading = el("h2", "Messages"), context = el("span", null, "msg-context"); head.dataset.table = "";
-    const tabs = el("div", null, "msg-filters msg-tabs ui-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Messages view");
+    const tabs = el("div", null, "msg-filters msg-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Messages view");
     const tab = {};
     for (const [v, label] of [["problems", "Problems"], ["log", "Log"]]) {
-      const b = button(label, () => setView(v), "msg-filter msg-tab ui-tab"); b.dataset.size = "sm"; b.setAttribute("role", "tab"); b.id = "msg-tab-" + v; tab[v] = b; tabs.append(b);
+      const b = button(label, () => setView(v), "msg-tab ui-tab"); b.setAttribute("role", "tab"); b.id = "msg-tab-" + v; tab[v] = b; tabs.append(b);
     }
     tabs.addEventListener("keydown", e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -487,10 +488,10 @@ globalThis.WaffleMessages = (() => {
       const b = button("", () => {
         if (state.classes.has(c)) state.classes.delete(c); else state.classes.add(c);
         render();
-      }, "msg-counter ui-chip", "Show " + PLURAL[c]);
+      }, "msg-counter ui-chip", "Show " + CLASS[c].many);
       // A severity chip: its mark and its count. Fatal keeps its octagon; the others take the library's status dot.
       const mark = c === "Fatal" ? icon(c) : el("span", null, "ui-dot");
-      if (c !== "Fatal") { mark.dataset.tone = TONE[c]; mark.setAttribute("aria-hidden", "true"); }
+      if (c !== "Fatal") { mark.dataset.tone = CLASS[c].tone; mark.setAttribute("aria-hidden", "true"); }
       b.append(mark, el("span", "0")); toggles[c] = b; filters.append(b);
     }
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter"; search.setAttribute("aria-label", "Filter messages");
@@ -499,7 +500,7 @@ globalThis.WaffleMessages = (() => {
     const find = el("div", null, "ui-search msg-search"); find.dataset.size = "compact"; find.append(WaffleNavCommon.icon("search"), search); globalThis.WaffleUIKit?.adoptSearch(search);
     const locateButton = button("Locate", () => state.view === "problems" ? goTo(selectedMessage()) : locate(selectedMessage()), null, "Show the selected object (double-click a row)");
     const rerun = button("Recompile", () => state.rerun?.(), null, "Compile the project again");
-    const options = button("Options…", () => state.options?.(), null, "Error reporting options");
+    const options = button("Options…", () => state.options?.(), null, "Project options");
     const exportMenu = el("details", null, "msg-export"), exportItems = el("div", null, "msg-export-items ui-menu-buttons");
     const exportSummary = el("summary", "Export");
     exportMenu.append(exportSummary, exportItems);
@@ -561,20 +562,21 @@ globalThis.WaffleMessages = (() => {
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(entries => {
-        let panelSeen = false, grew = false;
+        let panelSeen = false;
         for (const entry of entries) {
           if (entry.target === ui.grid) {
             const h = Math.round(entry.contentRect.height);
-            if (h > 0) {if (h > gridHeight) grew = true; gridHeight = h;}
+            if (h > 0) gridHeight = h;
           } else if (entry.target === panel) {
             const w = Math.round(entry.contentRect.width);
             if (w > 0) {panelWidth = w; panelSeen = true;}
-          }
+          } else if (ui.notice.scrollHeight > ui.notice.clientHeight) ui.notice.tabIndex = 0; // a stop only while it scrolls
+          else ui.notice.removeAttribute("tabindex");
         }
         if (panelSeen) fit();
-        if (grew) paintRows(false);
+        paintRows(false);
       });
-      ro.observe(panel); ro.observe(ui.grid);
+      ro.observe(panel); ro.observe(ui.grid); ro.observe(ui.notice);
     }
     // perf-ui: virtualised rows follow the scroll position (scroll events arrive once per frame).
     grid.addEventListener("scroll", () => {scrolled = true; paintRows(false);}, {passive:true});
@@ -781,18 +783,20 @@ globalThis.WaffleMessages = (() => {
     // Problems are rebuilt after every check pass: the selection follows the problem, not its row number.
     state.selectedKey = state.view === "problems" ? row.problem?.key || (row.staleWaiver ? "waiver:" + row.staleWaiver.id : null) : null;
     state.selectedPair = state.view === "problems" ? row.netGroup?.key || null : null;
-    // perf-ui: rows are virtualised; scroll the chosen row into view by index, then paint the window.
-    const height = ui.grid.clientHeight;
-    if (height) {
-      scrolled = true;
-      const h = rowHeight(), head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
-      if (center) ui.grid.scrollTop = Math.max(0, Math.round(at * h - (view - h) / 2));
-      else if (at * h < top) ui.grid.scrollTop = at * h; else if ((at + 1) * h > top + view) ui.grid.scrollTop = (at + 1) * h - view;
-      paintRows(false);
-    }
     for (const tr of ui.tbody.children) if (tr.dataset.no) {
       const selected = String(Number(tr.dataset.no) === row.no);
       if (tr.getAttribute("aria-selected") !== selected) tr.setAttribute("aria-selected", selected);
+    }
+    // perf-ui: rows are virtualised: paint those around the chosen row, then scroll by where it stands.
+    if (ui.grid.clientHeight) {
+      scrolled = true;
+      // (rows painted before their height was measured stand in a list of the wrong length)
+      const measured = ui.rowH;
+      if (rowHeight() !== measured || !chosenPlace()) paintRows(true, at);
+      const {top, bottom, view} = chosenPlace();
+      ui.grid.scrollTop += center ? Math.round((top + bottom - view.top - view.bottom) / 2) :
+        top < view.top ? Math.floor(top - view.top) : Math.max(0, Math.ceil(Math.min(bottom - view.bottom, top - view.top)));
+      paintRows(false);
     }
     if (rowFocus) focusSelected();
     syncActions(row);
@@ -871,14 +875,15 @@ globalThis.WaffleMessages = (() => {
     ui.context.textContent = problems ? "" : state.title || "";
     for (const c of CLASSES) {
       const b = ui.toggles[c]; b.lastChild.textContent = String(all.counts[c]);
+      b.hidden = !all.counts[c] && c === (problems ? "Info" : "Hint"); // a hint is a finding's, a note the log's
       b.setAttribute("aria-pressed", String(state.classes.has(c)));
-      b.setAttribute("aria-label", (state.classes.has(c) ? "Hide " : "Show ") + PLURAL[c] + " (" + all.counts[c] + ")");
+      b.setAttribute("aria-label", (state.classes.has(c) ? "Hide " : "Show ") + CLASS[c].many + " (" + all.counts[c] + ")");
     }
     for (const [key] of COLUMNS) ui.sorters[key].setAttribute("aria-sort", state.sort.key === key ? (state.sort.dir > 0 ? "ascending" : "descending") : "none");
     ui.rerun.hidden = !state.rerun; ui.rerun.disabled = busy; ui.options.hidden = !state.options;
     const L = state.labels || {};
     ui.rerun.textContent = L.rerunLabel || "Recompile"; ui.rerun.title = L.rerunTitle || "Compile the project again";
-    ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Error reporting options";
+    ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Project options";
     if (ui.extraFor !== state.actions) {ui.extraFor = state.actions; ui.extra.replaceChildren(...(state.actions || []).map(a => button(a.label, () => a.run(selectedMessage()), null, a.title)));}
     // Sync list/table mode from the observed width before painting rows so we never paint twice.
     if (!panel.hidden && panelWidth) {
@@ -902,12 +907,12 @@ globalThis.WaffleMessages = (() => {
       if (ui.noticeBtn !== ui.noticeCheck) { ui.noticeActs.replaceChildren(ui.noticeCheck); ui.noticeBtn = ui.noticeCheck; }
       ui.noticeActs.hidden = asmInfo.kind !== "unchecked" && asmInfo.kind !== "failed";
     } else if (note) {
-      const tone = note.busy ? "info" : "warning";
+      const tone = note.busy || note.fab ? "info" : "warning";
       ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
       if (note.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
       ui.noticeText.textContent = note.text;
       if (ui.noticeBtn !== ui.noticeRun) { ui.noticeActs.replaceChildren(ui.noticeRun); ui.noticeBtn = ui.noticeRun; }
-      ui.noticeActs.hidden = !!note.busy;
+      ui.noticeActs.hidden = !!(note.busy || note.fab);
     } else ui.notice.hidden = true;
     const infoNote = !status && problems && !state.fab && (state.domain === null || state.domain === "assembly") ? K()?.note("assembly") : null;
     ui.summary.textContent = [infoNote, (!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
@@ -918,9 +923,27 @@ globalThis.WaffleMessages = (() => {
   }
   // ---- Virtualised rows (perf-ui) ------------------------------------------------
   const OVERSCAN = 16;
+  // The mean height of the painted rows (in the narrow list a message takes the lines it needs). It gives the length of the
+  // list and the rows of a scroll position; where a painted row stands is read from the row itself.
   function rowHeight() {
-    if (!ui.rowH) {const h = ui.tbody.querySelector("tr[data-no]")?.getBoundingClientRect().height; if (h > 4) ui.rowH = h;}
+    const kind = ui.paintedView + panelWidth;
+    if (ui.rowKind !== kind) {ui.rowKind = kind; ui.rowH = null;}
+    if (!ui.rowH) {const {top, bottom, count} = paintedBox() || {}, h = (bottom - top) / count; if (h > 4) ui.rowH = h;}
     return ui.rowH || 21;
+  }
+  function paintedBox() {
+    const rows = ui.tbody.querySelectorAll("tr[data-no]"), count = rows.length;
+    return count ? {count, top:rows[0].getBoundingClientRect().top, bottom:rows[count - 1].getBoundingClientRect().bottom} : null;
+  }
+  // The part of the panel that shows rows: under the table's header.
+  function viewBox() {
+    const top = ui.grid.getBoundingClientRect().top;
+    return {top:top + (ui.grid.querySelector("thead")?.offsetHeight || 0), bottom:top + ui.grid.clientHeight};
+  }
+  // Where the chosen row stands, while it is painted.
+  function chosenPlace() {
+    const row = ui.tbody.querySelector('tr[data-no][aria-selected="true"]')?.getBoundingClientRect();
+    return row && {top:row.top, bottom:row.bottom, view:viewBox()};
   }
   function vpad(px) {
     const tr = el("tr", null, "msg-vpad"), td = el("td"); tr.setAttribute("aria-hidden", "true");
@@ -938,13 +961,11 @@ globalThis.WaffleMessages = (() => {
     return tr;
   }
   function rowFor(m) {
-    const tr = el("tr", null, "msg-" + m.class.toLowerCase()); tr.dataset.no = m.no;
+    const tr = el("tr"); tr.dataset.no = m.no;
     tr.dataset.motionKey = motionKey(m); tr.setAttribute("aria-selected", String(m.no === state.selected)); tr.tabIndex = -1;
     if (placed(m) || m.activate) tr.classList.add("msg-locatable");
-    const severity = m.netGroup ? "hint" : m.problem?.severity;
     // The severity's word is plain text, the first item of the row's detail line; its mark carries the colour.
-    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", severity === "hint" ? "Hint" : LABEL[m.class]));
-    if (severity) tr.dataset.sev = severity;
+    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", LABEL[m.class]));
     const text = el("td", m.text, "msg-col-text"); // no title: no hover pop-ups (the full text is in the row)
     if (m.netGroup) {
       const {key, count, open} = m.netGroup, label = {count, pair:m.text};
@@ -976,9 +997,17 @@ globalThis.WaffleMessages = (() => {
     const said = K().statusInfo("assembly"), u = said ? null : K().unchecked("assembly");
     return said || (u ? {kind: "unassessed", text: u.text, busy: !!u.busy} : null);
   }
-  // What an engine's online check has not looked at (yet), shown as a notice above Problems.
-  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.(state.domain) || null : null;
-  function paintRows(force) {
+  // The notice above Problems: what an engine's online check has not looked at (yet), and which limits the manufacturing
+  // check took in place of the board's own (dfm.js limitsFor), for as long as its findings are in the list. One line each.
+  function displayedNote() {
+    if (state.view !== "problems" || state.domain === "schematic") return null;
+    const said = state.domain === "assembly" ? [] : [...new Set((K()?.sources?.() || []).map(l => l.meta?.instead).filter(Boolean))];
+    const unchecked = !state.fab && K()?.unchecked?.(state.domain) || null;
+    return said.length ? {...unchecked, text:[unchecked?.text, ...said].filter(Boolean).join("\n"), fab:!unchecked} : unchecked;
+  }
+  // Paints the rows in view and some on either side: those of the scroll position, or of row `at`. While the chosen row is
+  // in view it keeps its place there.
+  function paintRows(force, at = -1) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;
     const focusedPair = ui.tbody.contains(active) && active?.dataset.pair;
@@ -991,14 +1020,25 @@ globalThis.WaffleMessages = (() => {
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
-    const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
-    const a = Math.floor(top / h), b = Math.min(list.length, Math.ceil((top + view) / h));
-    if (!force && ui.win && a >= ui.win[0] && b <= ui.win[1]) return;
+    if (!force && ui.win) {
+      const rows = paintedBox(), view = viewBox();
+      if ((!ui.win[0] || rows.top <= view.top) && (ui.win[1] === list.length || rows.bottom >= view.bottom)) return;
+    }
+    const h = rowHeight(), view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
+    // (a list that got shorter ends above the old scroll position)
+    const top = scrolled ? Math.max(0, Math.min(ui.grid.scrollTop, list.length * h - view)) : 0;
+    let stood = scrolled && at < 0 ? chosenPlace() : null;
+    if (stood && (stood.bottom <= stood.view.top || stood.top >= stood.view.bottom)) stood = null;
+    if (stood) at = list.findIndex(m => m.no === state.selected);
+    const a = at < 0 ? Math.floor(top / h) : at - Math.ceil(view / h), b = Math.min(list.length, Math.ceil(at < 0 ? (top + view) / h : at + view / h));
     const first = Math.max(0, a - OVERSCAN), last = Math.min(list.length, b + OVERSCAN), frag = document.createDocumentFragment();
     if (first > 0) frag.append(vpad(first * h));
     for (let i = first; i < last; i++) frag.append(rowElement(list[i]));
     if (last < list.length) frag.append(vpad((list.length - last) * h));
-    ui.tbody.replaceChildren(frag); ui.win = [first, last];
+    ui.tbody.replaceChildren(frag); ui.win = [first, last]; ui.paintedView = state.view;
+    // (a package adds its buttons to the rows now, before their heights count: drc-fixes-ui.js)
+    ui.tbody.dispatchEvent(new CustomEvent("waffle-message-rows", {bubbles:true}));
+    if (stood && at >= 0) ui.grid.scrollTop += chosenPlace().top - stood.top;
     if (focusedPair) focusPair(focusedPair);
     // A repaint replaces the rows: the focus stays on the selected row, or on the list once it scrolled away.
     else if (focusedRow && !ui.tbody.contains(document.activeElement)) focusSelected();
@@ -1050,10 +1090,18 @@ globalThis.WaffleMessages = (() => {
     try {if (await (ctx?.exportFile || globalThis.WaffleIO?.exportFile)?.(name, text)) ctx?.info?.("Exported " + name);}
     catch (error) {ctx?.info?.(error.message);}
   }
+  // Shows the panel. The dock takes it in before its first render, so it paints once, in its dock width, and keeps the
+  // scroll position it is given. True when the dock did so now.
+  function dockPanel() {
+    panel.hidden = false;
+    const dock = globalThis.WaffleDock, own = panel.parentElement === document.body && !!dock?.register;
+    if (own) dock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
+    return own;
+  }
   // ctx.focusMoved: of the command that asked, when it had steps of its own to wait for (messageContext).
   const focusMoved = ctx => !!(ctx?.focusMoved || globalThis.WaffleNavHost?.focusMoved)?.();
   function show(ctx, {title, group = "Messages", messages:list = [], rerun = null, options = null, rerunLabel = "Recompile", rerunTitle = "Compile the project again",
-    optionsLabel = "Options…", optionsTitle = "Error reporting options", actions = [], onChoose = null, onActivate = null, focus = true, detail = false, status = null, preserve = false} = {}) {
+    optionsLabel = "Options…", optionsTitle = "Project options", actions = [], onChoose = null, onActivate = null, focus = true, detail = false, status = null, preserve = false} = {}) {
     if (ctx) state.ctx = ctx;
     if (title != null) state.title = title;
     // A check group opens Problems, filtered to its domain (Compile: Schematic, DRC and DFM: Layout).
@@ -1067,12 +1115,7 @@ globalThis.WaffleMessages = (() => {
     if (typeof document === "undefined") return store;
     if (!panel) build();
     if (!preserve) {
-      panel.hidden = false;
-      // Adopt into the dock before the first render so the panel paints once in its dock width.
-      if (panel.parentElement === document.body && globalThis.WaffleDock?.register) {
-        globalThis.WaffleDock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
-        globalThis.WaffleDock.reveal?.("messages");
-      }
+      if (dockPanel()) globalThis.WaffleDock?.reveal?.("messages");
     }
     const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && placed(m));
     if (!preserve || !viewList().some(m => m.no === state.selected)) {
@@ -1147,14 +1190,15 @@ globalThis.WaffleMessages = (() => {
     }
     if (state.view !== view) {state.view = view; ui.seen = null;}
     if (m) {
-      if (!state.classes.has(m.class)) {state.classes.add(m.class); cleared.push("hidden " + PLURAL[m.class]);}
+      if (!state.classes.has(m.class)) {state.classes.add(m.class); cleared.push("hidden " + CLASS[m.class].many);}
       if (state.query && !filter([m], state).length) {cleared.push("the filter “" + state.query.trim() + "”"); state.query = ""; ui.search.value = "";}
       const pair = pairOf(m);
       if (pair) state.expandedPairs.add(pair.key);
     }
-    panel.hidden = false;
+    dockPanel();
     globalThis.WaffleDock?.reveal?.("messages");
     render();
+    fit();   // (the table or the two-line list: the rows' height decides where the row is)
     const settle = () => {
       if (!m) {if (focus) ui.grid.focus({preventScroll:true}); return;}
       // The shown row of that message (Problems rows are rebuilt by each check pass: match the finding).
@@ -1204,6 +1248,6 @@ globalThis.WaffleMessages = (() => {
   return {CLASSES, LABEL, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
     problems:() => problemRows(), detail:() => state.detail,
     // The rows the list shows, in order: a painted row's data-no numbers this view (Problems or Log).
-    shownRows:() => ui?.rows || [],
+    shownRows:() => ui?.rows || [], repaint:() => paintRows(true),
     drcPending:() => state.detail === "DRC" && state.status === "Checking…", view:() => state.view, setView, groupNetPairs};
 })();

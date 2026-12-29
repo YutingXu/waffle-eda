@@ -438,19 +438,6 @@
     ]
    ],
    [
-    "#prf-pcb-rerouteOnDrag",
-    [
-     [
-      "atrium.prefs › values › pcb.rerouteOnDrag",
-      false
-     ],
-     [
-      "atrium.prefs › values › routing.dragReroute",
-      "off"
-     ]
-    ]
-   ],
-   [
     "#prf-pcb-smartGuides",
     [
      [
@@ -571,10 +558,6 @@
     null
    ],
    [
-    "atrium.prefs › values › pcb.rerouteOnDrag",
-    null
-   ],
-   [
     "atrium.prefs › values › pcb.showRatsnest",
     null
    ],
@@ -604,10 +587,6 @@
    ],
    [
     "atrium.prefs › values › pcb.viaDrill",
-    null
-   ],
-   [
-    "atrium.prefs › values › routing.dragReroute",
     null
    ],
    [

@@ -226,7 +226,7 @@ async function browserChannels(browser) {
     await page.keyboard.press("Escape");
     await groupCard.waitFor({state: "hidden"});
 
-    // Deleting in a linked channel asks first, in a dialog whose Cancel has the focus.
+    // Deleting in a linked channel asks first. Undo brings the objects back, so no answer is red.
     const guard = page.locator("dialog[open]");
     const countsNow = () => page.evaluate(() => ({
       parts: WaffleNavHost.doc().items.filter(i => i.kind === "part").length,
@@ -234,9 +234,9 @@ async function browserChannels(browser) {
     }));
     await page.evaluate(id => { WaffleNavHost.select([id], id); WaffleNavHost.act("delete"); }, ch2HitWorld.id);
     await guard.waitFor({state: "visible"});
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel", "Cancel has the focus");
-    assert.ok(await guard.locator('button[data-variant="danger"]').count() === 1, "delete in all channels is the danger action");
-    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Delete in all channels", "the primary has the focus");
+    assert.equal(await guard.locator('button[data-variant="danger"]').count(), 0, "nothing in the question is final");
+    await page.keyboard.press("Escape");
     await guard.waitFor({state: "hidden"});
     assert.deepEqual(await countsNow(), {parts: origCount * 4, frames: 4}, "Cancel deletes nothing");
 

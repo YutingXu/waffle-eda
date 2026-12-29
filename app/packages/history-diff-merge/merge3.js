@@ -76,15 +76,7 @@ globalThis.WaffleMerge3 = (() => {
   }
   // Documents and other objects that hold id-keyed lists merge entry by entry, never as one object.
   const container = o => Object.values(o).some(v => Array.isArray(v) && v.length && keyed(v));
-  // What an object is called: its kind (or its collection, "library") and its name.
-  function naming(obj, path) {
-    if (path.length === 1 && productRow(path) && isObj(obj) && obj.name) return {noun: "", name: String(obj.name).slice(0, 80)};
-    // A field that holds an object without an id (a board's stackup) is called by its place, as other values are.
-    if (!isObj(obj) || typeof path.at(-1) === "string" && !obj.id) return {noun: "", name: path.map(p => typeof p === "object" ? p.id : p).join(" › ")};
-    const noun = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
-    return {noun, name: String(obj.ref || obj.name || obj.text || obj.net || obj.id).slice(0, 80)};
-  }
-  function label(obj, path) { const {noun, name} = naming(obj, path); return noun ? noun + " " + name : name; }
+  const called = obj => String(obj.ref || obj.name || obj.text || obj.net || obj.id).slice(0, 80);
   // An item's document while it merges as one object (never a real field name: JSON keys from files are not NUL).
   const DOC = "\u0000document";
   // id -> {doc, item, index} for every document item of one side.
@@ -243,6 +235,32 @@ globalThis.WaffleMerge3 = (() => {
       atomic.get(entry.owner).set(entry.id, entry);
     }
     const R = {ours: renames(base, ours), theirs: renames(base, theirs)};
+    const B = isObj(base) ? base : {}, O = isObj(ours) ? ours : {}, T = isObj(theirs) ? theirs : {};
+    // A key of a map: the designator when it is a part's link or id (a variant lists its parts so).
+    let parts = null;
+    function keyName(key) {
+      if (!parts) {
+        parts = new Map();
+        for (const P of [B, T, O]) for (const d of Array.isArray(P.documents) ? P.documents : []) for (const i of Array.isArray(d?.items) ? d.items : [])
+          if (i?.kind === "part" && i.ref) parts.set(i.link || i.id, i.ref);
+      }
+      return parts.get(key) || key;
+    }
+    // What an object is called: its kind (or its collection, "library") and its name.
+    function naming(obj, path) {
+      if (path.length === 1 && productRow(path) && isObj(obj) && obj.name) return {noun: "", name: called(obj)};
+      // A field that holds an object without an id (a board's stackup) is called by its place, as other values are.
+      if (!isObj(obj) || typeof path.at(-1) === "string" && !obj.id) {
+        let at = [O, T, B];
+        return {noun: "", name: path.map(step => {
+          at = at.map(v => isObj(step) ? Array.isArray(v) ? v.find(x => x?.id === step.id) : null : v?.[step]);
+          return isObj(step) ? called(at.find(isObj) || step) : keyName(step);
+        }).join(" › ")};
+      }
+      const noun = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
+      return {noun, name: called(obj)};
+    }
+    function label(obj, path) { const {noun, name} = naming(obj, path); return noun ? noun + " " + name : name; }
     // path: keys and {id} steps from the project root. owner: the nearest id'd object (for labels).
     function value(b, o, t, path, prefer, record) {
       if (same(o, t)) return clone(o);
@@ -392,14 +410,14 @@ globalThis.WaffleMerge3 = (() => {
       const out = [];
       for (const k of new Set([...Object.keys(o), ...Object.keys(t), ...Object.keys(b)])) {
         if (same(o[k], t[k]) || same(b[k], o[k]) || same(b[k], t[k]) || BOOKKEEPING.has(k)) continue;
-        if (isObj(o[k]) && isObj(t[k])) { for (const f of fieldConflicts(isObj(b[k]) ? b[k] : {}, o[k], t[k])) out.push(k + "." + f); continue; }
+        if (isObj(o[k]) && isObj(t[k])) { for (const f of fieldConflicts(isObj(b[k]) ? b[k] : {}, o[k], t[k])) out.push(keyName(k) + "." + f); continue; }
         if (Array.isArray(o[k]) && Array.isArray(t[k]) && keyed(b[k]) && keyed(o[k]) && keyed(t[k])) {
           const sub = merge3Keys(b[k] || [], o[k], t[k]);
           for (const f of sub) out.push(k + "[" + f + "]");
           continue;
         }
         if (boardSet(k, b[k], o[k], t[k])) continue;
-        out.push(k);
+        out.push(keyName(k));
       }
       return out;
     }
@@ -409,7 +427,7 @@ globalThis.WaffleMerge3 = (() => {
         const bv = B.get(id), ov = O.get(id), tv = T.get(id);
         if (same(ov, tv) || same(bv, ov) || same(bv, tv)) continue;
         if (isObj(ov) && isObj(tv) && !fieldConflicts(isObj(bv) ? bv : {}, ov, tv).length) continue;
-        out.push(id);
+        out.push(called(ov || tv));
       }
       return out;
     }
@@ -435,7 +453,6 @@ globalThis.WaffleMerge3 = (() => {
         status: o === undefined ? "deleted-ours" : t === undefined ? "deleted-theirs" : b === undefined ? "added-both" : "modified-both",
         both: isObj(o) && isObj(t) && isObj(path[path.length - 1])});
     }
-    const B = isObj(base) ? base : {}, O = isObj(ours) ? ours : {}, T = isObj(theirs) ? theirs : {};
     // Items in different documents on different sides (see the header) leave every document and
     // merge once, with their document as a field; then they go where the merge put them.
     const LB = locations(B), LO = locations(O), LT = locations(T), moved = new Map();

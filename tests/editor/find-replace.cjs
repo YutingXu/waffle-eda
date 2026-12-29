@@ -82,7 +82,7 @@ async function workerReplace() {
   assert.deepEqual(edit.documents,[top.id,child.id]);
   assert.deepEqual(edit.items,[lbl.id,port.id]);
   J.duringEdit(edit.apply);
-  U.checkpoint(history,future,before,"Replace All Text");
+  U.checkpoint(history,future,before,"Replace all text");
   J.record(p,edit.touched);
   assert.deepEqual([lbl.text,port.text],["SERIAL_1","SERIAL_IN"]);
   assert.ok(U.jump(history,future,U.mark(p),-1));

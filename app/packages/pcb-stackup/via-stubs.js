@@ -2,7 +2,7 @@
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
-// Back-drill and via-stub report (Tools › Via stub report…), after Allegro's
+// Back-drill and via-stub report (Tools › Signal integrity › Via stub report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that
 // resonates at high data rates. For each via this module finds the copper
@@ -370,7 +370,7 @@ globalThis.WaffleViaStubs = (() => {
     limit.min = "0"; limit.step = unit === "mil" ? "any" : "0.05"; limit.dataset.numericUnit = unit;
     limit.onchange = () => { const v = Waffle.units.toMm(Number(limit.value), unit); if (v >= 0) { max = v; paint(); } };
     const filter = K.checkbox("Only vias that need attention", {onChange: on => { onlyIssues = on; paint(); }});
-    const backdrillAll = K.button("Back-drill all flagged", {variant: "quiet", title: "Set back-drills from the exposed outer stub side(s) to the nearest used layer on every flagged via", run: () => {
+    const backdrillAll = K.button("Back-drill all flagged", {variant: "quiet", title: "Set back-drills from the exposed outer stub sides to the nearest used layer on every flagged via", run: () => {
       const byId = new Map(ctx.doc.items.map(i => [i.id, i])), locks = globalThis.Waffle.locks;
       const over = rep.rows.filter(r => r.status === "over" && r.recommend), flagged = over.filter(r => !locks.is(byId.get(r.id))), kept = locks.kept(over.length - flagged.length);
       if (!flagged.length) { say("No via needs back-drilling." + kept); return; }

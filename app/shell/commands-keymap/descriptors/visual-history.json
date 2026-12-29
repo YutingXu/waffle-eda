@@ -1,6 +1,6 @@
 {
   "feature": "visualHistory",
-  "title": "Visual History",
+  "title": "Visual history",
   "mcpAdapter": true,
   "modules": {
     "editor": [

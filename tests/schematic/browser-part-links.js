@@ -4,17 +4,17 @@
 // schematic part), and open through the host's external-link opener; a hyperlinked text shows and
 // edits its URL and opens it on Cmd/Ctrl+click. Values are made up.
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const {pathToFileURL} = require("node:url");
+const serveApp = require("../support/browser-app-server.cjs");
 
 const DATASHEET = "https://example.com/parts/opamp.pdf", VENDOR = "https://vendor.example.net/item?id=7", TEXT_URL = "https://example.org/notes";
 
 module.exports = async function partLinks(browser) {
-  const page = await browser.newPage({viewport: {width: 1280, height: 860}}), errors = [];
+  // Served, as the hosts serve the app: with a WaffleHost the workers load as files, which Chrome refuses a page from disk.
+  const app = await serveApp(), page = await browser.newPage({viewport: {width: 1280, height: 860}}), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(8000);
   try {
-    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.goto(app.url);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     // The host's opener records instead of opening a browser.
@@ -118,7 +118,7 @@ module.exports = async function partLinks(browser) {
     assert.ok(run, "the rich text's link can be hit");
     await refused("a rich text", follow(run));
     assert.deepEqual(errors, []);
-  } finally { await page.close(); }
+  } finally { await page.close(); await app.close(); }
 };
 
 if (require.main === module) require("../support/standalone-chromium.cjs")(

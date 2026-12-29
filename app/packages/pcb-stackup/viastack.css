@@ -4,13 +4,10 @@
 .vs-span > select {flex:1 1 0;min-width:0}
 .vs-arrow {color:var(--muted);flex:none}
 .vs-bad {color:var(--err-mark)}
-.vs-msgs {display:flex;flex-direction:column;gap:var(--s-6)}
 /* The template's name has the first line to itself; its state and buttons end the second. */
 .vs-title-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-8);margin-block-end:var(--s-12)}
 .vs-title-row > :first-child {flex:1 0 100%;min-width:0}
 .vs-svg {display:block;width:100%;height:auto;max-height:300px}
-/* "Top-Mid-Bot" is one word: its segment keeps it on one line. */
-.vs-modes {white-space:nowrap}
 /* The drawing sits on the paper well in every theme, so its labels and guides take the paper's ink and an opening
    shows the paper. */
 .vs-svg .vs-lbl {fill:var(--sheet-ink);font:var(--fs-10) var(--mono)}
@@ -22,10 +19,8 @@
 .vs-svg .vs-open {fill:var(--sheet)}
 .vs-svg .vs-legend {fill:var(--sheet-ink);font:var(--fs-10) var(--font-ui)}
 .vs-metrics {--ui-stat-cols:3}
-/* Beside the template tree, the stack's fields leave the drawing room for its title and stats; the pad stack's
-   segments share their narrower row by their words. */
+/* Beside the template tree, the stack's fields leave the drawing room for its title and stats. */
 .vs-lib {--ui-workspace-side:364px}
-.vs-lib .vs-modes > .ui-segment {flex-basis:auto}
 /* The template tree resizes from the side list's edge. */
 .vs-nav {position:relative}
 .vs-splitter {position:absolute;inset-block:0;inset-inline-end:-1px}

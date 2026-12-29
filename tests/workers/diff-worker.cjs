@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {nativeCAD} = require("../support/native-cad.cjs");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review", "faults"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // diff.js finds diff-worker.js beside its own script; the fake Worker stands in for it.
 globalThis.document = {currentScript: {src: "file:///atrium/app/packages/history-diff-merge/diff.js"}};
 require("../../app/packages/history-diff-merge/diff.js");
@@ -115,7 +115,7 @@ require("../support/async-suite.cjs")(async () => {
     // A worker resolves its imports against its own folder.
     const entryDir = path.dirname(require.resolve("../../app/" + entry));
     entry = path.basename(entry);
-    const scope = vm.createContext({TextDecoder, TextEncoder});
+    const scope = vm.createContext({TextDecoder, TextEncoder, setTimeout() {}}); // no warm-up after an answer
     scope.self = scope;
     scope.importScripts = (...names) => {
       for (const name of names) {

@@ -10,7 +10,7 @@
 // to a problem of the component whose badge is drawn.
 if (!globalThis.WaffleCrossFindings && typeof require === "function") require("./cross-findings.js");
 globalThis.WaffleChecksCross = (() => {
-  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
+  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks, {live} = WaffleChecks;
   const {run, fromCross, intentSource, boardRefs, plans, PLAN, stampOf, remembered, remember, planOf, pinConflicts} = G.WaffleCrossFindings;
   const up = s => String(s ?? "").trim().toUpperCase();
   const partsOf = d => d.items.filter(i => i.kind === "part");
@@ -26,7 +26,7 @@ globalThis.WaffleChecksCross = (() => {
   function client(h) {
     const diskVersion = () => G.WaffleJournal?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && h === G.WaffleNavHost;
-    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
       delay: () => (G.WafflePower.efficient() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -307,6 +307,6 @@ globalThis.WaffleChecksCross = (() => {
       nav.press(h, e, b && (() => { h.info?.(b.text); K().focus(h, b.problems[0]); }));
     }, true);
   }
-  nav?.ready?.(h => { if (K()) attach(h); });
+  nav?.ready?.(attach);
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();

@@ -49,8 +49,12 @@ globalThis.WaffleDock = (() => {
     {id: "comments", title: "Comments", match: '.ui-dock-panel[data-dock="comments"]', area: "right", action: "comments-panel"},
     {id: "library", title: "Library", match: ".panel-library", area: "right", action: "library-panel"},
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
+    {id: "signals", title: "Signals", match: ".panel-signals", area: "right", action: "signals-panel"},
+    {id: "pours", title: "Polygon pour manager", match: ".panel-pours", area: "right", action: "pour-manager", scope: "pcb"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
-    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
+    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right", action: "clipboard-panel"},
+    {id: "history", title: "History", match: '.ui-dock-panel[data-dock="history"]', area: "right", action: "history-panel"},
+    {id: "mcad", title: "MCAD", match: ".panel-mcad", area: "right", action: "mcad-panel"},
     {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"},
     {id: "agent", title: "Agent", match: '.ui-tool-surface[data-tool-surface="agent"]', area: "right", action: "agent-toggle"}
   ];
@@ -237,6 +241,8 @@ globalThis.WaffleDock = (() => {
     }
     return null;
   }
+  // The group whose ⋯ menu asked for a panel that was not loaded takes it as a tab.
+  const joinPending = id => {if (pendingInto?.id === id) {L = move(L, id, pendingInto.target); pendingInto = null;}};
   function register(spec) {
     if (!spec?.id) return null;
     const node = spec.element || (spec.match && D.querySelector(spec.match));
@@ -249,7 +255,7 @@ globalThis.WaffleDock = (() => {
     if (p.el.matches(".msg-panel,.pl-panel,.script-console")) p.el.style.height = "";
     reg.set(p.id, p);
     if (!locate(L, p.id)) L = place(L, p.id, p.area);
-    if (pendingInto?.id === p.id) {L = move(L, p.id, pendingInto.target); pendingInto = null;}
+    joinPending(p.id);
     hidden.observe(p.el, {attributes: true, attributeFilter: ["hidden"]});
     // A module usually builds its panel and opens it in one go: the new panel takes its group's tab.
     const fresh = !prev?.el;
@@ -502,7 +508,7 @@ globalThis.WaffleDock = (() => {
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
     const ids = ["projects", ...[...D.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
-    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
+    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action && scopeMatches(p, D.body.dataset.kind))) ids.push(id);
     return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false));
   }
   // A closed panel joins the group as a tab, then opens; a panel whose module is not loaded yet joins on arrival.
@@ -972,6 +978,7 @@ globalThis.WaffleDock = (() => {
       const rect = defaultFloatRect(saved?.where === "window" ? {...p, defaultSize: {w: saved.w || p.defaultSize?.w, h: saved.h || p.defaultSize?.h}} : p);
       L = move(L, id, {area: "float", rect, minW: p.minSize?.w, minH: p.minSize?.h});
     }
+    joinPending(id);
     p.wasOpen = isOpen(p);
     opened(p);
     render();
@@ -1139,8 +1146,9 @@ globalThis.WaffleDock = (() => {
     if (!narrow) for (const a of ["left", "right"]) collapse(a, !!want.hide[a]);
     applyClosed(want.closed);
     if (Array.isArray(want.open)) {
-      const keep = new Set(want.open);
+      const keep = new Set(want.open), typing = host?.focusMoved?.() ? D.activeElement : null;
       for (const p of reg.values()) if (!p.startup && !p.transient && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
+      typing?.focus({preventScroll: true});   // (a panel that closes gives the keyboard to the drawing: not from where the person put it meanwhile)
       for (const id of want.open) openPanel(id);
     }
     render(); save();
@@ -1159,8 +1167,8 @@ globalThis.WaffleDock = (() => {
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
       const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
-      b.hidden = !allowed; b.disabled = !allowed;
-      const on = allowed && !!at && isOpen(p) && !D.body.classList.contains("hide-" + at.where);
+      if (id === "design-query") b.hidden = b.disabled = !allowed; // a scoped row (Pours) follows the document
+      const on = allowed && isOpen(p) && (p.host === "window" || !!at && !D.body.classList.contains("hide-" + at.where));
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
     for (const [key, action] of Object.entries(BUILTIN_ACTION)) for (const b of D.querySelectorAll('[data-action="' + action + '"]'))
@@ -1213,7 +1221,8 @@ globalThis.WaffleDock = (() => {
       if (!names.length) { place.replaceChildren(K.empty({title: "No saved layouts yet", text: "Window › Layouts › Save current… adds one."})); return; }
       const rows = names.map(name => {
         const use = K.button("Apply", {size: "sm", run: () => {applyNamed(name); place.closest("dialog")?.close();}});
-        const del = K.button("Delete", {size: "sm", run: () => {
+        const del = K.button("Delete…", {size: "sm", run: async () => {
+          if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the layout " + name + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
           const m = named(); delete m[name]; setPref(NAMED, m); if (L.name === name) L.name = null; syncMenus(); draw();
           (place.querySelector(".ui-row") || place.closest("dialog")?.querySelector(".ui-dialog-actions button"))?.focus();
         }});
@@ -1308,8 +1317,8 @@ globalThis.WaffleDock = (() => {
     else {const c = D.getElementById("canvas"); if (visible(c)) out.push({kind: "pane", el: c});}
     out.push(...grp("bottom"), ...grp("right"));
     for (const w of D.querySelectorAll(".dock-float:not([hidden]) > .dock-group")) if (visible(w)) out.push({kind: "group", el: w});
-    // Non-modal tool windows (Thermal, Signal Integrity) and the menu bar are parts too.
-    for (const w of D.querySelectorAll("dialog.work-dialog[open]")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
+    // Non-modal tool windows (the extension console) and the menu bar are parts too; Input diagnostics only watches.
+    for (const w of D.querySelectorAll("dialog.work-dialog[open]:not(.input-diagnostics-dialog)")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
     const bar = D.querySelector(".menubar");
     if (visible(bar?.querySelector(".work-menu > summary"))) out.push({kind: "menu", el: bar});
     return out;

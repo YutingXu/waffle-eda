@@ -57,7 +57,7 @@ function headerGeometry() {
     for (const b of head.querySelectorAll("button")) {
       if (!shown(b) || b.matches("[role=tab]") || title.contains(b)) continue;
       const r = b.getBoundingClientRect(), c = r.top + r.height / 2;
-      if (Math.abs(c - centre) > tr.height) continue; // a wrapped second row (the compact Messages header)
+      if (r.top >= tr.bottom) continue; // a wrapped second row (the compact Messages header)
       measure(b, centre);
     }
   }
@@ -77,11 +77,24 @@ function sideways(fit) {
   return fit ? !out.length : out;
 }
 
+// What each open dock panel draws itself where the library has a part (docs/ui-library.md, Panels): a view switch that is not
+// the standard strip, or a disclosure with the browser's own triangle.
+function handmade() {
+  const out = [], shown = n => n.getClientRects().length > 0;
+  for (const p of document.querySelectorAll("[data-dock-panel]")) {
+    if (!shown(p) || p.hidden || p.classList.contains("dock-inactive")) continue;
+    const say = (n, what) => out.push(p.dataset.dockPanel + " " + n.localName + "." + n.className + ": " + what);
+    for (const n of p.querySelectorAll("[role=tablist]")) if (shown(n) && (!n.matches(".ui-tabs[data-strip]") || n.offsetHeight < 32 || n.querySelector("[data-size]"))) say(n, "not the standard strip");
+    for (const n of p.querySelectorAll("summary")) if (getComputedStyle(n).display === "list-item" && getComputedStyle(n).listStyleType !== "none" && !n.matches(".ui-disclosure-marker")) say(n, "the browser's triangle");
+  }
+  return out;
+}
+
 async function headers(browser) {
   const {page, errors} = await boot(browser);
   try {
     const actions = await page.evaluate(() => [...document.querySelectorAll("#sub-window-panels [data-action]")].map(n => n.dataset.action));
-    const seen = new Map(), wide = new Set();
+    const seen = new Map(), wide = new Set(), own = new Set();
     for (const action of actions) {
       await page.evaluate(a => WaffleNavHost.act(a), action);
       // The editor runs a lazy action after its modules load, so wait for the panel the action opens, not only its code.
@@ -94,11 +107,13 @@ async function headers(browser) {
       for (const g of await page.evaluate(headerGeometry)) seen.set(g.panel + " · " + g.button, g);
       // History has no dock target to wait for above: wait for its rows (the rail that overflowed by 4 px, issue 528).
       if (action === "history-panel") await page.locator(".hist-rail > .hist-row").first().waitFor();
+      for (const line of await page.evaluate(handmade)) own.add(line);
       // A panel may lay its rows out a frame after it shows: wait for its lists to fit, then record any that never do.
       if (!await page.waitForFunction(sideways, true, {timeout:1500}).then(() => true, () => false))
         for (const line of await page.evaluate(sideways, false)) wide.add(line);
     }
     assert.deepEqual([...wide], [], "no dock list scrolls sideways");
+    assert.deepEqual([...own], [], "a panel's views and disclosures are the library's");
     const panels = new Set([...seen.values()].map(g => g.panel));
     assert.ok(panels.size >= 8 && panels.has("messages"), "header buttons measured on " + [...panels].join(", "));
     const off = [...seen.entries()].filter(([, g]) => Math.abs(g.off) > .5 || Math.abs(g.iconOff) > .5).map(([k, g]) => k + " " + g.off + "/" + g.iconOff);
@@ -356,6 +371,10 @@ async function scrollbars(browser) {
     for (const a of ["messages", "library-panel"]) await page.evaluate(a => WaffleNavHost.act(a), a);
     await page.locator('[data-dock-panel="messages"]').waitFor({state:"attached"});
     await page.locator('[data-dock-panel="library"]').waitFor();
+    await page.locator('[data-dock-panel="library"] .ui-tree-row > .ui-count').first().waitFor();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".ui-tree-row > :not(.ui-row-text)")].filter(part => part.checkVisibility() &&
+      part.getBoundingClientRect().top >= part.parentElement.querySelector(".ui-row-text").getBoundingClientRect().bottom - 1).map(part => part.parentElement.textContent)),
+      [], "every part of a tree row stands on its line");
     await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); });
     const preferences = page.getByRole("dialog", {name:"Preferences", exact:true});
     await preferences.waitFor();
@@ -482,7 +501,7 @@ async function latePanels(browser) {
     {first:"messages", act:"compile", panel:dock("messages"), script:"erc-ui.js"},
     // and a menu row and a button load the code themselves.
     {first:"context-menu", press:'.nav-menu [data-menu-action="rules"]', panel:"#doc-view-rules", script:"rules-editor.js"},
-    {first:"library-panel", press:'[aria-label="Open full Library tab"]', panel:"#doc-view-library", script:"library-workspace.js"}];
+    {first:"library-panel", press:'[aria-label="Open full library tab"]', panel:"#doc-view-library", script:"library-workspace.js"}];
   for (const {first, act, press, panel, script} of cases)
     for (const to of ["nothing", "Preferences", "a field"]) {
       let release;

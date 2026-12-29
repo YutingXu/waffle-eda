@@ -136,7 +136,7 @@ globalThis.WaffleTranslatorExports = (() => {
         item = precision?.original(item) || item;
         if (kind === "Design rule" && isUsedRule && !isUsedRule(doc,item)) return;
         if (observer.primaryOnly && kind === "Design rule" && status !== "dropped" && !["solderMask","pasteMask"].includes(item.type)) {
-          status = "dropped"; reason = "This named rule requires a KiCad project or rule companion. Only the primary board was requested.";
+          status = "dropped"; reason = "A named rule is kept in the KiCad project or its rules file, and this export has the board file only.";
         }
         if (!entries.has(doc)) entries.set(doc,new Map());
         entries.get(doc).set(item,{kind,status,reason});
@@ -191,9 +191,9 @@ globalThis.WaffleTranslatorExports = (() => {
     pageSource(fidelity,doc,r.page);
     completedDocument(observer,r,doc,fidelity,"KiCad");
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
-    for (const f of omitted) fidelity.add("Rule companion","dropped",{file:sourceOf(doc).file,object:f.name},"Only the primary board file was requested.");
+    for (const f of omitted) fidelity.add("Rules file","dropped",{file:sourceOf(doc).file,object:f.name},"This export has the board file only.");
     const files = [output(r),...(observer.primaryOnly ? [] : companions.map(output))];
-    if (omitted.length) r.diagnostics = [...r.diagnostics,"Primary file only. The following rule companions were omitted: " + omitted.map(f => f.name).join(", ") + "."];
+    if (omitted.length) r.diagnostics = [...r.diagnostics,"This export has the board file only. These rules files are left out: " + omitted.map(f => f.name).join(", ") + "."];
     const info = {name:r.name,documentId:doc.id,kind:doc.kind,counts:r.counts,diagnostics:r.diagnostics,companions:files.slice(1).map(f => f.name),
       ...(r.fidelity?.length ? {fidelity:r.fidelity} : {})};
     const outputs = [info,...files.slice(1).map((f,i) => ({name:f.name,documentId:doc.id,kind:doc.kind,companion:i,counts:{},diagnostics:[]}))];

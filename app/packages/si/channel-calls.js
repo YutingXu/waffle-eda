@@ -89,7 +89,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
     const round = x => Math.round(x * 1e6) / 1e6;
     let stackup = null;
     if (ST) {
-      if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
+      if (!NI) throw Error("simulation.channel needs the net intent module for the reference layers.");
       // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
       const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(WaffleCopper.regions(d), d.items, NI.isSupply, d.outline);
       let z = 0, er = 0, h = 0;
@@ -152,7 +152,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
       } catch {} // silent: probe: vias without stub lengths
     }
     const SG = globalThis.WaffleSignals;
-    if (!SG) throw Error("simulation.channel needs the signal model (signals.js) for the pin pairs of series parts.");
+    if (!SG) throw Error("simulation.channel needs the signal model for the pin pairs of series parts.");
     const pads = [];
     for (const i of items) {
       if (i.kind !== "part") continue;

@@ -104,7 +104,7 @@ MODULES = ModuleTable({
     "sch-semantics": _app("kernel/model/sch-semantics", "kernel-host", "geometry"),
     "model": _app("kernel/model/model", "kernel-host", "uuid-v7", "revision-record", "layers", "copper", "packed-board", "sch-semantics"),
     "packed-board": _app("kernel/model/packed-board"),
-    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
+    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model", "spatial"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "body-models", "notebook", "calculations"),
@@ -313,7 +313,7 @@ MODULES = ModuleTable({
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
-    "messages": _app("shell/problems-diagnostics/messages"),
+    "messages": _app("shell/problems-diagnostics/messages", "findings"),
     "sexpr": _app("shared/parsers/sexpr"),
     "import-scrub": _app("packages/translator-worker/import-scrub"),
     "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "model", "geometry-curves"),
@@ -382,7 +382,7 @@ MODULES = ModuleTable({
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
+    "impedance": _app("packages/impedance/impedance", "copper", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "model", "design-query-record"),
@@ -443,7 +443,7 @@ MODULES = ModuleTable({
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
-    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
+    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-profiles", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
     "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),

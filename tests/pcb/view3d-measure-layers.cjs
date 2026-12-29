@@ -450,7 +450,7 @@ function make4LayerProject() {
   });
   assert.equal(faceHit.snapped, true);
   assert.equal(faceHit.kind, "body-face");
-  assert.match(faceHit.label, /J1 face center/);
+  assert.match(faceHit.label, /J1 face centre/);
   vnear(faceHit.point, j1TopCenter, 1e-3, "snaps to J1 top face center");
 
   // Snap to tessellated STEP mesh vertex
@@ -576,7 +576,7 @@ function make4LayerProject() {
     getAttribute(k) { return this.attributes.get(k) ?? null; },
     removeAttribute(k) { this.attributes.delete(k); },
     querySelector: () => null, addEventListener() {}, removeEventListener() {},
-    remove() { this.isConnected = false; }, focus() {}, contains: () => false,
+    remove() { this.isConnected = false; }, focus() {}, contains: () => false, closest: () => null,
     getContext: k => k === "webgl2" ? gl : null
   });
   const run = jobs => { for (let n = 0; n < 400 && jobs.size; n++) for (const [id, fn] of [...jobs]) if (jobs.delete(id)) fn(); };
@@ -783,7 +783,7 @@ function make4LayerProject() {
   // Its corners are the ends of its lines and arcs, each arc offers its centre, and a point on an arc's edge is on the arc.
   const targetsOf = doc => {
     const all = ML.extractSnapTargets({documents: [doc], library: []}, doc, {thickness: 1.6}), at = what => all.points.filter(p => p.label.endsWith(what + " (Top)")).map(p => p.point.slice(0, 2).map(v => +v.toFixed(6) + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    return {all, corners: at("corner"), centres: at("arc center")};
+    return {all, corners: at("corner"), centres: at("arc centre")};
   };
   const onArc = (all, c, r, deg) => {
     const p = [c[0] + r * Math.cos(deg * Math.PI / 180), -c[1] + r * Math.sin(deg * Math.PI / 180)];
@@ -1099,7 +1099,7 @@ function make4LayerProject() {
         return find(node);
       },
       addEventListener(type, fn) { if (type === "click") this.click = fn; }, removeEventListener() {},
-      remove() { this.isConnected = false; }, focus() {}, contains: () => false,
+      remove() { this.isConnected = false; }, focus() {}, contains: () => false, closest: () => null,
       getContext: k => k === "webgl2" ? gl : null
     };
     return node;

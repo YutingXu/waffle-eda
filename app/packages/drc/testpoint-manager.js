@@ -8,8 +8,8 @@ if (!globalThis.WaffleMoreRules && typeof require === "function") require("./mor
 globalThis.WaffleTestpointManager = (() => {
   const G = globalThis;
   const fail = m => { throw Error(m); };
-  const R = () => G.WaffleRules || fail("Design rules (rules.js) are not loaded.");
-  const MR = () => G.WaffleMoreRules || fail("More rules (more-rules.js) are not loaded.");
+  const R = () => G.WaffleRules || fail("Design rules are not loaded.");
+  const MR = () => G.WaffleMoreRules || fail("More rules are not loaded.");
   const EPS = () => R().kit?.EPS ?? 1e-5;
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -323,7 +323,7 @@ globalThis.WaffleTestpointManager = (() => {
       if (!nets) {
         const unchanged = G.WaffleProjectSession.holdValue(() => assignments(board(), kind));
         if (!await G.WaffleShell.confirm("This clears assignments on every net, including filtered-out nets. Locked items keep their assignments.",
-          {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all", danger: true}) || !d.open) return false;
+          {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all"}) || !d.open) return false;
         if (!unchanged()) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
       }
       runEdit("Clear testpoints", doc => {

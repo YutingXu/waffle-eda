@@ -62,7 +62,7 @@ globalThis.WaffleAssemblyVariantsView = (() => {
 
   function buildDiffRows(row, rowData, variantId, model, vList) {
     const stored = row.choices && Object.hasOwn(row.choices, variantId) ? row.choices[variantId] : null;
-    if (!stored) return [K.statusLine(t("assembly.variants.same"))];
+    if (!stored) return [K.empty({text: t("assembly.variants.same")})];
     const items = [];
     if (Object.hasOwn(stored, "installed")) {
       const baseInst = row.installed === false ? t("assembly.variants.not_installed") : t("assembly.variants.installed");
@@ -91,16 +91,16 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     if (!items.length && rowData.cells[variantId] !== undefined) {
       items.push(K.propRow(rowData.name, K.diff(rowData.base || t("assembly.variants.not_installed"), cleanCellText(rowData.cells[variantId]))));
     }
-    return items.length ? items : [K.statusLine(t("assembly.variants.same"))];
+    return items.length ? items : [K.empty({text: t("assembly.variants.same")})];
   }
 
   function buildDetail(tab, tableData, sel, choiceCache, loadChoicesFor) {
     const model = tab.state.model, rowData = tableData.rows.find(r => r.id === sel?.id);
-    if (!rowData) return [K.statusLine(t("assembly.variants.pick"))];
+    if (!rowData) return [K.empty({text: t("assembly.variants.pick")})];
     const variantId = sel.variant ?? null;
     const variantObj = variantId ? tableData.variants.find(v => v.id === variantId) : null;
     const row = rowOf(model, rowData.id, rowData.type);
-    if (!row) return [K.statusLine(t("assembly.variants.pick"))];
+    if (!row) return [K.empty({text: t("assembly.variants.pick")})];
     const title = rowData.name + " · " + (variantObj ? variantObj.name : t("assembly.variants.base"));
     const readOnly = model.readOnly;
 

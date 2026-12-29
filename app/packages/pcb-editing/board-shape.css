@@ -13,28 +13,17 @@
 .bsh-hole {fill:var(--canvas-bg);stroke:var(--muted);stroke-width:1.2}
 .bsh-gap {fill:none;stroke:var(--danger);stroke-width:2}
 .bsh-gap-line {stroke:var(--danger);stroke-width:1.5;stroke-dasharray:4 3}
-.bsh-dim-line {stroke:var(--muted);stroke-width:1;opacity:.8}
-.bsh-dim-txt {fill:var(--muted);font-family:var(--mono);font-size:10px}
 .bsh-origin {stroke:var(--accent);stroke-width:1.2;fill:none}
-.bsh-caption {color:var(--muted);font-size:var(--fs-11);text-align:center;margin:0;font-variant-numeric:tabular-nums}
-.bsh-notice-box:empty {display:none}
+.bsh-caption {min-block-size:1lh;color:var(--muted);font-size:var(--fs-11);text-align:center;margin:0;font-variant-numeric:tabular-nums}
 .bsh-row {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8)}
 /* A corner's style and size side by side in the value column. */
 .bsh-pair {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s-8);min-inline-size:0}
 .bsh-note {font-size:var(--fs-11);color:var(--muted);margin:0;line-height:var(--lh-loose)}
-.bsh-warn {margin:var(--s-4) 0}
-.bsh-summary-line {font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;margin-top:var(--s-8)}
-.bsh-facts {display:grid;grid-template-columns:max-content 1fr;gap:var(--s-4) var(--s-12);margin:var(--s-6) 0;font-size:var(--fs-11)}
-.bsh-facts dt {color:var(--muted)}
-.bsh-facts dd {margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:end;font-weight:var(--fw-medium)}
 .bsh-gaps {list-style:none;margin:0 0 var(--s-6);padding:0;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-md)}
 .bsh-gaps li {display:flex;justify-content:space-between;align-items:center;gap:var(--s-8);padding:var(--s-4) var(--s-8);font-size:var(--fs-12);border-block-end:1px solid var(--soft);font-variant-numeric:tabular-nums}
 .bsh-gaps li:last-child {border-block-end:0}
 .bsh-table-wrap {max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);margin:var(--s-4) 0 var(--s-8)}
 .bsh-table tr.is-empty td {color:var(--faint)}
-.bsh-message {min-height:0;padding:0;display:flex;align-items:center;min-inline-size:0}
-.bsh-message:empty {display:none}
-.bsh-primary[hidden] {display:none}
 @container ui-tool (max-width:719px) {
   .bsh-preview {min-height:180px}
   .bsh-svg {max-height:24vh}

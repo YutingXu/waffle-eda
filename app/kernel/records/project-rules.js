@@ -252,7 +252,7 @@ globalThis.WaffleProjectRules = (() => {
     }
     if (split.size) {
       b.list = b.list.flatMap(r => split.has(r) ? [withoutBoard(r, board.id), split.get(r)] : [r]);
-      for (let k = 0; k < next.length; k++) if (split.has(next[k])) next[k] = split.get(next[k]);
+      next.forEach((r, i) => { if (split.has(r)) next[i] = split.get(r); });
     }
     const given = new Set(next); let taken = null;
     for (const d of [...others, {id: null}]) {

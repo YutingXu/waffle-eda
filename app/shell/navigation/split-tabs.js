@@ -177,7 +177,7 @@ globalThis.WaffleSplitTabs = (() => {
           svg.setAttribute("class", "icon"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
           for (const [a, v] of [["x", "3.5"], ["y", "4.5"], ["width", "17"], ["height", "15"], ["rx", "1.5"]]) frame.setAttribute(a, v);
           svg.append(frame, line); arrange.append(svg);
-          const x = el("button", null, "pane-close ui-chrome-action"); x.type = "button"; x.dataset.hover = "focus"; x.title = "Close Pane"; x.setAttribute("aria-label", "Close pane " + (k + 1)); x.append(WaffleNavCommon.icon("close"));
+          const x = el("button", null, "pane-close ui-chrome-action"); x.type = "button"; x.dataset.hover = "focus"; x.title = "Close pane"; x.setAttribute("aria-label", "Close pane " + (k + 1)); x.append(WaffleNavCommon.icon("close"));
           // The trailing controls stay in view while the tabs scroll (shell/ui/tab-overflow.js puts its ⋯ first here).
           const end = el("span", null, "ui-tab-strip-end"); end.append(arrange, x); s.append(end);
         };

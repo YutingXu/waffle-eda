@@ -452,7 +452,7 @@ exports.activate = function (api, context) {
     view.push(settings, hdr("Probes"));
     if (!st.probes.length) view.push(txt("The first named nets are plotted. Select wires, labels or parts on the sheet to choose probes.", {muted: true}));
     view.push(btns([{label: "Probe selection", command: "spice.probeSelection"}, {label: "Clear probes", command: "spice.clearProbes"}]),
-      {type: "form", retainDraft: true, id: forms.probes, fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
+      {type: "form", retainDraft: true, id: forms.probes, fields: [fld("nets", "Probe nets", st.probes.join(", "), {wide: true, placeholder: "Net names, separated by commas"})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
     if (st.error) view.push(txt(st.error, {level: "error"}));
     if (st.errorRefs.length) view.push({type: "list", items: st.errorRefs.map(ref => ({label: ref, detail: "Show on schematic", command: "spice.locatePart", args: [ref]}))});
     if (st.result) view.push(hdr("Results"), ...resultView());
@@ -533,7 +533,7 @@ exports.activate = function (api, context) {
     lib();
     const row = covRow(ref); if (!row) throw Error("No part " + ref + " in the simulated design.");
     const id = o.template || row.suggest || row.template?.replace(/@\d+$/, "");
-    if (!id) throw Error(row.ref + ": Waffle cannot tell what kind of part this is. Open the Model Wizard and choose a category.");
+    if (!id) throw Error(row.ref + ": Waffle cannot tell what kind of part this is. Open the model wizard and choose a category.");
     const {t, error} = MD.template(id); if (error) throw Error(error);
     const x = partContext(row);
     return modelEdit(row.part, {template: t.id + "@" + t.v, params: MD.fromPart(t.id, x.c, x.def, x.params)});
@@ -551,7 +551,7 @@ exports.activate = function (api, context) {
         cov.rows.slice(0, MAX_ROWS).map(r => ({ref: r.ref, value: r.value, model: r.rung === "Missing" || r.rung === "Excluded" ? r.reason : r.model,
           rung: {text: r.rung + (r.placeholder ? " (placeholder)" : ""), tone: tone(r.rung)}, pins: r.pins, action: action(r)})),
         {layout: "details", rowCommand: "spice.coverageRow"}),
-      btns([...(missing ? [{label: "Use generic for all Missing (" + missing + ")", command: "spice.useGenericAll"}] : []), {label: "Model Wizard…", command: "spice.modelWizard"}])
+      btns([...(missing ? [{label: "Use generic for all Missing (" + missing + ")", command: "spice.useGenericAll"}] : []), {label: "Model wizard…", command: "spice.modelWizard"}])
     ];
   }
   function openWizard(ref, template) {
@@ -612,7 +612,7 @@ exports.activate = function (api, context) {
     if (w.ref) fields.push({key: "scope", label: "Save for", type: "enum", options: ["part", "component"], value: w.scope});
     const row = w.ref && covRow(w.ref), x = row && partContext(row);
     return [
-      hdr("Model Wizard" + (w.ref ? " · " + w.ref : "")),
+      hdr("Model wizard" + (w.ref ? " · " + w.ref : "")),
       btns(Object.values(MD.TEMPLATES).map(m => ({label: (m.id + "@" + m.v === w.template ? "● " : "") + m.title, command: "spice.wizardTemplate", args: [m.id + "@" + m.v]}))),
       txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + (v.defaults.length === 1 ? " Waffle default" : " Waffle defaults") : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
       tbl(cols(["k", "Field"], ["v", "Value"], ["src", "Source"], ["req", ""]), t.fields.filter(f => v.recs[f.k]).map(f => ({k: f.label, v: v.recs[f.k].v, src: "[" + MD.chip(v.recs[f.k]) + "]", req: f.req ? "required" : ""}))),

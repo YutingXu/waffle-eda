@@ -1,13 +1,13 @@
 "use strict";
 // Routing habits: a small, human-readable profile learned from the user's own accepted
-// suggestions and hand-routed tracks, used only to weigh legal choices in Route Suggestions
+// suggestions and hand-routed tracks, used only to weigh legal choices in Route suggestions
 // (route-suggest-engine.js). Rules always win: a habit never changes a clearance, never picks a
 // width outside the Width rule and never overrides the Routing Corners rule; every suggestion is
 // audited exactly after the habits have weighed it.
 //
 // Privacy: the profile lives in this browser's local storage, per user ("atrium.routing.habits")
 // or per project ("atrium.routing.habits@<project name>"). It is never written into the project
-// file unless exported, and never sent anywhere. Preferences › Route Suggestions shows it, resets
+// file unless exported, and never sent anywhere. Preferences › Route suggestions shows it, resets
 // it and turns learning off (routing.habits).
 //
 // Profile (format atrium-routing-habits, version 1), all lengths in mm:
@@ -266,24 +266,25 @@ globalThis.WaffleRouteHabits = (() => {
   }
 
   // ------------------------------------------------------------------ text
-  // One line per learned preference, for Preferences and the suggestion chip.
-  function describe(p, unit) {
+  // Each learned preference as [caption, text], and as one line.
+  const NONE = ["Nothing learned yet", "Accept suggestions or route by hand and your habits appear here."];
+  const describe = (p, unit) => p?.routes ? learned(p, unit).map(parts => parts.join(": ")) : [NONE.join(". ")];
+  function learned(p, unit) {
     const len = mm => globalThis.Waffle.units.format(mm, unit);
-    if (!p?.routes) return ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."];
-    const out = ["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."];
+    const out = [["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."]];
     for (const [cls, c] of Object.entries(p.classes)) {
       const ls = Object.entries(c.layers).sort((a, b) => b[1] - a[1]), t = ls.reduce((s, x) => s + x[1], 0);
       const ws = Object.entries(c.widths).sort((a, b) => b[1] - a[1]);
-      out.push(cls + ": " + c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
-        (ws.length ? "; width " + len(+ws[0][0]) : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : ""));
+      out.push([cls, c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
+        (ws.length ? "; width " + len(+ws[0][0]) : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : "")]);
     }
     const dirs = Object.entries(p.dirs).map(([l, d]) => { const t = d.h + d.v + d.d || 1; return l + " " + Math.round(100 * d.h / t) + "% horizontal, " + Math.round(100 * d.v / t) + "% vertical"; });
-    if (dirs.length) out.push("Directions: " + dirs.join("; ") + ".");
+    if (dirs.length) out.push(["Directions", dirs.join("; ") + "."]);
     const cs = p.corners, ct = cs["45"] + cs["90"] + cs.any + cs.arc;
-    if (ct) out.push("Corners: " + Math.round(100 * cs["45"] / ct) + "% 45°, " + Math.round(100 * cs["90"] / ct) + "% 90°, " + Math.round(100 * cs.arc / ct) + "% arcs.");
-    if (p.exit.long + p.exit.short) out.push("Pad exits: " + p.exit.long + " along the long side, " + p.exit.short + " from the short side.");
-    if (p.fanout.out + p.fanout.in) out.push("Fanout vias: " + p.fanout.out + " outward, " + p.fanout.in + " inward.");
-    if (p.spacing.samples) out.push("Spacing: " + len(p.spacing.extra) + " beyond the clearance rule on average.");
+    if (ct) out.push(["Corners", Math.round(100 * cs["45"] / ct) + "% 45°, " + Math.round(100 * cs["90"] / ct) + "% 90°, " + Math.round(100 * cs.arc / ct) + "% arcs."]);
+    if (p.exit.long + p.exit.short) out.push(["Pad exits", p.exit.long + " along the long side, " + p.exit.short + " from the short side."]);
+    if (p.fanout.out + p.fanout.in) out.push(["Fanout vias", p.fanout.out + " outward, " + p.fanout.in + " inward."]);
+    if (p.spacing.samples) out.push(["Spacing", len(p.spacing.extra) + " beyond the clearance rule on average."]);
     return out;
   }
   const exportText = p => JSON.stringify(p, null, 2);
@@ -293,7 +294,7 @@ globalThis.WaffleRouteHabits = (() => {
     return clean(raw);
   }
 
-  // Preferences › Route Suggestions (self-registered, as camera.js does, so prefs.js stays small):
+  // Preferences › Route suggestions (self-registered, as camera.js does, so prefs.js stays small):
   // the switches, the Tab policy, and the learned profile with Reset, Export and Import.
   const PREF_DEFAULTS = Object.freeze({"routing.suggest": true, "routing.suggestOn": "hover", "routing.suggestTab": "ghost", "routing.suggestNext": true, "routing.habits": true, "routing.habitsScope": "user"});
   const ROWS = [
@@ -304,7 +305,8 @@ globalThis.WaffleRouteHabits = (() => {
     ["routing.habits", "Learn my routing habits", "Learn from your routes while respecting design rules."],
     ["routing.habitsScope", "Keep habits", null, [["user", "For me, across projects"], ["project", "Per project"]]]
   ];
-  function renderPage(c, P, {el, group}) {
+  function renderPage(c, P, api) {
+    const {el, group} = api;
     const status = (msg, bad) => { const s = c.closest?.("dialog")?.querySelector?.(".prf-status"); if (s) { s.textContent = msg || ""; if (bad) s.dataset.tone = "danger"; else delete s.dataset.tone; } };
     const g = group(c, "Route suggestions");
     for (const [key, label, help, options] of ROWS) {
@@ -327,33 +329,33 @@ globalThis.WaffleRouteHabits = (() => {
       }
       g.append(wrap);
     }
-    const habits = group(c, "Learned habits");
-    renderProfile(habits, {status});
+    renderProfile(c, {...api, status});
   }
-  function renderProfile(container, o = {}) {
+  function renderProfile(container, api) {
     const d = container?.ownerDocument || globalThis.document; if (!d || !container) return;
-    const project = globalThis.WaffleNavHost?.project?.();
-    const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
-    const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
-    const fill = () => { list.textContent = ""; for (const line of describe(load(project), project?.units)) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
-    fill();
-    const bar = d.createElement("div"); bar.className = "prf-inline-actions";
-    const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
-    btn("Reset habits", () => { reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
-    btn("Export…", async () => {
+    const project = globalThis.WaffleNavHost?.project?.(), {status} = api;
+    const exportHabits = async () => {
       try {
         const ok = await globalThis.WaffleIO?.exportFile?.("routing-habits.json", exportText(load(project)));
         if (ok === false) return;
-        if (ok) o.status?.("Routing habits exported.");
-      } catch (e) { o.status?.(e.message, true); }
-    }, "Save the profile as a JSON file (it is not part of the project).");
-    btn("Import…", async () => {
-      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
-      catch (e) { o.status?.(e.message, true); }
-    }, "Load a profile exported earlier.");
-    const note = d.createElement("p"); note.className = "prf-note";
-    note.textContent = "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.";
-    box.append(list, bar, note); container.append(box);
+        if (ok) status("Routing habits exported.");
+      } catch (e) { status(e.message, true); }
+    };
+    const importHabits = async () => {
+      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); status("Routing habits imported."); }
+      catch (e) { status(e.message, true); }
+    };
+    const box = api.group(container, "Learned habits", {note: "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.",
+      actions: [api.headAction("Export…", exportHabits, "Save the profile as a JSON file (it is not part of the project)."), api.headAction("Import…", importHabits, "Load a profile exported earlier.")]});
+    box.dataset.search = "habits learned profile reset export import privacy";
+    const show = api.facts(box, {title: NONE[0], text: NONE[1]});
+    const fill = () => { const p = load(project); show(p?.routes ? learned(p, project?.units) : []); };
+    fill();
+    api.actionRow(box, "All habits", "Reset habits…", async () => {
+      if (!await api.confirm("Everything learned from your routing is forgotten, and suggestions go back to the rule defaults. This cannot be undone.",
+        {title: "Reset routing habits?", confirmLabel: "Reset habits", danger: true})) return;
+      reset(project); fill(); status("Routing habits reset to the defaults.");
+    }, {help: "Forget everything learned; suggestions go back to the rule defaults.", search: "reset habits"});
     let disposed = false;
     let unsub = null;
     let boundDlg = null;
@@ -400,7 +402,7 @@ globalThis.WaffleRouteHabits = (() => {
   }
   function registerPage() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;
-    return P.registerPage({id: "route-suggestions", title: "Route Suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
+    return P.registerPage({id: "route-suggestions", title: "Route suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
   function registerAdaptive() {
     const A = globalThis.WaffleKernelHost?.get?.("adaptive");

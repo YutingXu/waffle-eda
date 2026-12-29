@@ -1361,21 +1361,26 @@ function newlyRed(clean, mutated) {
 }
 
 // Source mutations: re-evaluate one app module with a known fix reverted, so a renderer or
-// exporter regression (not only a model error) is shown to turn the suite red.
+// exporter regression (not only a model error) is shown to turn the suite red. edits: [found, put in its place].
 const SOURCE_MUTATIONS = {
   // Revert 2d00bf08: pour (and zero-width region) outlines drawn at the 0.18 mm default width in copper colour ("spaghetti").
-  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
-    replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
+  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", edits:[["PCB.boardStrokeWidth(i)",
+    "(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"]]},
   // Revert the import's quantisation: the import keeps the foreign file's exact numbers, which its first save rounds.
-  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);",
-    replace:"exactValues = undefined;"},
+  // The quantisation also signs the source's copper, so the import signs it itself here: only the numbers are wrong.
+  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", edits:[
+    ["exactValues = globalThis.WaffleFormat2Model.quantize(p, grid, adopted);", "exactValues = undefined;"],
+    ["adoptSourceCopper(p, {deferSignatures: true, deferred})", "adoptSourceCopper(p, {deferred})"]]},
 };
 function applySourceMutation(name, readText) {
   const m = SOURCE_MUTATIONS[name];
   if (!m) return null;
-  const text = readText(m.file);
-  if (!text.includes(m.find)) return false;
-  (0, eval)(text.replace(m.find, m.replace));
+  let text = readText(m.file);
+  for (const [find, replace] of m.edits) {
+    if (!text.includes(find)) return false;
+    text = text.replace(find, replace);
+  }
+  (0, eval)(text);
   return true;
 }
 

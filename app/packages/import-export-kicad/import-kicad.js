@@ -664,7 +664,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
     const saved = stackupOf(t, L, notes), stack = saved || !libraryFootprint && defaultStackup(L, doc.thickness);
     if (stack) doc.stackup = stack;
-    if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer Stack Manager");
+    if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer stack manager");
     const {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
     // The pads of each net, as joinPads reads them, and the clearances of each part's pads (padClearanceRules).
     const padsOf = new Map(), clearances = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };

@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "packed-store", "spatial", "sch-objects", "hierarchy",
+for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy",
   "board-shape", "stackup", "impedance", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text",
   "vectorize", "altium-rules", "pcb-draw", "component-classes", "design-query-record",
   "design-query-parser", "design-query-context", "design-query-geometry", "design-query-index",

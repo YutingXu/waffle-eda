@@ -211,6 +211,17 @@ module.exports = async function crashSafety(browser) {
     assert.deepEqual(await page.evaluate(() => window.__diagnosticProbe.copies), [text, text, clearedText], "previewing through Input never copies");
     await dialog.getByRole("button", {name: "Close"}).click();
     await page.evaluate(() => WaffleDocViews.close("diagnostics-coverage-fixture"));
+    // A panel that opens after the person has gone on to something else comes to the front without taking the keyboard.
+    const kept = await page.evaluate(async () => {
+      const field = document.body.appendChild(document.createElement("input"));
+      WaffleNavHost.canvas().focus();
+      const opening = WaffleInputDiagnostics.show();
+      field.focus();
+      const panel = await opening, kept = panel.open && document.activeElement === field;
+      panel.close(); field.remove();
+      return kept;
+    });
+    assert.equal(kept, true, "Input diagnostics leaves the keyboard where it went while the panel loaded");
 
     // 4. A pool worker that never answers is stopped by the watchdog; the page stays responsive.
     const hang = await page.evaluate(async () => {

@@ -381,7 +381,7 @@ globalThis.WaffleKiCadRecords = (() => {
   }
 
   return Object.freeze({
-    KICAD_MAX, readModels,
+    KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
     lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,

@@ -117,7 +117,7 @@ async function releaseProbe(browser) {
     }
     await release.getByRole("button",{name:"Release",exact:true}).click();
     const published = release.getByRole("region",{name:"Released packages"});
-    await published.getByText("Save single files (for upload forms)",{exact:true}).click();
+    await published.getByRole("treeitem").first().click();
     const download = page.waitForEvent("download");
     // A file row shows its Save on hover, focus or selection (the library row rule).
     await published.locator(".ui-row").filter({has:page.locator(".ui-row-title",{hasText:/\.tgz$/})}).last().hover();

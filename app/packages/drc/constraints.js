@@ -27,7 +27,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //   WaffleConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
 // The Constraint manager tool is constraints-view.js (WaffleConstraintsView.open(ctx)).
 globalThis.WaffleConstraints = (() => {
-  const R = () => globalThis.WaffleRules || fail("Design rules (rules.js) are not loaded.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are not loaded.");
   const fail = m => { throw Error(m); };
   const EPS = 1e-6, C0 = 0.299792458, DK = 4.2, MARK = "ECSet template";
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -52,7 +52,7 @@ globalThis.WaffleConstraints = (() => {
   const eCol = (key, label, kind, type, field) => col(key, label, kind, {edit: [type, field]});
   const SCOPE_COLS = [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text")];
   const RULE_TABS = new Set(["mask", "plane", "manufacturing", "returnPath", "creepage"]);
-  const isNumCol = c => c.kind === "len" || c.kind === "num" || c.kind === "ps" || c.kind === "ohm";
+  const isNumCol = c => c.kind === "len" || c.kind === "num" || c.kind === "ps" || c.kind === "ohm" || c.key === "widthActual"; // a range, in text
   const COLUMNS = {
     nets: [col("name", "Net", "text"), col("status", "Status", "status"), col("classes", "Net classes", "text"), col("pair", "Diff pair", "text"),
       col("widthMin", "Width min", "len", {edit: ["width", "min"]}), col("widthMax", "Width max", "len", {edit: ["width", "max"]}),
@@ -741,7 +741,7 @@ globalThis.WaffleConstraints = (() => {
     if (r) return promote(set, r);
     const src = base?.ruleId ? set.list.find(x => x.id === base.ruleId) : null;
     r = {id: uniqueId(set, type), type, name: uniqueName(set, T.altium + "_" + scopeLabel(scope) + (T.two && scope2 && scope2.kind !== "all" ? "_" + scopeLabel(scope2) : "")),
-      comment: comment || "Constraint Manager override", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
+      comment: comment || "Constraint manager override", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
     if (T.two) r.scope2 = globalThis.WaffleDesignQueryRecord.fromSelector(scope2);
     for (const f of T.fields) { const v = src && src[f.key] !== undefined ? src[f.key] : f.def; if (!(f.omitNull && v == null)) r[f.key] = v == null ? (f.optional ? null : v) : clone(v); }
     set.list.push(r);

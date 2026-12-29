@@ -681,7 +681,7 @@ globalThis.WaffleQuery = (() => {
     if (!X.nativeInput(text)) {
       const head=/^[A-Za-z]+/.exec(text)?.[0];
       refuse(head && X.nativeInput(head) ? 'has an error after "'+head+'": continue with where, in, on layer or near, for example '+head+" where locked."
-        : 'must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+        : 'must be in the design query language, for example track where width < 0.2 mm or part where value = "10k".');
     }
     let r;
     try {r=run(project,doc,text,{maxSteps:o.maxSteps || MAX_STEPS,suggestions:true});}

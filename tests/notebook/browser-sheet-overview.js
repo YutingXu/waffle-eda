@@ -102,7 +102,7 @@ async function backOrForward(page, name, doc) {
           await search.press("Escape");
           await box.waitFor({state:"hidden"});
         }
-        assert.ok(await page.getByRole("tab",{name:"Sheet Overview",exact:true}).isVisible());
+        assert.ok(await page.getByRole("tab",{name:"Sheet overview",exact:true}).isVisible());
         if (theme === "light") {
           await page.evaluate(async () => {
             const project = Waffle.project("Shared supply");

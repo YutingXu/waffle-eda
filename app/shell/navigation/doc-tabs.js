@@ -26,8 +26,8 @@
 //   WaffleDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
 //   WaffleDocTabs.askSave(name) -> Promise<"save"|"discard"|null>: the same question for one named document or editor
 globalThis.WaffleDocTabs = (() => {
-  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Draftsman", panel: "Panel", library: "Library", schlib: "Schematic Library",
-    pcblib: "PCB Library", rules: "Rules", compare: "Compare"};
+  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Drawing", panel: "Panel", library: "Library", schlib: "Schematic library",
+    pcblib: "PCB library", rules: "Rules", compare: "Compare"};
   const kindName = k => KINDS[k] || (k ? k[0].toUpperCase() + k.slice(1) : "Other");
   const D = () => globalThis.document, V = () => globalThis.WaffleVSKeys, ST = () => globalThis.WaffleSplitTabs;
   globalThis.WaffleI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
@@ -36,7 +36,7 @@ globalThis.WaffleDocTabs = (() => {
     "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
     "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
     "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
-    "tabs.one_file": "Saving writes the project file, with the changes in every document.", "tabs.none_saved": "Every open document has unsaved changes."});
+    "tabs.one_file": "Saving writes the whole project file, so changes in documents that stay open are saved too.", "tabs.none_saved": "Every open document has unsaved changes."});
   const t = (k, a) => globalThis.WaffleI18n?.t?.(k, a) ?? k;
 
   function pick(cmd, id, ids, kindOf = () => "", saved = () => false) {
@@ -137,20 +137,16 @@ globalThis.WaffleDocTabs = (() => {
 
   // ------------------------------------------------------------------ the unsaved dialog
   // The save question: Don't save · Cancel · Save (all, selected); rows are the documents to tick when there are several.
-  // It guards unsaved work, so it keeps main's keys: with one document focus starts on Cancel and Enter keeps the work
-  // (the owner decides one rule for every such prompt); with several it starts on the first document's box.
   // -> "save", "discard" or null (cancelled)
   async function ask(title, lost, rows = [], boxes = []) {
-    const S = globalThis.WaffleShell;
-    if (!S?.dialog) return globalThis.confirm?.(title) ? "save" : null;
     const el = (tag, text, cls) => { const n = D().createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
     const body = [el("p", lost), ...rows];
-    if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
+    if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "ui-section-note"));
     let choice = null;
     const one = !boxes.length;
-    const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", focus: one, run: () => { choice = null; }},
+    const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
       {label: one ? "Save" : "Save all", role: "primary", run: () => { choice = "save"; }}];
-    const dlg = S.dialog({title, body, className: "doc-tabs-dialog", actions});
+    const dlg = WaffleShell.dialog({title, body, className: "doc-tabs-dialog", actions});
     const primary = actions[2].button;
     for (const b of boxes) b.addEventListener("change", () => { const all = boxes.every(x => x.checked), none = !boxes.some(x => x.checked);
       if (primary) { primary.textContent = all ? "Save all" : none ? "Close without saving" : "Save selected"; } });
@@ -217,7 +213,7 @@ globalThis.WaffleDocTabs = (() => {
           for (const k of Object.keys(d)) delete d[k];
           Object.assign(d, copy);
         }
-      }), "Don’t Save", told) === false) return null;
+      }), "Don’t save", told) === false) return null;
     }
     return none;
   }

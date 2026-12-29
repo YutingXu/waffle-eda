@@ -382,7 +382,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     let made = null;
     if (host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]) === false) return;
     host.select([made.part.id], made.part.id);
-    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
+    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Library → Dynamic connector pins… renames, reorders and freezes them.");
   }
   // A banded dialog: the pins as a flush table (Pin, Name, Side, and the moves as row actions), the footprint and the
   // header rows under it, the part's commands as footer utilities and a lone Close.

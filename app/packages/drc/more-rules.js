@@ -641,7 +641,7 @@ globalThis.WaffleMoreRules = (() => {
       if (req > eps && d + eps < leastFn(req)) hits.push([i, j, a, b, req, d]);
     };
     if (K?.pairs && list.length > 16) {
-      const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
+      const pts = list.map(entry => ({...entry, box: [entry.c.at[0], entry.c.at[1], entry.c.at[0], entry.c.at[1]]}));
       K.pairs(pts, reach, checkPair);
       hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
     } else {

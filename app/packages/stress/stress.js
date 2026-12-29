@@ -410,7 +410,7 @@ globalThis.WaffleStress = (() => {
     const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
       toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
-      actions: [{label: "Export CSV", role: "utility", run: async () => {
+      actions: [{label: "Export CSV…", role: "utility", run: async () => {
         if (!rep) return false;
         // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
         const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };

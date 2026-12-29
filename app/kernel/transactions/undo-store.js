@@ -90,7 +90,10 @@ globalThis.WaffleUndoStore = (() => {
     if (r.t === "r") return [""];
     const at = (r.node.doc ? "/documents/" + r.node.doc.ref.id : "") + (r.node.path && "/" + r.node.path.replaceAll(".", "/"));
     if (r.t === "k") return r.before === r.after ? [] : [at + "/" + r.key];
-    const all = S.J.elements(r); return all.every(e => e?.id != null) ? all.map(e => at + "/" + e.id) : [at];
+    // Of an element that only moved, its place: a step inside it still undoes.
+    const all = S.J.elements(r), [was, is] = r.t === "s" ? [r.removed, r.inserted].map(ops => new Map(ops.map(op => [op[1], op[2]]))) : [];
+    const place = e => was?.has(e) && is.has(e) && was.get(e) === is.get(e) ? "/order" : "";
+    return all.every(e => e?.id != null) ? all.map(e => at + "/" + e.id + place(e)) : [at];
   }
   function yieldTo(S, out) {
     const {J, H, F, branches} = S, log = J.records(), base = J.start();

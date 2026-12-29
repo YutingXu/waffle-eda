@@ -102,7 +102,7 @@ function metrics(project) {
             await report.getByText(row.name+" · Source only",{exact:true}).click();
             assert.equal(await report.locator("pre").textContent(),row.text);
             assert.ok((await report.innerText()).includes(row.reason));
-            await report.getByRole("button",{name:"Done"}).click();
+            await report.getByRole("button",{name:"Close",exact:true}).click();
             // Netlist parity compares the same verified saved projection. The source
             // report above belongs to the fresh Altium import before native adoption.
             await showProject(saved);

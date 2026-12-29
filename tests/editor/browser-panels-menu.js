@@ -45,6 +45,7 @@ async function insightsMenu(page) {
   await windowPanel(page, "messages");
   await messages.waitFor();
   await tools.locator(":scope > summary").click();
+  await tools.locator("#sub-tools-insights > .submenu-trigger").hover();
   await action.click();
   await showsInsights("Tools menu click");
 
@@ -55,6 +56,7 @@ async function insightsMenu(page) {
   assert.equal(await front(page, "messages"), false);
   assert.equal(await page.locator("body").evaluate(el => el.classList.contains("hide-right")), true);
   await tools.locator(":scope > summary").press("ArrowDown");
+  await tools.locator("#sub-tools-insights > .submenu-trigger").press("ArrowRight");
   await action.focus();
   await page.keyboard.press("Enter");
   await showsInsights("Tools menu keyboard activation");
@@ -95,7 +97,10 @@ module.exports = async function panelsMenu(browser) {
       nodes.filter(n => !n.hidden && !n.disabled).map(n => ({id:n.dataset.dockTarget, label:n.textContent.trim()})));
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.ok(items.length >= 10, "Window › Panels lists the docked panels (" + items.map(i => i.label).join(", ") + ")");
-    assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB List");
+    assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB list");
+    // A row that opens a dock panel names it, so ⋯ lists it too. The rest: a popover and a document tab.
+    assert.deepEqual(await page.locator("#sub-window-panels [data-action]:not([data-dock-target])").evaluateAll(rows => rows.map(n => n.dataset.action)),
+      ["selection-memory", "library-workspace"], "Window › Panels rows that open no dock panel");
     for (const {id, label} of items) {
       if (id === "projects" || id === "properties" || id === "components") continue; // the startup panels: below
       if (await open(page, id)) await windowPanel(page, id);
@@ -114,7 +119,7 @@ module.exports = async function panelsMenu(browser) {
             return !panelForTab();
           } finally { tab.dataset.dockTab = record; }
         }, PCB_LIST_MODULE);
-        assert.ok(agrees, "PCB List tab key matches its module record and a wrong key fails to resolve");
+        assert.ok(agrees, "PCB list tab key matches its module record and a wrong key fails to resolve");
       }
       assert.ok(await front(page, id), label + " opens in front");
       if (id === "library" || id === "nets")
@@ -317,7 +322,7 @@ module.exports = async function panelsMenu(browser) {
     await settle();
     // A hidden × takes no pointer: at rest every tab's centre is the tab, and on touch (where only the selected tab
     // shows its ×) every other tab's centre is too, so the first tap selects it. A tight tab is one whose ×, where it
-    // is drawn, would cover the tab's centre or leave its label less room than the × itself (PCB List's "List",
+    // is drawn, would cover the tab's centre or leave its label less room than the × itself (PCB list's "List",
     // #528); dock.js marks it data-tight. It shows no × unless it is the selected tab under a pointer, so a click
     // anywhere on it selects it, and on touch it never shows one: Window › Panels or Delete closes it there.
     const centres = () => page.evaluate(() => [...document.querySelectorAll('[data-dock-group^="right:"] .dock-tab')].filter(t => t.getClientRects().length).map(t => {
@@ -334,7 +339,7 @@ module.exports = async function panelsMenu(browser) {
     await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
     const tabs = await centres();
     const short = tab(tabs, PCB_LIST_MODULE);
-    assert.ok(short && short.tight && !short.selected, "PCB List's tab shows, tight, behind Nets: " + JSON.stringify(tabs));
+    assert.ok(short && short.tight && !short.selected, "PCB list's tab shows, tight, behind Nets: " + JSON.stringify(tabs));
     assert.ok(tabs.some(t => !t.tight), "the strip has tabs of ordinary width too: " + JSON.stringify(tabs));
     assert.deepEqual(tabs.filter(t => t.tight !== t.marked).map(t => t.id), [], "data-tight marks exactly the tight tabs: " + JSON.stringify(tabs));
     assert.deepEqual(notTab(tabs), [], "at rest, every tab's centre is the tab");
@@ -416,8 +421,8 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const panelList = () => page.evaluate(() => {
-      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]")].map(b => b.dataset.dockTarget)])];
-      return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)])];
+      return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id) || WaffleDock.KNOWN.find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.
     const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);

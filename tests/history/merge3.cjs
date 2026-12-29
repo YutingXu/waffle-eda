@@ -52,6 +52,11 @@ function run() {
     ok(!pcb(cr.project).items.some(i => i.id === gone) && pcb(M.resolve(cr, {c1: "theirs"})).items.some(i => i.id === gone && i.value === "22k"));
     const [n1, n2] = pair(); n1.name = "A"; n2.name = "B"; const nr = M.merge(base, n1, n2);
     deq([nr.conflicts.length, nr.conflicts[0].path, M.resolve(nr, {c1: "theirs"}).name], [1, ["name"], "B"]);
+    // A choice reads names, not stored IDs: a document's own field, and the part that a variant lists.
+    const link = part(base, r1).link || part(base, r1).id, id = "0190a5e0-0000-7000-8000-000000000001";
+    const named = (board, comment) => { const p = clone(base); pcb(p).name = board; p.variants = [{id, name: "Lite", parts: {[link]: {comment}}}]; return p; };
+    deq(M.merge(named("Main", ""), named("Ours", "1k"), named("Theirs", "2k")).conflicts.map(c => [c.label, c.fields]).sort(),
+      [["documents › Ours › name", null], ["variant Lite", [`parts.${r1}.comment`]]]);
     const [do1, dt1] = pair(); part(do1, r1).x += 1; part(dt1, r2).x += 1;
     const out = JSON.parse(WaffleMergeDriver("{}", [base, do1, dt1].map(p => JSON.stringify(p)).join("\u001e")));
     deq([out.conflicts.length, out.text], [0, WaffleECO.serialize(JSON.parse(out.text))]);

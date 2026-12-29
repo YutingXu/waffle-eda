@@ -304,7 +304,7 @@ globalThis.WaffleCollision3D = (() => {
   // still being read: the part has a gap then, and nothing stands in for it.
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, t0 = now();
-    if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
+    if (!S) throw Error("Component clearance needs the 3D geometry module.");
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && hasBends(doc);
     const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant, items: o.items, include: o.include});
     const list = [], gaps = new Map(), items = new Map((o.items || doc.items || []).map(i => [i.id, i]));
@@ -908,7 +908,7 @@ globalThis.WaffleCollision3D = (() => {
   // kept: a ledger of this board that a caller has settled. What it has still due is not told here.
   function drc(doc, defs, {rules, least, flag, skip, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress, kept: held = null}) {
     if (!rules.length && !hasEnclosure(doc, {enclosure})) return null;
-    if (!globalThis.WaffleSTEP) { skip("Component clearance needs the 3D geometry module (step-export.js)"); return null; }
+    if (!globalThis.WaffleSTEP) { skip("Component clearance needs the 3D geometry module"); return null; }
     const found = resolveEnclosure(doc, {enclosure}), {enc} = found, unread = unreadEnclosure(found), row = {id: "enclosure-clearance", type: "componentClearance", name: "EnclosureClearance", label: "Enclosure Clearance"};
     if (unread) skip(enc ? "The STEP file of enclosure \"" + unread.ref + "\" was only partly read, so clearance to its missing faces is not checked" :
       "Enclosure \"" + unread.ref + "\" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance");

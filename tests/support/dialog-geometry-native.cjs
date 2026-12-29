@@ -356,7 +356,7 @@ function cases(page) {
     {name:"Open a saved transaction with an external conflict",async open() {
       assert.ok(await openWorkshop("journal"));
       await modal("Resolve external changes").getByRole("combobox").selectOption("merged");
-      await modal("Resolve external changes").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
+      await modal("Resolve external changes").getByRole("textbox",{name:"Merged version of Sensor.wsch"}).waitFor();
     }},
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });
@@ -382,7 +382,7 @@ function cases(page) {
       });
       await button(modal("Save changes in the other project files?"),"Save all").waitFor();
     }},
-    // The launch recovery prompt and the import details sheet (the two hand-built dialogs left in these files), and
+    // The launch recovery prompt and the import details sheet, and
     // the clean case of replacing the project.
     {name:"Recover unsaved work at launch",async open() {
       await restoreDemo();
@@ -392,13 +392,13 @@ function cases(page) {
         if (!snapshots.length) throw Error("The demo project left no recovery snapshot.");
         WaffleAutosave.openRecovery({action:"prompt",unclean:true,slot:snapshots[0].slot,snapshots});
       });
-      await button(modal("Recover unsaved work"),"Restore").waitFor();
+      await button(modal("Recover unsaved work?"),"Restore").waitFor();
     }},
     {name:"Import details of an older import",async open() {
       await page.evaluate(async () => {
         (await WaffleLazy.need("WaffleEditorFiles")).report(["Imported 12 tracks and 3 pads."],"Import details");
       });
-      await button(modal("Import details"),"Done").waitFor();
+      await button(modal("Import details"),"Close").waitFor();
     }},
     {name:"Replace a clean project in this window",async open() {
       await page.evaluate(async () => {

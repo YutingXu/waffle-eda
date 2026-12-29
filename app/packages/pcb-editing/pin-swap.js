@@ -658,7 +658,7 @@ globalThis.WafflePinSwap = (() => {
   function backAnnotate(project, board, affected = null, touched = null) {
     const E = globalThis.WaffleECO, C = globalThis.WaffleSchChannels;
     if (!project.documents.some(d => d.kind === "schematic")) return {applied: 0, failed: 0, messages: ["No schematic to update."]};
-    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update schematics to back-annotate."]};
+    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update schematics from PCB… to back-annotate."]};
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const groupedSheets = C ? project.documents.filter(d => d.kind === "schematic" && d.channelGroups?.length) : [];
     const sheets = touched ? project.documents.filter(d => d.kind === "schematic").map(d => [d, d.items.slice()]) : [];
@@ -817,8 +817,8 @@ globalThis.WafflePinSwap = (() => {
     const E = globalThis.WaffleECO;
     if (registered) return true;
     if (!E?.extendSch) return false;
-    E.extendSch("gateSwap", {group: "Swap Gates", label: "Swap gates", run: SCH.gateSwap, plan: ecoPlanner});
-    E.extendSch("pinSwap", {group: "Swap Pins", label: "Swap pins", run: SCH.pinSwap});
+    E.extendSch("gateSwap", {group: "Swap gates", label: "Swap gates", run: SCH.gateSwap, plan: ecoPlanner});
+    E.extendSch("pinSwap", {group: "Swap pins", label: "Swap pins", run: SCH.pinSwap});
     registered = true;
     return true;
   }

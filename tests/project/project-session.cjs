@@ -45,6 +45,7 @@ require("../support/async-suite.cjs")(async () => {
     const host = {activeSession: () => active, session: id => open.get(id) || null, project: () => active.project, isDirty: () => active.isDirty(),
       authoredRevision: () => liveRev, on(t, fn) { if (t === "replace") listeners.add(fn); return () => listeners.delete(fn); }};
     const fire = ev => { for (const fn of listeners) fn(ev); };
+    ctx.WaffleShell = {confirm: async () => true};
     const unreg = Leave.draft("test-active-draft", Leave.order.tabs, {state: () => "unsaved-tab", message: () => (activeDraftAsked = true, "Discard?")});
     const t = Leave.begin(host, {session: s2, reason: "close", prompt({dirty, name}) { prompted.push({dirty, name}); return true; }});
     assert.deepEqual([t.inactive, await t.ask(), activeDraftAsked, prompted], [true, true, false, [{dirty: true, name: "InactiveDirty"}]]);
@@ -53,8 +54,7 @@ require("../support/async-suite.cjs")(async () => {
     s2.project = {...s2.project}; fire({sameProject: true}); active = s1; fire({switched: true}); assert.equal(t.current(), true);
     s2.project = {name: "Replaced"}; fire({switched: true}); assert.equal(t.current(), false); t.cancel(); unreg();
     const exp = PS.create({name: "Exp"}, "e1", {dirty: false, fileSession: {imported: {id: "imp-e", state: "exported"}}});
-    assert.deepEqual([exp.needsForeignReview(), exp.info().needsForeignReview], [false, false]); ctx.confirm = () => true; assert.equal(await Leave.confirmSave("Board"), "Don’t Save");
-    ctx.confirm = () => false; assert.equal(await Leave.confirmSave(), null);
+    assert.deepEqual([exp.needsForeignReview(), exp.info().needsForeignReview], [false, false]);
   }
   {
     const u1 = Undo.create(), u2 = Undo.create(), h1 = [], f1 = [], h2 = [], f2 = [];

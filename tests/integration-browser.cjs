@@ -171,7 +171,7 @@ async function keyboardProfiles(browser){
     await press("Mod+s");assert.equal(await palette.count(),1,"ordinary palette opening does not start a Modern chord");
     await press("Escape");await focus();
     await press("Mod+k");await palette.waitFor();await press("Mod+s");
-    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true}));
+    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true}));
     await press("Escape");
 
     await profile("rts");
@@ -220,19 +220,26 @@ async function keyboardProfiles(browser){
     assert.equal(await scope.inputValue(),"pcb");
     assert.ok(await row("pcb-arc-center").count()>0);
     assert.equal(await row("sch-power").count(),0);
+    // Filtering keeps the window and its field where they are, and a filter that finds nothing says so.
+    await reference.evaluate(d=>Promise.all(d.getAnimations({subtree:true}).map(a=>a.finished)));
+    const place=async()=>JSON.stringify([await reference.boundingBox(),await search.boundingBox()]),opened=await place();
+    await search.fill("rout");
+    assert.equal(await place(),opened);
     await search.fill("sch-power");
     assert.equal(await reference.locator(".kcs-row:visible").count(),0);
+    await reference.getByText("No shortcuts match.",{exact:true}).waitFor();
+    assert.equal(await place(),opened);
     await scope.selectOption("schematic");
     assert.equal(await row("pcb-arc-center").count(),0);
     await row("sch-power").first().waitFor();
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
-    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true});
+    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
     assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
     await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();
     await press("Mod+Shift+/");
     await reference.waitFor();
-    await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+    await reference.getByRole("button",{name:"Close shortcut reference"}).click();
     await reference.waitFor({state:"hidden"});
     await press("Mod+Shift+/");
     await reference.waitFor();
@@ -453,8 +460,8 @@ async function firstUseDialogs(browser){
         await page.evaluate(()=>WaffleNavHost.act("redo"));
         assert.equal(await boardGrid(),.4);
         await page.evaluate(()=>WaffleNavHost.act("shortcuts"));
-        const reference=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
-        await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+        const reference=page.getByRole("dialog",{name:"Shortcut reference",exact:true});
+        await reference.getByRole("button",{name:"Close shortcut reference"}).click();
         await reference.waitFor({state:"hidden"});
         assert.equal(await page.evaluate(()=>!!globalThis.WafflePCBSelectionInspector),false);
         await page.getByRole("button",{name:"Snap options",exact:true}).click();
@@ -640,13 +647,13 @@ async function demoProjectWorkflow(browser){
     document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
   await waitForFunction(page,onDrawing);
   await page.locator("#project-name").click({button:"right"});
-  await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+  await waitFor(page.getByRole("menuitem",{name:"Add existing document to project…",exact:true}));
   assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
   await page.keyboard.press("Escape");
   const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
   await sheet.click({button:"right"});
   await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-  assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+  assert.equal(await page.getByRole("menuitem",{name:/^Validate project/}).getAttribute("data-menu-action"),"compile");
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
   for(const panel of ["nets","library"]){

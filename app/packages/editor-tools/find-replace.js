@@ -1,5 +1,5 @@
 "use strict";
-// Find and Replace Text (Edit menu, Ctrl/⌘+F on schematics, Ctrl/⌘+H): designators,
+// Find and Replace text (Edit menu, Ctrl/⌘+F on schematics, Ctrl/⌘+H): designators,
 // comments, net labels, ports, power ports, off sheet connectors, sheet symbols and entries,
 // part parameters and free text, on the current document, the selection or the whole
 // project. Case, whole-word and regular-expression options. Replace All is one undo step.
@@ -177,15 +177,15 @@ globalThis.WaffleFindReplace = (() => {
   // A floating tool (WaffleShell.openTool): its dock tab is its title and closes it. A second open (Find text, Find
   // and replace) reaches the open tool and focuses the field it is for.
   let focusField = null, teardown = null;
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const host = () => globalThis.WaffleNavHost;
   function open(focusReplace = false) {
     const H = host();
     if (!H) return;
     H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
+    // Taller where a finger's rows push the results down, so they are in sight as they arrive.
     return globalThis.WaffleShell.openTool({id:"find-replace", title:"Find and replace text", scope:"any", defaultHost:"float",
       isCurrent:WaffleProjectSession.command(H, {live:true}).isCurrent,
-      defaultSize:{w:470, h:440}, minSize:{w:320, h:300}, labelWidth:120, className:"fr-tool", args:{focusReplace},
+      defaultSize:{w:470, h:WaffleNavCommon.rowHeight(28) > 28 ? 640 : 440}, minSize:{w:320, h:300}, labelWidth:120, className:"fr-tool", args:{focusReplace},
       build: ctx => build(H, ctx), focus: args => focusField?.(args.focusReplace), onClose: () => teardown?.()});
   }
   function build(H, ctx) {
@@ -195,7 +195,7 @@ globalThis.WaffleFindReplace = (() => {
     const scope = K.select([["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]], {label: "Scope"});
     // Checkboxes in two columns on the value column: the match options under Scope, and the fields to search in.
     const flags = (pairs, checked) => {
-      const grid = el("div", null, "fr-checks"), boxes = {};
+      const grid = K.el("div", "fr-checks"), boxes = {};
       for (const [k, t] of pairs) {const row = K.checkbox(t, {checked}); boxes[k] = row.querySelector("input"); grid.append(row);}
       return {grid, boxes};
     };
@@ -209,7 +209,7 @@ globalThis.WaffleFindReplace = (() => {
       K.section("Search in", {quiet:true}, K.propRow("", fields.grid)), list, more);
     const summary = K.statusLine(""), say = (message, tone) => {summary.querySelector(".ui-status-text").textContent = message; if (tone) summary.dataset.tone = tone; else delete summary.dataset.tone;};
     const bOne = K.button("Replace"), bAll = K.button("Replace all"), bFind = K.button("Find all", {variant:"primary"});
-    const start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end"), footer = ctx.doc().createDocumentFragment();
+    const start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end"), footer = ctx.doc().createDocumentFragment();
     start.append(summary); end.append(bOne, bAll, bFind); footer.append(start, end);
     let hits = [], count = 0, current = -1, queuedSearch, shown, pending, hydration, writing = false, composing = false, closed = false;
     const options = () => ({query:find.value, scope:scope.value, docId:scope.value === "project" ? undefined : H.currentId(),
@@ -225,7 +225,7 @@ globalThis.WaffleFindReplace = (() => {
         }});
         row.setAttribute("aria-current", String(n === current));
         const pre = h.text.slice(0, h.index), mid = h.text.slice(h.index, h.index + h.length), post = h.text.slice(h.index + h.length);
-        row.querySelector(".ui-row-title").replaceChildren(pre, el("mark", mid), post);
+        row.querySelector(".ui-row-title").replaceChildren(pre, K.el("mark", "", mid), post);
         return row;
       });
       list.replaceChildren(...rows);
@@ -318,7 +318,10 @@ globalThis.WaffleFindReplace = (() => {
     function showSearch({at = 0, probe = false, replaced = null, coalesce = false} = {}) {
       return request("find-search",{},(result,snapshot) => {
         showResults({...result,...snapshot},at,replaced);
-        if (probe && hits[current]) go(hits[current]);
+        if (probe && hits[current]) {
+          list.children[current].scrollIntoView({block:"nearest"});
+          go(hits[current]);
+        }
       },coalesce);
     }
     function searchSoon({invalidate = false} = {}) {
@@ -355,7 +358,7 @@ globalThis.WaffleFindReplace = (() => {
           committed = H.edit(() => {
             done = edit.apply();
             if (!done.changed) throw Object.assign(Error(WafflePCBEdit.resultText(done)),{quiet:true});
-          },all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});
+          },all ? "Replace all text" : "Replace text",edit.touched,{documents:edit.documents,items:edit.items});
         } catch (e) {
           if (!e.quiet) throw e;
           H.info(e.message); say(e.message,"danger");

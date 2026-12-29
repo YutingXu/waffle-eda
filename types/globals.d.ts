@@ -328,6 +328,8 @@ interface WaffleModelAPI {
     plain(x: unknown): string;
     told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
+    /** Whether the values of this item field are lengths in mm. */
+    isLength(field: string): boolean;
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };
   rad(degrees: number): number;

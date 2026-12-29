@@ -1,5 +1,5 @@
 "use strict";
-// Opening a source design shows its Import Report and nothing else. File › Open, Import, a drop, the Start page,
+// Opening a source design shows its Import report and nothing else. File › Open, Import, a drop, the Start page,
 // Open Recent and a file from the system all end in WaffleDesignReader.open, which adopts the project and shows
 // the report (import-reports.js showImport). No document opens a tab, not even for one frame; the Projects panel
 // lists every document and choosing one opens it. Closing the report opens the tab of the document under it, and
@@ -46,7 +46,7 @@ async function importedOnlyReport(page, name) {
   await page.waitForFunction(name => document.querySelector(".import-report") && WaffleNavHost.project().name === name, name);
   const s = await strip(page);
   assert.equal(s.views.length, 1, "one view opens: " + s.views.join(", "));
-  assert.match(s.views[0], /^Import Report · /);
+  assert.match(s.views[0], /^Import report · /);
   assert.ok(s.covered, "the report covers the canvas");
   assert.deepEqual(visibleTabs(s), [], "no imported document opens a tab");
   assert.deepEqual(s.documents.map(t => t.id).sort(), s.project.slice().sort(), "every document keeps a closed tab");

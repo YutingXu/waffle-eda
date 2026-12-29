@@ -5,7 +5,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and
 // returns scored alternatives; nothing in `doc` changes. An AI client (MCP propose_placement,
-// the in-app AI Assistant) or the user (Tools › Auto place (proposal)…) reviews the result
+// the in-app AI Assistant) or the user (Tools › Component placement › Auto place (proposal)…) reviews the result
 // as a proposal and applies it as one undo step.
 //
 // Pipeline, per alternative (a strategy and a seed):
@@ -44,7 +44,7 @@ globalThis.WaffleAutoplace = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const round = (v, d = 4) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
   const fail = m => { throw Error(m); };
-  const Draw = () => globalThis.WafflePCBDraw || fail("Auto placement needs the board drawing module (pcb-draw.js) for keep-outs.");
+  const Draw = () => globalThis.WafflePCBDraw || fail("Auto placement needs the board drawing module for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 

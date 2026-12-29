@@ -88,6 +88,13 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
   });
 });
 
+// The Preferences page's parts as renderProfile uses them (prefs.js api): a group with its heading's actions, a row with one.
+const prefsApi = status => ({status, confirm: async () => true, headAction: (textContent, onclick) => ({textContent, onclick}),
+  actionRow() {}, facts: box => rows => { for (const _ of rows) box.ownerDocument.createElement("li"); },
+  group(container, _title, {actions}) {
+    const box = container.ownerDocument.createElement("section"); box.ownerDocument = container.ownerDocument; box.append(...actions); container.append(box); return box;
+  }});
+
 test("route-habits: resetAll clears user + @project keys, clean() blocks prototype keys, renderProfile uses ownerDocument & pickFile array", async () => {
   const {d, defs} = makeBoard(), mock = makeMockAdaptive(), fakeLS = makeStorage(), storeMap = fakeLS._map;
   let scopeVal = "user";
@@ -126,7 +133,8 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
         cleaned.classes.Default.layers.Top, cleaned.corners["45"],
       ], [false, false, false, 10, 3]);
 
-      const makeEl = tag => ({tag, className: "", dataset: {}, children: [], textContent: "", isConnected: true, setAttribute() {}, append(...n) { this.children.push(...n); }});
+      const makeEl = tag => ({tag, className: "", dataset: {}, children: [], textContent: "", isConnected: true, setAttribute() {},
+        append(...n) { this.children.push(...n); }, replaceChildren(...n) { this.children = n; }});
       const fakeDoc = {createElement: makeEl}, container = {ownerDocument: fakeDoc, children: [], append(...n) { this.children.push(...n); }};
       const pickCalls = [], exportCalls = [], statuses = [];
       let exportReturn = false;
@@ -136,8 +144,8 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
           exportFile: async (name, text) => { exportCalls.push({name, text}); return exportReturn; },
         },
       }, async () => {
-        const stop = HB.renderProfile(container, {status: (m, bad) => statuses.push({m, bad})});
-        const bar = container.children[0].children[1];
+        const stop = HB.renderProfile(container, prefsApi((m, bad) => statuses.push({m, bad})));
+        const bar = container.children[0];
         const exportBtn = bar.children.find(b => b.textContent === "Export…"), importBtn = bar.children.find(b => b.textContent === "Import…");
         await exportBtn.onclick(); assert.deepEqual([exportCalls.length, statuses.length], [1, 0]);
         exportReturn = true; await exportBtn.onclick(); assert.equal(statuses.at(-1).m, "Routing habits exported.");
@@ -156,14 +164,14 @@ test("route-habits: renderProfile disposes detached search probes after microtas
   const makeNode = (tag, opts = {}) => ({
     tag, className: "", dataset: {}, children: [], textContent: "",
     isConnected: opts.connected ?? false, closest: opts.closest || (() => null),
-    setAttribute() {}, append(...items) { this.children.push(...items); },
+    setAttribute() {}, append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
   });
   await withGlobals({WafflePref: undefined, WafflePrefs: undefined, WaffleNavHost: {project: () => project}}, async () => {
     try {
-      HB.resetAll();
+      HB.resetAll(); obs("N0");
       let probeLi = 0;
       const probeDoc = {createElement: tag => { if (tag === "li") probeLi++; return makeNode(tag, {connected: false}); }};
-      HB.renderProfile({ownerDocument: probeDoc, children: [], closest: () => null, append(...n) { this.children.push(...n); }});
+      HB.renderProfile({ownerDocument: probeDoc, children: [], closest: () => null, append(...n) { this.children.push(...n); }}, prefsApi(() => {}));
       const initialLi = probeLi; assert.ok(initialLi >= 1);
       await Promise.resolve(); obs("N1"); assert.equal(probeLi, initialLi);
 
@@ -176,7 +184,7 @@ test("route-habits: renderProfile disposes detached search probes after microtas
       };
       const closest = sel => (isAttached && sel === "dialog" ? fakeDialog : null);
       const liveDoc = {createElement: tag => { if (tag === "li") attachedLi++; const n = makeNode(tag, {closest}); Object.defineProperty(n, "isConnected", {get: () => isAttached}); return n; }};
-      HB.renderProfile({ownerDocument: liveDoc, children: [], closest, append(...n) { this.children.push(...n); }});
+      HB.renderProfile({ownerDocument: liveDoc, children: [], closest, append(...n) { this.children.push(...n); }}, prefsApi(() => {}));
       assert.equal(closeL.length, 0);
       isAttached = true; await Promise.resolve();
       assert.deepEqual([closeL.length, closeL[0].opts?.once], [1, true]);
@@ -385,7 +393,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
   }, () => {
     P.attach(host); P.startIndex(); assert.ok(P.readyIndex() && P.registerAdaptive() === true);
     const domain = mock._registered.get("palette-search");
-    assert.equal(domain?.title, "Quick Search ranking");
+    assert.equal(domain?.title, "Quick search ranking");
     domain.reset(); mock._frecencyStore.clear();
 
     const forbidden = [

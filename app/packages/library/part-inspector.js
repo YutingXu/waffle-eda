@@ -76,7 +76,7 @@ globalThis.WafflePartInspector = (() => {
       }
       body.append(table);
     } else body.append(el("p", "No parameters yet. Add MPN, manufacturer and other BOM fields from the component on the schematic.", "empty-state"));
-    const go = el("button", "Edit on Sheet ↗"); go.type = "button";
+    const go = el("button", "Edit on sheet ↗"); go.type = "button";
     globalThis.WaffleUI?.button(go, "secondary");
     go.title = "Cross-probe to this component on the schematic, where its parameters are edited";
     go.onclick = () => (ctx.act || globalThis.WaffleNavHost?.act)?.("cross-probe");
@@ -92,19 +92,13 @@ globalThis.WafflePartInspector = (() => {
     const canEdit = typeof ctx.edit === "function";
     // What each row shows of the part, for the next part a kept form serves (Properties in editor.js, showForm).
     const next = [];
-    // Immediately applied settings are switches. On a board they sit under "Show on board"; the names stay.
-    const shown = group("Show on board"), grouped = shown !== section && shown !== group();
-    const PA = globalThis.WafflePCBAppearance, docOf = () => ctx.doc || host?.doc?.();
-    const fieldShown = (p, field) => pcb && PA?.labelVisible ? PA.labelVisible(docOf(), p, field) : p[field === "ref" ? "showRef" : "showValue"] !== false;
-    const setFieldShown = (p, field, on) => {
-      if (pcb && PA?.setLabelVisible) PA.setLabelVisible(docOf(), p, field, on);
-      else { const prop = field === "ref" ? "showRef" : "showValue"; if (on) delete p[prop]; else p[prop] = false; }
-    };
-    const showRef = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Designator" : "Show designator", fieldShown(part, "ref"),
-      on => edit(p => setFieldShown(p, "ref", on)), "Show designator");
-    const showValue = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Comment" : "Show comment", fieldShown(part, "value"),
-      on => edit(p => setFieldShown(p, "value", on)), "Show comment");
-    next.push(() => { showRef.checked = fieldShown(part, "ref"); showValue.checked = fieldShown(part, "value"); });
+    // On a board the shown fields are switches under "Show on board"; a sheet lists its own (sch-object-inspector.js).
+    if (pcb) {
+      const shown = group("Show on board"), PA = globalThis.WafflePCBAppearance, docOf = () => ctx.doc || host?.doc?.();
+      const boxes = [["ref", "Designator", "Show designator"], ["value", "Comment", "Show comment"]].map(([field, caption, name]) =>
+        [field, WaffleNavCommon.appendSwitchRow(shown, caption, PA.labelVisible(docOf(), part, field), on => edit(p => PA.setLabelVisible(docOf(), p, field, on)), name)]);
+      next.push(() => { for (const [field, box] of boxes) box.checked = PA.labelVisible(docOf(), part, field); });
+    }
     // The library component: where it comes from, its lifecycle state and the way to change it.
     const S = globalThis.WaffleLibraryStore;
     const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
@@ -119,10 +113,7 @@ globalThis.WafflePartInspector = (() => {
     const libRow = row(section, "Library", libText);
     let primary = null, proj = null, life = "", shownLife = null, libTip = null, badge = null, sel = null, lastRow = libRow, notice = null, built = false;
     if (def) {
-      const badgeRow = el("div", null, "ui-prop-row");
-      badge = el("span", "", "ui-badge");
-      badgeRow.append(el("span", "Status"), badge);
-      section.append(badgeRow); lastRow = badgeRow;
+      // One row says it: the choice where the part can be edited, the badge where it can only be read.
       if (typeof ctx.edit === "function") {
         sel = selectRow(section, "Lifecycle", "Lifecycle state", lifeStates.map(st => [lifeLabels[st] || st, st]), life, to => {
           try {
@@ -133,6 +124,11 @@ globalThis.WafflePartInspector = (() => {
           } catch (e) { sel.value = life; ctx.info?.(e.message); }
         });
         lastRow = sel.parentNode;
+      } else {
+        lastRow = el("div", null, "ui-prop-row");
+        badge = el("span", "", "ui-badge");
+        lastRow.append(el("span", "Lifecycle"), badge);
+        section.append(lastRow);
       }
     }
     const library = () => {
@@ -150,9 +146,10 @@ globalThis.WafflePartInspector = (() => {
       if (sel && sel.value !== life) sel.value = life;
       if (life === shownLife) return;
       shownLife = life;
-      badge.textContent = lifeLabels[life] || life;
-      if (lifeTones[life]) badge.dataset.tone = lifeTones[life]; else delete badge.dataset.tone;
-      badge.title = "Lifecycle: " + (lifeLabels[life] || life);
+      if (badge) {
+        badge.textContent = lifeLabels[life] || life;
+        if (lifeTones[life]) badge.dataset.tone = lifeTones[life]; else delete badge.dataset.tone;
+      }
       if (life === "obsolete" || life === "deprecated") {
         notice ||= el("div", null, "ui-notice");
         notice.dataset.tone = life === "obsolete" ? "danger" : "warning";

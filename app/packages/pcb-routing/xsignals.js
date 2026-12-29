@@ -348,7 +348,7 @@ globalThis.WaffleXSignals = (() => {
     const E = L();
     const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
-    if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
+    if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine."); return; }
     routingIndex ??= E.routingIndex(doc, defs);
     const options = {routingIndex, ...(project ? {project} : null)}, parts = routingIndex.parts, cache = new Map();
     const run = x => { if (!cache.has(x.name)) { let r; try { r = E.xSignalLength(doc, defs, x, options); } catch (e) { r = {unrouted: true, reason: e.message}; } cache.set(x.name, r); } return cache.get(x.name); };
@@ -439,12 +439,12 @@ globalThis.WaffleXSignals = (() => {
   }
 
   // ------------------------------------------------------------------ evaluation (Constraint Manager, MCP)
-  function measure(board, defs, o = {}) {
+  function measure(board, defs, options = {}) {
     const E = L(), out = [];
-    const idx = o.routingIndex || (E?.routingIndex && Array.isArray(board?.items) ? E.routingIndex(board, defs, o) : null);
+    const idx = options.routingIndex || (E?.routingIndex && Array.isArray(board?.items) ? E.routingIndex(board, defs, options) : null);
     const parts = idx?.parts || partsByRef(board);
-    const xsOpts = idx ? {...o, routingIndex: idx} : {...o, revision: o.revision !== undefined ? o.revision : {}, _parts: parts};
-    for (const x of list(board, parts, o.project)) {
+    const xsOpts = {...options, ...(idx ? {routingIndex: idx} : {revision: options.revision !== undefined ? options.revision : {}, _parts: parts})};
+    for (const x of list(board, parts, options.project)) {
       let r = null;
       try { r = E?.xSignalLength?.(board, defs, x, xsOpts) || null; } catch (e) { r = {unrouted: true, reason: e.message}; }
       out.push({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes,

@@ -1061,6 +1061,11 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     assert.equal(out.report.ok, true, JSON.stringify(out.report.outputs));
     const cplRows = parseCsv(text(out.files.find(f => f.name === "CPL.csv").data));
     assert.equal(cplRows.find(r => r[0] === "U1")[4], "120", "Output Job forwards ctx.fabProfile to pick-and-place");
+    // An order takes the placement settings of the board's own profile only when the order goes to that profile's house.
+    doc.fabProfile = {id: prof.id};
+    const order = J.run(proj, {name: "Order", folder: "", package: {mode: "vendor", vendor: "JLCPCB"}, outputs: [{kind: "pnp", id: "p1", options: {}}]}, {date: DATE});
+    assert.equal(parseCsv(text(order.files[0].data)).find(r => r[0] === "U1")[4], "0", "another house's placement settings stay out of the order");
+    delete doc.fabProfile;
 
     // Output Job explicit provenance: false overrides project.pickAndPlace.provenance: true (Pass-2 #5)
     P.setProjectSettings(proj, {provenance: true});
@@ -1147,6 +1152,7 @@ require("../support/async-suite.cjs")(async () => {
     select: (options, opts) => ({kind: "select", options, opts, value: opts?.value || ""}),
     field: opts => ({kind: "field", opts}),
     iconButton: (name, label, opts) => { iconCalls.push({name, label, opts}); return {kind: "iconButton", name, label, opts}; },
+    toolbarField: (caption, control) => ({kind: "toolbarField", caption, control}),
     toolbar: (items, opts) => { toolbarCalls.push({items, opts}); return {kind: "toolbar", items, opts}; },
     section: (title, opts, ...content) => ({kind: "section", title, opts, content, querySelector: sel => sel === ".ui-section-title" ? {textContent: title} : null}),
     propRow: (label, control) => ({kind: "propRow", label, control, hidden: false}),
@@ -1200,7 +1206,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(iconCalls.length > 0 && iconCalls.every(c => c.name === "delete"), "uses #i-delete icon, never trash");
     assert.ok(toolbarCalls.length > 0 && toolbarCalls.every(c => c.opts?.wrap === true), "rule toolbar sets wrap: true");
     // Each rule row has one centroid select; a centroid-only rule set headlessly shows its mode and an empty offset.
-    const rowControl = (bar, kind, label) => bar.items.find(c => c.kind === kind && c.opts?.label === label);
+    const rowControl = (bar, kind, label) => bar.items.map(c => c.control || c).find(c => c.kind === kind && c.opts?.label === label);
+    assert.deepEqual(toolbarCalls[0].items.filter(i => i.kind === "toolbarField").map(i => i.caption), ["Match", "Rotation", "Mode", "Centroid"], "a rule's values have captions on screen");
     const [r1Bar, r2Bar] = toolbarCalls;
     assert.deepEqual(rowControl(r1Bar, "select", "Rule centroid").options.map(o => o[0]), ["", "pad-bbox", "pad-mean", "pad-area", "origin"]);
     assert.equal(rowControl(r1Bar, "select", "Rule centroid").value, "", "a rotation-only rule follows the export's centroid");

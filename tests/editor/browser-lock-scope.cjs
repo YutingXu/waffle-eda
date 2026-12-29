@@ -116,7 +116,7 @@ async function run(browser, only) {
     await page.evaluate(() => [...document.querySelectorAll("button")].find(b => !b.disabled && b.offsetParent && /^shelve$/i.test((b.innerText || b.getAttribute("aria-label") || "").trim())).click()); await wait(200);
     assert.deepEqual((await items()).find(i => i.id === "y1").shelved, was.find(i => i.id === "y1").shelved);
     assert.match(await page.evaluate(() => document.querySelector(".pm-status").innerText), /is locked — unlock in Inspector/);
-    await page.locator(".pm-bulk [aria-haspopup]").click(); await page.getByRole("menuitem", {name: "Shelve All"}).click(); await wait(200);
+    await page.locator(".panel-pours > .ui-toolbar [aria-haspopup]").click(); await page.getByRole("menuitem", {name: "Shelve all"}).click(); await wait(200);
     assert.deepEqual((await items()).filter(i => i.kind === "polygon").map(i => !!i.shelved), [false, true], "Shelve All passes over it");
     assert.match(await page.evaluate(() => document.querySelector(".pm-status").innerText), /Shelved 1 pour\. \(1 locked kept\)/);
     await act("pour-manager", 50);
