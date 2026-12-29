@@ -66,21 +66,7 @@ globalThis.WaffleView3DEdit = (() => {
     ];
   }
 
-  // Exact match to step-export.js eulerPlacement(offset, [rx, ry, rz]): R = Rz(rz) * Ry(ry) * Rx(rx).
-  function eulerToMatrix3(rotation = [0, 0, 0]) {
-    if (G.WaffleSTEP?.eulerPlacement) {
-      return mat4ToMat3(G.WaffleSTEP.eulerPlacement([0, 0, 0], rotation).matrix);
-    }
-    const [a, b, c] = rotation.map(v => (+v || 0) * D2R);
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const cb = Math.cos(b), sb = Math.sin(b);
-    const cc = Math.cos(c), sc = Math.sin(c);
-    return [
-      [cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa],
-      [sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa],
-      [-sb, cb * sa, cb * ca]
-    ];
-  }
+  const eulerToMatrix3 = (rotation = [0, 0, 0]) => mat4ToMat3(G.WaffleSTEP.eulerPlacement([0, 0, 0], rotation).matrix);
 
   // Exact inverse of eulerToMatrix3: recovers [rx, ry, rz] in degrees so eulerToMatrix3(out) === R.
   function matrix3ToEuler(R) {
@@ -729,7 +715,7 @@ globalThis.WaffleView3DEdit = (() => {
   function computeSeatingZ(doc, defs, item, def, thickness = 1.6, sideOverride, geometryView) {
     const side = sideOverride || (item?.layer === "Bottom" ? "Bottom" : "Top");
     const bare = side === "Top" ? (+thickness || 1.6) : 0, material = G.WaffleGeometryMaterial;
-    if (!material || !G.WaffleSTEP || !doc) return bare;
+    if (!material || !doc) return bare;
     try {
       const datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
       return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, G.Waffle.placedFootprint(defs, item, doc)) : bare;
@@ -1296,8 +1282,8 @@ globalThis.WaffleView3DEdit = (() => {
         to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
     }
     function flexSeat() {
-      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
-      if (!places || !G.WaffleSTEP) return null;
+      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
+      if (!places) return null;
       const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
       return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));
     }
