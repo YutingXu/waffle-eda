@@ -6,7 +6,7 @@
 //   sections(tab, instance) -> [Element]   Fit and Position (with Seat from connection) for Properties
 // Pure helpers exported for tests: pickScene, nextPickTarget, buildAssemblyParts.
 globalThis.WaffleAssembly3D = (() => {
-  const G = globalThis, inlineNumber = spec => G.WaffleAssemblyForm.inlineNumber(spec);
+  const G = globalThis, inlineNumber = spec => G.WaffleAssemblyForm.inlineNumber(spec), severityWord = sev => G.WaffleAssemblyForm.severityWord(sev);
   const t = G.WaffleI18n.define({
     "assembly.3d.fit": "Fit",
     "assembly.3d.toolbar": "3D view",
@@ -22,6 +22,7 @@ globalThis.WaffleAssembly3D = (() => {
     "assembly.3d.placeFirst": "Place first board at origin",
     "assembly.3d.noPos": "No position",
     "assembly.3d.placeOrigin": "Place at origin",
+    "assembly.3d.actions": "Actions",
     "assembly.3d.clearPos": "Clear position",
     "assembly.3d.noWebgl": "3D rendering needs WebGL, which is unavailable here. Export the product as STEP to inspect it in an MCAD viewer.",
     "assembly.3d.harnessesNote": "Cables are listed, not drawn.",
@@ -279,7 +280,7 @@ globalThis.WaffleAssembly3D = (() => {
     const badge = hasErr ? K.badge(String(hits.length), "danger") : hasWarn ? K.badge(String(hits.length), "warning") : K.badge(t("assembly.3d.clear"), "success");
     const badgeWrap = K.el("span"); badgeWrap.style.justifySelf = "start"; badgeWrap.append(badge);
     rows.push(K.propRow(t("assembly.3d.status"), badgeWrap));
-    for (const f of hits.slice(0, 5)) rows.push(K.propRow(f.severity || t("assembly.3d.fitSection"), f.text || ""));
+    for (const f of hits.slice(0, 5)) rows.push(K.propRow(severityWord(f.severity), f.text || ""));
     const mates = tab.state.model?.mates;
     for (const m of fit.mates || []) {
       const row = mates?.get(m.mate);
@@ -352,7 +353,7 @@ globalThis.WaffleAssembly3D = (() => {
     gapField.classList.add("asm-mm");
     const gapInput = gapField.querySelector("input");
     const sevSelect = K.select([
-      ...Object.entries(G.WaffleFindings.SEVERITY).map(([id, s]) => [id, G.WaffleI18n.text(s.word, "messages")]), ["off", t("assembly.3d.sev.off")]
+      ...Object.keys(G.WaffleFindings.SEVERITY).map(id => [id, severityWord(id)]), ["off", t("assembly.3d.sev.off")]
     ], {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
     const apartCtrl = K.slider({value: 0, min: 0, max: 100, step: 2, label: t("assembly.3d.apart"), onInput: v => actions.apart?.(v / 100)});
     apartCtrl.classList?.add("asm-apart-slider");
@@ -584,16 +585,16 @@ globalThis.WaffleAssembly3D = (() => {
       if (!b.instance.includes("/") && !readOnly) {
         const directMate = mates.find(m => (m.from[0] === b.instance && placedIds.has(m.to[0])) || (m.to[0] === b.instance && placedIds.has(m.from[0])));
         if (directMate) {
-          rowActs.push(K.button(t("assembly.3d.seat"), {variant: "quiet", size: "sm", run: () => seat(tab, {mate: directMate.id, instance: b.instance})}));
+          rowActs.push({label: t("assembly.3d.seat"), run: () => seat(tab, {mate: directMate.id, instance: b.instance})});
         }
-        rowActs.push(K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
-          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])}));
+        rowActs.push({label: t("assembly.3d.placeOrigin"),
+          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])});
       }
       const r = K.row({
         title: b.name || b.instance,
         selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
         reveal: false,
-        actions: rowActs
+        actions: rowActs.length ? [K.menuButton(t("assembly.3d.actions"), rowActs)] : []
       });
       r.dataset.key = "unplaced:" + b.instance;
       r.addEventListener("click", ev => {

@@ -329,7 +329,7 @@ commands:[
 ["assembly-review-update","Review update of a board in the assembly…","Tools",{"short":"Review update","reach":"views"}],
 ["assembly-locate","Locate a board of the assembly…","Tools",{"short":"Locate board","reach":"views"}],
 ["assembly-release","Release the assembly…","Tools",{"short":"Release assembly","reach":"views"}],
-["publish-interface","Publish interface of this board…","Tools",{"when":"pcb"}],
+["publish-interface","Publish interface of this board…","Tools",{"short":"Publish interface","when":"pcb"}],
 ["nets-panel","Nets panel","Window",{"short":"Nets"}],
 ["signals-panel","Signals panel","Window",{"short":"Signals"}],
 ["navigator-panel","Navigator panel","Window",{"short":"Navigator"}],
