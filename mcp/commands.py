@@ -29,26 +29,20 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "board-edit", "teardrops"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "board-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
-    "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
     "component-swap": _mod("packages/library/component-swap", "model", "board-edit"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
-    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape", "board-edit"),
-    "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
-    "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
-    "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
-    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
+    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
-    "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
+    "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
-    "generic-definitions": _mod("packages/library/generic-definitions"),  # hashing and digests generic-parts.js reads
     "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "wire-edit", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
@@ -74,8 +68,8 @@ WHERE = S(2000, minLength=1, description="Design query selecting the objects ins
           "named by document_id, which it requires; the result lists resolved_ids. Run with mode plan first to see what it selects.")
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
 WHERE_MODULES = ("query", "rules", "viastack")  # as the query command: the Filter's measurement providers
-# What an authoring tool needs besides sch-author: a moved or deleted object takes its teardrops, wires and channel copies along.
-AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "move_component": ("teardrops",), "delete_items": ("edit-selection", "channels", "teardrops")}
+# What an authoring tool needs besides sch-author.
+AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "delete_items": ("edit-selection", "channels")}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}
 TARGETS = ("ids", "designators", ("where", "document_id"))  # the objects a command acts on: needs(*TARGETS)
 
@@ -187,11 +181,11 @@ COMMANDS = {
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides", "channels"),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
-    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("board-edit", "teardrops", "sch-place", "channels"),
+    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("board-edit", "sch-place", "channels"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place", "channels"),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
-    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("board-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
+    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("board-edit",), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("board-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("board-edit",),
                  dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)], group="move and align"),
@@ -240,7 +234,7 @@ COMMANDS = {
                            "designator_height (PCB components) sets the board designator's text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref and show_value show or hide the designator and comment. Does not move, turn or flip locked parts or change their texts' places unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
-                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc", "sch-place", "designator-place"),
+                           "edit", ("pcb-edit", "pcb-text", "erc", "sch-place", "designator-place"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
@@ -400,16 +394,16 @@ COMMANDS = {
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
                 "or arrange to pack a room's components inside its outline (Arrange within room).",
-                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel", "teardrops"),
+                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel"),
                 dict(SEL, action={"enum": ["add", "delete", "set_points", "arrange"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1), gap=MM(0, 100),
                      points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},
                              "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},
                      component_class=S(200, minLength=1), channel=S(), empty=BOOL),
                 ["action", needs(({"action": "add"}, "points"), ({"action": "set_points"}, "room_id", "points"), ({"action": "delete"}, "room_id"),
                                  ({"action": "delete"}, "room_ids"), ({"action": "arrange"}, "room_id"))], group="rooms and channels"),
-    "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap", "teardrops"),
+    "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap",),
                            dict(SEL, anchor={"enum": ["centroid", "origin"]}, swap_text=BOOL), [needs(*TARGETS)], group="place and edit items"),
-    "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap", "teardrops"),
+    "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap",),
                           dict(SEL, def_id=S(), direction={"enum": ["next", "previous"]}, all_same=BOOL), [needs(*TARGETS)], group="place and edit items"),
     # HDI build-up (viastack.js WaffleViaStack.hdi, hdi.js); hdi-mcp
     "hdi_report": cmd("HDI build-up of a board: lamination stages, the drill pairs it offers and the fabrication notes for its vias.", "read", ("hdi",),
@@ -592,7 +586,7 @@ COVERAGE = {
     "timing-vision-live": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "return-path-live": I(VIEW + " Return-path voids, splits and layer changes are reported by si_analysis and run_drc."),
     "return-path-stitch": I("interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items."),
-    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
+    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "peec-parasitics": (T, "extract_parasitics"), "emc-screen": (T, "emc_screen"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
     "fence-selected": (C, "via_fence"), "fence-edge": (C, "via_fence"), "fence-area": (C, "via_fence"), "fence-return": (C, "via_fence"),
     "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
     "sch-hierarchy-up": I(NAV), "sch-hierarchy-down": I(NAV), "sch-sync-entries": (C, "sync_sheet_entries"),
@@ -637,6 +631,7 @@ COVERAGE = {
     # Workspace layouts and docking (app/shell/workbench/dock.js): window chrome only; layouts are user preferences.
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
+    "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
     "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
     "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),

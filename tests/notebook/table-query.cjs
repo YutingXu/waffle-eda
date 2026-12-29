@@ -125,7 +125,7 @@ async function mergeAndQuantities(){
   quantity(traces.state,row,width,output,.2,"mm");
 
   require("../../app/kernel/transactions/undo-store.js");
-  const store=WaffleUndoStore,host={project:()=>project,revision:()=>revision};
+  const store=WaffleUndoStore, J = WaffleJournal,host={project:()=>project,revision:()=>revision};
   const prefs=globalThis.WafflePrefs;
   globalThis.WafflePrefs={get:key=>key==="butter.query"};
   store.reset(project);store.mark(project);
@@ -135,13 +135,13 @@ async function mergeAndQuantities(){
       local.query=Q.definition(scope,source.id,[{field:"value",columnId:value}],local);
       const projected=()=>Q.projected(local,{project,host,revision});
       const initial=await projected();assert.equal(initial.complete,true);
-      track.width+=.05;store.record(project,{doc:board,items:[track]});revision++;
+      track.width+=.05;J.record(project,{doc:board,items:[track]});revision++;
       assert.equal(await projected(),initial);
-      b.value="5 kΩ";store.record(project,{doc:source,items:[b]});revision++;
+      b.value="5 kΩ";J.record(project,{doc:source,items:[b]});revision++;
       const modified=await projected();assert.notEqual(modified,initial);
       const sourceRow=modified.state.rows.find(row=>row.object.itemId===b.id);
       quantity(modified.state,sourceRow.id,value,local.columns[1].id,5000,"Ω");
-      b.value="2 kΩ";store.record(project,{doc:source,items:[b]});revision++;
+      b.value="2 kΩ";J.record(project,{doc:source,items:[b]});revision++;
     }
   } finally {
     store.reset();

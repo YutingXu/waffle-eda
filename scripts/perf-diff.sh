@@ -7,7 +7,7 @@
 #   listPaint    filling the change list, summary and highlights once the changes arrive
 #   step         J (next change): select, inspector and a redraw of both panes (reduced motion)
 # Fails when firstPaint p50 is over BUDGET_FIRST_PAINT (default 500 ms).
-# Usage: scripts/perf-diff.sh [--json] [--measure-only]  Env: CHROME, APP, RUNS=3, BUDGET_FIRST_PAINT=500
+# Usage: scripts/perf-diff.sh [--json] [--measure-only]  Env: CHROME, APP, RUNS=3, GPU=1, BUDGET_FIRST_PAINT=500
 root=${0:A:h:h}
 json=0; measure=0
 for arg in "$@"; do
@@ -64,9 +64,11 @@ function probe(){
 h = h.replace("</body>", extra + '<script src="../tests/pcb/dense-board.js"></script><script>%s\nlet r;try{r=JSON.stringify(probe())}catch(e){r="ERR "+e.message+" "+e.stack}const p=document.createElement("pre");p.id="MEASURE";p.textContent=r+"\\n"+JSON.stringify(__errs);document.body.append(p)</script></body>' % probe)
 open(out, "w").write(h)
 PY
+gpu_flags=(--disable-gpu --disable-accelerated-2d-canvas)
+[[ -n ${GPU:-} && ${GPU:-} != 0 ]] && gpu_flags=()
 for n in {1..${RUNS:-3}}; do
   rm -rf $tmp/prof
-  "$chrome" --headless=new --disable-gpu --disable-accelerated-2d-canvas --no-first-run --use-mock-keychain --allow-file-access-from-files \
+  "$chrome" --headless=new "${gpu_flags[@]}" --no-first-run --use-mock-keychain --allow-file-access-from-files \
     --user-data-dir=$tmp/prof --window-size=1440,900 --dump-dom "file://$tmp/page.html" 2>/dev/null > $tmp/run$n.html
 done
 python3 - "$json" ${BUDGET_FIRST_PAINT:-500} "$measure" $tmp/run*.html <<'PY'

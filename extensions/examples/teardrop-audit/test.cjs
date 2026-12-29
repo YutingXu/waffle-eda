@@ -5,7 +5,7 @@ const harness = require("../harness.cjs");
 module.exports = async function test(h, dir) {
   const {assert, X} = h;
   const id = "atrium-samples.teardrop-audit", group = "Teardrop Audit (extension)";
-  await X.install(h.files(dir));
+  await X.install(h.files(dir, ["audit.js"]));
   assert.deepEqual(X.permissions(id).declared, ["read:project", "ui:command"], "read-only: no edit permission at all");
 
   h.open("pcb");

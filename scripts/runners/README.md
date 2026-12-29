@@ -1,14 +1,23 @@
 # Self-hosted runners for Waffle EDA
 
-Waffle EDA’s CI (`.github/workflows/ci.yml`) and release builds (`release.yml`) run on self-hosted
-GitHub Actions runners. Read [`docs/ci.md`](../../docs/ci.md) first, especially the security
-section, before you register a runner for a public repository.
+Waffle EDA’s standard CI checks and release builds run on free **GitHub-hosted** runners. Self-hosted
+runners are optional and cover hardware- and desktop-dependent jobs only: macOS WKWebView interactive
+harness, GPU tests, frame-budget benchmarks and `performance.yml` (automatic runs gated by
+`MACOS_RUNNER=true`, plus manual `workflow_dispatch`), and unlocked Windows WebView2 timing,
+title-bar checks (`WINDOWS_RUNNER=true` for automatic `windows-test/**` pushes, plus manual
+`workflow_dispatch`) and Preview qualification (manual `workflow_dispatch`). No current workflow
+targets a self-hosted Linux runner (Linux CI runs on GitHub-hosted `ubuntu-24.04`).
+
+Read [`docs/ci.md`](../../docs/ci.md) first, especially the security section, before you register a
+runner for a public repository: `if:` and `vars.*` only filter unmodified fork PRs, so GitHub's
+**Require approval for all outside collaborators** setting is mandatory while any self-hosted
+runner is registered.
 Keep runners off [signing machines and accounts](../../docs/ci.md#protect-the-update-key).
 
 | Machine | Script | Labels | Service |
 |---|---|---|---|
 | macOS, Apple Silicon | `setup-macos.sh` | `self-hosted, macOS, ARM64, atrium` | launchd LaunchAgent (runs in the logged-in session; the macOS harness needs a GUI session) |
-| Linux, arm64 or x64, with Docker | `setup-linux.sh` | `self-hosted, Linux, ARM64` (or `X64`), `atrium` | system service through `svc.sh` with passwordless sudo, else a systemd **user** service |
+| Linux, arm64 or x64, with Docker *(unused by current workflows)* | `setup-linux.sh` | `self-hosted, Linux, ARM64` (or `X64`), `atrium` | system service through `svc.sh` with passwordless sudo, else a systemd **user** service |
 | Windows x64 | `setup-windows.ps1` | `self-hosted, Windows, X64, atrium` | Windows service (elevated PowerShell) |
 
 The runner adds `self-hosted`, the OS and the architecture itself; the scripts add `atrium`.
@@ -45,6 +54,7 @@ Run each command on the machine that becomes the runner. `OWNER/REPO` is, for ex
 ```sh
 scripts/runners/setup-macos.sh --repo OWNER/REPO          # token from gh
 RUNNER_TOKEN=... scripts/runners/setup-macos.sh --repo OWNER/REPO
+gh variable set MACOS_RUNNER --body true --repo OWNER/REPO   # turns self-hosted macOS jobs on
 ```
 
 **Linux.** The host needs Docker (the user in the `docker` group); everything else runs in
@@ -77,6 +87,7 @@ The scripts stop and remove the service, then unregister with a removal token (f
 
 ```sh
 scripts/runners/setup-macos.sh --repo OWNER/REPO --remove
+gh variable delete MACOS_RUNNER --repo OWNER/REPO
 gh api -X POST repos/OWNER/REPO/actions/runners/remove-token --jq .token |
   ssh LINUX_HOST 'read -r RUNNER_TOKEN && export RUNNER_TOKEN && sh ~/atrium-runner-setup/setup-linux.sh --repo OWNER/REPO --remove'
 ```
@@ -103,5 +114,5 @@ On Linux, the CI images can be removed with `docker rmi $(docker images -q 'atri
 - **One job at a time.** Each runner takes one job at a time. The macOS job's harness and browser
   timings expect an otherwise idle machine.
 - **Ephemeral runners.** `config.sh --ephemeral` takes one job and then unregisters. That gives a clean
-  runner per job, but it needs a token per job, so it pairs with an autoscaler. The Linux job gets most
-  of that isolation from its containers instead.
+  runner per job, but it needs a token per job, so it pairs with an autoscaler. Local containerized Linux
+  runs (`scripts/ci-linux.sh`) get most of that isolation from their throwaway containers instead.

@@ -130,12 +130,12 @@ globalThis.WaffleQueryLint = (() => {
   }
 
   function entityStamp(project, docs, opts = {}) {
-    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    const store = opts.store || (G.WaffleJournal?.root?.() === project ? G.WaffleJournal : null);
     let hasStore = false;
     const parts = [];
     for (const d of docs) {
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasStore = true; parts.push(d.id, v.seq, v.outer, v.library); }
+      if (v) { hasStore = true; parts.push(d.id, v.seq, v.floor, v.outer, v.project, v.library); }
       else parts.push(d.id, d.items?.length || 0, d.rooms?.length || 0);
     }
     if (!hasStore && opts.revision == null) return null;
@@ -412,6 +412,7 @@ globalThis.WaffleQueryLint = (() => {
       const compiled = opts.compiled && !classicNormalized ? opts.compiled :
         G.WaffleDesignQuery.compile(parseSource, {
           project, doc,
+          retainGeometry: false,
           ...(authority ? {authority} : {}),
           ...(opts.revision != null ? {revision: opts.revision} : {}),
           ...(opts.store ? {store: opts.store} : {}),

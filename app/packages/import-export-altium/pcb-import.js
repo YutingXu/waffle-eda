@@ -18,6 +18,37 @@ globalThis.WafflePCB = (() => {
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
   // Non-copper layers whose solid polygons import as artwork from their stored fill.
   const ARTWORK_FILMS=["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"];
+  function artworkLayer(l) {
+    return ARTWORK_FILMS.includes(l) || /^Mechanical(?: (?:[2-9]|1[0-6]))?$/.test(l) || !!R.highMechanical(l);
+  }
+  function polygonLayer(p) {
+    const hi=[p.V7_LAYER,p.LAYER_V7,p.LAYER].find(v=>R.highMechanical(v));
+    return hi?"MECHANICAL"+R.highMechanical(hi):layer(p.V7_LAYER||p.LAYER);
+  }
+  // Solid polygons on silkscreen, solder mask, paste and mechanical layers store their fill as generated
+  // regions (a mask polygon is an opening, such as an exposed-copper logo). Their faces become editable
+  // artwork rather than electrical pours.
+  function artworkPolygon(p,src,enabled) {
+    const film=polygonLayer(p);
+    if(!enabled||!artworkLayer(film)||!/^polygon$/i.test(p.POLYGONTYPE||"Polygon")||
+        !/^solid$/i.test(p.HATCHSTYLE||"")||truth(p.SHELVED)||truth(p.KEEPOUT))return null;
+    return {src,film,regions:0};
+  }
+  function isArtworkRegion(artwork,kind,regionLayer,owner,net,p) {
+    return !!(artwork&&kind==="region"&&regionLayer===artwork.film&&
+      owner===noOwner&&net===noOwner&&/^\d+$/.test(p.SUBPOLYINDEX||""));
+  }
+  function finishArtworkZones(artworkZones,notes,evidence) {
+    const artworkByFilm=new Map();
+    for(const {src,film,regions} of artworkZones){
+      if(regions)artworkByFilm.set(film,(artworkByFilm.get(film)||0)+regions);
+      evidence?.("Artwork polygon",src,regions?"approximated":"dropped",null,
+        regions?"Stored fill imported as editable artwork.":"No compatible stored fill was present.");
+    }
+    const retained=[...artworkByFilm.values()].reduce((a,b)=>a+b,0);
+    if(retained)notes.push(retained+(retained===1?" stored polygon region":" stored polygon regions")+" on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
+    return retained;
+  }
   function mm(s) {
     if(s===undefined || s==="")return 0;
     const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um|µm)?\s*$/i.exec(String(s));
@@ -2190,20 +2221,25 @@ globalThis.WafflePCB = (() => {
         if(t==="net")evidence?.("Net",at(p),"kept");
         if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
       }
-      const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
+      const asciiZones=new Map(),artworkZones=new Map(),artworkList=[],stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
       for(const p of data.filter(p=>p.RECORD?.toLowerCase()==="polygon"&&!isLib)){
-        let lost=0;
-        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
-        const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
-        const zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
-        if(zone){doc.items.push(zone);produced(zone,at(p));pourEvidence(at(p),zone,lost);}
-        else if(/^coverlayoutline$/i.test(p.POLYGONTYPE||""))coverlayDropped(at(p));
-        else{report("Omitted polygon");evidence?.("Polygon pour",at(p),"dropped",null,"Non-copper or invalid polygon.");}
+        const src=at(p),art=artworkPolygon(p,src,appearance);
+        let zone=null;
+        if(art){artworkList.push(art);}
+        else{
+          let lost=0;
+          const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
+          const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
+          zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
+          if(zone){doc.items.push(zone);produced(zone,src);pourEvidence(src,zone,lost);}
+          else if(/^coverlayoutline$/i.test(p.POLYGONTYPE||""))coverlayDropped(src);
+          else{report("Omitted polygon");evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");}
+        }
         const key=p.ID!=null?Number(p.ID):ordinal;
         if(Number.isSafeInteger(key)&&key>=0&&key<noOwner){
-          if(asciiZones.has(key)){asciiZones.set(key,null);report("Duplicate polygon index");}
-          else asciiZones.set(key,zone);
+          if(asciiZones.has(key)){asciiZones.set(key,null);artworkZones.delete(key);report("Duplicate polygon index");}
+          else{asciiZones.set(key,zone);if(art)artworkZones.set(key,art);}
         }
         ordinal++;
       }
@@ -2240,8 +2276,12 @@ globalThis.WafflePCB = (() => {
         else if(t==="region"){
           if(flexRows.length&&isBoardRegion(p))continue;
           const l=layer(p.V7_LAYER||p.LAYER),kind=regionKind(p,l,truth(p.KEEPOUT));
-          if(owned&&(!zone||!appearance||!globalThis.WafflePCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
-              zone.powerPlane||zone.fillMode==="hatched"||zone.fillMode==="outline"||p.COMPONENT!=null&&![-1,noOwner].includes(+p.COMPONENT))){
+          const owner=p.COMPONENT==null||+p.COMPONENT===-1?noOwner:Number(p.COMPONENT);
+          const net=p.NET==null||+p.NET===-1?noOwner:Number(p.NET);
+          const artwork=owned?artworkZones.get(+p.POLYGON):null;
+          const overlay=isArtworkRegion(artwork,kind,l,owner,net,p);
+          if(owned&&!overlay&&(!zone||!appearance||!globalThis.WafflePCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
+              zone.powerPlane||zone.fillMode==="hatched"||zone.fillMode==="outline"||owner!==noOwner)){
             if(zone)damaged.add(zone.id);
             report("Omitted unsupported polygon-owned region");
             evidence?.("Stored fill region",at(p),"dropped",null,"Unsupported region or incompatible polygon owner.");
@@ -2273,7 +2313,7 @@ globalThis.WafflePCB = (() => {
               evidence?.("Region",at(p),"kept",customEntry.pad);
               continue;
             }
-            if(owned){
+            if(owned&&!overlay){
               const si=Number(p.SUBPOLYINDEX);
               if(!Number.isInteger(si)||si<0)throw Error("Invalid polygon island index.");
               const island=WafflePCBPours.region(g.nativeRings||g.rings,l,zone.net,{polygon:zone.id,subPolygonIndex:si,source:"altium",links:[]},!!g.nativeRings);
@@ -2282,13 +2322,14 @@ globalThis.WafflePCB = (() => {
             }else{
               let target;
               if(kind==="board cutout")addBoardCutout(doc,g);
-              else target=put({obj:regionItem(kind,l,g,p,report),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
-              evidence?.("Region",at(p),"kept",target);
+              else target=put({obj:regionItem(kind,l,g,p,report),owner,net,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
+              if(overlay)artwork.regions++;
+              evidence?.(overlay?"Artwork polygon region":"Region",at(p),"kept",target);
             }
           }catch(error){
             if(owned&&zone)damaged.add(zone.id);
             report("Unreadable "+kind+": "+error.message);
-            evidence?.(owned?"Stored fill region":"Region",at(p),"dropped",null,error.message);
+            evidence?.(owned&&!overlay?"Stored fill region":"Region",at(p),"dropped",null,error.message);
           }
         }
         else {report("Omitted "+t);evidence?.("Unsupported PCB record",at(p),"dropped",null,"Unsupported PCB record "+String(p.RECORD).slice(0,60)+".");}
@@ -2302,6 +2343,7 @@ globalThis.WafflePCB = (() => {
         const d=doc.pcbDrawing||={annotations:{}};d.pours=complete;d.sourceFill=true;
         notes.push(complete.length+(complete.length===1?" stored polygon fill region":" stored polygon fill regions")+" kept as the pours' current copper.");
       }
+      finishArtworkZones(artworkList,notes,evidence);
       if(bodyGeometry)componentBodies(doc,parts,null,data,notes,null,evidence);
       if(!isLib)keepClasses(doc,classLines,notes);
     }else if(isLib){
@@ -2391,13 +2433,9 @@ globalThis.WafflePCB = (() => {
       const artworkZones=new Map(), coverlays=new Set();
       let converted=0,hatched=0,necks=0;
       if(!isLib)zones.forEach((p,i)=>{
-        const src=dataPath("polygons")+"#"+i, film=layer(p.LAYER);
-        // Altium also stores solid polygons on silkscreen, solder mask and paste layers as generated
-        // regions (a mask polygon is an opening, such as an exposed-copper logo). Their faces are
-        // editable artwork rather than electrical pours.
-        if(drawing&&ARTWORK_FILMS.includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
-            /^solid$/i.test(p.HATCHSTYLE||"")&&!truth(p.SHELVED)&&!truth(p.KEEPOUT)){
-          artworkZones.set(i,{src,film,regions:0});
+        const src=dataPath("polygons")+"#"+i,art=artworkPolygon(p,src,!!drawing);
+        if(art){
+          artworkZones.set(i,art);
           return;
         }
         if(/^coverlayoutline$/i.test(p.POLYGONTYPE||"")){
@@ -2493,6 +2531,34 @@ globalThis.WafflePCB = (() => {
       const raw=get("regions"),authored=get("shapebasedregions");
       if(raw?.length||authored?.length){
         const damaged=key=>(i,why)=>evidence?.("Region",dataPath(key)+"#"+i,"dropped",null,why);
+        // Regions6 stores the already tessellated result of the last Altium pour.
+        const readStoredRegions6=(bytes,zones,nets,toLayer,properties,pours,extended=false)=>{
+          const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),regions=[],none=0xffff;
+          const dec=new TextDecoder("windows-1252"),yes=s=>/^(true|1)$/i.test(s||"");
+          let pos=0,total=0;
+          while(pos<bytes.length){
+            if(pos+5>bytes.length||bytes[pos]!==11)throw Error("Unsupported Regions6 frame.");
+            const length=view.getUint32(pos+1,true)&0xffffff,base=pos+5,end=base+length;
+            if(end>bytes.length||length<22)throw Error("Truncated Regions6 record.");
+            const poly=view.getUint16(base+5,true),owner=view.getUint16(base+7,true),zone=zones[poly],ly=toLayer(bytes[base]);
+            pos=end;total++;
+            if(!zone || poly===none || owner!==none || (bytes[base+2]&2) || yes(zone.SHELVED) || yes(zone.KEEPOUT) ||
+                zone.HATCHSTYLE?.toLowerCase()!=="solid" || zone.POLYGONTYPE?.toLowerCase()!=="polygon" ||
+                toLayer(zone.LAYER)!==ly || !/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(ly))continue;
+            const propertyLength=view.getUint32(base+18,true),start=base+22+propertyLength;
+            if(start+4>end)throw Error("Truncated Regions6 properties.");
+            const p=properties(dec.decode(bytes.subarray(base+22,start)));
+            if(p.KIND!=="0" || !/^\d+$/.test(p.SUBPOLYINDEX||"") || yes(p.ISBOARDCUTOUT) || yes(p.ISSHAPEBASED) || toLayer(p.V7_LAYER)!==ly)continue;
+            const count=1+view.getUint16(base+14,true),contours=bytes.subarray(start,end);
+            const net=zone.NET===undefined?view.getUint16(base+3,true):Number(zone.NET);
+            const island=extended?WafflePCBPours.region(regionGeometry(bytes,start,end,count-1,true).rings,ly,nets.get(net))
+              :WafflePCBPours.regionFromBytes(contours,count,ly,nets.get(net));
+            // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
+            if(pours?.[poly]){island.polygon=pours[poly].id;island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
+            regions.push(island);
+          }
+          return {regions,total};
+        };
         const flats=regionRecords(raw,false,report,damaged("regions")),shapes=regionRecords(authored,true,report,damaged("shapebasedregions"));
         const byLayer=new Map(),stored=[],fillSources=[];let free=0,boards=0,cutouts=0,keepouts=0,pairs=0;
         let complete=!!(raw?.length&&!flats.damaged || authored?.length&&!shapes.damaged);
@@ -2505,13 +2571,12 @@ globalThis.WafflePCB = (() => {
           const shaped=shape&&flat?.authored, refs=[dataPath("regions")+"#"+flat?.index,dataPath("shapebasedregions")+"#"+shape?.index];
           const ref=refs[flat&&!shaped?0:1];
           if(flat&&shape)evidence?.("Region contour",refs[shaped?0:1],"kept",null,"Matched to the stored region from this source record.");
-          const artwork=artworkZones.get(poly), overlay=artwork&&kind==="region"&&r.layer===artwork.film&&owner===noOwner&&net===noOwner&&
-            /^\d+$/.test(p.SUBPOLYINDEX||"");
+          const artwork=artworkZones.get(poly),overlay=isArtworkRegion(artwork,kind,r.layer,owner,net,p);
           if(coverlays.has(poly)){evidence?.("Coverlay outline",ref,"dropped",null,"The stored face of a coverlay outline.");continue;}
           if(poly!==noOwner&&!overlay){
             if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
-                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
+                const {regions}=readStoredRegions6(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
                 if(regions.length){fillSources.push(ref);for(const island of regions){island.source="altium";stored.push(island);}continue;}
               }catch(error){complete=false;report("Unreadable stored polygon fill: "+error.message);evidence?.("Stored fill region",ref,"dropped",null,error.message);continue;}
             }
@@ -2581,14 +2646,7 @@ globalThis.WafflePCB = (() => {
         if(raw?.length)mapped.add("regions");
         if(authored?.length)mapped.add("shapebasedregions");
       }
-      const artworkByFilm=new Map();
-      for(const {src,film,regions} of artworkZones.values()){
-        if(regions)artworkByFilm.set(film,(artworkByFilm.get(film)||0)+regions);
-        evidence?.("Artwork polygon",src,regions?"approximated":"dropped",null,
-          regions?"Stored fill imported as editable artwork.":"No compatible stored fill was present.");
-      }
-      const retainedArtwork=[...artworkByFilm.values()].reduce((a,b)=>a+b,0);
-      if(retainedArtwork)notes.push(retainedArtwork+(retainedArtwork===1?" stored polygon region":" stored polygon regions")+" on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
+      if(finishArtworkZones(artworkZones.values(),notes,evidence))mapped.add("polygons");
       const ruleData=streams.get("rules6/data");
       if(ruleData?.length && globalThis.WaffleAltiumRules){
         try{

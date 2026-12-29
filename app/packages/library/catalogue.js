@@ -129,7 +129,7 @@ globalThis.WaffleCatalogue = (() => {
   let built = 0; // records built so far (tests and the perf probe read it)
   function rec(def) {
     let r = recs.get(def);
-    const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
+    const version = globalThis.WaffleJournal?.definitionVersion?.(def);
     const height = +(def.footprint?.height || def.height || 0);
     const fpsKey = Array.isArray(def.footprints) ? def.footprints.map(x => x?.name || "").join("\0") : "";
     if (r && version === r.version && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.fps === def.footprints && r.fpsKey === fpsKey && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;

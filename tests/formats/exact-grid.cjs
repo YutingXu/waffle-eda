@@ -3,7 +3,7 @@
 // values on a tick, on a tick plus floating-point noise, off the grid and at a half-nanometre tie, and what every
 // exporter reads from it (translator-precision.js forExport).
 const assert = require("node:assert/strict");
-for (const file of ["shared/geometry-graphics/geometry", "model", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
+for (const file of ["shared/geometry-graphics/geometry", "model", "source-file", "zip", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "shared/parsers/altium-records", "translator-precision"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const {exactRows} = require("../support/exact-values.cjs");
 const M = WaffleFormat2Model, U = WaffleFormat2Units, P = WaffleTranslatorPrecision, grid = WaffleAltiumRecords.TICK_GRID;

@@ -247,7 +247,7 @@ globalThis.WaffleCollision3D = (() => {
 
   // What a check reads of a STEP model without a modelMesh of its caller: the shape of its text, or the one learnt from its file.
   function shapeOf(asset, text) {
-    try { text ||= asset.stepText || asset.zlib && globalThis.WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
+    try { text ||= asset.stepText || asset.zlib && globalThis.WaffleZip.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
     return text ? globalThis.WaffleSTEPImport.ensure(text) : globalThis.WafflePartModels?.shape(asset);
   }
   // The solid of a placed STEP model: its box in the part's frame and its triangles, or null when it has none.

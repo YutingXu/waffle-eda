@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Creepage and clearance by voltage (docs/design/net-intent.md §7 creepage, §17; phase P3). Board copper of nets

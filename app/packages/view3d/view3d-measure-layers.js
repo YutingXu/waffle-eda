@@ -1,6 +1,9 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (typeof require === "function") {
   if (!globalThis.WaffleGeometry) require("../../shared/geometry-graphics/geometry.js");
+  if (!globalThis.WaffleStackup) require("../pcb-stackup/stackup.js");
+  if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
   if (!globalThis.WaffleGeometryMaterial) require("../../kernel/geometry/geometry-material.js");
 }
 // 3D measurement snapping, inner copper layers, and plated through-hole / via barrels
@@ -685,6 +688,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
         const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
+        const evaluated = WaffleCopper.evaluated(doc);
         // A hole joins the layers its board region has (WaffleLayers.holeLayers).
         const regions = WaffleLayers.regionsOf(doc), meets = (hole, part) => WaffleLayers.holeLayers(hole, part, doc, regions)?.includes(entry.key) !== false;
         const inViaSpan = via => {
@@ -800,7 +804,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             }
           } else if ((item.kind === "polygon" || item.kind === "pour" || item.kind === "region") &&
               item.layer === entry.key && !item.keepout && !item.cutout && !item.shelved && opts.includePours !== false &&
-              (item.kind !== "polygon" || layerPours.length === 0)) {
+              (item.kind !== "polygon" || !evaluated.has(item.id))) {
             const pts = item.points || item.outline;
             if (Array.isArray(pts) && pts.length >= 3) {
               const outer = pts.flatMap(p => [p[0], -p[1]]);

@@ -22,8 +22,8 @@
    field in its row: that is the field's own clear or remove control (Sheet templates) and keeps the adopted face. A menu opened from a control in a dialog
    or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):is(button,a) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
   align-items:center;
@@ -38,8 +38,8 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):hover:not(:disabled) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {
@@ -716,6 +716,18 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 .ui-foot-job {display:flex;align-items:center;justify-content:space-between;gap:var(--s-16);min-inline-size:0}
 [data-job] > .ui-foot-job {position:absolute;inset:0;padding:inherit}
 .ui-foot-job > .ui-progress-row {flex:0 1 calc(var(--s-16) * 20)}
+/* In the status bar (K.statusJob) all of it is on the bar's one line; labels give way before Cancel or the bar overflow. */
+.statusbar > :is(.ui-status-line,.ui-foot-job) {flex:0 10 auto;min-inline-size:0;margin-inline-start:var(--s-4)}
+.statusbar > .ui-foot-job {gap:var(--s-4);--ui-touch-face:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4))}
+.statusbar > .ui-foot-job > .ui-progress-row {display:flex;flex:0 1 auto;min-inline-size:0;gap:var(--s-4)}
+.statusbar > .ui-foot-job > :is(button,.ui-button),.statusbar > .ui-foot-job .ui-progress-value {flex:none;white-space:nowrap}
+.statusbar > .ui-foot-job .ui-progress-label {font-size:var(--fs-11);flex:0 100 auto}
+.statusbar > .ui-foot-job .ui-progress {order:-1;flex:0 1 calc(var(--s-16) * 4);inline-size:auto;min-inline-size:var(--s-24)}
+/* A narrow bar has no room beside it: the job takes the place of the rest, as in a footer. */
+@media (max-width:1000px) {
+  .statusbar:has(> .ui-foot-job) > :not(.ui-foot-job,.visually-hidden) {display:none!important}
+  .statusbar > .ui-foot-job {flex:1 1 0}
+}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);

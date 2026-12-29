@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Shared @mention completion, resolution, input popover and jump-and-highlight across notes,
 // review comments and to-do lists. Pure model helpers work headless in Node tests.
 globalThis.WaffleMentions = (() => {
@@ -467,7 +468,7 @@ globalThis.WaffleMentions = (() => {
     if (target.kind === "net") {
       const doc = project.documents?.find(d => d.id === (target.docId || host.currentId?.())) ||
         project.documents?.find(d => d.items?.some(i => i.net === target.net || i.text === target.net || i.name === target.net));
-      if (doc && G.WaffleNoteFields?.follow) {
+      if (doc) {
         const defs = defsMap(project, host);
         const netBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
         if (doc.id !== host.currentId?.()) await host.selectDocument?.(doc.id);
@@ -485,22 +486,78 @@ globalThis.WaffleMentions = (() => {
         if (box) pulse(host, doc.id, box);
         return true;
       }
-      if (target.binding && G.WaffleNoteFields?.follow) return G.WaffleNoteFields.follow(host, {...target, raw: target.net, field: "net"});
+      if (target.binding) return followField(host, {...target, raw: target.net, field: "net"});
       if (target.net) { host.setHighlight?.(target.net); return true; }
       return false;
     }
 
-    if (G.WaffleNoteFields?.follow) {
-      return G.WaffleNoteFields.follow(host, {
-        docId: target.docId,
-        itemId: target.itemId,
-        signalId: target.signalId,
-        field: target.binding?.field || (target.kind === "pin" ? "pin" : target.kind === "part" ? "designator" : "name"),
-        raw: target.label || target.ref,
-        binding: target.binding
-      });
+    return followField(host, {
+      docId: target.docId,
+      itemId: target.itemId,
+      signalId: target.signalId,
+      field: target.binding?.field || (target.kind === "pin" ? "pin" : target.kind === "part" ? "designator" : "name"),
+      raw: target.label || target.ref,
+      binding: target.binding
+    });
+  }
+
+  function followField(host, result) {
+    if (!host || result?.broken) return false;
+    const project = host.project?.();
+    let docId = result.docId, netHighlight = result.field === "net" && result.raw ? String(result.raw) : "";
+    if (result.signalId) {
+      const sig = project?.signals?.signals?.find(s => s.id === result.signalId);
+      if (!sig) return false;
+      const netName = sig.legs?.[0]?.nets?.[0] || sig.name;
+      if (netName) netHighlight = netName;
+      if (!docId) {
+        const netDoc = project?.documents?.find(d => d.items?.some(i => i.net === netName || i.text === netName || i.name === netName));
+        if (netDoc) docId = netDoc.id;
+        else {
+          host.act?.("signals-panel");
+          if (netName) host.setHighlight?.(netName);
+          return true;
+        }
+      }
     }
-    return false;
+    const doc = project?.documents?.find(d => d.id === docId);
+    if (!doc) return false;
+    const move = () => {
+      if (host.currentId?.() !== doc.id) host.selectDocument?.(doc.id);
+      if (result.instanceId) G.WaffleConnectionPreview?.activateInstance?.(doc.id, result.instanceId);
+      const nav = G.WaffleNavCommon, view = host.view?.(), canvas = host.canvas?.(), camera = /** @type {any} */ (G.WaffleCamera), defs = host.defs?.();
+      let pulseBox = null;
+      if (result.itemId) {
+        host.select?.([result.itemId]);
+        const item = doc.items.find(i => i.id === result.itemId);
+        if (item && (result.field === "pin" || result.binding?.field === "pin") && result.binding?.pin != null) {
+          const pinRef = String(result.binding.pin);
+          const pins = G.Waffle?.pins?.(item, defs?.get?.(item.def), doc.kind) || [];
+          const pin = pins.find(p => String(p.number) === pinRef) || pins.find(p => lower(p.name) === lower(pinRef));
+          if (pin) {
+            const r = Math.max(Number(pin.w) || 0, Number(pin.h) || 0, 1.2) * 1.5;
+            pulseBox = [pin.at[0] - r, pin.at[1] - r, pin.at[0] + r, pin.at[1] + r];
+          }
+        }
+        pulseBox ||= item && nav?.itemBox?.(doc, defs, item);
+      } else if (netHighlight) {
+        const netItem = doc.items?.find(i => i.net === netHighlight || i.text === netHighlight || i.name === netHighlight);
+        pulseBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, netHighlight)?.box || (netItem && nav?.itemBox?.(doc, defs, netItem));
+      } else {
+        pulseBox = G.Waffle?.docBounds?.(doc, defs);
+      }
+      if (netHighlight) host.setHighlight?.(netHighlight);
+      if (pulseBox && view && canvas && nav) {
+        const opts = result.itemId || netHighlight ? {maxFactor: 4} : undefined;
+        const target = nav.cameraFor(pulseBox, canvas.clientWidth, canvas.clientHeight, view.camera(), opts);
+        if (camera?.flyTo) camera.flyTo(target, {view, canvas}); else view.restoreCamera(target);
+      }
+      host.redraw?.();
+      if (pulseBox) pulse(host, doc.id, pulseBox);
+    };
+    const camera = /** @type {any} */ (G.WaffleCamera);
+    if (camera?.jump) camera.jump(doc.id, move); else move();
+    return true;
   }
 
   // ------------------------------------------------------------------ shared input autocomplete popover
@@ -706,5 +763,7 @@ globalThis.WaffleMentions = (() => {
     return destroy;
   }
 
-  return Object.freeze({TRIGGER, MENTION, mentions, segments, complete, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, attachInput});
+  const exported = Object.freeze({TRIGGER, MENTION, mentions, segments, complete, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
+  WaffleKernelHost.provide("mentions", exported);
+  return exported;
 })();

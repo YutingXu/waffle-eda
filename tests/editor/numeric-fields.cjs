@@ -221,13 +221,13 @@ async function main() {
   const widthTarget={scope:"item",documentId:unitBoard.id,itemId:unitTrack.id,path:["width"]};
   const fresh=()=>N.evaluate("=R1.Bias",{...mm,target:widthTarget},{project:unitProject});
   const binding=await fresh();assert.equal(binding.value,2);N.remember(unitProject,widthTarget,binding.entry);
-  const U=WaffleUndoStore, undo=[], redo=[];
-  U.reset();U.record(unitProject);
+  const U=WaffleUndoStore, J = WaffleJournal, undo=[], redo=[];
+  U.reset();J.record(unitProject);
   let revision=0;
-  const unitsHost={project:()=>unitProject,revision:()=>revision,derive(fn,{touched}){fn();revision++;U.record(unitProject,touched);}};
+  const unitsHost={project:()=>unitProject,revision:()=>revision,derive(fn,{touched}){fn();revision++;J.record(unitProject,touched);}};
   const unitsState=N.attachHost(unitsHost);
   const settled=async()=>{for(let n=0;n<100 && (n===0 || unitsState.pending.size || unitsState.batch || unitsState.queued);n++)await Promise.resolve();};
-  function edit(fn){const mark=U.mark(unitProject);fn();U.checkpoint(undo,redo,mark);revision++;U.record(unitProject);}
+  function edit(fn){const mark=U.mark(unitProject);fn();U.checkpoint(undo,redo,mark);revision++;J.record(unitProject);}
   edit(()=>{unitProject.parameters.Bias.unit="mil";});await settled();
   assert.equal(unitTrack.width,.0508);assert.equal((await fresh()).value,unitTrack.width);
   edit(()=>{resistor.parameters.Bias={value:"2",unit:"mm"};});await settled();
@@ -276,12 +276,12 @@ async function main() {
     const bB = await N.evaluate("=R99.TargetY", {...mm, target: tB}, {project: fp});
     assert.ok(bA.ok && bB.ok, "numeric expressions evaluate cleanly");
     N.remember(fp, tA, bA.entry); N.remember(fp, tB, bB.entry);
-    U.reset(); U.record(fp);
+    U.reset(); J.record(fp);
     let rev = 0;
-    const fh = {project: () => fp, revision: () => rev, derive(fn, {touched}) { fn(); rev++; U.record(fp, touched); }};
+    const fh = {project: () => fp, revision: () => rev, derive(fn, {touched}) { fn(); rev++; J.record(fp, touched); }};
     const fs = N.attachHost(fh);
     const settleF = async () => { for (let n = 0; n < 100 && (n === 0 || fs.pending.size || fs.batch || fs.queued); n++) await Promise.resolve(); };
-    refPart.parameters.TargetY = {value: "0", unit: "mm"}; rev++; U.record(fp);
+    refPart.parameters.TargetY = {value: "0", unit: "mm"}; rev++; J.record(fp);
     await settleF();
     assert.deepEqual(lockedW.points, origLockedPts, "rejected move (locked attached wire) must not mutate live wire points");
     assert.equal(partA.y, 10.16, "part with locked attached wire did not move");

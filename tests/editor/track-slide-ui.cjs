@@ -84,7 +84,7 @@ async function run(){
   const steps=h.undoSteps().history.length;
   WaffleRevisionRecord.allow(()=>h.edit(()=>R.newFrom(h.project(),null),"New revision",[{fields:["revision"]}]),h.project());
   assert.deepEqual([reach(),h.undoSteps().history.length],[[2,2],steps+1]);
-  WaffleUndoStore.sync(h.project());globalThis.ATRIUM_UNDO_VERIFY=undefined;
+  WaffleJournal.sync(h.project());globalThis.ATRIUM_UNDO_VERIFY=undefined;
   // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (board-edit.js settle).
   const td=Waffle.project("Teardrops",[def]),tb=Waffle.sheet("pcb","Board");
   tb.grid=.25;tb.outline=board.outline;

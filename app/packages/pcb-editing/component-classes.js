@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Component classes: named groups of board components, as Altium's component classes.
 //
 // Stored on the board document, outside doc.items:
@@ -165,7 +166,7 @@ globalThis.WaffleComponentClasses = (() => {
       if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ }); }
       return null;
     }
-    const store = o?.store || globalThis.WaffleUndoStore, env = o?.store ? {project, store} : {project};
+    const store = o?.store || globalThis.WaffleJournal, env = o?.store ? {project, store} : {project};
     const byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
     if (was && was.store === store) {
       const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";
@@ -356,6 +357,9 @@ globalThis.WaffleComponentClasses = (() => {
     return map;
   }
 
+  WaffleKernelHost.when("model", W => W.registerValidator("componentClasses", {
+    document(d, {invalid}) { if (d.componentClasses != null) validate(d.componentClasses, invalid); }
+  }), "validator:componentClasses");
   return Object.freeze({validate, list, map, names, has, classesOf, set, add, removeMembers, remove, rename, renameRefs, headless,
     allows, setFilter, filterValue, filterControl, paramClasses, memberInfo,
     // Shared with the Component classes tool (component-classes-ui.js).

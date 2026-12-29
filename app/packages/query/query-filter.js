@@ -153,13 +153,16 @@ globalThis.WaffleQueryFilter = (() => {
   const filterCache = new WeakMap();
   function cacheStamp(project, rawDocs, opts) {
     const rev = opts.revision ?? G.WaffleNavHost?.revision?.() ?? null;
-    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    const store = opts.store || (G.WaffleJournal?.root?.() === project ? G.WaffleJournal : null);
+    const dragStore = opts.store ?? G.WaffleJournal;
+    if (store?.unrecorded?.()) return null;
     let hasVersion = rev != null;
     const parts = [rev ?? "", store?.libraryVersion?.() ?? (project.library?.length || 0),
       project.signals?.signals?.length || 0, project.signals?.tags?.length || 0, project.rules?.list?.length || 0];
     for (const d of rawDocs) {
+      if (dragStore?.dragging?.(d)) return null;
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.floor, v.outer, v.parameters, v.library); }
+      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.floor, v.outer, v.project, v.parameters, v.library); }
       else parts.push(d.id, d.items?.length ?? 0);
     }
     if (!hasVersion) return null;
@@ -231,6 +234,7 @@ globalThis.WaffleQueryFilter = (() => {
         const res = Q.run(project, d, expr, {
           defs: opts.defs,
           revision: effectiveRevision,
+          ...(opts.store ? {store: opts.store} : null),
           timeLimit: opts.timeLimit ?? 80,
           onMatch(row) {
             if (row.sub) return;

@@ -36,6 +36,8 @@ globalThis.WaffleDocsFamily = (() => {
       return t;
     }
     function update(next, currentId) {
+      const d = node.ownerDocument || doc, active = d.activeElement;
+      const focused = active && node.contains(active) ? active.closest(".ui-thumb")?.getAttribute("data-id") ?? null : null;
       items = next; current = currentId ?? current;
       if (!watch && A()) watch = A().watch(node);
       const keep = new Set(items.map(i => i.id));
@@ -48,6 +50,10 @@ globalThis.WaffleDocsFamily = (() => {
         prev = t.node;
       });
       mark();
+      if (focused != null) {
+        const target = tiles.get(focused)?.node || tabbable;
+        if (target && d.activeElement !== target) target.focus({preventScroll: true});
+      }
     }
     function mark() {
       const selected = tiles.get(current)?.node ?? null;

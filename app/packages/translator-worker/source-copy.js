@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if(!globalThis.WaffleSchPatch && typeof require==="function")require("../import-export-altium/sch-patch.js");
 
 // Plan against the exact original file. A Waffle project stores the source digest and
@@ -174,7 +175,7 @@ globalThis.WaffleSourceCopy = (() => {
       original.pcbDrawing = Waffle.clone(original.pcbDrawing);
       WafflePolygonPour.adoptSourceCopper(source);
       // Signatures are not stored natively: keep them only where the working copy has them.
-      for (const key of ["pourSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
+      for (const key of ["pourSignatures","pourBoardSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
     }
     const owners = new Set([target.id,...defs.map(def=>def.id)]);
     const scope = group.precision;
@@ -198,7 +199,7 @@ globalThis.WaffleSourceCopy = (() => {
       for (const asset of saved.bodyModels || []) {
         const loaded = entries.get(asset.id), raw = models.get(asset.model?.sha256), text = typeof loaded?.stepText === "string";
         if (!raw || !text && !loaded?.zlib) continue;
-        const bytes = text ? null : globalThis.WaffleImportFormats.stepBytes(loaded);
+        const bytes = text ? null : globalThis.WaffleZip.stepBytes(loaded);
         if (text ? loaded.stepText !== new TextDecoder().decode(raw) : bytes.length !== raw.length || bytes.some((v,i)=>v !== raw[i])) throw Error("The bodyModels field changed. Its STEP bytes differ from the selected original.");
         // (Text that is not UTF-8 stays packed, but not as Altium packs it.)
         if (text) asset.stepText = loaded.stepText; else asset.zlib = loaded.zlib;
@@ -533,7 +534,7 @@ globalThis.WaffleSourceCopy = (() => {
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
+      return b && engine.basisHolds(p.copperBasis,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");
@@ -585,7 +586,7 @@ globalThis.WaffleSourceCopy = (() => {
     // Inspecting a board indexes the imported copper for connectivity. The index lives in
     // the editor, as do regenerated fills. The native copy retains those source streams,
     // while standalone geometry, polygon definitions and annotations are still checked.
-    const {sourceFill,sourceHatchSignature,pourSignatures,pourSignatureVersion,...fields}=drawing;
+    const {sourceFill,sourceHatchSignature,pourSignatures,pourBoardSignatures,pourSignatureVersion,...fields}=drawing;
     if(islands||repoured.size){
       const linkFields=new Set(["links"]);
       const pours=(drawing.pours||[]).filter(r=>!repoured.has(r.polygon) || (Object.hasOwn(r,"source") && r.source!=="altium"))
@@ -758,13 +759,6 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return flipped ? Waffle.pcbMirror.body(out) : out;
   }
-  function toBase64(bytes) {
-    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
-    if (globalThis.WaffleBase64?.encode) return globalThis.WaffleBase64.encode(bytes);
-    let out = "";
-    for (let at = 0; at < bytes.length; at += 8192) out += String.fromCharCode(...bytes.subarray(at, at + 8192));
-    return btoa(out);
-  }
   function checkFpStepModel(e, a, fpModels, actualModels, inheritedFp) {
     if (e.type !== "step" || (!e.footprintModel && !(inheritedFp && fpModels.has(e.modelId)))) return null;
     const fpRaw = fpModels.get(e.modelId), actRaw = actualModels?.get(a.modelId);
@@ -776,9 +770,7 @@ globalThis.WaffleSourceCopy = (() => {
     if (typeof fpAct.stepText === "string") {
       if (!actAct.zlib) return !globalThis.WaffleAltiumLibraryExport?.zlibCompress && actRaw.file === (fpRaw.file || "");
       if (actRaw.file !== name) return false;
-      if (globalThis.WaffleImportFormats?.stepText) return globalThis.WaffleImportFormats.stepText(actAct) === fpAct.stepText;
-      const z = globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(new TextEncoder().encode(fpAct.stepText));
-      return !!(z?.length && toBase64(z) === actAct.zlib);
+      return globalThis.WaffleZip.stepText(actAct) === fpAct.stepText;
     }
     return !actAct.zlib && actRaw.file === (fpRaw.file || "");
   }

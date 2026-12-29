@@ -3,12 +3,12 @@
 // source meshes. The asymmetric two-body component covers holes and both sides.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
+for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "import-formats", "io",
   "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs", "edit-selection", "paste-plan", "board-edit", "blocks", "selection-clipboard", "panel", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
-const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore;
+const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore, Jn = WaffleJournal;
 const background = require("../support/inline-worker.cjs")();
 const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", original = new Uint8Array(fs.readFileSync(path.join(dir, name)));
@@ -211,7 +211,13 @@ async function run() {
   checkBodyTurn();
   checkAuthoredContour();
   let inflations = 0;
-  globalThis.WaffleImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
+  const origZip = globalThis.WaffleZip;
+  globalThis.WaffleZip = Object.freeze({
+    ...origZip,
+    stepText(asset) { inflations++; return origZip.stepText(asset); },
+    stepBytes(asset) { inflations++; return origZip.stepBytes(asset); }
+  });
+  try {
   const parsed = WaffleIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
   assert.equal(doc.bodyModelVersion, 1);
   assert.equal(records(doc).length, 23); assert.equal(doc.bodyModels.length, 8);
@@ -246,28 +252,29 @@ async function run() {
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
   assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
+  assert.equal(inflations,0,"opening, saving and copying do not inflate STEP");
   // With the models loaded, one of them not UTF-8 text: that one is held packed, otherwise than Altium packs it.
   const loaded=change=>({...savedDoc,bodyModels:savedDoc.bodyModels.map((m,i)=>{const bytes=fmt.stepBytes(doc.bodyModels[i]);return i?{...m,stepText:fmt.stepText(doc.bodyModels[i])}:{...m,zlib:fmt.stepZlib(change?.(bytes)||bytes)};})});
   const copied=change=>WaffleSourceCopy.prepare(loaded(change),stored.project.library,original,{provenance:stored.retained}).bytes;
   assert.notEqual(loaded().bodyModels[0].zlib,doc.bodyModels[0].zlib);
   assert.deepEqual(copied(),original);
   assert.throws(()=>copied(b=>b.with(b.length-1,b.at(-1)^1)),/STEP bytes differ from the selected original/);
-  U.reset();
+  inflations = 0; U.reset();
   const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
   const before = mark(), cache = V.meshFor(project, doc, 0, false), track = doc.items.find(i => i.kind === "track");
   const assets = doc.bodyModels, initial = cache.meshed.parts[0].positions;
   assert.equal(cache.pendingBodies.size, 8); assert.equal(cache.bodyBytes, 0);
   assert.ok(cache.model.parts.filter(p => p.bodyRecord).every(p => assets.includes(p.model.asset) && !p.model.text && !p.model.data));
   assert.ok(!cache.meshed.parts.some(p => p.bodyRecord));
-  track.width += .01; U.checkpoint(history, future, before, "Track width"); U.touch(project); U.sync();
+  track.width += .01; U.checkpoint(history, future, before, "Track width"); Jn.touch(project); Jn.sync();
   for (const direction of [0, -1, 1]) {
-    if (direction) { U.jump(history, future, mark(), direction); U.touch(project); U.record(project, {doc, items: [track]}); }
+    if (direction) { U.jump(history, future, mark(), direction); Jn.touch(project); Jn.record(project, {doc, items: [track]}); }
     assert.equal(doc.bodyModels, assets);
     const next = V.meshFor(project, doc, direction + 3, false);
     assert.ok(next === cache, "the shared revision preserves the body cache on " + direction);
     assert.equal(cache.meshed.parts[0].positions, initial);
   }
-  assert.equal(inflations, 0, "opening, saving, editing, undoing and redoing do not inflate STEP");
+  assert.equal(inflations, 0, "editing, undoing and redoing do not inflate STEP");
   // A supported binary track edit must leave every original model, flat body
   // and exact shape stream bit-for-bit intact, including the unused models.
   const copy = WaffleSourceCopy.prepare(doc, project.library, original);
@@ -477,5 +484,6 @@ async function run() {
   await assert.rejects(() => J.build(project, doc, opts, cancelled), /cancelled/);
   await checkBodyWorker();
   console.log("PASS Altium 3D bodies: binary and ASCII, native reopen, lazy edit/Undo, supplied assets, bottom-side geometry, holes, STEP assembly.");
+  } finally { globalThis.WaffleZip = origZip; }
 }
 require("../support/async-suite.cjs")(run);

@@ -320,9 +320,9 @@ class Authoring(unittest.TestCase):
         netlist = t("read_netlist")["untrusted_design_text"]["text"]
         self.assertIn("SIG_MIRROR", netlist)
 
-    def test_edit_of_a_channel_group_says_it_is_out_of_step(self):
-        # The editor copies a Master edit to its linked channels as part of the edit; edit_components does not,
-        # so a proposal or a write says which group is left out of step. An edit elsewhere on the sheet says nothing.
+    def test_edit_of_a_channel_group_reaches_its_channels(self):
+        # A Master edit is copied to its linked channels as part of the edit, as in the editor; an edit of a linked
+        # channel unlinks what it changed. An edit elsewhere on the sheet reaches no channel.
         path = self.dir / "Channels.waffle"
         frame = lambda id, x: {"id": id, "kind": "textframe", "role": "frame", "x": x, "y": 0, "w": 30.48, "h": 20.32, "text": id}
         part = lambda id, ref, x, y: {"id": id, "kind": "part", "def": "r", "ref": ref, "value": "10k", "x": x, "y": y, "angle": 0, "pinNets": {}}
@@ -337,16 +337,12 @@ class Authoring(unittest.TestCase):
         edit = lambda ref, value, mode: t("run_command", {"command": "edit_components", "mode": mode,
                                                           "args": {"document_id": "sch", "changes": [{"designator": ref, "value": value}]}})
         planned = edit("R1_CH1", "22k", "proposal")
-        self.assertEqual(planned["changes"], 1)
-        self.assertEqual(len(planned["warnings"]), 1)
-        for text in ('Sheet "Amps"', "changed CH1", "led by CH1", "CH2 may no longer be in step", "unlink and relink"):
-            self.assertIn(text, planned["warnings"][0])
-        self.assertNotIn("warnings", edit("R9", "22k", "proposal"))
-        # What a command copies to the linked channels itself is in step.
+        self.assertEqual(planned["changes"], 2)
+        self.assertEqual(edit("R9", "22k", "proposal")["changes"], 1)
         turned = t("run_command", {"command": "rotate", "mode": "proposal", "args": {"document_id": "sch", "designators": ["R1_CH1"]}})
-        self.assertEqual((turned["changes"], "warnings" in turned), (2, False), turned)
-        self.assertIn("changed CH2", edit("R1_CH2", "33k", "write")["warnings"][0])
-        self.assertNotIn("warnings", edit("R9", "22k", "write"))
+        self.assertEqual(turned["changes"], 2, turned)
+        edit("R1_CH1", "33k", "write")
+        self.assertEqual([t("inspect_item", {"item_id": id})["item"]["value"] for id in ("r1", "r2", "free")], ["33k", "33k", "10k"])
 
     def test_place_part_follows_sheet_snap(self):
         path = self.dir / "SnapOff.waffle"

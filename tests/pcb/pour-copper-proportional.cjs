@@ -21,10 +21,10 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
-for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
+for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pour-paint", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "undo-store"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, C = WafflePCBPours;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, C = WafflePCBPours, D = WafflePourPaint;
 const quick = process.argv.includes("--quick"), digestAt = process.argv.indexOf("--digest"), digestFile = digestAt > 0 ? process.argv[digestAt + 1] : null;
 const engine = typeof C.table === "function";   // the base branch has no runs: (c) is skipped there
 let passed = 0;
@@ -42,14 +42,14 @@ let uid = 0;
 const fresh = p => p + "-x" + (++uid);
 
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    peer(fn, touched) { U.peerPatch(project, () => { fn(project); U.touch(project, touched); }); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; },
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    peer(fn, touched) { J.peerPatch(project, () => { fn(project); J.touch(project, touched); }); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; },
     get position() { return history.length; }
   };
 }
@@ -119,30 +119,46 @@ function coldRings(r) {
   assert.equal(at, b.length);
   return out;
 }
-// copperChange as first written (pcb-pours.js before runs): rings from the stored words, compared word by word.
+// copperChange as first written (pcb-pours.js before runs, plus true arcs): rings from the stored words, compared word by word.
 function changeOracle(before, after) {
   const key = r => (r.polygon ?? "") + "\u0000" + r.layer + "\u0000" + (r.net || ""), groups = new Map();
   const kept = new Set(before || []), group = k => { let g = groups.get(k); if (!g) groups.set(k, g = {old: [], now: []}); return g; };
+  const sameArcs = (a, b) => a === b || !(a?.length) && !(b?.length) || !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
   const fresh = [];
   for (const r of after || []) if (kept.has(r)) kept.delete(r); else fresh.push(r);
   for (const r of kept) group(key(r)).old.push(r);
-  for (const r of fresh) { const g = group(key(r)), i = g.old.findIndex(o => o.count === r.count && o.data === r.data); if (i >= 0) g.old.splice(i, 1); else g.now.push(r); }
-  const words = r => { const b = Buffer.from(r.data, "base64"), w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)), out = []; let at = 0;
-    for (let k = 0; k < r.count; k++) { const n = w[at]; out.push({w: w.subarray(at + 1, at + 1 + 4 * n), role: k ? 1 : 0, ring: coldRings({data: r.data, count: r.count})[k]}); at += 1 + 4 * n; } return out; };
+  for (const r of fresh) { const g = group(key(r)), i = g.old.findIndex(o => o.count === r.count && o.data === r.data && sameArcs(o.arcs, r.arcs)); if (i >= 0) g.old.splice(i, 1); else g.now.push(r); }
+  const words = r => {
+    const b = Buffer.from(r.data, "base64"), w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    const decoded = coldRings({data: r.data, count: r.count}), byRing = new Map(), out = [];
+    if (r.arcs?.length) for (let j = 0; j + 4 < r.arcs.length; j += 5) {
+      const ri = r.arcs[j]; let l = byRing.get(ri); if (!l) byRing.set(ri, l = []);
+      l.push(r.arcs[j + 1], r.arcs[j + 2], r.arcs[j + 3], r.arcs[j + 4]);
+    }
+    let at = 0;
+    for (let k = 0; k < r.count; k++) { const n = w[at]; out.push({w: w.subarray(at + 1, at + 1 + 4 * n), role: k ? 1 : 0, ring: decoded[k], arcs: byRing.get(k) || null}); at += 1 + 4 * n; }
+    return out;
+  };
   const changes = [];
+  const tally = (m, id, v) => { const y = m.get(id); if (y && y.side !== v.side && y.n) { y.n--; if (!y.n) m.delete(id); } else if (y && y.side === v.side) y.n++; else m.set(id, v); };
   for (const g of groups.values()) {
     if (!g.old.length && !g.now.length) continue;
     const rings = [];
     for (const [list, side] of [[g.old, 0], [g.now, 1]]) for (const r of list) for (const e of words(r)) {
-      const twin = rings.findIndex(x => x.side !== side && x.role === e.role && x.w.length === e.w.length && x.w.every((v, i) => v === e.w[i]));
+      const twin = rings.findIndex(x => x.side !== side && x.role === e.role && x.w.length === e.w.length && x.w.every((v, i) => v === e.w[i]) && sameArcs(x.arcs, e.arcs));
       if (twin >= 0) rings.splice(twin, 1); else rings.push({...e, side});
     }
-    const edges = new Map();
-    for (const x of rings) { const n = x.ring.length >> 1; for (let i = 0; i < n; i++) { const j = (i + 1) % n, e = [x.ring[2 * i], x.ring[2 * i + 1], x.ring[2 * j], x.ring[2 * j + 1]], id = x.role + ":" + e.join(","), y = edges.get(id);
-      if (y && y.side !== x.side && y.n) { y.n--; if (!y.n) edges.delete(id); } else if (y && y.side === x.side) y.n++; else edges.set(id, {e, side: x.side, n: 1}); } }
-    if (!edges.size) continue;
+    const edges = new Map(), arcEdges = new Map();
+    for (const x of rings) {
+      const n = x.ring.length >> 1;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n, e = [x.ring[2 * i], x.ring[2 * i + 1], x.ring[2 * j], x.ring[2 * j + 1]]; tally(edges, x.role + ":" + e.join(","), {e, side: x.side, n: 1}); }
+      if (x.arcs) for (let j = 0; j + 3 < x.arcs.length; j += 4) { const i0 = x.arcs[j] % n, i1 = x.arcs[j + 1] % n, cx = x.arcs[j + 2], cy = x.arcs[j + 3], ax = x.ring[2 * i0], ay = x.ring[2 * i0 + 1]; tally(arcEdges, x.role + ":" + ax + "," + ay + "," + x.ring[2 * i1] + "," + x.ring[2 * i1 + 1] + "," + cx + "," + cy, {ax, ay, cx, cy, side: x.side, n: 1}); }
+    }
+    if (!edges.size && !arcEdges.size) continue;
     const s = g.now[0] || g.old[0], out = {polygon: s.polygon ?? null, layer: s.layer, net: s.net || "", boxes: []};
+    for (const {ax, ay, cx, cy} of arcEdges.values()) { const rad = Math.hypot(ax - cx, ay - cy); out.boxes.push([cx - rad, cy - rad, cx + rad, cy + rad]); }
     changes.push(out);
+    if (!edges.size) continue;
     if (edges.size > 20000) { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const {e} of edges.values()) { b[0] = Math.min(b[0], e[0], e[2]); b[1] = Math.min(b[1], e[1], e[3]); b[2] = Math.max(b[2], e[0], e[2]); b[3] = Math.max(b[3], e[1], e[3]); } out.boxes.push(b); continue; }
     const parent = new Map(), find = v => { let r = v; while (parent.get(r) !== r) r = parent.get(r); return r; };
     const vertex = (x, y) => { const id = x + "," + y; if (!parent.has(id)) parent.set(id, id); return id; };
@@ -208,10 +224,10 @@ function checkStep(label, ed, before, step, kind) {
       assert.deepEqual([...C.runIds(texts)].sort(), [...C.runIds(before)].sort(), "runs of text and of copper are named alike");
     }
     for (const k of [3, 12]) {
-      const lod = C.lodRingsAt(r, k);
+      const lod = D.lodRingsAt(r, k);
       if (!lod) continue;
       const tol = .002 * 2 ** lod.level;
-      assert.ok(sameRings(lod.rings, cold.map(xy => C.simplify(xy, tol))), "LOD level " + lod.level);
+      assert.ok(sameRings(lod.rings, cold.map(xy => D.simplify(xy, tol))), "LOD level " + lod.level);
       stats.lod++;
     }
     stats.tables++;
@@ -229,8 +245,8 @@ async function run(label, project, {seed, steps}) {
   // The display LOD of a region that shares no run with one shown is built in idle time: let it be,
   // so the later versions of each island build theirs from it at once (and are compared below).
   if (engine) {
-    for (const reg of docOf(ed).pcbDrawing.pours) for (const k of [3, 12]) C.lodRingsAt(reg, k);
-    for (let n = 0; n < 2000 && C.lod.stats().queued; n++) await new Promise(f => setTimeout(f, 1));
+    for (const reg of docOf(ed).pcbDrawing.pours) for (const k of [3, 12]) D.lodRingsAt(reg, k);
+    for (let n = 0; n < 2000 && D.lod.stats().queued; n++) await new Promise(f => setTimeout(f, 1));
   }
   checkStep(label + " seed " + seed, ed, [], 0, "open");
   // (g) Undo and Redo give back each state as it was after its refill: the same regions, every field
@@ -266,13 +282,13 @@ async function run(label, project, {seed, steps}) {
       stats.restored = (stats.restored || 0) + 1;
     };
     if (/^(undo|redo)$/.test(kind[0])) restored(kind[0]);
-    refill(ed, docOf(ed)); U.sync(ed.project);
+    refill(ed, docOf(ed)); J.sync(ed.project);
     states.set(ed.position, snapshot());
     // Undo and Redo of this very edit, half the time, so every kind of edit is taken back and redone.
     if (!/^(undo|redo|peer)/.test(kind[0]) && r() < .5 && ed.go(-1)) {
       // A refill after Undo or Redo is part of the state it reached (history records it with that state).
-      restored("undo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot());
-      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot()); }
+      restored("undo " + kind[0]); refill(ed, docOf(ed)); J.sync(ed.project); states.set(ed.position, snapshot());
+      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); J.sync(ed.project); states.set(ed.position, snapshot()); }
     }
     // What the Undo store holds for a refilled island follows its changed runs, not the island.
     if (engine && /move part \(inside|bend track|add track/.test(kind[0])) {
@@ -297,14 +313,14 @@ if (digestFile) fs.writeFileSync(digestFile, JSON.stringify(stats.digests, null,
 // each of those ways must give the signatures of a cold copy, so a pour it reaches is stale.
 await test("the journal certifies only committed boards it covers", async () => {
   const p = board(40), ed = editor(p), doc = p.documents[0], defs = defsOf(p);
-  refill(ed, doc); U.sync(ed.project);
+  refill(ed, doc); J.sync(ed.project);
   const cold = d => PP.polygonSignatures(JSON.parse(JSON.stringify(d)), defs, {project: {...ed.project, documents: [JSON.parse(JSON.stringify(d))]}});
   const sigs = d => PP.polygonSignatures(d, defs, {project: ed.project});
   const viaIn = d => d.items.find(i => i.kind === "via" && i.x > 5 && i.x < 20 && i.y > 5 && i.y < 20);
   // The committed path: an edit the journal records.
   sigs(doc);
   const v = viaIn(doc);
-  ed.edit(() => { v.x += .8; }, {doc, items: [v]}); U.sync(ed.project);
+  ed.edit(() => { v.x += .8; }, {doc, items: [v]}); J.sync(ed.project);
   assert.deepEqual(sigs(doc), cold(doc), "a committed edit: the signatures equal a cold pass");
   // A detached copy of the board: the journal records nothing of it.
   const det = JSON.parse(JSON.stringify(doc));
@@ -314,12 +330,14 @@ await test("the journal certifies only committed boards it covers", async () => 
   // A drag preview on the live board: objects move in place before the edit is committed.
   sigs(doc);
   const host = globalThis.WaffleNavHost, mark = U.mark(ed.project);
-  globalThis.WaffleNavHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  const dragHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try {
     const w = viaIn(doc); w.x += .8;
     assert.deepEqual(sigs(doc), cold(doc), "a drag preview: the moved via is seen");
     assert.ok(PP.inspectCopper(doc, defs, {project: ed.project}).stale.length > 0, "a drag preview: a pour the via reaches is not reported current");
-  } finally { globalThis.WaffleNavHost = host; }
+  } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
 });
 // (i) The Undo budget counts the copper every retained record holds (Undo, Redo, alternate branches),
 // each run once, whether or not the live board still holds it: a 6 MB island an Undo took off the
@@ -328,7 +346,9 @@ await test("the journal certifies only committed boards it covers", async () => 
 await test("the Undo budget counts copper held by redo and alternate branches", async () => {
   if (!engine) return;
   const pref = globalThis.WafflePref;
-  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}, on() {}};
+  const budgetPref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}};
+  globalThis.WafflePref = budgetPref;
+  const prevPrefs = WaffleKernelHost.provide("prefs", budgetPref);
   try {
     const p = A.project("Budget"), d = {id: "budget-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
     p.documents = [d];
@@ -338,16 +358,16 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     const big = C.regionLike(null, rings, "Top", "GND", {polygon: "budget", links: []}), size = C.copperBytes(C.copperOf(big));
     assert.ok(size > 5.5e6, "a large island: " + size);
     ed.edit(() => { doc().pcbDrawing.pours.push(big); });
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.ok(ed.go(-1), "Undo takes the island off the board");
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.equal(doc().pcbDrawing.pours.length, 0);
     assert.ok(U.stats().bytes >= size, "Redo still holds the island's copper: " + U.stats().bytes + " of " + size);
     // A new edit turns the Redo into an alternate branch; the budget drops it.
     ed.edit(() => { doc().items.push({id: "budget-t", kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
-  } finally { globalThis.WafflePref = pref; U.reset(); }
+  } finally { globalThis.WafflePref = pref; WaffleKernelHost.provide("prefs", prevPrefs); U.reset(); }
 });
 // The copper of a board, or a drawing, that a step took away counts while the history alone holds it; a replaced
 // drawing that kept its regions holds none of its own.
@@ -358,7 +378,7 @@ await test("the Undo budget counts the copper of a deleted board", async () => {
     const board = (id, layer) => ({id, kind: "pcb", items: [], pcbDrawing: {annotations: {}, pours: [C.regionLike(null, rings, layer, "GND", {polygon: id, links: []})]}});
     const p = A.project("Boards"); p.documents = [board("kept", "Top"), board("gone", "Bottom")];
     const size = C.copperBytes(C.copperOf(p.documents[1].pcbDrawing.pours[0])), ed = editor(p);
-    const counts = (n, what) => { U.sync(ed.project); assert.equal(U.copperBytes(), n, what); assert.equal(U.copperBytes(true), n, what + ", counted again"); };
+    const counts = (n, what) => { J.sync(ed.project); assert.equal(U.copperBytes(), n, what); assert.equal(U.copperBytes(true), n, what + ", counted again"); };
     ed.edit(() => { const d = ed.project.documents[0]; d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); counts(0, "a drawing replaced that kept its copper");
     ed.edit(() => { ed.project.documents.pop(); }); counts(size, "a board deleted");
     ed.go(-1); counts(0, "the board back"); ed.go(1); counts(size, "deleted again");
@@ -371,7 +391,9 @@ await test("the kept Undo copper account equals a count from every retained reco
   if (!engine) return;
   const pref = globalThis.WafflePref;
   let budget = 64;
-  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budget : d, set() {}, on() {}};
+  const budgetPref = {get: (k, d) => k === "history.undoBudgetMB" ? budget : d, set() {}};
+  globalThis.WafflePref = budgetPref;
+  const prevPrefs = WaffleKernelHost.provide("prefs", budgetPref);
   try {
     for (const seed of [3, 17, 29]) {
       const r = rng(seed), p = A.project("Account"), d = {id: "account-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
@@ -393,21 +415,21 @@ await test("the kept Undo copper account equals a count from every retained reco
         else if (x < .72) {
           // A failed edit: recorded, then rolled back to the mark before it.
           const m = U.mark(ed.project);
-          doc().pcbDrawing.pours.push(pick(r, pool)); U.touch(ed.project); U.sync(ed.project);
+          doc().pcbDrawing.pours.push(pick(r, pool)); J.touch(ed.project); J.sync(ed.project);
           if (r() < .5) U.copperBytes();   // the failed edit's records counted before they go
           U.rollback(m);
           // A change made after it and recorded before anything reads the account.
-          if (r() < .5) { ed.derive(() => { doc().pcbDrawing.pours.push(pick(r, pool)); }); U.sync(ed.project); }
+          if (r() < .5) { ed.derive(() => { doc().pcbDrawing.pours.push(pick(r, pool)); }); J.sync(ed.project); }
         }
         else if (x < .86) ed.go(-1 - Math.floor(r() * 3));
         else ed.go(1 + Math.floor(r() * 2));
-        U.sync(ed.project);
+        J.sync(ed.project);
         // Not read after every step: records an edit added are then still uncounted when an Undo cuts them.
         if (r() < .4 || step === 119) assert.equal(U.copperBytes(), U.copperBytes(true), "seed " + seed + " step " + step + ": the kept account equals a fresh count " + JSON.stringify(U.stats()));
       }
       assert.ok(U.copperBytes(true) > 0, "the sequence leaves copper held");
     }
-  } finally { globalThis.WafflePref = pref; U.reset(); }
+  } finally { globalThis.WafflePref = pref; WaffleKernelHost.provide("prefs", prevPrefs); U.reset(); }
 });
 // (j) A region the editor holds as text (opened from a file) is the source of the runs the live worker
 // names without sending (runLookup). Rebuilding a version that moved one hole reads each reused run
@@ -464,14 +486,14 @@ await test("damage at a display LOD level covers where a changed ring's simplifi
   if (!engine) return;
   const N = 4000, ring = s => Array.from({length: N}, (_, n) => { const t = 2 * Math.PI * n / N, r = 30 + .004 * Math.sin(37 * t) + (n === s ? .5 : 0); return [r * Math.cos(t), r * Math.sin(t)]; });
   const a = C.regionLike(null, [ring(-1)], "Top", "GND", {polygon: "lod", links: []}), b = C.regionLike(null, [ring(1000)], "Top", "GND", {polygon: "lod", links: []});
-  const k = 2, key = C.lod.keyAt(k);
+  const k = 2, key = D.lod.keyAt(k);
   assert.notEqual(key, "stored", "this scale draws at a LOD level");
-  const tol = .002 * 2 ** +key.split(":")[0], simple = r => C.simplify(C.contours(r)[0], tol);
+  const tol = .002 * 2 ** +key.split(":")[0], simple = r => D.simplify(C.contours(r)[0], tol);
   const segs = r => { const s = new Set(); for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; s.add([r[i], r[i + 1], r[j], r[j + 1]].join(",")); } return s; };
   const sa = segs(simple(a)), sb = segs(simple(b));
   const moved = [...[...sa].filter(x => !sb.has(x)), ...[...sb].filter(x => !sa.has(x))].map(x => x.split(",").map(Number));
   const inside = (boxes, e) => boxes.some(q => Math.min(e[0], e[2]) >= q[0] - 1e-9 && Math.max(e[0], e[2]) <= q[2] + 1e-9 && Math.min(e[1], e[3]) >= q[1] - 1e-9 && Math.max(e[1], e[3]) <= q[3] + 1e-9);
-  const edges = C.viewDamage(C.view([a]), C.view([b]), 1e9), lod = C.viewDamage(C.view([a]), C.view([b]), k);
+  const edges = D.viewDamage(D.view([a]), D.view([b]), 1e9), lod = D.viewDamage(D.view([a]), D.view([b]), k);
   assert.ok(moved.length > 0, "the simplified outlines differ");
   assert.ok(moved.some(e => !inside(edges, e)), "the simplified outline moved outside the changed edges' boxes (the case is exercised)");
   assert.ok(moved.every(e => inside(lod, e)), "damage at the LOD level covers every moved segment");
@@ -485,19 +507,84 @@ await test("a region edited in place after a view was taken leaves its damage un
   if (!engine) return;
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const region = x => C.region([rect(x, 0, 6, 4), rect(x + 1, 1, 1, 1)], "Top", "GND"), other = C.region([rect(20, 0, 3, 3)], "Bottom", "SIG");
-  const a = region(0), list = [a, other], before = C.view(list);
-  assert.deepEqual([...C.viewDamage(before, C.view(list), 10)], [], "nothing edited: nowhere differs");
-  const replaced = C.viewDamage(before, C.view([region(2), other]), 10);
+  const a = region(0), list = [a, other], before = D.view(list);
+  assert.deepEqual([...D.viewDamage(before, D.view(list), 10)], [], "nothing edited: nowhere differs");
+  const replaced = D.viewDamage(before, D.view([region(2), other]), 10);
   assert.ok(replaced?.length > 0 && replaced.layers.has("Top"), "a replaced region is compared: boxes on its layer");
   Object.assign(a, region(2));
-  assert.equal(C.viewDamage(before, C.view(list), 10), null, "new data in the same object: unknown, not unchanged");
-  const edited = C.view(list);
-  assert.deepEqual([...C.viewDamage(edited, C.view(list), 10)], [], "a token taken after the edit is current");
+  assert.equal(D.viewDamage(before, D.view(list), 10), null, "new data in the same object: unknown, not unchanged");
+  const edited = D.view(list);
+  assert.deepEqual([...D.viewDamage(edited, D.view(list), 10)], [], "a token taken after the edit is current");
   other.net = "RENAMED";
-  assert.equal(C.viewDamage(edited, C.view(list), 10), null, "a net written in place: unknown");
-  const renamed = C.view(list);
+  assert.equal(D.viewDamage(edited, D.view(list), 10), null, "a net written in place: unknown");
+  const renamed = D.view(list);
   assert.equal(C.copperChange([a], [a]).same, true);
-  assert.deepEqual([...C.viewDamage(renamed, C.view(list), 10)], []);
+  assert.deepEqual([...D.viewDamage(renamed, D.view(list), 10)], []);
+});
+await test("copperChange and its oracle agree when only true arcs change", async () => {
+  if (!engine) return;
+  const ring = [[0, 0], [4, 0], [4, 4], [0, 4]];
+  const plain = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: []});
+  const withArc = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  const got = C.copperChange([plain], [withArc]), exp = changeOracle([plain], [withArc]);
+  assert.equal(got.same, false);
+  assert.equal(canonBoxes(got), canonBoxes(exp));
+  assert.equal(canonBoxes(C.copperChange([{...plain}], [{...withArc}])), canonBoxes(exp));
+  assert.equal(C.copperChange([withArc], [C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]})]).same, true);
+  // Clearing, nulling, editing, or deleting .arcs in place on a run-held region strips dead run
+  // arcs and keeps copperChange, sameData, runIds, and worker run transfers (fieldsOf/fromRuns)
+  // consistent; writing/deleting .data or rebinding withCopper preserves held .arcs cleanly.
+  const cleared = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  cleared.arcs = [];
+  const nulled = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  nulled.arcs = null;
+  const deleted = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  delete deleted.arcs;
+  const edited = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  edited.arcs = [0, 1, 2, 4, 2];
+  const nullArcs = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: null});
+  for (const variant of [cleared, nulled, deleted, edited]) {
+    assert.equal(canonBoxes(C.copperChange([withArc], [variant])), canonBoxes(changeOracle([withArc], [variant])));
+    assert.equal(C.copperChange([withArc], [variant]).same, false);
+    assert.equal(C.copperOf(variant).arcs, false, "detached .arcs strips dead arcs from copper runs");
+  }
+  for (const variant of [cleared, nulled, deleted]) {
+    assert.equal(C.copperChange([plain], [variant]).same, true);
+    assert.deepEqual([...C.runIds([variant])].sort(), [...C.runIds([{...variant}])].sort(), "detached runIds match plain copy");
+  }
+  assert.equal(C.sameData(plain, withArc), true, "sameData compares ring bytes, independent of arcs");
+  assert.equal(C.sameData(plain, cleared), true);
+  assert.equal(C.sameData(plain, deleted), true);
+  assert.equal(C.sameData(plain, {...withArc}), true);
+  for (const variant of [withArc, cleared, nulled, deleted, edited, nullArcs]) {
+    const ids = C.copperRuns(C.copperOf(variant)).map(r => r.id);
+    const back = C.fromRuns(cloned(C.fieldsOf(variant)), ids, null, C.runLookup([variant]));
+    assert.equal(regionJSON(back), regionJSON(variant), "fieldsOf/fromRuns preserves arcs edits");
+    assert.equal(!!C.heldField(back, "arcs"), !!C.heldField(variant, "arcs"), "heldField('arcs') preserved across fromRuns");
+  }
+  const other = C.regionLike(null, [[[0, 0], [5, 0], [5, 5], [0, 5]]], "Top", "GND", {polygon: "arc", links: []});
+  const otherArc = C.regionLike(null, [[[0, 0], [5, 0], [5, 5], [0, 5]]], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 1, 2, 5, 2.5]});
+  const swapped = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  swapped.data = other.data;
+  assert.equal(C.copperOf(swapped), null);
+  assert.deepEqual(swapped.arcs, [0, 0, 1, 2, 0], "writing .data in place preserves held .arcs");
+  swapped.arcs.push(99);
+  assert.deepEqual(withArc.arcs, [0, 0, 1, 2, 0], "mutating materialized .arcs does not corrupt shared copper arcs");
+  const delData = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  delete delData.data;
+  assert.equal(C.copperOf(delData), null);
+  assert.deepEqual(delData.arcs, [0, 0, 1, 2, 0], "deleting .data preserves held .arcs");
+  delData.arcs.push(88);
+  assert.deepEqual(withArc.arcs, [0, 0, 1, 2, 0], "mutating .arcs after deleting .data does not corrupt shared cache");
+  const rebound = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  C.withCopper(rebound, C.copperOf(otherArc), "data");
+  assert.equal(C.heldField(rebound, "arcs"), null, "rebinding data detaches previous held arcs");
+  assert.deepEqual(rebound.arcs, [0, 0, 1, 2, 0], "rebinding data preserves previous arcs value");
+  assert.equal(rebound.data, otherArc.data);
+  const reboundArc = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  C.withCopper(reboundArc, C.copperOf(otherArc), "arcs");
+  assert.equal(reboundArc.data, withArc.data, "rebinding arcs preserves previous data value");
+  assert.deepEqual(reboundArc.arcs, [0, 1, 2, 5, 2.5]);
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));

@@ -6,7 +6,7 @@
 // watertightness, plus timings for a synthetic 500-part, 10k-hole board.
 const assert=require("node:assert/strict");
 const {checkStepShell}=require("../support/step-shell.cjs");
-for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","jobs","step-jobs","sexpr","import-eagle"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","jobs","step-jobs","sexpr","import-formats","import-eagle"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const A=Waffle,S=WaffleSTEP;
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);

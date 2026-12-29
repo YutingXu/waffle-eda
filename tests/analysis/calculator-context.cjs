@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","net-intent","net-intent-index","generic-parts","signals","altium-rules","query","stackup","impedance","ipc2152","viastack","rules","revisions","proposal","calculators","calculator-context","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const fixture = require("./calculator-design.js");
-const X = WaffleCalculatorContext, U = WaffleUndoStore, C = WaffleCalc, p = fixture();
+const X = WaffleCalculatorContext, U = WaffleUndoStore, J = WaffleJournal, C = WaffleCalc, p = fixture();
 const [s,b] = p.documents, defs = new Map(p.library.map(d=>[d.id,d]));
 Waffle.validate(p);
 assert.equal(C.calculate("eseries",{value:"4k7"}).values.nearest,4700);
@@ -23,7 +23,7 @@ function check(now) {
   }
   return now.facts;
 }
-function edit(d,changes,op) { op(); U.record(p,{doc:d,items:changes}); rev++; }
+function edit(d,changes,op) { op(); J.record(p,{doc:d,items:changes}); rev++; }
 U.mark(p);
 let saved = select(b,["clock"]), f = check(saved);
 assert.equal(f.id,"impedance"); assert.equal(f.fields.impedance.width,.11); assert.equal(f.fields.impedance.target,50); assert.equal(f.fields.impedance.mode,"single");
@@ -49,7 +49,7 @@ f=check(select(b,["spare"]));assert.equal(f.id,"track_resistance");assert.equal(
 assert.ok(C.calculate(f.id,f.fields[f.id]).values.current_max>0);
 const copper = b.stackup.layers.find(l=>l.key==="Top"), originalCopper = copper.thickness;
 function copperThickness(value) {
-  copper.thickness=value; U.record(p,{doc:b,fields:["stackup"]}); rev++;
+  copper.thickness=value; J.record(p,{doc:b,fields:["stackup"]}); rev++;
   return check(reader.read());
 }
 f=copperThickness(.005);

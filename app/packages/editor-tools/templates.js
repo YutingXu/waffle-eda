@@ -182,7 +182,7 @@ globalThis.WaffleTemplates = (() => {
     if (L && t.needs.length) await L.need(t.needs.filter(n => globalThis[n] == null));
     if (L && ctx.starter === true && !globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
     const project = make(id, ctx);
-    if (L?.validatorsFor) await L.need(L.validatorsFor(project));
+    await L?.forProject(project);
     A().validate(project);
     return project;
   }

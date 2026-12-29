@@ -18,8 +18,8 @@ class Screen { constructor(k) { this.k = k; this.filled = []; } getTransform() {
 globalThis.CanvasRenderingContext2D = Screen;
 const jobs = [];
 globalThis.WaffleIdle = {idle: fn => jobs.push(fn)};
-for (const m of ["model", "path-record", "pcb-pours", "pdf", "print"]) require(appFile(m + ".js"));
-const P = globalThis.WafflePCBPours, R = globalThis.WafflePathRecord;
+for (const m of ["model", "path-record", "pcb-pours", "pour-paint", "pdf", "print"]) require(appFile(m + ".js"));
+const P = globalThis.WafflePCBPours, PP = globalThis.WafflePourPaint, R = globalThis.WafflePathRecord;
 
 const round = (cx, cy, r, n) => Array.from({length: n}, (_, k) => [cx + r * Math.cos(2 * Math.PI * k / n), cy + r * Math.sin(2 * Math.PI * k / n)]);
 const holes = (count, n) => Array.from({length: count}, (_, k) => round(2 + (k % 60) * 1.5, 2 + Math.floor(k / 60) * 1.5, .5, n));
@@ -31,7 +31,7 @@ const commands = p => drawn.get(p).map(([name, a]) => [name, a.map(v => v || 0)]
 
 for (const [region, what] of [[small, "one run"], [large, "joined runs"]]) {
   const page = {filled: [], fill(p) { this.filled.push(p); }};
-  P.paint(page, region);
+  PP.paint(page, region);
   const path = plain(page.filled[0]);
   assert.equal(drawn.get(path).filter(c => c[0] === "moveTo").length, region.count, what + ": every ring is drawn");
   assert.deepEqual(R.REC.get(path), recorded(P.contours(region)), what + ": the record is that of the same rings recorded");
@@ -39,7 +39,7 @@ for (const [region, what] of [[small, "one run"], [large, "joined runs"]]) {
   assert.deepEqual(R.REC.get(new Path2D(path)), R.REC.get(path), what + ": a copy of it is recorded");
   const both = new Path2D(); both.rect(0, 0, 1, 1); both.addPath(path);
   assert.deepEqual(R.REC.get(both), [7, 0, 0, 1, 1, ...R.REC.get(path)], what + ": and so is a path it is added to");
-  const page2 = WafflePDF.recorder(100, 100); P.paint(page2.ctx, region);
+  const page2 = WafflePDF.recorder(100, 100); PP.paint(page2.ctx, region);
   assert.ok(page2.list.length === 1 && page2.list[0].d.length > 3 * region.count, what + ": a PDF page gets its copper");
 }
 assert.ok(P.runsOf(large).length > 1);
@@ -47,10 +47,10 @@ assert.ok(P.runsOf(large).length > 1);
 // The simplified copper a zoomed-out screen fills.
 {
   const screen = new Screen(4);
-  P.paint(screen, large);
+  PP.paint(screen, large);
   while (jobs.length) jobs.shift()({timeRemaining: () => 50});
-  P.paint(screen, large);
-  const path = plain(screen.filled.at(-1)), lod = P.lodRings(screen, large);
+  PP.paint(screen, large);
+  const path = plain(screen.filled.at(-1)), lod = PP.lodRings(screen, large);
   assert.notEqual(path, screen.filled[0], "the simplified rings are drawn");
   assert.deepEqual(R.REC.get(path), recorded(lod));
   assert.deepEqual(R.ops(path), commands(path));

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 // File › Export › Altium Project (ASCII)… (action "export-altium"). PREVIEW.
 //
@@ -102,6 +103,7 @@ globalThis.WaffleAltiumExport = (() => {
       for (const s of fp?.shapes || []) if (s.net) nets.add(s.net);
     }
     for (const l of copper || []) { if (l.planeNet) nets.add(l.planeNet); if (l.net) nets.add(l.net); }
+    for (const r of WaffleCopper.regions(doc)) if (r.net) nets.add(r.net);
     return nets;
   }
   const listed = list => list.slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "");
@@ -1829,7 +1831,7 @@ globalThis.WaffleAltiumExport = (() => {
             const key = actual?.zlib || actual?.stepText;
             if (!key) continue;
             const member = registerStepSidecar(key, a.file || "body.step", () => {
-              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
+              const bytes = globalThis.WaffleZip?.stepBytes(actual);
               return {bytes, content: actual.stepText || (bytes ? new TextDecoder().decode(bytes) : "")};
             });
             modelFiles.set(a, member);

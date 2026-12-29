@@ -9,14 +9,14 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "drc-fixes", "undo-store", "drc-online"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const F = WaffleDRCFixes, U = WaffleUndoStore, now = () => performance.now();
+const F = WaffleDRCFixes, U = WaffleUndoStore, J = WaffleJournal, now = () => performance.now();
 let seed = 11;
 const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed % n; };
 const sig = list => list.map(v => JSON.stringify(v)).sort();
 function run(doc, defs, project, rounds, label) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   // The engine reads the undo journal from where its last update ended.
-  const E = F.extras(), journal = {store: U, project};
+  const E = F.extras(), journal = {store: J, project};
   E.update(doc, defs, null);
   E.update(doc, defs, journal);
   const inc = [], fullMs = [];
@@ -31,7 +31,7 @@ function run(doc, defs, project, rounds, label) {
     else if (op === 5 && i.kind === "part") i.pinNets = {...(i.pinNets || {}), "1": NETS[rnd(NETS.length)]};
     else if (op === 6) doc.items.push({id: "v" + k, kind: "via", x: rnd(300) / 10, y: rnd(200) / 10, diameter: .6, drill: .3, layer: "Multi", net: NETS[rnd(NETS.length)]});
     else if (op === 7 && i.kind === "part") i.def = i.def === "std-r" ? "std-c" : "std-r";
-    U.touch(project); U.sync(project);
+    J.touch(project); J.sync(project);
     const t = now();
     const got = E.update(doc, defs, journal);
     inc.push(now() - t);
@@ -85,11 +85,11 @@ function run(doc, defs, project, rounds, label) {
   d.items.push({id: "ta", kind: "track", layer: "Top", width: .25, net: "BIG_A", points: [[at("1")[0], at("1")[1] + 6], at("1").slice()]},
     {id: "tb", kind: "track", layer: "Top", width: .25, net: "BIG_B", points: [[at("2")[0], at("2")[1] - 6], at("2").slice()]});
   const project = {format: "atrium", name: "Two", library: WaffleParts.catalogue, documents: [d]};
-  U.reset(); U.touch(project); U.sync(project);
-  const E = F.extras(), journal = {store: U, project}, ends = (list, id) => list.filter(v => v.type === "netAntennae" && v.id === id).map(v => v.end);
+  U.reset(); J.touch(project); J.sync(project);
+  const E = F.extras(), journal = {store: J, project}, ends = (list, id) => list.filter(v => v.type === "netAntennae" && v.id === id).map(v => v.end);
   E.update(d, defs, null); E.update(d, defs, journal);
   assert.deepEqual(sig(E.update(d, defs, journal)), sig(F.checks(d, defs)));
-  const step = (dx, label) => { part.x += dx; U.record(project, {doc: d, items: [part]}); const got = E.update(d, defs, journal); assert.equal(E.state().members.get("BIG_A").size > 64, true); assert.deepEqual(sig(got), sig(F.checks(d, defs)), label); return got; };
+  const step = (dx, label) => { part.x += dx; J.record(project, {doc: d, items: [part]}); const got = E.update(d, defs, journal); assert.equal(E.state().members.get("BIG_A").size > 64, true); assert.deepEqual(sig(got), sig(F.checks(d, defs)), label); return got; };
   const away = step(5, "the part moved away");
   assert.deepEqual([ends(away, "ta"), ends(away, "tb")], [[-1], [-1]], "neither end of either track touches its net");
   const back = step(-5, "the part moved back");
@@ -138,8 +138,8 @@ function run(doc, defs, project, rounds, label) {
   };
   for (let k = 0; k < 700; k++) d.items.push(make("i" + k));
   const project = {format: "atrium", name: "Given", library: WaffleParts.catalogue, documents: [d]};
-  U.reset(); U.touch(project); U.sync(project);
-  const own = F.extras(), given = F.extras(), journal = {store: U, project};
+  U.reset(); J.touch(project); J.sync(project);
+  const own = F.extras(), given = F.extras(), journal = {store: J, project};
   // (After the first pass each polygon's copper is a corner of its outline. Some vias have no box, by where they are.)
   let shrunk = false;
   const poured = i => i.kind === "polygon" && shrunk ? [...i.points[0], i.points[0][0] + .1, i.points[0][1] + .1] : i.kind === "via" && Math.floor(i.x) % 2 ? null : D.extent(i, d, defs);
@@ -156,7 +156,7 @@ function run(doc, defs, project, rounds, label) {
       else if (op === 4) d.items.push(make("n" + k + "_" + e));
       else if (i.kind === "part") i.pinNets = {...i.pinNets, "1": net()}; else i.net = net();
     }
-    U.touch(project); U.sync(project);
+    J.touch(project); J.sync(project);
     const a = update(own), b = update(given);
     assert.deepEqual(sig(b), sig(F.checks(d, defs)), "after edit " + k + " the extras given the board's objects equal a full pass");
     assert.deepEqual(a, b, "after edit " + k + " the same findings in the same order");
@@ -177,9 +177,9 @@ function run(doc, defs, project, rounds, label) {
     const via = {id: "via", kind: "via", x: W + 20, y: 20, diameter: 6, drill: 3, layer: "Multi", net: "A"};
     d.items.push(via, track("right", 22.8, 17.2, 3, -3), track("edited", 17.2, 17.2, -3, -3), track("low", 17.2, 22.8, -3, 3), track("first", 17.3, 17.1, -3, -4), track("second", 17.1, 17.3, -4, -3), track("long", 22.8, 22.8, 200, 40));
     for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: W + 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
-    const project = {format: "atrium", name: "Order", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
-    U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
-    const edit = i => { U.record(project, {doc: d, items: [i]}); return E.update(d, defs, journal).map(v => v.id); };
+    const project = {format: "atrium", name: "Order", library: [], documents: [d]}, E = F.extras(), journal = {store: J, project};
+    U.reset(); J.touch(project); J.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
+    const edit = i => { J.record(project, {doc: d, items: [i]}); return E.update(d, defs, journal).map(v => v.id); };
     const moved = d.items.find(i => i.id === "edited"); moved.points[1][0] -= .5; edit(moved);
     via.x += .01;
     assert.deepEqual(edit(via), ["long", "first", "second", "edited", "low", "right"]);
@@ -191,9 +191,9 @@ function run(doc, defs, project, rounds, label) {
     const via = {id: "via", kind: "via", x: 0, y: 0, diameter: 6, drill: 5, layer: "Multi", net: "A"};
     d.items.push(via, track("right", 2.6, -2.6), {...track("middle", 0, 3.05), points: [[1, 3.05], [1, 9]]}, track("left", -2.6, 2.6));
     for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
-    const project = {format: "atrium", name: "Origin", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
-    U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
-    via.x += .01; U.record(project, {doc: d, items: [via]});
+    const project = {format: "atrium", name: "Origin", library: [], documents: [d]}, E = F.extras(), journal = {store: J, project};
+    U.reset(); J.touch(project); J.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
+    via.x += .01; J.record(project, {doc: d, items: [via]});
     assert.deepEqual(E.update(d, defs, journal).filter(v => v.end === -1 || v.id === "middle").map(v => v.id), ["left", "middle", "right"]);
   }
   console.log("ok - the findings around an edit join the list in the order of the places they are found in");
@@ -208,16 +208,16 @@ function run(doc, defs, project, rounds, label) {
   for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
   const project = {format: "atrium", name: "Boxes", library: [], documents: [d]};
   let known = false, E = F.extras();
-  const update = () => E.update(d, defs, {store: U, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, i === via && !known ? null : D.extent(i, d, defs)])))});
-  const edit = (i, change) => { change(i); U.record(project, {doc: d, items: [i]}); const got = sig(update()); assert.deepEqual(got, sig(F.checks(d, defs))); return got.length; };
-  U.reset(); U.touch(project); U.sync(project);
+  const update = () => E.update(d, defs, {store: J, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, i === via && !known ? null : D.extent(i, d, defs)])))});
+  const edit = (i, change) => { change(i); J.record(project, {doc: d, items: [i]}); const got = sig(update()); assert.deepEqual(got, sig(F.checks(d, defs))); return got.length; };
+  U.reset(); J.touch(project); J.sync(project);
   assert.equal(update().length, 1);
   known = true;
   assert.equal(edit(via, i => { i.x = 40; }), 1);
   assert.equal(edit(d.items[1], i => { i.width = .25; }), 1);
   assert.equal(edit(via, i => { i.y = 50; }), 1);
   d.items.push({...track("t", 60), net: "B"}, track("u", 80));
-  U.reset(); U.touch(project); U.sync(project); E = F.extras(); update();
+  U.reset(); J.touch(project); J.sync(project); E = F.extras(); update();
   for (let k = 0; k < 3; k++) edit(d.items.at(-1), i => { i.points = [[80 + k, 10], [80 + k, 20]]; });
   for (let k = 0; k < 3; k++) edit(d.items[1], i => { i.points = [[40 + k, 10], [40 + k, 20]]; });
   console.log("ok - an object is found by the box it has now, and a board with an id twice is checked whole");
@@ -232,10 +232,10 @@ function run(doc, defs, project, rounds, label) {
     for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
     const project = {format: "atrium", name: "Out", library: [], documents: [d]}, E = F.extras();
     const box = i => { const b = D.extent(i, d, defs); return i === via ? [b[0], b[1], b[2] - out, b[3]] : b; };
-    const update = () => E.update(d, defs, {store: U, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, box(i)])))});
-    U.reset(); U.touch(project); U.sync(project);
+    const update = () => E.update(d, defs, {store: J, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, box(i)])))});
+    U.reset(); J.touch(project); J.sync(project);
     assert.deepEqual(update().map(v => v.end), [-1]);
-    d.items[1].points = [[10.95, 10], [30, 10]]; U.record(project, {doc: d, items: [d.items[1]]});
+    d.items[1].points = [[10.95, 10], [30, 10]]; J.record(project, {doc: d, items: [d.items[1]]});
     assert.deepEqual(update().map(v => v.end), [1], "the end on the via's rim touches it");
     assert.equal(E.state().loose.size, asked);
   }
@@ -254,13 +254,13 @@ function run(doc, defs, project, rounds, label) {
   d.items.push({id: "part", kind: "part", def: "row", ref: "J1", x: 100, y: 100, angle: 0, layer: "Top", pinNets: Object.fromEntries(Array.from({length: 60}, (_, k) => [k + 1, net(k)]))});
   for (let k = 0; k < T * T; k++) { const x = k % T * tile, y = Math.floor(k / T) * tile; d.items.push({id: "p" + k, kind: "polygon", layer: k % 2 ? "Top" : "Bottom", net: "GND", points: [[x + .2, y + .2], [x + 9.8, y + .2], [x + 9.8, y + 9.8], [x + .2, y + 9.8]]}); }
   const project = {format: "atrium", name: "Tiles", library: [], documents: [d]}, E = F.extras();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   let looked = 0, asked = 0;
   const update = items => {
-    U.record(project, {doc: d, items});
+    J.record(project, {doc: d, items});
     const order = WaffleSpatial.boardOrder(d), objects = WaffleSpatial.boardObjects({...order, get: id => { looked++; return order.get(id); }}, new Map(d.items.map(i => [i.id, WaffleDRCOnline.extent(i, d, defs)])));
     looked = asked = 0;
-    const out = E.update(d, defs, {store: U, project, board: {...objects, near: b => { asked++; const l = objects.near(b); looked += l.length; return l; }}});
+    const out = E.update(d, defs, {store: J, project, board: {...objects, near: b => { asked++; const l = objects.near(b); looked += l.length; return l; }}});
     return {out, looked, asked};
   };
   update([]);
@@ -286,13 +286,13 @@ function run(doc, defs, project, rounds, label) {
   const points = [[20, 10], [30, 10]];
   d.items.push(Object.defineProperty({id: "t", kind: "track", layer: "Bottom", width: .2, net: "A"}, "points", {enumerable: true, get: () => { reads++; return points; }}));
   const project = {format: "atrium", name: "Wide", library: [], documents: [d]}, E = F.extras();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const update = n => {
     const items = d.items.slice(0, n); for (const i of items) i.name = (i.name || "") + "x";
-    U.record(project, {doc: d, items});
+    J.record(project, {doc: d, items});
     const objects = WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, WaffleDRCOnline.extent(i, d, defs)])));
     reads = widest = 0;
-    const out = E.update(d, defs, {store: U, project, board: {...objects, near: b => { widest = Math.max(widest, b[2] - b[0]); return objects.near(b); }}});
+    const out = E.update(d, defs, {store: J, project, board: {...objects, near: b => { widest = Math.max(widest, b[2] - b[0]); return objects.near(b); }}});
     assert.deepEqual(out.map(v => [v.id, v.end]), [["t", -1]]);
     return reads;
   };

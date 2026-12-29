@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "sch-object-inspector", "undo-store", "hierarchy", "erc",
-  "sch-import", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "zip", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  "sch-import", "kicad-export", "kicad-schematic", "sexpr", "import-formats", "import-kicad", "zip", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const p = A.project("Connector directions"), [a] = p.documents, b = A.sheet("schematic", "Child");
 p.documents = [a, b];
@@ -46,13 +46,13 @@ for (const io of S.IO) {
 assert.equal(seen.size, 4);
 assert.deepEqual(render(quiet), render({...quiet, io:"unspecified"}));
 assert.deepEqual(["bidi","I/O","in","out"].map(A.offsheetIO), ["bidirectional","bidirectional","input","output"]);
-const u = WaffleUndoStore, cache = new WeakMap();
-u.reset(); u.touch(p); u.sync(p);
+const u = WaffleUndoStore, J = WaffleJournal, cache = new WeakMap();
+u.reset(); J.touch(p); J.sync(p);
 const cached = () => matrix(E.run(p,{cache})).map(m => [m.text,m.class,m.sig]);
 assert.deepEqual(cached(), cached());
 for (const io of ["input", "bidirectional", "unspecified", "output"]) {
   b1.io = io;
-  u.touch(p,{doc:b,items:[b1]}); u.sync(p);
+  J.touch(p,{doc:b,items:[b1]}); J.sync(p);
   assert.deepEqual(cached(), matrix(E.run(p)).map(m => [m.text,m.class,m.sig]));
   assert.equal(cached().length, Number(io === "output"));
 }

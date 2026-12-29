@@ -7,7 +7,7 @@ const H = require("./autorouter.cjs");
 require("../../app/packages/pcb-autorouter/fanout.js");
 require("../../app/packages/pcb-stackup/stackup.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
-require("../../app/packages/pcb-pours/pcb-pours.js");
+require("../../app/kernel/geometry/pcb-pours.js");
 require("../../app/packages/pcb-pours/polygon-pour.js");
 require("../../app/packages/dfm-dfa/dfa.js");
 require("../../app/packages/pcb-editing/rooms.js");

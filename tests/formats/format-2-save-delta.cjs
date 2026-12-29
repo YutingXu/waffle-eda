@@ -75,7 +75,7 @@ async function boardModels() {
   await engine.run({op:"manifest",record:published(manifestPath,manifest)});
   const model = M.manifest(manifest), {owner:open} = await engine.run({op:"owner",record:published(path,file),ref:model.members.find(row => row.id === board.id)});
   const text = "ISO-10303-21;\nbody\nEND-ISO-10303-21;", latin = Uint8Array.from("ISO-10303-21;\nK\u00f6rper\nEND-ISO-10303-21;", c => c.charCodeAt(0));
-  const bodyModels = [{id:"text",file:"text.step",stepText:text},{id:"packed",file:"packed.step",zlib:WaffleImportFormats.stepZlib(latin)}];
+  const bodyModels = [{id:"text",file:"text.step",stepText:text},{id:"packed",file:"packed.step",zlib:WaffleZip.stepZlib(latin)}];
   const {items,...settings} = {...open,bodyModels}, wanted = [utf8.encode(text),latin].map(F.sha256);
   const saved = {root:manifest,manifest:model,version:"2.1",files:new Map([[path,file]])}, project = doc => ({...model.project,documents:[doc],library:[]});
   const before = project(M.document(file)), after = project({...M.document(file),bodyModels});

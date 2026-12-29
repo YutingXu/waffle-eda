@@ -1,4 +1,5 @@
 "use strict";
+if(!globalThis.WaffleKernelHost&&typeof require==="function")require("../../kernel/trace/kernel-host.js");
 // Net name intent (docs/design/net-intent.md): what a net name says. Pure, memoised, deterministic; name evidence
 // only, so readings are at most "likely". read(name) → frozen {name, core, scope, role, level, explain[], …};
 // pairs(nets, existing?, {min?}) as WaffleRules.detectDiffPairs; orient, polarity, voltage, isGround, isRail,
@@ -208,11 +209,12 @@ globalThis.WaffleNetIntent=(()=>{
     return {positive:p?x:y,negative:p?y:x,pattern:/[PN]/.test(e)?"P/N":"+/-",known:true};
   }
   const role=n=>read(n).role;
-  return Object.freeze({read,pairs,orient,tokens:s=>tokens(String(s??"")).map(t=>t.t),
+  const e=Object.freeze({read,pairs,orient,tokens:s=>tokens(String(s??"")).map(t=>t.t),
     polarity:n=>{const p=member(n);return p&&{polarity:p.polarity,pattern:p.pattern,stem:p.stem,known:p.known};},
     explain:n=>{const r=read(n);return r.name+": "+r.role+" ("+r.level+")"+(r.explain.length?" — "+r.explain.join("; "):"");},
     voltage:n=>{const v=read(n).voltage;return Number.isFinite(v)?v:null;},
     isGround:n=>role(n)==="ground",isRail:n=>role(n)==="rail",isSupply:n=>/^(?:rail|ground)$/.test(role(n)),
     isClock:n=>!!read(n).clock,isHighSpeed:n=>!!read(n).highSpeed});
+  WaffleKernelHost.provide("netIntent",e);return e;
 })();
 if(typeof module!=="undefined")module.exports=globalThis.WaffleNetIntent;

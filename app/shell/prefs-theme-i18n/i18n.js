@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleI18n shim: English, {name} only. Lazy i18n-core.js replaces it (docs/translating.md).
 globalThis.WaffleI18n = (() => {
   const g = globalThis, en = {}, sc = [], REAL = ""; // i18n-extract: non-English locale ids
@@ -11,5 +12,6 @@ globalThis.WaffleI18n = (() => {
   const b = s => s.split("-")[0].toLowerCase();
   if (p != "system" ? p != "en" : (g.navigator?.languages || []).some(l => REAL.split(" ").includes(b(l))))
     g.addEventListener?.("DOMContentLoaded", () => api.setLocale(p).catch(e => console.warn(e)));
+  if (!WaffleKernelHost.get("i18n")?.core) WaffleKernelHost.provide("i18n", api);
   return api;
 })();

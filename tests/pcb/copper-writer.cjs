@@ -10,7 +10,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "connectivity-live", "fab-outputs", "edit-summary", "undo-store", "board-edit", "edit-selection", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "link-record", "format-2-model"])
   require(appFile(name + ".js"));
 
-const A = Waffle, P = WafflePolygonPour, Archive = WafflePCBPours, U = WaffleUndoStore, F = WaffleFabOutputs, M = WaffleFormat2Model;
+const A = Waffle, P = WafflePolygonPour, Archive = WafflePCBPours, U = WaffleUndoStore, J = WaffleJournal, F = WaffleFabOutputs, M = WaffleFormat2Model;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], defs = new Map();
 const pour = (id, net, pourIndex, box, more) => ({...P.make(rect(...box), {net, layer: "Top", pourIndex, removeDeadCopper: false, ...more}), id});
 function design(items, regions = []) {
@@ -36,9 +36,9 @@ function edit(project, doc, change) {
   const history = [], future = [], before = U.mark(project), touched = change();
   WaffleBoardEdit.settle(doc, project, defs, {touched});
   U.checkpoint(history, future, before, "Edit");
-  U.touch(project, touched);
-  U.sync(project);
-  const step = way => { U.jump(history, future, U.mark(U.root()), way); return U.root().documents.find(d => d.id === doc.id); };
+  J.touch(project, touched);
+  J.sync(project);
+  const step = way => { U.jump(history, future, U.mark(J.root()), way); return J.root().documents.find(d => d.id === doc.id); };
   return {undo: () => step(-1), redo: () => step(1)};
 }
 // Saved as a folder project and opened again.
@@ -60,7 +60,7 @@ for (const [name, change] of [
     U.reset();
     const {project, doc} = design([pour("a", "GND", 0, [2, 2, 20, 18]), pour("b", "GND", 1, [30, 2, 50, 18])]);
     P.apply(doc, defs, {project});
-    U.touch(project); U.sync(project);
+    J.touch(project); J.sync(project);
     const was = stored(doc), kept = JSON.stringify(doc.pcbDrawing.pours.filter(r => r.polygon === "b"));
     assert.equal(film(doc, project), 2);
     const step = edit(project, doc, () => change(project, doc, doc.items[0]));
@@ -73,10 +73,10 @@ for (const [name, change] of [
     const after = stored(doc);
     const undone = step.undo();
     assert.equal(stored(undone), was, "Undo restores the copper, its signatures and its basis");
-    assert.equal(film(undone, U.root()), 2);
+    assert.equal(film(undone, J.root()), 2);
     const redone = step.redo();
     assert.equal(stored(redone), after);
-    const back = reopen(U.root());
+    const back = reopen(J.root());
     assert.deepEqual(owners(back.doc), ["b"]);
     assert.equal(film(back.doc, back.project), 1);
     U.reset();
@@ -100,7 +100,7 @@ test("the objects are searched once for the owner of left copper, until one is a
   P.apply(doc, defs, {project});
   const [gone] = doc.items.splice(0, 1);
   for (let k = 0; k < 50; k++) doc.items.push({id: "t" + k, kind: "track", layer: "Bottom", net: "X", width: .2, points: [[1, k / 2 + 1], [9, k / 2 + 1]]});
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   let reads = 0;
   const id = doc.items[40].id;
   Object.defineProperty(doc.items[40], "id", {configurable: true, enumerable: true, get() { reads++; return id; }});
@@ -111,7 +111,7 @@ test("the objects are searched once for the owner of left copper, until one is a
   assert.deepEqual(read(), ["b"]);
   assert.equal(reads, 0, "a second read searches nothing");
   doc.items[20] = gone;
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   assert.deepEqual(read(), ["a", "b"], "the pour is back in a list of the same length");
   U.reset();
 });

@@ -156,6 +156,7 @@ const BASELINE = path.join(__dirname, "silent-fallbacks-baseline.json");
 const ALLOW = {
   "*|WaffleEngine": "the Rust/WebAssembly kernels are an optional accelerator; callers test for each kernel",
   "shell/loader-workers/job-host.js|WaffleDiagnostics": "its performance recorder is null until someone records",
+  "packages/history-diff-merge/history-session.js|WaffleLazy": "the MCP server runs these commands too, and its runner loads the code",
 };
 const found = new Map(), cases = new Map(); // "file|rule" -> count, every case
 const add = (f, rule, c) => { const key = f + "|" + rule; found.set(key, (found.get(key) || 0) + 1); cases.set(key, [...cases.get(key) || [], c]); };

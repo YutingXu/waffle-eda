@@ -116,7 +116,7 @@ globalThis.WafflePartBody = (() => {
     if (!extents.has(key)) {
       if (live) return null;
       let r = null;
-      try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEP.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
+      try { const t = holder.stepText || globalThis.WaffleZip.stepText(holder); r = t ? globalThis.WaffleSTEP.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
       if (extents.size >= 512) extents.delete(extents.keys().next().value);
       extents.set(key, measured(r));
     }

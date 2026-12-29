@@ -8,7 +8,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   const ref = (file, object) => object == null ? {file} : {file, object:String(object)};
   const textOf = file => new TextDecoder().decode(file.bytes);
   // A mechanical tool's file in its own encoding, as the MCP server reads it (mcp/mcad.py).
-  const exchangeText = file => G.WaffleImportFormats.decodeText(file.bytes);
+  const exchangeText = file => G.WaffleZip.decodeText(file.bytes);
   const notes = (sink, values) => { for (const text of values || []) sink.note(G.Waffle.units.sentence(text)); };
   function reference(files, mechanical) {
     const model = G.Waffle.project(files[0].name);

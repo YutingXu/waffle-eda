@@ -11,7 +11,7 @@ for (const name of [
   "model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup",
   "net-intent", "signals", "altium-rules", "query", "component-classes", "rules", "project-rules",
   "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "pcb-draw", "designator-place",
-  "altium-ids", "source-file", "sch-import", "pcb-import", "library-import-altium", "sexpr",
+  "altium-ids", "source-file", "sch-import", "pcb-import", "library-import-altium", "sexpr", "import-formats",
   "import-kicad", "import-eagle", "sch-appearance", "import-link", "io", "altium-rule-conversion", "import-rules",
   "variants", "zip", "bom", "sch-curves", "schematic-output", "altium-export",
   "polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",

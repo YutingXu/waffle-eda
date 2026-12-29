@@ -234,14 +234,14 @@ assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
 // deletion and undo.
 {
   require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/kernel/transactions/undo-store.js");
-  const U = WaffleUndoStore, SG = WaffleSignals, name = "Review traces", renamed = "Review inputs";
+  const U = WaffleUndoStore, J = WaffleJournal, SG = WaffleSignals, name = "Review traces", renamed = "Review inputs";
   const left = Waffle.sheet("pcb", "Driver"), right = Waffle.sheet("pcb", "Receiver");
   const p = {documents: [left, right], library: []}, defs = new Map(), index = S.create();
   p.signals = {version: 1, signals: [], tags: [], nets: {VIN: {tags: [name], boards: [left.id]}, GND: {tags: [name], boards: [right.id]}}};
   const history = [], future = [], kinds = new Set(["netclass"]);
-  const sync = ix => S.runNow(ix.sync(p, defs, {journal: U, library: []}));
+  const sync = ix => S.runNow(ix.sync(p, defs, {journal: J, library: []}));
   const apply = fn => {
-    const before = U.mark(p); fn(); U.checkpoint(history, future, before); U.record(p);
+    const before = U.mark(p); fn(); U.checkpoint(history, future, before); J.record(p);
   };
   const members = {[left.id]: ["VIN"], [right.id]: ["GND"]};
   const verify = (query, documents, currentDoc = right.id) => {
@@ -255,7 +255,7 @@ assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
   };
   const undo = () => U.jump(history, future, U.mark(p), -1);
   try {
-    U.record(p);
+    J.record(p);
     verify(name, [right, left]);
     verify(name, [left, right], left.id);
     apply(() => {right.name = "Receiver revision B"; SG.edit(p, st => { st.nets.GND = {tags: [renamed], boards: [right.id]}; });});
@@ -432,7 +432,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
 {
   require("../../app/packages/library/component-families.js");
   require("../../mcp/authoring.js");
-  const A = Waffle, F = WaffleComponentFamilies, U = WaffleUndoStore;
+  const A = Waffle, F = WaffleComponentFamilies, U = WaffleUndoStore, J = WaffleJournal;
   const family = "Precision impedance AFE", rename = "Measurement network";
   const source = WaffleStarterLibrary.defs()[0];
   const part = (id, name) => ({...A.clone(source),id,name});
@@ -444,11 +444,11 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   const ix = S.create(), old = S.create(), defs = new Map(p.library.map(d=>[d.id,d]));
   const kinds = new Set(["library"]), history = [], future = [], original = globalThis.WaffleLibrarySources;
   let enhanced = true;
-  const sync = (target = ix, mode = enhanced) => S.runNow(target.sync(p,defs,{journal:U,notebook:mode}));
+  const sync = (target = ix, mode = enhanced) => S.runNow(target.sync(p,defs,{journal:J,notebook:mode}));
   const results = (query, families) => ix.search(query,{kinds,families}).map(h=>h.rec.key).sort();
   try {
     globalThis.WaffleLibrarySources = {libraries:()=>[lib]};
-    U.record(p);sync();sync(old,false);
+    J.record(p);sync();sync(old,false);
     const oracle = query => {
       const catalogue = WaffleCatalogue.find(query,{project:p}).map(row=>"lib:"+row.id).sort();
       const mcp = WaffleAuthorV2.headless("find_parts",{query},{project:()=>p,page:items=>({items})}).items.map(row=>"lib:"+row.def_id).sort();
@@ -463,11 +463,11 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     const heads = (target, query) => target.search(query,{kinds}).map(h=>[h.rec.key,h.score]);
     for (const query of ["qfn","resistor","Lab chip","Impedanxe"]) assert.deepEqual(heads(ix,query),heads(old,query));
 
-    const before=U.mark(p), revision=U.familyVersion(), ordinary=ix.get("lib:starter-r-0603");
+    const before=U.mark(p), revision=J.familyVersion(), ordinary=ix.get("lib:starter-r-0603");
     p.componentFamilies[0].name=rename;
-    U.checkpoint(history,future,before);U.record(p);
+    U.checkpoint(history,future,before);J.record(p);
     assert.equal(p.componentFamilies[0].id,initial);
-    assert.notEqual(U.familyVersion(),revision);
+    assert.notEqual(J.familyVersion(),revision);
     sync();
     assert.deepEqual(results(family),[]);
     oracle(rename);
@@ -485,5 +485,31 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     enhanced = false;sync();
     assert.deepEqual(results("AD5941"),[]);
   } finally {globalThis.WaffleLibrarySources=original;U.reset();}
+}
+// Incremental sync yields within small work budgets on dense multi-part boards so idle slices stay short,
+// and runIdle defers when an idle deadline has under 2 ms left without timing out.
+{
+  const ix = S.create();
+  const def = {id: "p-qfn", name: "QFN", footprint: {name: "QFN16", pads: Array.from({length: 8}, (_, i) => ({number: String(i + 1), x: i, y: 0}))}};
+  const items = Array.from({length: 200}, (_, i) => ({id: "u" + i, kind: "part", def: def.id, ref: "U" + (i + 1), value: "IC", x: i, y: 0, pinNets: {"1": "GND", "2": "VCC"}}));
+  const proj = {library: [def], documents: [{id: "b-yield", kind: "pcb", name: "Dense", items}]};
+  const gen = ix.sync(proj, new Map([[def.id, def]]), {library: []});
+  let yields = 0, r;
+  do { r = gen.next(); if (!r.done) yields++; } while (!r.done);
+  assert.ok(yields >= 10, "dense 200-part board yields across small work slices (" + yields + ")");
+  assert.equal(r.value.scanned, 200, "scanned count matches total items");
+
+  const origIdle = globalThis.WaffleIdle;
+  let queued = null, steps = 0, completed = false;
+  globalThis.WaffleIdle = {idle(fn) { queued = fn; return 1; }, cancel() { queued = null; }};
+  try {
+    function* tiny() { steps++; yield; steps++; return {ok: true}; }
+    S.runIdle(tiny(), () => { completed = true; });
+    queued({didTimeout: false, timeRemaining: () => 1});
+    assert.equal(steps, 0, "tight idle slice (< 2 ms) defers without stepping the generator");
+    assert.equal(completed, false);
+    queued({didTimeout: false, timeRemaining: () => 8});
+    assert.ok(steps >= 1, "generous idle slice advances the generator");
+  } finally { globalThis.WaffleIdle = origIdle; }
 }
 console.log("PASS search-index");

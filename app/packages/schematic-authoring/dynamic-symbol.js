@@ -41,6 +41,66 @@ globalThis.WaffleDynamicSymbol = (() => {
     const q = A().rotate([p[0] - (item.x || 0), p[1] - (item.y || 0)], -(item.angle || 0));
     return [r6(item.mirror ? -q[0] : q[0]), r6(q[1])];
   }
+  // Whether world point p lies on an open body edge of a dynamic connector (corners excluded).
+  function onEdge(part, def, p) {
+    return !!(part && isDynamic(def) && Array.isArray(def.dynamic.body) && edgeOf(def.dynamic.body, local(p, part)));
+  }
+  // Snap world point p onto the nearest open body edge of a dynamic connector within tolerance.
+  // Aligns the coordinate along the edge to `step` when snap is on (> 0). Returns {point, edge, distance} or null.
+  function snapEdge(part, def, p, {step = 0, tolerance = 0} = {}) {
+    if (!part || !isDynamic(def) || !(tolerance > 0)) return null;
+    const body = def.dynamic.body;
+    if (!Array.isArray(body) || body.length < 4) return null;
+    const [x0, y0, x1, y1] = body;
+    if (!(x1 - x0 > 2 * EPS && y1 - y0 > 2 * EPS)) return null;
+    const edges = [
+      {edge: "left", ls: [x0, y0], le: [x0, y1]},
+      {edge: "right", ls: [x1, y0], le: [x1, y1]},
+      {edge: "up", ls: [x0, y0], le: [x1, y0]},
+      {edge: "down", ls: [x0, y1], le: [x1, y1]}
+    ];
+    const q = step > 0 ? [A().snap(p[0], step), A().snap(p[1], step)] : null;
+    let best = null;
+    for (const {edge, ls, le} of edges) {
+      const a = A().world(ls, part), b = A().world(le, part);
+      const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy, len = Math.sqrt(len2);
+      if (!(len > 2 * EPS)) continue;
+      const tRaw = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+      if (tRaw * len <= EPS || (1 - tRaw) * len <= EPS) continue;
+      const distance = Math.hypot(p[0] - (a[0] + tRaw * dx), p[1] - (a[1] + tRaw * dy));
+      if (distance > tolerance || (best && distance >= best.distance)) continue;
+      let t = tRaw;
+      if (q) {
+        const tSnap = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2;
+        if (tSnap * len > EPS && (1 - tSnap) * len > EPS) t = tSnap;
+        else {
+          const axis = Math.abs(dx) < EPS ? 1 : Math.abs(dy) < EPS ? 0 : -1;
+          if (axis >= 0) {
+            const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis]);
+            if (Math.ceil((lo + EPS) / step) <= Math.floor((hi - EPS) / step)) continue;
+          }
+        }
+      }
+      const point = [r6(a[0] + t * dx), r6(a[1] + t * dy)];
+      if (edgeOf(body, local(point, part)) !== edge) continue;
+      best = {point, edge, distance};
+    }
+    return best;
+  }
+  // Snap world point p to the nearest dynamic connector body edge in a schematic document.
+  function snapEdgeInDoc(doc, defs, p, {step = 0, tolerance = 0, hide = null, exclude = null} = {}) {
+    if (doc?.kind !== "schematic" || !(tolerance > 0)) return null;
+    const defOfId = defs?.get ? id => defs.get(id) : id => defs?.[id];
+    let best = null, tol = tolerance;
+    for (const i of doc.items || []) {
+      if (i.kind !== "part" || i.id === exclude || hide?.has?.(i)) continue;
+      const def = defOfId(i.def);
+      if (!isDynamic(def)) continue;
+      const hit = snapEdge(i, def, p, {step, tolerance: tol});
+      if (hit && (!best || hit.distance < tol)) { best = {...hit, part: i, def}; tol = hit.distance; }
+    }
+    return best;
+  }
   const pinLength = dyn => Math.min(G, Math.max(1.27, (dyn.body[2] - dyn.body[0]) / 4));
 
   // ------------------------------------------------------------------ definitions
@@ -153,7 +213,7 @@ globalThis.WaffleDynamicSymbol = (() => {
         if (renamed) { rebuild(def); changes++; library.push(def); }
       }
     }
-    globalThis.WaffleUndoStore?.wrote?.({library}, project);
+    globalThis.WaffleJournal?.wrote?.({library}, project);
     return changes;
   }
 
@@ -227,6 +287,14 @@ globalThis.WaffleDynamicSymbol = (() => {
   }
 
   // ------------------------------------------------------------------ headless (MCP run_command dynamic_symbol)
+  const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
+    footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
+  // What headless() answered, read again once the edit has settled: the connector may have grown with what it joined, and
+  // a part placed in a Master has its channel's designator.
+  function settledRow(project, r) {
+    const def = project.library.find(d => d.id === r.def_id), part = r.designator && project.documents.find(d => d.id === r.document_id)?.items.find(i => i.id === r.part_id);
+    return {...r, ...(def && row(def)), ...(part && {designator: part.ref})};
+  }
   function headless(project, a = {}) {
     const op = a.op || "list";
     const sheet = () => {
@@ -236,8 +304,6 @@ globalThis.WaffleDynamicSymbol = (() => {
       if (d.kind !== "schematic") fail("Choose a schematic document.");
       return d;
     };
-    const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
-      footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
     const target = () => {
       if (a.def_id) {
         const d = project.library.find(x => x.id === a.def_id);
@@ -360,5 +426,5 @@ globalThis.WaffleDynamicSymbol = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
-  return Object.freeze({isDynamic, make, place, settle, rebuild, rename, reorder, move, setRows, addPart, freeze, headless, edgeOf, local, header, install});
+  return Object.freeze({isDynamic, make, place, settle, rebuild, rename, reorder, move, setRows, addPart, freeze, headless, settledRow, edgeOf, local, onEdge, snapEdge, snapEdgeInDoc, header, install});
 })();

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
-const A = Waffle, U = WaffleUndoStore;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal;
 const makeWire = (id, points) => ({id, kind: "wire", points});
 const apply = (wire, start, end, anchors, options) => A.wireStretch(wire, anchors, options).apply(start, end);
 
@@ -49,7 +49,7 @@ const apply = (wire, start, end, anchors, options) => A.wireStretch(wire, anchor
   const history = [], future = [], commit = (fn, affected) => {
     const before = U.mark(p);
     fn();
-    U.record(p, {doc, items: affected});
+    J.record(p, {doc, items: affected});
     U.checkpoint(history, future, before);
   };
   const jump = delta => U.jump(history, future, U.mark(p), delta);

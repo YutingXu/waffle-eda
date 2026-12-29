@@ -1,0 +1,54 @@
+name: Editing suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:   # as in ci.yml: a push to main waits for the run in progress
+  group: editing-suite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  editing-suite:
+    name: Five-minute editing suite (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node, Playwright deps and Chrome wrapper
+        run: sh scripts/ci/setup-linux-hosted.sh browser
+      - name: Run the five-minute editing suite in Chromium
+        id: editing_suite
+        timeout-minutes: 12
+        shell: bash
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-editing-suite
+          WAFFLE_CI_INPLACE: '1'
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/editing-suite-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$out"
+          WAFFLE_CI_OUT="$out" sh scripts/ci/linux-steps.sh editing-suite | tee "$out/session.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.editing_suite.outcome != 'skipped' }}
+        with:
+          name: waffle-editing-suite
+          path: ${{ runner.temp }}/editing-suite-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 7

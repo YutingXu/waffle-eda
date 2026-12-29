@@ -1,4 +1,7 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
@@ -106,7 +109,8 @@ globalThis.WaffleRules = (() => {
   // Clearance object-kind matrix, as Altium's Clearance rule: an optional sparse map of
   // "kindA-kindB" (kinds in this order, A not after B) to a gap in mm. A missing cell, or
   // no matrix at all (the default "single value for all" mode), uses the rule's gap.
-  // Hole cells are checked only where set: a plated hole lies inside its own pad copper.
+  // Hole cells are checked only where set: a plated hole lies inside its own pad copper. (Copper across a bore is a
+  // finding without one: WaffleResolvedLand.bores.)
   const CLEAR_KINDS=Object.freeze([["track","Track"],["arc","Arc"],["smd","SMD Pad"],["th","TH Pad"],["via","Via"],["fill","Fill"],["poly","Polygon"],["region","Region"],["text","Text"],["hole","Hole"]]);
   const CK_INDEX=new Map(CLEAR_KINDS.map(([k],i)=>[k,i]));
   const clearKey=(a,b)=>CK_INDEX.get(a)<=CK_INDEX.get(b)?a+"-"+b:b+"-"+a;
@@ -123,11 +127,12 @@ globalThis.WaffleRules = (() => {
     }
     return clearanceGap(r,a,b);
   }
-  // The gap a pour keeps from the hole of a pad or via `p` with no land on its layer. To a rule from Altium a plated one is
-  // that object there too: the greater of its own cell and the hole's holds, as in the fills its boards store around such
-  // pads. They keep the hole's cell alone around an unplated one, and any other rule asks its gap to holes (KiCad's hole
-  // clearance). altium: the ids of the former (compile).
-  const landlessGap=(r,{altium},p)=>Math.max(clearanceGap(r,"poly","hole"),p.plated!==false&&altium().has(r.id)?clearanceGap(r,"poly",p.kind==="via"?"via":"th"):0);
+  // The gap a pour keeps from the wall of the hole of a pad or via `p` where no land covers it. A plated wall is a hole and
+  // copper of that object: the greater of the hole's cell and the object's own holds, never less than either, as in KiCad's
+  // fills and those that Altium boards store around such pads. An unplated hole asks the gap to holes alone, in both.
+  const wallGap=(r,p)=>Math.max(clearanceGap(r,"poly","hole"),p.plated!==false?clearanceGap(r,"poly",p.kind==="via"?"via":"th"):0);
+  // What a Clearance rule's scopes read of a feature: a component's via (extract) is a via to them, as it is to a pour.
+  const clearanceSubject=o=>o.asVia??o;
   // Largest gap a rule can ask for (broad-phase reach).
   const clearanceMax=r=>{let g=r.gap;if(r.objects)for(const k in r.objects)if(r.objects[k]>g)g=r.objects[k];return g;};
   // The least that Clearance rules ask of each pair of objects: {gap, objects, ignoreFootprintPadPairs}, for the rule `top`
@@ -166,18 +171,18 @@ globalThis.WaffleRules = (() => {
   const I=(key,label,def,min=1,max=500)=>({key,label,kind:"integer",min,max,def});
   const B=(key,label,def)=>({key,label,kind:"bool",def});
   const TYPES={
-    clearance:{pourCheck:true,reads:["*"],category:"Electrical",title:"Clearance",altium:"Clearance",two:true,
-      help:"Minimum edge-to-edge gap between copper objects of different nets on a shared copper layer. The object-kind matrix sets a different gap for each pair of object kinds (track, SMD pad, via, hole and so on); cells left empty use the minimum clearance.",
+    clearance:{poured:false,pourCheck:true,reads:["*"],category:"Electrical",title:"Clearance",altium:"Clearance",two:true,
+      help:"Minimum edge-to-edge gap between copper objects of different nets on a shared copper layer. The object-kind matrix sets a different gap for each pair of object kinds (track, SMD pad, via, hole and so on); cells left empty use the minimum clearance. Copper of any net across a back-drill or an unplated hole without a land is always reported.",
       fields:[L("gap","Minimum clearance",.2),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint",false),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
     // Same-net clearance (same-net-clearance.js): non-touching copper on the same net.
-    sameNetClearance:{category:"Electrical",title:"Same-Net Clearance",altium:"SameNetClearance",two:true,reads:["track","arc","via","pad","part","graphic"],
+    sameNetClearance:{poured:false,category:"Electrical",title:"Same-Net Clearance",altium:"SameNetClearance",two:true,reads:["track","arc","via","pad","part","graphic"],
       help:"Minimum edge-to-edge gap between non-touching copper objects of the same net on a shared copper layer. Connected objects (zero gap) are allowed; near-misses closer than the clearance are reported.",
       fields:[L("gap","Minimum same-net clearance",.15),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint (default: Yes)",true),optional:true,omitNull:true,def:null},{...B("checkSameTrack","Check non-adjacent segments of the same track (default: Yes)",true),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
     // Z-axis clearance (z-clearance.js): rigid-flex and HDI copper across the dielectric.
     zClearance:{poured:r=>r.pours===true&&"features",reads:["*"],category:"Electrical",title:"Z-Axis Clearance",altium:"ZAxisClearance",
       help:"Minimum 3D distance between copper of different nets on two copper layers, through the dielectric of the layer stack: hypot(lateral gap, dielectric thickness). For rigid-flex and HDI stacks with thin dielectrics. Checks tracks, SMD pads and copper regions (vias and through-hole pads span their layers and are covered by Clearance); with Include polygon pours, also poured copper against other nets' copper on the other layer. View → Z-axis clearance overlay shows the violations.",
       fields:[L("gap","Minimum Z-axis clearance",.1),B("adjacentOnly","Adjacent copper layers only",true),{...B("pours","Include polygon pours",false),optional:true,omitNull:true}]},
-    short:{pourCheck:true,reads:["*"],category:"Electrical",title:"Short-Circuit",altium:"ShortCircuit",two:true,
+    short:{poured:()=>"nets",pourCheck:true,reads:["*"],category:"Electrical",title:"Short-Circuit",altium:"ShortCircuit",two:true,
       help:"Reports copper that joins different nets. Uses the board connectivity graph.",fields:[{key:"allowed",label:"Allow short circuit",kind:"bool",def:false}]},
     // Current capacity (ipc2152.js): IPC-2152 current of tracks, pads (necks) and via barrels against an allowed temperature rise.
     currentCapacity:{poured:()=>"layers",reads:["*"],category:"Electrical",title:"Current Capacity",altium:"CurrentCapacity",help:"Each track segment, pad and via barrel of the nets in scope must carry the net's current within the allowed temperature rise: IPC-2152 (universal chart with copper-weight, board-thickness, plane and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221 for comparison. The current is the rule's own, else Net currents or Class currents; or the PDN Analyzer's analysed current per object (Tools › PDN Analyzer). Vias use the plated barrel cross-section. Each conductor is treated as isolated: Tools › Thermal › Temperature Rise Map shows the board as a whole.",
@@ -193,65 +198,65 @@ globalThis.WaffleRules = (() => {
         I("mainsVoltage","Mains voltage when not named (V RMS)",250,1,1000),I("threshold","Check from (V)",30,1,1000),
         C("ipcClass","IPC-2221B external conductors",[["B2","B2 uncoated, up to 3050 m"],["B3","B3 uncoated, over 3050 m"],["B4","B4 permanent polymer coating"],["A5","A5 conformal coating"]],"B2"),
         C("unknown","Nets without a confirmed voltage",[["zero","Checked at 0 V"],["skip","Not checked"]],"zero")]},
-    supplyNets:{reads:["*"],category:"Signal Integrity",title:"Supply Nets",altium:"SupplyNets",help:"Supply voltage used by Signal Integrity for the nets in scope.",
+    supplyNets:{poured:false,reads:["*"],category:"Signal Integrity",title:"Supply Nets",altium:"SupplyNets",help:"Supply voltage used by Signal Integrity for the nets in scope.",
       fields:[{key:"voltage",label:"Supply voltage (V)",kind:"volts",def:0}]},
-    modifiedPolygon:{reads:["*"],category:"Electrical",title:"Modified Polygon",altium:"UnpouredPolygon",help:"Checks whether polygons are shelved or require a repour. The batch check uses each polygon's stored fill and dependencies.",
+    modifiedPolygon:{poured:()=>"board",reads:["*"],category:"Electrical",title:"Modified Polygon",altium:"UnpouredPolygon",help:"Checks whether polygons are shelved or require a repour. The batch check uses each polygon's stored fill and dependencies.",
       fields:[B("allowModified","Allow modified polygons",false),B("allowShelved","Allow shelved polygons",false)]},
-    fabricationTestpoint:{category:"Manufacturing",title:"Fabrication Testpoint Style",altium:"FabricationTestpoint",reads:["via","pad","part"],help:"Checks assigned fabrication probes on the selected board sides. Circular land diameters and drill sizes use the board geometry. Preferred sizes describe the intended probe geometry.",
+    fabricationTestpoint:{poured:false,category:"Manufacturing",title:"Fabrication Testpoint Style",altium:"FabricationTestpoint",reads:["via","pad","part"],help:"Checks assigned fabrication probes on the selected board sides. Circular land diameters and drill sizes use the board geometry. Preferred sizes describe the intended probe geometry.",
       fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
         L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
         B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
-    fabricationTestpointUsage:{category:"Manufacturing",title:"Fabrication Testpoint Usage",altium:"FabricationTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned fabrication testpoints on the allowed board sides. Assign probes in Tools › Testpoint manager….",
+    fabricationTestpointUsage:{poured:false,category:"Manufacturing",title:"Fabrication Testpoint Usage",altium:"FabricationTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned fabrication testpoints on the allowed board sides. Assign probes in Tools › Testpoint manager….",
       fields:[B("required","Require fabrication testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true),B("singleSided","All testpoints on one side",false)]},
-    assemblyTestpoint:{category:"Manufacturing",title:"Assembly Testpoint Style",altium:"AssemblyTestpoint",reads:["via","pad","part"],help:"Checks assigned assembly (ICT) testpoints on the selected board sides for land diameter, drill size, grid alignment and probe-to-probe clearance.",
+    assemblyTestpoint:{poured:false,category:"Manufacturing",title:"Assembly Testpoint Style",altium:"AssemblyTestpoint",reads:["via","pad","part"],help:"Checks assigned assembly (ICT) testpoints on the selected board sides for land diameter, drill size, grid alignment and probe-to-probe clearance.",
       fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
         L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
         L("grid","Probe grid",0),L("clearance","Min probe-to-probe clearance",0),
         B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
-    assemblyTestpointUsage:{category:"Manufacturing",title:"Assembly Testpoint Usage",altium:"AssemblyTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned assembly testpoints on the allowed board sides. Assign probes in Tools › Testpoint manager….",
+    assemblyTestpointUsage:{poured:false,category:"Manufacturing",title:"Assembly Testpoint Usage",altium:"AssemblyTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned assembly testpoints on the allowed board sides. Assign probes in Tools › Testpoint manager….",
       fields:[B("required","Require assembly testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true)]},
-    componentHeight:{reads:["*"],category:"Placement",title:"Height",altium:"Height",help:"Checks how high a component stands above the board face: its 3D body, a STEP model by its shape as placed, or without one its component height. Preferred height only draws components that have neither; they are named as not checked.",
+    componentHeight:{poured:false,reads:["*"],category:"Placement",title:"Height",altium:"Height",help:"Checks how high a component stands above the board face: its 3D body, a STEP model by its shape as placed, or without one its component height. Preferred height only draws components that have neither; they are named as not checked.",
       fields:[L("min","Minimum height",0),L("preferred","Preferred height",null,{optional:true,info:true}),L("max","Maximum height",null,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","preferred","max"]]},
-    unrouted:{reads:["*"],category:"Electrical",title:"Un-Routed Net",altium:"UnRoutedNet",
+    unrouted:{poured:()=>"nets",reads:["*"],category:"Electrical",title:"Un-Routed Net",altium:"UnRoutedNet",
       help:"Reports connections of a net that copper does not join yet.",fields:[]},
     width:{poured:r=>!!r.impedanceProfile&&"features",reads:["*"],category:"Routing",title:"Width",altium:"Width",help:"Track width limits. The tracks of a differential pair follow its Differential Pairs Routing rule instead, unless that is Waffle's unchanged default. The preferred width is used by routing tools and is not checked. With an impedance profile, each layer's min, preferred and max width come from the profile and its tolerance.",
       fields:[PROFILE(["single","cpw"]),L("min","Min width",.15),L("preferred","Preferred width",null,{optional:true,info:true}),L("max","Max width",null,{optional:true,upper:MAX_ALTIUM_LENGTH}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:WIDTH_LAYER_KEYS,def:null,optional:true,omitNull:true}],ranges:[["min","preferred","max"]]},
-    routingTopology:{reads:["*"],category:"Routing",title:"Routing Topology",altium:"RoutingTopology",help:"Connection pattern of the net. Shortest, Horizontal and Vertical steer the ratsnest and routers only. Daisy chains, Fly-by, T-branch and Starburst are checked on the routed copper (topology.js): stubs off the trunk up to the max stub length, the load order (Design › Constraint manager › Topology sets a custom order and the source), and T-branch / Starburst arms balanced within the branch tolerance.",
+    routingTopology:{poured:false,reads:["*"],category:"Routing",title:"Routing Topology",altium:"RoutingTopology",help:"Connection pattern of the net. Shortest, Horizontal and Vertical steer the ratsnest and routers only. Daisy chains, Fly-by, T-branch and Starburst are checked on the routed copper (topology.js): stubs off the trunk up to the max stub length, the load order (Design › Constraint manager › Topology sets a custom order and the source), and T-branch / Starburst arms balanced within the branch tolerance.",
       fields:[C("topology","Topology",TOPOLOGY,"shortest"),L("maxStub","Max stub length",null,{optional:true,omitNull:true}),L("branchTolerance","Branch length tolerance",null,{optional:true,omitNull:true})]},
-    routingPriority:{reads:["*"],category:"Routing",title:"Routing Priority",altium:"RoutingPriority",help:"Order in which automatic routing handles nets. 100 is routed first.",
+    routingPriority:{poured:false,reads:["*"],category:"Routing",title:"Routing Priority",altium:"RoutingPriority",help:"Order in which automatic routing handles nets. 100 is routed first.",
       fields:[{key:"value",label:"Routing priority",kind:"integer",min:0,max:100,def:0}]},
-    routingLayers:{reads:["*"],category:"Routing",title:"Routing Layers",altium:"RoutingLayers",help:"Copper layers that tracks of matching nets may use.",
+    routingLayers:{poured:false,reads:["*"],category:"Routing",title:"Routing Layers",altium:"RoutingLayers",help:"Copper layers that tracks of matching nets may use.",
       fields:[{key:"excluded",label:"Allowed layers",kind:"layers",def:[]}]},
-    routingCorners:{reads:["*"],category:"Routing",title:"Routing Corners",altium:"RoutingCorners",help:"Corner style and setback used by routing tools. Stored only.",
+    routingCorners:{poured:false,reads:["*"],category:"Routing",title:"Routing Corners",altium:"RoutingCorners",help:"Corner style and setback used by routing tools. Stored only.",
       fields:[C("style","Style",CORNERS,"45"),L("setbackMin","Min setback",2.54),L("setbackMax","Max setback",2.54)],ranges:[["setbackMin","setbackMax"]]},
-    viaStyle:{reads:["*"],category:"Routing",title:"Routing Via Style",altium:"RoutingVias",help:"Via diameter and hole limits. Preferred values are used when placing vias.",
+    viaStyle:{poured:false,reads:["*"],category:"Routing",title:"Routing Via Style",altium:"RoutingVias",help:"Via diameter and hole limits. Preferred values are used when placing vias.",
       fields:[L("diameterMin","Min via diameter",null,{optional:true}),L("diameterPreferred","Preferred via diameter",null,{optional:true,info:true}),L("diameterMax","Max via diameter",null,{optional:true}),
         L("holeMin","Min via hole",.3,{optional:true}),L("holePreferred","Preferred via hole",null,{optional:true,info:true}),L("holeMax","Max via hole",null,{optional:true})],
       ranges:[["diameterMin","diameterPreferred","diameterMax"],["holeMin","holePreferred","holeMax"]]},
-    viaCount:{category:"Routing",title:"Via Count",altium:"ViaCount",reads:["via"],help:"Maximum number of vias permitted on each net in scope.",
+    viaCount:{poured:false,category:"Routing",title:"Via Count",altium:"ViaCount",reads:["via"],help:"Maximum number of vias permitted on each net in scope.",
       fields:[I("max","Max vias per net",2,0,10000)]},
-    fanoutControl:{reads:["*"],category:"Routing",title:"Fanout Control",altium:"FanoutControl",help:"Fanout style for surface-mount pads, chosen by component package. Stored for fanout tools.",
+    fanoutControl:{poured:false,reads:["*"],category:"Routing",title:"Fanout Control",altium:"FanoutControl",help:"Fanout style for surface-mount pads, chosen by component package. Stored for fanout tools.",
       fields:[C("package","Package",PACKAGES,"default"),C("style","Fanout style",FANOUT_STYLE,"auto"),C("direction","Fanout direction",FANOUT_DIRECTION,"alternating"),C("viaPlacement","Via placement (BGA)",VIA_PLACEMENT,"close")]},
     diffPairsRouting:{poured:r=>!!r.impedanceProfile&&"features",reads:["*"],category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. The min gap of a rule imported from Altium is checked only where no Clearance rule applies: a Clearance rule holds the space between the two nets, as in Altium. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
       fields:[PROFILE(["diff","cpw-diff"]),L("widthMin","Min width",.1),L("widthPreferred","Preferred width",.15,{optional:true,info:true}),L("widthMax","Max width",.3,{optional:true,upper:MAX_ALTIUM_LENGTH}),
         L("gapMin","Min gap",.1),L("gapPreferred","Preferred gap",.15,{optional:true,info:true}),L("gapMax","Max gap",.3),
         L("maxUncoupled","Max uncoupled length",6.35,{optional:true}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:PAIR_KEYS,def:{}}],
       ranges:[["widthMin","widthPreferred","widthMax"],["gapMin","gapPreferred","gapMax"]]},
-    solderMask:{reads:["*"],category:"Mask",title:"Solder Mask Expansion",altium:"SolderMaskExpansion",help:"Mask opening growth beyond each pad edge. Negative values shrink the opening.",
+    solderMask:{poured:false,reads:["*"],category:"Mask",title:"Solder Mask Expansion",altium:"SolderMaskExpansion",help:"Mask opening growth beyond each pad edge. Negative values shrink the opening.",
       fields:[L("expansion","Expansion",DEFAULT_SOLDER,{signed:true}),{...B("tentTop","Tent top",false),optional:true,omitNull:true,def:null},{...B("tentBottom","Tent bottom",false),optional:true,omitNull:true,def:null}]},
-    pasteMask:{reads:["*"],category:"Mask",title:"Paste Mask Expansion",altium:"PasteMaskExpansion",help:"Paste stencil opening growth beyond each pad edge. Negative values shrink the opening.",
+    pasteMask:{poured:false,reads:["*"],category:"Mask",title:"Paste Mask Expansion",altium:"PasteMaskExpansion",help:"Paste stencil opening growth beyond each pad edge. Negative values shrink the opening.",
       fields:[L("expansion","Expansion",0,{signed:true})]},
-    solderMaskSliver:{category:"Mask",title:"Minimum Solder Mask Sliver",altium:"MinimumSolderMaskSliver",reads:["pad","via","part"],help:"Minimum solder mask web between adjacent solder mask openings on the same board side. Bridged openings (gang relief) are ignored unless Flag bridged openings is enabled.",
+    solderMaskSliver:{poured:false,category:"Mask",title:"Minimum Solder Mask Sliver",altium:"MinimumSolderMaskSliver",reads:["pad","via","part"],help:"Minimum solder mask web between adjacent solder mask openings on the same board side. Bridged openings (gang relief) are ignored unless Flag bridged openings is enabled.",
       fields:[L("min","Minimum solder mask sliver",.1),{...B("includeVias","Include untented vias",true),optional:true,omitNull:true,def:null},{...B("flagBridged","Flag bridged openings (gang relief)",false),optional:true,omitNull:true,def:null}]},
-    smtToCorner:{category:"Manufacturing",title:"SMD To Corner",altium:"SMDToCorner",reads:["track","part","pad"],help:"Minimum (and optional maximum) straight track exit length from an SMD pad edge before the first bend.",
+    smtToCorner:{poured:false,category:"Manufacturing",title:"SMD To Corner",altium:"SMDToCorner",reads:["track","part","pad"],help:"Minimum (and optional maximum) straight track exit length from an SMD pad edge before the first bend.",
       fields:[L("min","Min distance to corner",.125),L("max","Max distance to corner",null,{optional:true})],ranges:[["min","max"]]},
-    smtToPlane:{category:"Manufacturing",title:"SMD To Plane",altium:"SMDToPlane",reads:["track","via","part","pad"],help:"Maximum routed or direct distance from an SMD pad to a via connecting it to a plane on the same net.",
+    smtToPlane:{poured:false,category:"Manufacturing",title:"SMD To Plane",altium:"SMDToPlane",reads:["track","via","part","pad"],help:"Maximum routed or direct distance from an SMD pad to a via connecting it to a plane on the same net.",
       fields:[L("max","Max distance to plane via",2.54)]},
-    smtNeckDown:{category:"Manufacturing",title:"SMD Neck-Down",altium:"SMDNeckDown",reads:["track","part","pad"],help:"Allowed track width entering an SMD pad expressed as a percentage of the pad width.",
+    smtNeckDown:{poured:false,category:"Manufacturing",title:"SMD Neck-Down",altium:"SMDNeckDown",reads:["track","part","pad"],help:"Allowed track width entering an SMD pad expressed as a percentage of the pad width.",
       fields:[I("minPercent","Min neck-down (%)",50,1,100),I("maxPercent","Max track-to-pad width (%)",100,1,500)],ranges:[["minPercent","maxPercent"]]},
-    acuteAngle:{category:"Manufacturing",title:"Acute Angle",altium:"AcuteAngle",reads:["track"],help:"Minimum permitted angle between consecutive track segments or intersecting tracks of the same net and layer. Angles below the threshold form etch acid traps.",
+    acuteAngle:{poured:false,category:"Manufacturing",title:"Acute Angle",altium:"AcuteAngle",reads:["track"],help:"Minimum permitted angle between consecutive track segments or intersecting tracks of the same net and layer. Angles below the threshold form etch acid traps.",
       fields:[I("minAngle","Minimum angle (°)",90,1,179)]},
-    viasUnderSmd:{category:"Manufacturing",title:"Vias Under SMD",altium:"ViasUnderSMD",reads:["via","part","pad"],help:"Controls whether vias may be placed inside surface-mount (SMD) pads. Unfilled vias under SMD pads can wick solder during reflow; filled and capped (IPC-4761 Type V–VII) vias can be allowed separately.",
+    viasUnderSmd:{poured:false,category:"Manufacturing",title:"Vias Under SMD",altium:"ViasUnderSMD",reads:["via","part","pad"],help:"Controls whether vias may be placed inside surface-mount (SMD) pads. Unfilled vias under SMD pads can wick solder during reflow; filled and capped (IPC-4761 Type V–VII) vias can be allowed separately.",
       fields:[B("allowed","Allow vias under SMD pads",false),B("allowFilled","Allow filled and capped vias (IPC-4761 V–VII)",true)]},
     polygonConnect:{poured:()=>"board",reads:["*"],category:"Plane",title:"Polygon Connect Style",altium:"PolygonConnect",
       help:"How a polygon pour joins pads and vias of its own net. Relief adds thermal spokes across an air gap; Direct pours over the pad; No Connect clears it. Auto (smart) decides per pad: vias, exposed pads and power or high-current pads connect directly; small passives (0201–0805) and through-hole pads get reliefs whose spokes are sized for the net current. As set on the polygon uses each polygon's Connect Style. Rows for through-hole pads, SMD pads and vias override the rule values.",
@@ -259,62 +264,62 @@ globalThis.WaffleRules = (() => {
         L("airGap","Air gap",.254),{key:"minEntries",label:"Minimum connected spokes",kind:"integer",min:0,max:4,def:2},
         L("powerWidth","Auto: power net at preferred width",.5),{key:"tempRise",label:"Auto: temperature rise (°C)",kind:"integer",min:1,max:100,def:10},
         {key:"kinds",label:"Per object kind",kind:"connectTable",def:{}}]},
-    annularRing:{reads:["*"],category:"Manufacturing",title:"Minimum Annular Ring",altium:"MinimumAnnularRing",help:"Copper remaining around plated holes in vias and pads.",fields:[L("min","Minimum annular ring",.1)]},
-    holeSize:{reads:["*"],category:"Manufacturing",title:"Hole Size",altium:"HoleSize",help:"Drill diameter limits for vias and pads.",
+    annularRing:{poured:false,reads:["*"],category:"Manufacturing",title:"Minimum Annular Ring",altium:"MinimumAnnularRing",help:"Copper remaining around plated holes in vias and pads.",fields:[L("min","Minimum annular ring",.1)]},
+    holeSize:{poured:false,reads:["*"],category:"Manufacturing",title:"Hole Size",altium:"HoleSize",help:"Drill diameter limits for vias and pads.",
       fields:[L("min","Min hole size",.025),L("max","Max hole size",6.35,{optional:true})],ranges:[["min","max"]]},
-    holeToHole:{reads:["*"],category:"Manufacturing",title:"Hole To Hole Clearance",altium:"HoleToHoleClearance",help:"Edge-to-edge gap between drilled holes, whatever their nets.",fields:[L("gap","Hole to hole clearance",.254),{...B("allowStackedMicrovias","Allow stacked microvias",true),optional:true,omitNull:true,def:null}]},
+    holeToHole:{poured:false,reads:["*"],category:"Manufacturing",title:"Hole To Hole Clearance",altium:"HoleToHoleClearance",help:"Edge-to-edge gap between drilled holes, whatever their nets.",fields:[L("gap","Hole to hole clearance",.254),{...B("allowStackedMicrovias","Allow stacked microvias",true),optional:true,omitNull:true,def:null}]},
     // hdi-rules: drill pairs and HDI vias (viastack.js WaffleViaStack.hdi.drc; Design › HDI via setup…).
-    layerPairs:{reads:["*"],category:"Manufacturing",title:"Layer Pairs",altium:"LayerPairs",help:"Via spans must be drill pairs of the layer stack (Layer Stack Manager › Via Types) and, with an HDI build-up, spans its lamination sequence can drill.",fields:[B("enforce","Enforce layer pairs settings",true)]},
-    hdiVias:{reads:["*"],category:"Manufacturing",title:"HDI Vias",altium:"HDIVias",help:"Aspect ratio of mechanical and laser vias from the layer stack, stacked microvia count, staggered microvia pitch, skip and controlled-depth vias, and via-in-pad filling (IPC-4761 Type V–VII).",
+    layerPairs:{poured:false,reads:["*"],category:"Manufacturing",title:"Layer Pairs",altium:"LayerPairs",help:"Via spans must be drill pairs of the layer stack (Layer Stack Manager › Via Types) and, with an HDI build-up, spans its lamination sequence can drill.",fields:[B("enforce","Enforce layer pairs settings",true)]},
+    hdiVias:{poured:false,reads:["*"],category:"Manufacturing",title:"HDI Vias",altium:"HDIVias",help:"Aspect ratio of mechanical and laser vias from the layer stack, stacked microvia count, staggered microvia pitch, skip and controlled-depth vias, and via-in-pad filling (IPC-4761 Type V–VII).",
       fields:[C("maxAspect","Max aspect ratio",[[6,"6:1"],[8,"8:1"],[10,"10:1"],[12,"12:1"],[15,"15:1"],[20,"20:1"]],10),C("microviaAspect","Max microvia aspect ratio",[[.5,"0.5:1"],[.6,"0.6:1"],[.75,"0.75:1"],[.8,"0.8:1"],[1,"1:1"],[1.2,"1.2:1"]],1),
         I("maxStacked","Max stacked microvias",2,1,12),L("minStagger","Min staggered microvia pitch",.25),B("requireFill","Via-in-pad must be filled (IPC-4761 V–VII)",true),B("allowSkip","Allow skip vias",true),B("allowDepth","Allow controlled-depth blind vias",false)]},
-    boardOutlineClearance:{pourCheck:true,reads:["*","legend"],category:"Manufacturing",title:"Board Outline Clearance",altium:"BoardOutlineClearance",
+    boardOutlineClearance:{poured:false,pourCheck:true,reads:["*","legend"],category:"Manufacturing",title:"Board Outline Clearance",altium:"BoardOutlineClearance",
       help:"Gap to the board edge, including cutouts. Objects outside the board or inside a cutout measure 0. Checks copper by default. Altium board outline rules can also include overlay ink.",
       fields:[L("gap","Board outline clearance",.25),{...B("includeOverlay","Include overlay ink",false),optional:true,omitNull:true,def:null}]},
-    silkToMask:{reads:["silk","legend","openings"],category:"Manufacturing",title:"Silk To Solder Mask Clearance",altium:"SilkToSolderMaskClearance",help:"Gap from printed overlay artwork to either the pad mask opening or the exposed pad copper on the same side.",fields:[L("gap","Silk to mask clearance",.1),{...B("exposedCopper","Measure to exposed copper",false),optional:true,omitNull:true,def:null}]},
-    silkToSilk:{reads:["silk"],category:"Manufacturing",title:"Silk To Silk Clearance",altium:"SilkToSilkClearance",help:"Gap between overlay lines of different components. Overlay text is not checked.",fields:[L("gap","Silk to silk clearance",.1)]},
-    length:{reads:["*"],category:"High Speed",title:"Length",altium:"Length",help:"Routed length of each net: track lengths plus via heights when the board thickness is known.",
+    silkToMask:{poured:false,reads:["silk","legend","openings"],category:"Manufacturing",title:"Silk To Solder Mask Clearance",altium:"SilkToSolderMaskClearance",help:"Gap from printed overlay artwork to either the pad mask opening or the exposed pad copper on the same side.",fields:[L("gap","Silk to mask clearance",.1),{...B("exposedCopper","Measure to exposed copper",false),optional:true,omitNull:true,def:null}]},
+    silkToSilk:{poured:false,reads:["silk"],category:"Manufacturing",title:"Silk To Silk Clearance",altium:"SilkToSilkClearance",help:"Gap between overlay lines of different components. Overlay text is not checked.",fields:[L("gap","Silk to silk clearance",.1)]},
+    length:{poured:false,reads:["*"],category:"High Speed",title:"Length",altium:"Length",help:"Routed length of each net: track lengths plus via heights when the board thickness is known.",
       fields:[L("min","Min length",0),L("max","Max length",100,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","max"]]},
-    matchedLengths:{reads:["*"],category:"High Speed",title:"Matched Lengths",altium:"MatchedLengths",help:"Nets in scope must be within the tolerance of the longest net in the group. Scope it to a net class or differential pair class.",
+    matchedLengths:{poured:false,reads:["*"],category:"High Speed",title:"Matched Lengths",altium:"MatchedLengths",help:"Nets in scope must be within the tolerance of the longest net in the group. Scope it to a net class or differential pair class.",
       fields:[L("tolerance","Tolerance",.254),{key:"withinPair",label:"Check pairs within the pair (intra-pair skew)",kind:"bool",def:false},L("pairTolerance","Intra-pair tolerance",.127)]},
     returnPathVia:{poured:()=>"layers",reads:["*"],category:"High Speed",title:"Return Path Vias",altium:"ReturnPathVias",two:true,
       help:"Signal vias (first scope) that change reference planes need a via of a reference net (second scope; All means the ground nets) within the distance. Tools → Stitching → Return Path Vias adds the missing ones.",
       fields:[L("distance","Max distance to a return via",1)]},
-    delay:{reads:["*"],category:"High Speed",title:"Propagation Delay",altium:"PropagationDelay",help:"Propagation delay of each net in picoseconds, from the layer stack: per-layer effective dielectric constant for tracks, vias as barrel plus pad capacitance (timing-vision.js). Allegro Propagation Delay.",
+    delay:{poured:false,reads:["*"],category:"High Speed",title:"Propagation Delay",altium:"PropagationDelay",help:"Propagation delay of each net in picoseconds, from the layer stack: per-layer effective dielectric constant for tracks, vias as barrel plus pad capacitance (timing-vision.js). Allegro Propagation Delay.",
       fields:[{key:"min",label:"Min delay (ps)",kind:"ps",def:0},{key:"max",label:"Max delay (ps)",kind:"ps",def:null,optional:true}],ranges:[["min","max"]]},
-    matchedDelays:{reads:["*"],category:"High Speed",title:"Matched Delays",altium:"MatchedDelays",help:"Nets in scope must arrive within the tolerance (ps) of the slowest net in the group; pairs within the pair tolerance of each other (phase). Allegro Relative Propagation Delay.",
+    matchedDelays:{poured:false,reads:["*"],category:"High Speed",title:"Matched Delays",altium:"MatchedDelays",help:"Nets in scope must arrive within the tolerance (ps) of the slowest net in the group; pairs within the pair tolerance of each other (phase). Allegro Relative Propagation Delay.",
       fields:[{key:"tolerance",label:"Tolerance (ps)",kind:"ps",def:5},{key:"withinPair",label:"Check pairs within the pair (phase skew)",kind:"bool",def:false},{key:"pairTolerance",label:"Intra-pair tolerance (ps)",kind:"ps",def:1}]},
-    relativeDelay:{reads:["*"],category:"High Speed",title:"Relative Delay",altium:"RelativeDelay",two:true,help:"Propagation delay of signals in the first scope relative to a reference class in the second scope (delay - refDelay in [minOffset, maxOffset] ps). Use for DDR address/command or data lanes relative to clock.",
+    relativeDelay:{poured:false,reads:["*"],category:"High Speed",title:"Relative Delay",altium:"RelativeDelay",two:true,help:"Propagation delay of signals in the first scope relative to a reference class in the second scope (delay - refDelay in [minOffset, maxOffset] ps). Use for DDR address/command or data lanes relative to clock.",
       fields:[{key:"minOffset",label:"Min offset (ps)",kind:"ps",signed:true,def:-25},{key:"maxOffset",label:"Max offset (ps)",kind:"ps",signed:true,def:25},
         C("reference","Reference delay",[["max","Slowest in reference class"],["min","Fastest in reference class"],["mean","Average of reference class"]],"max")],
       ranges:[["minOffset","maxOffset"]]},
     // hs-rules: Parallel Segment (parallel-segment.js) and Return Path (return-path.js).
-    parallelSegment:{reads:["*"],category:"High Speed",title:"Parallel Segment",altium:"ParallelSegment",two:true,help:"Crosstalk screening: track segments of different nets (first and second scope) that run parallel closer than the parallel gap may do so for at most the parallel limit. Same layer, or broadside on adjacent copper layers. Per segment pair, or summed per net pair. Not a simulation: Tools › Signal integrity estimates the coupled noise.",
+    parallelSegment:{poured:false,reads:["*"],category:"High Speed",title:"Parallel Segment",altium:"ParallelSegment",two:true,help:"Crosstalk screening: track segments of different nets (first and second scope) that run parallel closer than the parallel gap may do so for at most the parallel limit. Same layer, or broadside on adjacent copper layers. Per segment pair, or summed per net pair. Not a simulation: Tools › Signal integrity estimates the coupled noise.",
       fields:[L("gap","Parallel gap",.25),L("limit","Parallel limit",5),C("layers","Layer checking",[["same","Same layer"],["adjacent","Adjacent layers"],["both","Same and adjacent layers"]],"same"),B("accumulate","Sum per net pair",false)]},
     returnPath:{poured:()=>"board",reads:["*"],category:"High Speed",title:"Return Path",altium:"ReturnPath",help:"Reference plane continuity under high-speed tracks, from the layer stack and the copper on the reference layers (si.js): voids and gaps under the track, crossings of a plane split, and layer changes whose references differ without a stitching via (same reference net) or stitching capacitor (different nets) nearby. Each violation suggests a fix.",
       fields:[B("voids","Voids under the track",true),B("splits","Plane split crossings",true),B("layerChange","Layer changes need stitching",true),L("distance","Max distance to a stitching via",1),L("capDistance","Max distance to a stitching capacitor",5),L("minVoid","Ignore voids shorter than",.1)]},
-    viaStub:{reads:["*"],category:"High Speed",title:"Max Via Stub Length",altium:"MaxViaStubLength",help:"Unused via barrel beyond the first or last copper layer the via connects to, from the layer stack (Tools → Via stub report). Back-drilled vias count their remaining stub.",fields:[L("max","Max stub length",.25)]},
-    dfaSpacing:{reads:["*"],category:"Placement",title:"DFA Spacing",altium:"DFASpacing",help:"Design for assembly: the gap between two components by package type pair (0402–0402, BGA–any …), body to body or courtyard to courtyard. Parts on opposite sides are not checked unless one is through-hole or Sides is Both. Edit the matrix in Design → Constraint manager → DFA (dfa.js).",
+    viaStub:{poured:false,reads:["*"],category:"High Speed",title:"Max Via Stub Length",altium:"MaxViaStubLength",help:"Unused via barrel beyond the first or last copper layer the via connects to, from the layer stack (Tools → Via stub report). Back-drilled vias count their remaining stub.",fields:[L("max","Max stub length",.25)]},
+    dfaSpacing:{poured:false,reads:["*"],category:"Placement",title:"DFA Spacing",altium:"DFASpacing",help:"Design for assembly: the gap between two components by package type pair (0402–0402, BGA–any …), body to body or courtyard to courtyard. Parts on opposite sides are not checked unless one is through-hole or Sides is Both. Edit the matrix in Design → Constraint manager → DFA (dfa.js).",
       fields:[{key:"matrix",label:"Package spacing matrix",kind:"dfaMatrix",types:["0201","0402","0603","0805","1206","melf","sod","sot","soic","qfp","qfn","bga","tht","connector","other"],def:[{a:"0201",b:"0201",gap:.15},{a:"0402",b:"0402",gap:.2},{a:"0603",b:"0603",gap:.25},{a:"0805",b:"0805",gap:.3},{a:"0402",b:"0603",gap:.25},{a:"soic",b:"any",gap:.4},{a:"qfp",b:"any",gap:.5},{a:"qfn",b:"any",gap:.5},{a:"bga",b:"any",gap:1},{a:"tht",b:"any",gap:.8},{a:"connector",b:"any",gap:1}]},L("defaultGap","Default gap",.25),C("measure","Measure",[["body","Body to body"],["courtyard","Courtyard to courtyard"]],"body"),C("sides","Sides",[["same","Same side (through-hole: both)"],["both","Both sides"]],"same")]},
     // Component clearance (collision-3d.js): 3D bodies and STEP meshes, flat and in the rigid-flex fold, including enclosure checks.
-    componentClearance:{reads:["*"],category:"Placement",title:"Component Clearance",altium:"ComponentClearance",two:true,help:"Gap between component 3D bodies: STEP models by their shape, others by the body or courtyard outline at the part height. Two bodies violate when they are closer than both the horizontal and the vertical clearance. On rigid-flex boards the check also runs fully folded, with the folded board. An MCAD enclosure is checked against every body with or without a rule; a rule can set its clearance, or exempt the components it names. The 3D view shows collisions (View › Collisions).",
+    componentClearance:{poured:false,reads:["*"],category:"Placement",title:"Component Clearance",altium:"ComponentClearance",two:true,help:"Gap between component 3D bodies: STEP models by their shape, others by the body or courtyard outline at the part height. Two bodies violate when they are closer than both the horizontal and the vertical clearance. On rigid-flex boards the check also runs fully folded, with the folded board. An MCAD enclosure is checked against every body with or without a rule; a rule can set its clearance, or exempt the components it names. The 3D view shows collisions (View › Collisions).",
       fields:[L("gap","Minimum horizontal clearance",.254),L("vertical","Vertical clearance",.254,{upper:MAX_ALTIUM_LENGTH}),C("mode","Check mode",[["bodies","3D bodies"],["boxes","Bounding boxes"],["authored","Own 3D bodies only"]],"bodies"),{...B("skipMissingBody","Exclude components without a 3D body",false),optional:true,omitNull:true,def:null},C("fold","Rigid-flex fold state",[["both","Flat and folded"],["flat","Flat"],["folded","Folded"]],"both"),B("board","Bodies against the folded board",true),{...B("enclosure","Check against enclosure",true),optional:true,omitNull:true,def:null},{...L("enclosureGap","Enclosure clearance",null,{optional:true,omitNull:true})}]},
     // Rigid-flex (rigid-flex.js). Checked only on boards with a flex stack, regions, substacks, bend lines or stiffeners.
     flexLayers:{poured:()=>"pours",reads:["*"],category:"Rigid-Flex",title:"Region Layer Availability",altium:"RegionLayers",help:"Copper, vias and pads on a copper layer that the board region's substack does not have: tracks, lines, arcs, fills, regions, text, pads and polygon pours.",fields:[]},
-    flexVias:{reads:["*"],category:"Rigid-Flex",title:"Flex Via Keepout",altium:"FlexViaKeepout",help:"Vias and plated holes inside flex regions, and closer than the keepout to a bend zone. Holes without plating are not checked: they have no barrel to crack. On a board without a rigid region only the bend keepout applies.",
+    flexVias:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Flex Via Keepout",altium:"FlexViaKeepout",help:"Vias and plated holes inside flex regions, and closer than the keepout to a bend zone. Holes without plating are not checked: they have no barrel to crack. On a board without a rigid region only the bend keepout applies.",
       fields:[B("allowInFlex","Allow vias in flex regions",false),L("bendKeepout","Keepout from bend zones",1)]},
-    bendKeepout:{reads:["*"],category:"Rigid-Flex",title:"Bend Zone Components",altium:"BendZoneKeepout",help:"Pads and components inside a bend zone or within the keepout of it. Pads can have a keepout of their own.",fields:[L("keepout","Keepout",.5),L("padKeepout","Keepout for pads",null,{optional:true,omitNull:true})]},
-    bendCrossing:{reads:["*"],category:"Rigid-Flex",title:"Bend Line Crossing",altium:"BendLineCrossing",help:"Tracks, lines and arcs must run perpendicular to the bend line, within the tolerance, all through the bend zone. Corners at or above the corner angle in flex regions are reported as warnings: prefer curved routing.",
+    bendKeepout:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Bend Zone Components",altium:"BendZoneKeepout",help:"Pads and components inside a bend zone or within the keepout of it. Pads can have a keepout of their own.",fields:[L("keepout","Keepout",.5),L("padKeepout","Keepout for pads",null,{optional:true,omitNull:true})]},
+    bendCrossing:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Bend Line Crossing",altium:"BendLineCrossing",help:"Tracks, lines and arcs must run perpendicular to the bend line, within the tolerance, all through the bend zone. Corners at or above the corner angle in flex regions are reported as warnings: prefer curved routing.",
       fields:[I("tolerance","Perpendicular tolerance (°)",10,0,89),I("cornerAngle","Warn on corners from (°, 0 = off)",30,0,180)]},
-    bendRadius:{reads:["*"],category:"Rigid-Flex",title:"Minimum Bend Radius",altium:"MinimumBendRadius",help:"IPC-2223 (Rev. C/D guideline table) bend ratio: inside bend radius at least N times the finished flex thickness, by copper layer count and static or dynamic flexing, in every flex region the bend zone reaches. Dynamic defaults 100x/150x/200x; dynamic multilayer flex is not recommended.",
+    bendRadius:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Minimum Bend Radius",altium:"MinimumBendRadius",help:"IPC-2223 (Rev. C/D guideline table) bend ratio: inside bend radius at least N times the finished flex thickness, by copper layer count and static or dynamic flexing, in every flex region the bend zone reaches. Dynamic defaults 100x/150x/200x; dynamic multilayer flex is not recommended.",
       fields:[I("static1","Static, 1 layer (×)",6),I("static2","Static, 2 layers (×)",10),I("staticMulti","Static, 3+ layers (×)",15),I("dynamic1","Dynamic, 1 layer (×)",100),I("dynamic2","Dynamic, 2 layers (×)",150),I("dynamicMulti","Dynamic, 3+ layers (×)",200)]},
     flexCopper:{poured:()=>"layers",reads:["*"],category:"Rigid-Flex",title:"Flex Copper Hatching",altium:"FlexCopperHatching",help:"Warns about solid polygon pours, copper regions and fills, and plane layers in flex regions. Use the Hatched pour style there.",fields:[B("requireHatch","Require hatched copper in flex",true)]},
-    stiffener:{reads:["*"],category:"Rigid-Flex",title:"Stiffener Placement",altium:"StiffenerPlacement",help:"Surface-mount components and pads need the stiffener behind them, on the other side of the board. Through-hole components need it under them, on the component side, so that the solder side stays free. Also components straddling a stiffener edge, and connectors and larger parts in flex without a stiffener.",
+    stiffener:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Stiffener Placement",altium:"StiffenerPlacement",help:"Surface-mount components and pads need the stiffener behind them, on the other side of the board. Through-hole components need it under them, on the component side, so that the solder side stays free. Also components straddling a stiffener edge, and connectors and larger parts in flex without a stiffener.",
       fields:[B("requireBacking","Require a stiffener behind connectors",true),I("minPads","…and parts with at least this many pads",6,1,10000),L("padMargin","Stiffener edge beyond pads",null,{optional:true,omitNull:true})]},
     // Flex routing and construction (flex-drc.js).
-    flexRouting:{reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam), adding up stacked stretches that follow one another; no track ends or width changes inside bend zones.",
+    flexRouting:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Flex Routing",altium:"FlexRouting",help:"Teardrops where tracks meet pads and vias in flex regions; tracks on different flex copper layers staggered rather than stacked (I-beam), adding up stacked stretches that follow one another; no track ends or width changes inside bend zones.",
       fields:[B("requireTeardrops","Require teardrops in flex",true),B("staggerLayers","Warn on stacked traces (I-beam)",true),L("minStackRun","Stacked length allowed",.5),B("bendTermination","Warn on track ends in bend zones",true)]},
-    flexBuild:{reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes on the solder mask layer of a footprint add custom openings; shapes drawn on the board's solder mask layer do so only where no region has a solder mask on that side. A rigid region without a coverlay counts as having one. A region left with less than a quarter of its coverlay is reported.",
+    flexBuild:{poured:false,reads:["*"],category:"Rigid-Flex",title:"Flex Construction",altium:"FlexConstruction",help:"Bend zones keep the transition distance from rigid regions and the gap from stiffeners, do not overlap, and run across the flex to an edge, a slot or a cutout; coverlay webs between openings are at least the minimum web. Pad openings grow by the coverlay expansion, here and in the fabrication files. Shapes on the solder mask layer of a footprint add custom openings; shapes drawn on the board's solder mask layer do so only where no region has a solder mask on that side. A rigid region without a coverlay counts as having one. A region left with less than a quarter of its coverlay is reported.",
       fields:[L("transition","Bend zone to rigid region",1.5),L("stiffenerGap","Bend zone to stiffener",1),L("coverlayExpansion","Coverlay opening expansion",.1),L("minWeb","Minimum coverlay web",.25)]}
   };
   const RIGID_FLEX=new Set(["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener","flexRouting","flexBuild"]);
@@ -816,7 +821,7 @@ globalThis.WaffleRules = (() => {
     const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,...(cx?.store&&{store:cx.store}),allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
-      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:cx?.store||globalThis.WaffleUndoStore}) : undefined,
+      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:cx?.store||globalThis.WaffleJournal}) : undefined,
       resolveRef({family,name,binding}) {
         // A saved binding follows its stable ID, including through rename and
         // deletion. Only an ephemeral name may come from an unsaved rule set.
@@ -1014,11 +1019,12 @@ globalThis.WaffleRules = (() => {
       return m;
     }
     function pair(type,a,b){
-      const k=kindsRead(type);
+      const k=kindsRead(type),one=a,two=b;
+      if(type==="clearance"){a=clearanceSubject(a);b=clearanceSubject(b);}
       let r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
         remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);
-      return r&&footprintPads(r,a,b)?null:r;
+      return r&&footprintPads(r,one,two)?null:r;
     }
     const footprintPads=(r,a,b)=>r.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component;
     const clearanceRule=(a,b)=>pair("clearance",a,b);
@@ -1082,7 +1088,7 @@ globalThis.WaffleRules = (() => {
         let test=asked.get(plan);
         if(!test){
           const at=plan.dependencies.every(namedNetRead)?netIds():null,known=new Uint8Array(at?count:list.length);
-          asked.set(plan,test=i=>{const k=at?at[i]:i;return (known[k]||=plan.matches(list[i])?2:1)===2;});
+          asked.set(plan,test=i=>{const k=at?at[i]:i;return (known[k]||=plan.matches(clearanceSubject(list[i]))?2:1)===2;});
           test.byNet=!!at;
         }
         return test;
@@ -1398,7 +1404,7 @@ globalThis.WaffleRules = (() => {
     for(const k of of){
       const groups=new Map();
       for(const o of k.list){
-        const key=[o.ck,...o.span,...CR.map(r=>(r.m1(o)?1:0)+(r.m2(o)?2:0))].join(),nets=groups.get(key);
+        const s=clearanceSubject(o),key=[o.ck,...o.span,...CR.map(r=>(r.m1(s)?1:0)+(r.m2(s)?2:0))].join(),nets=groups.get(key);
         if(nets&&(nets.length>1||nets[0]===o.net))continue;
         if(nets)nets.push(o.net);else groups.set(key,[o.net]);
         const other=k.some.find(x=>free(x,o));k.some.push(o);
@@ -1533,7 +1539,7 @@ globalThis.WaffleRules = (() => {
     const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source,...storeEnv});
     const E=rules===source&&globalThis.WaffleEditSummary;
     if(!E)return fresh();
-    const env={project:options.project,...storeEnv},storeKey=store||globalThis.WaffleUndoStore;
+    const env={project:options.project,...storeEnv},storeKey=store||globalThis.WaffleJournal;
     let at=null;
     try{at=E.cursor(board,env);}catch{at=null;}
     if(!at?.stamp)return fresh();
@@ -1579,26 +1585,29 @@ globalThis.WaffleRules = (() => {
   const readsFeature=(t,f)=>RULE_READS[t]?.includes(f)??true;
   // What each rule type reads of poured copper. pourCheck: the types drc-pours.js checks it for, against all other
   // copper and the board's edge (drc() leaves it to that check). poured(rule): whether a check here reads the board's
-  // regions for the rule, so that a refill runs it again: "board" where it reads the board alone, "features" where it
-  // measures extracted features against them, "layers" where it reads only which regions there are (layer, net, how
-  // filled) and not where their copper lies, "pours" where it reads the copper of one pour at a time and nothing else
-  // with it. rulesReadingPours(rules, types): the types read, with that answer.
+  // regions for the rule, or gives its findings a text or a place that depends on them, so that a refill runs it again:
+  // "board" where it reads the board alone, "features" where it measures extracted features against them, "layers" where
+  // it reads only which regions there are (layer, net, how filled) and not where their copper lies, "pours" where it
+  // reads the copper of one pour at a time and nothing else with it, "nets" where it reads what the board's
+  // connectivity joins through them; false where it reads none. A type that does not say counts as reading them
+  // ("features", the most a check can read). rulesReadingPours(rules, types): the types that do, with that answer.
   const POUR_CHECKS=Object.freeze(ORDER.filter(t=>TYPES[t].pourCheck));
   const pourChecks=(doc,options)=>POUR_CHECKS.filter(t=>checkSelected(doc,t,options));
   function rulesReadingPours(list,types=null){
     const out=new Map();
-    for(const r of list||[])if(r.enabled!==false&&(!types||types.includes(r.type))){const reads=TYPES[r.type]?.poured?.(r);if(reads&&out.get(r.type)!=="features")out.set(r.type,reads);}
+    for(const r of list||[])if(r.enabled!==false&&(!types||types.includes(r.type))){const {poured=()=>"features"}=TYPES[r.type]||{},reads=poured&&poured(r);if(reads&&out.get(r.type)!=="features")out.set(r.type,reads);}
     return out;
   }
   const MORE_RULE_TYPES=ORDER.filter(t=>RULE_MODULES[t]==="WaffleMoreRules");
   // The features beyond copper these objects produce (the ones RULE_READS names), from one extraction of
   // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
-  // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
+  // object on an overlay layer) and pad mask openings. Any pad can have one, also a pad whose hole left it no copper,
+  // which the extraction does not list. Vias give no opening: no check measures one.
   function featuresOf(doc,defs,items){
     const geo=extract(WaffleCopper.part(doc,items),defs,{silk:false}),out=new Set();
     if(geo.overlay)out.add("silk");
     if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
-    if(geo.pads.length)out.add("openings");
+    if(items.some(i=>i.kind==="part"||i.kind==="pad"))out.add("openings");
     return out;
   }
   // The types an edit can change: those reading one of its object kinds (any, with kinds null) or one of
@@ -1629,14 +1638,16 @@ globalThis.WaffleRules = (() => {
   // The whole check of a board: drc()'s, and that of poured copper (drc-pours.js), which drc() leaves out. For all who ask
   // what breaks a board's rules; it throws where that of poured copper is not loaded with what it needs. options as
   // drc()'s, and onPours(list): the findings of poured copper listed.
-  function checkBoard(doc, defs, rules, options = {}) {
+  const checkBoard = (doc, defs, rules, options) => drain(checkBoardSteps(doc, defs, rules, options));
+  // The same in steps: an iterator that may be paused, or left for good, wherever it yields.
+  function* checkBoardSteps(doc, defs, rules, options = {}) {
     // @ts-ignore CommonJS entry point. Browser and worker loaders declare the check. Before drc(), so that every run has the same modules.
     if (!globalThis.WaffleDRCPours && typeof module !== "undefined" && typeof require === "function") require("./drc-pours.js");
     const types = pourChecks(doc, options);
     // (options.tell hears of this check as the last step, after drc()'s rule types.)
     let steps = 0;
     const tell = options.tell && types.length ? step => { steps = step.total; options.tell({...step, total: steps + 1}); } : options.tell;
-    const result = drc(doc, defs, rules, {...options, tell});
+    const result = yield* drcSteps(doc, defs, rules, {...options, tell});
     if (!types.length) {
       options.onPours?.([]);
       return result;
@@ -1646,7 +1657,7 @@ globalThis.WaffleRules = (() => {
     const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let netIdx = options.netIndex ?? null, byId, count = 0;
-    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, types, onViolation(v) {
+    const checked = yield* globalThis.WaffleDRCPours.steps(doc, defs, rules, {...options, types, onViolation(v) {
       if (netSet && !violationNets(v, netIdx ??= itemNetIndex(doc)).some(n => netSet.has(n))) return;
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
@@ -1676,11 +1687,11 @@ globalThis.WaffleRules = (() => {
   // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
   // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
   const READ_MODULES=Object.freeze([...new Set([...Object.values(RULE_MODULES),"WaffleXSignals","WaffleRooms","WaffleRigidFlex","WaffleImpedance","WaffleStackup","WaffleStackupMaterials",
-    "WaffleViaStack","WaffleConnectivity","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
+    "WaffleViaStack","WaffleConnectivity","WafflePolygonOverlay","WafflePolygonPour","WafflePCBPours","WafflePCBDraw","WafflePCBText","WafflePCBTextRich","WaffleStrokeFont","WaffleVectorize","WaffleNoteFields",
     "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
     "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
     "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
-    "WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+    "WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleJournal","WaffleDRC"])]);
   // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
   const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
     globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest];
@@ -2056,22 +2067,7 @@ globalThis.WaffleRules = (() => {
       const {at,angle,mirror}=WaffleResolvedLand.place(land,parent);
       const shape=padCore(land,at,angle,0,mirror);
       if(!shape)continue;
-      const {core,radius}=shape;
-      if(core.length<3){
-        const depth=Math.max(...axis.map(p=>A.nearSegment(p,core[0],core.at(-1))));
-        ring=Math.min(ring,radius-depth-drillRadius);
-      }else if(radius>0){
-        const sides=edges(core);
-        for(const p of axis){
-          let distance=Infinity;
-          for(const [a,b] of sides)distance=Math.min(distance,A.nearSegment(p,a,b));
-          ring=Math.min(ring,radius+(inRing(p,core)?distance:-distance)-drillRadius);
-        }
-      }else{
-        // A concave custom pad can contain both ends while its perimeter crosses the slot.
-        if(!axis.every(p=>inRing(p,core)))return 0;
-        for(const [a,b] of edges(core))ring=Math.min(ring,closestSegments(axis[0],axis[1],a,b).d-drillRadius);
-      }
+      ring=Math.min(ring,WaffleResolvedLand.wallRing({core:shape.core,r:shape.radius},axis,drillRadius));
     }
     return Number.isFinite(ring)?ring:null;
   }
@@ -2179,7 +2175,8 @@ globalThis.WaffleRules = (() => {
   function layerSpan(i,parent,kind=i.kind) {
     return kind==="via" ? WaffleLayers.copperSpan(i) || [0,127] : sideSpan(WaffleLayers.padLayer(parent,i),true);
   }
-  const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
+  // Whether the land of a via is not one circle through all its layers: free or a component's, it has a feature on each.
+  const copperNet=(i,parent)=>(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
   // (outlined false: without a pour's box, for scopes that do not read it.)
   function copperSubject(i,parent,kind,at,outlined=true,span=layerSpan(i,parent)){
@@ -2232,7 +2229,7 @@ globalThis.WaffleRules = (() => {
   // options.lists: false: without the lists of tracks, vias, pads and testpoints; copper text is kept.
   // options.project: the project text resolves its fields in (copper text).
   function extract(doc,defs,options={}){
-    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
+    const geo={copper:[],tracks:[],vias:[],holes:[],bores:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, copperOnly=options.copperOnly===true, holesOnly=options.holesOnly===true, noSilk=copperOnly||options.silk===false, lists=!copperOnly&&options.lists!==false;
     // options.stackKeys: {layers, regions}, the board's copper layers and regions (WaffleLayers.regionsOf), which the caller
     // keeps until the board's own fields change (doc may be a part of its board).
@@ -2253,7 +2250,11 @@ globalThis.WaffleRules = (() => {
       const subject=copperSubject(i,parent,kind==="track"?undefined:kind,undefined,true,sp),{id,net}=subject;
       const what=kind==="track"?"Track":kind==="via"?"Via":"Pad "+(parent?parent.ref+"-":"")+(i.number||"?");
       const label=what+" ("+spanName(sp)+")"+(net?" "+net:"");
-      const base={...subject,obj,label};
+      // The lands are on the layers the hole meets in its board region (here; null for all of them). The hole itself is
+      // drilled through all of its span and can reach over the region's edge, so copper keeps clear of its wall on the
+      // other layers (beyond).
+      const here=regions&&kind!=="track"?WaffleLayers.holeLayers(via??i,parent,doc,regions):null;
+      const base={...subject,obj,label,...(partVia&&{ck:"via"}),...(here&&{here})};
       if((physical||options.padSlots)&&kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(kind==="track"){
         const width=subject.width??i.width,points=WaffleGeometryCurves.pathPoints(i,CHORD),pts=parent?points.map(p=>A.world(p,parent)):points;
@@ -2267,16 +2268,20 @@ globalThis.WaffleRules = (() => {
       }
       const center=PCB.padCenter(i,parent);base.at=center;
       if(!holesOnly&&options.planeHoles&&drill>0){
-        base.planeHole=feature({},PCB.padDrillCore(i,parent,center),drill/2);
+        base.planeHole=feature({at:center},PCB.padDrillCore(i,parent,center),drill/2);
       }
-      // The lands are on the layers the hole meets in its board region. The hole itself is drilled through all of its
-      // span and can reach over the region's edge, so copper keeps clear of its wall on the other layers.
-      const here=regions&&WaffleLayers.holeLayers(via??i,parent,doc,regions);
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
-      if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,...(here&&{here}),item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
-      const wall=axis=>{
-        if(here&&drill>0)for(const layer of WaffleLayers.holeBeyond(via??i,parent,stackLayers(),here))
-          geo.copper.push(feature({...base,item:i,parent,...(parent&&{row}),wall:true,layer,span:sideSpan(layer)},axis,drill/2));
+      if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
+      // The layers where a part of the wall of its drill is past its land, or all of it: that wall is copper of its net
+      // there (WaffleResolvedLand.bare), a feature marked wall, or a piece of its land's (exposed). It has no void, as a land
+      // has at its drill: copper of another net wholly inside the hole is on it too.
+      const bare=holesOnly||!(drill>0)?[]:WaffleResolvedLand.bareLayers(via??i,parent,stackLayers,doc),bareAt=bare.map(copperIndex);
+      const open=([from,to])=>bareAt.some(k=>from<=k&&k<=to);
+      const beyond=here&&drill>0&&!holesOnly?WaffleLayers.holeBeyond(via??i,parent,stackLayers(),here):[];
+      // Where the hole has no copper round it (WaffleResolvedLand.bores), other copper across it is drilled away.
+      const bore=(axis,p)=>{
+        for(const {span,r} of WaffleResolvedLand.bores(p,parent,stackLayers,here||null))
+          geo.bores.push(feature({...base,ck:"hole",plated:false,item:i,span,backdrill:p.kind==="via",...(parent&&{row}),...(options.planeHoles&&{planeHole:feature({at:center},axis,r)})},axis,r));
       };
       if(kind==="via"){
         const {diameter}=i;
@@ -2285,16 +2290,19 @@ globalThis.WaffleRules = (() => {
         const land=here&&!here.length?0:i.stackMode&&VS?VS.minDiameter(i,here??stackLayers()):diameter;
         if(drill>0)geo.holes.push(feature({...base,ck:"hole",item:i,ring:land>0?(land-drill)/2:null,what:"Via"},[center],drill/2));
         if(holesOnly)return;
+        bore([center],i);
         if(!net)geo.unassigned++;
         const copperVia=drill>0?{...base,bore:drill/2}:base;
         if((here||VS)&&WaffleLayers.landsApart(i,here)){
           for(const layer of here??stackLayers()){
-            const land=VS?VS.padOn(i,layer):{diameter,shape:"round"};if(!(land.diameter>0))continue;
-            const idx=copperIndex(layer),g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
+            const idx=copperIndex(layer),land=VS?VS.padOn(i,layer):{diameter,shape:"round"};
+            if(bareAt.includes(idx)){geo.copper.push(feature({...base,span:[idx,idx],wall:true},[center],drill/2));continue;}
+            if(!(land.diameter>0))continue;
+            const g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
             if(g)geo.copper.push(feature({...copperVia,span:[idx,idx]},g.core,g.radius));
           }
-        }else geo.copper.push(feature(copperVia,[center],diameter/2));
-        wall([center]);
+        }else geo.copper.push(bare.length?feature({...base,wall:true},[center],drill/2):feature(copperVia,[center],diameter/2));
+        for(const layer of beyond)geo.copper.push(feature({...base,layer,span:sideSpan(layer),wall:true},[center],drill/2));
         return;
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
@@ -2307,10 +2315,10 @@ globalThis.WaffleRules = (() => {
         });
       }
       const widths=lands.filter(p=>!p.holeOnly&&p.w>0&&p.h>0).map(p=>Math.min(p.w,p.h));
-      const size=widths.length?Math.min(...widths):0;
+      const size=widths.length?Math.min(...widths):0,{plated}=base;
       if(drill>0){
-        const axis=PCB.padDrillCore(i,parent,center),{plated}=base;
-        if(plated&&!holesOnly)wall(axis);
+        const axis=PCB.padDrillCore(i,parent,center);
+        if(!holesOnly)bore(axis,via??i);
         // A component's via has a ring when its own size or one of its lands is wider than the hole: that of its smallest
         // land, 0 or less where a land is no wider than the hole or there is none. An ordinary pad with such a land has none,
         // nor has a via whose region has none of its layers (Layer Availability reports it).
@@ -2327,14 +2335,16 @@ globalThis.WaffleRules = (() => {
       // copper of the pad's net (none when the pad has none), as connectivity.js sees it, so a track of
       // another net is a clearance hit and a short; its lands are not joined by a barrel there.
       const bored=drill>0?{bore:drill/2,boreAxis:PCB.padDrillCore(i,parent,center)}:null;
+      const wall=(face,at,mark)=>feature({...face,at,...mark},bored.boreAxis,drill/2),bareWall=face=>geo.copper.push(wall(face,center,{wall:true}));
       for(const land of lands){
         const face=land===i?base:{...base,layer:land.layer,span:sideSpan(land.layer)};
         if(land.holeOnly||!(land.w>0&&land.h>0)){
           // (On a side it is back-drilled from, the mask opens round that hole.)
           if(lists&&drill>0)geo.pads.push(feature({...face,parent,item:land,maskOnly:true},[center],(via&&WaffleLayers.backdrillOn(via,land.layer)?.drill||0)/2));
+          if(open(face.span))bareWall(face);
           continue;
         }
-        if(WaffleResolvedLand.taken(i,land))continue;
+        if(WaffleResolvedLand.taken(i,land)){if(open(face.span))bareWall(face);continue;}
         const {at,angle:turn,mirror}=WaffleResolvedLand.place(land,parent);
         const shape=padCore(land,at,turn,0,mirror);
         const pad={...face,at,parent,item:land};
@@ -2345,8 +2355,23 @@ globalThis.WaffleRules = (() => {
         }
         if(!f){geo.excluded++;continue;}
         if(lists)geo.pads.push(f);
-        geo.copper.push(f.pieces?bored?compound(f,f.pieces.map(q=>({...q,...bored}))):f:feature({...face,at,...bored},shape.core,shape.radius));
+        // (The rules ask about the whole pad, whichever of its lands it is.)
+        const {item}=base,solid=f.pieces?compound(f,f.pieces.map(q=>({...q,item,...bored}))):feature({...face,at,...bored},shape.core,shape.radius);
+        geo.copper.push(open(face.span)?compound({...solid,exposed:true},[...solid.pieces??[solid],wall(face,at)]):solid);
       }
+      // (The other layers of the drill: those a pad's one land is not on.)
+      const landed=lands.map(land=>land===i?sp:sideSpan(land.layer));
+      for(const layer of [...bare.filter((_,n)=>!landed.some(([from,to])=>from<=bareAt[n]&&bareAt[n]<=to)),...plated?beyond:[]])bareWall({...base,layer,span:sideSpan(layer)});
+    }
+    // A component's via is a pad of the component. To the scopes of Clearance rules it is a via, as to a pour, and each of
+    // its features holds itself as one (asVia: clearanceSubject), on the layer `via` itself names, as a free one's do.
+    function componentVia(i,parent,slot,padCount,kind,via){
+      const lists=[geo.copper,geo.holes,geo.bores,geo.pads],from=lists.map(list=>list.length);
+      copper(i,parent,slot,padCount,kind,via);
+      lists.forEach((list,k)=>{for(const f of list.slice(from[k])){
+        const {id,obj,label,span,ck,at,core,radius,box}=f;
+        f.asVia={...copperSubject(via,parent,"via",at,true,span),id,obj,label,ck,core,radius,box};
+      }});
     }
     function silk(item,layer,owner,parent,label){
       const C=WaffleGeometryCurves, width=Math.max(0,item.width||0), r=width/2;
@@ -2435,7 +2460,7 @@ globalThis.WaffleRules = (() => {
       }
       else if(kind==="part") {
         const fp=A.placedFootprint(defs,item,doc);
-        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length,"pad",p);});
+        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)(p.kind==="via"&&!physical?componentVia:copper)({...p,kind:"pad"},item,n,pads.length,"pad",p);});
         if(holesOnly)continue;
         // Each shape with the net its copper has, so other nets keep their clearance from a net tie's bridge and from a
         // pad's own tab.
@@ -2534,10 +2559,10 @@ globalThis.WaffleRules = (() => {
     return {features,unavailable};
   }
   // Authoring checks use the rules' mask expansion rather than output-job defaults.
-  function legendMaskCheck(doc,defs,R,ink,flag,notes){
+  function legendMaskCheck(doc,defs,R,ink,flag,notes,skip){
     if(!ink.length)return 0;
     const M=globalThis.WaffleMaskOpenings,PCB=globalThis.WafflePCBAppearance;
-    if(!M||!PCB){notes.push("Legend-to-mask clearance needs the solder mask openings module.");return 0;}
+    if(!M||!PCB){skip("silkToMask","Legend-to-mask clearance needs the solder mask openings module");return 0;}
     const policy={maskExpansion:DEFAULT_SOLDER},openings=[],regions=WaffleLayers.regionsOf(doc),growth=coverlayGrowth(R);
     let maxExpansion=0;
     function padFeature(subject,profile){
@@ -2686,16 +2711,16 @@ globalThis.WaffleRules = (() => {
   /** @param {(rule: any) => boolean} [keep] the rules to look at (default all) */
   function emptyScopes(doc,defs,R,geo,keep=()=>true,legend=noLegend()){
     const lists=scopeObjects(doc,defs,R.set,geo,legend),seen=new Map(),out=[];
-    const matches=s=>{
-      const k=JSON.stringify(s);if(seen.has(k))return seen.get(k);
+    const matches=(s,read)=>{
+      const k=(read?"clearance ":"")+JSON.stringify(s);if(seen.has(k))return seen.get(k);
       const m=R.matcher(s);let hit=false;
-      outer:for(const L of lists)for(const o of L)if(m(o)){hit=true;break outer;}
+      outer:for(const L of lists)for(const o of L)if(m(read?read(o):o)){hit=true;break outer;}
       seen.set(k,hit);return hit;
     };
     for(const r of R.set.list){
       if(!keep(r))continue;
       for(const which of ["scope","scope2"]){const s=r[which];if(allScope(s)||R.diagnostics.some(d=>d.ruleId===r.id&&d.side===which))continue;
-        if(!matches(s))out.push({id:r.id,name:r.name,type:r.type,which,query:scopeQuery(s),enabled:r.enabled});}
+        if(!matches(s,r.type==="clearance"?clearanceSubject:null))out.push({id:r.id,name:r.name,type:r.type,which,query:scopeQuery(s),enabled:r.enabled});}
     }
     return out;
   }
@@ -2755,12 +2780,20 @@ globalThis.WaffleRules = (() => {
   // (bridge): marked where its two objects meet when they touch (at), else at each object. Its nets
   // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
   function shortFlags(R,conn,flag){
-    for(const s of conn.shorts){
+    const emit=(s,nets,from,to,fromId,toId,fromLabel,toLabel,bridge)=>{
       let rule=null;
-      for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-      if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,
-        detail:"Short circuit between nets "+s.nets.join(", ")+(s.bridge?" through copper of no net":""),at:s.at||s.from,otherAt:s.at||s.to,
-        subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
+      for(const r of R.byType.short){if(nets.some(a=>nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
+      if(rule&&!rule.allowed)flag(rule,{id:fromId,otherId:toId,title:bridge?fromLabel+" (no net)":fromLabel+" ↔ "+toLabel,
+        detail:"Short circuit between nets "+nets.join(", ")+(bridge?" through copper of no net":""),at:s.at||from,otherAt:s.at||to,
+        subject:{nets,...(s.island?{island:s.island}:null),...(bridge?{bridge:true}:null)}});
+    };
+    for(const s of conn.shorts){
+      // Poured-copper shorts are reported by WaffleDRCPours (drc-pours.js); any non-pour bridge sub-run still reports its own nets.
+      if(s.poured){
+        if(s.solid)for(const sub of s.solid)emit(s,sub.nets,sub.from,sub.from,sub.fromId,sub.fromId,sub.fromLabel,sub.fromLabel,true);
+        continue;
+      }
+      emit(s,s.nets,s.from,s.to,s.fromId,s.toId,s.fromLabel,s.toLabel,!!s.bridge);
     }
   }
   // An Un-Routed Net finding for each airwire of a net in netSet (every net without one), under the first
@@ -2939,9 +2972,14 @@ globalThis.WaffleRules = (() => {
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
   // stats.copperPending: the state of poured copper still waiting for verification: the same board can give another result later.
-  function drc(doc,defs,rules,options={}){
+  // It yields between groups of rule types and nowhere else; who runs the steps decides whether to pause or stop there.
+  const drc=(doc,defs,rules,options)=>drain(drcSteps(doc,defs,rules,options));
+  function drain(steps){let step;do step=steps.next();while(!step.done);return step.value;}
+  function* drcSteps(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
+    const explicitRules=rules!=null;
+    const copperRules=!options.project&&explicitRules&&rules!==source&&(Array.isArray(rules?.list)||Object.keys(rules?.nets||{}).length>0||rules?.defaults?.clearance!==.2)?rules:undefined;
     validate(rules??=options.compiled?.set??source??defaults(),{allowFuture:true,allowUnknown:true});
     const started=now(),set=options.compiled?.set??migrate(rules,options.legacyLabels),
       compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source,...(options.store&&{store:options.store})});
@@ -2958,7 +2996,7 @@ globalThis.WaffleRules = (() => {
     const begun=new Set(),withRules=options.tell?ORDER.filter(active).length:0;
     const begin=t=>{
       if(!active(t))return false;
-      if(options.tell&&!begun.has(t)){options.tell({index:begun.size,total:withRules,label:TYPES[t].label});begun.add(t);}
+      if(options.tell&&!begun.has(t)){options.tell({index:begun.size,total:withRules,label:TYPES[t].title});begun.add(t);}
       return true;
     };
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],unassessed=[],stats={candidates:0};
@@ -2991,6 +3029,7 @@ globalThis.WaffleRules = (() => {
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
     const geo=options.geo??extract(extractDoc,defs,{project:options.project,stackKeys:options.stackKeys,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    yield;
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -3009,7 +3048,7 @@ globalThis.WaffleRules = (() => {
     for(const e of empty)notes.push(coverageNote(e));
     // i, j: where a and b stand in the list searched.
     const best=(map,key,v,a,b,i,j)=>{
-      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j};
+      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j,wall:a.wall||b.wall||a.exposed||b.exposed};
       if(!p||rank(place,p.place)<0)map.set(key,{...v,place});
     };
     const flagBest=found=>{for(const {r,place,...v} of found)flag(r,v);};
@@ -3040,24 +3079,48 @@ globalThis.WaffleRules = (() => {
           if(need>0&&!beyond(a.box,b.box,need))visit(a,b,i,j,r,need);
         },split);
       };
+      const F=geo.copper,found=new Map(),holeOf=h=>(h.backdrill?"Back-drill of ":"Hole of ")+h.label;
+      // On back-drilled layers the copper of the via's net is gone, so a back-drill is asked as no-net (as polygon pours
+      // ask it) and replaces the via's primary hole there.
+      const bdByObj=new Map();
+      for(const b of geo.bores)if(b.backdrill){let l=bdByObj.get(b.obj);if(!l)bdByObj.set(b.obj,l=[]);l.push(b.span);}
+      const inBackdrill=(h,c)=>{const bd=bdByObj.get(h.obj);if(!bd)return false;const lo=Math.max(h.span[0],c.span[0]),hi=Math.min(h.span[1],c.span[1]);return bd.some(([a,b])=>a<=lo&&hi<=b);};
+      const boreAs=h=>h.backdrill?{...h,net:"",...(h.asVia&&{asVia:{...h.asVia,net:""}})}:h;
       if(pairedClearance){
-        const F=geo.copper,found=new Map();
         within(F,clearanceGap,(a,b)=>!(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b)),(a,b,i,j,r,need)=>{
           const least=R.least(need),g=pairGap(a,b,least);if(g.d+EPS>=least)return;
           best(found,pairKey(a.obj,b.obj),{r,...A.about(a,b),title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,subject:subjectNets(a,b),...((r.base??r).objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
-        // own pad or via is skipped). Only rules that set a hole cell check holes.
-        if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
-          within(F.concat(geo.holes),(r,a,b)=>(a==="hole")!==(b==="hole")&&clearanceLimit(r,a,b)||0,
-            (c,h)=>!(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c)),(c,h,i,j,r,need)=>{
+        // own pad or via is skipped), and bores against copper of every net. Only rules that set a hole cell check holes.
+        if((geo.holes.length||geo.bores.length)&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
+          within(F.concat(geo.holes,geo.bores.map(boreAs)),(r,a,b)=>(a==="hole")!==(b==="hole")&&clearanceLimit(r,a,b)||0,
+            (c,h)=>!(h.obj===c.obj||h.net===c.net&&h.backdrill===undefined||h.span[1]<c.span[0]||c.span[1]<h.span[0]||h.backdrill===undefined&&inBackdrill(h,c)||ties&&h.net&&ties.skip(h,c)),(c,h,i,j,r,need)=>{
             const least=R.least(need),g=pieceGap(h,c,least);if(g.d+EPS>=least)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},c,h,i,j);
+            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:holeOf(h)+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
+          // At a wall that no land covers its hole and its copper are one place: the greater of their two gaps is asked of it,
+          // once, and the hole's where they are equal.
+          for(const [key,v] of [...found])if(v.place.wall&&Number.isInteger(key)){
+            const hole=found.get(key+.5);
+            if(hole&&Math.abs(v.actual-hole.actual)<=EPS)found.delete(hole.required>=v.required?key:key+.5);
+          }
         }
-        // In board order, as the certificate store lists them.
-        flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
       }
+      // Copper across a bore is drilled away: a finding whatever its net, and without a hole cell as well.
+      if(geo.bores.length){
+        const crossed=new Map();
+        stats.candidates+=pairs(geo.bores.concat(F),0,(h,c,i,j)=>{
+          const key=pairKey(h.obj,c.obj)+.5;
+          if(h.obj===c.obj||h.span[1]<c.span[0]||c.span[1]<h.span[0]||found.has(key))return;
+          const g=pieceGap({...h,radius:h.radius-EPS},c,EPS);if(g.d>0)return;
+          const b=boreAs(h),r=R.clearanceRule(b,c)||CR[0];
+          best(crossed,key,{r,...A.about(h,c,"hole"),title:holeOf(h)+" ↔ "+c.label,what:"Hole clearance",actual:0,required:clearanceGap(r,"hole",c.ck),limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(b,c),kinds:["hole",c.ck]},h,c,i,j);
+        },geo.bores.length);
+        for(const [key,v] of crossed)found.set(key,v);
+      }
+      // In board order, as the certificate store lists them.
+      flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
       if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)poly(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons are kept for Altium round trips; polygon pours use their own clearance.");
       // Keep-outs (pcb-draw.js): copper touching a keep-out on a shared layer (poured copper: drc-pours.js).
       if(globalThis.WafflePCBDraw?.keepoutViolations)for(const v of WafflePCBDraw.keepoutViolations(doc,defs,{limit:Infinity}))flag(R.byType.clearance[0],{...v,limit:"min"});
@@ -3067,6 +3130,7 @@ globalThis.WaffleRules = (() => {
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
+    yield;
     // Said outright: a board whose objects have no Clearance rule looks clean.
     const loose=!options.legacyLabels&&!netSet&&(!only||only.has("clearance"))?looseObjects(R,geo.copper):null;
     if(loose)notes.push("No Clearance rule holds some "+looseText(loose.kinds)+" apart, for example "+loose.example.map(t=>t.label).join(" and ")+". Their spacing is not checked. Add a Clearance rule for all objects to check it.");
@@ -3181,11 +3245,12 @@ globalThis.WaffleRules = (() => {
     if(begin("componentHeight")){const PB=globalThis.WaffleSTEP&&WafflePartBody,ruleOf=part=>R.first("componentHeight",{id:part.id,item:part,kind:"part",component:part.ref,at:[part.x,part.y],layer:part.layer||"Top",box:[part.x,part.y,part.x,part.y]});
       if(PB)PB.drc(doc,defs,{ruleOf,least:R.least,most:R.most,flag,skip:(...a)=>skip("componentHeight",...a),project:options.project,live:mode==="online"});else skip("componentHeight","Height checks need the 3D geometry module (step-export.js)");}
     let copperReport;
+    yield;
     if(begin("modifiedPolygon")&&doc.items.some(i=>i.kind==="polygon"&&!i.cutout)){
       const P=globalThis.WafflePolygonPour;
       if(!P)skip("modifiedPolygon","Modified Polygon checks need the polygon pour module");
       else{
-        copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
+        copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project,...(copperRules?{rules:copperRules}:null)});
         if(copperReport.state==="pending"||copperReport.state==="unknown"){
           stats.copperPending=copperReport.state;
           notes.push("Modified Polygon checks are waiting for copper verification.");
@@ -3232,7 +3297,7 @@ globalThis.WaffleRules = (() => {
       if(!outlineInk&&legend.unavailable)notes.push(legend.unavailable+(legend.unavailable===1?" overlay text object":" overlay text objects")+" had missing or substituted glyph geometry.");
       // The earlier mask pass owns linework even when outline clearance needs all overlay ink.
       const text=outlineInk?legend.features.filter(f=>f.kind==="text"):legend.features;
-      stats.candidates+=legendMaskCheck(doc,defs,R,text,flag,notes);
+      stats.candidates+=legendMaskCheck(doc,defs,R,text,flag,notes,skip);
     }
     if(begin("silkToSilk")&&geo.silk.length){
       const reach=Math.max(...R.byType.silkToSilk.map(r=>r.gap)),found=new Map(),owners=new Map();
@@ -3249,7 +3314,7 @@ globalThis.WaffleRules = (() => {
       let conn=null;
       const connDoc=netSet&&active("unrouted")&&!active("short")?getNetDoc():doc;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
-      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
+      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(copperRules?{rules:copperRules}:null),...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)skip("short","Short-circuit and un-routed net checks need the board connectivity module");
       else{
@@ -3258,6 +3323,7 @@ globalThis.WaffleRules = (() => {
         if(active("unrouted"))unroutedFlags(R,conn,flag,netSet);
       }
     }
+    yield;
     // Return path vias (via-fence.js): layer-changing signal vias need a reference via nearby.
     if(begin("returnPathVia")){
       const F=globalThis.WaffleViaFence;
@@ -3285,7 +3351,8 @@ globalThis.WaffleRules = (() => {
     const clears=begin("componentClearance"),enclosureRow=!clears&&!boxed?null:C3?C3.drc(doc,defs,{rules:clears?R.byType.componentClearance:[],least:R.least,flag,tallies,notes,stats,skip:(...a)=>skip("componentClearance",...a),project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress}):
       skip("componentClearance","Component clearance checks need the 3D collision module (collision-3d.js)");
     if(begin("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,off("clearance")?null:pairNeed);
-    if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});else {const type=["width","diffPairsRouting"].find(t=>R.byType[t].some(r=>r.impedanceProfile));if(type)skip(type,"Impedance profile checks need the impedance check module (impedance-checks.js)");}}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    yield;
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
     if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
@@ -3307,33 +3374,36 @@ globalThis.WaffleRules = (() => {
       else{
         // A caller's intervening callbacks can change the board or project.
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
-        const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
+        const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project,...(copperRules?{rules:copperRules}:null)});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}
-        else{
+        if(checked.state==="current"||checked.state==="stale"){
           // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
           // these; options.thermalsBy (a Map): each checked polygon's findings.
           const regions=new Map(),only=options.thermalPolygons,memo=P.padMemo();let cx=null;
-          for(const g of WaffleCopper.regions(doc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
-          const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
-          // (in pour order, as thermals() walks the board's polygons)
-          const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
-          for(const [,polygon] of order){
-            cx??=P.connectContext(doc,defs,{project:options.project,compiled});
-            if(cx.unknown){notes.push("Thermal relief connections were not checked: "+cx.unknown.message);break;}
-            const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
-            for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
-              const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
-              if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-                detail:"Starved thermal: "+t.connected+" of "+t.entries+(t.entries===1?" relief spoke":" relief spokes")+" connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries,subject:subjectNets(t)});
+          for(const g of WaffleCopper.currentRegions(checked))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          if(regions.size){
+            const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
+            // (in pour order, as thermals() walks the board's polygons)
+            const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
+            for(const [,polygon] of order){
+              cx??=P.connectContext(doc,defs,{project:options.project,compiled});
+              if(cx.unknown){notes.push("Thermal relief connections were not checked: "+cx.unknown.message);break;}
+              const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
+              for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
+                const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
+                if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
+                  detail:"Starved thermal: "+t.connected+" of "+t.entries+(t.entries===1?" relief spoke":" relief spokes")+" connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries,subject:subjectNets(t)});
+              }
+              options.thermalsBy?.set(polygon.id,violations.slice(start));
             }
-            options.thermalsBy?.set(polygon.id,violations.slice(start));
           }
         }
-        if(options.thermalsBy)options.thermalsBy.state=checked.state;
+        if(options.thermalsBy){options.thermalsBy.state=checked.state;options.thermalsBy.owners=checked.owners;}
       }
     }
+    yield;
     // All matched paths in this pass use the same per-net copper and pad graphs.
     const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
     const L=globalThis.WaffleLength;
@@ -3365,7 +3435,7 @@ globalThis.WaffleRules = (() => {
     if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes,filterNets:netSet});else skip("length","xSignal rules need the xSignals module (xsignals.js)");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else skip("routingTopology","Routing topology checks need the topology module (topology.js)");}
-    if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else skip("parallelSegment","Parallel segment checks need the parallel segment module (parallel-segment.js)");}
+    if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes,scopeDoc})||0;else skip("parallelSegment","Parallel segment checks need the parallel segment module (parallel-segment.js)");}
     if(begin("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,most:R.most,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else skip("returnPath","Return path checks need the return path module (return-path.js)");}
     if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+(geo.unassigned===1?" copper object without a net was ":" copper objects without a net were ")+(pairedClearance?"checked for clearance against copper of a net"+(geo.unassigned===1?".":", not against each other."):"not checked for clearance."));
     if(geo.excluded){
@@ -3418,7 +3488,8 @@ globalThis.WaffleRules = (() => {
     const C=geo.copper;
     const reach=Math.max(...R.byType.boardOutlineClearance.map(r=>r.gap)),found=new Map(),off=new Map();
     for(const c of C){
-      if(off.has(c.obj))continue;const at=c.at||c.core[0],out=edges.off(at);off.set(c.obj,out);
+      // (Once an object, but for a land beside its hole, and a wall no land covers: each may be off the board alone.)
+      if(off.get(c.obj)||off.has(c.obj)&&!c.exposed&&!c.wall)continue;const at=c.at||c.core[0],out=edges.off(at);off.set(c.obj,out);
       const r=out&&R.first("boardOutlineClearance",c);
       if(r?.gap>0)found.set(c.obj,{r,...A.about(c),title:c.label+out,what:"Board edge",actual:0,required:r.gap,limit:"min",at,subject:subjectNets(c)});
     }
@@ -3653,7 +3724,7 @@ globalThis.WaffleRules = (() => {
       const top=i.layer==="Bottom"?"Bottom":"Top";
       out.push({id:i.id,item:i,component:i.ref,kind:"part",layer:top,span:sideSpan(top),at:[i.x,i.y],box:[i.x,i.y,i.x,i.y]});
       const pads=A.placedFootprint(defs,i,doc)?.pads||[];
-      for(const p of pads)land(p.kind?p:{...p,kind:"pad"},i,"pad");
+      for(const p of pads){land(p.kind?p:{...p,kind:"pad"},i,"pad");if(p.kind==="via")land(p,i,"via");}
     }else land(i,null,i.kind==="polygon"?"polygon":i.kind==="label"||i.kind==="text"?"text":undefined);
     return out;
   }
@@ -4002,7 +4073,7 @@ globalThis.WaffleRules = (() => {
     return {update,touches,digest};
   }
   // A thread's copper features of a board, for its consumers (the certificate store, the pour clearance
-  // session): extract()'s copper and holes of one item, with {project, planeHoles: true}, made when they are
+  // session): extract()'s copper, holes and bores of one item, with {project, planeHoles: true}, made when they are
   // read. A consumer keeps the item's row (an edit gives a board mirror a new row) and what it needs of each
   // feature between checks, its box above all, and asks for the feature again: the same row under the same
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
@@ -4022,7 +4093,7 @@ globalThis.WaffleRules = (() => {
         let e=held.get(item);
         if(e)return e;
         const g=extract(doc,defs,{items:[item],project,planeHoles:true,silk:false,lists:false,stackKeys});
-        e={copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        e={copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE,bores:g.bores.length?g.bores:NONE};
         if(held.size>=FEATURE_ITEMS)held.clear();
         held.set(item,e);
         return e;
@@ -4031,11 +4102,11 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,landlessGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,wallGap,clearanceSubject,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,measuresBodies,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,checkBoardSteps,drcSteps,drain,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,measuresBodies,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,rulesReadingPours,pourChecks,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
@@ -4046,6 +4117,7 @@ globalThis.WaffleRules = (() => {
     // The Altium rule conversion (altium-rule-conversion.js) reads these too.
     MIL,TO_MM,TOPOLOGY,checkRule};
 })();
+WaffleKernelHost.provide("rulesEngine", globalThis.WaffleRules);
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model
 // (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js WaffleRules), CommonJS
 // loaders (tests, tools) load them here.

@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Rooms: board regions that hold a group of components, usually one channel of a
 // multichannel design (multichannel.js creates one per channel on Update Board).
 //
@@ -504,6 +506,9 @@ globalThis.WaffleRooms = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
+  WaffleKernelHost.when("model", W => W.registerValidator("rooms", {
+    document(d, {invalid}) { if (d.rooms != null) validate(d.rooms, invalid); }
+  }), "validator:rooms");
   return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, corners, partsInside, add, setPoints, remove, partPoints, itemPoints, within, roomCopper, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};
 })();

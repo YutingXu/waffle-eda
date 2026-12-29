@@ -43,6 +43,9 @@ require("../support/async-suite.cjs")(async () => {
     const realm = vm.createContext({WaffleDiagnostics: diagnostics,
       requestIdleCallback(fn) { const id = callbacks.size + 1; callbacks.set(id, fn); return id; },
       cancelIdleCallback(id) { callbacks.delete(id); }});
+    const hostSource = require("node:path").join(__dirname, "../../app/kernel/trace/kernel-host.js");
+    vm.runInContext(require("node:fs").readFileSync(hostSource, "utf8"), realm);
+    realm.WaffleKernelHost.provide("performance", () => diagnostics.performance);
     const source = require("node:path").join(__dirname, "../../app/kernel/runtime/idle.js");
     vm.runInContext(require("node:fs").readFileSync(source, "utf8"), realm);
     const native = realm.WaffleIdle, sample = diagnostics.startPerformance();

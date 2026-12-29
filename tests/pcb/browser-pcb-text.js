@@ -300,7 +300,7 @@ async function placedFields(){
   doc.outline=[[0,0],[60,0],[60,50],[0,50]];
   doc.items=[["pt","F1","LF",10,12,0,"Top"],["pb","L1","FL",42,28,90,"Bottom"]].map(([id,ref,value,x,y,angle,layer])=>({
     kind:"part",id,ref,value,x,y,angle,layer,showRef:false,def:lib.id,pinNets:{}}));
-  await h.replaceProject(p,{force:true});h.selectDocument(doc.id);WaffleUndoStore.record(p);
+  await h.replaceProject(p,{force:true});h.selectDocument(doc.id);WaffleJournal.record(p);
   const holder=document.createElement("div");holder.style.cssText="position:fixed;left:-4000px;top:0";document.body.append(holder);
   const surface=()=>{
     const canvas=document.createElement("canvas");holder.append(canvas);canvas.getBoundingClientRect=()=>({width:1000,height:570});
@@ -362,7 +362,7 @@ async function projectStrings(){
   const h=WaffleNavHost,doc=h.project().documents.find(d=>d.kind==="pcb");
   h.selectDocument(doc.id);
   // Give the retained views a committed baseline before asking for precise edit damage.
-  WaffleUndoStore.record(h.project());
+  WaffleJournal.record(h.project());
   const width=1600,height=200,scale=48,opts={grid:false,origin:false,showUnrouted:false,layer:"Bottom silk",layerMode:"single"};
   const holder=document.createElement("div");holder.style.cssText="position:fixed;left:-4000px;top:0";document.body.append(holder);
   function surface(){

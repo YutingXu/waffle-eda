@@ -49,7 +49,6 @@ MANUAL = {
     "tests/motion/browser.cjs": CHANNEL,
     "tests/motion/clock-bench.cjs": "measures the frame dispatcher at 60 and 120 Hz; budgets nothing",
     "tests/motion/policy-browser.cjs": CHANNEL,
-    "tests/notebook/browser-butter-slides-ui.js": "intermittent: the keyboard slide reorder timed out in 1 of 4 runs; wire it once that is fixed",
     "tests/notebook/browser-calculation-sheet.js": CHANNEL,
     "tests/notebook/browser-datasheets.js": CHANNEL,
     "tests/notebook/browser-math.js": CHANNEL,
@@ -69,6 +68,7 @@ MANUAL = {
     "tests/real-history/": "compares pinned public Git histories that tests/real-history/fetch.py prepares",
     "tests/real-repos/": "clones public design repositories",
     "tests/schematic/sch-wiring-interop.py": "needs olefile (through tests/formats/altium-copy-interop.py)",
+    "tests/workers/browser-disk-refill.js": CHANNEL,
 }
 
 PATH = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+|[\w.@-]+\.(?:py|cjs|js|mjs|sh|ps1|json)\b")

@@ -139,7 +139,7 @@ STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_ne
 STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
-STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
+STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "extract_parasitics", "emc_screen", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
 # The checks a pipeline reports under verification, each with the count of its blocking findings (errors).
 CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lambda r: r["counts"]["Fatal"] + r["counts"]["Error"],
                 "dfm_check": lambda r: r["errors"], "check": lambda r: r["counts"]["fatal"] + r["counts"]["error"]}
@@ -176,7 +176,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting", "teardrops", "channels", "dynamic-symbol")  # the last three follow an edit
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -582,22 +582,47 @@ class Automation:
              "counts covers the whole board; with nets, matching_counts covers those nets alone." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
         tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
-             dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
+             dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
                       "net": STRING, "voltage": {"type": "number", "minimum": -1000, "maximum": 1000},
                       "source": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}}},
                       "loads": {"type": "array", "maxItems": 256, "items": {"type": "object", "additionalProperties": False, "required": ["ref", "current"], "properties": {
                           "ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}, "current": {"type": "number", "minimum": 0, "maximum": 1000},
                           "mode": {"enum": ["total", "per-pin"]}}}},
                       "return_net": STRING, "max_drop_pct": {"type": "number", "minimum": 0, "maximum": 100},
-                      "max_density": {"type": "number", "minimum": 0}, "via_current": {"type": ["number", "null"], "minimum": 0}}}},
+                      "max_density": {"type": "number", "minimum": 0}, "via_current": {"type": ["number", "null"], "minimum": 0},
+                      "upstream": {"oneOf": [{"enum": ["none"]}, {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
+                          "net": STRING, "ref": STRING, "topology": {"enum": ["buck", "boost", "ldo"]},
+                          "efficiency": {"type": "number", "minimum": 0.05, "maximum": 1}, "iq": {"type": "number", "minimum": 0, "maximum": 10}}}]}}}},
+                  multi_stage=BOOL, auto_upstream=BOOL,
                   temperature={"type": "number", "minimum": -55, "maximum": 250}, plating_um={"type": "number", "minimum": 1, "maximum": 200},
                   pitch={"type": "number", "minimum": 0.005, "maximum": 10}, max_cells={"type": "integer", "minimum": 10000, "maximum": 20000000},
                   max_vias={"type": "integer", "minimum": 0, "maximum": 5000}))
-        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Read-only.",
+        tool("extract_parasitics", "PEEC Layout Parasitics Extractor (Tools > PEEC layout parasitics): extracts pad-to-pad and switching-loop DC resistance R_dc (tracks, vias, zones) and Grover/Rosa 3D filament partial self & mutual inductance (L_ii, M_ij, k_ij), computes total switching loop inductance L_loop = sum(L_i) + sum(s_i s_j M_ij), and emits a ready-to-simulate SPICE .subckt with R, L, and K mutual coupling cards. Read-only.",
+             dict(document_id=DOC, net=STRING, nets=NAMES, return_net=STRING,
+                  from_terminal={"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                  to_terminal={"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                  legs={"type": "array", "maxItems": 16, "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {
+                      "net": STRING,
+                      "from": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                      "to": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}}}}},
+                  temperature={"type": "number", "minimum": -55, "maximum": 250},
+                  plating_um={"type": "number", "minimum": 1, "maximum": 200},
+                  k_min={"type": "number", "minimum": 0, "maximum": 0.99},
+                  subckt_name=STRING, include_zones=BOOL,
+                  max_segments={"type": "integer", "minimum": 1, "maximum": 400},
+                  max_couplings={"type": "integer", "minimum": 0, "maximum": 2000}))
+        tool("emc_screen", "EMC Geometric Screening (Tools > EMC geometric screening): runs 8 quantitative geometric EMC checks directly on PCB copper: (1) plane_split_crossing, (2) switching_loop_area, (3) return_via_stitching, (4) decoupling_proximity, (5) board_edge_setback, (6) parallel_crosstalk, (7) isolation_barrier (reusing IEC 62368-1 creepage tables), and (8) stubs_and_islands. Returns scored findings with exact (x, y) coordinates, layer, item IDs, measured value vs limit, severity, and fix recommendation. Read-only.",
+             dict(document_id=DOC,
+                  checks={"type": "array", "items": {"enum": ["plane_split_crossing", "switching_loop_area", "return_via_stitching", "decoupling_proximity", "board_edge_setback", "parallel_crosstalk", "isolation_barrier", "stubs_and_islands"]}, "maxItems": 8},
+                  switching_nets=NAMES, victim_nets=NAMES, primary_nets=NAMES, secondary_nets=NAMES,
+                  thresholds={"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+                  max_findings={"type": "integer", "minimum": 1, "maximum": 1000}))
+        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator; optional spice_losses from SPICE switching-loss integration without mutating design files) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Read-only.",
              dict(document_id=DOC, ambient={"type": "number", "minimum": -55, "maximum": 200}, air={"enum": ["natural", "forced-1", "forced-3", "forced-5"]},
                   h_top={"type": "number", "minimum": 0.1, "maximum": 100000}, h_bottom={"type": "number", "minimum": 0.1, "maximum": 100000},
                   edge={"enum": ["adiabatic", "convective", "fixed"]}, include_pdn=BOOL,
                   power={"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 10000}, "description": "Watts by designator; overrides the part parameters."},
+                  spice_losses={"type": ["object", "array"], "description": "SPICE steady-state switching losses ({window, losses:[{ref, powerW, ...}]}, array of {ref, powerW}, or {ref: watts}); overrides part Power Dissipation without mutating design files."},
                   heatsinks={"type": "array", "maxItems": 32, "items": {"type": "object", "additionalProperties": False, "required": ["box"], "properties": {
                       "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] mm"}, "side": {"enum": ["top", "bottom"]},
                       "mode": {"enum": ["h", "fixed"]}, "h": {"type": "number", "minimum": 0, "maximum": 1000000}, "rise": {"type": "number", "minimum": -100, "maximum": 500}}}},
@@ -1076,7 +1101,8 @@ class Automation:
                   mode=ai_mode, source_sha256=SHA), (), "edit")
         tool("run_script", "Run script code headlessly against a copy of the project in a fresh, isolated JavaScript context with a time limit. "
              "The code is the body of an async function receiving api (WaffleAPI v1), console and args; edits made through api.transaction are proposed. "
-             "Returns the log and the returned value.",
+             "What hangs on an edited object follows in the same transaction (attached dimensions, teardrops, linked channels, dynamic connectors). "
+             "Returns the log, the returned value and, under untrusted_design_text, notes of what followed.",
              dict(code={"type": "string", "minLength": 1, "maxLength": 200000}, args={"type": ["object", "array", "string", "number", "boolean", "null"]},
                   timeout_ms={"type": "integer", "minimum": 100, "maximum": 60000}, **edit), ["code"], "edit")
         tool("list_translators", "List the design translators shared by the editor, command line and MCP. Shows format IDs, filename extensions and supported directions. "
@@ -1221,7 +1247,7 @@ class Automation:
              [needs("rect", "points", "contour", "cutouts", "corners")], "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
-             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
+             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and removing rooms whose channel is gone is opt-in (remove_rooms); neither touches locked ones. "
              "direction schematic back-annotates designators, comments and footprints from the board. dry_run validates on a copy and changes nothing."
              " Nets are removed or renamed only when every pad on them was compared. Ambiguous component identities hold the entire ECO. "
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
@@ -1233,7 +1259,7 @@ class Automation:
                                           "uniqueItems": True, "description": "Schematic sheet ID or name, or a list of them, each with the sheets below it, or * for "
                                                                               "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
                                                                               "The result's scope is * or the sheet IDs compared; stored_scope is what the board keeps after the call."},
-                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
+                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, remove_rooms=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},
                                      "stamp": {"type": "string"}, "targetStamp": {"type": "string"},
@@ -1626,7 +1652,9 @@ class Automation:
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
-            head, _ = runner.headless("load", {"digest": server.digest}, src, timeout=120, memory=4 << 30)
+            # Copper that an earlier build of Waffle signed is asked for before the first edit (headless.js look).
+            modules = ("polygon-pour", "length") if re.search(rb'"inputs": ?"5:|"pourSignatureVersion": ?[45]\b', src) else ()
+            head, _ = runner.headless("load", {"digest": server.digest}, src, modules=modules, timeout=120, memory=4 << 30)
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)
             self.loaded_models = models
@@ -1638,7 +1666,7 @@ class Automation:
     # Every in-process call runs under the JavaScriptCore watchdog: a time limit per call and a
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
-    SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
+    SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "extract_parasitics": 120, "emc_screen": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
                 "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
                 "export": 180, "folder_project": 180, "extension": 120}
 
@@ -1681,6 +1709,10 @@ class Automation:
             for ref, text in self.server.folder.shapes(head["modelsWanted"]):
                 runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
             head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
+            # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
+            told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
+            told["notes"] = [*(told.get("notes") or []), *notes]
         return refused(head), raw
 
     # ------------------------------------------------------------ dispatch
@@ -1958,7 +1990,7 @@ class Automation:
         path = publish_proposal(self.server.path.parent, prefix, data)
         return {"changes": head["ops"], "proposal_file": str(path), "proposal_version": head["version"], "bytes": len(data),
                 "sha256": _hash(data), "source_sha256": self.loaded[0], "edits": head["summary"],
-                "review": "In Waffle, open Project → AI integration → Review proposal.", **({"warnings": head["warnings"]} if head.get("warnings") else {})}
+                "review": "In Waffle, open Project → AI integration → Review proposal."}
 
     def write_project(self, tool, summary):
         if not self.allow_write:
@@ -2007,7 +2039,7 @@ class Automation:
                             folder.remove_if_same(pending.name, staged)
                     raise
                 self.loaded = None
-                warnings = list(head.get("warnings") or [])
+                warnings = []
                 backup = pending.with_name("backup-" + pending.name.removeprefix(".pending-"))
                 try:
                     folder.install_new(pending.name, backup.name)
@@ -2248,16 +2280,27 @@ class Automation:
         return dict(result, untrusted_design_text={"waivers": marked}, file_revision=self.server.digest)
 
     def tool_via_stub_report(self, a):
-        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
+        return dict(self.js("via_stubs", a, modules=("stackup", "pcb-pours", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_pdn_analyze(self, a):
-        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "pdn"))[0], file_revision=self.server.digest)
+        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "polygon-pour", "pdn"))[0], file_revision=self.server.digest)
+
+    def tool_extract_parasitics(self, a):
+        args = dict(a)
+        if "from_terminal" in args:
+            args["from"] = args.pop("from_terminal")
+        if "to_terminal" in args:
+            args["to"] = args.pop("to_terminal")
+        return dict(self.js("extract_parasitics", args, modules=("stackup", "peec"))[0], file_revision=self.server.digest)
+
+    def tool_emc_screen(self, a):
+        return dict(self.js("emc_screen", a, modules=("stackup", "pcb-pours", "board-shape", "net-intent", "creepage", "emc"))[0], file_revision=self.server.digest)
 
     def tool_thermal_map(self, a):
-        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
+        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "polygon-pour", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
 
     def tool_current_capacity_check(self, a):
-        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
+        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "polygon-pour", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
 
     def tool_signals(self, a):
         preview = a.get("mode") == "plan"
@@ -2287,17 +2330,17 @@ class Automation:
     def tool_impedance_plan(self, a):
         if not any(a.get(k) for k in ("spec", "profile", "signal", "tag")):
             raise ValueError("impedance_plan needs a spec or a profile (or a signal or tag with an impedance).")
-        modules = ("stackup", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
+        modules = ("stackup", "pcb-pours", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
         return dict(self.js("impedance_plan", a, modules=modules)[0], untrusted_design_text=True, file_revision=self.server.digest)
 
     def tool_field_solve(self, a):
-        return dict(self.js("field_solve", a, modules=("stackup", "impedance", "field-solver"))[0], file_revision=self.server.digest)
+        return dict(self.js("field_solve", a, modules=("stackup", "pcb-pours", "impedance", "field-solver"))[0], file_revision=self.server.digest)
 
     def tool_si_simulate(self, a):
-        return dict(self.js("si_simulate", a, modules=("stackup", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_simulate", a, modules=("stackup", "pcb-pours", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
 
     def tool_si_analysis(self, a):
-        return dict(self.js("si_analysis", a, modules=("stackup", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_analysis", a, modules=("stackup", "pcb-pours", "polygon-pour", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
 
     def tool_stress_check(self, a):
         return dict(self.js("stress_check", a, modules=("variants", "hierarchy", "stress"))[0], file_revision=self.server.digest)
@@ -2337,7 +2380,7 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-    DFM_MODULES = ("dfm", "panel", "output-jobs")
+    DFM_MODULES = ("dfm", "panel", "output-jobs", "polygon-pour")
 
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
@@ -2346,9 +2389,9 @@ class Automation:
     def tool_list_notebook(self, a):
         import extensions as EXT
         from board_runner import MODULES
-        needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
-        readers = {"WaffleCalculations": "calculations", "WaffleSheetWidgets": "sheet-widgets", "WaffleTableVisual": "table-visual", "WaffleMarkup": "review-notes-model"}
-        modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
+        kinds = self.js("notebook_modules", a, modules=("notebook",))[0]["kinds"]
+        readers = {"calculation": "calculations", "widget": "sheet-widgets", "table": "table-visual", "markup": "review-notes-model"}
+        modules = ("notebook",) + tuple(readers[kind] for kind in kinds if readers.get(kind) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
         ext_items = result.pop("ext_items", ())
         if ext_items:
@@ -3160,7 +3203,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "teardrops", "stackup", "board-shape-core"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -3185,13 +3228,13 @@ class Automation:
         return self.edited(tool, a, result)
 
     def tool_propose_placement(self, a):
-        return self.planned("propose_placement", "autoplace", ("autoplace", "teardrops"), a)
+        return self.planned("propose_placement", "autoplace", ("autoplace",), a)
 
     def tool_propose_routing(self, a):
         return self.planned("propose_routing", "route_plan", ("route-planner",), a)
 
     def tool_place_support_components(self, a):
-        return self.planned("place_support_components", "support_place", ("support-placement", "teardrops"), a)
+        return self.planned("place_support_components", "support_place", ("support-placement",), a)
 
     def tool_propose_planes(self, a):
         return self.planned("propose_planes", "plane_plan", ("plane-planner",), a)
@@ -3214,6 +3257,8 @@ class Automation:
             raise ToolError(invalid, "tool_failed")
         refused(result)
         result["ms"] = round((time.perf_counter() - started) * 1000)
+        if notes := result.pop("notes", None):  # what followed its edits: design text
+            result["untrusted_design_text"] = {"notes": notes}
         if "unchanged" in result:
             unchanged = result.pop("unchanged")
             transactions = result.get("transactions")

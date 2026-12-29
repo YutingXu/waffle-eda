@@ -7,7 +7,7 @@ const {appFile} = require("./app-source-paths.cjs");
 module.exports = function installFolderWorker() {
   const pool = globalThis.WaffleWorkerPool, live = new Set();
   globalThis.WaffleWorkerPool = {...pool, script(name) {
-    if (name !== "kernel/format2/folder-project-worker.js") return pool.script(name);
+    if (name !== "shell/loader-workers/folder-project-worker.js") return pool.script(name);
     const thread = new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{folder:path.dirname(appFile("folder-project-worker.js")),source:'importScripts("folder-project-worker.js");'}});
     live.add(thread);
     const jobs = new Set();

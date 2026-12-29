@@ -66,7 +66,7 @@ globalThis.WafflePartModels = (() => {
     for (const {key, bytes} of rows) if (bytes && !kept.has(key)) {
       let own;
       try { own = {stepText: new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes)}; }
-      catch { own = {zlib: G.WaffleImportFormats.stepZlib(bytes)}; } // silent: probe. The text is not UTF-8, so its bytes are kept as they are.
+      catch { own = {zlib: G.WaffleZip.stepZlib(bytes)}; } // silent: probe. The text is not UTF-8, so its bytes are kept as they are.
       kept.set(key, own);
     }
   }

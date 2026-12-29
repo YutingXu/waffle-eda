@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "undo-store", "folder-project", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "altium-rule-conversion", "polygon-pour", "router", "autorouter",
-  "fanout", "pcb-import", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fanout", "pcb-import", "zip", "fab-outputs", "proposal", "atrium-api"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const A = Waffle, S = WaffleBoardShape, C = WaffleConnectivity, R = WaffleRules, P = WafflePolygonPour;
 const defs = new Map();
@@ -33,7 +33,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 // ---- Undo, Redo and a folder's file: the shape answers for the outline the board has now ---------
 // Undo writes the earlier points into the outline's own list. Every edit, then every pair, against a parsed copy.
 {
-  const U = globalThis.WaffleUndoStore, ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
   const reshape = (doc, contour, cutouts) => S.apply(doc, {contour, cutouts}, "test"), poly = points => S.fromPolygon(points).contour;
   const edits = {
     corner: d => reshape(d, poly([[0, 0], [40, 0], [44, 33], [0, 30]]), d.boardShape.cutouts),
@@ -51,11 +51,11 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     reshape(doc, poly(outline), [ring(15, 10, 25, 20)]);
     if (!signed) delete doc.boardShape.sig;
     U.reset();
-    const mark = () => U.mark(project, {current: "x"}), go = n => { U.jump(history, future, mark(), n); U.touch(project, undefined, true); U.sync(); };
+    const mark = () => U.mark(project, {current: "x"}), go = n => { U.jump(history, future, mark(), n); J.touch(project, undefined, true); J.sync(); };
     mark(); U.prime();
     for (const name of runs) {
       const before = mark();
-      edits[name](doc); U.checkpoint(history, future, before, name); U.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
+      edits[name](doc); U.checkpoint(history, future, before, name); J.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
       answers(doc);
     }
     for (const n of [...runs.map(() => -1), ...runs.map(() => 1), -1]) {
@@ -70,6 +70,75 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     const file = JSON.parse(JSON.stringify(doc)); edits[name](file);
     WaffleFolderProject.update(doc, JSON.parse(JSON.stringify(file)));
     assert.equal(answers(doc), answers(file), `${name}: read from the folder again`);
+  }
+}
+
+// ---- an outline given as points alone keeps the cutouts, and a proposal's shape is read anew ------
+{
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, copy = v => JSON.parse(JSON.stringify(v)), ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
+  const wide = [[0, 0], [50, 0], [50, 35], [0, 35]], answers = d => JSON.stringify([!!S.fresh(d), S.holes(d), S.current(d)]);
+  const open = () => {
+    const h = WaffleAPI.headless({...A.project("Script", []), documents: [board()]}, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+    const live = () => h.project.documents[0];
+    answers(live());
+    return {h, live, set: (points, id = live().id) => h.api.transaction("Outline", tx => tx.setDocument(id, {outline: points}))};
+  };
+  {
+    const {h, live, set} = open(), cutouts = copy(live().boardShape.cutouts), holes = copy(S.holes(live()));
+    assert.ok(set(wide).applied);
+    assert.deepEqual(live().outline, wide);
+    assert.deepEqual(live().boardShape.cutouts, cutouts, "a script's outline keeps the cutouts");
+    assert.deepEqual(S.holes(live()), holes);
+    assert.equal(answers(live()), answers(copy(live())));
+    const before = JSON.stringify(h.project);
+    for (const [points, why] of [[[[0, 0], [12, 0], [12, 30], [0, 30]], /Operation 1 .*outside the board/], [[[0, 0], [20, 0], [20, 30], [0, 30]], /the outline and cutout 1 would cross or touch/i]]) {
+      assert.throws(() => set(points), why);
+      assert.equal(JSON.stringify(h.project), before, "a refused outline changes nothing");
+    }
+    assert.ok(set([]).applied);
+    assert.deepEqual([live().outline, live().boardShape], [[], undefined], "no outline leaves no board to cut");
+  }
+  { // The points a board has already keep its arcs, and other points of a board without cutouts replace its shape.
+    const {live, set} = open(), rounded = {contour: [S.line([0, 0], [40, 0]), S.line([40, 0], [40, 25]), S.arc([35, 25], 5, 0, -90, false), S.line([35, 30], [0, 30]), S.line([0, 30], [0, 0])], cutouts: []};
+    S.apply(live(), rounded, "test");
+    const shape = JSON.stringify(live().boardShape);
+    set(copy(live().outline));
+    assert.equal(JSON.stringify(live().boardShape), shape);
+    assert.ok(set(wide).applied);
+    assert.deepEqual([live().outline, live().boardShape], [wide, undefined]);
+  }
+  // A proposal sets the fields of a shape one by one.
+  for (const [name, points, cutouts] of [["cutout moved", outline, [ring(17, 10, 27, 20)]], ["cutout added", outline, [ring(15, 10, 25, 20), ring(30, 10, 34, 14)]], ["both", wide, [ring(30, 10, 34, 14)]]]) {
+    const project = {...A.project("Proposal", []), documents: [board()]}, doc = project.documents[0], next = copy(project), history = [], future = [];
+    S.apply(next.documents[0], {contour: S.fromPolygon(points).contour, cutouts}, "test");
+    U.reset();
+    const mark = () => U.mark(project, {current: "x"}), before = mark();
+    U.prime(); answers(doc);
+    WaffleProposal.apply(project, WaffleProposal.build(copy(project), next, {tool: "test"}).proposal);
+    U.checkpoint(history, future, before, name); J.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
+    assert.equal(answers(doc), answers(next.documents[0]), name + ": applied");
+    for (const n of [-1, 1]) {
+      U.jump(history, future, mark(), n); J.touch(project, undefined, true); J.sync();
+      assert.equal(answers(doc), answers(copy(doc)), `${name}: ${n < 0 ? "Undo" : "Redo"}`);
+    }
+    U.reset();
+  }
+  if (process.versions?.node) {
+    // Minimal Node callers that load model + proposal + atrium-api without board-shape-core can still set an outline.
+    const {spawnSync} = require("node:child_process"), path = require("node:path");
+    const app = path.resolve(__dirname, "../../app");
+    const run = spawnSync(process.execPath, ["-e", `
+      const assert = require("node:assert/strict"), path = require("node:path"), app = process.argv[1];
+      require(path.join(app, "kernel/model/model.js"));
+      require(path.join(app, "kernel/transactions/proposal.js"));
+      require(path.join(app, "kernel/runtime/atrium-api.js"));
+      const p = Waffle.project("Minimal", []), d = p.documents.find(x => x.kind === "pcb");
+      const h = WaffleAPI.headless(p, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+      const wide = [[0, 0], [50, 0], [50, 35], [0, 35]];
+      assert.ok(h.api.transaction("Outline", tx => tx.setDocument(d.id, {outline: wide})).applied);
+      assert.deepEqual(h.project.documents.find(x => x.id === d.id).outline, wide);
+    `, app], {encoding: "utf8", timeout: 10000});
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
   }
 }
 

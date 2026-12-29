@@ -71,7 +71,7 @@ const defs = new Map();
   const ring = pts => { const b = new Uint8Array(4 + pts.length * 16), dv = new DataView(b.buffer); dv.setUint32(0, pts.length, true); pts.forEach((p, i) => { dv.setFloat64(4 + 16 * i, p[0] / .00000254, true); dv.setFloat64(12 + 16 * i, -p[1] / .00000254, true); }); return b; };
   const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let k = 0; for (const x of a) { o.set(x, k); k += x.length; } return o; };
   const b64 = u => { let s = ""; for (const c of u) s += String.fromCharCode(c); return btoa(s); };
-  if (globalThis.WafflePCBPours || (() => { try { require("../../app/packages/pcb-pours/pcb-pours.js"); return true; } catch { return false; } })()) {
+  if (globalThis.WafflePCBPours || (() => { try { require("../../app/kernel/geometry/pcb-pours.js"); return true; } catch { return false; } })()) {
     const data = b64(cat(ring([[0, 0], [60, 0], [60, 40], [0, 40]]), ring([[10, 4], [12, 4], [12, 6], [10, 6]])));
     const doc3 = board([track("t3", "P", "Top", .2, [[5, 5], [25, 5]])]);
     doc3.pcbDrawing = {pours: [{layer: "Inner 1", net: "GND", count: 2, data, bounds: [0, 0, 60, 40]}]};
@@ -571,8 +571,8 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
 {
   for (const m of ["undo-store", "edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), p = projectOf(doc), own = new Map();
-  const U = WaffleUndoStore;
-  U.reset(); U.touch(p); U.sync(p);
+  const U = WaffleUndoStore, J = WaffleJournal;
+  U.reset(); J.touch(p); J.sync(p);
   const compiled = R.compiled(doc, {defs: own, project: p});
   SI.analyzeNet(SI.context(doc, own, {project: p}), "SIG");
   assert.equal(R.compiled(doc, {defs: own, project: p}), compiled, "the context compiled the rules once more");

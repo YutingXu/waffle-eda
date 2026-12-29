@@ -298,6 +298,7 @@ globalThis.WaffleAutosave = (() => {
       host?.info?.(text);
       G.document && showWarning(text);
     }
+    const heldMove = () => !!host?.drag?.()?.before;
     const pause = urgent => urgent ? null : new Promise(r => idle(r));
     // Serialise in slices of about SLICE_MS between idle periods. Returns null when the project
     // changed meanwhile (the snapshot would mix two states); urgent runs in one go.
@@ -305,7 +306,7 @@ globalThis.WaffleAutosave = (() => {
       const owner = host.project?.(), rev = host.revision?.(), tasks = plan(p), parts = [];
       let i = 0;
       while (i < tasks.length) {
-        if (!urgent) { await pause(); if (host.project?.() !== owner || host.revision?.() !== rev) return null; }
+        if (!urgent) { await pause(); if (host.project?.() !== owner || host.revision?.() !== rev || heldMove()) return null; }
         const t0 = perf();
         while (i < tasks.length && (urgent || perf() - t0 < SLICE_MS)) parts.push(tasks[i++]());
         const d = perf() - t0; cost.serialize += d; cost.slice = Math.max(cost.slice, d);
@@ -329,7 +330,7 @@ globalThis.WaffleAutosave = (() => {
         cost.serialize += d; cost.slice = Math.max(cost.slice, d);
         if (done) break;
         await pause();
-        if (host.project?.() !== owner || host.revision?.() !== rev) return null;
+        if (host.project?.() !== owner || host.revision?.() !== rev || heldMove()) return null;
         t0 = perf();
       }
       t0 = perf();
@@ -382,9 +383,11 @@ globalThis.WaffleAutosave = (() => {
       if (!host || !host.project?.()?.documents) return null;
       const automatic = reason === "auto" || reason === "hidden";
       if (automatic && !pref("general.autosave", true)) return null;
+      // An explicit checkpoint or exit flush puts a held move back; automatic saves wait for its end.
+      if (!automatic) host.putMoveBack?.();
       const folder = host.folderProject?.();
       if (folder) return folder.flushDrafts();
-      if (host.importSession?.()) return G.WaffleForeignDrafts?.flush(host);
+      if (host.importSession?.()) return G.WaffleForeignDrafts?.flush(host, automatic);
       if (host.isStarter?.()) return null;
       if (saving) {
         if (!urgent) { again = true; state.pendingSeq++; return saving; }
@@ -413,6 +416,11 @@ globalThis.WaffleAutosave = (() => {
         let parts = null, p = null, s = null, generation, revision, dirty, name, imported;
         const S = await serializer();
         for (let attempt = 0; !parts; attempt++) {
+          if (!automatic) host.putMoveBack?.();
+          while (heldMove()) {
+            if (!host.afterWorkspaceGesture) { outcome = "cancelled"; return null; }
+            await host.afterWorkspaceGesture(() => {});
+          }
           // Loading the serializer or preparing an import can outlive File > Open or Save As.
           // A native folder projection contains only its visited owners.
           if (automatic && !pref("general.autosave", true)) { outcome = "cancelled"; return null; }
@@ -420,7 +428,7 @@ globalThis.WaffleAutosave = (() => {
           if (adopted || host.importSession?.()) {
             if (host.project() !== startProject) { startState.hadPending = true; startState.pendingSeq++; }
             timing?.end("cancelled"); timing = null;
-            return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host);
+            return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host, automatic);
           }
           if (host.project() !== startProject) {
             startState.hadPending = true; startState.pendingSeq++;
@@ -438,7 +446,7 @@ globalThis.WaffleAutosave = (() => {
               outcome = "cancelled";
               return null;
             }
-            if (imported && (host.project() !== p || (host.revision?.() ?? null) !== revision)) continue;
+            if (heldMove() || imported && (host.project() !== p || (host.revision?.() ?? null) !== revision)) continue;
             parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && G.WaffleImportReports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
           }
           catch (e) { warn("serialize", "Autosave couldn't serialise the project: " + e.message); return null; }
@@ -511,7 +519,7 @@ globalThis.WaffleAutosave = (() => {
       try { p = JSON.parse(json); } catch { throw invalid(); }
       if (!Array.isArray(p?.documents) || !p.documents.length || p.documents.some(d => !d || typeof d !== "object")) throw invalid();
       const L = G.WaffleLazy;
-      if (L) await L.need(L.validatorsFor(p));
+      if (L) await L.forProject(p);
       try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
     const openSlots = (excludeActive = false) => openSlotsExcluding(excludeActive ? state : null);
@@ -738,8 +746,8 @@ globalThis.WaffleAutosave = (() => {
     }
     const openBrowser = () => G.document ? shown(ui().then(U => U.browser(self, host))) : Promise.resolve(null);
     const openDiagnostics = () => G.document ? shown(ui({measure:false}).then(U => U.diagnostics(self, host))) : Promise.resolve(null);
-    const showWarning = text => { if (G.document?.body) ui().then(U => U.warning(self, host, text), () => {}); };
-    const hideWarning = () => G.WaffleRecover?.hideWarning();
+    const showWarning = text => { if (G.document?.body) ui().then(U => { if (warned && stats.error === text) U.warning(self, host, text, self); }, () => {}); };
+    const hideWarning = () => G.WaffleRecover?.hideWarning(self);
     function dismiss(id) {
       const v = readIndex();
       v.dismissedSnapshots = [...dismissals(v).filter(other => other !== id), id].slice(-32);

@@ -470,7 +470,8 @@ for(const side of [1,2]){
     ...["Top","Inner 1","Inner 2","Bottom"].map(layer=>({kind:"pad",id:layer,x:1.1,y:0,w:.15,h:.15,shape:"round",layer,net:"B"}))];
   const x=R.kit.extract(board,new Map());
   assert.equal(x.holes.length,1);
-  assert.deepEqual(x.copper.filter(p=>p.id==="th").map(p=>p.layer).sort(),["Bottom","Inner 1","Inner 2"]);
+  // (The outer face without a land has the wall of the plated drill.)
+  assert.deepEqual(x.copper.filter(p=>p.id==="th").map(p=>[p.layer,!!p.wall,p.radius]).sort(),[["Bottom",false,.5],["Inner 1",false,1],["Inner 2",false,1],["Top",true,.25]]);
   assert.deepEqual(R.drc(board,new Map(),rules,{types:["clearance"]}).violations.map(v=>v.id==="th"?v.otherId:v.id).sort(),["Inner 1","Inner 2"]);
 }
 
@@ -490,8 +491,8 @@ for(const side of [1,2]){
   holes.allowStackedMicrovias=false;assert.equal(R.drc(board,new Map(),rules,{types:["holeToHole"]}).total,1);
 }
 
-for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-require("../../mcp/headless.js");
+for(const f of ["altium-ids","sexpr", "import-formats","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
   const ans=WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
   const split=ans.indexOf("\n");return {head:JSON.parse(ans.slice(0,split)),project:JSON.parse(ans.slice(split+1))};
@@ -633,11 +634,15 @@ require("../support/async-suite.cjs")(async () => {
   const host = {project:() => project, defs:() => library, info() {}, edit(fn) {edits++; fn();}};
   assert.ok(compiler);
   delete globalThis.WaffleDesignQuery;
-  globalThis.WafflePrefs = {get:() => "use"};
+  const prevDQ = WaffleKernelHost.provide("designQuery", null);
+  const usePrefs = {get:() => "use"};
+  globalThis.WafflePrefs = usePrefs;
+  const prevPrefs = WaffleKernelHost.provide("prefs", usePrefs);
   globalThis.WaffleLazy = {async need(module) {
     assert.equal(module, "WaffleDesignQuery");
     if (++attempts === 1) throw Error("injected compiler failure");
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", compiler);
   }};
   try {
     await assert.rejects(I.offer(host), /injected compiler failure/);
@@ -668,6 +673,8 @@ require("../support/async-suite.cjs")(async () => {
     console.log("PASS imported rules compiler failure preserves stored copper and a retry uses the same source rules");
   } finally {
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", prevDQ);
+    WaffleKernelHost.provide("prefs", prevPrefs);
     globalThis.WaffleLazy = oldLazy;
     globalThis.WafflePrefs = oldPrefs;
   }

@@ -11,7 +11,9 @@
 // top-view X, and the reported rotation θ is counter-clockwise viewed from the top (Waffle.pcbMirror.rotation).
 // IPC-7351B instead views bottom parts from the bottom, which is (180° − θ) mod 360. X is the top-view X in both.
 // Assemblers must be told which one a file uses.
-// @ts-ignore Node loads the board edits with this module.
+// @ts-ignore Node loads the board edits and layer stack with this module.
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
@@ -834,7 +836,7 @@ globalThis.WafflePCBEdit = (() => {
     function itemsOf(ids) {
       // The journal's index of the document finds the selection without reading the item list
       // (it is withheld while an edit is unrecorded).
-      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
+      const d = ctx.doc(), view = globalThis.WaffleJournal?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
       return view ? [...want].map(id => view.byId.get(id)).filter(Boolean) : d.items.filter(i => want.has(i.id));
     }
     // A side or a rotation set on locked parts shows the padlock cue, as turning them on the board does.
@@ -1012,15 +1014,11 @@ globalThis.WafflePCBEdit = (() => {
       filterBuilt = {key, doc: new WeakRef(ctx.doc()), section};
     }
 
-    // After every editor edit (editor.js calls this inside the same undo step).
-    // touched: what the edit names, as it will tell the journal (settle then checks only what hangs off it).
-    // designators: ids of the parts whose designators are placed again.
-    function settleNow(doc = ctx.doc(), touched, designators) {
-      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched, designators, report: e => globalThis.WaffleDiagnostics?.failed(e)}); } catch { return null; }
-      const text = settleText(r);
-      // Shown after the edit's own message (which follows the edit synchronously).
+    // What an edit's settle did (WaffleCommit's "board"), for the status bar: shown after the edit's own message, which
+    // follows the edit synchronously.
+    function settled(boards = []) {
+      const text = boards.map(settleText).filter(Boolean).join("; ");
       if (text) setTimeout(() => { const prev = document.getElementById("status")?.textContent || ""; ctx.info((/[.!?]$/.test(prev) && !prev.includes(text) ? prev + " " : "") + text + "."); }, 0);
-      return r;
     }
     // Before fab outputs, DRC, BOM or 3D export: a mirrored footprint must not be stale.
     function beforeOutput(a) {
@@ -1097,12 +1095,13 @@ globalThis.WafflePCBEdit = (() => {
     filterStore?.sync(); snapStore?.sync();
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: turnField, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: turnField, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settled, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("pose", {placeAll, putOnSheet}), "tx:pose");
   return Object.freeze({transformText, guardLocked, KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

@@ -20,9 +20,10 @@ new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js",
   "query-exchange.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
+const page = require("../support/follow.cjs").page({runs: true});
 try { require(resolve(app, "engine-core.js")); } catch { /* JS core has identical integer geometry */ }
 
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, I = PP._internal;
 const R = WaffleRules, Q = WaffleDesignQueryRecord, E = WaffleQueryExchange;
 const DQ = WaffleDesignQuery, S = WaffleSignals, PR = WaffleProjectRules;
 const quick = process.argv.includes("--quick");
@@ -47,16 +48,16 @@ const defsOf = p => {
 };
 
 function editor(project) {
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.record(project); },
-    derive(fn) { fn(project); U.record(project); },
+    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.record(project); },
+    derive(fn) { fn(project); J.record(project); },
     go(n) {
       const ok = U.jump(history, future, U.mark(project), n);
       if (!ok) return false;
-      project = U.root();
+      project = J.root();
       return true;
     }
   };
@@ -460,7 +461,7 @@ function runWorkerRandomOracle(seed, steps) {
   const list = scopedOps(docOf), r = rng(seed);
   const stats = {mended: 0, stands: 0, full: 0, totalOps: new Set()};
 
-  let at = U.changed(docOf(ed)).seq, boxes = new Map(), lastV = U.documentVersions(docOf(ed), ed.project, true);
+  let at = J.changed(docOf(ed)).seq, boxes = new Map(), lastV = J.documentVersions(docOf(ed), ed.project, true);
   const stableVersions = (a, b) => !!a && !!b && a.floor === b.floor && a.outer === b.outer &&
     a.project === b.project && a.parameters === b.parameters && a.library === b.library && a.others === b.others;
   const snapshotBoxes = () => {
@@ -470,7 +471,7 @@ function runWorkerRandomOracle(seed, steps) {
   snapshotBoxes();
 
   const refill = step => {
-    const doc = docOf(ed), defs = defsOf(ed.project), ch = U.changed(doc, at), curV = U.documentVersions(doc, ed.project, true);
+    const doc = docOf(ed), defs = defsOf(ed.project), ch = J.changed(doc, at), curV = J.documentVersions(doc, ed.project, true);
     if (!area.sessions.size || !ch.ids || !stableVersions(lastV, curV)) { area.dirtyBoxes = null; area.changedItems = null; }
     else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
@@ -495,8 +496,8 @@ function runWorkerRandomOracle(seed, steps) {
     assert.deepEqual(PP.inspectCopper(doc, defs, {project: ed.project}).stale, [], `seed ${seed} step ${step}: stale empty`);
     assert.deepEqual(signatures, full.signatures, `seed ${seed} step ${step}: signatures match`);
     assert.deepEqual(regions.map(x => JSON.stringify(x)), full.regions.map(x => JSON.stringify(x)), `seed ${seed} step ${step}: copper byte-identical`);
-    at = U.changed(doc, at).seq;
-    lastV = U.documentVersions(doc, ed.project, true);
+    at = J.changed(doc, at).seq;
+    lastV = J.documentVersions(doc, ed.project, true);
     snapshotBoxes();
   };
 
@@ -529,7 +530,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   G.document = {baseURI: "https://waffle.test/app/index.html", ...(withRaf && {addEventListener(t, fn) { docListeners.set(t, fn); }})};
   G.Worker = Worker;
   if (withRaf) G.requestAnimationFrame = f => setTimeout(() => f(Date.now()), 4);
-  G.WaffleWorkerPool = {script(name) {
+  G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script(name) {
     assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
     const w = thread(bootstrap, {workerData: app});
     const client = {postMessage(data) { w.postMessage(data); }, terminate() { return w.terminate(); }};
@@ -539,27 +540,21 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   }};
   const project = makeScopedBoard(), board = project.documents.find(d => d.kind === "pcb"), defs = defsOf(project);
   let revision = 0, drag = null, sel = [];
-  const listeners = new Set(), previous = [], future = [], staged = new Map();
+  const listeners = new Set(), previous = [], future = [];
   const emit = source => { revision++; for (const fn of listeners) fn({source}); };
   const host = {
     project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
     ...(withRaf && {drag: () => drag, selection: () => sel}),
     on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(f, o) { return this.on("change", f, o); },
-    stageEdit(phase, key, fn) {
-      const job = {phase, done: false, current: () => staged.get(key) === job, run: () => { job.done = true; fn(job.current); }, cancel() {}};
-      staged.set(key, job);
-      return job;
-    },
     info() {},
-    edit(fn) { const before = U.mark(project); fn(); U.checkpoint(previous, future, before); U.record(project); emit(); },
-    derive(fn) { fn(); U.record(project); emit("pours"); }
+    edit(fn) { const before = U.mark(project); fn(); U.checkpoint(previous, future, before); J.record(project); emit(); },
+    derive(fn) { fn(); J.record(project); emit("pours"); }
   };
   const wait = (ms = 2) => new Promise(r => setTimeout(r, ms));
   const until = async (pred, msg) => { for (let k = 0; k < 2000 && !pred(); k++) await wait(2); assert.ok(pred(), msg); };
   const settleLive = async label => {
     await until(() => {
-      const job = staged.get("exact-pour");
-      if (job && !job.done) job.run();
+      page.jobs.get("exact-pour:" + board.id)?.run();
       return !PP.live.busy && !PP.tiles.busy && PP.stale(board, defs, {project}).length === 0;
     }, label);
     const ref = PP.repourAll(board, defs, {project, reuse: false});
@@ -572,7 +567,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
     G.WaffleNavHost = saved.Host; G.WaffleWorkerPool = saved.Pool; G.Worker = saved.Worker; G.document = saved.doc;
     if (withRaf) G.requestAnimationFrame = saved.raf;
   };
-  return {project, board, defs, host, staged, previous, future, emit, docListeners, wait, until, settleLive,
+  return {project, board, defs, host, previous, future, emit, docListeners, wait, until, settleLive,
     setDrag(v) { drag = v; }, setSelection(v) { sel = v; }, cleanup};
 }
 
@@ -584,14 +579,14 @@ async function runLiveTileAndTransportTests() {
     if (data.type === "result" && holdResult && !held) { held = () => client.onmessage?.({data}); return; }
     client.onmessage?.({data});
   }});
-  const {project, board, defs, host, staged, previous, future, emit, until, settleLive} = H;
+  const {project, board, defs, host, previous, future, emit, until, settleLive} = H;
 
   try {
     globalThis.WaffleNavHost = host;
     U.reset(project);
     PP.live.setMode("live");
     PP.live.useWorker(true);
-    PP.live.attach(host);
+    WaffleFollowHost.attach(host); PP.live.attach(host);
     PP.tiles.useWorker(false);
     PP.tiles.enable(true);
     PP.apply(board, defs, {project, reuse: false});
@@ -604,7 +599,7 @@ async function runLiveTileAndTransportTests() {
     const anchor = board.items.find(i => i.id === "anchor-u1");
     host.edit(() => { anchor.x += 1.5; anchor.y += 0.5; });
     assert.ok(PP.tiles.state, "moving near-anchor retains tile preview state");
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "anchor move renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -616,7 +611,7 @@ async function runLiveTileAndTransportTests() {
     holdResult = true;
     host.edit(() => { anchor.x += 0.4; });
     assert.ok(PP.tiles.state, "subsequent near-anchor move keeps settled mirror tiles");
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "second anchor move renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -630,7 +625,7 @@ async function runLiveTileAndTransportTests() {
     holdResult = true;
     host.edit(() => { anchor.x -= 1.0; });
     host.edit(() => { const t = board.items.find(i => i.id === "bg-t-0"); t.points = [[6.5, 4.5], [9, 5]]; });
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "coalesced burst renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -646,7 +641,7 @@ async function runLiveTileAndTransportTests() {
       const part = board.items.find(i => i.id === "part-series");
       part.pinNets = {1: "OTHER", 2: "SIG_BRIDGE"};
     });
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "signal bridge change renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -659,7 +654,7 @@ async function runLiveTileAndTransportTests() {
       board.items.push({id: "temp-part", kind: "part", def: "fp-smd", layer: "Top", x: 18, y: 14, angle: 0, ref: "U_PWR", pinNets: {1: "GND", 2: "SIG"}});
     });
     assert.ok(PP.tiles.state, "adding part with polygonConnect rules keeps mirror tiles");
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "added PowerParts component renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -674,7 +669,7 @@ async function runLiveTileAndTransportTests() {
       tr.width = 0.28; tr.net = "PWR_A";
     });
     assert.ok(PP.tiles.state, "non-move track edit retains tile preview state");
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await until(() => !PP.tiles.busy && PP.displayPours(board).some(r => r.patch), "non-move track edit renders tile patch");
     assertTileCoverageExact(board, defs, project);
     holdResult = false;
@@ -700,14 +695,14 @@ async function runLiveTileAndTransportTests() {
         scope: Q.create("net where length > 10"), scope2: Q.selector("all")});
     }));
     host.edit(() => { board.items.find(i => i.id === "t-near").points = [[22, 22], [35, 22]]; });
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await settleLive("net length rule settle");
 
     await PP.tiles.rebuild();
     assert.ok(PP.tiles.state?.eligible, "tiles active before pour-mask transition");
     // Moving anchor-u1 into near-reach of poly-bot-pwr flips poly-bot-pwr's own clearance rule mask -> drops tiles cleanly
     host.edit(() => { anchor.x = 26; anchor.y = 25; });
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     assert.equal(PP.tiles.state, null, "anchor entering another pour's near reach drops tile preview cleanly");
     await settleLive("anchor entering poly-bot-pwr reach");
 
@@ -719,10 +714,10 @@ async function runLiveTileAndTransportTests() {
         scope: DQ.bind("object where (layer.name = \"Top\") = (width < project.MinTrace)", DQ.context(project, board)).record,
         scope2: Q.selector("all")});
     }));
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     assert.equal(PP.tiles.state, null, "non-narrowable rule edit drops tile preview state immediately");
     host.edit(() => { board.items.find(i => i.id === "t-near").points = [[22, 22], [27, 22]]; });
-    staged.get("live-pour-tiles")?.run();
+    page.jobs.get("live-pour-tiles")?.run();
     await settleLive("forced non-narrowable fallback");
     assert.equal(PP.tiles.state, null, "forced non-narrowable rule stays off mirror tiles");
   } finally {
@@ -804,7 +799,7 @@ async function runRegressionTests() {
       const project = makeScopedBoard(), doc = project.documents.find(d => d.kind === "pcb");
       U.reset();
       let slices = 0;
-      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(U.root(), project); } }}, null);
+      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(J.root(), project); } }}, null);
       assert.ok(slices > 0, "the run gave way before it poured");
       return result.regions.map(x => JSON.stringify(x));
     };
@@ -863,7 +858,7 @@ async function runRegressionTests() {
     st.mirror = true;
     far.value = "1mOhm";
     assert.equal(PP.tiles.diff(doc, defs, st, {project}, [far.id]), null, `tileDiffSteps relinks on partRoleChanged under rule-driven auto (kinds=${kindAuto})`);
-    U.record(project, {doc, items: [far]});
+    J.record(project, {doc, items: [far]});
 
     // folderPourDependencies (needsSheets) recognizes rule-driven auto
     const savedHost = G.WaffleNavHost;
@@ -871,7 +866,7 @@ async function runRegressionTests() {
       const folderHost = {project: () => project, doc: () => doc, defs: () => defs, derive() {}, on() {},
         folderProject: () => ({standalone: false, ownerReady: () => true, completeFor: k => k !== "erc"})};
       G.WaffleNavHost = folderHost;
-      PP.live.attach(folderHost);
+      WaffleFollowHost.attach(folderHost); PP.live.attach(folderHost);
       assert.equal(PP.stateOf(doc, defs, {project}).reason, "project-members", `folderPourDependencies waits for sheets under rule-driven auto (kinds=${kindAuto})`);
       // Nor is a pour made before the sheets that say which nets a Board Outline Clearance rule is for.
       const kept = structuredClone(project.rules);
@@ -892,12 +887,12 @@ async function runRegressionTests() {
   // 3. dragTick + edit invalidation on !st.eligible boards + poly.clearance != null poly-hole transition
   {
     const H = makeLiveWorkerHarness({withRaf: true});
-    const {project, board, defs, host, staged, docListeners, wait, until, settleLive} = H;
+    const {project, board, defs, host, docListeners, wait, until, settleLive} = H;
 
     try {
       PP.live.reset(); U.reset(project);
       G.WaffleNavHost = host;
-      PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(host);
+      PP.live.setMode("live"); PP.live.useWorker(true); WaffleFollowHost.attach(host); PP.live.attach(host);
       PP.tiles.useWorker(false); PP.tiles.enable(true);
 
       // 3a. Forced scope -> dragTick builds !eligible state, dragVisible is false, edit drops stale state
@@ -924,7 +919,7 @@ async function runRegressionTests() {
       await PP.tiles.rebuild();
       assert.equal(PP.tiles.state?.eligible, false, "rebuild on forced board marks !eligible");
       host.edit(() => { board.items.find(i => i.id === "t-near").points[0][0] += 0.3; });
-      staged.get("live-pour-tiles")?.run();
+      page.jobs.get("live-pour-tiles")?.run();
       assert.equal(PP.tiles.state, null, "scheduleMirrorTileEdit drops !eligible state instead of freezing");
       await settleLive("forced drag/edit cleanup");
 
@@ -953,7 +948,7 @@ async function runRegressionTests() {
       await PP.tiles.rebuild();
       assert.ok(PP.tiles.state?.eligible, "explicit-clearance poly builds eligible tiles");
       host.edit(() => { const a = board.items.find(i => i.id === "anchor-hole"); a.x = 22; a.y = 22; });
-      staged.get("live-pour-tiles")?.run();
+      page.jobs.get("live-pour-tiles")?.run();
       assert.equal(PP.tiles.state, null, "poly-hole mask transition on poly.clearance != null drops tile preview");
       await settleLive("poly-hole transition on explicit clearance");
 
@@ -969,7 +964,7 @@ async function runRegressionTests() {
           book.list = [base, {...conn, id: "r-conn-auto-live", name: "Auto Live", enabled: true, priority: 1, scope: Q.selector("all"), style: "auto", kinds: {}}];
         });
       });
-      staged.get("live-pour-tiles")?.run();
+      page.jobs.get("live-pour-tiles")?.run();
       assert.equal(PP.tiles.state, null, "board replacement edit drops previous tile state");
       await settleLive("rule-driven auto initial settle");
       // Idle warmMirrorTiles must not build tiles under rule-driven auto
@@ -980,7 +975,7 @@ async function runRegressionTests() {
       assert.equal(PP.tiles.dragVisible(board), false, "dragVisible false for rule-driven style:auto");
       // Edit on !eligible rule-driven style:auto board must also drop stale tiles.state
       host.edit(() => { board.items.find(i => i.id === "part-auto-rule").x += 0.5; });
-      staged.get("live-pour-tiles")?.run();
+      page.jobs.get("live-pour-tiles")?.run();
       assert.equal(PP.tiles.state, null, "scheduleMirrorTileEdit drops !eligible state on rule-driven auto board");
       await settleLive("rule-driven auto after edit");
       // dragTick on rule-driven style:auto board builds !eligible state without patches and cleans up on cancel
@@ -1063,10 +1058,10 @@ async function runRegressionTests() {
           scope: DQ.bind("object near U_CONN within 3.5 mm", DQ.context(project, doc)).record}];
       delete project.rules;
       doc.rules = baseRules;
-      U.reset(project); U.record(project);
+      U.reset(project); J.record(project);
       G.WaffleNavHost = {project: () => null, doc: () => doc, defs: () => defs, revision: () => rev,
         drag: () => ({kind: "move", before: "snap"}), derive() {}, on() {}};
-      PP.live.attach(G.WaffleNavHost);
+      WaffleFollowHost.attach(G.WaffleNavHost); PP.live.attach(G.WaffleNavHost);
       const st = PP.tiles.build(doc, defs, {});
       const anchor = doc.items.find(i => i.id === "anchor-conn"), pad = doc.items.find(i => i.id === "pad-drag");
       // Frame 1 at rev=1: anchor at (12,15), pad at (24.9,15) -> outside 3.5mm -> relief (populates st.connect)
@@ -1136,19 +1131,19 @@ async function runRegressionTests() {
 
     // tileRun reuses st.baseConnect on pure non-part move when board has no near-anchor invalidating compile
     const H = makeLiveWorkerHarness();
-    const {project: tp, board: tb, defs: td, host: th, staged, until, settleLive} = H;
+    const {project: tp, board: tb, defs: td, host: th, until, settleLive} = H;
     try {
       PR.edit(tp, book => { book.list = book.list.filter(r => r.id !== "r-near"); });
       PP.apply(tb, td, {project: tp, reuse: false});
       globalThis.WaffleNavHost = th;
-      U.reset(tp); U.record(tp);
-      PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(th);
+      U.reset(tp); J.record(tp);
+      PP.live.setMode("live"); PP.live.useWorker(true); WaffleFollowHost.attach(th); PP.live.attach(th);
       PP.tiles.useWorker(false); PP.tiles.enable(true);
       await PP.tiles.rebuild();
       assert.ok(PP.tiles.state?.eligible && PP.tiles.state?.baseConnect, "scoped board without near has baseConnect");
       assert.equal(PP.tiles.state.connect, undefined, "initial state has no per-frame st.connect");
       th.edit(() => { tb.items.find(i => i.id === "bg-t-0").points = [[6.5, 4.5], [9, 5]]; });
-      staged.get("live-pour-tiles")?.run();
+      page.jobs.get("live-pour-tiles")?.run();
       await until(() => !PP.tiles.busy, "tileRun finished pure non-part move");
       assert.equal(PP.tiles.state.connect, undefined, "tileRun reused st.baseConnect without rebuilding st.connect");
       await settleLive("baseConnect reuse pure move");

@@ -17,7 +17,7 @@ const B = require("./support/scope-board.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["geometry", "land-contours", "edit-summary", "dfa", "viastack"]) require(appFile(m + ".js"));
 const {rng, pick, rec, defs, rule, narrow, NETS} = B;
-const R = WaffleRules, K = R.kit, U = WaffleUndoStore, quick = process.argv.includes("--quick");
+const R = WaffleRules, K = R.kit, U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 // Another library: its resistor's pads lie farther out, so a scope that measures from a part's copper
 // answers otherwise with it.
 const other = new Map(defs), r0 = defs.get("std-r");
@@ -25,7 +25,7 @@ other.set("std-r", {...r0, footprint: {...r0.footprint, pads: r0.footprint.pads.
 
 // Compiled afresh by the same path: where the journal cannot say where it is, nothing is kept.
 const afresh = (doc, o) => { const E = globalThis.WaffleEditSummary; globalThis.WaffleEditSummary = {...E, cursor: () => null}; try { return R.compiled(doc, o); } finally { globalThis.WaffleEditSummary = E; } };
-const dragging = fn => { globalThis.WaffleNavHost = {drag: () => ({kind: "move"})}; try { return fn(); } finally { delete globalThis.WaffleNavHost; } };
+const dragging = fn => { const h = {drag: () => ({kind: "move"})}; globalThis.WaffleNavHost = h; const prev = WaffleKernelHost.provide("editor", h); try { return fn(); } finally { delete globalThis.WaffleNavHost; WaffleKernelHost.provide("editor", prev); } };
 // Every rule subject of every object and every net, and what each rule row says of it.
 const subjects = doc => { const out = [];
   for (const i of doc.items) K.ruleSubjects(i, defs, doc).forEach(base => { const at = i.kind === "part" ? [i.x, i.y] : i.points ? i.points[0] : [i.x, i.y];
@@ -55,14 +55,14 @@ for (const [kind, list] of Object.entries(boards)) for (const seed of quick ? [1
   const r = rng(seed * 31 + kind.length), S = B.board(r, list), {doc, project} = S;
   const ops = B.operations(S, r);
   const store = book(doc, project);
-  U.reset(); store(); U.touch(project); U.sync(project);
+  U.reset(); store(); J.touch(project); J.sync(project);
   assert.ok(R.compiled(doc, {project}).byType.clearance.length > 3 && R.compiled(doc, {}).byType.clearance.length > 3, "the board's rules are the book's");
   const callers = [{defs, project}, {project}, {}, {defs: other, project}];
   let last = callers.map(o => R.compiled(doc, o));
   for (let step = 0; step < (quick ? 40 : 90); step++) {
     const [name, apply] = pick(r, ops);
     if (apply() === undefined) continue;
-    store(); U.touch(project); U.sync(project); steps++;
+    store(); J.touch(project); J.sync(project); steps++;
     const label = kind + " seed " + seed + " step " + step + " (" + name + ")";
     const now = callers.map(o => R.compiled(doc, o));
     callers.forEach((o, k) => {
@@ -86,9 +86,9 @@ for (const [kind, list] of Object.entries(boards)) for (const seed of quick ? [1
   }
   // A compile first asked while an edit stood, and kept past its undo: what it measured then is not the board's.
   {
-    const undo = change => { const history = [], future = [], before = U.mark(project); change(); U.checkpoint(history, future, before, "edit"); U.record(project);
-      return () => { assert.ok(U.jump(history, future, U.mark(project), -1)); U.record(project); }; };
-    pick(r, doc.items.filter(i => i.kind === "part")).x += 1; U.touch(project); U.sync(project);
+    const undo = change => { const history = [], future = [], before = U.mark(project); change(); U.checkpoint(history, future, before, "edit"); J.record(project);
+      return () => { assert.ok(U.jump(history, future, U.mark(project), -1)); J.record(project); }; };
+    pick(r, doc.items.filter(i => i.kind === "part")).x += 1; J.touch(project); J.sync(project);
     const held = callers.map(o => R.compiled(doc, o));
     const back = undo(() => { for (const net of NETS) doc.items.push({id: "long-" + net, kind: "track", layer: "Top", net, width: .2, points: [[1, 1], [59, 39]]}); });
     for (const c of held) says(c, doc);
@@ -99,13 +99,13 @@ for (const [kind, list] of Object.entries(boards)) for (const seed of quick ? [1
   // caller that still held its compile asked it while the edit stood.
   const edits = ops.filter(([name]) => /^(add|remove|move|part|track|two|rename)/.test(name));
   for (let step = 0; step < (quick ? 16 : 40); step++) {
-    const [name, apply] = pick(r, edits), at = U.recordedChanges(doc, null).seq, history = [], future = [], before = U.mark(project);
+    const [name, apply] = pick(r, edits), at = J.recordedChanges(doc, null).seq, history = [], future = [], before = U.mark(project);
     const held = callers.map(o => R.compiled(doc, o));
     if (apply() === undefined) continue;
-    U.checkpoint(history, future, before, name); U.record(project);
+    U.checkpoint(history, future, before, name); J.record(project);
     if (step % 2) for (const c of held) try { says(c, doc); } catch (e) { assert.match(e.message, /anchor is unavailable/); }
-    assert.ok(U.jump(history, future, U.mark(project), -1), name + " is undone"); U.record(project);
-    undone++; if (!U.recordedSides(doc, at).sides.length) unnamed++;
+    assert.ok(U.jump(history, future, U.mark(project), -1), name + " is undone"); J.record(project);
+    undone++; if (!J.recordedSides(doc, at).sides.length) unnamed++;
     callers.forEach((o, k) => assert.equal(says(R.compiled(doc, o), doc), says(afresh(doc, o), doc),
       kind + " seed " + seed + " undone step " + step + " (" + name + ") caller " + k + ": answers as a fresh compile does"));
   }
@@ -117,12 +117,12 @@ assert.ok(undone > (quick ? 40 : 300) && unnamed > (quick ? 5 : 60), JSON.string
   const S = B.board(rng(7), [...named(), rule("clearance", "near", 'object near "Fence" within 6 mm', {scope2: rec("object"), gap: .45})]), {doc, project} = S, o = {defs, project};
   const store = book(doc, project), anchor = doc.items.find(i => i.kind === "track"), history = [], future = [];
   anchor.name = "Fence";
-  U.reset(); store(); U.touch(project); U.sync(project);
+  U.reset(); store(); J.touch(project); J.sync(project);
   const near = () => R.compiled(doc, o).byType.clearance.some(x => x.id === "near");
   assert.ok(near(), "the rule is bound to its anchor");
-  const before = U.mark(project); doc.items.splice(doc.items.indexOf(anchor), 1); U.checkpoint(history, future, before, "delete"); U.record(project);
+  const before = U.mark(project); doc.items.splice(doc.items.indexOf(anchor), 1); U.checkpoint(history, future, before, "delete"); J.record(project);
   assert.ok(!near() && R.compiled(doc, o).diagnostics.length === 1, "without its anchor the rule has no scope");
-  assert.ok(U.jump(history, future, U.mark(project), -1)); U.record(project);
+  assert.ok(U.jump(history, future, U.mark(project), -1)); J.record(project);
   assert.ok(near(), "the anchor is back, and the rule with it");
   assert.equal(says(R.compiled(doc, o), doc), says(afresh(doc, o), doc));
 }
@@ -130,10 +130,10 @@ assert.ok(undone > (quick ? 40 : 300) && unnamed > (quick ? 5 : 60), JSON.string
 {
   const S = B.board(rng(7), [...named(), rule("clearance", "near", "object near Nothing within 6 mm", {scope2: rec("object"), gap: .45})]), {doc, project} = S, o = {defs, project};
   const store = book(doc, project), track = doc.items.find(i => i.kind === "track"), part = doc.items.find(i => i.kind === "part");
-  U.reset(); store(); U.touch(project); U.sync(project);
+  U.reset(); store(); J.touch(project); J.sync(project);
   let last = R.compiled(doc, o);
   assert.ok(last.diagnostics.length);
-  const again = change => { change(); U.touch(project); U.record(project); const now = R.compiled(doc, o), fresh = now !== last; last = now; return fresh; };
+  const again = change => { change(); J.touch(project); J.record(project); const now = R.compiled(doc, o), fresh = now !== last; last = now; return fresh; };
   assert.equal(again(() => { track.points = track.points.map(([x, y]) => [x + .5, y]); }), false, "a track moved");
   assert.equal(again(() => { part.x += 1; }), false, "a part moved");
   assert.equal(again(() => { part.value = "typed"; }), false, "a value typed");
@@ -151,9 +151,9 @@ assert.ok(undone > (quick ? 40 : 300) && unnamed > (quick ? 5 : 60), JSON.string
   const S = B.board(rng(7), [...named(), rule("clearance", "near", 'object near "Fence" within 6 mm', {scope2: rec("object"), gap: .45})]), {doc, project} = S, o = {defs, project};
   const store = book(doc, project), track = doc.items.find(i => i.kind === "track"), points = track.points;
   track.name = "Fence"; track.points = [points[0]];
-  U.reset(); store(); U.touch(project); U.sync(project);
+  U.reset(); store(); J.touch(project); J.sync(project);
   assert.deepEqual(R.compiled(doc, o).diagnostics.map(d => d.code), ["geometry"]);
-  track.points = points; U.touch(project); U.record(project);
+  track.points = points; J.touch(project); J.record(project);
   assert.equal(R.compiled(doc, o).diagnostics.length, 0, "the track has its line, and the rule its scope");
 }
 // The poured copper alone (live pours write no object) can bring the board another copper layer, where a
@@ -167,7 +167,7 @@ for (const asked of ["rules", "query"]) {
   for (const i of doc.items) if (i.layer === "Inner 1") i.layer = "Top";
   const region = layer => ({layer, outer: [[0, 0], [1, 0], [1, 1]]});
   (doc.pcbDrawing ||= {}).pours = [region("Top")];
-  U.reset(); store(); U.touch(project); U.sync(project);
+  U.reset(); store(); J.touch(project); J.sync(project);
   let passes = 0;
   Object.defineProperty(doc.items, Symbol.iterator, {configurable: true, value() { passes++; return Array.prototype[Symbol.iterator].call(this); }});
   const near = () => {
@@ -177,9 +177,9 @@ for (const asked of ["rules", "query"]) {
   };
   assert.equal(near().near, false, "the stacked via is not near R2 on the outer layers");
   for (const [pours, want] of [[[region("Top"), region("Inner 1")], true], [[region("Top"), region("Inner 1")], true], [[region("Top")], false]]) {
-    const at = U.documentVersions(doc, project, true);
-    doc.pcbDrawing.pours = pours; U.touch(project); U.sync(project);
-    const now = U.documentVersions(doc, project, true), got = near();
+    const at = J.documentVersions(doc, project, true);
+    doc.pcbDrawing.pours = pours; J.touch(project); J.sync(project);
+    const now = J.documentVersions(doc, project, true), got = near();
     assert.ok(now.pours > at.pours && now.seq === at.seq && now.outer === at.outer, "only the poured copper changed");
     assert.deepEqual(got, {passes: 0, near: want}, asked + " after a refill on " + pours.map(x => x.layer).join(" and "));
   }

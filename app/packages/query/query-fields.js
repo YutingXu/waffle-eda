@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Field declarations are independent of query syntax. The notebook owns unit parsing,
 // conversion, uncertainty and scalar semantics. Only a bound/compared field can supply units.
 if (!globalThis.WafflePackedBoard && typeof require === "function") require("../../kernel/model/packed-board.js");
@@ -60,8 +61,8 @@ globalThis.WaffleQueryFields=(()=>{
   let declareVersion=0;
   function indexDefinitions(project,defs) {
     if(!Array.isArray(defs) || !defs.length)return null;
-    const canCache=!!project && defs===project.library && G.WaffleUndoStore?.root?.()===project;
-    const libVer=canCache ? G.WaffleUndoStore.libraryVersion?.() : null;
+    const canCache=!!project && defs===project.library && G.WaffleJournal?.root?.()===project;
+    const libVer=canCache ? G.WaffleJournal.libraryVersion?.() : null;
     if(libVer!=null) {
       const cached=defParamCache.get(defs);
       if(cached && cached.len===defs.length && cached.libVer===libVer && cached.decVer===declareVersion)return cached.data;
@@ -240,5 +241,7 @@ globalThis.WaffleQueryFields=(()=>{
   // query-service.js), and a headless command given a board-only one goes to a PCB layout (commands-headless.js).
   const PCB_ONLY_KINDS=new Set(["track","via","pad","polygon","region","fill","keepout","room","hole"]);
   const SCH_ONLY_KINDS=new Set(["wire","bus","busentry","netlabel","port","offsheet","power","powerport","sheetsymbol","junction","pin"]);
-  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
+  const exported = Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
+  WaffleKernelHost.provide("queryFields", exported);
+  return exported;
 })();

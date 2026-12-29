@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 if (!globalThis.WafflePanelGeometry && typeof require === "function") require("./panel-geometry.js");
@@ -1068,7 +1070,13 @@ globalThis.WafflePanel = (() => {
         let regions = [];
         try {
           if (artwork) { const c = (F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
-          else if (F()?.pourStatus?.(inst.board, defs, project) === "current") regions = WaffleCopper.regions(inst.board);
+          else if (!options.canvas && F()?.pourStatus) {
+            const st = F().pourStatus(inst.board, defs, project);
+            regions = st === "current" ? WaffleCopper.regions(inst.board)
+              : globalThis.WafflePolygonPour?.inspectCopper ? WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}))
+              : WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
+          } else if (globalThis.WafflePolygonPour?.inspectCopper) regions = WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}));
+          else regions = WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
         } catch (error) { copperError ||= error.message; /* said with the copper (fab-outputs.js copperFor) */ }
         placedPours.set(inst.board, regions);
       }
@@ -1111,7 +1119,7 @@ globalThis.WafflePanel = (() => {
       const id=projectedItem(projection,owner), prior=projection.records.get(id);
       const inst=projection.instances.get(owner.instancePath[0]);
       if(!prior || !inst || !projection.project.documents.includes(inst.board))return false;
-      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleUndoStore.documentItems(inst.board,projection.project)?.byId);
+      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleJournal?.documentItems(inst.board,projection.project)?.byId);
       const source=boards.get(inst.board)?.get(owner.id);
       if(!source)return false;
       updates.push([prior.item,occurrenceItem(source,inst,defs,nextDefs)]);
@@ -1607,6 +1615,11 @@ globalThis.WafflePanel = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, requireCells, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
+  const exported = Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, requireCells, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
     check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, panelRows, routed, boardProblems});
+  WaffleKernelHost.provide("panel", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("panel", {
+    document(d, {invalid, lenient}) { if (d.kind === "panel") try { validate(d.panel, lenient); } catch { throw invalid(); } }
+  }), "validator:panel");
+  return exported;
 })();

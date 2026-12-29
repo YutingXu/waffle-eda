@@ -97,7 +97,9 @@ globalThis.waffleUiProbe = async function(options = {}) {
   for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {closeDialogs(); await settle(100);}
   H().canvas().focus();
   await settle(600);
-  const checks = {startPageClosed: !document.querySelector("dialog[open]"), items: H().doc().items.length, documents: H().project().documents.length, refreshHz, longTaskSource: longKind};
+  const gpuStatus = globalThis.WaffleCanvasGPU?.status?.(H().view().internals?.());
+  const checks = {startPageClosed: !document.querySelector("dialog[open]"), items: H().doc().items.length, documents: H().project().documents.length, refreshHz, longTaskSource: longKind, renderer: gpuStatus?.renderer || "2d"};
+  if (gpuStatus?.reason) checks.rendererReason = gpuStatus.reason;
 
   // ---- menus: open each top menu by clicking its summary, close with a second click
   if (want("menus")) {

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // The native projection is an ordinary, movable schematic text frame. All live
 // geometry, field values, local preferences and resolved Review state stay derived.
@@ -86,7 +87,7 @@ globalThis.WaffleMarkup = (() => {
   const sheetIndexes=new WeakMap();
   function sheetIndex(project,doc,frame) {
     if(frame?.has(doc))return frame.get(doc);
-    const v=G.WaffleUndoStore?.documentVersions?.(doc,project);
+    const v=G.WaffleJournal?.documentVersions?.(doc,project);
     let idx=v && sheetIndexes.get(doc);
     function put(i){
       idx.items.set(i.id,i);if(i.callout)idx.callouts.set(i.id,i);
@@ -97,7 +98,7 @@ globalThis.WaffleMarkup = (() => {
       }
     }
     if(!idx || idx.revision!==v.items) {
-      const delta=idx && G.WaffleUndoStore.recordedChanges(doc,idx.seq);
+      const delta=idx && G.WaffleJournal.recordedChanges(doc,idx.seq);
       if(delta?.ids) {
         for(const id of delta.ids){idx.items.delete(id);idx.callouts.delete(id);
           const g=idx.gestures.get(id);if(g){const group=idx.groups.get(g);group?.delete(id);if(!group?.size)idx.groups.delete(g);idx.gestures.delete(id);}
@@ -395,7 +396,7 @@ globalThis.WaffleMarkup = (() => {
     if(!api?.register || foreignRegistries.has(api))return;
     api.register("inkStroke",foreignStroke);foreignRegistries.add(api);
   }
-  registerNotebook(G.WaffleNotebook);
+  WaffleKernelHost.when("notebook", api => registerNotebook(api), "notebook:markup");
   registerForeign(G.WaffleNotebookForeign);
   return Object.freeze({kind,valid,colours,paint,darkPaper,body,card,stroke,points,maxVertices,rect,reference,locate,localView,saveView,policy,read,draw,drawLeaders,hit,registerNotebook,notebookScene,registerForeign});
 })();

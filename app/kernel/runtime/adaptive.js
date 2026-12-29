@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // WaffleAdaptive: device-local adaptive timing, quiet suppression, tool-transition prewarming,
 // contextual frecency, cross-project naming priors, and bounded speculative scheduling.
 //
@@ -53,11 +54,8 @@ globalThis.WaffleAdaptive = (() => {
 
   // ------------------------------------------------------------------ prefs & gating
   function readPref(key) {
-    try {
-      const P = G.WafflePrefs || G.WafflePref;
-      const v = P?.get?.(key);
-      if (typeof v === "boolean") return v;
-    } catch { /* prefs unavailable */ }
+    const v = WaffleKernelHost.pref(key);
+    if (typeof v === "boolean") return v;
     return Object.prototype.hasOwnProperty.call(PREF_DEFAULTS, key) ? PREF_DEFAULTS[key] : true;
   }
 
@@ -1132,7 +1130,7 @@ globalThis.WaffleAdaptive = (() => {
           try { storage.removeItem("atrium-palette-recent"); } catch { /* ignore */ }
           try { storage.removeItem("search.usage"); } catch { /* ignore */ }
         }
-        try { (G.WafflePrefs || G.WafflePref)?.reset?.(["search.usage"]); } catch { /* ignore */ }
+        WaffleKernelHost.resetPrefs(["search.usage"]);
       }
     }
     notify({ type: "clear", scope: sc });

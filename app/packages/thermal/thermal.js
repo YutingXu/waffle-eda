@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // Pad and via lands, and the PDN's own losses, still come from the PDN module.
 if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
@@ -345,7 +346,7 @@ globalThis.WaffleThermal = (() => {
     let list = null;
     try { list = S?.get ? S.get(doc, defs).layers : null; } catch { list = null; }
     if (!list) {
-      const cu = (globalThis.WaffleCopperSolver?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
+      const cu = (!S?.get && globalThis.WafflePDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
       list = [];
       cu.forEach((l, i) => { if (i) list.push({type: "Dielectric", material: "FR-4", thickness: 1.5 / (cu.length - 1)}); list.push({type: "Signal", key: l.key, thickness: l.t}); });
     }
@@ -492,15 +493,118 @@ globalThis.WaffleThermal = (() => {
     const status = tj > pkg.tjMax ? "fail" : margin < 15 ? "warn" : "ok";
     return {tj, tjRise, pBoard, pTop, margin, status};
   }
-  // Parts with a power: [{ref, id, power, source, key}]. Order: the panel's value, active
-  // variant override, the board part, its schematic part, the library part.
-  function powers(doc, defs, project, setup, ctx) {
+  // Normalize SPICE switching-loss handoff payload (from WaffleSpice.integratePower, array of {ref, powerW}, or {ref: watts}).
+  function normalizeSpiceLosses(raw, opts = {}) {
+    const strict = !!opts.strict;
+    if (raw == null) return null;
+    if (typeof raw !== "object") {
+      if (strict) throw Error("spice_losses must be an object or array of {ref, powerW} records.");
+      return null;
+    }
+    const entries = new Map();
+    const put = (ref, rec) => {
+      const r = String(ref || "").trim();
+      if (!r || r.length > 64) {
+        if (strict) throw Error("spice_losses entry has an invalid component reference.");
+        return;
+      }
+      const rawW = typeof rec === "number" ? rec : (rec && typeof rec === "object" ? (rec.powerW ?? rec.power) : NaN);
+      const w = typeof rawW === "number" ? rawW : Number(rawW);
+      if (!Number.isFinite(w) || w < 0 || w > 1e4) {
+        if (strict) throw Error("spice_losses entry for " + r + " has an invalid power value (expected 0–10000 W).");
+        return;
+      }
+      const item = {
+        ref: r,
+        powerW: w,
+        ...(fin(rec?.peakW) ? {peakW: rec.peakW} : {}),
+        ...(fin(rec?.rmsCurrentA) ? {rmsCurrentA: rec.rmsCurrentA} : {}),
+        ...(typeof rec?.method === "string" ? {method: rec.method} : {})
+      };
+      entries.set(r.toUpperCase(), item);
+    };
+    let window = null;
+    if (Array.isArray(raw)) {
+      for (const item of raw.slice(0, 2000)) {
+        if (!item || typeof item !== "object") {
+          if (strict) throw Error("spice_losses array entries must be {ref, powerW} objects.");
+          continue;
+        }
+        put(item.ref, item);
+      }
+    } else if (own(raw, "losses")) {
+      if (!Array.isArray(raw.losses)) throw Error("spice_losses.losses must be an array.");
+      for (const item of raw.losses.slice(0, 2000)) {
+        if (!item || typeof item !== "object") {
+          if (strict) throw Error("spice_losses.losses entries must be {ref, powerW} objects.");
+          continue;
+        }
+        put(item.ref, item);
+      }
+      if (raw.window != null) {
+        if (typeof raw.window !== "object" || !fin(raw.window.startS) || !fin(raw.window.endS) || !(raw.window.startS < raw.window.endS)) {
+          throw Error("SPICE power window must have finite startS < endS.");
+        }
+        window = {startS: raw.window.startS, endS: raw.window.endS, ...(raw.window.cycles != null ? {cycles: raw.window.cycles} : {}), ...(raw.window.mode ? {mode: raw.window.mode} : {})};
+      }
+    } else {
+      for (const [k, v] of Object.entries(raw).slice(0, 2000)) {
+        if (k === "window" || k === "warnings" || k === "totalW") continue;
+        put(k, v);
+      }
+      if (raw.window != null) {
+        if (typeof raw.window !== "object" || !fin(raw.window.startS) || !fin(raw.window.endS) || !(raw.window.startS < raw.window.endS)) {
+          throw Error("SPICE power window must have finite startS < endS.");
+        }
+        window = {startS: raw.window.startS, endS: raw.window.endS};
+      }
+    }
+    if (!entries.size) {
+      if (strict) throw Error("spice_losses contains no valid component loss entries.");
+      return null;
+    }
+    let totalW = 0;
+    for (const v of entries.values()) totalW += v.powerW;
+    return {byUpperRef: entries, window, totalW};
+  }
+
+  // Parts with a power: [{ref, id, power, source, key, spice?}]. Order: explicit panel override
+  // (or SPICE override when opts.spiceOverrides is set and not manually re-edited), SPICE handoff
+  // (without mutating design files), active variant override, board part, schematic part, library part.
+  function powers(doc, defs, project, setup, ctx, opts) {
     const S = normalize(setup ?? read(doc)), c = ctx || partContext(doc, defs, project), out = [], ignored = [];
+    const spice = normalizeSpiceLosses(opts?.spiceLosses ?? setup?.spiceLosses);
+    const panelByUpper = new Map();
+    for (const [k, v] of Object.entries(S.power || {})) panelByUpper.set(k.toUpperCase(), v);
+    const spiceOverrides = !!opts?.spiceOverrides;
+    const manualSet = opts?.manualOverrideRefs instanceof Set ? opts.manualOverrideRefs : null;
+    const matchedUpper = new Set(), matchedRefs = [], skippedDnpRefs = [];
+    let matchedTotalW = 0;
     for (const i of c.parts) {
-      const ref = String(i.ref || i.id), r = c.resolvedOf(i);
-      if (r && r.fitted === false) continue;
-      if (!r && (i.dnp === true || i.fitted === false)) continue;
-      if (own(S.power, ref)) { if (S.power[ref] > 0) out.push({ref, id: i.id, power: S.power[ref], source: "panel"}); continue; }
+      const ref = String(i.ref || i.id), uRef = ref.toUpperCase(), r = c.resolvedOf(i);
+      const unfitted = r ? r.fitted === false : (i.dnp === true || i.fitted === false);
+      if (unfitted) {
+        if (spice?.byUpperRef.has(uRef)) { matchedUpper.add(uRef); skippedDnpRefs.push(ref); }
+        continue;
+      }
+      const spHit = spice?.byUpperRef.get(uRef);
+      const hasPanel = panelByUpper.has(uRef);
+      const preferSpice = !!spHit && spiceOverrides && !(manualSet && manualSet.has(uRef));
+      if (hasPanel && !preferSpice) {
+        const pw = panelByUpper.get(uRef);
+        if (pw > 0) out.push({ref, id: i.id, power: pw, source: "panel"});
+        continue;
+      }
+      if (spHit) {
+        matchedUpper.add(uRef);
+        matchedRefs.push(ref);
+        matchedTotalW += spHit.powerW;
+        if (spHit.powerW > 0) {
+          out.push({ref, id: i.id, power: spHit.powerW, source: "spice",
+            spice: {peakW: spHit.peakW ?? null, rmsCurrentA: spHit.rmsCurrentA ?? null, method: spHit.method || null, window: spice.window}});
+        }
+        continue;
+      }
       const sources = [
         ...(r?.overridden ? [["variant", r.params]] : []),
         ["board part", i.parameters],
@@ -521,6 +625,12 @@ globalThis.WaffleThermal = (() => {
       if (hit && hit.power > 0) out.push(hit);
     }
     out.ignored = ignored;
+    if (spice) {
+      const unmatchedRefs = [];
+      for (const [uKey, rec] of spice.byUpperRef) if (!matchedUpper.has(uKey)) unmatchedRefs.push(rec.ref);
+      out.spice = {count: matchedRefs.length, matchedRefs, unmatchedRefs, ...(skippedDnpRefs.length ? {skippedDnpRefs} : {}),
+        totalW: r4(matchedTotalW), window: spice.window};
+    }
     return out;
   }
 
@@ -591,13 +701,15 @@ globalThis.WaffleThermal = (() => {
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
-    const pourLayer = new Set(), own = new Set();   // own: layers with a poured region
-    const {poured, missingReader} = P?.readPourRings?.(
+    const own = new Set(), evaluated = WaffleCopper.evaluated(doc), corrupt = new Set();   // own: layers with a poured region
+    const currency = WaffleCopper.currencyNote(doc, defs, {project: opts.project});
+    if (currency.note) notes.push(currency.note);
+    const {missingReader} = P?.readPourRings?.(
       doc,
       r => index.has(r.layer),
-      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); if (r.polygon == null) pourLayer.add(r.layer); },
-      r => notes.push("A pour region on " + r.layer + " could not be read.")
-    ) || {poured: new Set(), missingReader: WaffleCopper.regions(doc).length > 0};
+      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); },
+      r => { if (r.polygon != null) corrupt.add(r.polygon); notes.push("A pour region on " + r.layer + " could not be read."); }
+    ) || {missingReader: WaffleCopper.regions(doc).length > 0};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
     const vias = [], regions = WaffleLayers.regionsOf(doc);
@@ -630,7 +742,7 @@ globalThis.WaffleThermal = (() => {
       const l = index.get(i.layer || "Top");
       if (l == null || i.keepout || i.cutout || i.shelved) continue;
       if (i.kind === "polygon") {
-        if (poured.has(i.id) || pourLayer.has(i.layer) || !Array.isArray(i.points) || i.points.length < 3) continue;
+        if (evaluated.has(i.id) && !corrupt.has(i.id) && !missingReader || !Array.isArray(i.points) || i.points.length < 3) continue;
         L[l].shapes.push([flat(i.points)]); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points)) {
         if (i.fill && i.closed !== false && i.points.length >= 3) L[l].shapes.push([flat(i.points)]);
@@ -644,8 +756,8 @@ globalThis.WaffleThermal = (() => {
     for (const [l, layer] of L.entries()) {
       if (layer.type !== "Plane" || own.has(l)) continue;
       const on = (doc.items || []).filter(i => i.layer === layer.key);
-      if (on.some(i => i.net && St.copperFill(i))) continue;
-      const cutouts = on.filter(i => i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
+      if (on.some(i => i.net && St.copperFill(i) && !(i.kind === "polygon" && evaluated.has(i.id) && !corrupt.has(i.id) && !missingReader))) continue;
+      const cutouts = (doc.items || []).filter(i => (i.layer === layer.key || i.layer === "Multi") && i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
       layer.plane = {rings: outline, cuts: cutouts.map(i => flat(i.points))};
       notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
     }
@@ -654,7 +766,22 @@ globalThis.WaffleThermal = (() => {
     let gTop = null;
     const sources = {parts: [], pdn: 0, pdnSeries: 0, pdnNets: []};
     if (S.includeParts) {
-      const list = powers(doc, defs, opts.project, S, ctx);
+      const list = powers(doc, defs, opts.project, S, ctx, {
+        spiceLosses: opts.spiceLosses ?? setupIn?.spiceLosses,
+        spiceOverrides: opts.spiceOverrides,
+        manualOverrideRefs: opts.manualOverrideRefs
+      });
+      if (list.spice) {
+        sources.spice = list.spice;
+        if (list.spice.unmatchedRefs?.length) {
+          notes.push("SPICE losses for " + list.spice.unmatchedRefs.slice(0, 8).join(", ") +
+            (list.spice.unmatchedRefs.length > 8 ? " …" : "") + " did not match any fitted part on this board.");
+        }
+        if (list.spice.skippedDnpRefs?.length) {
+          notes.push("SPICE losses for unfitted/DNP part" + (list.spice.skippedDnpRefs.length === 1 ? "" : "s") + " " +
+            list.spice.skippedDnpRefs.slice(0, 8).join(", ") + " were excluded.");
+        }
+      }
       for (const pw of list) {
         const part = ctx.byId.get(pw.id), pads = partPads.get(pw.id);
         const r = ctx.resolvedOf(part), def = ctx.defOf(part);
@@ -674,7 +801,7 @@ globalThis.WaffleThermal = (() => {
             }
           }
         }
-        sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, pkg, pads: pads || null});
+        sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, ...(pw.spice ? {spice: pw.spice} : {}), pkg, pads: pads || null});
       }
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
     }
@@ -686,7 +813,7 @@ globalThis.WaffleThermal = (() => {
     }
     return {x0, y0, nx, ny, h, outline, kCu: K_CU, plating: S.plating, layers: L, gaps: st.gaps, vias, hTop: S.hTop, hBottom: S.hBottom,
       edge: {mode: S.edge, h: S.hEdge}, sinks, q, ...(gTop ? {gTop} : {}), tol: 1e-6, maxIter: 20000,
-      meta: {notes, sources, setup: S, thickness: st.thickness, board: bx}};
+      meta: {notes, sources, setup: S, thickness: st.thickness, board: bx, copperUnverified: currency.unverified}};
   }
   // PDN result -> I²R per thermal cell (planar copper, 1D tracks, via barrels, and series parts);
   // copper losses scaled to match res.power. Returns {copper, series} in W.
@@ -697,7 +824,8 @@ globalThis.WaffleThermal = (() => {
       const T = tempField ? CS.sampleTempField(tempField, l, x, y) : NaN;
       return fin(T) ? EM.rhoAt(T) : baseRho;
     };
-    const tMap = tMapIn || new Map(CS.copperStack(doc, defs).map(l => [l.key, l.t]));
+    const cu = tMapIn ? null : (globalThis.WaffleStackup?.copperStack?.(doc, defs) || P?.copperStack?.(doc, defs) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}]);
+    const tMap = tMapIn || new Map(cu.map(l => [l.key, l.t]));
     const tOf = k => tMap.get(k) || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
     const at = (l, x, y, w) => {
@@ -739,7 +867,7 @@ globalThis.WaffleThermal = (() => {
         else if (lb != null) sum += at(lb, meta.at[0], meta.at[1], w);
       }
     }
-    // The power that enters at the pins, where one solve gives it; a sum of solves (WafflePDN.currentsOf) has none.
+    // Scale cell/chain/via deposits to the solver's exact copper power (single solve or superposed currentsOf).
     const total = res.power > 0 ? res.power : sum, scale = sum > 0 ? total / sum : 0;
     for (const [l, a] of tmp) { const dst = q[l]; for (let c = 0; c < a.length; c++) if (a[c]) dst[c] += a[c] * scale; }
     // Series part I²R (ferrite beads, inductors, shunt resistors, fuses) deposited locally on Top/part side.
@@ -815,6 +943,7 @@ globalThis.WaffleThermal = (() => {
   function report(doc, defs, j, res, opts = {}) {
     const S = j.meta.setup, ctx = opts._ctx || partContext(doc, defs, opts.project);
     const hs = hotspots(res, j.layers, opts).map(x => { const p = partAt(doc, x.at, ctx.parts); return {layer: x.layer, rise: r2(x.rise), temperature: r2(S.ambient + x.rise), at: [r4(x.at[0]), r4(x.at[1])], ref: p?.ref || null, id: p?.id || null}; });
+    const copperUnverified = !!j.meta.copperUnverified;
     const partRows = j.meta.sources.parts.map(s => {
       const p = ctx.byId.get(s.id), li = ctx.sideLayer(p, res.layers.length);
       const v = samplePartBoard(res, li, s.pads, p);
@@ -822,9 +951,10 @@ globalThis.WaffleThermal = (() => {
       const junc = solveJunction(s.power, v, S.ambient, pkg);
       if (fin(v)) s.boardPower = junc.pBoard;
       return {ref: s.ref, id: s.id, power: r4(s.power), boardPower: r4(junc.pBoard), topPower: r4(junc.pTop), source: s.source,
+        ...(s.spice ? {spice: s.spice} : {}),
         rise: fin(v) ? r2(v) : null, temperature: fin(v) ? r2(S.ambient + v) : null,
         tj: fin(junc.tj) ? r2(junc.tj) : null, tjMax: pkg.tjMax, margin: fin(junc.margin) ? r2(junc.margin) : null,
-        thetaJB: pkg.thetaJB, thetaJC: pkg.thetaJC, thetaSource: pkg.thetaSource, status: junc.status,
+        thetaJB: pkg.thetaJB, thetaJC: pkg.thetaJC, thetaSource: pkg.thetaSource, status: copperUnverified && junc.status === "ok" ? "unverified" : junc.status,
         at: p ? [r4(p.x), r4(p.y)] : null};
     }).sort((a, b) => {
       const ka = fin(a.tj) ? a.tj : fin(a.rise) ? a.rise : -Infinity;
@@ -853,7 +983,9 @@ globalThis.WaffleThermal = (() => {
     return {summary: {ambient: S.ambient, maxRise: r2(res.tMax), maxTemperature: r2(S.ambient + res.tMax), maxJunction: maxTj === -Infinity ? null : r2(maxTj), overJunctionLimit: overTj,
       at: res.tMaxAt ? [r4(res.tMaxAt[0]), r4(res.tMaxAt[1])] : null, layer: res.layers[res.tMaxLayer]?.key || null,
       power: r4(totalPower), partsPower: r4(j.meta.sources.parts.reduce((s, p) => s + p.power, 0)), pdnPower: r4(j.meta.sources.pdn), pdnSeriesPower: r4(j.meta.sources.pdnSeries || 0), pdnNets: j.meta.sources.pdnNets,
+      ...(j.meta.sources.spice ? {spiceLosses: j.meta.sources.spice} : {}),
       ...(j.meta.sources.pdnFailed?.length ? {railsNotSolved: j.meta.sources.pdnFailed} : {}), ...(j.meta.sources.pdnLeft?.length ? {returnsNotSolved: j.meta.sources.pdnLeft} : {}),
+      ...(copperUnverified ? {verdict: "unverified"} : {}),
       pitch: r4(res.grid.h), nodes: res.stats.nodes, iterations: res.stats.iterations, ms: r2(res.stats.ms.total), phases: Object.fromEntries(Object.entries(res.stats.ms).map(([k, v]) => [k, Math.round(v)])), balance: r4(res.balance),
       minRise: r2(res.layers.reduce((m, l) => { const t = l.t; for (let i = 0; i < t.length; i++) if (t[i] < m) m = t[i]; return m; }, Infinity))},
     layers: res.layers.map(l => ({layer: l.key, maxRise: r2(l.max), meanRise: r2(l.mean), at: l.maxAt ? [r4(l.maxAt[0]), r4(l.maxAt[1])] : null})),
@@ -892,7 +1024,11 @@ globalThis.WaffleThermal = (() => {
     const tolV = opts.tolV ?? 1e-4;
     const omega = opts.damping ?? .75;
     const live = partContext(doc, defs, opts.project);
-    const baseJob = {...job(doc, defs, S, {project: opts.project, pdn: [], _ctx: live}), matrix: {}};
+    const baseJob = {...job(doc, defs, S, {
+      project: opts.project, pdn: [],
+      spiceLosses: opts.spiceLosses, spiceOverrides: opts.spiceOverrides, manualOverrideRefs: opts.manualOverrideRefs,
+      _ctx: live
+    }), matrix: {}};
     const ctx = {...partIndex(live.parts.map(({id, ref, x, y, layer}) => ({id, ref, x, y, layer}))), sideLayer: live.sideLayer};
     const reported = (j, res, more) => report(doc, defs, j, res, {...opts, ...more, _ctx: ctx});
     const qParts = baseJob.q.map(a => Float64Array.from(a));
@@ -907,7 +1043,7 @@ globalThis.WaffleThermal = (() => {
 
     function buildIterJob({out, notes, failed, left}) {
       const q = qParts.map(a => Float64Array.from(a));
-      const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed, pdnLeft: left};
+      const sources = {parts: baseSourcesParts.map(p => ({...p})), ...(baseJob.meta.sources.spice ? {spice: baseJob.meta.sources.spice} : {}), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed, pdnLeft: left};
       addPDNSources(doc, defs, S, out, q, G, index, tempField, ctx, sources, tMap);
       const meta = {...baseJob.meta, notes: [...baseNotes, ...notes], sources};
       return {...baseJob, q, ...(prevRise ? {start: prevRise} : {}), meta};
@@ -1011,7 +1147,8 @@ globalThis.WaffleThermal = (() => {
       ...(a.coupled != null ? {coupled: !!a.coupled} : {}), ...(a.max_iter != null ? {maxCoupledIter: a.max_iter} : {}),
       ...(a.power && typeof a.power === "object" ? {power: {...saved.power, ...a.power}} : {}), ...(a.packages && typeof a.packages === "object" ? {packages: {...saved.packages, ...a.packages}} : {}),
       ...(Array.isArray(a.heatsinks) ? {sinks: [...saved.sinks, ...a.heatsinks]} : {})});
-    const r = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10});
+    if (a.spice_losses != null) normalizeSpiceLosses(a.spice_losses, {strict: true});
+    const r = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})});
     const R = r.report;
     return {document_id: doc.id, estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled
@@ -1034,6 +1171,6 @@ globalThis.WaffleThermal = (() => {
   const rgb = (t, dark) => palette(dark).rgb(t);
   const gradient = (dark, dir) => palette(dark).gradient(dir);
 
-  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, report, hotspots, sample, analyze, headless,
+  return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, normalizeSpiceLosses, read, write, material, stack, powers, parsePower, packageModel, solveJunction, job, depositPDN, solve, report, hotspots, sample, analyze, headless,
     ramp, rgb, gradient, RAMP_LIGHT, RAMP_DARK, core: () => core()});
 })();

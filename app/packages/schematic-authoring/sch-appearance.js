@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Sheet artwork is separate from electrical objects. An imported title block or port
 // outline cannot become a wire, net or placement target through decorative geometry.
@@ -860,6 +861,10 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.edit(()=>{doc.schRestored=appearance;},undefined,[{doc,items:[],fields:["schRestored"]}]);
     ctx.info("Restored sheet appearance · "+matched+(matched===1?" matched object":" matched objects")+(custom?" · "+custom+(custom===1?" custom symbol placement":" custom symbol placements")+" kept":""));
   }
+  WaffleKernelHost.when("model", W => W.registerValidator("schAppearance", {
+    document(d, {lenient}) { if (d.sheet != null) validateSheet(d.sheet, lenient); }
+  }), "validator:schAppearance");
+  WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
   return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

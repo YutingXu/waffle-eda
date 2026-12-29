@@ -402,6 +402,35 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   // ---------------------------------------------------------------- .SchLib binary writer
   const binaryPinPayload = AR.writeBinaryPin;
 
+  // Resolve SchLib grid and display unit from explicit options, project.schLibGrid,
+  // the project's schematic sheet, or imported symbol schLibGrid (standalone/library-only),
+  // falling back to Altium's standard 100 mil (2.54 mm) / mm defaults.
+  function schLibGridFields(Atr, project, defs, options) {
+    const optGrid = options.schLibGrid && typeof options.schLibGrid === "object" ? options.schLibGrid : null;
+    const projectGrid = project?.schLibGrid && typeof project.schLibGrid === "object" ? project.schLibGrid : null;
+    const sheet = project?.documents?.find?.(d => d?.kind === "schematic") || null;
+    const paper = sheet?.schDrawing || sheet?.schRestored?.sheet || null;
+    const defGrid = defs.find(d => d.schLibGrid && typeof d.schLibGrid === "object")?.schLibGrid || null;
+    const pos = v => Number.isFinite(v) && v > 0 ? v : null;
+    const bool = v => typeof v === "boolean" ? v : null;
+    const unitInt = v => Number.isInteger(v) && v >= 0 ? v : null;
+    const snapGrid = pos(options.snapGrid) ?? pos(options.grid) ?? pos(optGrid?.grid) ?? pos(projectGrid?.grid) ??
+      pos(sheet?.grid) ?? pos(defGrid?.grid) ?? 2.54;
+    const snapGridOn = bool(options.snapGridOn) ?? bool(optGrid?.snapGridOn) ?? bool(projectGrid?.snapGridOn) ??
+      (sheet ? (Atr?.snapStep ? Atr.snapStep(sheet) > 0 : sheet.snapGridOn !== false) : (bool(defGrid?.snapGridOn) ?? true));
+    const visibleGrid = pos(options.visibleGrid) ?? pos(optGrid?.visibleGrid) ?? pos(projectGrid?.visibleGrid) ??
+      (sheet ? (pos(sheet.visibleGrid) ?? pos(paper?.grid) ?? snapGrid) : (pos(defGrid?.visibleGrid) ?? 2.54));
+    const visibleGridOn = bool(options.visibleGridOn) ?? bool(optGrid?.visibleGridOn) ?? bool(projectGrid?.visibleGridOn) ??
+      (sheet ? (paper?.showGrid !== false) : (bool(defGrid?.visibleGridOn) ?? true));
+    const displayUnit = unitInt(options.displayUnit) ?? unitInt(optGrid?.displayUnit) ?? unitInt(projectGrid?.displayUnit) ??
+      (sheet ? (project?.units === "mil" ? 0 : 4) : (unitInt(defGrid?.displayUnit) ?? (project?.units === "mil" ? 0 : 4)));
+    const flag = (key, on) => on ? [[key, "T"]] : [];
+    return {
+      gridFields: [...flag("SNAPGRIDON", snapGridOn), ...dxp("SNAPGRIDSIZE", snapGrid), ...flag("VISIBLEGRIDON", visibleGridOn), ...dxp("VISIBLEGRIDSIZE", visibleGrid)],
+      displayUnit
+    };
+  }
+
   function exportSchLib(input, options = {}) {
     const Atr = A(), project = Array.isArray(input) ? options.project || null : input;
     const defs = extractDefs(input, "symbol");
@@ -431,12 +460,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       .replace(/^helpurl$/i, "HelpURL");
 
     const streams = [], {strokeFields: stroke, fillFields: fill} = AR, fonts = AR.fontTable();
+    const {gridFields, displayUnit} = schLibGridFields(Atr, project, defs, options);
     const headerFields = [
       ["HEADER", "Protel for Windows - Schematic Library Editor Binary File Version 5.0"],
       ["WEIGHT", 0], ["MINORVERSION", 9], ["UNIQUEID", uniqueId("schlib/" + libName)],
       ["USEMBCS", "T"], ["ISBOC", "T"], ["SHEETSTYLE", 9], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4],
-      ["AREACOLOR", 16317695], ["SNAPGRIDON", "T"], ["SNAPGRIDSIZE", 10], ["VISIBLEGRIDON", "T"], ["VISIBLEGRIDSIZE", 10],
-      ["CUSTOMX", 2000], ["CUSTOMY", 2000], ["USECUSTOMSHEET", "T"], ["DISPLAY_UNIT", 4],
+      ["AREACOLOR", 16317695], ...gridFields,
+      ["CUSTOMX", 2000], ["CUSTOMY", 2000], ["USECUSTOMSHEET", "T"], ["DISPLAY_UNIT", displayUnit],
       ["COMPCOUNT", namedDefs.length]
     ];
     let totalWeight = 0;
@@ -965,7 +995,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               }, () => {
                 if (actual.zlib) {
                   const zlibBytes = decodeBase64(actual.zlib);
-                  const rawBytes = rawAsset?.checksum == null ? globalThis.WaffleImportFormats?.stepBytes?.(actual) || null : null;
+                  const rawBytes = rawAsset?.checksum == null ? globalThis.WaffleZip?.stepBytes?.(actual) || null : null;
                   return {zlibBytes, rawBytes};
                 }
                 const rawBytes = new TextEncoder().encode(actual.stepText);

@@ -277,7 +277,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   // An older board stores writing origins and font programs, before glyph
   // banks/justification. Use the shipped open font to construct an independent
   // source, including a mirrored, rotated glyph with a descender.
-  for(const m of ["sexpr","path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  for(const m of ["path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const font=WafflePDFFonts.font(),packed=WafflePDF.deflate(font.bytes);
   const fontName=s=>block(Buffer.from(s+"\0","utf16le"));
   const embedded=Buffer.concat([fontName("Test typeface"),fontName("Test typeface"),fontName("Regular"),Buffer.from([0,0,1]),block(packed)]);

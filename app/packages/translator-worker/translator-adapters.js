@@ -15,9 +15,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
   // (translator-precision.js); precision says which documents they belong to until a draft gives the import its scope.
   // Text the native file cannot hold is repaired here, so the import reports it as a save would.
   // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick): it shortens the block.
-  function settle(p, provenance, fidelity, grid) {
+  function settle(p, provenance, fidelity, grid, adopted) {
     globalThis.gc?.(); // Where the engine offers it (the MCP host's): a large source's reading leaves more behind than the project holds.
-    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), exactValues = globalThis.WaffleFormat2Model.quantize(p, grid, adopted);
     const repaired = F.textRepairs() - repairedBefore;
     if (exactValues) Object.assign(provenance, {exactValues, precision:{version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows:[]}});
     if (repaired) {
@@ -228,10 +228,11 @@ globalThis.WaffleTranslatorAdapters = (() => {
     }
     for (const [e,ids] of libraryMembers) e.library = [...ids];
     WafflePCB.addProfileJobs(p,manifest);
+    const deferred = globalThis.WafflePolygonPour ? new Set() : null;
     const linked = WafflePCBPours.keepSigned(docs, p.library, () => {
       P().adoptIdentities(p, provenance, options.identityBindings);
       return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
-    }, p);
+    }, p, deferred ? {deferred} : undefined);
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
@@ -275,13 +276,13 @@ globalThis.WaffleTranslatorAdapters = (() => {
     sink.finish();
     // Verify source-filled polygons while the raw board and its source rules can
     // still be compared with the importer’s original whole-board signature.
-    globalThis.WafflePolygonPour?.adoptSourceCopper(p);
+    const adopted = globalThis.WafflePolygonPour?.adoptSourceCopper(p, {deferSignatures: true, deferred});
     P().separate(p,provenance);
     if (options.release) {
       for (const file of [...files, ...provenance.files]) file.bytes = null;
       globalThis.gc?.();
     }
-    settle(p,provenance,fidelity,onlyAltium ? globalThis.WaffleAltiumRecords.TICK_GRID : undefined);
+    settle(p,provenance,fidelity,onlyAltium ? globalThis.WaffleAltiumRecords.TICK_GRID : undefined,adopted);
     return {model:p,provenance};
   }
   function dbLibImport(files, options, fidelity) {

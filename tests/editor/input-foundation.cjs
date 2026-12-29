@@ -140,4 +140,27 @@ for(const ordering of ["legacy","pointer-first","touch-first"]){
 const angle=input.orientation(Math.PI/3),xy=[12,16],screen=angle.point(xy,420,300);
 assert.ok(angle.point(screen,420,300,true).every((v,i)=>Math.abs(xy[i]-v)<1e-9));
 assert.equal(input.orientation(0),null);
+{
+  // Active mode: true live tool (e.g. Region Picker): toolAt receives the pointer event `e` and
+  // returns {grip: true} even on empty canvas, so touch drags replay pointerdown/move/up instead of panning.
+  let modal=true,sawEvent=null,hitItem=null,selIds=[];
+  const t=testSurface();
+  const h={tool:()=>"select",hit:()=>({doc:{id:"sheet",kind:"schematic"},item:hitItem}),act(){},selection:()=>selIds,select(){},
+    currentId:()=>"sheet",toolAt:(p,scale,e)=>{sawEvent=e;return modal&&e?{grip:true}:null;}};
+  const api=input.create({host:()=>h,docId:()=>"sheet",active:()=>true,frame(){}},{now:()=>0,later:()=>1,clear(){},frame:()=>1,stop(){}});
+  const fire=(type,id,x,y)=>api.handle({type,pointerId:id,pointerType:"touch",clientX:x,clientY:y,button:0,buttons:type==="pointerup"?0:1,timeStamp:0},t.p);
+  fire("pointerdown",50,20,20);fire("pointermove",50,120,90);fire("pointerup",50,120,90);
+  assert.ok(sawEvent&&sawEvent.pointerType==="touch","toolAt receives pointer event e");
+  assert.deepEqual(t.events.filter(e=>e.type.startsWith("pointer")).map(e=>e.type),["pointerdown","pointermove","pointerup"],"touch drag on empty canvas reaches modal picker");
+  assert.deepEqual([t.cam.x,t.cam.y],[0,0],"modal picker touch drag does not pan");
+  // Touch tap on an already-selected item inside a modal picker is NOT swallowed by selection cycling.
+  t.events.length=0;hitItem={id:"r1",kind:"part"};selIds=["r1"];
+  fire("pointerdown",51,40,40);fire("pointerup",51,40,40);
+  assert.deepEqual(t.events.filter(e=>e.type.startsWith("pointer")).map(e=>e.type),["pointerdown","pointerup"],"modal picker tap is not swallowed by cycle()");
+  // Once the modal picker ends, empty-canvas touch drag resumes normal panning.
+  t.events.length=0;modal=false;hitItem=null;selIds=[];
+  fire("pointerdown",52,20,20);fire("pointermove",52,80,60);fire("pointerup",52,80,60);
+  assert.equal(t.events.filter(e=>e.type.startsWith("pointer")).length,0,"without modal picker, empty touch drag replays nothing");
+  assert.deepEqual([t.cam.x,t.cam.y],[60,40],"without modal picker, empty touch drag pans");
+}
 console.log("PASS cancel, finite momentum, idle, exclusive sketch claims, pen/touch/mouse and both legacy delivery orders");

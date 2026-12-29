@@ -116,6 +116,34 @@ globalThis.WaffleSCH = (() => {
   }
   // Altium leaves a false flag out of the sheet record. Without a sheet record the defaults (on) hold.
   const sheetFlag=(r,key)=>r.RECORD===undefined||isTrue(r[key]);
+  function schLibHeader(streams,ascii){
+    if(ascii!=null){
+      for(const line of ascii.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/)){
+        if(!line.trim())continue;
+        const r=R.asciiPropertyRecord(line,true,false);
+        return r.HEADER?r:null;
+      }
+      return null;
+    }
+    const fh=streams?.get("fileheader");
+    if(!fh?.length)return null;
+    const found=R.frame(fh,0,4,["Incomplete schematic record header.","Schematic record extends beyond the input stream."]);
+    return found.flag===0?R.propertyRecord(found.payload,true,false):null;
+  }
+  function schLibSettings(r){
+    if(!r||typeof r!=="object")return null;
+    const out={};
+    const hasGrid=r.SNAPGRIDON!==undefined||r.SNAPGRIDSIZE!==undefined||r.SNAPGRIDSIZE_FRAC!==undefined||
+      r.VISIBLEGRIDON!==undefined||r.VISIBLEGRIDSIZE!==undefined||r.VISIBLEGRIDSIZE_FRAC!==undefined;
+    if(mm(r,"SNAPGRIDSIZE")>0)out.grid=mm(r,"SNAPGRIDSIZE");
+    if(r.SNAPGRIDON!==undefined)out.snapGridOn=isTrue(r.SNAPGRIDON);
+    else if(hasGrid)out.snapGridOn=false;
+    if(mm(r,"VISIBLEGRIDSIZE")>0)out.visibleGrid=mm(r,"VISIBLEGRIDSIZE");
+    if(r.VISIBLEGRIDON!==undefined)out.visibleGridOn=isTrue(r.VISIBLEGRIDON);
+    else if(hasGrid)out.visibleGridOn=false;
+    if(r.DISPLAY_UNIT!==undefined&&String(r.DISPLAY_UNIT).trim()!==""&&Number.isInteger(Number(r.DISPLAY_UNIT))&&Number(r.DISPLAY_UNIT)>=0)out.displayUnit=Number(r.DISPLAY_UNIT);
+    return Object.keys(out).length?out:null;
+  }
   function sheetSettings(r) {
     const standard=sheetSizes[numeric(r.SHEETSTYLE)]||sheetSizes[0];
     let [w,h]=standard.map(v=>v*.254);
@@ -950,8 +978,11 @@ globalThis.WaffleSCH = (() => {
         else fidelity.add(kind,e?.status || "dropped",src,e?.reason || "Schematic record "+String(r.RECORD||"unknown").slice(0,60)+" has no editable representation.");
       });
     }
-    if(ascii!=null)parse(decodeAscii(ascii),lib,"ASCII record");
-    else if(!lib){
+    let libGrid=null;
+    if(ascii!=null){
+      if(lib)libGrid=schLibSettings(schLibHeader(null,ascii));
+      parse(decodeAscii(ascii),lib,"ASCII record");
+    }else if(!lib){
       const header=streams?.get("fileheader");if(!header)throw Error("Missing SchDoc FileHeader stream.");
       const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
       // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
@@ -965,6 +996,7 @@ globalThis.WaffleSCH = (() => {
       parse(records,false,"FileHeader",main);
     }else{
       if(!streams?.has("fileheader"))throw Error("Missing SchLib FileHeader stream.");
+      libGrid=schLibSettings(schLibHeader(streams,null));
       for(const [key,bytes] of streams){
         if(!/^[^/]+\/data$/i.test(key))continue;
         const records=decodeBinary(bytes);
@@ -973,12 +1005,13 @@ globalThis.WaffleSCH = (() => {
       if(!library.length)throw Error("No supported library symbols were found.");
       if([...streams.keys()].some(k=>/\/(pinfrac|pinsymbollinewidth|pintextdata|pinwide-text|pinwidetext|pinpackagelength)$/i.test(k)))simplified.add("Extended pin metadata and fractional library pin positions are omitted.");
     }
+    if(lib&&libGrid)for(const d of library)d.schLibGrid={...libGrid};
     if(skipped.size)notes.push("Omitted "+[...skipped].map(([k,n])=>n+" × "+k).join(", ")+".");
     notes.push(...simplified);
     if(pinSymbols)notes.push("Pin symbols such as a dot or a clock are not drawn ("+pinSymbols+" pin"+(pinSymbols>1?"s":"")+").");
     if(pinDescriptions)notes.push("Pin descriptions are not kept ("+pinDescriptions+" pin"+(pinDescriptions>1?"s":"")+").");
     if(doc)doc.notes=[...notes];
-    return {documents,library,notes};
+    return {documents,library,notes,...(libGrid?{schLibGrid:libGrid}:{})};
   }
   return {read,PIN_REACH};
 })();

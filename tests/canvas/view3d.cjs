@@ -141,7 +141,7 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
 
 // A fresh STEP build is the reference for both the reusable and invalidating paths.
 {
-  const U=WaffleUndoStore, P=WafflePCBPours;
+  const U=WaffleUndoStore, J = WaffleJournal, P=WafflePCBPours;
   const p=JSON.parse(JSON.stringify(WaffleParts.example())), [sheet,layout]=p.documents;
   const part=layout.items.find(i=>i.kind==="part"&&i.ref==="R1"), mate=sheet.items.find(i=>i.link===part.link);
   const wire=sheet.items.find(i=>i.kind==="wire"), def=p.library.find(i=>i.id===part.def);
@@ -150,7 +150,7 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
   layout.stackup=WaffleStackup.build(["Signal","Signal"]);
   layout.pcbDrawing={pours:[fill(5)]};
   layout.sourcePourSignature=P.signature(layout,new Map(p.library.map(d=>[d.id,d])));
-  U.record(p);
+  J.record(p);
   function assertFresh(c, project, message) {
     const geometryView=WaffleResolvedGeometry.read({kind:"editor", project, root:layout});
     const body=S.model(project,layout,{geometryView});
@@ -170,7 +170,7 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
     return c=next;
   }
   function change(fn,reuse,message) {
-    const mark=U.mark(p);fn();U.checkpoint(hist,future,mark,message);U.record(p);
+    const mark=U.mark(p);fn();U.checkpoint(hist,future,mark,message);J.record(p);
     return check(reuse,message);
   }
   function jump(dir,reuse,message) {
@@ -234,7 +234,7 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
   assert.ok(!bodyOf(detailed).boundsOnly,"the mesh now uses the actual STEP geometry");
   assertFresh(detailed,p,"tessellated component model");c=detailed;
   change(()=>{p.documents.reverse();},false,"document ordering changes leave a conservative journal gap");
-  const sameDocumentNewProject={...p,name:"Replacement project"};U.record(sameDocumentNewProject);
+  const sameDocumentNewProject={...p,name:"Replacement project"};J.record(sameDocumentNewProject);
   const replacement=V.meshFor(sameDocumentNewProject,layout,++revision,true);
   assert.notEqual(replacement,c,"project identity invalidates even with the same board object");
   assertFresh(replacement,sameDocumentNewProject,"project replacement");
@@ -443,7 +443,7 @@ assert.equal(typeof V.reducedMotion(),"boolean");
 // A real viewer using a minimal surface and recording GL context. A hidden edit
 // must leave both the CPU mesh and the uploaded scene at the last painted revision.
 async function viewerLifetime(){
-  const restored=new Map(), frames=new Map(), timers=new Map(), powerListeners=new Set(), observers=new Set(), mk=mockGL(2), U=WaffleUndoStore;
+  const restored=new Map(), frames=new Map(), timers=new Map(), powerListeners=new Set(), observers=new Set(), mk=mockGL(2), U=WaffleUndoStore, J = WaffleJournal;
   const install=(name,value)=>{if(!restored.has(name))restored.set(name,Object.getOwnPropertyDescriptor(globalThis,name));globalThis[name]=value;};
   let seq=0, shown=true, builds=0, gl=mk.gl, covered;
   const elt=()=>({style:{},dataset:{},classList:{toggle(){}},children:[],attributes:new Map(),isConnected:true,clientWidth:500,clientHeight:360,
@@ -478,7 +478,7 @@ async function viewerLifetime(){
   const measured=operation=>WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="3d"&&row.operation===operation).counts;
   try {
     covered=elt();covered.setAttribute("tabindex","0");
-    U.record(project);v=V.open({doc,stage,project,revision:()=>revision});run(frames);
+    J.record(project);v=V.open({doc,stage,project,revision:()=>revision});run(frames);
     assert.ok(mk.log.draws > 0 && !v.scene().hasLayers,"the first GL submission can precede the requested layer artwork");
     assert.deepEqual([measured("load").ready,measured("load").visible],[0,0],"the partial scene leaves opening in flight");
     assert.deepEqual([measured("draw").completed,measured("draw").visible],[1,0],"a partial submission is completed but not a complete visible view");
@@ -521,11 +521,11 @@ async function viewerLifetime(){
       near(v.lastMatrices.near,v.lastMatrices.far/4000,1e-9,"inside a body the near plane falls back");
       v.camera({yaw:35,dist:first.sphere.r*3,target:first.sphere.c});
     }
-    wire.points[0][0]-=1;U.touch(project);revision++;v.refresh();
-    assert.equal(U.documentVersions(doc,project),null,"painting does not sync pending history");
+    wire.points[0][0]-=1;J.touch(project);revision++;v.refresh();
+    assert.equal(J.documentVersions(doc,project),null,"painting does not sync pending history");
     run(timers);run(frames);
     assert.equal(v.scene(),first,"settling an unrelated sheet edit retains the uploaded scene");
-    project.parameters={...project.parameters,Revision:"Board B"};U.record(project);revision++;v.refresh();run(timers);run(frames);
+    project.parameters={...project.parameters,Revision:"Board B"};J.record(project);revision++;v.refresh();run(timers);run(frames);
     const parameterScene=v.scene(), parameterBuilds=builds;
     const silkPositions=scene=>scene.batches.filter(b=>b.kind==="silk").map(b=>b.positions);
     assert.notDeepEqual(silkPositions(parameterScene),silkPositions(first),"a project parameter changes the uploaded board inscription");
@@ -534,7 +534,7 @@ async function viewerLifetime(){
     setVisible(false);
     assert.equal(measured("draw").cancelled,cancellations+1,"hiding cancels a queued frame before it starts");
     const hiddenDraws=mk.log.draws;
-    part.x+=1;U.record(project);revision++;v.refresh();v.camera({yaw:45});v.renderNow();v.refold();
+    part.x+=1;J.record(project);revision++;v.refresh();v.camera({yaw:45});v.renderNow();v.refold();
     run(timers);run(frames);
     assert.equal(builds,parameterBuilds,"hidden changes leave the mesh untouched");
     assert.equal(measured("draw").visible,visibleDraws);
@@ -614,7 +614,7 @@ async function viewerLifetime(){
       globalThis.WaffleSTEP={...S,layerStepsFor(...args){layerReads.push(...args[3].layerKeys);return S.layerStepsFor(...args);}};
       install("WaffleNavHost",{project:()=>p,boardGeometry:doc=>observe(current(doc)),
         prepareBoardGeometry(){throw Error("ready shared input must not be loaded again");}});
-      U.record(p);
+      J.record(p);
       v=V.open({doc:d,stage,project:p,document:()=>active,selection:()=>selected,revision:()=>revision});
       const settle=()=>{run(timers);run(frames);};
       const batches=scene=>scene.batches.flatMap(b=>b.kind==="component" ? [] :
@@ -640,7 +640,7 @@ async function viewerLifetime(){
       assert.deepEqual(layerReads,[]);
       const undo=[],redo=[];
       function edit(fn, flush=true){
-        const mark=U.mark(p);fn();U.checkpoint(undo,redo,mark,"physical edit");U.record(p);
+        const mark=U.mark(p);fn();U.checkpoint(undo,redo,mark,"physical edit");J.record(p);
         revision++;v.refresh();if(flush)settle();
       }
       edit(()=>p.library.push({id:"unused-definition",name:"Unused"}));
@@ -660,7 +660,7 @@ async function viewerLifetime(){
       edit(()=>{d.items.splice(d.items.findIndex(i=>i.id===track.id),1);});
       compare("deleted old-layer mesh is absent");
       for(const [direction,label] of [[-1,"Undo delete"],[-1,"Undo move"],[1,"Redo move"],[1,"Redo delete"]]){
-        assert.ok(U.jump(undo,redo,U.mark(p),direction));U.record(p);revision++;v.refresh();settle();compare(label);
+        assert.ok(U.jump(undo,redo,U.mark(p),direction));J.record(p);revision++;v.refresh();settle();compare(label);
       }
       edit(()=>{d.items.push({...track,layer:"Top",points:[[8,8],[10,8]]});},false);
       const late=[...timers.values()], replacedBuilds=measured("build").cancelled;
@@ -795,7 +795,7 @@ async function viewerLifetime(){
       body.outline=[[0,0],[3+i,0],[3+i,2],[0,2]];
       const text=S.export(p,body,{deterministic:true});part.model3d={stepText:text};return text;
     });
-    U.record(project);revision++;
+    J.record(project);revision++;
     const beforeModels=measured("load");
     v=V.open({doc,stage:elt(),project,revision:()=>revision});await flush();run(timers);run(frames);
     assert.deepEqual(loads.map(job=>job.text),texts.slice(0,1),"only one inline STEP decode is in flight");
@@ -832,10 +832,10 @@ async function viewerLifetime(){
       const p=A.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[80,0],[80,80],[0,80]];
       defs.forEach((def,i)=>{p.library.push({id:"d"+i,name:"D"+i,...def,footprint:{name:"D",pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[],...def.footprint}});
         d.items.push({id:"u"+i,kind:"part",def:"d"+i,ref:"U"+i,value:"",x:4+i%10*7,y:4+Math.floor(i/10)*7,angle:0,layer:"Top",pinNets:{}});});
-      U.reset();U.record(p);
+      U.reset();J.record(p);
       const said=[],view=V.open({doc:d,stage:elt(),project:p,revision:()=>revision,info:text=>said.push(text),...cover});
       return {p,d,view,said,drawn:()=>view.scene().parts.filter(x=>x.id&&!x.boundsOnly).map(x=>x.id).sort(),
-        async edit(change){U.duringEdit(change);U.record(p);revision++;view.refresh();await settle();}};
+        async edit(change){J.duringEdit(change);J.record(p);revision++;view.refresh();await settle();}};
     };
     const bodies=(file,model)=>({footprint:{bodyModels:[{id:"m",file,...model}],bodies3d:[{type:"step",side:"Top",ownerSide:"Top",sourceRecord:"b",modelId:"m",at:[0,0],angle:0,rotation:[0,0,0],dz:0}]}});
     {
@@ -916,9 +916,9 @@ async function viewerLifetime(){
   const p=A.project("Alternate"),d=p.documents.find(d=>d.kind==="pcb"),def=(id,height)=>({id,name:id,prefix:"U",footprint:{name:id,height,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}});
   d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push({id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}});
   p.library.push(def("base",1));p.variants=[{id:"v",name:"V",parts:{u:{alternate:{def:"other"}}}}];p.activeVariant="v";
-  WaffleUndoStore.reset();WaffleUndoStore.record(p);let rev=0;
+  WaffleUndoStore.reset();WaffleJournal.record(p);let rev=0;
   const height=()=>{const z=V.buildScene(V.meshFor(p,d,++rev,false).meshed).parts.find(x=>x.id==="u").box;return +(z[5]-z[2]).toFixed(3);};
-  const edit=change=>{WaffleUndoStore.duringEdit(change);WaffleUndoStore.record(p);return height();};
+  const edit=change=>{WaffleJournal.duringEdit(change);WaffleJournal.record(p);return height();};
   assert.equal(height(),1,"the alternate is not in the library yet");
   assert.equal(edit(()=>{p.library.push(def("other",3));}),3);
   assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",5);}),5);
@@ -931,11 +931,11 @@ async function viewerLifetime(){
   const before=V.meshFor(p,d,rev,false);
   edit(()=>{p.library[p.library.findIndex(x=>x.id==="unfitted")]=def("unfitted",4);});
   assert.equal(V.meshFor(p,d,rev,false),before,"an alternate that is not fitted");
-  p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleUndoStore.record(p);
+  p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleJournal.record(p);
   assert.equal(height(),7,"a change the journal does not name");
-  const store=WaffleUndoStore;
-  try{globalThis.WaffleUndoStore={...store,libraryChanges:()=>null};assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",9);}),9,"nor when its log no longer reaches back");}
-  finally{globalThis.WaffleUndoStore=store;}
+  const store=WaffleJournal;
+  try{globalThis.WaffleJournal={...store,libraryChanges:()=>null};assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",9);}),9,"nor when its log no longer reaches back");}
+  finally{globalThis.WaffleJournal=store;}
   WaffleUndoStore.reset();
 }
 
@@ -1000,9 +1000,9 @@ async function earlierStates() {
   const p=A.project("States"),d=p.documents.find(d=>d.kind==="pcb"),part={id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}},states=[];
   d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push(part);
   p.library.push({id:"base",name:"base",prefix:"U",footprint:{name:"base",height:1,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}});
-  WaffleUndoStore.reset();WaffleUndoStore.record(p);
+  WaffleUndoStore.reset();WaffleJournal.record(p);
   for(let k=0;k<8;k++){
-    part.x+=.1;WaffleUndoStore.record(p,{doc:d,items:[part]});
+    part.x+=.1;WaffleJournal.record(p,{doc:d,items:[part]});
     states.push(new WeakRef(V.meshFor(p,d,k+1,false).meshed));
     await new Promise(done=>setTimeout(done));
   }

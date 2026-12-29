@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rules", "project-rules", "erc", "undo-store", "project-tree", "import-link", "sch-appearance", "altium-rule-conversion", "altium-export"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Waffle, H = WaffleHierarchy, P = WaffleProjectRules, U = WaffleUndoStore, T = WaffleProjectTree, S = WaffleSchObjects;
+const A = Waffle, H = WaffleHierarchy, P = WaffleProjectRules, U = WaffleUndoStore, J = WaffleJournal, T = WaffleProjectTree, S = WaffleSchObjects;
 const project = A.project("Project tree"), [top, board] = project.documents;
 const child = A.sheet("schematic", "Filter"), leaf = A.sheet("schematic", "Input"), other = A.sheet("schematic", "Other root");
 project.documents.push(child, leaf, other);
@@ -39,7 +39,7 @@ assert.equal(rows.at(-1).doc, board);
 assert.equal(new Set(rows.map(r => r.key)).size, rows.length, "every occurrence, port duplicate and aggregate has its own key");
 
 // No stale tree/port metadata after an incremental edit, rollback, undo or redo.
-U.reset(); U.mark(project); U.sync(project);
+U.reset(); U.mark(project); J.sync(project);
 const history = [], future = [];
 function compare() {
   const defs = new Map(project.library.map(d => [d.id,d]));
@@ -47,15 +47,15 @@ function compare() {
     h.nets.map(n => [n.name,n.local.map(m => m.inst.id),n.pins.map(p => [p.instance,p.pin.number])])];
   assert.deepEqual(summary(H.compileCached(project,{defs})), summary(H.compile(project,{defs})));
 }
-const stamp = () => U.hierarchyVersion(project);
+const stamp = () => J.hierarchyVersion(project);
 const first = stamp(), structure = H.instancesCached(project);
 assert.equal(H.instancesCached(project), structure);
 const before = U.mark(project); U.checkpoint(history, future, before);
-port.io = "output"; repeat.entries = []; U.record(project, [{doc:child,items:[port]}, {doc:top,items:[repeat]}]);
+port.io = "output"; repeat.entries = []; J.record(project, [{doc:child,items:[port]}, {doc:top,items:[repeat]}]);
 assert.notEqual(stamp(), first); assert.equal(H.compileCached(project).effective,"flat"); compare();
 U.jump(history, future, U.mark(project), -1); assert.equal(H.compileCached(project).effective,"hierarchical"); compare();
 U.jump(history, future, U.mark(project), 1); assert.equal(H.compileCached(project).effective,"flat"); compare();
-const unchanged = stamp(); port.x += 1; U.record(project, {doc:child,items:[port]});
+const unchanged = stamp(); port.x += 1; J.record(project, {doc:child,items:[port]});
 assert.equal(stamp(), unchanged, "moving a port does not invalidate the Projects tree");
 const mark = U.mark(project); port.text = "renamed"; U.rollback(mark); assert.equal(port.text, "SIG"); compare();
 

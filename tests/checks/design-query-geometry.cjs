@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "spatial", "board-shape", "stackup", "viastack", "rules", "dfa", "undo-store", "panel", "design-query-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const A = Waffle, G = WaffleDesignQueryGeometry, U = WaffleUndoStore, B = WaffleBoardShape;
+const A = Waffle, G = WaffleDesignQueryGeometry, U = WaffleUndoStore, J = WaffleJournal, B = WaffleBoardShape;
 const K = WaffleRules.kit;
 const almost = (a, b) => assert.ok(Math.abs(a-b) < 1e-12, `${a} differs from ${b}`);
 const at = (id, kind, x, y, extra = {}) => ({id, kind, x, y, ...extra});
@@ -93,21 +93,21 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const doc = {id:"board",kind:"pcb",items:[anchor,other,pad("old",5,0),pad("new",15,0)]};
   const defs = new Map([[def.id,def]]), project = {id:"project",documents:[doc],library:[def]}, history = [], future = [];
   U.reset(); U.mark(project);
-  const g = G.create({doc,defs,journal:U,projectId:project.id,occurrence:"panel/B",allows:r=>r.id !== "other"});
+  const g = G.create({doc,defs,journal:J,projectId:project.id,occurrence:"panel/B",allows:r=>r.id !== "other"});
   const bound = {id:anchor.id,docId:doc.id};
   const read = id => ({id,docId:doc.id,occurrenceId:"panel/B"});
   const inspect = () => g.prepareNear({anchor:bound,radius:.02});
   const first = inspect(), indexed = () => g.spatial(inspect().bounds).filter(id => id !== anchor.id);
   assert.deepEqual(indexed(),["old"]);
   assert.equal(first.matches(read("old")),true);
-  U.duringEdit(() => assert.equal(first.matches(read("old")),null,"an unsettled edit cannot issue a match"));
+  J.duringEdit(() => assert.equal(first.matches(read("old")),null,"an unsettled edit cannot issue a match"));
   assert.equal(first.matches({...read("old"),occurrenceId:"panel/A"}),null);
   assert.equal(g.resolveRef({family:"anchor",name:"U4"}).diagnostic.code,"broken-reference");
   assert.equal(g.prepareNear({anchor:{id:"other"},radius:1}).ok,false);
 
   const before = U.mark(project);
   anchor.x += 10; anchor.ref = "U8";
-  U.checkpoint(history,future,before,"Move and rename"); U.record(project,{doc,items:[anchor]});
+  U.checkpoint(history,future,before,"Move and rename"); J.record(project,{doc,items:[anchor]});
   assert.deepEqual([first.matches(read("old")),first.matches(read("new"))],[false,true],"a plan from another revision measures its anchor again");
   assert.deepEqual(indexed(),["new"]);
   assert.equal(inspect().matches(read("new")),true);
@@ -121,7 +121,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
 
   // An in-place definition replacement invalidates the old retained footprint.
   def.footprint.courtyard = [-1,-1,1,1];
-  U.record(project,{library:true});
+  J.record(project,{library:true});
   assert.equal(inspect().matches(read("new")),false);
   U.reset();
 }
@@ -150,9 +150,9 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const project = {id:"native-project",documents:[doc],library:[definition]};
   U.reset(project); U.reconcile(project,() => {},{doc});
   try {
-    assert.equal(U.root(),project);
-    assert.equal(U.unrecorded(),false);
-    assert.equal(U.documentVersions(doc,project,true),null);
+    assert.equal(J.root(),project);
+    assert.equal(J.unrecorded(),false);
+    assert.equal(J.documentVersions(doc,project,true),null);
     assert.equal(U.stats().shadow,0);
     const withoutRevision = G.context(project,doc);
     assert.equal(withoutRevision.prepareNear({anchor:item,radius:0}).ok,false);
@@ -160,7 +160,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
     const old = g.prepareNear({anchor:item,radius:0});
     assert.equal(old.matches(initial),true);
     assert.equal(U.stats().shadow,0,"opening a query must not build an Undo baseline");
-    U.duringEdit(() => assert.equal(old.matches(initial),null,"a transient edit cannot borrow a cold receipt"));
+    J.duringEdit(() => assert.equal(old.matches(initial),null,"a transient edit cannot borrow a cold receipt"));
 
     U.reconcile(project,() => {
       item.x += 5;
@@ -169,10 +169,10 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
     assert.equal(old.matches(initial),false,"then the anchor is measured where it is");
     const current = g.prepareNear({anchor:item,radius:0});
     assert.equal(current.matches(replacement),true);
-    assert.equal(U.documentVersions(doc,project,true),null);
+    assert.equal(J.documentVersions(doc,project,true),null);
     assert.equal(U.stats().shadow,0);
     U.mark(project);
-    assert.ok(U.documentVersions(doc,project,true));
+    assert.ok(J.documentVersions(doc,project,true));
     assert.equal(current.matches(replacement),true);
     assert.equal(g.prepareNear({anchor:item,radius:0}).matches(replacement),true);
   } finally { U.reset(); }
@@ -223,8 +223,8 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const project = {id:"layers-project",documents:[doc],library:[inner,outer]}, stackup = WaffleStackup.build(["Signal","Signal","Signal","Signal"]);
   U.reset(project); U.mark(project);
   try {
-    const g = G.context(project,doc,{store:U}), reach = () => 8-g.distanceMm({id:"stack"},{id:"u"},"origin");
-    const edit = (items,fn,fields) => { U.mark(project); fn(); U.record(project,[{doc,items},...(fields ? [{doc,fields}] : [])]); };
+    const g = G.context(project,doc,{store:J}), reach = () => 8-g.distanceMm({id:"stack"},{id:"u"},"origin");
+    const edit = (items,fn,fields) => { U.mark(project); fn(); J.record(project,[{doc,items},...(fields ? [{doc,fields}] : [])]); };
     const box = [45,-5,75,5], spatial = () => g.spatial(box).sort();
     almost(reach(),.1);
     assert.deepEqual(spatial(),["blind","flat","other","wire"]);
@@ -321,13 +321,13 @@ require("../support/async-suite.cjs")(async () => {
   {
     const late = {id:"late",kind:"pcb",items:[anchor,...items.slice(1).map(item => ({...item}))]}, owner = {id:"late-project",documents:[late],library:[definition]};
     U.reset(owner); U.mark(owner);
-    const read = G.context(owner,late,{store:U}), moved = late.items[1], performance = Object.getOwnPropertyDescriptor(globalThis,"performance");
+    const read = G.context(owner,late,{store:J}), moved = late.items[1], performance = Object.getOwnPropertyDescriptor(globalThis,"performance");
     let clock = 0, turns = 0;
     Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:() => (clock += 5)}});
     try {
       assert.equal(await read.prepareSpatial({yieldTask() {
         if (++turns > 1) return;
-        U.mark(owner); moved.x = 1.5; U.record(owner,{doc:late,items:[moved]});
+        U.mark(owner); moved.x = 1.5; J.record(owner,{doc:late,items:[moved]});
         read.prepareNear({anchor:{id:anchor.id},radius:0});
       }}),false);
     } finally {
@@ -412,6 +412,51 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(at("dfm-dfa/dfa.js") >= 0 && at("dfm-dfa/dfa.js") < geometry, name + ": dfa.js runs before design-query-geometry.js");
     }
     assert.ok(checked > 10, "the lists were read: " + checked);
+  }
+
+  // Live drag and unrecorded edits must never read from or write into a cross-edit retained context (#779).
+  {
+    const def = {id:"drag-def", footprint:{pads:[basePad], courtyard:[-1,-1,1,1]}};
+    const anchor = part("u","U1",def.id,0,0), probe = pad("p",10,0,.4,.4), other = pad("o",30,0,.4,.4);
+    const ddoc = {id:"drag-board", kind:"pcb", items:[anchor, probe, other]};
+    const dproj = {id:"drag-proj", documents:[ddoc], library:[def]}, ddefs = new Map([[def.id, def]]);
+    const savedHost = globalThis.WaffleNavHost;
+    let drag = null;
+    U.reset(dproj); U.mark(dproj);
+    globalThis.WaffleNavHost = {doc: () => ddoc, project: () => dproj, drag: () => drag};
+    try {
+      const retained = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      const plan = retained.prepareNear({anchor:{id:"u"}, mode:"body", radius:1});
+      assert.equal(plan.matches({id:"p"}), false);
+
+      // Drag moves probe close to anchor: context() returns a fresh uncached geometry that sees the drag,
+      // while the retained geometry returns unknown (null) and is not poisoned across Escape + later edit.
+      const before = U.mark(dproj);
+      drag = {kind:"move", before};
+      probe.x = 1.5;
+      const live = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      assert.notEqual(live, retained, "dragging context must not reuse retained geometry");
+      assert.equal(live.prepareNear({anchor:{id:"u"}, mode:"body", radius:1}).matches({id:"p"}), true);
+      assert.equal(plan.matches({id:"p"}), null, "retained geometry refuses to read/write while dragging");
+      probe.x = 10; drag = null;
+      U.rollback(before, {doc:ddoc, items:[probe]});
+      other.x = 31; J.record(dproj, {doc:ddoc, items:[other]});
+      assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
+      assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after drag cancel");
+
+      // Unrecorded edit: context() also bypasses the retained cache without poisoning it.
+      probe.x = 1.5; J.touch(dproj);
+      const transient = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      assert.notEqual(transient, retained, "unrecorded context must not reuse retained geometry");
+      assert.equal(transient.distanceMm({id:"p"}, {id:"u"}), null);
+      probe.x = 10; J.record(dproj);
+      assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
+      assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after unrecorded edit");
+    } finally {
+      if (savedHost === undefined) delete globalThis.WaffleNavHost;
+      else globalThis.WaffleNavHost = savedHost;
+      U.reset();
+    }
   }
 
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");

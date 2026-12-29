@@ -346,11 +346,12 @@ globalThis.WaffleKiCadFootprint = (() => {
     return {slot, size: oblique || Math.round(quarters) % 2 === 0 ? [o.slotLength, d] : [d, o.slotLength], turn: oblique ? o.slotAngle : 0};
   }
   // The lands of a pad or via on the file's copper layers, the front one first. A drilled one gets a land where it has
-  // none (an empty row of its stack, a plane layer): the outer ends of a plated barrel one that the drill takes, the
-  // other layers any, for KiCad leaves them out. kept: a plated barrel's inner layers with a land, where some have none.
+  // none (an empty row of its stack, a plane layer): for a plated barrel, KiCad's remove_unused_layers drops unused
+  // lands (including end layers when keepEnd is false, unless copper still joins the barrel there). kept: the layers to
+  // list in zone_layer_connections (where a zone joins, or a kept land has no copper connection to hold it).
   // named: an unplated hole's layers with copper, where some have none (KiCad plots no land of a stack that has one no
   // larger than the hole). faces: the front and back lands as they are.
-  function padLands(file, o) {
+  function padLands(file, o, parent = null, padIndex = null) {
     const via = o.kind === "via", d = o.drill || 0, L = WaffleResolvedLand;
     if (!(d > 0) || !WafflePCBAppearance.hasPadRows(o) && !file.planes?.size) { const land = via ? {...o, w: o.diameter, h: o.diameter} : o; return {lands: [land], faces: [land, land]}; }
     const inner = Object.keys(o.padStack || {}).reduce((m, l) => Math.max(m, +/^Inner (\d+)$/.exec(l)?.[1] || 0), 1);
@@ -361,16 +362,29 @@ globalThis.WaffleKiCadFootprint = (() => {
     const found = own.map((land, i) => solid(land) && !file.planes?.has(keys[i]) && (!unplated || Math.min(land.w, land.h) > d + 1e-6 || o.plotLand && beyond(land)) ? land : null);
     const hole = {...o, w, h, shape: "round", angle: (o.angle || 0) + turn}, any = found.find(Boolean) || unplated && own.find(solid) || hole;
     const spanned = keys.map(l => !via || globalThis.WaffleViaStack.inSpan(o, l)), ends = unplated ? [] : [spanned.indexOf(true), spanned.lastIndexOf(true)];
-    const free = i => spanned[i] && !ends.includes(i), left = any !== hole && found.some((land, i) => !land && free(i)) ? keys.filter((_, i) => found[i] && free(i)).map(l => KR.waffleLayerToKiCad(l)) : null;
-    return {lands: found.map((land, i) => land || (ends.includes(i) ? hole : any)), faces: [own[0], own.at(-1)], ...(!unplated ? {kept: left} : left?.length ? {named: left} : {})};
+    if (unplated) {
+      const named = any !== hole && found.some((land, i) => !land && spanned[i]) ? keys.filter((_, i) => found[i] && spanned[i]).map(l => KR.waffleLayerToKiCad(l)) : null;
+      return {lands: found.map(land => land || any), faces: [own[0], own.at(-1)], ...(named?.length ? {named} : {})};
+    }
+    const removed = any !== hole && found.some((land, i) => !land && spanned[i]);
+    if (!removed) return {lands: found.map((land, i) => land || (ends.includes(i) ? hole : any)), faces: [own[0], own.at(-1)]};
+    const keepEnd = ends.every(i => i >= 0 && !!found[i]);
+    const joins = file.barrelJoins ? file.barrelJoins(o, parent, padIndex) : null;
+    const kept = keys.filter((key, i) => {
+      if (!spanned[i] || !found[i] || keepEnd && ends.includes(i)) return false;
+      const j = joins?.(key, found[i]);
+      return !j || j.zone || !j.copper;
+    }).map(l => KR.waffleLayerToKiCad(l));
+    const lands = found.map((land, i) => land || (spanned[i] && joins?.(keys[i], any)?.copper ? hole : any));
+    return {lands, faces: [own[0], own.at(-1)], kept, keepEnd};
   }
-  // The record that leaves out a barrel's lands on inner layers, but for those listed. KiCad 6's documented format has
-  // the record without the list.
-  const unused = kept => !kept ? "" : " (remove_unused_layers) (keep_end_layers)" + (kept.length ? " (zone_layer_connections " + kept.map(q).join(" ") + ")" : "");
+  // The record that leaves out a barrel's unused lands, keeping end layers when both have a land and listing zone
+  // connections where zones (or kept lands without tracks) hold them. KiCad 6's documented format has the flags without the list.
+  const unused = (kept, keepEnd = true) => !kept ? "" : " (remove_unused_layers)" + (keepEnd ? " (keep_end_layers)" : "") + (kept.length ? " (zone_layer_connections " + kept.map(q).join(" ") + ")" : "");
   const landKey = ({w, h, shape, roundrectRadiusRatio, x, y, angle, poly}) => JSON.stringify([w, h, shape, roundrectRadiusRatio, x, y, angle || 0, poly]);
   // Whether the pad's copper differs between layers in a way that needs KiCad 9's version of the file.
-  function stacked(file, o) {
-    const {lands, kept} = padLands(file, o);
+  function stacked(file, o, parent = null, padIndex = null) {
+    const {lands, kept} = padLands(file, o, parent, padIndex);
     return !!kept?.length || new Set(lands.map(landKey)).size > 1;
   }
   // A land as KiCad writes it within pad o, turned `turn` past its own angle: {shape, size, extra, offset}, or null.
@@ -408,16 +422,16 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
 
   // A via's front land, and the record of its other lands where they differ.
-  function viaStack(file, o) {
-    const {lands, kept} = padLands(file, o), size = lands[0].w;
+  function viaStack(file, o, parent = null, padIndex = null) {
+    const {lands, kept, keepEnd} = padLands(file, o, parent, padIndex), size = lands[0].w;
     if (lands.some(l => WaffleResolvedLand.shape(l.shape, l.w, l.w, true) !== "circle")) file.note("KiCad's vias are round: the lands of vias of another shape became circles of the same width.");
-    return {size, stack: unused(kept) + (lands.some(l => l.w !== size)
+    return {size, stack: unused(kept, keepEnd) + (lands.some(l => l.w !== size)
       ? " (padstack (mode custom)" + lands.map((land, i) => i ? " (layer " + q(file.copper[i]) + " (size " + n(land.w) + "))" : "").join("") + ")" : "")};
   }
 
   // A pad's records: the pad at p in its footprint, then a pad for each mask or paste opening it cannot hold itself.
   // zoneConnect: KiCad's code for how it joins the zones of its net, where that is not by the zone's own setting.
-  function pad(file, o, parent, p, key, source, zoneConnect) {
+  function pad(file, o, parent, p, key, source, zoneConnect, padIndex = null) {
     const {note, id} = file, name = [parent.ref, o.number].filter(Boolean).join(" pad ") || "unnamed";
     const d = o.drill || 0, layer = o.layer || (d > 0 ? "Multi" : parent.layer || "Top"), l = KR.waffleLayerToKiCad(layer, {technical: false});
     const given = o, boardMask = file.film?.mask || 0;
@@ -442,7 +456,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     const opens = side => o.tent?.[side === "F." ? "top" : "bottom"] !== true && !maskClosed && !file.covered?.(given, parent, side === "F." ? "Top" : "Bottom");
     const apertures = !film && !(d > 0) && surf && !noPaste && Array.isArray(o.pasteApertures)
       ? o.pasteApertures.filter(a => a && okPt([a.x, a.y]) && inRange(a.w) && inRange(a.h) && a.w > 0 && a.h > 0) : [];
-    const {lands, faces, named, kept} = padLands(file, o), records = lands.map(land => landRecord(file, land, o, turn, d)), openings = [];
+    const {lands, faces, named, kept, keepEnd} = padLands(file, o, parent, padIndex), records = lands.map(land => landRecord(file, land, o, turn, d)), openings = [];
     if (!records.every(Boolean)) return [];
     const layers = film ? [l] : d > 0 ? named || ["*.Cu"] : surf && !noPaste && !apertures.length ? [l, surf + "Paste"] : [l];
     if (!film) for (const side of d > 0 ? ["F.", "B."] : surf ? [surf] : []) if (opens(side)) {
@@ -458,7 +472,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn && o.angle === source.angle ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
       (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
       (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
-      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unused(kept) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
+      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unused(kept, keepEnd) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
     for (const [film, place, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(place, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];

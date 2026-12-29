@@ -129,7 +129,7 @@ async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, le
     return {rows, stop: () => { view.render = render; }};
   }
   function cacheState() {
-    const c = H.view().internals().cache, store = globalThis.WaffleUndoStore;
+    const c = H.view().internals().cache, store = globalThis.WaffleJournal;
     const changes = c && store?.recordedChanges?.(H.doc(), c.seq);
     return {c, data: {count: c?.length, stored: c?.prints?.size, pending: !!c?.preparation,
       sameOwner: c?.doc === H.doc(), journalCount: changes?.ids?.size ?? changes?.ids?.length ?? null,

@@ -6,7 +6,7 @@ const {chromium}=require("playwright-core");
   const browser=await chromium.launch({headless:true,...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"})});
   try {
     const test=await browser.newPage();
-    for(const file of ["app/shared/encoding-crypto/uuid-v7.js","app/kernel/model/layers.js","app/kernel/geometry/copper.js","app/kernel/model/model.js","app/kernel/transactions/undo-store.js","scripts/undo-verify-fault.js"])
+    for(const file of ["app/kernel/trace/kernel-host.js","app/shared/encoding-crypto/uuid-v7.js","app/kernel/model/layers.js","app/kernel/geometry/copper.js","app/kernel/model/sch-semantics.js","app/kernel/model/model.js","app/kernel/journal/fixed-journal.js","app/kernel/journal/journal.js","app/kernel/transactions/undo-store.js","scripts/undo-verify-fault.js"])
       await test.addScriptTag({path:path.resolve(file)});
     assert.equal(await test.evaluate(()=>globalThis.undoVerificationProved),true);
     await test.close();
@@ -38,10 +38,10 @@ const {chromium}=require("playwright-core");
       b.outline=[[0,0],[40,0],[40,30],[0,30]];
       await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(s.id);h.setTool("select");
       globalThis.WaffleStartPage?.close();
-      h.view().fit(s,h.defs());h.redraw();WaffleUndoStore.record(p);WaffleUndoStore.prime();
+      h.view().fit(s,h.defs());h.redraw();WaffleJournal.record(p);WaffleUndoStore.prime();
     });
     const snapshot=()=>page.evaluate(()=>JSON.stringify(WaffleNavHost.project()));
-    const scoped=()=>page.evaluate(()=>{WaffleUndoStore.sync();return WaffleUndoStore.stats().scoped;});
+    const scoped=()=>page.evaluate(()=>{WaffleJournal.sync();return WaffleJournal.stats().scoped;});
     async function step(label,fn) {
       const initial=await snapshot(), was=await scoped();
       await fn();
@@ -167,7 +167,7 @@ const {chromium}=require("playwright-core");
         }
       }
       await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(first.id);
-      WaffleUndoStore.record(p);WaffleUndoStore.prime();
+      WaffleJournal.record(p);WaffleUndoStore.prime();
     });
     const pinNames=()=>page.evaluate(()=>["first","second","untouched"].map(id=>{
       const h=WaffleNavHost,part=h.docById(id).items.find(i=>i.kind==="part");
@@ -221,7 +221,7 @@ const {chromium}=require("playwright-core");
     assert.deepEqual(await revisionState(),frozen,"the frozen edit leaves the project and Undo/Redo history untouched");
     await addSheet(); // Direct placement checkpoints before adding the document and changing the active tab.
     assert.deepEqual(await revisionState(),frozen,"the direct checkpoint restores the frozen project, tab, selection and history");
-    assert.deepEqual(await page.evaluate(()=>{const s=WaffleUndoStore.stats();return [globalThis.ATRIUM_UNDO_VERIFY,s.verified>0,s.missed,s.mismatch];}),["throw",true,0,0]);
+    assert.deepEqual(await page.evaluate(()=>{const s={...WaffleJournal.stats(),...WaffleUndoStore.stats()};return [globalThis.ATRIUM_UNDO_VERIFY,s.verified>0,s.missed,s.mismatch];}),["throw",true,0,0]);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("PASS Chrome caught the verification fault; editor edits, drag cancellations and undo/redo were exact");

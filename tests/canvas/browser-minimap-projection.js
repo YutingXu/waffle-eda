@@ -27,7 +27,7 @@ async function run() {
       WafflePower.setMode(power);
       const part = board.items.find(i => i.kind==="part");
       if (!host.edit(() => { part.value="Before the comment edit"; },"Set up the minimap probe",[part]) ||
-          !WaffleUndoStore.documentVersions(board,host.project())) throw Error("The probe needs a committed journal cursor.");
+          !WaffleJournal.documentVersions(board,host.project())) throw Error("The probe needs a committed journal cursor.");
       WaffleMinimap.show(true);
       WaffleMinimap.repaint();
       const bitmap = () => document.querySelector(".cam-minimap-base").toDataURL();

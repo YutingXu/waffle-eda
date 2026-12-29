@@ -60,7 +60,7 @@ await nextFrame();
 const scope = {documents: [target.doc.id], items: [target.item.id]};
 if (trial.settle) {
   // Opening an imported native snapshot and visiting a PCB can materialize derived fields. Give the
-  // normal edit pipeline one no-op transaction, then write the resulting working base before timing.
+  // normal edit path one no-op transaction, then write the resulting working base before timing.
   cache.setMode("always");
   host.edit(() => {}, "Settle working copy", [], scope);
   check(host.isDirty() && await host.saveProject(), "Could not establish the saved working base");

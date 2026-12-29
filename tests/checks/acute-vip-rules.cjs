@@ -22,7 +22,7 @@ for (const m of [
   "rules", "altium-rule-conversion", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
   "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
   "length-tuning", "dfa", "creepage", "constraints",
-  "zip", "import-link", "source-file", "sch-import", "pcb-import", "sexpr", "io",
+  "zip", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "schematic-output", "designator-place", "altium-library-export", "altium-export"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
@@ -36,7 +36,7 @@ const K = globalThis.WaffleChecks;
 const I = globalThis.WaffleInsights;
 const V = globalThis.WaffleDRCView;
 const O = globalThis.WaffleDRCOnline;
-const U = globalThis.WaffleUndoStore;
+const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
 const CM = globalThis.WaffleConstraints;
 const Q = globalThis.WaffleDesignQuery;
 const QR = globalThis.WaffleDesignQueryRecord;
@@ -314,8 +314,8 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
     U.mark(project);
     U.prime();
     const run = () => {
-      const from = eng.at(), ch = from != null ? U.changed(doc, from) : null;
-      return eng.update(doc, defs, rules, {project, journal: U, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
+      const from = eng.at(), ch = from != null ? J.changed(doc, from) : null;
+      return eng.update(doc, defs, rules, {project, journal: J, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
     };
     const batchViolations = () => D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]}).violations.map(typeKey).sort();
     const onlineViolations = r => r.violations.filter(v => v.type === "acuteAngle" || v.type === "viasUnderSmd").map(typeKey).sort();
@@ -333,7 +333,7 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
       // Edit 1: move silk graphic only -> unrelated kind: skips both acuteAngle and viasUnderSmd!
       seenTypes.length = 0;
       doc.items.find(i => i.id === "silk1").points = [[5, 6], [12, 6]];
-      U.record(project, {doc, items: [doc.items.find(i => i.id === "silk1")]});
+      J.record(project, {doc, items: [doc.items.find(i => i.id === "silk1")]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.ok(seenTypes.every(ts => !ts.includes("acuteAngle") && !ts.includes("viasUnderSmd")), "silk edit skips both acuteAngle & viasUnderSmd");
@@ -343,7 +343,7 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
       seenTypes.length = 0;
       const tMove = doc.items.find(i => i.id === "tMove");
       tMove.points = [[20, 10], [25, 15]];
-      U.record(project, {doc, items: [tMove]});
+      J.record(project, {doc, items: [tMove]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.ok(seenTypes.some(ts => ts.includes("acuteAngle")) && seenTypes.every(ts => !ts.includes("viasUnderSmd")), "track-only edit runs acuteAngle & skips viasUnderSmd");
@@ -354,7 +354,7 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
       seenTypes.length = 0;
       const v1 = doc.items.find(i => i.id === "v1");
       v1.y = 20;
-      U.record(project, {doc, items: [v1]});
+      J.record(project, {doc, items: [v1]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.ok(seenTypes.some(ts => ts.includes("viasUnderSmd")) && seenTypes.every(ts => !ts.includes("acuteAngle")), "via-only edit runs viasUnderSmd & skips acuteAngle");
@@ -363,20 +363,20 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
 
       // Edit 4: mark v1 filled IPC-4761 Type VII -> clears via violation incrementally
       v1.ipc4761 = "VII";
-      U.record(project, {doc, items: [v1]});
+      J.record(project, {doc, items: [v1]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.deepEqual(onlineViolations(r), ["acuteAngle:tBase:tMove"]);
 
       // Edit 5: unfill v1, then move U1 away from v1 -> clears via violation when part moves
       delete v1.ipc4761;
-      U.record(project, {doc, items: [v1]});
+      J.record(project, {doc, items: [v1]});
       r = run();
       assert.deepEqual(onlineViolations(r), ["acuteAngle:tBase:tMove", "viasUnderSmd:v1:u1"]);
 
       const u1 = doc.items.find(i => i.id === "u1");
       u1.x = 65;
-      U.record(project, {doc, items: [u1]});
+      J.record(project, {doc, items: [u1]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.deepEqual(onlineViolations(r), ["acuteAngle:tBase:tMove"]);
@@ -384,7 +384,7 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
 
       // Edit 6: change tMove away to 90° -> clears acute junction incrementally
       tMove.points = [[20, 10], [20, 18]];
-      U.record(project, {doc, items: [tMove]});
+      J.record(project, {doc, items: [tMove]});
       r = run();
       assert.equal(r.mode, "incremental");
       assert.deepEqual(onlineViolations(r), []);
@@ -412,13 +412,13 @@ test("online DRC: the overlay checks run for edits whose objects produce or prod
     U.mark(project);
     U.prime();
     const run = () => {
-      const from = eng.at(), ch = from != null ? U.changed(doc, from) : null;
-      return eng.update(doc, defs, rules, {project, journal: U, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
+      const from = eng.at(), ch = from != null ? J.changed(doc, from) : null;
+      return eng.update(doc, defs, rules, {project, journal: J, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
     };
     const edit = (id, change) => {
       const at = doc.items.findIndex(i => i.id === id), next = {...doc.items[at], ...change};
       doc.items[at] = next;
-      U.record(project, {doc, items: [next]});
+      J.record(project, {doc, items: [next]});
     };
     const mask = list => list.filter(v => v.type === "silkToMask").map(typeKey).sort();
     const batch = () => mask(D.batch(doc, defs, rules, {types: ["silkToMask"]}).violations);

@@ -116,9 +116,9 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
     return r;
   }};
   globalThis.WaffleCanvasFast = wrapped;
-  const viewDamage = P.viewDamage;
+  const PP = WafflePourPaint, viewDamage = PP.viewDamage;
   let shrink = false;
-  if (viewDamage) P.viewDamage = function (a, b, ...rest) {
+  if (viewDamage) PP.viewDamage = function (a, b, ...rest) {
     const boxes = viewDamage(a, b, ...rest);
     if (debug) damageLog.push({label, hook: [a?.hook, b?.hook], boxes: boxes && boxes.map(q => q.map(v => +v.toFixed(2)))});
     if (boxes?.length) copperPatches++;
@@ -165,7 +165,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   await quiet();
   shrink = false;
   const control = frames.slice(c0);
-  globalThis.WaffleCanvasFast = F; P.viewDamage = viewDamage;
+  globalThis.WaffleCanvasFast = F; PP.viewDamage = viewDamage;
   I.armIdle = arm;
   return {frames: debug ? frames.map(({shots: s, ...f}) => f) : null, shots: shots.map(({shots: s, ...row}) => ({...row, retained: s[0], full: s[1]})), rows, control: {frames: control.length, caught: control.some(f => f.max > NOISE), pixels: Math.max(0, ...control.map(f => f.pixels || 0)), max: Math.max(0, ...control.map(f => f.max || 0))},
     gpu: !!I.gpu, efficiency: WafflePower.mode(), tiles: WafflePolygonPour.tiles.history?.length || 0};

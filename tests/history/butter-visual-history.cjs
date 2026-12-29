@@ -140,7 +140,7 @@ async function crossDocumentPaste() {
   }};
   globalThis.File ||= class File {constructor(parts,name,{type}){this.type=type;}};
   globalThis.WaffleLabs={butterEnabled:f=>f==="visualHistory"};
-  globalThis.WaffleLazy={need:async()=>WaffleClipboardMedia};
+  globalThis.WaffleLazy={need:async()=>WaffleClipboardMedia,forContent:()=>null};
   globalThis.WaffleCollabLock={guard:did=>did===target.id && locked};
   globalThis.WaffleNavHost={
     project:()=>project, undoSteps:()=>({history:[],future:[]}), folderProject:()=>session,

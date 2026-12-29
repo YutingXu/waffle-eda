@@ -21,7 +21,7 @@ const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "pcb-pours", "import-link", "connectivity", "net-ties", "rules",
   "length-tuning", "router", "diffpair", "teardrops", "autorouter", "fanout", "autorouter-v2"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch (e) { if (["model", "parts", "connectivity", "rules", "autorouter", "fanout"].includes(f)) throw e; } }
-for (const f of ["sexpr", "kicad-export", "import-kicad", "import-eagle", "altium-rules", "sch-import", "pcb-import", "io", "drc"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importers are optional */ } }
+for (const f of ["sexpr", "import-formats", "kicad-export", "import-kicad", "import-eagle", "altium-rules", "sch-import", "pcb-import", "io", "drc"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importers are optional */ } }
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, B = globalThis.WaffleBenchBoards, C = globalThis.WaffleConnectivity;

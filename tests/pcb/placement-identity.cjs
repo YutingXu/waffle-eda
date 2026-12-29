@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "board-shape", "board-shape-sources", "stackup", "pcb-pours", "import-link",
-  "source-file", "altium-ids", "altium-rules", "pcb-import", "io", "sexpr", "import-kicad", "edit-selection", "blocks",
+  "source-file", "altium-ids", "altium-rules", "pcb-import", "io", "sexpr", "import-formats", "import-kicad", "edit-selection", "blocks",
   "blame", "component-match"]) require(appFile(name + ".js"));
 
 const A = Waffle, B = WaffleBlocks, E = WaffleEditSelection;

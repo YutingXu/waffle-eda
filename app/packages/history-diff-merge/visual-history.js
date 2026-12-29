@@ -117,6 +117,11 @@ globalThis.WaffleVisualHistory = (() => {
         if(!await G.WaffleShell.confirm(warning,{title:keepLine?"Fork from this step?":"Restore this step?",confirmLabel:keepLine?"Fork":"Restore"}))return;
         if(selected!==chosen||selected.origin!==host.project())return;
       }
+      const code=G.WaffleLazy.forContent(host.project(),selected.preview);
+      if(code){
+        await code;
+        if(selected!==chosen||selected.origin!==host.project())return;
+      }
       const r=G.WaffleHistoryEdits.reviewedRestore(host,U(),{keep:!!keepLine,markFirst:true,project:host.project(),mark:{fileSession:session,current:host.currentId()},baseline:selected.baseline,read:selected.readState,plan:selected.plan,label:(keepLine?"Fork from ":"Restore ")+selected.label,anchor:selected.state});
       if(r.failed){host.info(r.failed.message);return;}
       if(r.cancelled){host.info("This history line changed. Select the step again to review it.");clear();return;}

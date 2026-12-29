@@ -208,7 +208,7 @@ globalThis.WaffleMinimap = (() => {
   function paintBase() {
     const Hs = host(), d = Hs?.doc?.(); if (!visible() || !d) return;
     const dpr = ratio(), pcb = d.kind === "pcb" && globalThis.WafflePCBAppearance, hidden = Hs.hiddenLayers?.() || EMPTY_LAYERS;
-    const store = globalThis.WaffleUndoStore, journal = store?.documentVersions?.(d,Hs.project?.());
+    const store = globalThis.WaffleJournal, journal = store?.documentVersions?.(d,Hs.project?.());
     const c = cache, sameDoc = c?.doc===d && c.kind===d.kind && c.pcb===pcb;
     const known = sameDoc && covered(c.journal,journal);
     const sameOuter = known && c.journal.outer===journal.outer;
@@ -257,7 +257,7 @@ globalThis.WaffleMinimap = (() => {
         globalThis.WaffleSchAppearance?.isInfinite?.(d)) return false;
     const pcb=d.kind==="pcb" && globalThis.WafflePCBAppearance, hidden=Hs.hiddenLayers?.() || EMPTY_LAYERS;
     if (c.pcb!==pcb || !sameDisplay(c,hidden,ratio())) return false;
-    const store=globalThis.WaffleUndoStore, journal=store?.documentVersions?.(d,Hs.project?.());
+    const store=globalThis.WaffleJournal, journal=store?.documentVersions?.(d,Hs.project?.());
     if (!covered(c.journal,journal) || c.journal.outer!==journal.outer) return false;
     if (c.journal.items!==journal.items) {
       // Bound synchronous work on the edit path, including interleaved records

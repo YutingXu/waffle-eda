@@ -35,7 +35,7 @@ const swept = store => {for (const _ of store.sweep()); assert.equal(store.memor
 
 {
   require(appFile("undo-store.js"));
-  const U = WaffleUndoStore, project = Waffle.project("Clearance order"), history = [], future = [];
+  const U = WaffleUndoStore, J = WaffleJournal, project = Waffle.project("Clearance order"), history = [], future = [];
   const doc = Waffle.sheet("pcb", "Clearance order"), defs = new Map();
   project.documents = [doc];
   const track = (id, x) => ({id, kind: "track", layer: "Top", width: .2, net: id, points: [[x, 0], [x, 1]]});
@@ -48,9 +48,9 @@ const swept = store => {for (const _ of store.sweep()); assert.equal(store.memor
   U.reset(project);
   const mark = () => U.mark(project, {current: doc.id});
   mark();
-  let seq = U.changed(doc, null).seq;
+  let seq = J.changed(doc, null).seq;
   const update = () => {
-    const change = U.changed(doc, seq);
+    const change = J.changed(doc, seq);
     assert.ok(change.ids?.has(target.id), "the journal reported the changed via");
     seq = change.seq;
     store.update(change.ids, change.items);
@@ -59,7 +59,7 @@ const swept = store => {for (const _ of store.sweep()); assert.equal(store.memor
     const before = mark();
     apply();
     U.checkpoint(history, future, before, label);
-    U.record(project, {doc, items: [target]});
+    J.record(project, {doc, items: [target]});
     update();
   };
   const travel = n => {assert.ok(U.jump(history, future, mark(), n)); update();};

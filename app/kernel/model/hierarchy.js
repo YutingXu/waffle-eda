@@ -1,15 +1,14 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleSchSemantics && typeof require === "function") require("./sch-semantics.js");
 // Project-level schematic connectivity across sheets and the sheet hierarchy.
 globalThis.WaffleHierarchy = (() => {
-  const A = Waffle;
-  const SO = () => globalThis.WaffleSchObjects;
-  const SH = () => globalThis.WaffleSchHarness;
+  const A = Waffle, Host = globalThis.WaffleKernelHost, Sem = globalThis.WaffleSchSemantics;
+  const SO = () => Host.get("schObjects");
+  const SH = () => Host.get("harness");
+  const MC = () => Host.get("multichannel");
   const SCOPES = ["automatic", "global", "flat", "hierarchical", "strict-hierarchical"];
-  const isBus = t => SO()?.isBus(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
-  const members = t => SO()?.busMembers(t) ?? [t];
-  const repeatOf = s => SO()?.repeatOf(s) ?? null;
-  const repeatEntry = n => SO()?.repeatEntry(n) ?? null;
-  const entryPoint = (s, e) => SO()?.entryPoint(s, e) ?? [s.x, s.y + e.offset];
+  const {isBus, busMembers: members, repeatOf, repeatEntry, entryPoint} = Sem;
   const defsOf = (p, d) => d || new Map(p.library.map(x => [x.id, x]));
   const sheetsOf = p => p.documents.filter(d => d.kind === "schematic");
   const symbolsOf = doc => doc.items.filter(i => i.kind === "sheetsymbol");
@@ -33,7 +32,7 @@ globalThis.WaffleHierarchy = (() => {
   const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const sheetPath = inst => inst.parent ? sheetPath(inst.parent) + inst.symbol.name + "/" : "/";
   const mcNaming = p => JSON.stringify(p.multichannel ?? null);
-  const hierVer = p => globalThis.WaffleUndoStore?.hierarchyVersion?.(p);
+  const hierVer = p => globalThis.WaffleJournal?.hierarchyVersion?.(p);
 
   function dsu() {
     const parent = new Map();
@@ -70,15 +69,15 @@ globalThis.WaffleHierarchy = (() => {
   // (kicadSheetOrder). Only a bus that a sheet pin names joins the wires of its members' names (kicad-cli 10).
   function kicadBusAliases(doc, buses, netNamed) {
     const at = new Map(buses.map(b => [b.entry || b.item, b])), drawn = dsu(), together = new Map(), aliases = [];
-    for (const net of SO()?.busNetworks?.(doc) || []) {
+    for (const net of Sem.busNetworks(doc)) {
       const on = net.names.map(n => at.get(n.entry || n.item)).filter(Boolean);
       for (const b of on) drawn.join(on[0].key, b.key);
     }
     for (const b of buses) pushMap(together, drawn.root(b.key), b);
     const labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
     for (const [first, ...others] of [...together.values()].map(l => l.sort(kicadSheetOrder))) {
-      const slots = new Map(SO().busSlots(first.name).map((slot, n) => [slot, first.members[n]]));
-      for (const b of others) SO().busSlots(b.name).forEach((slot, n) => {
+      const slots = new Map(Sem.busSlots(first.name).map((slot, n) => [slot, first.members[n]]));
+      for (const b of others) Sem.busSlots(b.name).forEach((slot, n) => {
         const member = slots.get(slot) ?? (b.type === "entry" && Number.isInteger(slot) && first.members[slot]); // a pin's vector counts through a group
         if (member) aliases.push([member, b.members[n]]);
       });
@@ -163,9 +162,9 @@ globalThis.WaffleHierarchy = (() => {
       for (const n of g.names) if (!netNamed.has(n)) netNamed.set(n, g.index);
     }
     const aliases = kicadNets(doc) ? kicadBusAliases(doc, buses, netNamed) : [];
-    if (!kicadNets(doc)) for (const net of SO()?.busNetworks?.(doc) || []) {
+    if (!kicadNets(doc)) for (const net of Sem.busNetworks(doc)) {
       const names = [...new Set(net.names.map(n => repeatEntry(n.name) ? "" : n.name).filter(Boolean))];
-      for (let x = 0; x < names.length; x++) for (let y = x + 1; y < names.length; y++) aliases.push(...SO().busAlias(names[x], names[y]));
+      for (let x = 0; x < names.length; x++) for (let y = x + 1; y < names.length; y++) aliases.push(...Sem.busAlias(names[x], names[y]));
     }
     return {doc, nets, buses, aliases, harnessNets, harnessNetIndex, netNamed, netOfKey: k => parent.has(k) ? groups.get(root(k))?.index : undefined};
   }
@@ -214,16 +213,16 @@ globalThis.WaffleHierarchy = (() => {
     }
     const roots = sheets.filter(d => !referenced.has(d.id)).map(d => visit(d, null, null, null, new Set([d.id])));
     for (const d of sheets) if (!reached.has(d.id)) roots.push(visit(d, null, null, null, new Set([d.id])));
-    globalThis.WaffleMultichannel?.decorate(project, out);
+    MC()?.decorate(project, out);
     return {instances: out, roots, issues};
   }
 
   const structures = new WeakMap(), liveSizes = new WeakMap(), published = new WeakMap();
   function instancesCached(project) {
-    const host = globalThis.WaffleNavHost;
+    const host = Host.activeEditor();
     const stamp = host?.project?.() === project && host.drag?.()?.before ? null : hierVer(project);
     if (stamp == null) return instances(project);
-    const docs = project.documents, old = structures.get(project), channels = globalThis.WaffleMultichannel, naming = mcNaming(project);
+    const docs = project.documents, old = structures.get(project), channels = MC(), naming = mcNaming(project);
     if (old?.stamp === stamp && old.channels === channels && old.naming === naming &&
         docs.length === old.docs.length && docs.every((d, i) => old.docs[i][0] === d && old.docs[i][1] === d.id && old.docs[i][2] === d.kind)) return old.structure;
     const structure = instances(project);
@@ -239,16 +238,16 @@ globalThis.WaffleHierarchy = (() => {
     return sheets.some(d => d.items.some(i => sourceType(i) === "port")) ? "flat" : "global";
   }
 
-  function foregroundSchematic(host) {
-    if (host.doc?.()?.kind !== "schematic" || globalThis.WafflePower?.efficient?.() ||
+  function foregroundSchematic(host, efficient = false) {
+    if (host.doc?.()?.kind !== "schematic" || efficient ||
         host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === "pcb")) return false;
     const folder = host.folderProject?.();
     return !folder || folder.completeFor("schematic-connections");
   }
-  function canRefreshAfterFrame(host) {
-    if (!foregroundSchematic(host)) return false;
+  function canRefreshAfterFrame(host, efficient = false) {
+    if (!foregroundSchematic(host, efficient)) return false;
     const project = host.project(), defs = host.defs?.(), revision = host.revision?.();
-    const key = [project, defs, revision, globalThis.WaffleUndoStore?.reconciledVersion?.()];
+    const key = [project, defs, revision, globalThis.WaffleJournal?.reconciledVersion?.()];
     const prior = liveSizes.get(host);
     if (revision != null && prior?.key.every((v, i) => v === key[i])) return prior.small;
     const small = fitsLiveWork(project, defs);
@@ -362,7 +361,7 @@ globalThis.WaffleHierarchy = (() => {
 
   // ------------------------------------------------------------------ compile
   function compile(project, opts = {}) {
-    const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "build");
+    const span = Host.performance()?.begin("schematic", "build");
     return span ? span.run(compileInstances, project, opts) : compileInstances(project, opts);
   }
   function compileInstances(project, opts = {}) {
@@ -507,7 +506,7 @@ globalThis.WaffleHierarchy = (() => {
   }
 
   function publish(project, result) {
-    const host = globalThis.WaffleNavHost;
+    const host = Host.activeEditor();
     if (host?.project?.() === project && !host.drag?.()?.before && result.scope === scopeSetting(project)) {
       const rev = host.revision?.(), last = published.get(project);
       if (last?.result !== result || last.rev !== rev) published.set(project, {result, rev});
@@ -521,7 +520,7 @@ globalThis.WaffleHierarchy = (() => {
     const defs = defsOf(project, opts.defs), scope = opts.scope || scopeSetting(project), docs = sheetsOf(project);
     const entries = new Map(docs.map(d => [d, A.sheetEntry(project, d, defs, opts.host)]));
     const certified = docs.length && docs.every(d => entries.get(d));
-    const channels = globalThis.WaffleMultichannel, tree = hierVer(project), naming = mcNaming(project);
+    const channels = MC(), tree = hierVer(project), naming = mcNaming(project);
     const owner = entries.get(docs[0])?.projectCache, last = owner?.compiled;
     if (certified && last?.scope === scope && last.channels === channels && last.tree === tree && last.naming === naming &&
         last.entries.length === docs.length && docs.every((d, k) => entries.get(d) === last.entries[k]))
@@ -531,7 +530,7 @@ globalThis.WaffleHierarchy = (() => {
       owner.compiled = {scope, channels, tree, naming, entries: [...entries.values()], result};
       return opts.publish === false ? result : publish(project, result);
     }
-    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === globalThis.WaffleNavHost?.revision?.() ? publish(project, result) : result;
+    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === Host.activeEditor()?.revision?.() ? publish(project, result) : result;
   }
 
   function parentOf(project, docId) {
@@ -558,7 +557,7 @@ globalThis.WaffleHierarchy = (() => {
   const upper = s => String(s || "").trim().toUpperCase();
   const cleanRef = ref => {const r = upper(ref); return r && !/[?*]/.test(r) ? r : "";};
   function projectChannels(project) {
-    const M = globalThis.WaffleMultichannel;
+    const M = MC();
     let insts = [], known = false;
     if (project) {
       insts = instancesCached(project).instances;
@@ -637,12 +636,7 @@ globalThis.WaffleHierarchy = (() => {
     };
   }
   // The IDs of the given sheets and every sheet below them in the hierarchy.
-  function subtree(project, ids) {
-    const out = new Set(ids);
-    // Instances list each parent before its children.
-    for (const inst of instancesCached(project).instances) if (inst.parent && out.has(inst.parent.doc.id)) out.add(inst.doc.id);
-    return out;
-  }
+  const subtree = (project, ids) => A.sheetSubtree(project, ids);
   function tree(project, insts = instancesCached(project).instances) {
     const seen = new Map(), out = [];
     for (const inst of insts) {
@@ -653,5 +647,6 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
+  A.provideSheetInstances({peek, instances});
   return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
 })();

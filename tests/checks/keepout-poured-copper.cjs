@@ -22,6 +22,7 @@ assert.ok(source.includes(marker), "pcb-draw.js keeps a poured feature's rings")
 new Function(source.replace(marker, ""))();
 const whole = globalThis.WafflePCBDraw;
 globalThis.WafflePCBDraw = lazy;
+WaffleKernelHost.provide("pcbDraw", lazy);
 assert.notEqual(whole, lazy);
 
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];

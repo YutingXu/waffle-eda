@@ -1,5 +1,7 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 
@@ -36,7 +38,8 @@ globalThis.WaffleConnectivity = (() => {
   // A short's witness: the least pair of contacting entities of two nets on its island, the lesser of
   // each pair first, pairs by their first then their second.
   const witness=(a,b)=>order(a,b)<=0?[a,b]:[b,a];
-  const lessPair=(p,q)=>{const c=order(p[0],q[0]);return c<0||c===0&&order(p[1],q[1])<0;};
+  const pouredPair=p=>!!(p[0].pour||p[1].pour);
+  const lessPair=(p,q)=>{const pa=pouredPair(p),pb=pouredPair(q);if(pa!==pb)return !pa;const c=order(p[0],q[0]);return c<0||c===0&&order(p[1],q[1])<0;};
   // The two ends a short reports: its witness, else (copper of no net joins the nets) its least named
   // entity and the least of another net.
   function ends(named){
@@ -53,6 +56,7 @@ globalThis.WaffleConnectivity = (() => {
   // when an island reported one short, by which a waiver of that short still finds the island's shorts.
   function shortRow(names,pair,direct,fsOf,island){
     const row={nets:names,direct,from:pair[0].anchors[0].at,to:pair[1].anchors[0].at,fromId:pair[0].id,toId:pair[1].id,fromLabel:pair[0].label,toLabel:pair[1].label};
+    if(pair[0].pour||pair[1].pour)row.poured=true;
     const at=direct&&fsOf?contactAt(pair[0],pair[1],fsOf):null;
     if(at)row.at=at;
     if(island&&island!==pair&&(island[0].id!==pair[0].id||island[1].id!==pair[1].id))row.island=[island[0].id,island[1].id];
@@ -60,13 +64,15 @@ globalThis.WaffleConnectivity = (() => {
   }
   // A run of copper of no net that joins nets no contact of theirs joins: one short naming its least
   // object (bridge), marked at that object.
-  function bridgeRow(names,e,island){
+  function bridgeRow(names,e,island,poured=false,solid=null){
     const at=e.anchors[0].at,row={nets:names,direct:false,bridge:true,from:at,to:at,fromId:e.id,toId:e.id,fromLabel:e.label,toLabel:e.label};
+    if(poured||e.pour)row.poured=true;
+    if(row.poured&&solid?.length)row.solid=solid.map(s=>({nets:s.nets,from:s.e.anchors[0].at,fromId:s.e.id,fromLabel:s.e.label}));
     if(island)row.island=[island[0].id,island[1].id];
     return row;
   }
   // The shorts in a stable order: by everything they report.
-  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null]);
+  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null,s.poured?1:0,s.solid??null]);
   // ---- an island's shorts
   // An island of two nets or more reports one short per pair of its nets that touch, at their least
   // contact (witness order: the same whatever order the contacts were found in), and one per run of
@@ -95,12 +101,12 @@ globalThis.WaffleConnectivity = (() => {
       if(groups>1){
         // The runs in order, each that joins groups no contact nor lesser run joined: at most one fewer
         // than the island's nets, however many runs touch them.
-        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp)})).sort((a,b)=>order(a.e,b.e));
+        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp),poured:!!c.poured,solid:c.solid||null})).sort((a,b)=>order(a.e,b.e));
         for(const c of runs){
           if(groups===1)break;
           let joins=false;for(const n of c.nets)if(u.join(at.get(c.nets[0]),at.get(n))){groups--;joins=true;}
           if(!joins)continue;
-          const row=bridgeRow(c.nets,c.e,island);S.bridges.push({e:c.e,nets:c.nets,row});S.rows.push(row);
+          const row=bridgeRow(c.nets,c.e,island,c.poured,c.solid);S.bridges.push({e:c.e,nets:c.nets,solid:c.solid,row});S.rows.push(row);
         }
         if(groups>1){const pair=ends(named());S.loose={pair,row:shortRow(names,pair,false,null,island)};S.rows.push(S.loose.row);}
       }
@@ -114,12 +120,12 @@ globalThis.WaffleConnectivity = (() => {
     const now=e=>swapped.get(e)||e,hit=p=>swapped.has(p[0])||swapped.has(p[1]);
     let named=hit(S.island);
     for(const s of S.pairs.values())if(hit(s.pair)){named=true;break;}
-    for(const b of S.bridges)if(swapped.has(b.e))named=true;
+    for(const b of S.bridges)if(swapped.has(b.e)||b.solid?.some(s=>swapped.has(s.e)))named=true;
     if(S.loose&&hit(S.loose.pair))named=true;
     if(!named)return null;
     const island=S.island.map(now),out={...S,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
     for(const [k,s] of S.pairs){const pair=s.pair.map(now);out.pairs.set(k,{pair,row:shortRow(s.row.nets,pair,true,fsOf,island)});}
-    for(const b of S.bridges){const e=now(b.e);out.bridges.push({e,nets:b.nets,row:bridgeRow(b.nets,e,island)});}
+    for(const b of S.bridges){const e=now(b.e),solid=b.solid?b.solid.map(s=>({e:now(s.e),nets:s.nets})):null;out.bridges.push({e,nets:b.nets,solid,row:bridgeRow(b.nets,e,island,b.row.poured,solid)});}
     if(S.loose){const pair=S.loose.pair.map(now);out.loose={pair,row:shortRow(S.names,pair,false,null,island)};}
     for(const s of out.pairs.values())out.rows.push(s.row);
     for(const b of out.bridges)out.rows.push(b.row);
@@ -255,6 +261,7 @@ globalThis.WaffleConnectivity = (() => {
     if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
     return p;
   }
+  const polyContains=(poly,p)=>globalThis.WaffleBoardShape?.polyContains?WaffleBoardShape.polyContains(poly,p):WaffleGeometry.inRing(p,poly);
   function contact(a,b){
     if(a.pieces||b.pieces||a.flat||b.flat){
       const na=pieceCount(a),nb=pieceCount(b);
@@ -271,8 +278,10 @@ globalThis.WaffleConnectivity = (() => {
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
       if(region.rim.some(edge=>contact(edge,other)))return true;
-      const point=other.rim?other.core[0]:support(other,[1,0]),inside=WaffleBoardShape.polyContains;
-      return inside(region.core,point)&&!region.cutouts.some(loop=>inside(loop,point));
+      const point=other.rim?other.core[0]:support(other,[1,0]);
+      if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
+      if(other.rim){const q=region.core[0];return polyContains(other.core,q)&&!other.cutouts.some(loop=>polyContains(loop,q));}
+      return false;
     }
     if(!outerContact(a,b))return false;
     if(inBore(a,b)||inBore(b,a))return false;
@@ -516,6 +525,54 @@ globalThis.WaffleConnectivity = (() => {
       }
     }
   }
+  // Ownerless stored copper region (imported artwork without a pour polygon): joins same-net copper
+  // and can short foreign nets or bridge two nets when it has no net, without creating islands on its own.
+  function addCopperRegion(b,r,idx){
+    const P=globalThis.WafflePCBPours;
+    if(!P||r?.polygon!=null||r.links?.length||r.data==null)return;
+    const layerIdx=WaffleLayers.index(r.layer);
+    if(layerIdx<0)return;
+    let loops;
+    try{loops=P.contours(r);}catch{return; /* silent: probe */}
+    if(!loops?.length)return;
+    const toPts=arr=>{
+      const pts=[];
+      for(let k=0;k<arr.length;k+=2)pts.push([arr[k],arr[k+1]]);
+      if(pts.length>3&&A.same(pts[0],pts.at(-1)))pts.pop();
+      return pts;
+    };
+    const line=toPts(loops[0]);
+    if(line.length<3)return;
+    const holes=[];
+    for(let k=1;k<loops.length;k++){const h=toPts(loops[k]);if(h.length>=3)holes.push(h);}
+    const layers=shared([layerIdx,layerIdx]),net=r.net||"",key=JSON.stringify([null,"copper"+idx]);
+    const entities=b.entities,features=b.features,node=entities.length,shapes=[];
+    if(holes.length){
+      const rim=[line,...holes].flatMap(loop=>loop.map((p,j)=>({core:[p,loop[(j+1)%loop.length]],radius:0})));
+      shapes.push({core:line,radius:0,rim,cutouts:holes});
+    }else{
+      const pieces=fillPieces(line);
+      if(pieces)shapes.push({flat:packPieces(pieces),radius:0});
+      else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:.0005});
+    }
+    const entity={key,id:null,label:net?"Copper region ("+net+")":"Copper region",net,kind:"region",pour:true,anchors:null,k:0,pin:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
+    entity.anchors=[new Anchor(entity,[line[0][0],line[0][1]],0)];
+    entities.push(entity);
+    const boxOf=shape=>{
+      const c=shape.core,rad=shape.radius;
+      let x0=c[0][0],y0=c[0][1],x1=x0,y1=y0;
+      for(let k=1;k<c.length;k++){const x=c[k][0],y=c[k][1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      return [x0-rad,y0-rad,x1+rad,y1+rad];
+    };
+    for(const shape of shapes){
+      if(shape.flat){
+        const box=[Infinity,Infinity,-Infinity,-Infinity],v=view(),b4=new Float64Array(4);
+        for(let k=0;k<shape.flat[0];k++){viewBox(pieceView(shape.flat,k,shape.radius,v),b4);box[0]=Math.min(box[0],b4[0]);box[1]=Math.min(box[1],b4[1]);box[2]=Math.max(box[2],b4[2]);box[3]=Math.max(box[3],b4[3]);}
+        features.push({flat:shape.flat,radius:shape.radius,box,layers,node,e:entity});
+      }else if(shape.rim)features.push({core:shape.core,radius:shape.radius,rim:shape.rim,cutouts:shape.cutouts,box:boxOf(shape),layers,node,e:entity});
+      else features.push({core:shape.core,radius:shape.radius,box:boxOf(shape),layers,node,e:entity});
+    }
+  }
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
   const cutoutsOf=doc=>{const holes=globalThis.WaffleBoardShape?.holes?.(doc);return holes?.length?holes:null;};
   // cut: the board's cutouts (cutoutsOf), read once for all its objects.
@@ -543,7 +600,7 @@ globalThis.WaffleConnectivity = (() => {
       const layers=shared(copperSpan(i,parent,declared));
       if(!layers){if(!drillOnly(i))b.excluded++;return;}
       const id=parent?.id||i.id,key=JSON.stringify([id,slot]);
-      const net=parent&&i.kind==="pad"&&Object.hasOwn(parent.pinNets||{},i.number)?parent.pinNets[i.number]:i.net||"";
+      const net=(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
       const label=parent ? parent.ref+(i.kind==="pad"?"."+String(i.number||"?"):" copper") : i.kind==="pad"?"Pad "+(i.number||"?"):i.kind==="track"?"Track":i.kind==="region"?(i.teardrop?"Teardrop":"Copper region"):"Via";
       const entities=b.entities,features=b.features,node=entities.length,shapes=[],points=[];
       if(i.kind==="region"){
@@ -634,6 +691,7 @@ globalThis.WaffleConnectivity = (() => {
       });
       if(!accepted)b.excluded++;
     }
+    b.copper=(r,idx)=>addCopperRegion(b,r,idx);
     // (k: an entity's place among those of its object)
     b.item=i=>{
       const start=b.entities.length;
@@ -657,24 +715,50 @@ globalThis.WaffleConnectivity = (() => {
   // tie's copper, which joins nothing.
   function netlessRuns(group,fsOf,skip){
     const index=new Map(),features=[];
-    for(const e of group){if(!e.net)index.set(e,index.size);for(const f of fsOf(e))features.push(f);}
+    let hasPour=false;
+    for(const e of group){if(e.pour)hasPour=true;if(!e.net)index.set(e,index.size);for(const f of fsOf(e))features.push(f);}
     if(!index.size)return [];
-    const runs=sets(index.size),touches=new Map();
+    const runs=sets(index.size),solid=hasPour?sets(index.size):null,touches=new Map(),solidTouches=hasPour?new Map():null;
     visitCandidates(features,(a,b)=>{
       const x=a.e,y=b.e;
       if(x===y||x.net&&y.net||skip&&skip(a,b))return;
-      if(!x.net&&!y.net){const i=index.get(x),j=index.get(y);if(runs.root(i)!==runs.root(j)&&contact(a,b))runs.join(i,j);return;}
-      const [own,other]=x.net?[y,x]:[x,y],t=touches.get(own);
-      if(t?.has(other.net)||!contact(a,b))return;
+      if(!x.net&&!y.net){
+        const i=index.get(x),j=index.get(y),both=solid&&!x.pour&&!y.pour;
+        if((runs.root(i)!==runs.root(j)||both&&solid.root(i)!==solid.root(j))&&contact(a,b)){runs.join(i,j);if(both)solid.join(i,j);}
+        return;
+      }
+      const [own,other]=x.net?[y,x]:[x,y],t=touches.get(own),both=solid&&!own.pour&&!other.pour,st=both?solidTouches.get(own):null;
+      if(t?.has(other.net)&&(!both||st?.has(other.net))||!contact(a,b))return;
       if(t)t.add(other.net);else touches.set(own,new Set([other.net]));
+      if(both){if(st)st.add(other.net);else solidTouches.set(own,new Set([other.net]));}
     });
-    const by=new Map();
+    const by=new Map(),bySolid=hasPour?new Map():null;
     for(const [e,i] of index){
       const r=runs.root(i);let c=by.get(r);
-      if(!c)by.set(r,c={e,nets:new Set()});else if(order(e,c.e)<0)c.e=e;
+      if(!c)by.set(r,c={e,nets:new Set(),sub:hasPour?new Set():null});else if(order(e,c.e)<0)c.e=e;
       const t=touches.get(e);if(t)for(const n of t)c.nets.add(n);
+      if(hasPour&&!e.pour){
+        const sr=solid.root(i);c.sub.add(sr);
+        let sn=bySolid.get(sr);if(!sn)bySolid.set(sr,sn={e,nets:new Set()});else if(order(e,sn.e)<0)sn.e=e;
+        const st=solidTouches.get(e);if(st)for(const n of st)sn.nets.add(n);
+      }
     }
-    return [...by.values()].filter(c=>c.nets.size>1);
+    const out=[];
+    for(const c of by.values()){
+      if(c.nets.size<=1)continue;
+      if(!hasPour){out.push({e:c.e,nets:c.nets});continue;}
+      let solidAll=false;
+      const subs=[];
+      for(const sr of c.sub){
+        const sn=bySolid.get(sr);
+        if(!sn||sn.nets.size<=1)continue;
+        if(sn.nets.size===c.nets.size){solidAll=true;break;}
+        subs.push({e:sn.e,nets:[...sn.nets].sort(cmp)});
+      }
+      if(!solidAll&&subs.length)subs.sort((a,b)=>order(a.e,b.e));
+      out.push({e:c.e,nets:c.nets,poured:!solidAll,...(!solidAll&&subs.length?{solid:subs}:null)});
+    }
+    return out;
   }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
   // (only the entities a region links are looked up: the last of the board's entities with that key, as a map of
@@ -698,6 +782,7 @@ globalThis.WaffleConnectivity = (() => {
     // Board cutouts (WaffleBoardShape.holes) remove copper: tracks are clipped, pads and vias inside are dropped.
     const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
+    if(globalThis.WaffleCopper){const list=WaffleCopper.regions(doc);for(let k=0;k<list.length;k++)if(list[k].polygon==null)B.copper(list[k],k);}
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
     // (each entity's features, for where a short's entities meet: read when the board has a short)
@@ -720,14 +805,14 @@ globalThis.WaffleConnectivity = (() => {
         if(!cross)return;
         pair=witness(first,second);end=pair[0]===first?x:y;
         const was=best.get(end)?.get(pair[1].net);
-        if(was&&order(was[1],pair[1])<=0)return;
+        if(was&&!lessPair(pair,was))return;
       }else if(cross){pair=witness(first,second);end=pair[0]===first?x:y;}
       stats.candidates++;
       if(!contact(a,b))return;
       if(union.join(x,y))stats.contacts++;
       if(pair){
         let m=best.get(end);if(!m)best.set(end,m=new Map());
-        const was=m.get(pair[1].net);if(!was||order(pair[1],was[1])<0)m.set(pair[1].net,pair);
+        const was=m.get(pair[1].net);if(!was||lessPair(pair,was))m.set(pair[1].net,pair);
       }
     });
     // The stored current islands join the same-net copper they touch.
@@ -738,7 +823,7 @@ globalThis.WaffleConnectivity = (() => {
     for(let n=0;n<entities.length;n++){
       const e=entities[n],r=union.root(n);
       if(!roots.has(r))roots.set(r,[]);roots.get(r).push(e);
-      if(!e.net)continue;
+      if(!e.net||e.pour)continue;
       if(e.pin)pinned.add(e.net);
       if(!byNet.has(e.net))byNet.set(e.net,new Map());
       const groups=byNet.get(e.net);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(e);
@@ -781,11 +866,12 @@ globalThis.WaffleConnectivity = (() => {
   function islands(doc,defs,o){
     const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
+    if(o?.pours!==false&&globalThis.WaffleCopper){const list=WaffleCopper.regions(doc);for(let k=0;k<list.length;k++)if(list[k].polygon==null)B.copper(list[k],k);}
     const union=sets(B.entities.length);
     visitCandidates(B.features,(a,b)=>{if(union.root(a.node)!==union.root(b.node)&&contact(a,b))union.join(a.node,b.node);});
     if(o?.pours!==false)joinIslandLinks(union,B.entities,globalThis.WafflePolygonPour?.contactRegions?.(o?.scopeDoc||doc,defs,o));
     const groups=new Map();
-    B.entities.forEach((e,n)=>{const r=union.root(n);const g=groups.get(r);if(g)g.push(e);else groups.set(r,[e]);});
+    B.entities.forEach((e,n)=>{if(e.pour)return;const r=union.root(n);const g=groups.get(r);if(g)g.push(e);else groups.set(r,[e]);});
     return [...groups.values()];
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);

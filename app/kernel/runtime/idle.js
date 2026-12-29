@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // WaffleIdle: background work when the page is idle (undo recording, autosave, indexes, prefetch).
 //   WaffleIdle.idle(fn, {timeout}) → id    fn({didTimeout, timeRemaining()}), like requestIdleCallback
 //   WaffleIdle.cancel(id)
@@ -29,7 +30,7 @@ globalThis.WaffleIdle = (() => {
     let measured;
     function idle(fn, o) {
       const callback = timed(fn), options = {timeout: o?.timeout ?? 2000};
-      const span = G.WaffleDiagnostics?.performance?.queue("idle", "idle");
+      const span = WaffleKernelHost.performance()?.queue("idle", "idle");
       if (!span) return G.requestIdleCallback(callback, options);
       const id = G.requestIdleCallback(deadline => {
         measured.delete(id);
@@ -82,7 +83,7 @@ globalThis.WaffleIdle = (() => {
   }
   function idle(fn, o) {
     const id = ++seq;
-    const span = G.WaffleDiagnostics?.performance?.queue("idle", "idle");
+    const span = WaffleKernelHost.performance()?.queue("idle", "idle");
     queue.set(id, {fn, due: now() + (o?.timeout ?? 2000), who: G.ATRIUM_DEV ? owner(fn) : "", span});
     arm();
     return id;

@@ -96,7 +96,9 @@ function fixture() {
 // 4. Rooms scoped by a class (room.componentClass) hold its components.
 if (/inClass/.test(RM.members.toString())) {
   const {p, board} = fixture();
-  globalThis.WaffleNavHost = {project: () => p};
+  const roomHost = {project: () => p};
+  globalThis.WaffleNavHost = roomHost;
+  const prevEditor = WaffleKernelHost.provide("editor", roomHost);
   CC.set(board, "Out", ["J2", "R2"]);
   board.rooms = [{...RM.make({name: "Output", points: RM.rectPoints(20, 0, 36, 22)}), componentClass: "Out"}];
   RM.validate(board.rooms);
@@ -104,6 +106,7 @@ if (/inClass/.test(RM.members.toString())) {
   assert.equal(RM.roomOf(board, board.items.find(i => i.ref === "R2")).name, "Output");
   assert.throws(() => RM.validate([{...board.rooms[0], componentClass: 7}]), /not a supported/);
   delete globalThis.WaffleNavHost;
+  WaffleKernelHost.provide("editor", prevEditor);
 }
 
 // 5. Find Similar by component class; the selection filter narrows parts to one class.

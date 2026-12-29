@@ -28,7 +28,7 @@
 // Recovery dialogs for WaffleAutosave (autosave.js), loaded on first use through WaffleLazy:
 //   WaffleRecover.prompt(autosave, host, plan)  startup prompt: Restore / Open as copy / Discard
 //   WaffleRecover.browser(autosave, host)       File › Recover…: every snapshot, by project
-//   WaffleRecover.warning(autosave, host, text) a persistent storage warning; hideWarning()
+//   WaffleRecover.warning(autosave, host, text, owner) a persistent storage warning; hideWarning(owner)
 // `autosave` is a WaffleAutosave instance, `host` the editor's WaffleNavHost.
 globalThis.WaffleRecover = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
@@ -208,11 +208,10 @@ globalThis.WaffleRecover = (() => {
     return d;
   }
 
-  const FAILURE_FIELDS = ["javascriptErrors", "unhandledRejections", "scriptLoadFailures", "autosaveFailures",
-    "workerFailures", "workerTimeouts"];
+  const FAILURE_FIELDS = ["javascriptErrors", "unhandledRejections", "scriptLoadFailures", "autosaveFailures"];
   const TERMINATION_FIELDS = ["exited", "unresponsive", "browserExited", "memoryLimit", "terminated"];
   const GPU_WORK_FIELDS = ["frames", "gridBufferAllocations", "driverFenceSubmissions", "driverMemoryChecks"];
-  const MIB = 1048576;
+  const MIB = 1048576, MIBS = [1, 32 * MIB, 128 * MIB, 512 * MIB], MIB_WORDS = ["none", "under-32MiB", "32-to-128MiB", "128-to-512MiB", "512MiB-or-more"];
   const read = fn => { try { return fn(); } catch { return undefined; } };
   const field = (obj, key) => read(() => Object.getOwnPropertyDescriptor(obj, key)?.value);
   const oneOf = (value, choices) => choices.includes(value) ? value : "unknown";
@@ -226,6 +225,13 @@ globalThis.WaffleRecover = (() => {
     ? band(value, [1, 2, 5], ["none", "one", "two-to-four", "five-or-more"]) : "unknown";
   const counts = (source, fields) => Object.fromEntries(fields.map(key => [key, count(field(source, key))]));
   const editorFailures = () => counts(read(() => globalThis.WaffleDiagnostics?.failures?.()), FAILURE_FIELDS);
+  // (How long ago, not when: the report carries no date.)
+  const serviceFailures = () => (read(() => globalThis.WaffleDiagnostics.services()) ?? []).map(({time, ...row}) =>
+    ({...row, minutesAgo: Math.max(0, Math.round((Date.now() - time) / 60000))}));
+  // What is held in memory, and what was let go of last: the kinds, how large, and why it went.
+  const held = () => { const size = ({bytes}) => band(bytes, MIBS, MIB_WORDS);
+    return {now: (read(() => globalThis.WaffleHoldings?.list()) ?? []).map(row => ({kind: row.id, size: size(row), state: row.state})),
+      letGo: (read(() => globalThis.WaffleHoldings?.gone()) ?? []).slice(-8).map(row => ({kind: row.id, size: size(row), why: row.why}))}; };
   const reportText = value => JSON.stringify(value, null, 2) + "\n";
   function gpuWork(source) {
     const available = source != null && typeof source === "object" && !Array.isArray(source);
@@ -295,8 +301,7 @@ globalThis.WaffleRecover = (() => {
         webgl2: oneOf(field(preference, "capability"), ["disabled", "available", "unavailable", "software"]),
         renderState, retainedContexts: count(field(gpu, "contexts")), contextLosses: count(field(gpu, "losses")),
         warmupPending: flag(field(gpu, "warmupPending")), activeParkedScenes: count(field(gpu, "parkedScenes")),
-        activeEstimatedGpuBytes: band(field(gpu, "activeBytes"), [1, 32 * MIB, 128 * MIB, 512 * MIB],
-          ["none", "under-32MiB", "32-to-128MiB", "128-to-512MiB", "512MiB-or-more"]),
+        activeEstimatedGpuBytes: band(field(gpu, "activeBytes"), MIBS, MIB_WORDS),
         activeViewWork: gpuWork(kind === "pcb" ? field(gpu, "work") : null)
       },
       performance: {
@@ -310,6 +315,8 @@ globalThis.WaffleRecover = (() => {
         activity: activity ?? {version: 1, recording: false, rows: []}
       },
       recordedEditorFailures: failures,
+      serviceFailures: serviceFailures(),
+      heldInMemory: held(),
       rendererTerminations: counts(field(native, "rendererTerminations"), TERMINATION_FIELDS)
     });
   }
@@ -317,14 +324,16 @@ globalThis.WaffleRecover = (() => {
   const WORDS = {browser: "Browser", desktop: "Desktop", macos: "macOS", windows: "Windows", linux: "Linux", one: "One", two: "Two",
     "three-or-more": "Three or more", home: "Home", pcb: "PCB", schematic: "Schematic", drawing: "Drawing", panel: "Panel", "3d": "3D"};
   const FAILURES = {javascriptErrors: "JavaScript errors", unhandledRejections: "Unhandled rejections", scriptLoadFailures: "Script load failures",
-    autosaveFailures: "Autosave failures", workerFailures: "Worker failures", workerTimeouts: "Worker timeouts"};
+    autosaveFailures: "Autosave failures"};
   const BANDS = {one: "1", "two-to-four": "2–4", "five-or-more": "5 or more", unknown: "unknown"};
   const word = value => WORDS[value] || (value == null || value === "unknown" ? "Unknown" : String(value));
   function summary(report) {
-    const failures = Object.entries(report.recordedEditorFailures).filter(([, band]) => band !== "none");
+    const failures = Object.entries(report.recordedEditorFailures).filter(([, band]) => band !== "none"), services = new Map();
+    for (const row of report.serviceFailures ?? []) services.set(row.service, (services.get(row.service) ?? 0) + 1);
     return [["Version", report.applicationVersion?.join(".") ?? "Unknown"], ["Host", word(report.host.kind)], ["Platform", word(report.host.platform)],
       ["Architecture", word(report.host.architecture)], ["Displays", word(report.host.availableDisplays)], ["Viewport", word(report.viewport.kind)],
-      ["Editor errors", failures.length ? failures.map(([key, band]) => FAILURES[key] + ": " + BANDS[band]).join(" · ") : "None"]];
+      ["Editor errors", failures.length ? failures.map(([key, band]) => FAILURES[key] + ": " + BANDS[band]).join(" · ") : "None"],
+      ["Background work", services.size ? [...services].map(([service, n]) => service + ": " + n + (n === 1 ? " failure" : " failures")).join(" · ") : "None"]];
   }
   // Help › Troubleshooting › Crash diagnostics: the report's summary and the report, to copy (the primary) or save.
   async function diagnostics(A, host) {
@@ -340,6 +349,7 @@ globalThis.WaffleRecover = (() => {
       globalThis.WaffleDiagnostics?.clearFailures?.();
       const report = JSON.parse(preview);
       report.recordedEditorFailures = editorFailures();
+      report.serviceFailures = serviceFailures();
       show(reportText(report));
     }});
     const json = K.section("Report (JSON)", {collapsible: true, open: false}, log);
@@ -372,7 +382,7 @@ globalThis.WaffleRecover = (() => {
         return false;
       }}];
     const d = WaffleShell.dialog({scope: "app", title: "Crash diagnostics", frame: "banded", className: "diagnostics-dialog", labelWidth: 120, actions, body: [
-      el("p", "Preview the report you can copy or save for a bug report. Editor error counts cover today and the previous six UTC days. Frame monitor samples animation callbacks and elapsed operation times. System CPU utilisation is not measured."),
+      el("p", "Preview the report you can copy or save for a bug report. Editor errors and background failures cover today and the previous six UTC days. Frame monitor samples animation callbacks and elapsed operation times. System CPU utilisation is not measured."),
       K.section("Summary", {actions: [clear]}, rows), json], initialFocus: () => actions[2].button});
     const text = await report();
     if (!d.open) return d;
@@ -385,22 +395,36 @@ globalThis.WaffleRecover = (() => {
     return d;
   }
 
-  let bar = null;
-  function warning(A, host, text) {
+  let bar = null, barAutosave = null, barHost = null;
+  const activeWarnings = new Map();
+  function renderWarning() {
+    const top = [...activeWarnings.values()].at(-1);
+    if (!top) { bar?.remove(); bar = barAutosave = barHost = null; return null; }
+    barAutosave = top.autosave; barHost = top.host;
     if (!bar?.isConnected) {
       // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       bar = el("div", null, "ui-notice recover-warning"); bar.setAttribute("role", "alert");
       bar.dataset.floating = ""; bar.dataset.tone = "warning";
       const dot = el("span", null, "ui-dot"), actions = el("div", null, "ui-notice-actions");
       dot.setAttribute("aria-hidden", "true"); dot.dataset.tone = "warning";
-      actions.append(button("Save project", () => host?.act?.("save"), "ui-button"),
-        button("Recover…", () => browser(A, host), "ui-button"), button("Dismiss", hideWarning, "ui-button"));
+      actions.append(button("Save project", () => barHost?.act?.("save"), "ui-button"),
+        button("Recover…", () => globalThis.WaffleProjectWindowClient && globalThis.WaffleProjectWindowClient.isMirror() ? barHost?.act?.("recover") : browser(barAutosave, barHost), "ui-button"),
+        button("Dismiss", () => hideWarning(), "ui-button"));
       bar.append(dot, el("span", "", "ui-notice-text recover-warning-text"), actions);
       document.body.append(bar);
     }
-    bar.querySelector(".recover-warning-text").textContent = text;
+    bar.querySelector(".recover-warning-text").textContent = top.text;
     return bar;
   }
-  function hideWarning() { bar?.remove(); bar = null; }
+  function warning(A, host, text, owner = null) {
+    activeWarnings.delete(owner);
+    activeWarnings.set(owner, {autosave: A, host, text});
+    return renderWarning();
+  }
+  function hideWarning(owner) {
+    if (owner === undefined) activeWarnings.clear();
+    else if (!activeWarnings.delete(owner)) return;
+    renderWarning();
+  }
   return Object.freeze({prompt, browser, diagnostics, warning, hideWarning, report});
 })();

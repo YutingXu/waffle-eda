@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Output job sets, the engine behind File › Release… (release-ui.js draws the page, release.js
 // adds pre-flight gates, versioned packages and the release history). Modelled on Altium's OutJob
@@ -1086,6 +1087,9 @@ globalThis.WaffleOutputJobs = (() => {
     return UI.open(ctx, options);
   }
 
+  WaffleKernelHost.when("model", W => W.registerValidator("outputJobs", {
+    project(p, {normalize}) { if (normalize && p.outputJobs != null) p.outputJobs.forEach(j => normalise(j)); }
+  }), "validator:outputJobs");
   return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
     run:(project,ref,opts={})=>measuredBuild(()=>run(project,ref,opts)),

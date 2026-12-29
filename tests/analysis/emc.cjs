@@ -1,0 +1,255 @@
+"use strict";
+// EMC Geometric Screening (app/packages/emc/emc.js):
+// Verifies 0 false positives on a clean 4-layer power board and exact quantitative detection
+// of all 8 EMC geometric defect archetypes + MCP headless entry point.
+// node tests/analysis/emc.cjs, or scripts/test-jsc.sh emc
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "stackup", "net-intent", "creepage", "emc"]) require(appFile(m + ".js"));
+
+const E = WaffleEMC, ST = WaffleStackup;
+const log = s => globalThis.print ? print(s) : console.log(s);
+
+const fourLayer = {version: 1, layers: ST.build(["Signal", "Plane", "Plane", "Signal"]).layers};
+const defs = new Map([
+  ["ic", {id: "ic", name: "BuckIC", footprint: {pads: [
+    {number: "1", x: -2, y: 0, w: 0.8, h: 0.8, shape: "rect"},
+    {number: "2", x: 2, y: 0, w: 0.8, h: 0.8, shape: "rect"},
+    {number: "3", x: 0, y: 2, w: 0.8, h: 0.8, shape: "rect"},
+    {number: "4", x: 0, y: -2, w: 0.8, h: 0.8, shape: "rect"}
+  ]}}],
+  ["cap", {id: "cap", name: "Cap0603", footprint: {pads: [
+    {number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8, shape: "rect"},
+    {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8, shape: "rect"}
+  ]}}],
+  ["ind", {id: "ind", name: "Ind", footprint: {pads: [
+    {number: "1", x: -2, y: 0, w: 1.2, h: 1.2, shape: "rect"},
+    {number: "2", x: 2, y: 0, w: 1.2, h: 1.2, shape: "rect"}
+  ]}}]
+]);
+
+// Clean reference board: solid L2 GND plane, tight SW trace over plane, close decap with close GND via,
+// close return stitching via, well inset from board edge, well-separated feedback trace, no stubs/islands.
+function cleanBoard(extraItems = [], overrideItems = null) {
+  const base = [
+    // Continuous GND polygon on L2 covering the entire board interior.
+    {id: "gnd_plane", kind: "polygon", net: "GND", layer: "Inner 1", points: [[1, 1], [59, 1], [59, 39], [1, 39]]},
+    // Active buck regulator U1 at (20, 20): pin1=VIN (18,20), pin2=SW (22,20), pin3=GND (20,22), pin4=FB (20,18)
+    {id: "u1", kind: "part", ref: "U1", def: "ic", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {"1": "VIN", "2": "SW", "3": "GND", "4": "FB"}},
+    // Decoupling cap C1 right next to U1 pin 1 (VIN) at (16, 20): pad1=(15.2,20) VIN (2.8 mm from U1.1), pad2=(16.8,20) GND
+    {id: "c1", kind: "part", ref: "C1", def: "cap", x: 16, y: 20, angle: 0, layer: "Top", pinNets: {"1": "VIN", "2": "GND"}},
+    // Inductor L1 right next to U1 pin 2 (SW) at (27, 20): pad1=(25,20) SW, pad2=(29,20) VOUT
+    {id: "l1", kind: "part", ref: "L1", def: "ind", x: 27, y: 20, angle: 0, layer: "Top", pinNets: {"1": "SW", "2": "VOUT"}},
+    // Ground vias: close to C1 GND pad (16.8, 20.5) and close to signal transition via (30, 12).
+    {id: "vg1", kind: "via", net: "GND", x: 16.8, y: 20.8, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "vg2", kind: "via", net: "GND", x: 30, y: 13.2, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    // Short SW trace (3 mm) over unbroken L2 ground plane, inset 20 mm from board edges.
+    {id: "tsw", kind: "track", net: "SW", layer: "Top", width: 1.0, points: [[22, 20], [25, 20]]},
+    // Short VIN trace from C1 to U1.
+    {id: "tvin", kind: "track", net: "VIN", layer: "Top", width: 1.0, points: [[15.2, 20], [18, 20]]},
+    // Well-separated feedback trace FB from U1.4 (20, 18) to layer-transition via at (30, 12).
+    {id: "tfb", kind: "track", net: "FB", layer: "Top", width: 0.25, points: [[20, 18], [20, 12], [30, 12]]},
+    {id: "vfb", kind: "via", net: "FB", x: 30, y: 12, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}
+  ];
+  return {
+    kind: "pcb", id: "emc-board", name: "EMC Test", grid: 0.25,
+    outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+    stackup: fourLayer,
+    items: overrideItems || [...base, ...extraItems]
+  };
+}
+
+// ---- 0. Clean board: 0 false positives
+{
+  const clean = E.screen(cleanBoard(), defs);
+  assert.equal(clean.summary.total, 0, "clean board must have 0 EMC findings, got: " + JSON.stringify(clean.findings));
+  assert.equal(clean.summary.passed, true);
+  assert.equal(clean.summary.score, 100);
+  log("EMC clean board: 0 findings (score 100/100)");
+}
+
+// ---- 1. Reference-plane split crossing (cutout AND split between PGND / AGND)
+{
+  // Cutout under FB trace at x=23..27, y=10..14 on In1.
+  const bCut = cleanBoard([{id: "cut1", kind: "polygon", cutout: true, layer: "Inner 1", points: [[23, 10], [27, 10], [27, 14], [23, 14]]}]);
+  const rCut = E.screen(bCut, defs, {checks: ["plane_split_crossing"]});
+  assert.ok(rCut.findings.some(f => f.check === "plane_split_crossing" && f.net === "FB" && f.measured >= 3.5),
+    "must detect cutout crossing on FB: " + JSON.stringify(rCut.findings));
+
+  // Split plane: In1 has PGND on x=[1..24] and AGND on x=[26..59], FB crosses x=20..30!
+  const items = cleanBoard().items.filter(i => i.id !== "gnd_plane");
+  items.push(
+    {id: "pgnd_p", kind: "polygon", net: "PGND", layer: "Inner 1", points: [[1, 1], [24, 1], [24, 39], [1, 39]]},
+    {id: "agnd_p", kind: "polygon", net: "AGND", layer: "Inner 1", points: [[26, 1], [59, 1], [59, 39], [26, 39]]}
+  );
+  const rSplit = E.screen(cleanBoard([], items), defs, {checks: ["plane_split_crossing"]});
+  assert.ok(rSplit.findings.some(f => f.check === "plane_split_crossing" && f.net === "FB" && f.severity === "error"),
+    "must detect PGND/AGND plane split crossing: " + JSON.stringify(rSplit.findings));
+  log("EMC #1 plane_split_crossing: cutout=" + rCut.findings[0].measured + " mm, split severity=" + rSplit.findings[0].severity);
+}
+
+// ---- 2. High-di/dt switching loop area
+{
+  // On a 2-layer board without an unbroken ground plane, route a big 25x15 mm open SW + GND planar loop (area = 375 mm²).
+  const twoLayer = {version: 1, layers: ST.build(["Signal", "Signal"]).layers};
+  const items = cleanBoard().items.filter(i => i.id !== "gnd_plane" && i.id !== "tsw");
+  items.push(
+    {id: "tsw_big", kind: "track", net: "SW", layer: "Top", width: 0.5, points: [[10, 10], [35, 10], [35, 25]]},
+    {id: "tgnd_ret", kind: "track", net: "GND", layer: "Top", width: 0.5, points: [[35, 25], [10, 25], [10, 10]]}
+  );
+  const b2 = {...cleanBoard([], items), stackup: twoLayer};
+  const r = E.screen(b2, defs, {checks: ["switching_loop_area"]});
+  assert.ok(r.findings.length >= 1 && r.findings[0].check === "switching_loop_area" && r.findings[0].measured > 300,
+    "must detect large switching loop area: " + JSON.stringify(r.findings));
+  log("EMC #2 switching_loop_area: area=" + r.findings[0].measured + " mm², estL=" + r.findings[0].estimatedInductanceNH + " nH");
+}
+
+// ---- 3. Return-path via stitching
+{
+  const b = cleanBoard([{id: "vclk", kind: "via", net: "CLK", x: 50, y: 30, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}]);
+  const r = E.screen(b, defs, {checks: ["return_via_stitching"]});
+  assert.ok(r.findings.some(f => f.check === "return_via_stitching" && f.net === "CLK" && f.measured > 15),
+    "must detect distant return stitching via: " + JSON.stringify(r.findings));
+  log("EMC #3 return_via_stitching: nearest GND via " + r.findings[0].measured + " mm");
+}
+
+// ---- 4. Decoupling capacitor proximity & missing cap GND via
+{
+  const items = cleanBoard().items.filter(i => i.id !== "c1");
+  // Place C1 15 mm away from U1.1 (18, 20) -> at (3, 20), and far from GND vias!
+  items.push({id: "c1_far", kind: "part", ref: "C1", def: "cap", x: 3, y: 20, angle: 0, layer: "Top", pinNets: {"1": "VIN", "2": "GND"}});
+  const r = E.screen(cleanBoard([], items), defs, {checks: ["decoupling_proximity"]});
+  assert.ok(r.findings.some(f => f.check === "decoupling_proximity" && f.net === "VIN" && f.measured > 10),
+    "must detect far decoupling cap: " + JSON.stringify(r.findings));
+
+  // Close cap (3 mm away) but remove nearby GND via vg1 -> must catch missing cap GND via!
+  const items2 = cleanBoard().items.filter(i => i.id !== "vg1");
+  const r2 = E.screen(cleanBoard([], items2), defs, {checks: ["decoupling_proximity"]});
+  assert.ok(r2.findings.some(f => f.check === "decoupling_proximity" && /ground via/i.test(f.title + " " + f.message)),
+    "must detect decoupling cap missing close GND via: " + JSON.stringify(r2.findings));
+  log("EMC #4 decoupling_proximity: far cap=" + r.findings[0].measured + " mm; missing cap GND via=" + r2.findings[0].measured + " mm");
+}
+
+// ---- 5. Board-edge copper setback
+{
+  const b = cleanBoard([{id: "tedge", kind: "track", net: "CLK_OUT", layer: "Top", width: 0.3, points: [[10, 0.5], [40, 0.5]]}]);
+  const r = E.screen(b, defs, {checks: ["board_edge_setback"]});
+  assert.ok(r.findings.some(f => f.check === "board_edge_setback" && f.net === "CLK_OUT" && f.measured < 0.5),
+    "must detect trace near board edge: " + JSON.stringify(r.findings));
+  log("EMC #5 board_edge_setback: CLK_OUT setback=" + r.findings[0].measured + " mm");
+}
+
+// ---- 6. Parallel trace crosstalk / high-dv/dt coupling
+{
+  const b = cleanBoard([
+    {id: "t_agg", kind: "track", net: "GATE_HI", layer: "Top", width: 0.3, points: [[10, 30], [28, 30]]},
+    {id: "t_vic", kind: "track", net: "VSENSE", layer: "Top", width: 0.25, points: [[12, 30.6], [26, 30.6]]}
+  ]);
+  const r = E.screen(b, defs, {checks: ["parallel_crosstalk"]});
+  assert.ok(r.findings.some(f => f.check === "parallel_crosstalk" && f.net === "VSENSE" && f.parallelLengthMm >= 13 && f.measured < 0.5),
+    "must detect parallel crosstalk run: " + JSON.stringify(r.findings));
+  log("EMC #6 parallel_crosstalk: overlap=" + r.findings[0].parallelLengthMm + " mm, gap=" + r.findings[0].measured + " mm");
+}
+
+// ---- 7. Isolation barrier / creepage & clearance (reusing WaffleCreepage)
+{
+  const b = cleanBoard([
+    {id: "t_mains", kind: "track", net: "AC_L", layer: "Top", width: 1.0, points: [[40, 20], [50, 20]]},
+    {id: "t_sec", kind: "track", net: "5V", layer: "Top", width: 0.5, points: [[40, 22.0], [50, 22.0]]}
+  ]);
+  const r = E.screen(b, defs, {checks: ["isolation_barrier"]});
+  assert.ok(r.findings.some(f => f.check === "isolation_barrier" && f.severity === "error" && f.measured < 2.0 && f.limit >= 4.0),
+    "must detect primary-to-secondary isolation violation: " + JSON.stringify(r.findings));
+  log("EMC #7 isolation_barrier: AC_L↔5V gap=" + r.findings[0].measured + " mm vs limit " + r.findings[0].limit + " mm");
+}
+
+// ---- 8. Dangling antenna stubs & floating unreferenced copper islands
+{
+  const b = cleanBoard([
+    // 6 mm dangling stub branching off FB at (20, 15) -> (14, 15)
+    {id: "t_stub", kind: "track", net: "FB", layer: "Top", width: 0.25, points: [[20, 15], [14, 15]]},
+    // Floating 5x5 = 25 mm² copper island with no net on Top
+    {id: "p_island", kind: "polygon", net: "", layer: "Top", points: [[42, 26], [47, 26], [47, 31], [42, 31]]}
+  ]);
+  const r = E.screen(b, defs, {checks: ["stubs_and_islands"]});
+  assert.ok(r.findings.some(f => f.check === "stubs_and_islands" && f.kind === "stub" && f.measured >= 5.9),
+    "must detect dangling stub: " + JSON.stringify(r.findings));
+  assert.ok(r.findings.some(f => f.check === "stubs_and_islands" && f.kind === "island" && f.measured >= 24.9),
+    "must detect floating copper island: " + JSON.stringify(r.findings));
+  log("EMC #8 stubs_and_islands: stub=" + r.findings.find(f => f.kind === "stub").measured + " mm, island=" + r.findings.find(f => f.kind === "island").measured + " mm²");
+}
+
+// ---- 9. MCP headless entry point
+{
+  const b = cleanBoard([{id: "tedge", kind: "track", net: "CLK", layer: "Top", width: 0.3, points: [[10, 0.4], [30, 0.4]]}]);
+  const host = {project: () => ({documents: [b], library: [...defs.values()]}), board: p => p.documents[0], defsOf: () => defs};
+  const hRes = E.headless({}, host);
+  assert.equal(hRes.document_id, "emc-board");
+  assert.ok(hRes.summary.total >= 1 && hRes.summary.byCheck.board_edge_setback >= 1);
+}
+
+// ---- 10. Adversarial regressions: isolation vias, explicit minIsolationMm, T-junction & pour anchoring, blind via span, MH1 non-IC, 2L GND scoping
+{
+  // 10a. Mains AC_L via 0.2 mm edge-to-edge from 5V via -> MUST trigger isolation_barrier!
+  const bViaIso = cleanBoard([
+    {id: "v_ac", kind: "via", net: "AC_L", x: 45.0, y: 20.0, diameter: 0.8, drill: 0.4, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "v_5v", kind: "via", net: "5V", x: 46.0, y: 20.0, diameter: 0.8, drill: 0.4, fromLayer: "Top", toLayer: "Bottom"}
+  ]);
+  const rViaIso = E.screen(bViaIso, defs, {checks: ["isolation_barrier"]});
+  assert.ok(rViaIso.findings.some(f => f.check === "isolation_barrier" && f.measured <= 0.25),
+    "isolation_barrier must check vias: " + JSON.stringify(rViaIso.findings));
+
+  // 10b. Explicit user thresholds.minIsolationMm respected (2.5 mm gap passes when limit explicitly set to 2.0 mm).
+  const bUserIso = cleanBoard([
+    {id: "t_pri", kind: "track", net: "AC_L", layer: "Top", width: 0.5, points: [[40, 20], [50, 20]]},
+    {id: "t_sec", kind: "track", net: "5V", layer: "Top", width: 0.5, points: [[40, 23.0], [50, 23.0]]}
+  ]);
+  const rUserIso = E.screen(bUserIso, defs, {checks: ["isolation_barrier"], thresholds: {minIsolationMm: 2.0}});
+  assert.equal(rUserIso.findings.length, 0, "explicit thresholds.minIsolationMm=2.0 must not be overridden: " + JSON.stringify(rUserIso.findings));
+
+  // 10c. Track ending inside a same-net copper polygon AND track landing at a T-junction on another same-net track -> NOT dangling stubs!
+  const bConn = cleanBoard([
+    {id: "p_vout", kind: "polygon", net: "VOUT", layer: "Top", points: [[30, 18], [38, 18], [38, 22], [30, 22]]},
+    {id: "t_to_pour", kind: "track", net: "VOUT", layer: "Top", width: 0.5, points: [[29, 20], [34, 20]]},
+    {id: "v_vout_tie", kind: "via", net: "VOUT", x: 36, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    // T-junction on FB: branch starts at U1.4? No, branch from pad/via landing in the middle of tfb (20,15) -> anchored at both ends!
+    {id: "v_fb2", kind: "via", net: "FB", x: 14, y: 15, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "vg_fb2", kind: "via", net: "GND", x: 14, y: 16, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "t_tjunc", kind: "track", net: "FB", layer: "Top", width: 0.25, points: [[14, 15], [20, 15]]}
+  ]);
+  const rConn = E.screen(bConn, defs, {checks: ["stubs_and_islands"]});
+  assert.equal(rConn.findings.length, 0, "pour-anchored and T-junction tracks must produce 0 stub/island false positives: " + JSON.stringify(rConn.findings));
+
+  // 10d. Blind via (Inner 1 -> Bottom) under a Top copper island does NOT tie the Top island!
+  const bBlind = cleanBoard([
+    {id: "p_top_iso", kind: "polygon", net: "GND", layer: "Top", points: [[42, 26], [48, 26], [48, 32], [42, 32]]},
+    {id: "v_blind", kind: "via", net: "GND", x: 45, y: 29, diameter: 0.6, drill: 0.3, fromLayer: "Inner 1", toLayer: "Bottom"}
+  ]);
+  const rBlind = E.screen(bBlind, defs, {checks: ["stubs_and_islands"]});
+  assert.ok(rBlind.findings.some(f => f.check === "stubs_and_islands" && f.kind === "island"),
+    "blind via not spanning Top must NOT falsely tie a Top island: " + JSON.stringify(rBlind.findings));
+
+  // 10e. MH1 mounting hole (unplated) and USB1/M1 connectors must NOT be misclassified as ICs in decoupling_proximity!
+  const extDefs = new Map([
+    ...defs,
+    ["mh", {id: "mh", name: "MountHole", footprint: {pads: [{number: "1", x: 0, y: 0, w: 3.2, h: 3.2, drill: 3.2, plated: false, holeOnly: true}]}}],
+    ["conn", {id: "conn", name: "USBConn", footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}, {number: "2", x: 2, y: 0, w: 1, h: 1}]}}]
+  ]);
+  const bNonIc = cleanBoard([
+    {id: "mh1", kind: "part", ref: "MH1", def: "mh", x: 5, y: 5, angle: 0, layer: "Top", pinNets: {"1": "5V"}},
+    {id: "usb1", kind: "part", ref: "USB1", def: "conn", x: 50, y: 35, angle: 0, layer: "Top", pinNets: {"1": "5V", "2": "GND"}},
+    {id: "m1", kind: "part", ref: "M1", def: "conn", x: 52, y: 5, angle: 0, layer: "Top", pinNets: {"1": "5V", "2": "GND"}}
+  ]);
+  const rNonIc = E.screen(bNonIc, extDefs, {checks: ["decoupling_proximity"]});
+  assert.equal(rNonIc.findings.length, 0, "MH1/USB1/M1 must NOT trigger decoupling_proximity: " + JSON.stringify(rNonIc.findings));
+
+  // 10f. 2-layer board with compact 3 mm SW loop + unrelated distant GND track 35 mm away -> 0 false switching_loop_area findings!
+  const twoLayer = {version: 1, layers: ST.build(["Signal", "Signal"]).layers};
+  const items2L = cleanBoard().items.filter(i => i.id !== "gnd_plane");
+  items2L.push({id: "tgnd_far", kind: "track", net: "GND", layer: "Bottom", width: 0.5, points: [[52, 2], [58, 38]]});
+  const r2L = E.screen({...cleanBoard([], items2L), stackup: twoLayer}, defs, {checks: ["switching_loop_area"]});
+  assert.equal(r2L.findings.length, 0, "unrelated distant GND track on 2-layer board must NOT inflate SW loop area: " + JSON.stringify(r2L.findings));
+  log("EMC adversarial: via isolation caught, explicit minIsolationMm honored, pour/T-junction/blind-via/MH1/2L-GND verified");
+}
+
+log("emc: ok");

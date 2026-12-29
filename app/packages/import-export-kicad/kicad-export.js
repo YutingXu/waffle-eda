@@ -1,5 +1,7 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
+if (!globalThis.WaffleKiCadCopper) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-copper.js"); else if (typeof require === "function") require("./kicad-copper.js"); }
 if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-footprint.js"); else if (typeof require === "function") require("../../packages/import-export-kicad/kicad-footprint.js"); }
 if (!globalThis.WaffleViaStack && typeof require === "function") require("../../packages/pcb-stackup/viastack.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
@@ -424,6 +426,47 @@ globalThis.WaffleKiCad = (() => {
         if(parent)addNote("Net-assigned footprint copper became board zones and moves independently of its footprint.");
       }else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
     }
+    // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
+    // The copper a zone is saved with is what the fabrication outputs plot (polygon-pour.js
+    // outputCopper), as the Altium writer saves it: the stored fill when it is the exact fill for the
+    // board as it stands, else that fill made on a copy. A zone never poured stays unfilled.
+    const pours=(()=>{
+      const drawing=doc.pcbDrawing,stored=WaffleCopper.regions(doc),engine=globalThis.WafflePolygonPour,archive=globalThis.WafflePCBPours;
+      if(!stored.length&&!drawing?.sourceHatchSignature&&!Object.keys(drawing?.pourSignatures||{}).length&&!doc.items.some(i=>i.sourcePour!=null))return stored;
+      if(engine&&archive)return engine.outputCopper(doc,defs,{project,evaluatedOnly:true}).regions;
+      if(archive?.matchesSignature(doc,defs,project))return stored;
+      throw Error("Stored polygon copper could not be verified. Load the polygon pour engine before exporting this board.");
+    })();
+    // Lazy board copper & zone index for zone_layer_connections on vias/pads with removed lands.
+    let boardCopper=null;
+    const copperKeys=copperLayers.map(l=>KR.kicadLayerToWaffle(l));
+    const buildBoardCopper=()=>boardCopper??=WaffleKiCadCopper.indexBoard(doc,{
+      copperLayers:copperKeys,regions:pours,footprintOf:part=>A.placedFootprint(defs,part,doc),
+      viaDiameter:(p,layer)=>WaffleViaStack.padOn(p,layer).diameter
+    });
+    function barrelJoins(o,parent,padIndex=null){
+      const idx=buildBoardCopper(),RL=WaffleResolvedLand,via=o.kind==="via";
+      const net=padNet(parent,o)||"",ownerId=parent?.id??o.id,partId=parent&&padIndex!=null?parent.id:null;
+      const padAt=parent?A.world([o.x,o.y],parent):[o.x,o.y];
+      const drillCore=via?[padAt]:RL.padDrillCore(o,parent),drillR=(o.drill||0)/2;
+      const allowsZone=z=>{
+        const ov=z.connectOverrides,style=ov&&(parent&&padIndex!=null
+          ?(ov[parent.id+":#"+padIndex]??(o.number!=null&&o.number!==""?ov[parent.id+":"+o.number]:undefined))
+          :ov[ownerId]);
+        return (style??(via?z.viaConnectStyle:z.connectStyle))!=="none";
+      };
+      return (layer,land)=>{
+        let core=drillCore,r=drillR,offset=false;
+        if(via){r=Math.max(land?.w||0,o.drill||0)/2;}
+        else if(land){
+          const g=RL.fromSource(o,{...o,...land});
+          if(g){const place=RL.place(g,parent);({core,r}=RL.core(g,place.at,place.angle,place.mirror));offset=Math.abs((g.x??o.x)-o.x)>1e-6||Math.abs((g.y??o.y)-o.y)>1e-6;}
+        }
+        const copper=idx.queryCopper(layer,net,core,r,ownerId,padAt,partId)||offset&&drillR>0&&idx.queryCopper(layer,net,drillCore,drillR,ownerId,padAt,partId);
+        const zone=idx.queryZone(layer,net,core,r,allowsZone)||offset&&drillR>0&&idx.queryZone(layer,net,drillCore,drillR,allowsZone);
+        return {copper,zone};
+      };
+    }
     // Solder mask over a via: KiCad before 9 has one setting for the board, which covers them (the plotter's default too).
     const M=globalThis.WaffleMaskOpenings,maskRules=M.rulesFor(doc,project);
     const opened=(o,parent,face)=>{const c=(o.kind==="via"?M.via:M.pad)(o,parent,face,maskRules);return c&&M.aperture(c,o.kind==="via"?M.padGeom("circle",c.land,c.land):M.padLand(o,face),M.DEFAULTS,maskRules?.defaultExpansion)?c:null;};
@@ -431,12 +474,12 @@ globalThis.WaffleKiCad = (() => {
     // The records of one footprint or board drawing (kicad-footprint.js), over what only a board has.
     const target={note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
       layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
-      planes:WaffleCopper.planeLayers(doc),covered:(o,parent,face)=>!opened(o,parent,face),
+      planes:WaffleCopper.planeLayers(doc),covered:(o,parent,face)=>!opened(o,parent,face),barrelJoins,
       film:design.film};
     const {pad,viaStack,graphic,text,zone,ruleArea,attributes,netTies}=globalThis.WaffleKiCadFootprint.writer(target);
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
-    const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
-    const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
+    const drilled=doc.items.flatMap(i=>i.kind==="part"?(A.placedFootprint(defs,i,doc)?.pads||[]).map((p,idx)=>[p,i,idx]):i.kind==="pad"||i.kind==="via"?[[i,null,null]]:[]);
+    const openVias=drilled.some(([o])=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(([o,parent,idx])=>stacked(target,o,parent,idx));
     const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>o.maskExpansion!==undefined&&!(o.fill&&o.net)&&opening(o,standardLayer(o.layer))!==undefined));
     target.modern=openVias||stacks||openLines||users.size>0;
     if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing",users.size&&"drawings on User.10 or above"].filter(Boolean).join(", ")+".");
@@ -461,7 +504,7 @@ globalThis.WaffleKiCad = (() => {
       if(open.some(c=>c&&Math.abs((c.ownExpansion??c.ruleExpansion??maskRules?.defaultExpansion??target.film.mask)-target.film.mask)>1e-6))addNote("KiCad opens the solder mask over a via by the board's expansion: vias with one of their own take it.");
       return covered.length?" (tenting "+covered.join(" ")+")":"";
     }
-    function via(o,p,key){
+    function via(o,p,key,parent=null,padIndex=null){
       if(o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via back-drill and IPC-4761 protection are not transferred. Recreate them in KiCad.");
       const where=n(p[0])+", "+n(p[1])+" mm";
       if(!(o.diameter>0)||!(o.drill>0)){addNote("Vias without a land or a drill omitted.",where);return;}
@@ -472,20 +515,9 @@ globalThis.WaffleKiCad = (() => {
       const ord=l=>l==="F.Cu"?0:l==="B.Cu"?31:+l.slice(2,-3);
       if(ord(a)>ord(b))[a,b]=[b,a];const blind=a!=="F.Cu"||b!=="B.Cu";
       if(blind)addNote("Blind or buried via spans are preserved. Confirm via construction and drill technology.");
-      const {size,stack}=viaStack(o);
+      const {size,stack}=viaStack(parent?o:{...o,x:p[0],y:p[1]},parent,padIndex);
       boardObjects.push("(via"+(blind?o.microvia?" micro":" blind":"")+lock(o)+" "+at(p)+" (size "+n(size)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+")"+(openVias?tenting(o):"")+" (net "+(netId.get(o.net)||0)+")"+stack+" "+own(o,key)+")");counts.vias++;
     }
-    // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
-    // The copper a zone is saved with is what the fabrication outputs plot (polygon-pour.js
-    // outputCopper), as the Altium writer saves it: the stored fill when it is the exact fill for the
-    // board as it stands, else that fill made on a copy. A zone never poured stays unfilled.
-    const pours=(()=>{
-      const drawing=doc.pcbDrawing,stored=WaffleCopper.regions(doc),engine=globalThis.WafflePolygonPour,archive=globalThis.WafflePCBPours;
-      if(!stored.length&&!drawing?.sourceHatchSignature&&!Object.keys(drawing?.pourSignatures||{}).length&&!doc.items.some(i=>i.sourcePour!=null))return stored;
-      if(engine&&archive)return engine.outputCopper(doc,defs,{project,evaluatedOnly:true}).regions;
-      if(archive?.matchesSignature(doc,defs,project))return stored;
-      throw Error("Stored polygon copper could not be verified. Load the polygon pour engine before exporting this board.");
-    })();
     const MAX_FILL_POINTS=400000;let fillPoints=0;
     // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
     // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
@@ -701,8 +733,8 @@ globalThis.WaffleKiCad = (() => {
       let padIndex=0;
       for(const p of pads){
         const i=padIndex++;
-        if(p.kind==="via"){via({...p,net:padNet(item,p)},A.world([p.x,p.y],frame),fk+"/via/"+i);addNote("Footprint-owned vias became board vias.");continue;}
-        const tokens=pad(p,frame,[p.x,p.y],fk+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined),zoneConnect.get(item.id+"/"+(wrapper?0:"pad"+i)));
+        if(p.kind==="via"){via({...p,net:padNet(item,p)},A.world([p.x,p.y],frame),fk+"/via/"+i,frame,wrapper?null:i);addNote("Footprint-owned vias became board vias.");continue;}
+        const tokens=pad(p,frame,[p.x,p.y],fk+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined),zoneConnect.get(item.id+"/"+(wrapper?0:"pad"+i)),wrapper?null:i);
         if(!tokens.length && wrapper)return;
         for(const token of tokens)lines.push("  "+token);
       }

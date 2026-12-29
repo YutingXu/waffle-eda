@@ -18,7 +18,7 @@ const S = WaffleSTEP;
 const SI = WaffleSTEPImport;
 const V = Waffle3D;
 const E = WaffleView3DEdit;
-const U = WaffleUndoStore;
+const U = WaffleUndoStore, J = WaffleJournal;
 const ST = WaffleMCADStep;
 
 const near = (a, b, tol = 1e-4, msg = "") =>
@@ -50,7 +50,7 @@ function makeBoardFixture() {
   doc.stackup = WaffleStackup.build(["Signal", "Signal"]);
   const history = [], future = [];
   U.reset();
-  U.record(project);
+  J.record(project);
 
   const defsOf = () => new Map(project.library.map(d => [d.id, d]));
   const ctx = {
@@ -62,21 +62,21 @@ function makeBoardFixture() {
     info: () => {}, boardTurn: deg => deg,
     edit(fn, label, touchedFn) {
       const before = U.mark(project, {current: doc.id});
-      U.duringEdit(fn);
+      J.duringEdit(fn);
       U.checkpoint(history, future, before, label);
-      U.record(project, typeof touchedFn === "function" ? touchedFn() : undefined);
+      J.record(project, typeof touchedFn === "function" ? touchedFn() : undefined);
       return true;
     },
     undo() {
       const cur = U.mark(project, {current: doc.id});
       const restored = U.jump(history, future, cur, -1);
-      if (restored) { U.touch(project); U.record(project); }
+      if (restored) { J.touch(project); J.record(project); }
       return restored;
     },
     redo() {
       const cur = U.mark(project, {current: doc.id});
       const restored = U.jump(history, future, cur, 1);
-      if (restored) { U.touch(project); U.record(project); }
+      if (restored) { J.touch(project); J.record(project); }
       return restored;
     },
     history,
@@ -207,7 +207,7 @@ function buildWorldScene(project, doc) {
   for (const model of [null, {stepText: boxStep(-1, -1, 0, 1, 1, 1)}]) {
     for (const d of project.library) { delete d.model3d; delete d.footprint?.model3d; delete d.footprint?.bodies3d; }
     if (model) def.model3d = model;
-    U.record(project);
+    J.record(project);
     built = buildWorldScene(project, doc);
     calls.length = said.length = 0; press();
     upright = true; // seen from the side, the pointer's ray meets the upright drag plane 1.5 mm higher
@@ -377,7 +377,7 @@ function buildWorldScene(project, doc) {
   const stepText = boxStep(-2, -1.5, 0, 2, 1.5, 3, "ICBody");
   // Place component's STEP model hovering 0.85 mm above the board top!
   u1.model3d = {stepText, offset: [0, 0, 0.85], rotation: [0, 0, 0]};
-  U.record(project);
+  J.record(project);
 
   const built0 = buildWorldScene(project, doc);
   const u1Inst0 = built0.scene.parts.find(p => p.id === u1.id);
@@ -559,7 +559,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   const {project, doc, ctx} = makeBoardFixture(), item = doc.items.find(i => i.ref === "U1"), def = ctx.defsOf().get(item.def);
   Object.assign(item, {x: 30, y: 10, angle: 0});
   delete item.model3d; delete def.model3d; delete def.footprint.model3d; delete def.footprint.bodies3d;
-  set(item, def, doc); U.record(project);
+  set(item, def, doc); J.record(project);
   const before = JSON.stringify(item), built = buildWorldScene(project, doc), at = b => b.scene.parts.filter(p => p.id === item.id);
   const top = E.extractPlanarFaces(built.scene.batches.find(b => b.kind === "board").instances[0]).find(f => f.normal[2] > 0.999);
   const face = E.extractPlanarFaces(at(built)[0]).find(f => f.normal[axis] * sign > 0.9);
@@ -846,7 +846,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   const defR1 = ctx.defsOf().get(r1.def);
   delete r1.model3d; delete r1.bodies3d;
   delete defR1.model3d; delete defR1.footprint.model3d; delete defR1.footprint.bodies3d;
-  U.record(project);
+  J.record(project);
   const histBefore = ctx.history.length;
 
   // setPartStandoff on generated box is rejected with no undo entry
@@ -897,7 +897,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
     rings: [[[-3, -2], [3, -2], [3, 2], [-3, 2]]]
   }];
   delete doc.bodyModels;
-  U.record(project);
+  J.record(project);
 
   const built0 = buildWorldScene(project, doc);
   const u1Inst0 = built0.scene.parts.find(p => p.id === u1.id);
@@ -942,7 +942,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   delete u1.model3d; delete u1.bodies3d;
   delete defU1.footprint.bodies3d; delete defU1.footprint.bodyModels;
   defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0], rotation: [0, 0, 0]};
-  U.record(project);
+  J.record(project);
 
   const resA = E.setPartStandoff(ctx, [u1.id], 1.25);
   assert.equal(resA.ok, true);
@@ -986,7 +986,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   u1.model3d = {rotation: [0, 0, 90]};
   defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0.4], rotation: [0, 0, 0]};
   near(E.readPartStandoff(u1, defU1), 0.4, 1e-6, "readPartStandoff merges defM3 offset into transform-only override");
-  U.touch(project); U.record(project);
+  J.touch(project); J.record(project);
 
   ctx.undo();
   assert.equal(u1.model3d, undefined, "undo cleanly removed instance model3d override");
@@ -1011,7 +1011,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
     rotation: [0, 0, 0],
     rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]
   }];
-  U.record(project);
+  J.record(project);
 
   const resB = E.setPartStandoff(ctx, [u1.id], 0.75);
   assert.equal(resB.ok, true);
@@ -1070,7 +1070,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   doc.bodyModels = [{id: "m1", file: "existing.step", stepText: altStepA}];
   const uSw = {id: "p-sw", kind: "part", def: defSw.id, footprintName: "FP_B", ref: "U9", value: "SW", x: 10, y: 10, angle: 0, layer: "Top"};
   doc.items.push(uSw);
-  U.record(project);
+  J.record(project);
 
   // readPartStandoff must read FP_B's dz (0.5), not FP_A's (0).
   near(E.readPartStandoff(uSw, defSw, defs), 0.5, 1e-6, "readPartStandoff uses resolved alternate footprint");
@@ -1151,7 +1151,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   const uF2 = {id: "p-f2", kind: "part", def: defF2.id, ref: "U20", value: "", x: 12, y: 12, angle: 0, layer: "Top"};
   const uMix = {id: "p-mix", kind: "part", def: defMix.id, ref: "U21", value: "", x: 24, y: 12, angle: 0, layer: "Top"};
   doc.items.push(uF2, uMix);
-  U.record(project);
+  J.record(project);
 
   // Pure Format-2 standoff edit: doc.bodyModels["m1"] must NOT shadow fp.bodyModels["m1"].
   const rF2 = E.setPartStandoff(ctx, [uF2.id], 0.9);

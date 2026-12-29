@@ -12,7 +12,7 @@ for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
-const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;
+const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, V = WaffleDRCView;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const p = Waffle.project("Keep-out pours"), doc = p.documents.find(d => d.kind === "pcb");
 const defs = new Map(p.library.map(d => [d.id, d]));
@@ -34,12 +34,12 @@ doc.items.push(P.make(rect(3, 2, 20, 24), {id: "second", net: "SIG", layer: "Top
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bottom"}));
 WaffleSignals.attach(p);
 P.apply(doc, defs, {project: p, reuse: false});
-U.reset(); U.touch(p); U.sync(p);
+U.reset(); J.touch(p); J.sync(p);
 const rules = () => R.stored(doc, p) || R.defaults();
 function hint(engine) {
-  const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, p, true);
+  const from = engine.at(), changes = J.recordedChanges(doc, from, 8192), v = J.documentVersions(doc, p, true);
   return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
-    library: v.library, pours: v.pours, floor: v.floor, project: p, journal: U,
+    library: v.library, pours: v.pours, floor: v.floor, project: p, journal: J,
     geometry: WaffleResolvedGeometry.read({kind: "editor", project: p, root: doc})};
 }
 const keepouts = list => list.filter(v => v.what === "Keep-out").map(v => [v.id, v.otherId, v.at.join(",")].join(" ")).sort();
@@ -47,7 +47,7 @@ const polygons = new Set(["top", "second", "bottom"]);
 // A board's keep-out findings after an edit, as the editor has them: its engine's and its pour session's.
 const following = (doc, defs, project, rules, hint) => {
   const engine = V.online({budget: 30}), session = WaffleDRCPours.session();
-  const poured = () => { const it = session.steps(doc, defs, rules(), {project, journal: U, key: "board", seq: U.recordedChanges(doc)?.seq}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  const poured = () => { const it = session.steps(doc, defs, rules(), {project, journal: J, key: "board", seq: J.recordedChanges(doc)?.seq}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
   engine.update(doc, defs, rules(), hint(engine)); poured(); poured();
   return () => {
     const online = engine.update(doc, defs, rules(), hint(engine)), pours = poured(), fresh = V.online({budget: 30}), full = fresh.update(doc, defs, rules(), hint(fresh));
@@ -61,7 +61,7 @@ let poured = 0;
 for (const step of ["move", "refill", "move", "refill", "move"]) {
   if (step === "move") keepout.points = keepout.points.map(q => [q[0] + 3, q[1]]);
   else P.apply(doc, defs, {project: p, reuse: false});
-  U.touch(p); U.sync(p);
+  J.touch(p); J.sync(p);
   const {modes, online, full} = follow();
   assert.ok(!modes.includes("full"), step + ": both stay incremental: " + modes);
   assert.deepEqual(keepouts(online), keepouts(full), step + ": keep-out findings match a full check");
@@ -146,19 +146,19 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
   d3.items.push(part, {id: "v1", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, net: "GND"}, P.make(rect(1, 1, 25, 29), {id: "top", net: "GND", layer: "Top"}));
   WaffleSignals.attach(p3);
   P.apply(d3, defs3, {project: p3, reuse: false});
-  U.reset(); U.touch(p3); U.sync(p3);
+  U.reset(); J.touch(p3); J.sync(p3);
   const rules3 = () => R.stored(d3, p3) || R.defaults();
   const hint3 = engine => {
-    const from = engine.at(), changes = U.recordedChanges(d3, from, 8192), v = U.documentVersions(d3, p3, true);
+    const from = engine.at(), changes = J.recordedChanges(d3, from, 8192), v = J.documentVersions(d3, p3, true);
     return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
-      library: v.library, pours: v.pours, floor: v.floor, project: p3, journal: U, geometry: WaffleResolvedGeometry.read({kind: "editor", project: p3, root: d3})};
+      library: v.library, pours: v.pours, floor: v.floor, project: p3, journal: J, geometry: WaffleResolvedGeometry.read({kind: "editor", project: p3, root: d3})};
   };
   const ids = list => list.filter(v => v.what === "Keep-out").map(v => v.id + " " + v.otherId).sort();
   const follow = following(d3, defs3, p3, rules3, hint3);
   const poly = d3.items.find(i => i.id === "top"), seen = [];
   for (const step of ["move the part over the copper", "refill", "shrink the polygon", "refill"]) {
     if (step === "move the part over the copper") part.x = 12; else if (step === "shrink the polygon") poly.points = rect(1, 1, 8, 29); else P.apply(d3, defs3, {project: p3, reuse: false});
-    U.touch(p3); U.sync(p3);
+    J.touch(p3); J.sync(p3);
     const {online, full} = follow();
     assert.deepEqual(ids(online), ids(full), step + ": alternate-footprint keep-out findings match a full check");
     seen.push(ids(full).length);

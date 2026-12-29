@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core", "connectivity", "connectivity-live"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive, quick = process.argv.includes("--quick");
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, C = WaffleConnectivity, L = WaffleConnectivityLive, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes, r.ties ?? null];
 
@@ -84,7 +84,7 @@ function run(size, steps, seed, label, ties = false) {
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
   function check(name) {
-    const work = L.stages(d, defs, U);
+    const work = L.stages(d, defs, J);
     let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
     const result = s.value, copy = A.clone(d), fresh = new Map(library.map(x => [x.id, A.clone(x)]));
@@ -110,16 +110,16 @@ function run(size, steps, seed, label, ties = false) {
   }
   check("first");
   // The random board starts with no short.
-  for (let n = 0; last.shorts.length && n < 50; n++) { const ids = new Set(last.shorts.map(x => x.toId)); d.items = d.items.filter(i => !ids.has(i.id)); U.record(project); check("clearing"); }
+  for (let n = 0; last.shorts.length && n < 50; n++) { const ids = new Set(last.shorts.map(x => x.toId)); d.items = d.items.filter(i => !ids.has(i.id)); J.record(project); check("clearing"); }
   assert.equal(last.shorts.length, 0, label + ": the board starts with no short");
   for (let n = 0; n < steps; n++) {
     const [name, apply] = pick(ops), before = U.mark(project), told = apply();
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
     // Half of the edits that can name their objects do; the others leave the journal to compare.
-    if (Array.isArray(told) && r() < .5) U.record(project, {doc: d, items: told}); else U.record(project);
+    if (Array.isArray(told) && r() < .5) J.record(project, {doc: d, items: told}); else J.record(project);
     // A pass cut short by the next edit (the canvas starts again): what it changed stays consistent.
-    if (r() < .3) { const work = L.stages(d, defs, U); for (let k = Math.floor(r() * (size < 20 ? 6 : 60)); k > 0; k--) if (work.next().done) break; work.return(); cut++; }
+    if (r() < .3) { const work = L.stages(d, defs, J); for (let k = Math.floor(r() * (size < 20 ? 6 : 60)); k > 0; k--) if (work.next().done) break; work.return(); cut++; }
     check(name + " (step " + n + ")");
   }
   console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short (" + pairs + " with several, " + bridged + " through copper of no net), " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
@@ -149,20 +149,20 @@ function firstPass(size, seed) {
   for (let k = 0; k < 60; k++) d.items.unshift({id: "forty" + k, kind: "part", def: "forty", ref: "U" + (900 + k), x: 0, y: -30 - 4 * k, angle: 0, pinNets: {...all}});
   const defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
-  const count = (doc, cache) => { const w = L.stages(doc, defs, U, cache); let n = 0, s = w.next(); while (!s.done) { n++; s = w.next(); } return [n, s.value]; };
+  const count = (doc, cache) => { const w = L.stages(doc, defs, J, cache); let n = 0, s = w.next(); while (!s.done) { n++; s = w.next(); } return [n, s.value]; };
   const [whole, fresh] = count(A.clone(d), new WeakMap()), vias = d.items.filter(i => i.kind === "via");
   let s = null, last = 0, cuts = 0;
   for (let cut = 1; cut < whole && !s; cut++) {
-    const work = L.stages(d, defs, U);
+    const work = L.stages(d, defs, J);
     for (let k = 0; k < cut && !s; k++) { const step = work.next(); last = k + 1; if (step.done) s = step; }
     if (s) break;
     work.return(); cuts++;
     const v = vias[Math.floor(r() * vias.length)]; v.x += (r() - .5) * .02;
     // (a via that comes stands apart from the board's copper: a short would make the last pass a longer one)
-    if (r() < .3) { const t = {id: "cut" + cut, kind: "via", x: -5 - cut, y: -5, net: "N1", diameter: .6, drill: .3, layer: "Multi"}; d.items.push(t); U.record(project, {doc: d, items: [v, t]}); }
-    else U.record(project, {doc: d, items: [v]});
+    if (r() < .3) { const t = {id: "cut" + cut, kind: "via", x: -5 - cut, y: -5, net: "N1", diameter: .6, drill: .3, layer: "Multi"}; d.items.push(t); J.record(project, {doc: d, items: [v, t]}); }
+    else J.record(project, {doc: d, items: [v]});
   }
-  if (!s) { const work = L.stages(d, defs, U); s = work.next(); last = 1; while (!s.done) { s = work.next(); last++; } }
+  if (!s) { const work = L.stages(d, defs, J); s = work.next(); last = 1; while (!s.done) { s = work.next(); last++; } }
   const copy = A.clone(d); copy.id += "-copy";
   assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map(library.map(x => [x.id, A.clone(x)])))), "the first pass that finishes equals the full inspection");
   // (stats.candidates: the pairs of features this pass tested for contact)
@@ -180,11 +180,11 @@ function sameKeys() {
   const a = via(1), b = via(2);
   d.items.push({id: "t", kind: "track", layer: "Top", width: .3, net: "B", points: [[0, 0], [5, 0]]}, a, b);
   U.reset(); U.mark(project);
-  const check = label => { const w = L.stages(d, defs, U); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(d); copy.id += "-copy"; assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map())), label); return s.value; };
+  const check = label => { const w = L.stages(d, defs, J); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(d); copy.id += "-copy"; assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map())), label); return s.value; };
   assert.deepEqual(check("first").shorts[0].to, [1, 0]);
-  a.x = 3; U.record(project, {doc: d, items: [a]});
+  a.x = 3; J.record(project, {doc: d, items: [a]});
   assert.deepEqual(check("the least of the two moves past the other").shorts[0].to, [2, 0]);
-  b.x = 4; U.record(project, {doc: d, items: [b]});
+  b.x = 4; J.record(project, {doc: d, items: [b]});
   assert.deepEqual(check("and the other past it").shorts[0].to, [3, 0]);
   U.reset();
   console.log("ok - two entities of one key on a shorted island");
@@ -206,7 +206,7 @@ function compact() {
   const slow = ["logo", "crossed", "outlined"];
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
-  const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, U, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
   let gc = null;
   try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
@@ -274,7 +274,7 @@ function tieGroups(cells, steps, seed, label) {
   let passes = 0, kept = 0, withTops = 0, keptWithTops = 0;
   const tops = () => { let n = 0; for (const N of cache.get(d)?.kept?.nets.values() || []) for (const key of N.groups.keys()) if (key.isl) n++; return n; };
   const check = name => {
-    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    const work = L.stages(d, defs, J, cache); let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
     const copy = A.clone(d); copy.id += "-copy";
     assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([[def.id, A.clone(def)]]))), label + ", " + name + ": the kept answer is the full inspection's");
@@ -304,7 +304,7 @@ function tieGroups(cells, steps, seed, label) {
     const [name, apply] = pick(ops), before = U.mark(project), told = apply();
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && r() < .7) U.record(project, {doc: d, items: told}); else U.record(project);
+    if (Array.isArray(told) && r() < .7) J.record(project, {doc: d, items: told}); else J.record(project);
     check(name + " (step " + n + ")");
   }
   U.reset();
@@ -323,7 +323,7 @@ function tieCases() {
     {id: "a1", kind: "track", layer: "Top", width: .2, net: "A", points: [[-3, 0], [-.75, 0]]}, {id: "a2", kind: "track", layer: "Top", width: .2, net: "A", points: [[.75, 0], [.75, -3]]});
   U.reset(); U.mark(project);
   const cache = new WeakMap(), check = (label, kept = true) => {
-    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    const work = L.stages(d, defs, J, cache); let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
     const copy = A.clone(d); copy.id += "-copy";
     assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([...defs].map(([k, x]) => [k, A.clone(x)])))), "tie cases, " + label + ": the kept answer is the full inspection's");
@@ -337,7 +337,7 @@ function tieCases() {
     }
     return s.value;
   };
-  const edit = (items, label, kept) => { if (items) U.record(project, {doc: d, items}); else U.record(project); return check(label, kept); };
+  const edit = (items, label, kept) => { if (items) J.record(project, {doc: d, items}); else J.record(project); return check(label, kept); };
   let r = check("first", false);
   assert.deepEqual(r.ties.map(a => a.nets), [["B", "C"]], "tie cases: NT2 ties B and C");
   assert.ok(r.shorts.some(s => s.netTie === "NT1"), "tie cases: NT1's bridge touches copper of B");
@@ -395,7 +395,7 @@ function drags(size, steps, seed) {
   for (let n = 0; n < size; n++) d.items.push({id: "v" + n, kind: "via", x: r() * w, y: r() * w, net: net(), diameter: 1.2, drill: .2, layer: "Multi"});
   U.reset(); U.mark(project);
   const cache = new WeakMap(), full = doc => { const copy = A.clone(doc); copy.id += "-copy"; return fields(C.inspectFull(copy, defs)); };
-  const pass = () => { const work = L.stages(d, defs, U, cache); let s = work.next(); while (!s.done) s = work.next(); return s.value; };
+  const pass = () => { const work = L.stages(d, defs, J, cache); let s = work.next(); while (!s.done) s = work.next(); return s.value; };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // (the contacts too: a pass that met an unrecorded change left none of a feature it had not placed)
   const settled = label => {
@@ -415,12 +415,12 @@ function drags(size, steps, seed) {
     else t.points = t.points.map(p => [2 * x + 1.6 - p[0], p[1]]);
     v.x = x + pick([0, .15, .8, 1.45, 1.6]); v.y = y + pick([0, .15, .8, 1.45, 1.6]);
     Object.assign(recorded.items.find(i => i.id === v.id), {x: v.x, y: v.y});
-    U.record(project, {doc: d, items: [v]});
-    if (r() < .3) { const work = L.stages(d, defs, U, cache); work.next(); work.return(); }
+    J.record(project, {doc: d, items: [v]});
+    if (r() < .3) { const work = L.stages(d, defs, J, cache); work.next(); work.return(); }
     const got = fields(pass()), before = full(recorded), now = full(d);
     if (same(got, now)) { if (!same(before, now)) asNow++; }
     else { assert.ok(same(got, before), "drags, step " + n + ": an unrecorded change of " + t.id + " beside an edit of " + v.id + " is read whole or not at all"); asRecorded++; }
-    if (r() < .5) Object.assign(t, was); else U.record(project, {doc: d, items: [t]});
+    if (r() < .5) Object.assign(t, was); else J.record(project, {doc: d, items: [t]});
     settled("drags, step " + n + ": the change of " + t.id + " put back or recorded");
     assert.ok(cache.get(d) === c, "drags, step " + n + ": the graph outlives the unrecorded change");
   }
@@ -435,44 +435,44 @@ function partAndVia() {
   const u = {id: "u", kind: "part", def: "def", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "C", "3": "D"}}, v = {id: "v", kind: "via", x: 9, y: 0, net: "B", diameter: .6, drill: .3, layer: "Multi"};
   d.items.push(u, v); U.reset(); U.mark(project);
   const check = label => {
-    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    const work = L.stages(d, defs, J, cache); let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
     const copy = A.clone(d); copy.id += "-copy";
     assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([["def", A.clone(def)]]))), "definition, " + label);
     return [s.value.shorts.length, slices];
   };
   check("first");
-  return {d, u, v, def, defs, project, cache, pad, check, open: () => L.stages(d, defs, U, cache)};
+  return {d, u, v, def, defs, project, cache, pad, check, open: () => L.stages(d, defs, J, cache)};
 }
 // A definition changed in place and not recorded: its parts' prints stand and their copper does not. The
 // pass that meets one is answered whole, and the outdated graph goes: the passes after it are kept again.
 function changedDefinition() {
   const {d, v, def, project, cache, check} = partAndVia(), c = cache.get(d);
-  def.footprint.pads[0].x = .4; v.x = -.7; U.record(project, {doc: d, items: [v]});
+  def.footprint.pads[0].x = .4; v.x = -.7; J.record(project, {doc: d, items: [v]});
   assert.equal(check("its pad moved off the via, unrecorded")[0], 0);
   assert.ok(cache.get(d) !== c, "definition: the outdated graph went");
-  U.record(project); check("recorded");
-  v.x = .2; U.record(project, {doc: d, items: [v]});
+  J.record(project); check("recorded");
+  v.x = .2; J.record(project, {doc: d, items: [v]});
   assert.deepEqual(check("the via on the pad"), [1, 1], "definition: kept again");
   // (a change that leaves the box of every pad there was; the via comes onto the pads of nets A and D)
   for (const [label, change, shorts] of [["a pad more", (pads, pad) => pads.push(pad(3, 1.05)), 2], ["a pad fewer", pads => pads.pop(), 1], ["a pad on the other side", pads => { pads[0].layer = "Bottom"; }, 0]]) {
     const s = partAndVia();
-    if (label === "a pad on the other side") Object.assign(s.v, {kind: "track", layer: "Top", width: .2, points: [[9, 0], [12, 0]]}), U.record(s.project), s.check("a track");
+    if (label === "a pad on the other side") Object.assign(s.v, {kind: "track", layer: "Top", width: .2, points: [[9, 0], [12, 0]]}), J.record(s.project), s.check("a track");
     change(s.def.footprint.pads, s.pad);
     if (s.v.points) s.v.points = [[.4, 0], [.4, 3]]; else s.v.x = .4;
-    U.record(s.project, {doc: s.d, items: [s.v]});
+    J.record(s.project, {doc: s.d, items: [s.v]});
     assert.equal(s.check(label + ", unrecorded")[0], shorts, "definition: " + label);
   }
   // Recorded, and its part gone before the next pass: the part's copper is not read again.
   let s = partAndVia();
-  s.v.x = 0; U.record(s.project); assert.equal(s.check("the via on the part")[0], 1);
-  s.def.footprint.pads[0].w = 1.1; U.record(s.project); s.d.items.shift(); U.record(s.project);
+  s.v.x = 0; J.record(s.project); assert.equal(s.check("the via on the part")[0], 1);
+  s.def.footprint.pads[0].w = 1.1; J.record(s.project); s.d.items.shift(); J.record(s.project);
   assert.equal(s.check("the definition changed and the part gone")[0], 0);
   // Recorded, read by a pass cut short, and put back: the parts that pass read are read again.
   s = partAndVia();
-  s.v.x = 1.2; U.record(s.project); assert.equal(s.check("the via beside the part")[0], 0);
-  s.def.footprint.pads[0].w = 2; U.record(s.project); const work = s.open(); work.next(); work.return();
-  s.def.footprint.pads[0].w = 1; U.record(s.project);
+  s.v.x = 1.2; J.record(s.project); assert.equal(s.check("the via beside the part")[0], 0);
+  s.def.footprint.pads[0].w = 2; J.record(s.project); const work = s.open(); work.next(); work.return();
+  s.def.footprint.pads[0].w = 1; J.record(s.project);
   assert.equal(s.check("the definition put back after a pass cut short")[0], 0);
   U.reset();
   console.log("ok - a definition changed in place beside an edit, with its part gone, and put back after a pass cut short");
@@ -487,7 +487,7 @@ function lateRun() {
     "is replaced": ({d, v}) => { const n = twin(v, "v", .1); d.items[1] = n; return [v, n]; },
     moves: ({v}) => { v.x = 5; return [v]; }};
   for (const [name, change] of Object.entries(edits)) {
-    const s = partAndVia(), {d, u, v, project} = s, record = items => U.record(project, {doc: d, items});
+    const s = partAndVia(), {d, u, v, project} = s, record = items => J.record(project, {doc: d, items});
     v.x = .2; record([v]); let work = s.open(); work.next(); work.return();   // (nothing is kept: the next pass assembles the board)
     work = s.open(); work.next();
     record(change(s));
@@ -500,7 +500,7 @@ function lateRun() {
 // Only the two endings of a pass that met a change give way to the full inspection: any other error surfaces.
 function errorsSurface() {
   const {d, v, project, open, check} = partAndVia();
-  v.x = 8; U.record(project, {doc: d, items: [v]});
+  v.x = 8; J.record(project, {doc: d, items: [v]});
   v.toJSON = () => { throw Error("not to be read"); };   // (the pass prints an object it reads; the full inspection does not)
   assert.throws(() => { const work = open(); while (!work.next().done); }, /not to be read/, "an error in a pass surfaces");
   delete v.toJSON; check("after the error");
@@ -514,7 +514,7 @@ function joinedNet(count) {
   for (let n = 0; n < count; n++) { const x = n % 60, y = Math.floor(n / 60); d.items.push({id: "v" + n, kind: "via", x, y, net: "J", diameter: .4, drill: .2, layer: "Multi"}); if (n) d.items.push({id: "t" + n, kind: "track", layer: "Top", width: .2, net: "J", points: [[(n - 1) % 60, Math.floor((n - 1) / 60)], [x, y]]}); }
   U.reset(); U.mark(project);
   const check = (label, islands, tree) => {
-    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    const work = L.stages(d, defs, J, cache); let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
     const copy = A.clone(d); copy.id += "-copy";
     assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, defs)), "joined net, " + label);
@@ -522,7 +522,7 @@ function joinedNet(count) {
     assert.equal(!!cache.get(d).kept.nets.get("J").wires, tree, "joined net, " + label + ": " + (tree ? "a tree" : "no tree"));
     if (label !== "first") assert.equal(slices, 1, "joined net, " + label + ": answered from what was kept");
   };
-  const edit = (label, items, islands, tree, change) => { const before = U.mark(project); change(); U.checkpoint(history, future, before, label); U.record(project, {doc: d, items}); check(label, islands, tree); };
+  const edit = (label, items, islands, tree, change) => { const before = U.mark(project); change(); U.checkpoint(history, future, before, label); J.record(project, {doc: d, items}); check(label, islands, tree); };
   const jump = (label, way, islands) => { assert.ok(U.jump(history, future, U.mark(project), way)); check(label, islands, true); };
   const at = id => d.items.findIndex(i => i.id === id), mid = d.items[at("t" + (count >> 1))], v = d.items[at("v7")];
   check("first", 1, false);

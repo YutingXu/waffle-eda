@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rooms", "eco", "diff", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Waffle, E = WaffleECO, D = WaffleDiff, C = WaffleComponentMatch, U = WaffleUndoStore;
+const A = Waffle, E = WaffleECO, D = WaffleDiff, C = WaffleComponentMatch, U = WaffleUndoStore, J = WaffleJournal;
 function part(id, ref, net, x, link = "") {
   return {kind:"part", id, ref, def:"std-r", value:"10k", link, x, y:10, angle:0, pinNets:{"1":net,"2":"GND"}};
 }
@@ -16,10 +16,10 @@ const matching = (p, more = {}) => E.plan(p, {...more, reconcile:false});
 const fields = (p, k) => p.changes.filter(c => c.action === k);
 function recorded(project, fn) {
   U.reset();const history = [], future = [], before = E.serialize(project), mark = () => U.mark(project,{current:project.documents[0].id});
-  const start = mark(); fn();U.checkpoint(history,future,start,"Execute changes");U.touch(project);
+  const start = mark(); fn();U.checkpoint(history,future,start,"Execute changes");J.touch(project);
   const after = E.serialize(project);
-  assert.ok(U.jump(history,future,mark(),-1));assert.equal(E.serialize(U.root()),before,"one undo restores the entire project");
-  U.touch(project);assert.ok(U.jump(history,future,mark(),1));assert.equal(E.serialize(U.root()),after,"one redo restores the complete update");
+  assert.ok(U.jump(history,future,mark(),-1));assert.equal(E.serialize(J.root()),before,"one undo restores the entire project");
+  J.touch(project);assert.ok(U.jump(history,future,mark(),1));assert.equal(E.serialize(J.root()),after,"one redo restores the complete update");
   U.reset();
 }
 
@@ -214,7 +214,7 @@ require("../support/async-suite.cjs")(()=>sliced.then(async()=>{
     const q=await E.planAsync(p,{reconcile:false});
     await E.planAsync(p,{reconcile:false,matchDecisions:[]});
     assert.equal(calls,1,"unchanged component evidence keeps its assignment");
-    s.items[0].value="changed";U.touch(p);U.mark(p);
+    s.items[0].value="changed";J.touch(p);U.mark(p);
     await E.planAsync(p,{reconcile:false});assert.equal(calls,2,"changed evidence is rescored");
     E.validate(p,q);assert.ok(calls>=3,"validation checks the live model");
   }finally{C.steps=solve;U.reset();}
