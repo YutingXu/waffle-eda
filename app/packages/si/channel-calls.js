@@ -5,6 +5,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 (() => {
   const {register, toPlain, pinRows, plain} = globalThis.WaffleAPICalls;
   const segD = (p, a, b) => WaffleGeometry.pointSegmentDistance(p, a, b);
+  const segD2 = (ax, ay, bx, by, cx, cy, dx, dy) => WaffleGeometry.segmentDistanceSquared(ax, ay, bx, by, cx, cy, dx, dy);
   const LIMITS = {neighbours: 5, tracks: 20000, neighbourTracks: 4000, neighbourWork: 2e7}; // neighbourWork: segment-pair tests
   function findNeighbours(items, name, tracks, reach) {
     const neighbours = [];
@@ -53,14 +54,14 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
         return hit;
       }
       for (let j = 1; j < m; j++) {
-        const q0 = pts[j - 1], q1 = pts[j], checkFirst = j === 1;
+        const q0 = pts[j - 1], q1 = pts[j];
         const x0 = Math.min(q0[0], q1[0]) - pad, x1 = Math.max(q0[0], q1[0]) + pad;
         const y0 = Math.min(q0[1], q1[1]) - pad, y1 = Math.max(q0[1], q1[1]) + pad;
         let hit = false;
         const check = id => {
           if (++work > LIMITS.neighbourWork) { truncated = true; return true; }
           const s = segs[id], lim = reach + (s.w + w) / 2;
-          if ((checkFirst && segD(q0, s.a, s.b) <= lim) || segD(q1, s.a, s.b) <= lim || segD(s.a, q0, q1) <= lim || segD(s.b, q0, q1) <= lim) {
+          if (segD2(q0[0], q0[1], q1[0], q1[1], s.a[0], s.a[1], s.b[0], s.b[1]) <= lim * lim) {
             hit = true;
             return true;
           }

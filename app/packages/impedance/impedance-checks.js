@@ -79,6 +79,15 @@ globalThis.WaffleImpedanceChecks = (() => {
       return out;
     };
   }
+  function eachNear(grid, list, x, y, pad, cand, visit) {
+    if (grid) {
+      grid(x, y, x, y, pad, cand);
+      if (cand.length > 1) cand.sort((a, b) => a - b);
+      for (let i = 0; i < cand.length; i++) visit(list[cand[i]]);
+    } else {
+      for (let i = 0; i < list.length; i++) visit(list[i]);
+    }
+  }
   function makeKdTree(items) {
     const pts = [];
     for (let i = 0; i < items.length; i++) {
@@ -203,19 +212,9 @@ globalThis.WaffleImpedanceChecks = (() => {
       let length = 0;
       const stack = [];
       const padR = e.r || 0;
-      if (grid) {
-        grid(e.at[0], e.at[1], e.at[0], e.at[1], padR + EPS, cand);
-        if (cand.length > 1) cand.sort((a, b) => a - b);
-        for (let i = 0; i < cand.length; i++) {
-          const s = list[cand[i]];
-          if ((e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= padR + s.t.width / 2 + EPS) stack.push(s);
-        }
-      } else {
-        for (let i = 0; i < list.length; i++) {
-          const s = list[i];
-          if ((e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= padR + s.t.width / 2 + EPS) stack.push(s);
-        }
-      }
+      eachNear(grid, list, e.at[0], e.at[1], padR + EPS, cand, s => {
+        if ((e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= padR + s.t.width / 2 + EPS) stack.push(s);
+      });
       while (stack.length) {
         const s = stack.pop();
         if (seen.has(s)) continue;
@@ -377,19 +376,10 @@ globalThis.WaffleImpedanceChecks = (() => {
     for (const via of vias) {
       const netTracks = byNet.get(via.net) || [], tGrid = trackGridFor(via.net, netTracks);
       const touching = [], vr = via.r || 0;
-      if (tGrid) {
-        tGrid(via.at[0], via.at[1], via.at[0], via.at[1], vr + EPS, cand);
-        if (cand.length > 1) cand.sort((a, b) => a - b);
-        for (let i = 0; i < cand.length; i++) {
-          const t = netTracks[cand[i]], p = t.points || [];
-          if (p.length && Math.min(dist(p[0], via.at), dist(p[p.length - 1], via.at)) <= vr + t.width / 2 + EPS) touching.push(t);
-        }
-      } else {
-        for (let i = 0; i < netTracks.length; i++) {
-          const t = netTracks[i], p = t.points || [];
-          if (p.length && Math.min(dist(p[0], via.at), dist(p[p.length - 1], via.at)) <= vr + t.width / 2 + EPS) touching.push(t);
-        }
-      }
+      eachNear(tGrid, netTracks, via.at[0], via.at[1], vr + EPS, cand, t => {
+        const p = t.points || [];
+        if (p.length && Math.min(dist(p[0], via.at), dist(p[p.length - 1], via.at)) <= vr + t.width / 2 + EPS) touching.push(t);
+      });
       const layers = new Map();
       for (const t of touching) if (!layers.has(t.layer)) { const n = nearest(values(t)); if (n) layers.set(t.layer, {t, ...n}); }
       const list = [...layers.values()];
@@ -455,14 +445,16 @@ globalThis.WaffleImpedanceChecks = (() => {
     const named = t => (R.byType[t] || []).some(r => r.impedanceProfile);
     if (!named("width") && !named("diffPairsRouting")) return 0;
     const side = env.sideSpan || (l => l === "Top" ? [0, 0] : l === "Bottom" ? [127, 127] : [0, 127]);
-    const profiles = new Map(S.impedanceProfiles(doc, defs).map(p => [p.id, p]));
+    const profileList = S.impedanceProfiles(doc, defs);
+    const profiles = new Map(), profilesByName = new Map();
+    for (const p of profileList) { profiles.set(p.id, p); if (p.name && !profilesByName.has(p.name)) profilesByName.set(p.name, p); }
     const tracks = [], ruleOf = new Map(), stackAt = p => S.stackAt(doc, p, defs) || undefined;
     for (const t of geo.tracks) {
       if (!t.net || !(t.width > 0) || t.points.length < 2) continue;
       const layer = t.item.layer || "Top", pair = R.pairOfNet?.get(t.net);
       const r = pair ? R.first("diffPairsRouting", {net: t.net, pair: pair.name, layer, span: side(layer)}) : R.first("width", t);
       if (!r?.impedanceProfile) continue;
-      const p = profiles.get(r.impedanceProfile) || [...profiles.values()].find(x => x.name === r.impedanceProfile);
+      const p = profiles.get(r.impedanceProfile) || profilesByName.get(r.impedanceProfile);
       const row = {id: t.id, net: t.net, layer, width: t.width, points: t.points, profile: r.impedanceProfile, profileName: p?.name, known: !!p, stack: stackAt(t.at), neck: p?.neck?.maxLength, rule: r, label: t.label};
       tracks.push(row); ruleOf.set(t.id, r);
     }
@@ -473,7 +465,9 @@ globalThis.WaffleImpedanceChecks = (() => {
       if (!memo.has(k)) { let v = null; try { v = S.profileValues(doc, t.profile, t.layer, defs, t.stack); } catch { v = null; } memo.set(k, v); }
       return memo.get(k);
     };
-    const hatched = globalThis.WaffleImpedance?.hatchedReferenceNote(doc, tracks.flatMap(t => refsOf(values(t))));
+    const refLayers = new Set();
+    for (const t of tracks) for (const rk of refsOf(values(t))) refLayers.add(rk);
+    const hatched = globalThis.WaffleImpedance?.hatchedReferenceNote(doc, [...refLayers]);
     if (hatched) notes?.push?.(hatched);
     const profiledNets = new Set(tracks.map(t => t.net));
     const ends = geo.pads.filter(p => profiledNets.has(p.net)).map(p => ({id: p.id, net: p.net, at: p.at, r: p.radius || 0, layer: p.layer, label: p.label}));

@@ -229,12 +229,13 @@ function rng(seed) {
   assert.ok(typeof channelHandler === "function", "channel handler registered");
 
   const segD = (p, a, b) => WaffleGeometry.pointSegmentDistance(p, a, b);
+  const segD2 = (ax, ay, bx, by, cx, cy, dx, dy) => WaffleGeometry.segmentDistanceSquared(ax, ay, bx, by, cx, cy, dx, dy);
   function naiveNeighbours(items, name, tracks, reach) {
     const own2 = tracks.map(t => ({layer: t.layer, w: t.width, pts: t.points}));
     const close = (t, w) => own2.some(s => s.layer === t.layer && s.pts.some((p, k) => k > 0 && t.points.some((q, j) => {
       const lim = reach + (s.w + w) / 2;
-      if (segD(q, s.pts[k - 1], p) <= lim) return true;
-      return j > 0 && (segD(s.pts[k - 1], t.points[j - 1], q) <= lim || segD(p, t.points[j - 1], q) <= lim);
+      if (j === 0) return t.points.length === 1 && segD(q, s.pts[k - 1], p) <= lim;
+      return segD2(t.points[j - 1][0], t.points[j - 1][1], q[0], q[1], s.pts[k - 1][0], s.pts[k - 1][1], p[0], p[1]) <= lim * lim;
     })));
     const out = [];
     for (const i of items) {
@@ -256,10 +257,12 @@ function rng(seed) {
   }
   const longOwn = {id: "ownLong", kind: "track", net: "CLK", layer: "Top", width: 0.2, points: [[0, 280], [280, 280]]};
   doc.items.push(longOwn); ownTracks.push({layer: longOwn.layer, width: longOwn.width, points: longOwn.points});
-  // Candidate tracks: 350 random + 1-point degenerate track + exact boundary track + track near longOwn.
+  // Candidate tracks: 350 random + 1-point degenerate track + crossing X-shape track + track near longOwn.
   doc.items.push({id: "pt1_hit", kind: "track", net: "AGG_PT", layer: "Top", width: 0.2, points: [[2, 1.5]]});
   doc.items.push({id: "pt1_miss", kind: "track", net: "AGG_PT2", layer: "Top", width: 0.2, points: [[200, 150]]});
   doc.items.push({id: "near_long", kind: "track", net: "AGG_L", layer: "Top", width: 0.2, points: [[140, 280.8], [145, 280.8]]});
+  // Round 2 regression: crossing segments whose 4 endpoints are all > 5 mm from the other segment (distance 0).
+  doc.items.push({id: "cross_x", kind: "track", net: "AGG_X", layer: "Top", width: 0.2, points: [[100, 272], [100, 288]]});
   for (let i = 0; i < 350; i++) {
     const x = rand() * 290, y = rand() * 290;
     doc.items.push({id: "ag" + i, kind: "track", net: "A" + (i % 40), layer: i % 2 ? "Bottom" : "Top", width: 0.15 + rand() * 0.4,
@@ -268,7 +271,17 @@ function rng(seed) {
   const res = channelHandler(null, {project: {documents: [doc]}, defs: new Map(), doc}, {net: "CLK", neighbours: 1.5});
   const wantIds = naiveNeighbours(doc.items, "CLK", ownTracks, 1.5);
   assert.equal(res.neighboursTruncated, false, "channel neighbour search should not truncate");
+  assert.ok(res.neighbours.some(n => n.id === "cross_x"), "crossing same-layer segment detected as neighbour");
   assert.deepEqual(res.neighbours.map(n => n.id), wantIds, "channel spatial neighbour search matches naive O(N*M) oracle");
+
+  // Round 2 regression: non-finite pts[0] followed by touching pts[1]-pts[2] must still detect neighbour.
+  {
+    const nb = Waffle.sheet("pcb", "ChanNaN");
+    nb.items.push({id: "own1", kind: "track", net: "SIG", layer: "Top", width: 0.2, points: [[0, 0], [10, 0]]});
+    nb.items.push({id: "nanAgg", kind: "track", net: "AGG", layer: "Top", width: 0.2, points: [[NaN, 0], [5, 0.2], [5, 10]]});
+    const out = channelHandler(null, {project: {documents: [nb]}, defs: new Map(), doc: nb}, {net: "SIG", neighbours: 0.5});
+    assert.ok(out.neighbours.some(n => n.id === "nanAgg"), "valid second segment after NaN vertex is still detected");
+  }
 
   // Scaling check: 150 vs 600 own & candidate tracks (4x each = 16x quadratic before).
   const benchChan = N => {
@@ -462,6 +475,138 @@ function rng(seed) {
     const q = WaffleSI.makeCapQuery(caps), seen = [];
     q([2e17, 0], 5, (c, i) => seen.push(i));
     assert.ok(seen.includes(20), "makeCapQuery visits out-of-range capacitor via fallback list");
+  }
+
+  // Round 2 regression: return-path.js makeBoxIndex handles huge (>256 cells) and out-of-range (2e16) keepout obstacles without hanging,
+  // and suggest() scales O(V) via WeakMap viaById instead of O(V^2) ctx.vias.find.
+  {
+    const rb = Waffle.sheet("pcb", "RPBoxAndScale");
+    rb.outline = [[0, 0], [500, 0], [500, 500], [0, 500]];
+    rb.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]);
+    rb.layerNames = {"Inner 1": "GND", "Inner 2": "GND"};
+    // Huge 400x400 keepout polygon (> 256 cells, exercised via big fallback) covering x in [10, 60], y in [10, 60]
+    rb.items.push({id: "koBig", kind: "polygon", layer: "Top", keepout: true, keepoutVias: true,
+      points: [[10, 10], [60, 10], [60, 410], [10, 410]]});
+    // Out-of-range keepout polygon at 2e16 (must not infinite-loop!)
+    rb.items.push({id: "koHugeCoord", kind: "polygon", layer: "Top", keepout: true, keepoutVias: true,
+      points: [[2e16, 0], [2e16 + 10, 0], [2e16 + 10, 10], [2e16, 10]]});
+    const lctx = WaffleReturnPath.liveContext(rb, new Map(), {revision: 1});
+    // Point inside koBig must be denied for stitching via suggestion.
+    const blocked = WaffleReturnPath.suggest(lctx, {via: "vx", at: [35, 35], from: "Top", to: "Bottom",
+      refsFrom: [{layer: "Inner 1", net: "GND"}], refsTo: [{layer: "Inner 2", net: "GND"}]});
+    assert.equal(blocked, null, "huge keepout polygon in big fallback still blocks stitching via");
+    // Point outside koBig must succeed cleanly.
+    const free = WaffleReturnPath.suggest(lctx, {via: "vy", at: [200, 200], from: "Top", to: "Bottom",
+      refsFrom: [{layer: "Inner 1", net: "GND"}], refsTo: [{layer: "Inner 2", net: "GND"}]});
+    assert.ok(free && free.kind === "via" && free.net === "GND", "clear point outside huge keepout gets stitching via");
+
+    // suggest() scaling with V=250 vs 4V=1000 vias (O(V) via WeakMap viaById vs old O(V^2)).
+    const benchSuggest = V => {
+      const d = Waffle.sheet("pcb", "SuggestScale");
+      d.outline = [[0, 0], [500, 0], [500, 500], [0, 500]];
+      d.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]);
+      d.layerNames = {"Inner 1": "GND", "Inner 2": "GND"};
+      const rows = [];
+      for (let i = 0; i < V; i++) {
+        const x = 5 + (i % 40) * 10, y = 5 + Math.floor(i / 40) * 10;
+        d.items.push({id: "sv" + i, kind: "via", net: "S" + i, x, y, diameter: 0.6, drill: 0.3});
+        rows.push({via: "sv" + i, at: [x, y], from: "Top", to: "Bottom",
+          refsFrom: [{layer: "Inner 1", net: "GND"}], refsTo: [{layer: "Inner 2", net: "GND"}]});
+      }
+      const c = WaffleReturnPath.liveContext(d, new Map(), {revision: 1});
+      const t0 = now();
+      let ok = 0;
+      for (const r of rows) if (WaffleReturnPath.suggest(c, r)) ok++;
+      return {ms: now() - t0, ok};
+    };
+    const s1 = benchSuggest(250), s4 = benchSuggest(1000);
+    assert.equal(s4.ok, 1000);
+    assert.ok(s4.ms < 1500, "return-path suggest(1000 vias) stays fast: " + s4.ms.toFixed(1) + " ms");
+    console.log("return-path suggest scaling: V=250 " + s1.ms.toFixed(1) + " ms, 4V=1000 " + s4.ms.toFixed(1) + " ms");
+  }
+
+  // Round 2 regression: evaluateLive with long multi-segment route preview (O(S) pre-grouped vs O(S^2)).
+  {
+    const mkPreview = S => {
+      const pts = [];
+      for (let i = 0; i <= S; i++) pts.push([5 + (i % 25) * 4, 5 + Math.floor(i / 25) * 4]);
+      return {net: "LONG_LIVE", preview: {layer: "Top", width: 0.2, preview: [{points: pts, width: 0.2, layer: "Top", net: "LONG_LIVE"}], vias: []}};
+    };
+    const t0 = now(); const e1 = WaffleReturnPath.evaluateLive(b, new Map(), mkPreview(80), {revision: 2}); const m1 = now() - t0;
+    const t1 = now(); const e4 = WaffleReturnPath.evaluateLive(b, new Map(), mkPreview(320), {revision: 2}); const m4 = now() - t1;
+    assert.ok(e1 && e4, "evaluateLive succeeds for 80 and 320 segment previews");
+    assert.ok(m4 < 1500, "evaluateLive(320 segs) stays fast: " + m4.toFixed(1) + " ms");
+    console.log("return-path evaluateLive scaling: S=80 " + m1.toFixed(1) + " ms, 4S=320 " + m4.toFixed(1) + " ms");
+  }
+
+  // Round 2 regression: WaffleSI.kept() K.net() spatial viasTouchingSegs & feed (>16 vias & >16 segments) matches full analyzeNet.
+  {
+    const kb = Waffle.sheet("pcb", "SIKeptParity");
+    kb.outline = [[0, 0], [200, 0], [200, 120], [0, 120]];
+    kb.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]);
+    kb.layerNames = {"Inner 1": "GND", "Inner 2": "GND"};
+    kb.items.push({id: "kgnd", kind: "pad", layer: "Top", net: "GND", x: 1, y: 1, w: 1, h: 1, shape: "round"});
+    for (let i = 0; i < 25; i++) {
+      const x = 8 + (i % 10) * 18, y = 12 + Math.floor(i / 10) * 30;
+      kb.items.push(
+        {id: "kt_" + i, kind: "track", net: "BIG", layer: "Top", width: 0.2, points: [[x - 4, y], [x, y]]},
+        {id: "kv_" + i, kind: "via", net: "BIG", x, y, diameter: 0.6, drill: 0.3},
+        {id: "kb_" + i, kind: "track", net: "BIG", layer: "Bottom", width: 0.2, points: [[x, y], [x + 4, y]]}
+      );
+    }
+    const K = WaffleSI.kept(kb, new Map(), {suggest: WaffleReturnPath.suggest});
+    K.start(kb.items);
+    const rankMap = new Map(kb.items.map((it, idx) => [it, idx]));
+    const view = {
+      rank: it => rankMap.get(it) ?? -1,
+      has: n => n === "BIG" || n === "GND",
+      netItems: n => kb.items.filter(i => i.net === n),
+      itemsIn: (boxes, keep, kinds) => kb.items.filter(i => (!kinds || kinds.includes(i.kind)) && (!keep || keep(i)))
+    };
+    const drainGen = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+    const keptRes = drainGen(K.net(view, "BIG"));
+    const fullRes = WaffleSI.analyzeNet(kb, "BIG");
+    assert.equal(keptRes.returns.length, fullRes.returns.filter(r => r.status !== "ok").length, "kept K.net() matches full analyzeNet return-path findings on >16 vias/segs");
+    assert.deepEqual(keptRes.returns.map(r => [r.via, r.kind, r.status]), fullRes.returns.filter(r => r.status !== "ok").map(r => [r.via, r.kind, r.status]));
+  }
+
+  // Round 2 regression: pdn.js analyzeAC / planeCapacitance multi-layer + report fallback without loadBindings.
+  {
+    const pb = Waffle.sheet("pcb", "PDNACMulti");
+    pb.outline = [[0, 0], [80, 0], [80, 60], [0, 60]];
+    pb.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]);
+    pb.layerNames = {"Inner 1": "GND", "Inner 2": "3V3"};
+    const defs = new Map();
+    defs.set("fp2", {id: "fp2", name: "FP2", footprint: {pads: [
+      {number: "1", x: -1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"},
+      {number: "2", x: 1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}
+    ]}});
+    pb.items.push(
+      {id: "src1", kind: "part", ref: "J1", def: "fp2", x: 5, y: 5, pinNets: {"1": "3V3", "2": "GND"}},
+      {id: "c1", kind: "part", ref: "C1", def: "fp2", value: "100nF", x: 15, y: 5, pinNets: {"1": "3V3", "2": "GND"}},
+      {id: "cut1", kind: "polygon", layer: "Multi", cutout: true, points: [[30, 20], [40, 20], [40, 30], [30, 30]]}
+    );
+    const loads = [];
+    for (let i = 0; i < 40; i++) {
+      const ref = "U" + (i + 1);
+      pb.items.push({id: "u" + i, kind: "part", ref, def: "fp2", x: 10 + (i % 10) * 6, y: 15 + Math.floor(i / 10) * 8, pinNets: {"1": "3V3", "2": "GND"}});
+      loads.push({ref, pins: ["1"], current: 0.05, mode: "per-pin"});
+    }
+    const netSetup = {id: "r1", net: "3V3", voltage: 3.3, source: {ref: "J1", pins: ["1"]}, loads, returnNet: "GND"};
+    const ac = WafflePDN.analyzeAC(pb, defs, netSetup, {});
+    // Inter-plane area is 80*60 - 10*10 (Multi cutout) = 4700 mm^2 on both Inner 1 (GND) and Inner 2 (3V3).
+    assert.equal(ac.plane.areaMM2, 4700, "planeCapacitance accounts for Multi cutout accurately");
+    assert.ok(ac.plane.cF > 0, "planeCapacitance computes positive capacitance");
+    assert.ok(Math.abs(WafflePDN.netCurrent(pb, defs, netSetup) - 40 * 0.05) < 1e-12, "netCurrent with per-pin loads matches");
+    // Verify report() fallback path when loadBindings is absent (legacy result shape).
+    const mockSupply = {
+      ok: true, pitch: 0.1, power: 0.01, seriesPower: 0, layers: [], pads: [{u: [0]}, {u: [0.02], sections: []}], series: [], notes: [], stats: {},
+      terms: [{u: 0, i: 1, reached: true}, {u: 0.02, i: 1, reached: true}],
+      meta: {net: "3V3", nets: ["3V3"], notes: [], ids: {pads: [{at: [5, 5]}, {at: [10, 15]}]}, padOfTerm: [0, 1],
+        terms: [{kind: "source", ref: "J1", pin: "1", load: -1, i: 0}, {kind: "sink", ref: "U1", pin: "1", load: 0, i: 1}]}
+    };
+    const rep = WafflePDN.report({id: "r1", net: "3V3", voltage: 3.3, source: {ref: "J1"}, loads: [{ref: "U1", current: 1}]}, {}, mockSupply, null);
+    assert.deepEqual(rep.loads[0].at, [10, 15], "report() fallback firstSink index finds exact pad coordinates");
   }
 }
 

@@ -124,7 +124,7 @@ globalThis.WaffleSI = (() => {
   // work. The plain functions run the same generators to the end.
   const SLICE = 2, pace = {t: 0};
   // The cell of the neighbour grids (mm).
-  const GRID = 2;
+  const GRID = 2, CAPCELL = 8;
   const due = () => now() - pace.t >= SLICE;
   const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
 
@@ -1653,7 +1653,7 @@ globalThis.WaffleSI = (() => {
           const da = dist(s.a, m.at), db = dist(s.b, m.at);
           if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
         };
-        if (segGrid) { segGrid(m.at, m.r + 1e-3, cand); for (let ci = 0; ci < cand.length; ci++) visitSeg(segs[cand[ci]]); }
+        if (segGrid) { segGrid(m.at, (m.r > 0 ? m.r : 0) + 1e-3, cand); for (let ci = 0; ci < cand.length; ci++) visitSeg(segs[cand[ci]]); }
         else for (let si = 0; si < segs.length; si++) visitSeg(segs[si]);
       }
       if (touching.size < 2) continue;
@@ -1678,7 +1678,7 @@ globalThis.WaffleSI = (() => {
             return Math.min(da, db) <= Math.min(t.w, from.w) / 2 + 1e-3 && dist(da <= db ? t.a : t.b, m.at) <= RETURN_REACH;
           };
           if (segGrid) {
-            segGrid(end, from.w / 2 + 1e-3, cand);
+            segGrid(end, (from.w > 0 ? from.w : 0) / 2 + 1e-3, cand);
             s = null;
             for (let ci = 0; ci < cand.length; ci++) if (matchNext(segs[cand[ci]])) { s = segs[cand[ci]]; break; }
           } else s = segs.find(matchNext);
@@ -2051,7 +2051,7 @@ globalThis.WaffleSI = (() => {
   //           in the board's order (any: in any order), rank(item) an object's place in it, has(net)
   //   change  {edits: [{id, was, now}], copper, placed}: each side {item, box(which)} or null, after a
   //           refill {before, after, boxes}, and whether an object came to its place in the list (WaffleInsights' change)
-  const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true}), CAPCELL = 8;
+  const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true});
   // The kinds of object a question asks the view about (view.itemsIn).
   const TRACKS = ["track"], VIAS = ["via"], HOLED = ["via", "part", "pad"], HOLED_TRACKS = ["via", "part", "pad", "track"];
   // The pieces of one segment of a pair as its pair reads them: each uncoupled piece, and one
@@ -2395,10 +2395,13 @@ globalThis.WaffleSI = (() => {
       if (!options.suggest) return;
       // (a via with two missing-via rows has two suggestions: its entry keeps neither's sites)
       const seen = new Set();
+      let viaById = null;
       for (const r of rows) if (r.kind === "missing-via") {
         let s = null; try { s = options.suggest(ctx, r); } catch { s = null; } r.sug = s;
         const two = seen.has(r.via); seen.add(r.via);
-        sugs.set(r.via, {net: r.net, at: r.at, r: ctx.vias.find(v => v.id === r.via)?.r ?? viaR, ref: two ? null : refOf(r), sug: s});
+        if (!viaById && rows.length > 1 && ctx.vias.length > 16) viaById = new Map(ctx.vias.map(v => [v.id, v]));
+        const vr = (viaById ? viaById.get(r.via) : ctx.vias.find(v => v.id === r.via))?.r ?? viaR;
+        sugs.set(r.via, {net: r.net, at: r.at, r: vr, ref: two ? null : refOf(r), sug: s});
       }
     }
     // The tracks of a pair's net whose walk or uncoupled pieces changed since its runs were read (N.uc:
@@ -2824,10 +2827,32 @@ globalThis.WaffleSI = (() => {
       }
       const segsOfTrack = t => segmentsOf(t, order, 0, []);
       const holeOf = v => ({id: v.id, at: [v.x, v.y], r: (+v.diameter || .6) / 2});
+      // Calls onHit(v) for each via in `vias` that touches any segment in `segLists` (Map values of segment arrays).
+      const viasTouchingSegs = (vias, segLists, skip, onHit) => {
+        if (!vias.length || !segLists.size) return;
+        const flat = [];
+        for (const ss of segLists.values()) for (let i = 0; i < ss.length; i++) flat.push(ss[i]);
+        if (!flat.length) return;
+        if (vias.length > 16 && flat.length > 16) {
+          const grid = makeSegEndGrid(flat), cand = [];
+          for (const v of vias) {
+            if (skip && skip.has(v)) continue;
+            const h = holeOf(v);
+            grid(h.at, Math.max(RETURN_REACH, h.r) + 1e-3, cand);
+            for (let i = 0; i < cand.length; i++) if (touching(h, flat[cand[i]])) { onHit(v); break; }
+          }
+          return;
+        }
+        for (const v of vias) {
+          if (skip && skip.has(v)) continue;
+          const h = holeOf(v);
+          for (let i = 0; i < flat.length; i++) if (touching(h, flat[i])) { onHit(v); break; }
+        }
+      };
       // The vias whose rows read reworked pieces; a chain of partial vias is read as one.
       const pieceSegs = new Map(); // track → its segments to work out
       for (const [t, ks] of mine.seg) pieceSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));
-      for (const v of own.v) if (!mine.via.has(v)) { const h = holeOf(v); for (const ss of pieceSegs.values()) if (ss.some(s => touching(h, s))) { mine.via.add(v); mine.sug.delete(v); break; } }
+      viasTouchingSegs(own.v, pieceSegs, mine.via, v => { mine.via.add(v); mine.sug.delete(v); });
       // A partial via is read with every partial via of its net it can join in a chain (hdiChains:
       // spans that meet, and within the staggered reach), found from it step by step. A net whose
       // partial vias pass hdiChains' limit, or come back under it, has every via read again.
@@ -2850,7 +2875,29 @@ globalThis.WaffleSI = (() => {
       if (mine.via.size) {
         // (a segment a via reads has an end within viaReach of it)
         const hs = [...mine.via].map(holeOf);
-        for (const t of view.itemsIn(hs.map(h => around(h.at, viaReach(h.r, wide) + 1e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (hs.some(h => touching(h, s))) push(feed, t, s);
+        let hGrid = null, hBig = null, maxHR = 0;
+        if (hs.length > 16) {
+          const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+          hGrid = boxGrid(GRID); hBig = [];
+          for (let i = 0; i < hs.length; i++) {
+            const h = hs[i];
+            if (h.r > maxHR) maxHR = h.r;
+            if (Number.isFinite(h.at[0]) && Number.isFinite(h.at[1]) && safeCell(Math.floor(h.at[0] / GRID)) && safeCell(Math.floor(h.at[1] / GRID))) {
+              hGrid.insert(i, h.at[0], h.at[1], h.at[0], h.at[1]);
+            } else hBig.push(i);
+          }
+        }
+        const touchesAny = s => {
+          if (!hGrid) return hs.some(h => touching(h, s));
+          const pad = Math.max(RETURN_REACH, maxHR + s.w / 2) + 1e-3;
+          let hit = false;
+          const check = i => { if (touching(hs[i], s)) { hit = true; return true; } };
+          hGrid.query(s.a[0] - pad, s.a[1] - pad, s.a[0] + pad, s.a[1] + pad, check);
+          if (!hit) hGrid.query(s.b[0] - pad, s.b[1] - pad, s.b[0] + pad, s.b[1] + pad, check);
+          for (let j = 0; !hit && j < hBig.length; j++) check(hBig[j]);
+          return hit;
+        };
+        for (const t of view.itemsIn(hs.map(h => around(h.at, viaReach(h.r, wide) + 1e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (touchesAny(s)) push(feed, t, s);
       }
       const theirSegs = new Map();
       if (their) for (const [t, ks] of their.seg) theirSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));
@@ -2925,9 +2972,9 @@ globalThis.WaffleSI = (() => {
             const b = (M.stale?.get(t.id) || 0) & ~SEG;
             if (b) M.stale.set(t.id, b); else M.stale?.delete(t.id);
             M.segs?.delete(t.id);
-            // The partner's vias these segments touch read their pieces again when the partner is read.
-            for (const v of theirs.v) if (ss.some(s => touching(holeOf(v), s))) (M.stale ??= new Map()).set(v.id, (M.stale.get(v.id) || 0) | VIA);
           }
+          // The partner's vias these segments touch read their pieces again when the partner is read.
+          viasTouchingSegs(theirs.v, theirSegs, null, v => (M.stale ??= new Map()).set(v.id, (M.stale.get(v.id) || 0) | VIA));
           M.all &= ~SEG;
           if (M.segs && !M.segs.size) M.segs = null;
           M.result = null;
