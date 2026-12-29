@@ -266,6 +266,11 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/The drafts of project folders could not be listed\. .*No answer\./).waitFor();
     assert.equal(await d.getByText("Project 0").count(), 0, "a draft that another window may be writing is not offered");
     assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "the snapshots are listed all the same");
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await plain.evaluate(() => { WaffleFolderDrafts.storage.list = async () => { throw Error("The store is damaged."); }; });
+    d = await recover(plain);
+    await d.getByText(/could not be listed\. .*The store is damaged\./).waitFor();
+    assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "and when the drafts of imports cannot be listed either");
 
     // A document given up while its draft was made: the store keeps no row and no part that the header does not list.
     assert.deepEqual(await plain.evaluate(async () => {
