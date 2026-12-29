@@ -526,7 +526,7 @@ globalThis.WaffleInsightsUI = (() => {
     }
     if (ins.learnMore) {
       const learn = K.section(t("insights.ui.learn"), {collapsible: true, open: learnOpen, note: ins.learnMore});
-      learn.classList.add("insight-learn"); learn.querySelector("summary").dataset.action = "learn";
+      learn.classList.add("insight-learn");
       learn.addEventListener("toggle", () => { if (learn.isConnected) place(cardFor, cardPane); });
       body.push(learn);
     }
@@ -545,12 +545,13 @@ globalThis.WaffleInsightsUI = (() => {
     const changed = face(ins) !== face(cardFor);
     cardFor = ins;
     if (changed && card && !card.hidden) {
-      const focused = card.contains(doc.activeElement) ? doc.activeElement.dataset.action || "" : null;
-      const preview = card.dataset.preview === "1" && focused !== "fix";
+      const active = card.contains(doc.activeElement) ? doc.activeElement : null;
+      const focused = active?.closest(".insight-learn") ? ".insight-learn > summary" : `[data-action="${active?.dataset.action}"]`;
+      const preview = card.dataset.preview === "1" && active?.dataset.action !== "fix";
       fillCard(ins, {learn: !!card.querySelector(".insight-learn")?.open});
       if (preview && ins.fix) card.dataset.preview = "1";
       place(ins, cardPane);
-      if (focused != null) (card.querySelector(`[data-action="${focused}"]`) || first()).focus({preventScroll: true});
+      if (active) (card.querySelector(focused) || first()).focus({preventScroll: true});
     }
     host.invalidate?.();
   }
