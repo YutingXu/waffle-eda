@@ -47,6 +47,8 @@ require("../support/async-suite.cjs")(async () => {
     await s.page.evaluate(() => { globalThis.ATRIUM_UNDO_VERIFY = "throw"; WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
     await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
+    // The headless API is for hosts without a page, which load its keeper themselves (mcp/headless.js), as this one does.
+    await s.page.addScriptTag({url: "kernel/transactions/headless-keeper.js"});
     if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
     return s;
   };

@@ -416,6 +416,9 @@ async function workbench(page) {
     if (owner === other) throw Error("Expected distinct project sessions");
     await WafflePrefs.set("butter.datasheets", true);
     await lazy.need(["WaffleCatalogue", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
+    // Discard import data is offered while the project retains some.
+    const reports = await lazy.need("WaffleImportReports");
+    globalThis.WaffleImportReports = {...reports, retained: () => [{}]};
     const archive = {save: () => calls.push("save"), discard: () => calls.push("discard")};
     for (const switchProject of [true, false]) {
       await h.activateProject(owner);
@@ -439,6 +442,8 @@ async function workbench(page) {
       if (catalogue) { calls.push("catalogue"); catalogue.close(); }
       if (switchProject && calls.length) throw Error("Replayed on the copy: " + calls);
     }
+
+    globalThis.WaffleImportReports = reports;
 
     // A different selected part can reuse the very same Datasheet row.
     const reader = WaffleDatasheetReader;

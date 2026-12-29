@@ -700,7 +700,7 @@ async function run(browser) {
     await page.waitForFunction(() => markHit() > 0);
     await page.evaluate(async () => {
       const loader = WaffleLazy;
-      globalThis.WaffleLazy = {...loader, has:() => false, need:names =>
+      globalThis.WaffleLazy = {...loader, has:names => !names.includes("WaffleDRCView") && loader.has(names), need:names =>
         names.includes("WaffleDRCView") ? Promise.reject(Error("Injected DRC load failure")) : loader.need(names)};
       try {await WaffleNavHost.act("drc");} finally {globalThis.WaffleLazy = loader;}
     });
