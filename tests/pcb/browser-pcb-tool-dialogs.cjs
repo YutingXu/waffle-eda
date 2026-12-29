@@ -245,6 +245,40 @@ async function test(browser) {
     assert.equal(await undo(page), before, "nothing was changed");
   });
 
+  await section(browser, "Autorouter, picks and a proposal", async page => {
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items = d.items.filter(i => i.kind !== "track" && i.kind !== "via"); }, "unroute", h.touchedAll); });
+    await act(page, "autoroute-net");
+    const dialog = page.getByRole("dialog", {name: /Autorouter/}), log = dialog.locator(".ar-log"), scope = name => dialog.getByRole("radio", {name, exact: true}).click();
+    const nets = dialog.getByRole("listbox", {name: "Nets", exact: true}), wires = dialog.getByRole("listbox", {name: "Connections", exact: true});
+    const phase = dialog.locator(".ui-dialog-status .ui-status-text");
+    await dialog.getByLabel("Engine", {exact: true}).selectOption("v1");
+    await nets.getByRole("option").first().click(); await page.keyboard.press("ControlOrMeta+a");
+    const all = await selected(nets);
+    assert.ok(all.length > 2, "the demo's nets are left to route");
+    await scope("Connection");
+    await wires.getByRole("option").first().click(); await wires.getByRole("option").last().click({modifiers: ["ControlOrMeta"]});
+    const picked = await selected(wires), n = await wires.getByRole("option").count();
+    // One component is routed: what is still left of the picks stays picked.
+    await scope("Component");
+    const parts = dialog.getByRole("listbox", {name: "Components", exact: true});
+    await parts.getByRole("option").first().click();
+    await dialog.getByRole("button", {name: "Route component", exact: true}).click();
+    await log.filter({hasText: "Routing finished"}).waitFor({timeout: 60000});
+    await scope("Connection");
+    const left = await wires.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
+    assert.ok(left.length && left.length < n, "some are routed: " + left.length + " of " + n);
+    const still = picked.filter(w => left.includes(w));
+    assert.ok(still.length); assert.deepEqual(await selected(wires), still, "the connections that are left stay picked");
+    await scope("Net");
+    assert.deepEqual(await selected(nets), await nets.locator(".ui-row-title").allTextContents(), "the nets that are left stay picked");
+    // A proposal under review says that it is ready, and why Route waits.
+    await scope("All"); await dialog.getByLabel("Engine", {exact: true}).selectOption("v2");
+    await dialog.getByRole("button", {name: "Route all", exact: true}).click();
+    await dialog.getByRole("button", {name: "Accept", exact: true}).waitFor({timeout: 60000});
+    await scope("Connection"); await wires.getByRole("option").first().click(); await page.keyboard.press("Space");
+    assert.equal(await phase.textContent(), "Proposal ready. Choose at least one connection.");
+  });
+
   await section(browser, "Autorouter delayed engine", async page => {
     await page.evaluate(async () => {
       const lazy = WaffleLazy;

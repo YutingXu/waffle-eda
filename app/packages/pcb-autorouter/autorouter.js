@@ -2060,14 +2060,17 @@ globalThis.WaffleAutorouter = (() => {
     const selParts = new Set(sel.components), scopeHelp = {net: "Routes every connection of the chosen nets.", connection: "Routes the chosen connections only.",
       component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area. The area starts from the selection."};
     // What the board has left to route: surveyed when the dialog opens and again after a route has changed the board.
+    // Nets and connections: what was picked stays picked while it is still left to route.
     let inspected = null, airwires = [], netList, connList;
+    const endsOf = a => [a.net, a.from, a.to].join();
     const choosers = {}, allRouted = () => !!inspected && !airwires.length;
     function survey() {
+      const nets0 = netList?.picked() || sel.nets, conns0 = connList && new Set(connList.picked().map(i => endsOf(airwires[+i])));
       try { inspected = globalThis.WaffleConnectivity?.inspect(ctx.doc, defs); } catch { inspected = null; }
       airwires = inspected?.airwires || [];
       const nets = [...new Set(airwires.map(a => a.net))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-      netList = chooser("Nets", nets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), sel.nets.includes(n)]));
-      connList = chooser("Connections", airwires.map((a, i) => [String(i), a.net + ": " + a.fromLabel + " → " + a.toLabel, null, selParts.has(a.fromId) || selParts.has(a.toId)]));
+      netList = chooser("Nets", nets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), nets0.includes(n)]));
+      connList = chooser("Connections", airwires.map((a, i) => [String(i), a.net + ": " + a.fromLabel + " → " + a.toLabel, null, conns0 ? conns0.has(endsOf(a)) : selParts.has(a.fromId) || selParts.has(a.toId)]));
       const none = () => K.empty({title: "Nothing left to route.", text: "Every connection on the board is routed."});
       Object.assign(choosers, {net: airwires.length ? netList : none(), connection: airwires.length ? connList : none()});
       scopeHelp.all = "Routes every unrouted connection on the board (" + airwires.length + ").";
@@ -2157,7 +2160,7 @@ globalThis.WaffleAutorouter = (() => {
       go.label = routeLabel(); go.disabled = busy || !!why;
       if (!go.button) return;
       go.button.textContent = go.label; go.button.disabled = go.disabled;
-      if (!busy) phase.textContent = proposal ? "Proposal ready." : why || "Ready.";
+      if (!busy) phase.textContent = [proposal && "Proposal ready.", why].filter(Boolean).join(" ") || "Ready.";
     }
     function setActions(reviewing) {
       go.role = reviewing ? "alternative" : "primary";
