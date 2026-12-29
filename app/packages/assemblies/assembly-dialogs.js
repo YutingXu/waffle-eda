@@ -142,6 +142,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.lone_wire": "Fewer than two contacts are joined by wire {n}.",
     "assembly.dlg.ends_dropped": "Only the first two ends are kept.",
     "assembly.dlg.variant_cable": "This is the cable of {name}. The other variants keep theirs.",
+    "assembly.dlg.variant_cable_all": "This is the cable of {name}. The change is for every place that uses it.",
+    "assembly.dlg.use_in": "{name} in {variant}",
     "assembly.dlg.change_for": "Change",
     "assembly.dlg.change_own": "This connection",
     "assembly.dlg.change_all": "All {n}",
@@ -622,9 +624,9 @@ globalThis.WaffleAssemblyDialogs = (() => {
       plugs.push({on: [id, boardInterfaces(tab, id)[0]?.id || ""], end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: (plugs.at(-1).end.along ?? 0) + 60}});
       draft.activePlug = plugs.length - 1; paint();
     }})] : [];
-    // Several connections may use one cable: a change is for this one, unless all are meant.
-    const shared = !others.length ? [] : [
-      ...(draft.variantCable ? [] : [K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all", {n: others.length + 1})]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paintPreview(); }}))]),
+    // Several connections may use one cable: a change is for this one, unless all are meant. Another kind is always another cable.
+    const shared = !others.length || draft.kind !== draft.cable.kind ? [] : [
+      K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all", {n: others.length + 1})]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paint(); }})),
       K.statusLine(t("assembly.dlg.used_by", {list: [draft.row.name, ...others].join(", ")}))
     ];
     const sections = [
@@ -641,7 +643,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   // The edits that make the product as the dialog says. row: the connection or the installed cable that is changed, which stays the same row.
   function buildConnectEdits(tab, draft) {
-    const {model} = tab.state, {row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
+    const {model, variant} = tab.state, {row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
     const name = draft.name.trim() || endsOf(draft).slice(0, 2).map(on => model.instances.get(on[0])?.name || t("assembly.dlg.board")).join(" to ");
     if (isMate(kind)) return [{op: "connect", ...id, name, from: draft.from, to: draft.to, pins: draft.pins, ...(kind === "wires" && {harness: draft.harness}), ...(kind === "touching" && draft.partIsBoard && {partIsBoard: draft.partIsBoard})}];
     const ends = plugs.map(({end: {face, stripe, clamp, ...end}}) => ({...end, ...(kind !== "table" && face && {face}), ...(kind === "ribbon" && {...(stripe && {stripe}), ...(clamp !== undefined && {clamp})})}));
@@ -650,14 +652,15 @@ globalThis.WaffleAssemblyDialogs = (() => {
       ...(kind === "table" && {wires: draft.wires.map(w => Object.fromEntries(ends.filter(e => w[e.id]).map(e => [e.id, w[e.id]])))})
     };
     const run = {op: "connect_cable", ...id, name, plugs: plugs.filter(p => p.on[0]).map(({on, end}) => ({id: end.id, on}))};
-    if (cable?.kind !== kind) return [{...run, cable: {kind, ...given}}];
+    // A new cable takes a name that no other has. That of the cable it replaces is free when nothing else uses that one.
+    const names = new Set([...model.cables.values()].filter(c => c !== cable || draft.others.length).map(c => c.name)), wanted = given.name;
+    const made = fields => { for (let n = 2; names.has(fields.name); n++) fields.name = wanted.slice(0, 150) + " " + n; return fields; };
+    if (cable?.kind !== kind) return [{...run, cable: made({kind, ...given})}];
     const changed = Object.fromEntries(Object.entries(given).filter(([k, v]) => canon(v) !== canon(cable[k])));
     if (!Object.keys(changed).length) return [run];
     if (!draft.own) return [{op: "set_cable", id: cable.id, values: changed}, run];
-    const {id: _id, type: _type, format: _format, ...same} = cable, names = new Set([...model.cables.values()].map(c => c.name));
-    let free = given.name;
-    for (let n = 2; names.has(free); n++) free = given.name + " " + n;
-    return [{...run, cable: {...same, ...given, name: free}}];
+    const {id: _id, type: _type, format: _format, ...same} = cable, own = made({...same, ...given});
+    return draft.variantCable ? [run, {op: "choose", id: row.id, variant: variant.id, values: {cable: own}}] : [{...run, cable: own}];
   }
 
   // What the dialog cannot make a connection of, before the edit is asked for.
@@ -677,18 +680,21 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const row = id === null ? null : model.mates.get(id) ?? model.runs.get(id);
     if (row === undefined) throw Error(t("assembly.dlg.choose_conn_first"));
     const mate = row?.type === "mate" ? row : null, run = row?.type === "run" ? row : null, cable = run && model.cables.get(Rows.settled(run, variant?.id ?? null).cable) || null;
+    // Whose cable it is: that of the active variant when it has chosen one, else that of the base design.
+    const variants = G.Waffle.variants.list(tab.host.project()), whose = run?.choices?.[variant?.id]?.cable ? variant.id : null;
     const start = k => [instances[k].id, boardInterfaces(tab, instances[k].id)[0]?.id || ""], fresh = k => ({on: start(k), end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: k * 60}});
     const plugs = cable ? cable.ends.map(end => ({on: [...(run.plugs.find(p => p.id === end.id)?.on ?? ["", ""])], end: {...end}})) : run ? run.plugs.map(p => ({on: [...p.on], end: {id: p.id}})) : [];
     while (plugs.length < 2) plugs.push(fresh(plugs.length));
     const draft = {
-      row, cable, variantCable: !!run && cable?.id !== run.cable,
-      others: cable ? [...new Set(Rows.users(model, cable.id).map(u => u.row).filter(r => r.type === "run" && r.id !== run.id).map(r => r.name))] : [],
+      row, cable, variantCable: whose !== null,
+      // The other places that use the cable.
+      others: cable ? Rows.users(model, cable.id, variants.map(v => v.id)).filter(u => u.row.type === "run" && (u.row.id !== run.id || u.variant !== whose)).map(u => u.variant === null ? u.row.name : t("assembly.dlg.use_in", {name: u.row.name, variant: variants.find(v => v.id === u.variant).name})) : [],
       kind: run ? cable?.kind || "ribbon" : mate?.harness ? "wires" : "touching", name: row?.name || "",
       from: mate ? [...mate.from] : start(0), to: mate ? [...mate.to] : start(1), pins: mate ? mate.pins.map(p => ({...p})) : [], partIsBoard: mate?.partIsBoard || "",
       harness: mate?.harness ? G.Waffle.clone(mate.harness) : null,
       activePlug: 0, plugs, cableName: cable?.name || "", supply: cable?.supply || "parts", wires: cable?.wires ? G.Waffle.clone(cable.wires) : [], led: null
     };
-    draft.own = draft.others.length > 0 && !draft.variantCable;
+    draft.own = draft.others.length > 0;
     const pair = how => { draft.pins = pinsFrom(tab, draft, how(tab, [draft.from, draft.to])); };
     if (!row) pair(pairsByName);
 
@@ -711,7 +717,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         if (kinds.dataset) kinds.dataset.key = "conn-kind";
         const parts = {contacts: publishOn, fields, pair, paint, paintPreview};
         leftCol.replaceChildren(K.propRow(t("assembly.dlg.joined_by"), kinds),
-          ...(draft.variantCable ? [K.statusLine(t("assembly.dlg.variant_cable", {name: variant.name}))] : []),
+          ...(draft.variantCable ? [K.statusLine(t(draft.own || !draft.others.length ? "assembly.dlg.variant_cable" : "assembly.dlg.variant_cable_all", {name: variant.name}))] : []),
           ...(dropped > 0 ? [K.notice({tone: "warning", text: t("assembly.dlg.ends_dropped")})] : []),
           ...(isMate(draft.kind) ? buildMateSection : buildCableSection)(tab, instances, draft, parts));
       });

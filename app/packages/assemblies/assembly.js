@@ -687,7 +687,7 @@ globalThis.WaffleAssembly = (() => {
       return "add " + name;
     },
     // What one variant has for a row (null: the base design itself). values: installed, and variant, source or revision of a board, cable of an
-    // installed cable, harness of a lead, quantity and part of a loose part. Without values the row is as in the base design again; clear
+    // installed cable (an ID, or the fields of a new one with the ends that are plugged), harness of a lead, quantity and part of a loose part. Without values the row is as in the base design again; clear
     // does that for the fields it names. A value counts as it stands, also when the base design has the same.
     choose(draft, {id, variant, values, clear = []}) {
       const row = draft.any(id), {revision, ...set} = values ?? {}, takes = {instance: ["installed", "variant", "source", "empty", "pose"], mate: ["installed", "harness"], run: ["installed", "cable"], part: ["installed", "quantity", "part", "on", "pose", "thickness", "body"]}[row.type] ?? fail(row.name + " is the same in every variant.");
@@ -699,14 +699,16 @@ globalThis.WaffleAssembly = (() => {
         const own = need(draft.rows.sources, row.source, "board"), next = need(draft.rows.sources, set.source, "board");
         if (next.project.id !== own.project.id || next.pcb !== own.pcb) fail(next.name + " is another board than " + own.name + ". Choose a revision of " + own.name + ".");
       }
+      const fresh = Rows.plain(set.cable); // the fields of a new cable
+      if (fresh) set.cable = Cable.newCable(draft, set.cable, row.plugs);
       if (set.cable !== undefined) { const ends = need(draft.rows.cables, set.cable, "cable").ends.map(e => e.id); if (row.plugs.some(p => !ends.includes(p.id))) fail(draft.rows.cables.get(set.cable).name + " has not the ends that are plugged."); }
       const swept = [row.source, ...Object.values(row.choices ?? {}).map(c => c.source)].filter(Boolean);
       if (chosen) draft.put("assembly", withChoice(row, variant, old => {
         if (!values && !clear.length) return null;
         const next = {...old, ...set};
         for (const k of clear) delete next[k];
-        // The wiring that was accepted is that of the cable and the boards it was seen with.
-        if (set.cable !== undefined || clear.includes("cable")) delete next.want;
+        // The wiring that was accepted is that of the cable and the boards it was seen with. A new cable has the ends of the one before it.
+        if (set.cable !== undefined && !fresh || clear.includes("cable")) delete next.want;
         return next;
       }), id);
       else {

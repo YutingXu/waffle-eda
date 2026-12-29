@@ -806,6 +806,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, flexFingerInfo, install, report, trimmed, joined, fitted, cablesOf, EDITS, propose});
+  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, flexFingerInfo, install, report, trimmed, joined, fitted, cablesOf, newCable, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

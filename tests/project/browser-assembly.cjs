@@ -1340,6 +1340,27 @@ require("../support/async-suite.cjs")(async () => {
       await side("W1").click();
       const before = await cablesNow(), sharing = Object.values(before).filter(r => r.cable === before.W1.cable).length;
       assert.ok(sharing > 1, "W1 shares its cable");
+      const change = dlg.locator("[aria-label='Change']"), kindOf = name => dlg.locator("[data-key='conn-kind'] button", {hasText: name}), save = async () => { await dlg.locator("[data-variant=primary]").click(); await closed(); };
+      const undo = () => page.evaluate(() => WaffleNavHost.act("undo"));
+      const focusedText = () => page.evaluate(() => document.activeElement?.textContent.trim());
+
+      // Escape gives the keyboard back to the button that opened the dialog.
+      for (const [button, text] of [[page.locator(".asm .asm-bar button", {hasText: "Connect…"}), "Connect…"], [detail.locator("button", {hasText: "Edit…"}), "Edit…"]]) {
+        await button.click(); await dlg.waitFor(); await page.keyboard.press("Escape"); await closed();
+        await page.waitForFunction(text => document.activeElement?.textContent.trim() === text, text).catch(async () => assert.equal(await focusedText(), text));
+      }
+      // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
+      await detail.locator("button", {hasText: "Edit…"}).click();
+      assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");
+      await change.locator("button", {hasText: "All " + sharing}).click();
+      await kindOf("Table").click();
+      assert.equal(await change.count(), 0);
+      await save();
+      const other = await cablesNow(), names = await now(m => [...m.cables.values()].map(c => c.name));
+      assert.deepEqual([other.W1.kind, {...other, W1: null}], ["table", {...before, W1: null}]);
+      assert.equal(new Set(names).size, names.length, "each cable has its own name: " + names.join(", "));
+      await undo();
+      await page.waitForFunction(was => [...WaffleAssemblyUI.current().state.model.runs.values()].find(r => r.name === "W1").cable === was, before.W1.cable);
 
       // A number that does not fit is named, and nothing is saved.
       await detail.locator("button", {hasText: "Edit…"}).click();
@@ -1373,6 +1394,21 @@ require("../support/async-suite.cjs")(async () => {
       await side("W2").click();
       await page.waitForFunction(() => [...document.querySelectorAll(".asm .asm-side .ui-row")].some(r => /W2/.test(r.textContent) && /Table lead/.test(r.textContent)));
       assert.match(await detail.first().innerText(), /Table lead/, "the detail shows the cable of the variant");
+      // A variant can have the cable of another connection. The dialog says where it is used, and gives the variant one of its own.
+      await detail.locator("button", {hasText: "Edit…"}).click();
+      assert.match(await dlg.innerText(), /The other variants keep theirs\.[^]*Used by W2, W1\./);
+      await change.locator("button", {hasText: "All 2"}).click();
+      assert.match(await dlg.innerText(), /The change is for every place that uses it\./);
+      assert.doesNotMatch(await dlg.innerText(), /keep theirs/);
+      await change.locator("button", {hasText: "This connection"}).click();
+      await dlg.locator("[aria-label='Supply']").locator("button", {hasText: /drawing/i}).click();
+      await shot(page, "23-variant-cable");
+      await save();
+      const mine = await now((m, tab) => { const of = name => [...m.runs.values()].find(r => r.name === name), row = id => m.cables.get(id), own = row(of("W2").choices[tab.state.variant.id].cable), w1 = row(of("W1").cable); return [own.name, own.supply, w1.name, w1.supply, of("W2").cable]; });
+      assert.deepEqual([mine[0], mine[1], mine[2], mine[4]], ["Table lead 2", "drawing", "Table lead", before.W2.cable]);
+      assert.notEqual(mine[3], "drawing", "W1 keeps its cable as it was");
+      await undo();
+      await page.waitForFunction(() => WaffleAssembly.read(WaffleNavHost.project()).cables.size && ![...WaffleAssembly.read(WaffleNavHost.project()).cables.values()].some(c => c.name === "Table lead 2"));
       await page.evaluate(() => { window.__exportedFiles.length = 0; });
       await detail.locator("button", {hasText: "Cable page…"}).click();
       await page.waitForFunction(() => window.__exportedFiles.length > 0);
