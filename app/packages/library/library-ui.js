@@ -1159,7 +1159,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       "-",
       {label: "Manage families…", enabled: !P.lib, run: () => manageFamilies(P.source === "project" ? P.selected : null)},
       {label: "Check library…", run: () => api.checkLibrary(P.ctx, P.lib)},
-      {label: "Catalogue…", run: () => P.ctx.showCatalogue ? P.ctx.showCatalogue() : P.ctx.info?.("The catalogue is unavailable here.")}
+      {label: "Component library…", action: "library-catalogue", run: () => P.ctx.showCatalogue()}
     ]);
 
     const noticeSlot = el("div", "lib-notice-slot");
