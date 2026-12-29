@@ -70,7 +70,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     one([model.sources, model.instances, model.mates, model.cables, model.runs, model.parts].flatMap(rows => [...rows.values()]), ref, arg, "row", LISTED);
   // Everything that is installed, also inside products, as a variant of the product has it (null: the base design), with what that leaves out: a
   // name inside is "Module 1 › Sensor".
-  const wide = (p, variant) => S.select(p, children, {variant, all: true});
+  const wide = (p, variant = null) => S.select(p, children, {variant, all: true});
   // {id, name, interfaces, connector} of an installed board or product, or why it cannot be read.
   function chosen(p, ref, arg, variant) {
     const {selected, missing, connector, flat: {model}} = wide(p, variant), at = one([...model.places.values()].map(x => ({...x, id: x.path})), ref, arg, "installed board", LISTED), {id} = at;
@@ -359,8 +359,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const edit = {op: here ? "choose" : variant !== undefined ? "set" : "update_revision", id: board && !here && revision !== undefined ? row.source : row.id, ...(here && {in: shown}),
       ...(revision !== undefined && {revision, ...(board && !here && {instances: [row.id]})}), ...(variant !== undefined && {variant})};
     let after;
-    const {complete, changes, added, gone, variants} = S.attempt(p, children, copy => { apply(copy, edit, "try"); adopt(copy); after = S.report(copy, children, {variant: shown}); }, shown);
-    return {complete, counts: countOf(after.findings), changes, findings: {new: added, gone}, variants: variants.map(({added, gone, changes, id, ...v}) => ({...v, changes: changes.length, new: added, gone}))};
+    const {complete, changes, added, gone, variants, notes} = S.attempt(p, children, copy => { const made = apply(copy, edit, "try"); adopt(copy); after = S.report(copy, children, {variant: shown}); return made; }, shown);
+    return {complete, counts: countOf(after.findings), changes, findings: {new: added, gone}, variants: variants.map(({added, gone, changes, id, ...v}) => ({...v, changes: changes.length, new: added, gone})), notes};
   }
   // The rows of what is not one of the tables above: the tree, the variants, what must be released first, the releases.
   function listed(p, section, variant, {compare}, view) {
@@ -392,8 +392,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return {...head, untrusted_design_text: {variant: name, why: T.why(p, children, {variant, path: one(rows, board, "why", "row", "Section tree lists them.").id, ...(object !== undefined && {object})})}};
     }
     if (a.attempt) {
-      const {complete, counts, changes, findings, variants} = tried(p, a.attempt, variant), {items, total, next_offset} = ctx.page(changes, a);
-      return {...head, complete, blocking: (counts.fatals || 0) + counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants})}};
+      const {complete, counts, changes, findings, variants, notes} = tried(p, a.attempt, variant), {items, total, next_offset} = ctx.page(changes, a);
+      return {...head, complete, blocking: (counts.fatals || 0) + counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants}), ...(notes && {notes})}};
     }
     if (a.trace) {
       const at = contactOf(p, a.trace, "trace", variant), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));

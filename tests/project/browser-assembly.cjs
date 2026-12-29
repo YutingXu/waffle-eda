@@ -1456,6 +1456,7 @@ require("../support/async-suite.cjs")(async () => {
         await page.evaluate(id => { const tab = WaffleAssemblyUI.current(); void WaffleAssemblyDialogs.jointStatement(tab, id, tab.state.boards.find(b => b.instance === id).interfaces[0].id); }, sensors.inst);
         const field = dlg.locator("input[aria-label='Mating distance']"); await field.waitFor();
         const shown = await field.inputValue();
+        assert.match(await dlg.locator(".ui-section-note").textContent(), /every variant whose revision has the same connector/); await shot(page, "joint-statement");
         if (distance) { await field.fill(distance); await save(); } else { await page.keyboard.press("Escape"); await closed(); }
         return shown;
       };
@@ -1463,6 +1464,22 @@ require("../support/async-suite.cjs")(async () => {
       assert.notEqual(await joint(nested.ids.us, "7"), "4.5", "what is said of Rev B is not shown for Rev A");
       assert.deepEqual([await joint(null), await joint(nested.ids.us)], ["4.5", "7"], "each revision keeps what is said of it");
       await undo(); await undo();
+      // A board of the base design that uses the revision which US has of another board changes with it, and the window says so before Accept.
+      const second = await page.evaluate(async ({like, us}) => {
+        const tab = WaffleAssemblyUI.current(), {instances, sources} = tab.state.model, {source, choices, variant} = instances.get(like), {project, pcb, revision} = sources.get(choices[us].source);
+        await tab.apply([{op: "add_board", name: "Reference 2", project, pcb, revision, variant}]);
+        const {id} = [...tab.state.model.instances.values()].find(i => i.name === "Reference 2");
+        await tab.apply([{op: "choose", id, variant: us, values: {source}}]);
+        return choices[us].source;
+      }, {like: sensors.inst, us: nested.ids.us});
+      await active(nested.ids.us); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+      await page.evaluate(id => void WaffleAssemblyUI.current().command("assembly-review-update", id), second);
+      await dlg.locator("text=Also changed: Reference 2 in the base design.").waitFor(); await shot(page, "review-update-other-uses");
+      await page.keyboard.press("Escape"); await closed(); await undo(); await undo();
+      await page.evaluate(module => { const tab = WaffleAssemblyUI.current(); void tab.command("assembly-review-update", [...tab.state.model.sources.values()].find(s => s.project.id === module).id); }, nested.module.id);
+      await dlg.locator("button", {hasText: "Accept for…"}).click();
+      await page.locator("dialog[open] .ui-section-note", {hasText: "Variants without a revision of their own"}).waitFor(); await shot(page, "review-update-accept-for");
+      while (await page.locator("dialog[open]").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(200); }
       // Another position does not touch what an update compares, so it is accepted.
       await active(null); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
       await command("assembly-review-update")(); await dlg.locator("button", {hasText: "Accept"}).last().waitFor();

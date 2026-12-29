@@ -194,6 +194,43 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await shown.ask("assembly.try", {product: J.given(p), variant: us, edits: [{op: "remove", id: touch}]})).changes.length, 3, "what would change is told for what is shown");
   }
 
+  // Two revisions of a board with a connector without contacts, X1 and X2. Rev B has another X2.
+  {
+    const coil = D.component("Coil", ["1"]), next = D.component("Coil B", ["1"]), card = D.project("Coils", [D.placed(coil, "X1", 10, 10, {"1": "A"}), D.placed(coil, "X2", 30, 10, {"1": "B"})], [coil, next]);
+    S.edit(card, {op: "publish", name: "Magnet", pcb: D.boardOf(card).id, contacts: []});
+    const revA = D.release(card, "A");
+    globalThis.WaffleRevisions.newFrom(card, revA.id, {letter: "B"});
+    D.boardOf(card).items[1].def = next.id;
+    const revB = D.release(card, "B"), p = globalThis.Waffle.project("Two references"), us = globalThis.WaffleVariants.create(p, {name: "US"}).id, owners = [card], [x1, x2] = D.boardOf(card).items.map(i => i.id), shown = reader(owners);
+    const [one, two] = [["Reference", revB, revA], ["Reference 2", revA, revB]].map(([name, revision, other]) => {
+      S.edit(p, {op: "add_board", name, project: D.about(card), pcb: D.boardOf(card).id, revision, variant: null});
+      const id = D.idOf(p, "instance", name);
+      S.edit(p, {op: "choose", id, variant: us, values: {revision: other}}, D.load(p, owners));
+      return id;
+    });
+    await shown.load(p);
+    // An update says which uses of the revision change besides the boards shown, before and after it is accepted.
+    const source = p["assembly." + one].choices[us].source, update = (variant, more) => ({product: J.given(p), variant, edits: [{op: "update_revision", source, revision: "working", ...more}]});
+    for (const job of ["assembly.try", "assembly.edit"]) {
+      assert.deepEqual((await shown.ask(job, update(us))).notes, ["Also changed: Reference 2 in the base design."], job);
+      assert.deepEqual((await shown.ask(job, update(null))).notes, ["Also changed: Reference in US."], job);
+      assert.deepEqual((await shown.ask(job, update(us, {instances: [one]}))).notes, ["Not changed: Reference 2 in the base design."], job);
+    }
+    // Each revision keeps the statement that counts there, whichever part of the connector it is about, and every reader takes that one.
+    const {source: a} = p["assembly." + two], on = [two, D.faceOf(card, "Magnet").id];
+    for (const [id, variant] of [[one, null], [two, us]]) assert.notEqual(globalThis.WaffleAssemblyRows.settled(p["assembly." + id], variant).source, a);
+    const say = async (variant, at, part) => { const {rows} = await shown.ask("assembly.edit", {product: J.given(p), variant, edits: [{op: "set_connector", on, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at, play: {}, ...(part && {part})}]}); Object.assign(p, rows); };
+    const read = async variant => { const asked = {product: J.given(p), variant}, joint = await shown.ask("assembly.proposeJoint", {...asked, end: on}); return [(await shown.ask("assembly.report", asked)).boards.find(b => b.instance === two).joints[on[1]]?.at, joint.part, joint.states[1]]; };
+    const both = async () => [await read(null), await read(us)];
+    await say(null, 5, x2); await say(us, 7, x1);
+    assert.deepEqual(await both(), [[5, x2, 5], [7, x1, 7]]);
+    await say(null, 6); await say(us, 8); // Without a part it is about the one that counts.
+    assert.deepEqual(await both(), [[6, x2, 6], [8, x1, 8]]);
+    await say(null, 4, x1); // X1 is the same in both, and nothing needs X2 any more.
+    assert.deepEqual(await both(), [[4, x1, 4], [4, x1, 4]]);
+    assert.equal(D.faceOf(p, "X2 connector").connectors.length, 1);
+  }
+
   // Worker parity: given(project) forwards rules (ercPinMatrix), legacy erc, and waivers.
   const parity = D.build();
   const outDef = D.component("Out", ["1"], 2); // electrical 2 = Output

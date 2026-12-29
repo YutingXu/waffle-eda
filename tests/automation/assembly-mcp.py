@@ -211,6 +211,12 @@ class Assembly(Client, unittest.TestCase):
                 self.edit([dict(edit, **{"in": "US"})], "write")
             rows = [r for k, r in read_design(self.path).items() if k.startswith("interface.")]
             self.assertEqual(sorted((len(r.get("connectors", [])), r["name"]) for r in rows), [(0, "Out"), (1, "X1 connector")])
+            # Edits that take no `in` name the contacts of the base design.
+            on = {"on": ["Host", "Bay 1", "P1"]}
+            self.edit([{"op": "place", "id": "Left", "pose": dict(on, datum=["Edge", "P1"], at=[0, 0, 2])}, {"op": "add_part", "name": "Shim", "part": {"comment": "Shim"}, "pose": dict(on, at=[0, 0, 1])},
+                       {"op": "set", "id": "Shim", "pose": dict(on, at=[0, 0, 3])}], "write")
+            rows = {r["name"]: r for r in read_design(self.path).values() if isinstance(r, dict) and "pose" in r}
+            self.assertEqual({name: (r["pose"]["at"][2], bool(r["pose"]["on"]["contact"])) for name, r in rows.items()}, {"Left": (2, True), "Shim": (3, True)})
             # Another revision is tried where it is asked about, and the base design has Rev A already.
             host, = [i["instance"] for i in self.report(section="instances")["items"] if i["name"] == "Host"]
             tried = {"try": {"id": host, "revision": "A"}}

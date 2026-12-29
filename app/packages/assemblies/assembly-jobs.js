@@ -260,11 +260,11 @@ globalThis.WaffleAssemblyJobs = (() => {
       for (const [px, py] of pads) { if (px < x0) x0 = px; if (py < y0) y0 = py; if (px > x1) x1 = px; if (py > y1) y1 = py; }
       connectors.push({id: f.id, name: f.name, at: [Math.round(((x0 + x1) / 2) * 100) / 100, Math.round(((y0 + y1) / 2) * 100) / 100], box: [x0, y0, x1, y1], pads: pads.slice(0, 48)});
     }
-    // What was said of a connector counts for the part as this revision has it, and for no other.
+    // What was said of a connector counts for the part as this revision has it, and for no other. The first that counts is the one (statedJointPart of assembly-fit.js).
     const joints = {}, Cable = G.WaffleAssemblyCable;
     for (const {face, statement: {kind, part}} of stated || []) {
       const about = kind === "joint" && contactsView.part(part), said = about && Cable.statementFor(stated.filter(s => s.face === face), kind, part, Cable.seenOf(about)).statement;
-      if (said) { const [opens, at, play] = said.states; joints[face] = {opens, at, play}; }
+      if (said) { const [opens, at, play] = said.states; joints[face] ??= {opens, at, play}; }
     }
     return {size: [w, h], outline, mask, connectors, joints};
   }
@@ -383,9 +383,9 @@ globalThis.WaffleAssemblyJobs = (() => {
       const next = {...product}, made = edits.map(e => S().edit(next, e, children, variant));
       return {label: made.length === 1 ? made[0].label : "change assembly", rows: Object.fromEntries(made.flatMap(m => m.keys).map(k => [k, next[k] ?? null])), notes: made.flatMap(m => m.notes ?? [])};
     },
-    // {product, variant, edits} -> {complete, changes, added, gone, variants}: what these edits would change as the product is shown, and in the
+    // {product, variant, edits} -> {complete, changes, added, gone, variants, notes?}: what these edits would change as the product is shown, and in the
     // base design and each variant in which that is something else. Review Update shows it.
-    "assembly.try": ({product, variant, edits}) => S().attempt(product, children, next => { for (const e of edits) S().edit(next, e, children, variant); }, variant),
+    "assembly.try": ({product, variant, edits}) => S().attempt(product, children, next => edits.map(e => S().edit(next, e, children, variant)), variant),
     // ---- the STEP files a child only refers to
     // {product, use: "shape" | "step" | "release", variant?, options?} -> {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}]}
     "assembly.wanted": ({product, use = "shape", variant, options = {}}) => {

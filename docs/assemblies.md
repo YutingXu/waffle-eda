@@ -90,7 +90,7 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 When a child project publishes a new released revision:
 
 1. Select the child source in the sidebar and click **Review update…**.
-2. Pick the target revision. Waffle compares the product before and after the update as the active variant has it, and names the other variants in which something else changes. It lists every contact, net, role and finding that comes or goes.
+2. Pick the target revision. Waffle compares the product before and after the update as the active variant has it, and names the other variants in which something else changes, and the boards that use the same revision in the base design or in another variant and change with it. It lists every contact, net, role and finding that comes or goes.
 3. Click **Accept** to update the source row for all bays that use it, **Accept for…** to split a subset of bays onto a new source row (in a variant that has a revision of its own, for that variant only), or **Keep** to leave the product unchanged.
 
 ---

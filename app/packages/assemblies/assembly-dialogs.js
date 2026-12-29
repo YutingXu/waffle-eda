@@ -161,6 +161,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.copy_pairing_btn": "Copy pairing",
     "assembly.dlg.connector": "Connector",
     "assembly.dlg.joint_note": "State where the mating partner arrives and how much play is allowed. Waffle asks and never guesses silently.",
+    "assembly.dlg.joint_shared": "It also holds in every variant whose revision has the same connector.",
     "assembly.dlg.opening_dir": "Opening direction",
     "assembly.dlg.dir_top": "Away from top (+Z)",
     "assembly.dlg.dir_bot": "Away from bottom (-Z)",
@@ -176,6 +177,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.choose_board_update": "Choose a board to update.",
     "assembly.dlg.accept_selected": "Accept for selected boards",
     "assembly.dlg.boards": "Boards",
+    "assembly.dlg.variants_follow": "Variants without a revision of their own follow the base design.",
     "assembly.dlg.accept": "Accept",
     "assembly.dlg.pick_boards": "Select at least one board.",
     "assembly.dlg.now_rev": "Now {rev}",
@@ -849,7 +851,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       at: stored?.at ?? 0, play: {nearer: 0.2, farther: 0.2, beside: 0.5, bend: 2, ...stored?.play}
     };
     const fields = numbers(), play = (key, label, unit = "mm", max = Rows.LIMIT.quantity) => K.propRow(label, fields.field({value: draft.play[key], unit, label, min: 0, max}, n => { draft.play[key] = n; }));
-    const body = K.section(face?.name || t("assembly.dlg.connector"), {note: t("assembly.dlg.joint_note")},
+    const body = K.section(face?.name || t("assembly.dlg.connector"), {note: t("assembly.dlg.joint_note") + (tab.state.productVariants?.length ? " " + t("assembly.dlg.joint_shared") : "")},
       K.propRow(t("assembly.dlg.opening_dir"), K.select([["0,0,1", t("assembly.dlg.dir_top")], ["0,0,-1", t("assembly.dlg.dir_bot")], ["1,0,0", t("assembly.dlg.dir_right")], ["-1,0,0", t("assembly.dlg.dir_left")], ["0,1,0", t("assembly.dlg.dir_up")], ["0,-1,0", t("assembly.dlg.dir_down")]], {value: draft.dir, label: t("assembly.dlg.opening_dir"), onChange: v => { draft.dir = v; }})),
       K.propRow(t("assembly.dlg.mating_dist"), fields.field({value: draft.at, unit: "mm", label: t("assembly.dlg.mating_dist"), min: -Rows.LIMIT.coord, max: Rows.LIMIT.coord}, n => { draft.at = n; })),
       play("nearer", t("assembly.dlg.play_nearer")), play("farther", t("assembly.dlg.play_farther")), play("beside", t("assembly.dlg.play_beside")),
@@ -926,8 +928,9 @@ globalThis.WaffleAssemblyDialogs = (() => {
       return changed;
     }
     async function pickSubset() {
+      const {productVariants, variant} = tab.state, note = productVariants?.length && insts.some(i => model.instances.get(i.id).choices?.[variant?.id]?.source === undefined) ? t("assembly.dlg.variants_follow") : undefined;
       const checks = insts.map(i => K.checkbox(i.name, {checked: pickedInstances.has(i.id), onChange: c => { if (c) pickedInstances.add(i.id); else pickedInstances.delete(i.id); }}));
-      await G.WaffleShell.dialog({title: t("assembly.dlg.accept_selected"), size: "small", body: [K.section(t("assembly.dlg.boards"), {}, ...checks)], actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.accept"), role: "primary", run: d => runChecked(d, () => {
+      await G.WaffleShell.dialog({title: t("assembly.dlg.accept_selected"), size: "small", body: [K.section(t("assembly.dlg.boards"), {note}, ...checks)], actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.accept"), role: "primary", run: d => runChecked(d, () => {
         if (!pickedInstances.size) throw Error(t("assembly.dlg.pick_boards"));
         return applyUpdate([...pickedInstances]);
       })}]}).done;
@@ -976,7 +979,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
           K.section(t("assembly.dlg.changed_contacts"), {count: changes.length}, changes.length ? K.list(changes, {role: "list", label: t("assembly.dlg.changed_contacts")}) : K.statusLine(t("assembly.dlg.no_contact_changes"))),
           K.section(t("assembly.dlg.new_problems"), {count: added.length}, added.length ? K.list(added, {role: "list", label: t("assembly.dlg.new_problems")}) : K.statusLine(t("assembly.dlg.no_new_problems"))),
           ...(gone.length ? [K.section(t("assembly.dlg.resolved_problems"), {count: gone.length}, K.list(gone, {role: "list", label: t("assembly.dlg.resolved_problems")}))] : []),
-          ...(lastTry.variants?.length ? [K.statusLine(t("assembly.dlg.also_differs", {list: lastTry.variants.map(v => v.name).join(", ")}))] : [])
+          ...(lastTry.variants?.length ? [K.statusLine(t("assembly.dlg.also_differs", {list: lastTry.variants.map(v => v.name).join(", ")}))] : []),
+          ...(lastTry.notes || []).map(text => K.notice({tone: "info", text}))
         );
       }
       reviewGrid.replaceChildren(leftFig, rightFig, summary);

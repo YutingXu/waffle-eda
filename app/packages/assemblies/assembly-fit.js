@@ -193,6 +193,17 @@ globalThis.WaffleAssemblyFit = (() => {
     const pts = pads.map(p => view.spot(s, p, facesOf(s, p)[0])), d = sub(pts.at(-1), pts[0]);
     return Math.hypot(...d) > EPS ? norm(d) : null;
   };
+  // The part that the joint of a connector without contacts is about: of what was said, what counts for the part as this board has it, then what
+  // the product itself says, then the first.
+  function statedJointPart({chosen: s, stated, face}) {
+    const prefer = (list, has) => { const hit = list.filter(has); return hit.length ? hit : list; };
+    const best = list => prefer(prefer(list, x => G.WaffleAssemblyCable.counts(s.contacts, x.statement)), x => x.own);
+    const doc = boardOf(s), all = stated.filter(x => x.statement?.kind === "joint" && doc.items.some(i => i.id === x.statement.part)), exact = best(all.filter(x => x.face === face.id));
+    if (exact.length) return exact[0].statement.part;
+    const contactParts = new Set(s.interfaces.flatMap(f => f.contacts.map(c => c.ownerId))), knownFaces = new Set(s.interfaces.map(f => f.id));
+    const contactless = best(all.filter(x => !contactParts.has(x.statement.part) && !knownFaces.has(x.face)));
+    return contactless.length === 1 ? contactless[0].statement.part : face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+  }
   // Resolve one side of a connection [instance, faceId] into a joint descriptor:
   //   mode: "stated" (explicit kind:"joint" statement), "bare" (bare lands default), or "unstated" (part-mounted connector without statement).
   function jointOf(view, inst, faceId) {
@@ -201,19 +212,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const {chosen: s, stated, face} = conn;
     const doc = boardOf(s), defs = defsOf(s.project), Cable = G.WaffleAssemblyCable;
     const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined).map(c => c.ownerId))];
-    const jointDecl = face.connectors?.find(c => c?.kind === "joint")?.part;
-    const statedJointPart = () => {
-      const allJoints = stated.filter(x => x.statement?.kind === "joint" && doc.items.some(i => i.id === x.statement.part));
-      if (!allJoints.length) return null;
-      const byOwn = list => { const own = list.filter(x => x.own); return own.length ? own : list; };
-      const exact = byOwn(allJoints.filter(x => x.face === face.id));
-      if (exact.length) return exact[0].statement.part;
-      const contactParts = new Set(s.interfaces.flatMap(f => f.contacts.map(c => c.ownerId)));
-      const knownFaces = new Set(s.interfaces.map(f => f.id));
-      const contactless = byOwn(allJoints.filter(x => !contactParts.has(x.statement.part) && !knownFaces.has(x.face)));
-      return contactless.length === 1 ? contactless[0].statement.part : null;
-    };
-    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (statedJointPart() ?? jointDecl ?? null) : null);
+    const partId = partOwners.length === 1 ? partOwners[0] : !partOwners.length ? statedJointPart(conn) : null;
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     if (item && partId) {
       const about = s.contacts.part(partId);
@@ -1148,9 +1147,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const view = open(product, children, {variant}), at = S.open(product, children, {variant}).connector(end);
     if (!at) return null;
     const {instance, chosen, stated, face} = at, s = view.at.get(instance), doc = boardOf(s), defs = defsOf(s.project);
-    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId
-      ?? stated.find(x => x.own && x.face === face.id && x.statement?.kind === "joint")?.statement.part
-      ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId ?? statedJointPart(at);
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
     if (!item) {
@@ -1161,7 +1158,7 @@ globalThis.WaffleAssemblyFit = (() => {
         source: "Bare land on the board face", note: "Confirm with the user before saving; never used automatically."};
     }
     const about = chosen.contacts.part(partId), seen = G.WaffleAssemblyCable.seenOf(about);
-    const prior = stated.find(({statement: st}) => st.kind === "joint" && G.WaffleRevisionStore.canon(st.seen) === G.WaffleRevisionStore.canon(seen));
+    const alike = stated.filter(({statement: st}) => st.kind === "joint" && G.WaffleRevisionStore.canon(st.seen) === G.WaffleRevisionStore.canon(seen)), prior = alike.find(x => x.statement.part === partId) ?? alike[0];
     if (prior) return {proposal: true, part: partId, ref: item.ref || face.name, seen, states: JSON.parse(JSON.stringify(prior.statement.states)),
       source: "Said before for the same part in this product", note: "Confirm with the user before saving; never used automatically."};
     // Inspect part's 3D body and footprint in part-local 3D coordinates (X right, Y up, Z away from board copper).

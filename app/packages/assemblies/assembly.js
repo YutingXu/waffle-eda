@@ -831,12 +831,14 @@ globalThis.WaffleAssembly = (() => {
     update_revision(draft, {source, revision, instances}) {
       const row = need(draft.rows.sources, source, "board"), users = [...draft.rows.instances.values()].filter(i => settled(i, draft.shown).source === source), chose = i => i.choices?.[draft.shown]?.source !== undefined;
       for (const id of instances || []) if (!users.some(i => i.id === id)) fail("There is no installed board " + id + " of " + row.name + ".");
-      if (!instances || instances.length && Rows.users(draft.rows, source).every(({row: i, variant}) => instances.includes(i.id) && variant === (chose(i) ? draft.shown : null))) draft.put("assembly", {...row, revision}, source);
+      // The uses that are not among the boards as shown: the base design where the shown variant chose, and what other variants chose.
+      const others = Rows.users(draft.rows, source).filter(({row: i, variant}) => variant !== (chose(i) ? draft.shown : null)), whole = !instances || instances.length && !others.length && users.every(i => instances.includes(i.id));
+      if (whole) draft.put("assembly", {...row, revision}, source);
       else if (instances.length) {
         const {id, ...rest} = row, next = sourceFor(draft, {...rest, revision});
         for (const i of users) if (instances.includes(i.id)) draft.put("assembly", chose(i) ? withChoice(i, draft.shown, old => ({...old, source: next})) : {...i, source: next}, i.id);
       }
-      for (const {row: i, variant} of Rows.users(draft.rows, source)) if (variant !== null && variant !== draft.shown) draft.note(i.name + " has a revision of its own in " + (A.variants.find(draft.product, {id: variant})?.name ?? "a deleted variant") + ".");
+      if (others.length) draft.note((whole ? "Also changed: " : "Not changed: ") + someOf(others.map(({row: i, variant}) => i.name + " in " + (variant === null ? "the base design" : A.variants.find(draft.product, {id: variant})?.name ?? "a deleted variant"))) + ".");
       return "change revision of " + row.name;
     },
     place(draft, {instance, pose}) {
@@ -943,13 +945,14 @@ globalThis.WaffleAssembly = (() => {
     return {keys, label, ...(notes.length && {notes})};
   }
   // Two states of one product as it is shown (a variant, or null for the base design) and in every other way: {complete, changes, added, gone,
-  // variants: [{id, name, changes, added, gone}]}, the first as shown, and only those others in which something else changes than there. apply: the edits, on a copy.
+  // variants: [{id, name, changes, added, gone}], notes?}, the first as shown, and only those others in which something else changes than there. apply: the
+  // edits, on a copy, with what edit gave for each.
   function attempt(product, children, apply, shown = null) {
     const next = {...product};
-    apply(next);
+    const notes = [apply(next)].flat().flatMap(made => made.notes ?? []);
     const each = [null, ...A.variants.list(product)].sort((a, b) => ((b?.id ?? null) === shown) - ((a?.id ?? null) === shown)).map(v => ({id: v?.id ?? null, name: v?.name ?? "Base design", ...compare(report(product, children, {variant: v?.id ?? null}), report(next, children, {variant: v?.id ?? null}))}));
     const [{id, name, complete, ...base}, ...rest] = each, told = ({changes, added, gone}) => canon([changes, added.map(f => f.key), gone.map(f => f.key)]);
-    return {complete: each.every(e => e.complete), ...base, variants: rest.filter(e => told(e) !== told(base)).map(({complete: _, ...e}) => e)};
+    return {complete: each.every(e => e.complete), ...base, variants: rest.filter(e => told(e) !== told(base)).map(({complete: _, ...e}) => e), ...(notes.length && {notes})};
   }
   // The flat cables as they are plugged: [{run, cable, plugs}] of WaffleAssemblyCable.install, with the frame of the cable at each plug.
   function cables(product, children, options, view = open(product, children, options)) { return [...view.runs.values()].filter(r => view.cables.has(r.cable)).map(r => Cable.install(view, r)); }
