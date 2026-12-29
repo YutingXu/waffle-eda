@@ -302,17 +302,21 @@ globalThis.WaffleSourceCopy = (() => {
           if(rc){if(!stackCopy)stackCopy={...out.padStack};stackCopy[k]=rc;}
         }
         if(stackCopy)mut().padStack=stackCopy;
-        const nomPeer=["Top","Mid","Bottom"].map(k=>peer.padStack[k]).find(r=>r?.w>0)||peer.padStack.Top;
-        if(peer.w!==nomPeer?.w||peer.h!==nomPeer?.h||peer.shape!==nomPeer?.shape){
-          // Nominal pad edits (Waffle.padDimensions) update w/h/shape without mutating a uniform TMB padStack.
-          const curShape=copy?.shape??out.shape;
-          if(equal(out.w,peer.w,tickTolerance)&&equal(out.h,peer.h,tickTolerance)&&equal(curShape,peer.shape))mut().padStack=peer.padStack;
-        }
       }
       if(copy)out=copy;
     }
     return out;
   }
+  // A stacked pad of the copy, read again, beside the edited pad it was written from. The file holds the lands, and the reader
+  // takes the pad's own size from the first of them. An edit of the lands may leave the own size as it was, and an edit of the
+  // own size (Waffle.padDimensions) the lands, which the writer then sized with it.
+  function readPad(pad,edited) {
+    if(pad.kind==="via"||pad.stackMode!=="tmb"||edited?.stackMode!=="tmb"||!pad.padStack||!edited.padStack)return pad;
+    if(equal(pad.padStack,edited.padStack,tickTolerance))return {...pad,w:edited.w,h:edited.h,shape:edited.shape,roundrectRadiusRatio:edited.roundrectRadiusRatio};
+    const own=({w,h,shape})=>({w,h,shape}), first=["Top","Mid","Bottom"].map(k=>edited.padStack[k]).find(r=>r?.w>0)||edited.padStack.Top;
+    return !equal(own(edited),own(first||{}))&&equal(own(pad),own(edited),tickTolerance)?{...pad,padStack:edited.padStack}:pad;
+  }
+  const readPads=(def,edited)=>def?.pads&&def.pads.length===edited?.pads?.length?{...def,pads:def.pads.map((pad,i)=>readPad(pad,edited.pads[i]))}:def;
   function sourceItemProjection(original,saved) {
     if(original.kind==="pad")return sourcePadProjection(original,saved);
     if(saved?.schSource?.spelling)original=WaffleSchPatch.respelled(original,saved);
@@ -861,7 +865,7 @@ globalThis.WaffleSourceCopy = (() => {
     if (ep.length !== op.length) return false;
     for (let k = 0; k < ep.length; k++) {
       const isVia = ep[k].kind === "via";
-      const a = isVia ? via(op[k], op[k].net) : sourcePadProjection(op[k], ep[k], pinNets);
+      const a = isVia ? via(op[k], op[k].net) : readPad(sourcePadProjection(op[k], ep[k], pinNets), ep[k]);
       const b = isVia ? via(ep[k], pinNets ? pinNets[ep[k].number] : ep[k].net) : ep[k];
       if (!equal(b, a, tol)) return false;
     }
@@ -1050,6 +1054,7 @@ globalThis.WaffleSourceCopy = (() => {
         if (!i.pinNets) expectedItem = {...i, pinNets: Object.fromEntries((fp?.pads || []).filter(p => p.number && p.net).map(p => [p.number, p.net]))};
       }
       let actualItem = actual ? sourceItemProjection(actual, i) : null;
+      if (actualItem?.kind === "pad") actualItem = readPad(actualItem, i);
       const expectedDef = i.kind === "part" ? defs.get(i.def) : null;
       if (actualItem) shown.set(actual, actualItem);
       if (actualItem && doc.kind === "schematic" && !newRecord) {
@@ -1112,8 +1117,10 @@ globalThis.WaffleSourceCopy = (() => {
             ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets, doc.sourceLayerVersion === 1, doc.sourceRecordVersion > 0)
             : equalAddedSchSymbol(expected, observed, i, tol);
           if (!ok) throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
-        } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))
-          throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
+        } else {
+          const wanted=geometry(expected,doc.kind,observed,i.pinNets);
+          if(!equal(wanted,readPads(geometry(observed,doc.kind,expected,i.pinNets),wanted),tol))throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
+        }
       }
     }
     if(resettled)WaffleSchPatch.checkNets(doc,defs,{...reopened.doc,items:reopened.doc.items.map(i=>shown.get(i)||i)},reopened.defs);

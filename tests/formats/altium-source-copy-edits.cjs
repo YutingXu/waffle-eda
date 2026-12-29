@@ -264,6 +264,31 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.equal(reJ4Pad0.padStack.Bottom.shape, "rect");
   assert.ok(close(reJ4Pad0.padStack.Bottom.w, 2.1) && close(reJ4Pad0.padStack.Bottom.h, 1.9));
   assert.ok(close(reJ4Pad0.maskExpansion, 0.1));
+  // 2C: Every edit of a pad stack's lands is in the copy, also where the pad's own size is not that of its first land, and an
+  // edit of the own size alone sizes the lands that had it.
+  const file = WaffleSourceFile.open(pidpPcbBytes), pads = file.read("Pads6/Data").slice(), view = new DataView(pads.buffer);
+  for (let pos = 0; pos < pads.length;) {
+    pos++;
+    for (let block = 0; block < 6; block++) {
+      const at = pos + 4, size = view.getUint32(pos, true);
+      if (block === 4 && pads[at + 62] === 1) pads.fill(0, at + 21, at + 37);
+      pos = at + size;
+    }
+  }
+  const bottomOnly = Buffer.from(file.write(new Map([["Pads6/Data", pads]])));
+  const widths = pad => [pad.w, ...["Top", "Mid", "Bottom"].map(k => pad.padStack[k].w)].map(w => +w.toFixed(3));
+  const j4Pad = project => project.library.find(d => d.id === project.documents[0].items.find(i => i.ref === "J4").def).footprint.pads[0];
+  for (const [bytes, edit, wanted, shape = "round"] of [
+    [pidpPcbBytes, pad => { pad.padStack.Top.w = 3; }, [3, 3, 1.66, 1.66]],
+    [pidpPcbBytes, pad => { pad.w = 3; }, [3, 3, 3, 3]],
+    [bottomOnly, pad => { pad.padStack.Bottom.w = 3; }, [3, 0, 0, 3]],
+    [bottomOnly, pad => { Object.assign(pad.padStack.Bottom, {shape: "roundrect", roundrectRadiusRatio: .25}); }, [1.66, 0, 0, 1.66], "roundrect"]]) {
+    const project = readPcb("PiDP11IOExpander.PcbDoc", bytes);
+    edit(j4Pad(project));
+    const copy = WaffleSourceCopy.prepare(project.documents[0], project.library, bytes, {project});
+    const written = j4Pad(readPcb(copy.name, copy.bytes));
+    assert.deepEqual([widths(written), written.padStack.Bottom.shape], [wanted, shape], String(edit));
+  }
   console.log("PASS PCB standalone & component-owned pad edits (all fields + padDetails + combined 45° rotation)");
 }
 
