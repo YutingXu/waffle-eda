@@ -24,39 +24,20 @@ globalThis.WaffleTestpointManager = (() => {
   function analyze(doc, defs, rules, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to manage testpoints.");
     const {byNet, probes} = MR().collectTestpoints(doc, defs);
-    const compiled = compiledFor(doc, defs, rules, opts), eps = EPS();
+    const compiled = compiledFor(doc, defs, rules, opts);
 
     const assyBySide = {Top: [], Bottom: []}, spacingIssues = new Map();
     for (const c of probes) {
       for (const s of sidesOf(c.assy)) assyBySide[s].push({net: c.net, c, clearance: styleRuleFor(compiled, "assemblyTestpoint", c, s)?.clearance || 0});
     }
-    const pairsFn = R().kit?.pairs;
     for (const side of ["Top", "Bottom"]) {
-      const list = assyBySide[side];
-      if (list.length < 2) continue;
-      let reach = 0;
-      for (let i = 0; i < list.length; i++) if (list[i].clearance > reach) reach = list[i].clearance;
-      if (!(reach > eps)) continue;
-      const hits = [];
-      const checkPair = (a, b, i, j) => {
-        const req = Math.max(a.clearance, b.clearance);
-        if (req > eps && dist(a.c.at, b.c.at) + eps < compiled.least(req)) hits.push([i, j, a, b, req]);
-      };
-      if (pairsFn && list.length > 16) {
-        const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
-        pairsFn(pts, reach, checkPair);
-        hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-      } else {
-        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) checkPair(list[i], list[j], i, j);
-      }
-      for (let k = 0; k < hits.length; k++) {
-        const [, , a, b, req] = hits[k];
+      MR().assemblySpacingPairs(assyBySide[side], x => x.clearance, req => compiled.least(req), (a, b, req) => {
         for (const x of [a, b]) if (x.net) {
           const arr = spacingIssues.get(x.net) || [];
           arr.push(["Assy TP " + x.c.label + " (" + side + ") closer than ", req, " to another probe"]);
           spacingIssues.set(x.net, arr);
         }
-      }
+      });
     }
 
     const nets = [];
@@ -148,12 +129,12 @@ globalThis.WaffleTestpointManager = (() => {
       let maxClr = 0, count = 0;
       return {
         add(at, clearance) {
-          const c = Math.max(0, clearance || 0);
+          const c = Math.max(0, Number.isFinite(clearance) ? clearance : 0);
           spatial.insert({at, clearance: c, box: [at[0] - c, at[1] - c, at[0] + c, at[1] + c]}, count++);
           if (c > maxClr) maxClr = c;
         },
         conflicts(at, reqSpacing) {
-          const r = Math.max(0, reqSpacing || 0);
+          const r = Math.max(0, Number.isFinite(reqSpacing) ? reqSpacing : 0);
           if (!(Math.max(r, maxClr) > eps) || !count) return false;
           const near = spatial.query([at[0] - r, at[1] - r, at[0] + r, at[1] + r]);
           for (let i = 0; i < near.length; i++) {

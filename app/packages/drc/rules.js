@@ -3539,9 +3539,9 @@ globalThis.WaffleRules = (() => {
         const m=ruleAt(s.layer,s.stack);if(!m||m.c.maxUncoupled==null)continue;rule=m;
         const len=dist(s.a,s.b),steps=Math.max(1,Math.min(200,Math.ceil(len/.1)));
         const mates=mateLayers.get(s.layer);
-        const reach=s.w/2+m.most+EPS;
+        const reach=s.w/2+m.most+2*EPS;
         let nearMates=mates,sp=null;
-        if(mates&&mates.length>16){
+        if(mates&&mates.length>16&&Number.isFinite(reach)){
           sp=spatialByLayer.get(s.layer);
           if(!sp)spatialByLayer.set(s.layer,sp=globalThis.WaffleSpatial.create(mates,o=>o.box,2));
           nearMates=sp.query([Math.min(s.a[0],s.b[0])-reach,Math.min(s.a[1],s.b[1])-reach,Math.max(s.a[0],s.b[0])+reach,Math.max(s.a[1],s.b[1])+reach]);
@@ -3624,6 +3624,7 @@ globalThis.WaffleRules = (() => {
           }
         }
       };
+      const pairReach=m=>Math.max(0,m.c.gapMin||0,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0);
       for(const [layer,LP] of pByLayer){
         const LN=nByLayer.get(layer);if(!LN)continue;
         if(LP.length*LN.length<=64){
@@ -3632,7 +3633,7 @@ globalThis.WaffleRules = (() => {
             const bndA=boundedSegment(a);
             let loX=-Infinity,loY=-Infinity,hiX=Infinity,hiY=Infinity;
             if(bndA){
-              const reach=Math.max(0,m.c.gapMin,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0),pad=a.w/2+reach+2*CHORD;
+              const pad=a.w/2+pairReach(m)+2*CHORD;
               loX=Math.min(a.a[0],a.b[0])-pad;loY=Math.min(a.a[1],a.b[1])-pad;
               hiX=Math.max(a.a[0],a.b[0])+pad;hiY=Math.max(a.a[1],a.b[1])+pad;
             }
@@ -3651,16 +3652,16 @@ globalThis.WaffleRules = (() => {
             const m=ruleAt(a.layer,a.stack);if(!m)continue;
             if(boundedSegment(a)){
               bp.push(a);
-              const reach=Math.max(0,m.c.gapMin,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0);
+              const reach=pairReach(m);
               if(reach>maxReach)maxReach=reach;
             }else up.push(a);
           }
           if(!bp.length&&!up.length)continue;
           for(const b of LN){if(boundedSegment(b))bn.push(b);else un.push(b);}
           if(bp.length&&bn.length){
-            pairs(bp.concat(bn),maxReach+2*CHORD,(a,b)=>{
+            pairs(bp.concat(bn),maxReach+2*CHORD+EPS,(a,b)=>{
               const m=ruleAt(a.layer,a.stack);
-              const reach=Math.max(0,m.c.gapMin,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0)+2*CHORD;
+              const reach=pairReach(m)+2*CHORD+EPS;
               if(a.box[0]-b.box[2]>reach||b.box[0]-a.box[2]>reach||a.box[1]-b.box[3]>reach||b.box[1]-a.box[3]>reach)return;
               evaluatePair(a,b,m);
             },bp.length);

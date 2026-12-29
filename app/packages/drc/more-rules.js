@@ -365,7 +365,7 @@ globalThis.WaffleMoreRules = (() => {
       let currDir = [outPt[0] - inPt[0], outPt[1] - inPt[1]];
       if (Math.hypot(currDir[0], currDir[1]) <= eps) return;
       count++;
-      const qTol = Math.max(eps * 4, s.width * 0.05);
+      const qTol = Math.max(eps * 4, s.width * 0.05) + eps;
 
       let edgeBend = false;
       if (onPadEdge(inPt, pad)) {
@@ -417,7 +417,7 @@ globalThis.WaffleMoreRules = (() => {
     for (const pad of smds) {
       const r = pad.net && R.first("smtToCorner", pad);
       if (!r) continue;
-      const nlKey = pad.net + "\u0001" + pad.span[0], nearSegs = shared.segsNear(nlKey, growBox(pad.box, eps * 4));
+      const nlKey = pad.net + "\u0001" + pad.span[0], nearSegs = shared.segsNear(nlKey, growBox(pad.box, eps * 5));
       for (let k = 0; k < nearSegs.length; k++) {
         const s = nearSegs[k];
         if (boxGapExceeds(s.box, pad.box, eps * 4)) continue;
@@ -470,14 +470,14 @@ globalThis.WaffleMoreRules = (() => {
       }
       const distArr = new Float64Array(nodes.length).fill(Infinity), viaAt = new Array(nodes.length).fill(null);
       for (let i = 0; i < nodes.length; i++) {
-        const p = nodes[i].p, nearVias = viaInfo.near(pointBox(p, eps * 4));
+        const p = nodes[i].p, nearVias = viaInfo.near(pointBox(p, eps * 5));
         for (let k = 0; k < nearVias.length; k++) {
           const {item: via, at, dia} = nearVias[k];
           if (dist2d(p, at) <= dia / 2 + eps * 4) { distArr[i] = 0; viaAt[i] = via; break; }
         }
       }
       for (const {u, v, s} of edges) {
-        const nearVias = viaInfo.near(growBox(s.box, eps * 4));
+        const nearVias = viaInfo.near(growBox(s.box, eps * 5));
         for (let k = 0; k < nearVias.length; k++) {
           const {item: via, at, dia} = nearVias[k];
           if (ptSegDist(at, s.a, s.b) <= dia / 2 + s.width / 2 + eps * 4) {
@@ -524,7 +524,7 @@ globalThis.WaffleMoreRules = (() => {
       if (!viaInfo) continue;
       count++;
 
-      const padBox = growBox(pad.box, eps * 4);
+      const padBox = growBox(pad.box, eps * 5);
       let directHit = false;
       const directCands = viaInfo.near(padBox);
       for (let i = 0; i < directCands.length; i++) {
@@ -579,7 +579,7 @@ globalThis.WaffleMoreRules = (() => {
     for (const pad of shared.smds()) {
       const r = pad.net && R.first("smtNeckDown", pad);
       if (!r) continue;
-      const nearSegs = shared.segsNear(pad.net + "\u0001" + pad.span[0], growBox(pad.box, eps * 4));
+      const nearSegs = shared.segsNear(pad.net + "\u0001" + pad.span[0], growBox(pad.box, eps * 5));
       for (let k = 0; k < nearSegs.length; k++) {
         const s = nearSegs[k];
         if (!(s.width > eps) || boxGapExceeds(s.box, pad.box, eps * 4)) continue;
@@ -625,6 +625,31 @@ globalThis.WaffleMoreRules = (() => {
     return count;
   }
 
+  function assemblySpacingPairs(list, clearanceOf, leastFn, onHit) {
+    if (list.length < 2) return;
+    const eps = EPS();
+    let reach = 0;
+    for (let i = 0; i < list.length; i++) {
+      const c = clearanceOf(list[i]);
+      if (Number.isFinite(c) && c > reach) reach = c;
+    }
+    if (!(reach > eps)) return;
+    const K = kit(), hits = [];
+    const checkPair = (a, b, i, j) => {
+      const ca = clearanceOf(a), cb = clearanceOf(b);
+      const req = Math.max(Number.isFinite(ca) ? ca : 0, Number.isFinite(cb) ? cb : 0), d = dist2d(a.c.at, b.c.at);
+      if (req > eps && d + eps < leastFn(req)) hits.push([i, j, a, b, req, d]);
+    };
+    if (K?.pairs && list.length > 16) {
+      const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
+      K.pairs(pts, reach, checkPair);
+      hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    } else {
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) checkPair(list[i], list[j], i, j);
+    }
+    for (let k = 0; k < hits.length; k++) onHit(hits[k][2], hits[k][3], hits[k][4], hits[k][5]);
+  }
+
   // ------------------------------------------------------------------ 6. Assembly Testpoint Style & 7. Usage
   function checkAssemblyTestpoint(ctx, shared) {
     const R = ctx.R, eps = EPS();
@@ -651,32 +676,13 @@ globalThis.WaffleMoreRules = (() => {
         if (isOffGrid(c.at, r.grid)) ctx.flag(r, {...loc, what: "Testpoint grid", detail: ["Assembly testpoint is off the ", r.grid, " probe grid"]});
       }
     }
-    const K = kit();
     for (const side of ["Top", "Bottom"]) {
-      const list = bySide[side];
-      if (list.length < 2) continue;
-      let reach = 0;
-      for (let i = 0; i < list.length; i++) { const c = list[i].r.clearance || 0; if (c > reach) reach = c; }
-      if (!(reach > eps)) continue;
-      const hits = [];
-      const checkPair = (a, b, i, j) => {
-        const req = Math.max(a.r.clearance || 0, b.r.clearance || 0), d = dist2d(a.c.at, b.c.at);
-        if (req > eps && d + eps < R.least(req)) hits.push([i, j, a, b, req, d]);
-      };
-      if (K?.pairs && list.length > 16) {
-        const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
-        K.pairs(pts, reach, checkPair);
-        hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-      } else {
-        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) checkPair(list[i], list[j], i, j);
-      }
-      for (let k = 0; k < hits.length; k++) {
-        const [, , a, b, req, d] = hits[k];
+      assemblySpacingPairs(bySide[side], x => x.r.clearance || 0, req => R.least(req), (a, b, req, d) => {
         ctx.flag((a.r.clearance || 0) >= (b.r.clearance || 0) ? a.r : b.r, {
           ...Waffle.about(tpSubject(a.c, side), tpSubject(b.c, side)), title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
           what: "Assembly testpoint spacing", actual: d, required: req, limit: "min", at: a.c.at, otherAt: b.c.at
         });
-      }
+      });
     }
     return count;
   }
@@ -898,6 +904,6 @@ globalThis.WaffleMoreRules = (() => {
     return candidates;
   }
 
-  return Object.freeze({affectedTypes, drc, collectTestpoints, tpSubject, sideEligible, landSizeOnSide});
+  return Object.freeze({affectedTypes, drc, collectTestpoints, tpSubject, sideEligible, landSizeOnSide, assemblySpacingPairs});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleMoreRules;

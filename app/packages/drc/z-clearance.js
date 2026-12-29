@@ -141,7 +141,7 @@ globalThis.WaffleZClearance = (() => {
     const regions = pourRegions(doc);
     if (!regions.length) return 0;
     const pourRules = (ctx.rules || []).filter(r => r.pours === true);
-    const pourReach = Math.max(0, ...pourRules.map(r => +r.gap || 0));
+    const pourReach = Math.max(0, ...pourRules.map(r => Number.isFinite(+r.gap) ? +r.gap : 0));
     const adjacentOnlyAll = pourRules.every(r => r.adjacentOnly !== false);
     const maxNeed = ctx.least(pourReach, EPS);
     // Group single-layer copper by layer and lazily spatially index each layer when normal DRC runs
@@ -209,8 +209,8 @@ globalThis.WaffleZClearance = (() => {
           if (adjacentOnlyAll && !Z.adjacent(lf, P.layer)) continue;
           const dz = Z.gap(lf, P.layer);
           if (dz == null || dz + EPS >= maxNeed) continue;
-          const maxLat = Math.sqrt(Math.max(0, maxNeed * maxNeed - dz * dz));
-          const hits = queryLayer(lf, [P.box[0] - maxLat, P.box[1] - maxLat, P.box[2] + maxLat, P.box[3] + maxLat]);
+          const qLat = Math.sqrt(Math.max(0, maxNeed * maxNeed - dz * dz)) + EPS;
+          const hits = queryLayer(lf, [P.box[0] - qLat, P.box[1] - qLat, P.box[2] + qLat, P.box[3] + qLat]);
           if (!hits.length) continue;
           if (!single && !merged) single = hits;
           else {

@@ -10,13 +10,16 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "model", "spatial", "pcb-appearance", "pcb-pours", "stackup", "viastack",
-  "mask-openings", "connectivity", "rules", "more-rules", "z-clearance", "testpoint-manager"
+  "mask-openings", "connectivity", "signals", "length-tuning", "rules", "more-rules",
+  "z-clearance", "testpoint-manager", "parallel-segment", "constraints"
 ]) require(appFile(m + ".js"));
 
 const R = globalThis.WaffleRules;
 const MR = globalThis.WaffleMoreRules;
 const Z = globalThis.WaffleZClearance;
 const TPM = globalThis.WaffleTestpointManager;
+const PS = globalThis.WaffleParallelSegment;
+const CM = globalThis.WaffleConstraints;
 const S = globalThis.WaffleStackup;
 const ALL = () => globalThis.WaffleDesignQueryRecord.selector("all");
 const NET = n => globalThis.WaffleDesignQueryRecord.selector("net", n);
@@ -617,6 +620,205 @@ function makeBoard(items, rulesList, extra = {}) {
     };
     const l1 = countLookups(40), l2 = countLookups(160);
     assert.ok(l2 <= l1 * 5, "zClearance rulesFor lookups scale linearly O(F+R), not O(R*F): " + l1 + " -> " + l2);
+  }
+
+  // ------------------------------------------------------------------ 7. Round 2: WaffleParallelSegment oracle parity, regressions & scaling
+  {
+    const rand = makeRng(2026);
+    const items = [];
+    const layers = ["Top", "Bottom"];
+    // Mix of 0°, 45°, 90°, 135°, 179.2°/0.6° wrap-around, 1.95°/2.05° COS_MAX boundary, wide/narrow tracks, and collinear chains
+    const angles = [0, 0.008, Math.PI - 0.01, Math.PI / 4, Math.PI / 4 + 0.034, Math.PI / 4 + 0.036, Math.PI / 2, (3 * Math.PI) / 4, 1.13];
+    for (let i = 0; i < 60; i++) {
+      const th = angles[i % angles.length] + (rand() - 0.5) * 0.015;
+      const cx = (i % 10) * 6, cy = Math.floor(i / 10) * 6;
+      const len = 8 + rand() * 14, dx = Math.cos(th) * len, dy = Math.sin(th) * len;
+      const w = i % 7 === 0 ? 0.6 : 0.2;
+      const layer = layers[i % 2];
+      items.push({id: "ps_" + i, kind: "track", net: "N" + (i % 12), layer, width: w, points: [[cx, cy], [cx + dx, cy + dy]]});
+      // Add a close parallel partner at random tiny tilt within 0..2.3°
+      const dth = (rand() - 0.5) * 0.08;
+      const th2 = th + dth;
+      const nx = -Math.sin(th), ny = Math.cos(th), off = (w + 0.2) / 2 + 0.08 + rand() * 0.35;
+      items.push({
+        id: "ps_p_" + i, kind: "track", net: "M" + (i % 12), layer: layers[(i + (i % 3 === 0 ? 1 : 0)) % 2], width: 0.2,
+        points: [[cx + nx * off, cy + ny * off], [cx + nx * off + Math.cos(th2) * len, cy + ny * off + Math.sin(th2) * len]]
+      });
+    }
+    // Collinear chain along y = 200
+    for (let i = 0; i < 20; i++) {
+      items.push({id: "ps_col_" + i, kind: "track", net: "COL" + i, layer: "Top", width: 0.2, points: [[i * 3, 200], [i * 3 + 2, 200]]});
+    }
+    const psRule = {id: "ps-1", type: "parallelSegment", name: "PS", comment: "", enabled: true, priority: 1, scope: ALL(), scope2: ALL(), gap: 0.35, limit: 2, layers: "both", accumulate: false};
+    const {doc, defs, rules} = makeBoard(items, [psRule]);
+    const pick = () => psRule;
+    const got = PS.scan(doc, defs, {rules: [psRule], pick});
+
+    // Naive O(N^2) oracle matching original parallelSegment semantics
+    function oracleParallelScan(doc, defs, rule) {
+      const order = PS.layerOrder(doc, defs), EPS = 1e-6, segs = [];
+      for (const t of doc.items) {
+        if (t.kind !== "track" || !t.net || t.keepout || t.fill) continue;
+        for (let k = 1; k < t.points.length; k++) {
+          const a = t.points[k - 1], b = t.points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (L > EPS) segs.push({id: t.id, net: t.net, layer: t.layer || "Top", w: +t.width || .15, a, b, L, ux: (b[0] - a[0]) / L, uy: (b[1] - a[1]) / L});
+        }
+      }
+      const out = [];
+      for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+        const s = segs[i], t = segs[j];
+        if (s.net === t.net) continue;
+        const li = order.get(s.layer), lj = order.get(t.layer);
+        const relation = s.layer === t.layer ? "same" : li != null && lj != null && Math.abs(li - lj) === 1 ? "adjacent" : null;
+        if (!relation) continue;
+        const pr = PS.parallel(s, t); if (!pr) continue;
+        const gap = Math.max(0, pr.sep - (s.w + t.w) / 2);
+        if (gap > rule.gap + EPS) continue;
+        out.push({a: s.id, b: t.id, length: r5(pr.length), gap: r5(gap), relation, at: [r5(pr.at[0]), r5(pr.at[1])]});
+      }
+      return out;
+    }
+    const normPS = list => list.map(h => ({a: h.a.id, b: h.b.id, length: r5(h.length), gap: r5(h.gap), relation: h.relation, at: [r5(h.at[0]), r5(h.at[1])]}));
+    const expected = oracleParallelScan(doc, defs, psRule);
+    assert.ok(expected.length >= 25, "parallelSegment oracle must exercise real hits (got " + expected.length + ")");
+    assert.deepEqual(normPS(got), expected, "angle-bucketed sweep matches naive O(N^2) parallelSegment oracle identically");
+
+    // Regression: non-finite rule gap alongside a valid rule must NOT poison reach to NaN and drop all hits!
+    const badRule = {...psRule, id: "ps-bad", gap: undefined};
+    const gotWithBad = PS.scan(doc, defs, {rules: [badRule, psRule], pick});
+    assert.deepEqual(normPS(gotWithBad), expected, "non-finite rule gap does not poison parallelSegment reach");
+
+    // Scaling proof: 45° diagonal 100mm parallel bus (N vs 4N) — O(N log N) instead of O(N*(L/CELL)^2 + N^2)
+    const diagBench = n => {
+      const bItems = [];
+      const invS2 = Math.SQRT1_2;
+      for (let i = 0; i < n; i++) {
+        const off = i * 1.2;
+        bItems.push({id: "d" + i, kind: "track", net: "D" + i, layer: "Top", width: 0.2, points: [[off * invS2, -off * invS2], [off * invS2 + 100 * invS2, -off * invS2 + 100 * invS2]]});
+      }
+      const b = makeBoard(bItems, [psRule]);
+      const res = PS.scan(b.doc, b.defs, {rules: [psRule], pick});
+      return res.candidates;
+    };
+    const sParDiag = ratioOf(diagBench, 80, 320);
+    assert.equal(sParDiag.r1, 0); assert.equal(sParDiag.r2, 0);
+    assert.ok(sParDiag.dt2 < 120, "45° 320-trace 100mm diagonal bus stays fast: " + sParDiag.dt2.toFixed(1) + "ms");
+
+    // Scaling proof: collinear chain (N vs 4N) — adaptive u-axis sweep stays O(N log N)
+    const colBench = n => {
+      const bItems = [];
+      for (let i = 0; i < n; i++) {
+        bItems.push({id: "c" + i, kind: "track", net: "C" + i, layer: "Top", width: 0.2, points: [[i * 4, 0], [i * 4 + 2, 0]]});
+      }
+      const b = makeBoard(bItems, [psRule]);
+      return PS.scan(b.doc, b.defs, {rules: [psRule], pick}).candidates;
+    };
+    const sParCol = ratioOf(colBench, 120, 480);
+    assert.equal(sParCol.r1, 0); assert.equal(sParCol.r2, 0);
+  }
+
+  // ------------------------------------------------------------------ 8. Round 2: WaffleConstraints coupling oracle parity & scaling
+  {
+    const mkDiffBoard = nSeg => {
+      const ptsP = [], ptsN = [], ptsP2 = [], ptsN2 = [];
+      for (let i = 0; i <= nSeg; i++) {
+        const x = i * 2.5, y = (i % 2) * 1.5;
+        ptsP.push([x, y]);
+        // Mix coupled (gap ~0.18mm) and uncoupled (gap ~1.2mm) sections
+        ptsN.push([x, y + (i % 5 === 0 ? 1.4 : 0.38)]);
+        ptsP2.push([x, y + 40]);
+        ptsN2.push([x, y + 40.35]);
+      }
+      const items = [
+        {id: "cp1", kind: "track", net: "DP_P", layer: "Top", width: 0.2, points: ptsP},
+        {id: "cn1", kind: "track", net: "DP_N", layer: "Top", width: 0.2, points: ptsN},
+        {id: "cp2", kind: "track", net: "DP_P", layer: "Bottom", width: 0.2, points: ptsP2},
+        {id: "cn2", kind: "track", net: "DP_N", layer: "Bottom", width: 0.2, points: ptsN2}
+      ];
+      const {doc, defs, rules} = makeBoard(items, []);
+      rules.diffPairs = [{name: "DP0", positive: "DP_P", negative: "DP_N"}];
+      rules.list = rules.list.filter(r => r.type !== "diffPairsRouting");
+      rules.list.push({id: "dp-cm", type: "diffPairsRouting", name: "DP", comment: "", enabled: true, priority: 1, scope: ALL(), widthMin: 0.1, widthPreferred: 0.2, widthMax: 0.3, gapMin: 0.1, gapPreferred: 0.15, gapMax: 0.3, maxUncoupled: 100, layers: {}});
+      const project = {name: "P", documents: [doc], library: []};
+      R.store(doc, project, rules);
+      return {project, doc, defs, items};
+    };
+    const {project, doc, defs, items} = mkDiffBoard(40);
+    const M = CM.model(project, doc, defs, {revision: 1});
+    const row = M.rows("pairs")[0];
+    const met = M.metrics("pairs", row);
+    met.heavy();
+
+    // Naive O(steps * |P| * |N|) oracle
+    const EPS = 1e-6;
+    const segs = ts => { const out = []; for (const t of ts) for (let k = 1; k < t.points.length; k++) out.push({a: t.points[k - 1], b: t.points[k], w: t.width || 0, layer: t.layer}); return out; };
+    const pS = segs(items.filter(t => t.net === "DP_P")), nS = segs(items.filter(t => t.net === "DP_N"));
+    const proj = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy; let t = l ? ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
+    let oGapSum = 0, oGapLen = 0, oUnc = 0;
+    for (const [own, other] of [[pS, nS], [nS, pS]]) {
+      let un = 0;
+      for (const s of own) {
+        const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]), steps = Math.max(1, Math.min(100, Math.ceil(len / .2)));
+        const mates = other.filter(o => o.layer === s.layer);
+        for (let k = 0; k < steps; k++) {
+          const qq = [s.a[0] + (s.b[0] - s.a[0]) * (k + .5) / steps, s.a[1] + (s.b[1] - s.a[1]) * (k + .5) / steps];
+          let g = Infinity; for (const o of mates) g = Math.min(g, proj(qq, o.a, o.b) - o.w / 2 - s.w / 2);
+          if (g <= 0.3 + EPS) { oGapSum += Math.max(0, g) * len / steps; oGapLen += len / steps; } else un += len / steps;
+        }
+      }
+      oUnc = Math.max(oUnc, un);
+    }
+    const oGap = oGapLen > EPS ? oGapSum / oGapLen : null;
+    assert.ok(Math.abs(met.cells.gapActual - oGap) < 1e-12, "constraints coupling gapActual matches naive oracle: " + met.cells.gapActual + " vs " + oGap);
+    assert.ok(Math.abs(met.cells.uncoupled - oUnc) < 1e-12, "constraints coupling uncoupled matches naive oracle: " + met.cells.uncoupled + " vs " + oUnc);
+
+    const cmBench = n => {
+      const b = mkDiffBoard(n);
+      const m = CM.model(b.project, b.doc, b.defs, {revision: 1});
+      const met2 = m.metrics("pairs", m.rows("pairs")[0]);
+      met2.heavy();
+      return met2.cells.uncoupled;
+    };
+    const sCm = ratioOf(cmBench, 60, 240);
+    assert.ok(sCm.r2 > sCm.r1, "constraints coupling uncoupled scales with segment count");
+  }
+
+  // ------------------------------------------------------------------ 9. Round 2: Bug-audit boundary & non-finite regressions
+  {
+    // 9a. Shared WaffleMoreRules.assemblySpacingPairs guards non-finite clearance and matches between DRC & TestpointManager
+    const items = [];
+    for (let i = 0; i < 20; i++) {
+      items.push({id: "tp_b_" + i, kind: "pad", net: "N" + i, layer: "Top", number: "1", x: i * 10, y: 0, w: 1, h: 1, shape: "round", assyTestpoint: "Top"});
+    }
+    items.push({id: "tp_b_close", kind: "pad", net: "N_CLOSE", layer: "Top", number: "1", x: 0.5, y: 0, w: 1, h: 1, shape: "round", assyTestpoint: "Top"});
+    const {doc, defs, rules} = makeBoard(items, [
+      {id: "at-ok", type: "assemblyTestpoint", name: "AT", comment: "", enabled: true, priority: 1, scope: ALL(), allowTop: true, allowBottom: true, minSize: 0.5, maxSize: 5, minHole: 0, maxHole: 5, clearance: 1.5, grid: 0}
+    ]);
+    const drcHits = R.drc(doc, defs, rules, {types: ["assemblyTestpoint"]}).violations.filter(v => v.what === "Assembly testpoint spacing");
+    const mgrRep = TPM.analyze(doc, defs, rules);
+    assert.equal(drcHits.length, 1, "shared assemblySpacingPairs flags exact spacing violation in DRC");
+    assert.ok(mgrRep.nets.find(n => n.net === "N0").issues.length === 1 && mgrRep.nets.find(n => n.net === "N_CLOSE").issues.length === 1, "shared assemblySpacingPairs flags exact spacing violation in TestpointManager");
+    // Direct non-finite clearance guard check
+    const directHits = [];
+    MR.assemblySpacingPairs([{c: {at: [0, 0]}, clr: NaN}, {c: {at: [0.5, 0]}, clr: 1.0}], x => x.clr, v => v, (...a) => directHits.push(a));
+    assert.equal(directHits.length, 1, "assemblySpacingPairs handles NaN clearance on one probe without dropping pair");
+
+    // 9b. diffPairCheck with large coordinates (~1000mm) exact boundary coupling & missing layer gapMin
+    const bigX = 1000.3;
+    const dpPtsP = [], dpPtsN = [];
+    for (let i = 0; i <= 20; i++) {
+      dpPtsP.push([bigX + i * 2, 1000.3]);
+      dpPtsN.push([bigX + i * 2, 1000.3 + 0.2 + 0.3]); // exact gap = 0.3 === gapMax
+    }
+    const {doc: dpDoc, defs: dpDefs, rules: dpRules} = makeBoard([
+      {id: "big_p", kind: "track", net: "BP", layer: "Top", width: 0.2, points: dpPtsP},
+      {id: "big_n", kind: "track", net: "BN", layer: "Top", width: 0.2, points: dpPtsN}
+    ], []);
+    dpRules.diffPairs = [{name: "BIGDP", positive: "BP", negative: "BN"}];
+    dpRules.list = dpRules.list.filter(r => r.type !== "diffPairsRouting");
+    dpRules.list.push({id: "dp-big", type: "diffPairsRouting", name: "DPBig", comment: "", enabled: true, priority: 1, scope: ALL(), widthMin: 0.1, widthPreferred: 0.2, widthMax: 0.3, gapMin: 0.1, gapPreferred: 0.15, gapMax: 0.3, maxUncoupled: 0.5, layers: {}});
+    const bigDpRes = R.drc(dpDoc, dpDefs, dpRules, {types: ["diffPairsRouting"]}).violations;
+    assert.equal(bigDpRes.length, 0, "diffPairUncoupled at ~1000mm exact gapMax boundary does not false-flag due to 1-ULP spatial rounding");
   }
 
   console.log(
