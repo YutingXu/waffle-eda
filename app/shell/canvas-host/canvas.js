@@ -2790,17 +2790,25 @@ globalThis.WaffleCanvas = (() => {
       if(best)return best.slice();
       const step=opts.grid===false?0:A.snapStep(doc),q=p.map(v=>A.snap(v,step));
       const segTol=elecRange!=null ? elecRange : 5/scale;
-      // A junction dropped onto an existing segment must land on that segment.
+      let edgeBest=null,edgeDist=segTol;
+      // A junction dropped onto an existing segment must land on that segment; a schematic wire
+      // aimed near a dynamic connector's body edge snaps cleanly onto that edge on any grid.
       if(elecOn)for(const i of nearby){
-        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts,doc)))continue;
-        for(let n=1;n<i.points.length;n++){
-          const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
-          if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
-          const t=bounded(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/d2,0,1);
-          consider([a[0]+dx*t,a[1]+dy*t]);
+        if(!visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude)continue;
+        if(["wire","track"].includes(i.kind)){
+          if(doc.kind==="pcb" && !canContact(i,null,opts,doc))continue;
+          for(let n=1;n<i.points.length;n++){
+            const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
+            if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
+            const t=bounded(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/d2,0,1);
+            consider([a[0]+dx*t,a[1]+dy*t]);
+          }
+        }else if(sch && opts.dynamicEdge!==false && i.kind==="part" && globalThis.WaffleDynamicSymbol){
+          const hit=WaffleDynamicSymbol.snapEdge(i,getDef(defs,i,doc),p,{step,tolerance:edgeDist});
+          if(hit && (!edgeBest || hit.distance<edgeDist)){edgeBest=hit.point;edgeDist=hit.distance;}
         }
       }
-      return best || q;
+      return best || edgeBest || q;
     }
     function selectable(item,doc,opts,defs){
       const kind=doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(item);
