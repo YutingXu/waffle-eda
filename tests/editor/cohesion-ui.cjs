@@ -114,6 +114,10 @@ async function run() {
     await until(() => label("Locked"), "Locked on a schematic component");
     assert.equal(label("Comment").value, a.value || "");
     assert.ok(label("Rotation (°)"), "Rotation (°)"); assert.ok(label("Show comment")); assert.equal(label("Value"), null); assert.equal(label("Show value"), null);
+    const turn = label("Rotation (°)"), was = a.angle || 0, now = () => sheet().items.find(i => i.id === a.id).angle || 0;
+    turn.value = "45"; turn.dispatchEvent(new window.Event("change", {bubbles: true}));
+    assert.equal(now(), 45, "one component takes any typed angle");
+    H.act("undo"); assert.equal(now(), was);
   });
 
   await test("locking a schematic component refuses Delete silently with padlock cue, status hint and singular unlock grammar", async () => {
@@ -182,7 +186,9 @@ async function run() {
       assert.ok(names.length > 1, kind + ": shared rows"); assert.equal(both.at(-1).name, "Locked", kind + ": Locked ends the list");
       for (const name of names) {
         const [x, y] = [one, both].map(list => list.find(r => r.name === name));
-        assert.equal(y.control, x.control, kind + ": " + name);
+        // (One component takes any angle; several on a sheet choose a quarter turn.)
+        if (kind === "component" && name === "Rotation") assert.deepEqual([x.control, y.control], ["INPUT", "SELECT"], kind + ": " + name);
+        else assert.equal(y.control, x.control, kind + ": " + name);
         for (const [value, text] of y.words) if (x.words.has(value)) assert.equal(text, x.words.get(value), kind + ": " + name + " " + value);
       }
       assert.deepEqual(one.map(r => r.name).filter((name, k, all) => names.includes(name) && all.indexOf(name) === k), names, kind + ": order");

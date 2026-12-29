@@ -461,12 +461,11 @@ globalThis.WaffleInspectorHost = (() => {
             set(k, v);
           }, {length: true, key: k});
           if (item.kind !== "part") return;
-          const turn = v => {
+          // One component takes any typed angle, on a sheet as on a board; several on a sheet choose a quarter turn.
+          field(p, "Rotation (°)", item.angle || 0, v => {
             if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
-            set("angle", +v);
-          };
-          if (pcb) field(p, "Rotation (°)", item.angle || 0, turn, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
-          else field(p, "Rotation (°)", item.angle || 0, turn, {values: [...new Set([0, 90, 180, 270, item.angle || 0])].map(a => [a, a + "°"])});
+            set("angle", v);
+          }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
         };
         if (item.kind !== "part") place();
         let linkedParts = null;
