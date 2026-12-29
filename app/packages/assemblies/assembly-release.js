@@ -438,6 +438,10 @@ globalThis.WaffleAssemblyRelease = (() => {
     if (fitDiags.length) rows.push(row("fit-unassessed", "Positions and clearance", "warn", fitDiags[0].text + (fitDiags.length > 1 ? " And " + (fitDiags.length - 1) + " more." : ""), {incomplete: true, items: fitDiags.slice(0, 50).map(d => ({text: d.text, level: "warn", ends: d.ends || []})), more: Math.max(0, fitDiags.length - 50)}));
     else if (builds.some((_, i) => !fits[i]) || zeroPose) rows.push(row("fit", "Positions and clearance", zeroPose ? "warn" : "skip", "Not checked" + (fits.some(Boolean) && !zeroPose ? " in " + builds.filter((_, i) => !fits[i]).map(b => b.name).join(", ") : "") + "."));
     else if (allFits.every(f => !f.findings.length)) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
+    if (options.step !== false && G.WaffleAssemblyStep) for (const b of builds) {
+      const {placed, left} = G.WaffleAssemblyStep.standing(product, children, b.id);
+      if (placed.length && left) rows.push(row("product-step/" + (b.id ?? "base"), "3D model of the product", "warn", left));
+    }
     if (own) rows.push(row("own-parts", "Parts of the product project", "warn", count(own, "part") + " in this project's own documents " + (own === 1 ? "is" : "are") + " on no installed board and not included."));
     if (unplaced.length) rows.push(row("unplaced-parts", "Parts on no board", "warn", refsOf(unplaced) + "In the schematic but on no board, and not included."));
     if (unlisted.length) rows.push(row("unlisted-parts", "Parts not in the schematic", "warn", refsOf(unlisted) + UNLISTED, {incomplete: true}));
@@ -584,7 +588,8 @@ globalThis.WaffleAssemblyRelease = (() => {
       packages: out.record.packages.map(p => ({...p, variant: revised(job) + " / " + (p.variant ?? "Base"), variantId: job.key + "/" + (p.variantId ?? ""), name: job.folder + "/" + p.name}))};
   }
   // The tables, the page of each cable, and whole-product STEP (when boards are placed): [[path, text]].
-  function productFiles(product, {children, chosen, reports, amount}, {revision, date, step}) {
+  // said: takes what a file does not hold.
+  function productFiles(product, {children, chosen, reports, amount}, {revision, date, step, said}) {
     const {builds, reads} = chosen, several = builds.length > 1, names = new Set(), stepNames = new Set(), taken = new Set(), out = [];
     reads.forEach((read, i) => out.push([several ? "Connections/" + freeName(J.safe(builds[i].name).replace(/\//g, "-") || "Variant", names) + ".csv" : "Connections.csv", B.csv(connectionsOf(product, read, reports.made[i].report, builds, i, date))]));
     out.push(["Quantities.csv", B.csv(quantitiesOf(product, chosen, amount, date))]);
@@ -597,7 +602,9 @@ globalThis.WaffleAssemblyRelease = (() => {
     if (step !== false && G.WaffleAssemblyStep && G.WaffleAssemblyFit) {
       const prodBase = J.safe(product.name || "Product").replace(/\//g, "-") || "Product";
       builds.forEach(b => {
-        if (!G.WaffleAssemblyFit.poses(product, children, {variant: b.id}).matrices.size) return;
+        const {placed, left} = G.WaffleAssemblyStep.standing(product, children, b.id);
+        if (!placed.length) return;
+        if (left) said.push((several ? b.name + ": " : "") + left);
         const path = several ? "3D/" + freeName(J.safe(b.name).replace(/\//g, "-") || "Variant", stepNames) + ".step" : prodBase + ".step";
         out.push([path, G.WaffleAssemblyStep.step(product, children, {variant: b.id, deterministic: true, fileName: path.split("/").pop()})]);
       });
@@ -665,7 +672,7 @@ globalThis.WaffleAssemblyRelease = (() => {
       const build = Build.record(reads, builds, {reports: reports.made.map(r => r.report), root: pin ?? (open?.root ? {letter: open.letter, root: open.root} : null), orders: jobs.map(j => ({project: j.project, name: j.name, letter: j.revision.letter, root: j.revision.root,
         pcb: {id: j.pcb, name: j.design.documents.find(d => d.id === j.pcb).name}, variant: j.fabrication ? {id: j.fabrication, name: A.variants.find(j.design, {id: j.fabrication}).name} : null, quantity: j.quantity, release: releases.get(j.key)}))});
       const ok = packages.every(p => p.ok), own = ([path, data]) => { const bytes = J.utf8(data); files.push({name: name + "/" + path, data: bytes}); return {path, bytes: bytes.length, sha256: J.sha256(bytes), stable: R.stableHash(bytes)}; };
-      const mine = productFiles(targetProduct, now, {revision, date, step: options.step}).map(own);
+      const mine = productFiles(targetProduct, now, {revision, date, step: options.step, said}).map(own);
       mine.push(own(["assembly.json", JSON.stringify({format: "waffle-assembly-release-1", name, product: {id: product.id, name: product.name}, revision, date: date.toISOString(), ok, tool: {name: "Waffle", version: tool}, notes, about: said,
         build, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, waivers, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
       packages.push({variant: "Product", variantId: "", name, ok: true, files: mine, archive: null, bom: boughtOf(reads)});

@@ -560,7 +560,7 @@ globalThis.WaffleAssemblyView = (() => {
       if (tab.signal.aborted || !res) return;
       const name = res.name || (tab.host.project().name || "Product") + ".step";
       if (tab.host.exportFile && await tab.host.exportFile(name, res.data, {manufacturing: true}) === false) return;
-      tab.host.info(t("assembly.export.step_done", {name, boards: plural(res.stats?.placedBoards ?? 0, "board")}));
+      tab.host.info([t("assembly.export.step_done", {name, boards: plural(res.stats?.placedBoards ?? 0, "board")}), ...res.notes].join(" "));
     } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
   }
 

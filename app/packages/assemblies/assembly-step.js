@@ -54,18 +54,24 @@ globalThis.WaffleAssemblyStep = (() => {
     return sub;
   }
 
+  // Where the boards of a variant stand. left: a note that names the installed boards which no STEP file can hold, or null.
+  function standing(product, children, variant) {
+    const {selected, flat: {model, name}} = G.WaffleAssembly.select(product, children, {variant}), {matrices} = G.WaffleAssemblyFit.poses(product, children, {variant});
+    const byPath = new Map(selected.map(s => [s.path[0], s])), boards = [...model.places].filter(([, spot]) => spot.pcb !== null);
+    const placed = boards.map(([path]) => path).filter(path => byPath.has(path) && matrices.has(path)).sort(order), there = new Set(placed);
+    const apart = boards.filter(([path]) => !there.has(path)).map(([path, spot]) => spot.name + (byPath.has(path) ? " has no position" : " cannot be read"));
+    return {model, name, matrices, byPath, placed, left: apart.length ? "The STEP file of the product leaves out " + (apart.length === 1 ? "a board" : apart.length + " boards") + ": " + apart.join(", ") + "." : null};
+  }
+
   function step(product, children, opts = {}, tell = null) {
-    const t0 = now(), STEP = G.WaffleSTEP, S = G.WaffleAssembly, F = G.WaffleAssemblyFit, variant = opts.variant ?? null;
-    const {selected, flat: {model, name: variantName}} = S.select(product, children, {variant});
-    const {matrices} = F.poses(product, children, {variant});
-    const byPath = new Map(selected.map(s => [s.path[0], s]));
-    const placedPaths = [...matrices.keys()].filter(p => byPath.has(p)).sort(order);
+    const t0 = now(), STEP = G.WaffleSTEP, F = G.WaffleAssemblyFit, variant = opts.variant ?? null;
+    const {model, name: variantName, matrices, byPath, placed: placedPaths, left} = standing(product, children, variant);
     const extraGroups = (opts.cables !== false || opts.parts !== false)
       ? F.cableBodies(product, children, {variant}).filter(g => g.parts?.length && (g.run ? opts.cables !== false : opts.parts !== false))
       : [];
     if (!placedPaths.length && !extraGroups.length) fail("No boards in this product have a position. Place at least one board before exporting STEP.");
 
-    const W = STEP.createWriter(), merged = new Map(), boardDefs = new Map(), usedNames = new Set(), usedOcc = new Set(), notes = [];
+    const W = STEP.createWriter(), merged = new Map(), boardDefs = new Map(), usedNames = new Set(), usedOcc = new Set(), notes = left ? [left] : [];
     const prodName = String(opts.name || product.name || "Product") + (variant !== null ? " (" + variantName + ")" : "");
     const top = W.assembly(prodName, "Product assembly exported by Waffle");
     const totalSteps = placedPaths.length + extraGroups.length;
@@ -122,6 +128,6 @@ globalThis.WaffleAssemblyStep = (() => {
     return {name: lastFile, data, stats: step.last, notes: step.last.notes};
   }
 
-  return Object.freeze({step, export: exportStep});
+  return Object.freeze({step, export: exportStep, standing});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyStep;
