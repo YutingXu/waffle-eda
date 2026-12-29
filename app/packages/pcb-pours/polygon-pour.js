@@ -12077,7 +12077,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gone.length)bumpTiles(gone);
     return gone.length>0;
   }
-  // What the tile patches change on screen, for the canvas's retained board (WafflePCBPours.view and
+  // What the tile patches change on screen, for the canvas's retained board (WafflePourPaint.view and
   // viewDamage): every display version records the clip rectangles of the patches it shows, hides,
   // fades or replaces (null: unknown). A patch draws only inside its rectangles (paintPatch), and so
   // does the clipping out of the stored copper under it.

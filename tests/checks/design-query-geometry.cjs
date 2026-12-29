@@ -424,6 +424,7 @@ require("../support/async-suite.cjs")(async () => {
     let drag = null;
     U.reset(dproj); U.mark(dproj);
     globalThis.WaffleNavHost = {doc: () => ddoc, project: () => dproj, drag: () => drag};
+    WaffleKernelHost.provide("editor", globalThis.WaffleNavHost); // (as editor.js does: the journal asks it for the drag)
     try {
       const retained = G.context(dproj, ddoc, {defs:ddefs, store:J});
       const plan = retained.prepareNear({anchor:{id:"u"}, mode:"body", radius:1});
@@ -455,6 +456,7 @@ require("../support/async-suite.cjs")(async () => {
     } finally {
       if (savedHost === undefined) delete globalThis.WaffleNavHost;
       else globalThis.WaffleNavHost = savedHost;
+      WaffleKernelHost.provide("editor", savedHost);
       U.reset();
     }
   }

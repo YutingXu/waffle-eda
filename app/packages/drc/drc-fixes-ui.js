@@ -179,7 +179,8 @@ globalThis.WaffleDRCFixesUI = (() => {
     globalThis.WaffleNavCommon?.toast?.(still ? "Fix applied; still violating" : "Fixed · " + (v.ruleName || v.type), {kind: still ? "warn" : "ok"});
   }
   // Messages rows: a "Fix" button on DRC rows that have one.
-  let observed = null, decorated = {rows: null, byNo: new Map()};
+  let observed = null;
+  const NUMBERED = new WeakMap(); // a shown list -> its rows by number; it goes with the list, and so do the list's row elements
   function decorate() {
     const M = globalThis.WaffleMessages, tbody = document.querySelector(".msg-panel .msg-grid tbody");
     if (!M || !tbody) return;
@@ -188,8 +189,8 @@ globalThis.WaffleDRCFixesUI = (() => {
     const rows = [...tbody.querySelectorAll("tr[data-no]")].filter(tr => !tr.querySelector(".drc-fix-row"));
     if (!rows.length) return;
     const shown = M.shownRows();
-    if (shown !== decorated.rows) decorated = {rows: shown, byNo: new Map(shown.map(m => [m.no, m]))};
-    const byNo = decorated.byNo;
+    let byNo = NUMBERED.get(shown);
+    if (!byNo) NUMBERED.set(shown, byNo = new Map(shown.map(m => [m.no, m])));
     for (const tr of rows) {
       const m = byNo.get(Number(tr.dataset.no));
       if (!m?.drc || !hasFix(m.drc)) continue;

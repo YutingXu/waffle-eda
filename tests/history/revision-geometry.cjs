@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { loadDOM } = require("../integration/integration.cjs");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
+require(require("../support/app-source-paths.cjs").appFile("pcb-appearance.js"));
 require("../../app/packages/review/revision-review.js");
 require("../../app/packages/review/revision-geometry.js");
 

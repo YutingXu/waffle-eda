@@ -345,7 +345,7 @@ globalThis.WaffleAltiumKeys = (() => {
     host.flushChrome?.();
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));
-    field?.focus(); field?.select?.();
+    if (!host.focusMoved()) {field?.focus(); field?.select?.();}
     host.info("Properties: " + (ids.length > 1 ? ids.length + " objects" : hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
   }
   // * steps through the signal layers (planes skipped); + and − are altium-tools.js stepLayer.

@@ -1128,8 +1128,9 @@ globalThis.WaffleDock = (() => {
     if (!narrow) for (const a of ["left", "right"]) collapse(a, !!want.hide[a]);
     applyClosed(want.closed);
     if (Array.isArray(want.open)) {
-      const keep = new Set(want.open);
+      const keep = new Set(want.open), typing = host?.focusMoved?.() ? D.activeElement : null;
       for (const p of reg.values()) if (!p.startup && !p.transient && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
+      typing?.focus({preventScroll: true});   // (a panel that closes gives the keyboard to the drawing: not from where the person put it meanwhile)
       for (const id of want.open) openPanel(id);
     }
     render(); save();

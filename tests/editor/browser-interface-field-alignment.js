@@ -221,9 +221,9 @@ async function surfaces(page, sample, profile) {
     await scope.waitFor({state:"hidden"});
   }
   await page.evaluate(() => { for (const feature of ["savedViews","slides","datasheets"]) WafflePrefs.set("butter." + feature,false); });
-  // Butter Dock panels (Ask AI, Query, Macros) exist only with their flags. Turn them on, open each
+  // Butter Dock panels (Ask AI in the Agent tool, Query, Macros) exist only with their flags. Turn them on, open each
   // through its command, measure it, close it, and turn the flags off again before Properties.
-  const butter = {ask:["ai","assist.ask-ai"], "design-query":["query","assist.design-query"], macros:["macros","assist.macros"]};
+  const butter = {agent:["ai","assist.ask-ai"], "design-query":["query","assist.design-query"], macros:["macros","assist.macros"]};
   await page.evaluate(async flags => {
     for (const [flag] of flags) WafflePrefs.set("butter." + flag, true);
     await WaffleLazy.need("WaffleButterEditor");
@@ -232,10 +232,10 @@ async function surfaces(page, sample, profile) {
     await page.waitForFunction(command => !!WaffleKeymap.command(command), command);
     await page.evaluate(command => WaffleKeymap.command(command).run(), command);
     const scope = page.locator(`[data-dock-panel="${id}"]:visible`);
-    await scope.locator(".intel-body > *").first().waitFor();
+    await scope.locator(":is(.intel-body, .agent-body) > *").first().waitFor();
     if (id === "design-query") await scope.getByRole("combobox",{name:"Query"}).fill("resistor where value < 1 kΩ");
     await sample("Dock · " + id,scope,id === "design-query" ? ["Query"] : [],id);
-    await scope.evaluate(node => node.querySelector(":scope > .pane-heading .ui-close").click());
+    await scope.evaluate(node => node.querySelector(":scope > :is(.pane-heading, .ui-tool-head) .ui-close").click());
     await scope.waitFor({state:"hidden"});
   }
   await page.evaluate(flags => { for (const [flag] of flags) WafflePrefs.set("butter." + flag, false); }, Object.values(butter));

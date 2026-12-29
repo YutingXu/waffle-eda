@@ -188,8 +188,11 @@ async function runOne(a,loadWait){
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
   const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
-  const n=candidates.find(node=>!node.closest(otherScope));
-  if(!n && candidates.length)return {a,skip:"out-of-scope"};
+  const offered=candidates.filter(node=>!node.closest(otherScope));
+  if(!offered.length && candidates.length)return {a,skip:"out-of-scope"};
+  // A menu row that is hidden (WaffleNavCommon.showMenuRow) belongs to a feature that is off, or that a browser has not.
+  const n=offered.find(node=>!(node.hidden && node.closest(".work-menu")));
+  if(!n && offered.length)return {a,skip:"hidden"};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
   const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);

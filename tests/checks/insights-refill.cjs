@@ -17,6 +17,9 @@ const element = (tag, cls = "", text = "") => ({tag, cls, text, dataset: {}, sty
   querySelector: () => null, addEventListener(name, fn) { (this.on[name] ||= []).push(fn); }, getBoundingClientRect: () => ({left: 0, top: 0, right: 9, bottom: 9, width: 9, height: 9})});
 const body = element("body");
 const page = {...element("document"), body, getElementById: () => null, querySelector: () => null, documentElement: element("html"), activeElement: null, createElement: tag => element(tag), querySelectorAll: () => []};
+// (the kit's card: its parts in a row, and a button that runs what it is given)
+globalThis.WaffleUIKit = {button: (text, {run}) => Object.assign(element("button", "", text), {on: {click: [run]}}), badge: text => element("span", "", text),
+  popover: ({body, actions}) => ({childNodes: [...body, ...actions], getAttribute: () => ""})};
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
 globalThis.innerWidth = globalThis.innerHeight = 800;
 globalThis.WaffleLayer = {placed: (node, put) => put()};
@@ -34,7 +37,7 @@ globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () 
 const paged = require("../support/follow.cjs").page(), {jobs} = paged;
 globalThis.WaffleFollowHost.attach(WaffleNavHost);
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
-for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "i18n", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore, J = WaffleJournal;
 U.reset(); J.touch(project); J.sync(project);
 globalThis.document = page; // (the modules above read none)
