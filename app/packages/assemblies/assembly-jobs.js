@@ -261,11 +261,9 @@ globalThis.WaffleAssemblyJobs = (() => {
       connectors.push({id: f.id, name: f.name, at: [Math.round(((x0 + x1) / 2) * 100) / 100, Math.round(((y0 + y1) / 2) * 100) / 100], box: [x0, y0, x1, y1], pads: pads.slice(0, 48)});
     }
     const joints = {};
-    for (const s of stated || []) {
-      if (s?.statement?.kind === "joint" && s.face && Array.isArray(s.statement.states)) {
-        const [opens, at, play] = s.statement.states;
-        joints[s.face] = {opens, at, play};
-      }
+    for (const face of interfaces || []) {
+      const {said} = G.WaffleAssemblyCable.jointFor({chosen: {contacts: contactsView, interfaces}, stated: stated || [], face});
+      if (said) { const [opens, at, play] = said.states; joints[face.id] = {opens, at, play}; }
     }
     return {size: [w, h], outline, mask, connectors, joints};
   }
@@ -344,7 +342,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // {product, variant, edits} -> live preview of speculative connection/cable edits through real WaffleAssembly + WaffleAssemblyCable
     "assembly.preview": ({product, variant, edits}) => {
       const next = {...product};
-      const made = (edits || []).map(e => S().edit(next, e, children));
+      const made = (edits || []).map(e => S().edit(next, e, children, variant));
       const report = S().report(next, children, {variant: variant ?? null});
       const runIds = new Set(), mateIds = new Set(), cableIds = new Set();
       for (const k of made.flatMap(m => m.keys || [])) {
@@ -379,14 +377,14 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.why": ({product, variant, path, object}) => ({steps: tree().why(product, children, {variant, path, object})}),
     // {product} -> what must be released first, and what the release takes up
     "assembly.ladder": ({product}) => tree().ladder(product, children),
-    // {product, edits: [the edits of WaffleAssembly.edit]} -> {label, rows: {row key: row | null}}, which the page applies as one step
-    "assembly.edit": ({product, edits}) => {
-      const next = {...product}, made = edits.map(e => S().edit(next, e, children));
+    // {product, variant: the shown one, edits: [the edits of WaffleAssembly.edit]} -> {label, rows: {row key: row | null}}, which the page applies as one step
+    "assembly.edit": ({product, variant, edits}) => {
+      const next = {...product}, made = edits.map(e => S().edit(next, e, children, variant));
       return {label: made.length === 1 ? made[0].label : "change assembly", rows: Object.fromEntries(made.flatMap(m => m.keys).map(k => [k, next[k] ?? null])), notes: made.flatMap(m => m.notes ?? [])};
     },
-    // {product, edits} -> {complete, changes, added, gone, variants}: what these edits would change, in the base design and in each variant in
-    // which that is something else. Review Update shows it.
-    "assembly.try": ({product, edits}) => S().attempt(product, children, next => { for (const e of edits) S().edit(next, e, children); }),
+    // {product, variant, edits} -> {complete, changes, added, gone, variants, notes?}: what these edits would change as the product is shown, and in the
+    // base design and each variant in which that is something else. Review Update shows it.
+    "assembly.try": ({product, variant, edits}) => S().attempt(product, children, next => edits.map(e => S().edit(next, e, children, variant)), variant),
     // ---- the STEP files a child only refers to
     // {product, use: "shape" | "step" | "release", variant?, options?} -> {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}]}
     "assembly.wanted": ({product, use = "shape", variant, options = {}}) => {
@@ -398,7 +396,8 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.files": input => applyFiles(input),
     // ---- where the boards stand
     "assembly.poses": ({product, variant}) => fit().poses(product, children, {variant}),
-    "assembly.seat": ({product, variant, mate, instance, height}) => fit().seat(product, children, mate, {instance, height, variant}),
+    // -> the edit that puts the board there
+    "assembly.seat": ({product, variant, mate, instance, height}) => fit().seating(product, children, mate, {instance, height, variant}),
     "assembly.proposeJoint": ({product, variant, end}) => fit().proposeJoint(product, children, end, {variant}),
     "assembly.clearance": ({product, variant}) => fit().clearance(product, children, {variant}),
     // {product, child, pcb, variant: of that board}
