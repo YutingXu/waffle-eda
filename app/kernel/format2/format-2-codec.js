@@ -830,7 +830,7 @@ globalThis.WaffleFormat2 = (() => {
     return result;
   }
   function sha256(input) {
-    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("./source-file.js");
+    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("../../kernel/format2/source-file.js");
     // @ts-ignore CommonJS callers may load format-2-model without preloading source-file.js.
     if (!globalThis.WaffleSourceFile && typeof require === "function") require("./source-file.js");
     return globalThis.WaffleSourceFile.sha256(input);
