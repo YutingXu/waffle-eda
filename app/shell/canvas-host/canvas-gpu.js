@@ -29,6 +29,7 @@ globalThis.WaffleCanvasGPU = (() => {
   const CAP_MB = 768, MAX_VIEWS = 6, MAX_LOSSES = 4;
   const TRACK_CHORD_ERROR = .002; // mm of sagitta in GPU centerlines
   const POUR_ALTERNATE_BYTES = 16 * 1048576;
+  const GESTURE_POUR_ERROR_PX = 4; // max chordal error (device px) kept during an active zoom gesture before upgrading
   // Fault injection for renderer tests (globalThis.__waffleGpuFault; reset() after setting it): each
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
   const fault = n => G.__waffleGpuFault === n;
@@ -1682,22 +1683,45 @@ void main(){
   }
   // k: device pixels per mm. A large region fills the 2D path's display LOD rings at this scale
   // (pcb-pours.js lodRingsAt; the stored rings until that level is built), so both renderers draw the
-  // same edges. Keep the previous level for a reversal around the threshold.
-  function pourFan(st, region, k) {
+  // same edges. Keep the previous level for a reversal around the threshold, and during a camera
+  // gesture keep an already-uploaded fan while its chordal error stays within a few device pixels
+  // (settle restores the exact display level once motion stops).
+  function swapPourAlternate(st, region, entry, L) {
+    const alternate = st.pourAlternates.get(region);
+    if (alternate?.level !== L) return null;
+    takePourAlternate(st, region);
+    cachePourAlternate(st, region, entry);
+    st.pours.set(region, {...entry, ...alternate});
+    st.stats.pourCacheHits++;
+    return alternate.fan;
+  }
+  function canReusePourDuringGesture(paint, entry, k) {
+    if (!entry.fan) return false;
+    if (entry.level < 0) return true;
+    const lod = paint?.lod;
+    if (!lod?.enabled) return false;
+    const errPx = lod.errorPx ? lod.errorPx(entry.level, k) : .002 * (2 ** entry.level) * k;
+    return errPx <= Math.max(GESTURE_POUR_ERROR_PX, (lod.tolerance ?? .5) * 8);
+  }
+  function pourFan(st, region, k, deferLod = false) {
     const entry = st.pours.get(region);
-    const paint = G.WafflePourPaint, lod = region.patch ? null : paint?.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
+    const paint = G.WafflePourPaint;
     const same = entry && entry.data === dataKey(region) && entry.count === region.count && entry.patch === region.patch;
+    if (deferLod && same && !region.patch && !fault("pourLodReuse") && canReusePourDuringGesture(paint, entry, k)) {
+      const want = paint?.lod?.levelOf ? paint.lod.levelOf(k, region) : -1;
+      if (entry.level !== want) {
+        const hit = swapPourAlternate(st, region, entry, want);
+        if (hit) return hit;
+        st.pourLodDeferred = true;
+      }
+      return entry.fan;
+    }
+    const lod = region.patch ? null : paint?.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
     if (same && entry.level === L) return entry.fan;
     if (entry) {
       if (same && !region.patch && !fault("pourLodReuse")) {
-        const alternate = st.pourAlternates.get(region);
-        if (alternate?.level === L) {
-          takePourAlternate(st, region);
-          cachePourAlternate(st, region, entry);
-          st.pours.set(region, {...entry, ...alternate});
-          st.stats.pourCacheHits++;
-          return alternate.fan;
-        }
+        const hit = swapPourAlternate(st, region, entry, L);
+        if (hit) return hit;
         cachePourAlternate(st, region, entry);
       } else dropPour(st, region, entry);
     }
@@ -2240,8 +2264,8 @@ void main(){
     st.stats.layerPourPassBuilds = (st.stats.layerPourPassBuilds || 0) + 1;
     return plan.pourPasses;
   }
-  function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined) {
-    st.baseReused = false; st.drawnBaseKey = null;
+  function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined, deferPourLod = moving) {
+    st.baseReused = false; st.drawnBaseKey = null; st.pourLodDeferred = false;
     const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, P = st.prog, sys = PCB.system;
     const kinds = PCB.opacity, layerAlpha = PCB.layerAlpha || (() => 1);
     // The view's device size: the backing can be larger while a pane resizes (place).
@@ -2526,7 +2550,7 @@ void main(){
       gl.colorMask(true, true, true, true); gl.disable(gl.STENCIL_TEST); gl.stencilMask(0xff);
     };
     const pourFill = (r, color, alpha) => {
-      const f = pourFan(st, r, k);
+      const f = pourFan(st, r, k, deferPourLod);
       if (!f) return;
       const pt = fault("pourPatch") ? null : r.patch ? (patches.get(r.patch.id) === r.patch ? r.patch : null) : r.polygon != null ? patches.get(r.polygon) : null;
       if (!pt) { if (!r.patch) fanFill(f, color, alpha); return; }
@@ -2607,7 +2631,7 @@ void main(){
         const A = G.WafflePourAnim?.gpu?.(r, cam, W);
         if (A === false) continue;
         if (!A && st.areaNear && !r.patch && !(r.polygon != null && patches.has(r.polygon))) {
-          const f = pourFan(st, r, k);
+          const f = pourFan(st, r, k, deferPourLod);
           if (f?.evao) { let a = exact.get(ink); if (!a) exact.set(ink, a = {v, fans: []}); a.fans.push(f); continue; }
         }
         if (A) { gl.enable(gl.SCISSOR_TEST); gl.scissor(A.x0, 0, A.x1 - A.x0, H); }
@@ -3472,17 +3496,17 @@ void main(){
       const E = st.exact, list = frame.pours, [cx, cy, scale, flipped, , , dpr] = cam;
       // A completed wheel glide knows its final camera. Other gestures settle after 140 ms of stillness.
       // Present the retained frame first, then prepare the exact one in cancellable steps.
-      let settling = (st.settling || gesture === "wheel-end") && !opts.noReuse, finishingWires = false;
+      let settling = (st.settling || gesture === "wheel-end") && !opts.noReuse, finishingPreview = false;
       st.settling = false;
       if (settling && E && E.cx === cx && E.cy === cy && E.scale === scale && E.width === width && E.height === height) {
         settling = false;
-        finishingWires = !!E.wirePreview;
+        finishingPreview = !!(E.wirePreview || E.pourPreview);
       }
       // An overlay-only repaint can reuse the pending camera. Artwork or visibility changes need a fresh draw.
       const pending = !gesture && !settling && opts.reuseBase && st.settleJob?.at === cam.join() && !opts.noReuse;
       // An overlay-only repaint at rest (e.g. marquee box drag, hover) reuses the exact WebGL board frame
       // whenever st.canvas still holds that settled rest frame and all base inputs are unchanged.
-      if (!gesture && !settling && !st.idle && !st.settleJob && opts.reuseBase && !opts.noReuse && E && !E.wirePreview && E.baseKey &&
+      if (!gesture && !settling && !st.idle && !st.settleJob && opts.reuseBase && !opts.noReuse && E && !E.wirePreview && !E.pourPreview && E.baseKey &&
           st.drawnBaseKey === E.baseKey && E.doc === doc && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
           E.updates === st.stats.updates && E.rev === c.rev && E.pourList === list && E.bw === w && E.bh === h) {
         const bKey = baseFrameKey(st, doc, opts, cam, c, frame, list);
@@ -3498,7 +3522,7 @@ void main(){
       // A moving or settling camera owns these refreshes. Its last completed wide copy is still usable.
       if ((gesture || settling || pending) && (st.wideJob || st.widePrep)) cancelWide(st);
       // A resized pane is such a frame too (the editor's camera-only frame): the view's size can differ from E's.
-      if (!finishingWires && (gesture || settling || pending) && E && E.doc === doc && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
+      if (!finishingPreview && (gesture || settling || pending) && E && E.doc === doc && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
         !opts.noReuse) {
         st.stats.gestureScale = 1;
         const sized = E.width === width && E.height === height;
@@ -3582,24 +3606,26 @@ void main(){
       const showWires = opts.showUnrouted && !opts.transientGeometry;
       const wireStart = stages && showWires ? now() : 0;
       const result = showWires ? I.airwireConnectivity(doc, defs) ?? null : null;
-      // A full artwork redraw during input still uses the moving airwire pass.
-      // At rest the wires return to the exact overlay, even on boards with no text.
-      const wirePreview = !!result?.airwires?.length && gesture === true && !settling && !finishingWires && !opts.noReuse;
+      // A full artwork redraw during input still uses the moving airwire pass and defers pour LOD switches.
+      // At rest both return to their exact representation, even on boards with no text.
+      const gestureActive = gesture === true && !settling && !finishingPreview && !opts.noReuse;
+      const wirePreview = !!result?.airwires?.length && gestureActive;
       const exactWires = wirePreview ? null : result?.airwires, hasWires = !!exactWires?.length;
       const drawStart = stages ? now() : 0;
-      draw(I, st, doc, defs, opts, cam, c, list, result, wirePreview);
+      draw(I, st, doc, defs, opts, cam, c, list, result, wirePreview, gestureActive);
       const drawEnd = stages ? now() : 0;
       if (!memory(I, st, doc)) return false;
       const t2 = now();
       overlay(I, st, doc, defs, opts, cam, V, hasWires ? exactWires : null, frame);
-      const bKey = !wirePreview ? baseFrameKey(st, doc, opts, cam, c, frame, list) : null;
-      st.exact = {doc, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourList: list, baseKey: bKey};
+      const pourPreview = gestureActive && !!st.pourLodDeferred, preview = wirePreview || pourPreview;
+      const bKey = !preview ? baseFrameKey(st, doc, opts, cam, c, frame, list) : null;
+      st.exact = {doc, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourPreview, pourList: list, baseKey: bKey};
       st.drawnBaseKey = bKey;
       st.exactV = V; st.redrawBase = null;
       // The first moving frame replaces the settled wires with WebGL strokes. Starting its
       // overlay afresh keeps the stationary wires out of the scrolling tool pixels.
       st.ovAt = hasWires ? null : [0, 0];
-      if (wirePreview) afterMove(I, st, doc, defs, opts, list, false, gesture);
+      if (preview) afterMove(I, st, doc, defs, opts, list, false, gesture);
       else scheduleWide(I, st, doc, defs, opts, list);
       const t3 = now(), a = st.stats.acc;
       st.stats.last = {update: t1 - t0, gl: t2 - t1, overlay: t3 - t2, scope: ta - t1};
@@ -3665,7 +3691,7 @@ void main(){
     const st = views.get(I), s = st?.stats;
     if (!s) return null;
     const exact = st.exact, [cx, cy, scale, flipped, width, height, dpr] = I.cam();
-    const exactCamera = !!exact && !exact.wirePreview && exact.doc === I.cache?.doc && exact.rev === I.cache?.rev &&
+    const exactCamera = !!exact && !exact.wirePreview && !exact.pourPreview && exact.doc === I.cache?.doc && exact.rev === I.cache?.rev &&
       exact.cx === cx && exact.cy === cy && exact.scale === scale && exact.flipped === flipped &&
       exact.width === width && exact.height === height && exact.dpr === dpr;
     const {pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, wideBuilds,
