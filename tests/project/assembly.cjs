@@ -86,6 +86,7 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
   const one = copy(demo.product), part = S.edit(one, {...accept, instances: [demo.instances.cards[0]]}), owners = load(one, demo.owners);
   assert.equal(part.keys.length, 2);
   assert.deepEqual(S.changes(base, S.report(one, owners)).map(c => c.mate), [demo.mates[0]]);
+  assert.deepEqual(S.edit(copy(demo.product), {...accept, instances: []}).keys, [], "no bay, no change");
   S.edit(one, {...accept, instances: [demo.instances.cards[1]]});
   assert.equal(S.read(one).sources.size, 3, "a second bay on that revision uses the same source");
   // Back again.

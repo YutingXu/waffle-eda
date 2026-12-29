@@ -452,6 +452,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(reviewCheck.hasNotRead, false, "Review Update loaded target revision (no 'has not been read' or 'joined -> unknown')");
     assert.ok(reviewCheck.svgPads > 0, "Review Update draws real contact pads on board silhouettes (svgPads=" + reviewCheck.svgPads + ")");
 
+    // Accept for…, with no board selected, asks for one and writes nothing.
+    {
+      const dlg = page.locator("dialog[open]").last(), stored = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project())), was = await stored();
+      await page.evaluate(() => { const tab = WaffleAssemblyUI.current(); void tab.command("assembly-review-update", [...tab.state.model.sources.values()].find(s => s.name === "Card").id); });
+      await dlg.locator("button", {hasText: "Accept for…"}).click();
+      const boxes = dlg.locator("input[type=checkbox]");
+      for (let i = await boxes.count(); i--;) await boxes.nth(i).uncheck();
+      await dlg.locator("[data-variant=primary]").click();
+      await page.waitForFunction(() => /Select at least one board/.test([...document.querySelectorAll("dialog[open]")].at(-1).textContent));
+      assert.equal(await stored(), was);
+      while (await page.locator("dialog[open]").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(200); }
+    }
+
     // P1.1 & P1.2 & P2.1: Add… menu on simple product, Add Board lists real PCB boards & Copies stepper creates multiple copies, Products stepper updates tab.state.build
     const beforeBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
     await page.locator(".asm .asm-bar button[aria-label='Increase Products']").click();

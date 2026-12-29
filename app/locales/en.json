@@ -261,6 +261,7 @@
   "assembly.dlg.part_qty": "Part quantity",
   "assembly.dlg.parts": "Parts",
   "assembly.dlg.pcb": "PCB",
+  "assembly.dlg.pick_boards": "Select at least one board.",
   "assembly.dlg.pick_contacts": "Include at least one contact.",
   "assembly.dlg.play_beside": "Play beside",
   "assembly.dlg.play_farther": "Play farther",

@@ -830,8 +830,8 @@ globalThis.WaffleAssembly = (() => {
     update_revision(draft, {source, revision, instances}) {
       const row = need(draft.rows.sources, source, "board"), users = [...draft.rows.instances.values()].filter(i => i.source === source);
       for (const id of instances || []) if (!users.some(i => i.id === id)) fail("There is no installed board " + id + " of " + row.name + ".");
-      if (!instances || users.every(i => instances.includes(i.id))) draft.put("assembly", {...row, revision}, source);
-      else {
+      if (!instances || instances.length && users.every(i => instances.includes(i.id))) draft.put("assembly", {...row, revision}, source);
+      else if (instances.length) {
         const {id, ...rest} = row, next = sourceFor(draft, {...rest, revision});
         for (const i of users) if (instances.includes(i.id)) draft.put("assembly", {...i, source: next}, i.id);
       }

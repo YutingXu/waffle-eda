@@ -174,6 +174,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.accept_selected": "Accept for selected boards",
     "assembly.dlg.boards": "Boards",
     "assembly.dlg.accept": "Accept",
+    "assembly.dlg.pick_boards": "Select at least one board.",
     "assembly.dlg.now_rev": "Now {rev}",
     "assembly.dlg.change_to": "Change to",
     "assembly.dlg.used_now": "{rev} (used now)",
@@ -897,7 +898,10 @@ globalThis.WaffleAssemblyDialogs = (() => {
     }
     async function pickSubset() {
       const checks = insts.map(i => K.checkbox(i.name, {checked: pickedInstances.has(i.id), onChange: c => { if (c) pickedInstances.add(i.id); else pickedInstances.delete(i.id); }}));
-      await G.WaffleShell.dialog({title: t("assembly.dlg.accept_selected"), size: "small", body: [K.section(t("assembly.dlg.boards"), {}, ...checks)], actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.accept"), role: "primary", run: d => runChecked(d, () => applyUpdate([...pickedInstances]))}]}).done;
+      await G.WaffleShell.dialog({title: t("assembly.dlg.accept_selected"), size: "small", body: [K.section(t("assembly.dlg.boards"), {}, ...checks)], actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.accept"), role: "primary", run: d => runChecked(d, () => {
+        if (!pickedInstances.size) throw Error(t("assembly.dlg.pick_boards"));
+        return applyUpdate([...pickedInstances]);
+      })}]}).done;
       if (changed) dlg?.close();
       return false;
     }
