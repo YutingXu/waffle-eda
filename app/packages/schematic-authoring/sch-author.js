@@ -107,11 +107,31 @@ globalThis.WaffleSchAuthor = (() => {
     }
     fail(designator + " has no pin " + pin + ".");
   }
+  function wireEndPt(p, doc, x, y, snap) {
+    const g = snap === false ? 0 : snap === true ? doc.grid : A.snapStep(doc);
+    const snapped = [A.snap(x, g), A.snap(y, g)];
+    if (g > 0 && doc.electricalGridOn !== false && globalThis.WaffleDynamicSymbol?.snapEdgeInDoc) {
+      const defs = defsOf(p), hide = globalThis.WaffleSchChannels?.hiddenItems?.(doc);
+      const onContact = doc.items.some(i => {
+        if (hide?.has?.(i)) return false;
+        if (i.kind === "wire") return !A.isImplicitWire?.(i) && i.points?.some((q, n) => A.same(q, snapped) || n > 0 && A.nearSegment(snapped, i.points[n - 1], q) < 1e-4);
+        return A.terminalContacts(i, defs).some(q => A.same(q, snapped));
+      });
+      if (!onContact) {
+        const hit = WaffleDynamicSymbol.snapEdgeInDoc(doc, defs, [x, y], {step: g, tolerance: g * 0.5 + 1e-4, hide});
+        if (hit) return hit.point;
+      } else {
+        const exact = WaffleDynamicSymbol.snapEdgeInDoc(doc, defs, [x, y], {step: g, tolerance: 1e-4, hide});
+        if (exact) return exact.point;
+      }
+    }
+    return snapped;
+  }
   function endpoint(p, doc, e, name) {
     const msg = "Give the wire's " + name + " as {designator, pin} or {x, y}.";
     if (!e || typeof e !== "object") fail(msg);
     if (e.designator != null) return pinAt(p, doc, e.designator, e.pin ?? fail("Name the pin of " + e.designator + ".")).at;
-    return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
+    return num(e.x) && num(e.y) ? wireEndPt(p, doc, e.x, e.y, e.snap) : fail(msg);
   }
   const wireEdit = () => globalThis.WaffleWireEdit;
   function junctions(p, doc, wire) {
@@ -153,7 +173,10 @@ globalThis.WaffleSchAuthor = (() => {
     let pts;
     if (Array.isArray(a.points)) {
       if (a.points.length < 2) fail("A wire needs at least two points.");
-      pts = a.points.map(q => { const [x, y] = pt2(q, "Wire points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });
+      pts = a.points.map((q, idx, list) => {
+        const [x, y] = pt2(q, "Wire points are [x, y] in mm.");
+        return idx === 0 || idx === list.length - 1 ? wireEndPt(p, doc, x, y, a.snap) : snapPt(doc, x, y, a.snap);
+      });
     } else {
       const from = endpoint(p, doc, a.from, "start"), to = endpoint(p, doc, a.to, "end");
       const via = (a.via || []).map(q => { const [x, y] = pt2(q, "via points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });

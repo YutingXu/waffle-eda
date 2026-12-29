@@ -159,6 +159,7 @@
   }
 })();
 
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../app/kernel/trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("../app/kernel/journal/fixed-journal.js");
 globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
@@ -1523,7 +1524,7 @@ globalThis.WaffleHeadless = (() => {
     const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
       (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
     const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
-      removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
+      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
     for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_pcb: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
@@ -2195,7 +2196,7 @@ globalThis.WaffleHeadless = (() => {
     stackup_get: stackupGet, stackup_change: stackupChange, impedance_plan: impedancePlan, net_lengths: netLengths, matched_lengths: matchedLengths, pour,
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
-    ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
+    ...AUTHOR_OPS, notebook_modules:a=>({kinds:WaffleNotebook.contentKinds([project()],{docId:a.document_id,itemId:a.item_id})}),
     list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translate_input: translateInput, translated_text: translatedText, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
@@ -2395,6 +2396,8 @@ globalThis.WaffleHeadless = (() => {
     return out;
   };
   OPS.pdn_analyze = a => need("WafflePDN", "packages/pdn/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
+  OPS.extract_parasitics = a => need("WafflePEEC", "packages/peec/peec.js").headless(a, {project, board, defsOf}); // PEEC Layout Parasitics (R, L, M, SPICE .subckt)
+  OPS.emc_screen = a => need("WaffleEMC", "packages/emc/emc.js").headless(a, {project, board, defsOf}); // EMC Geometric Screening (8 quantitative rules)
   OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
   OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
   OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress
@@ -2650,7 +2653,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       const vm = require("node:vm"), frame = frames(), request = JSON.parse(frame.args[0]);
       const context = vm.createContext({__waffleUUIDSeed: crypto.randomBytes(10).toString("hex")}, {microtaskMode: "afterEvaluate"}),
         limit = request.timeoutMs || 10000, started = Date.now();
-      for (const file of [require.resolve("../app/kernel/journal/fixed-journal.js"), __filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
+      for (const file of [require.resolve("../app/kernel/trace/kernel-host.js"), require.resolve("../app/kernel/journal/fixed-journal.js"), __filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
       context.__header = frame.args[0]; context.__project = frame.args[1];
       (async () => {
         let text = vm.runInContext("WaffleHeadlessScript(__header, __project)", context, {timeout: limit});

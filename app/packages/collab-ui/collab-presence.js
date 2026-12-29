@@ -842,6 +842,9 @@ globalThis.WaffleCollabPresence = (() => {
         // What followed the patch here is shared as well, after the edits the patch belongs to.
         const b = followed?.length && session.r.commit(project, {followed});
         if (b) queueMicrotask(() => publish(session, b, b.related));
+        const touchedDocs = (plan.scopes || []).map(s => typeof s?.doc === "string" ? project.documents.find(d => d.id === s.doc) : s?.doc).filter(Boolean);
+        const drift = fromPeer && touchedDocs.length ? G.WaffleSchChannels?.driftNotes?.(project, null, touchedDocs) || [] : [];
+        if (drift.length) say(drift.join(" "), "warning", 12000);
         rememberCursor(session);
         outcome = "completed";
       } finally {

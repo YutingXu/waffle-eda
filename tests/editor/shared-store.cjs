@@ -4,7 +4,10 @@
 // later, in the order the profile received them, a window with a write still under way keeps its own text until then, and
 // one that is busy hears of nothing and runs no timer until it is done, when either may come first.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const source = new vm.Script(fs.readFileSync(path.join(__dirname, "../../app/shell/prefs-theme-i18n/theme.js"), "utf8"));
+const source = new vm.Script(
+  fs.readFileSync(path.join(__dirname, "../../app/kernel/trace/kernel-host.js"), "utf8") + "\n" +
+  fs.readFileSync(path.join(__dirname, "../../app/shell/prefs-theme-i18n/theme.js"), "utf8")
+);
 const KEY = "atrium.test.shared";
 
 function profile(text, delay = () => 5, timersFirst = () => false) {

@@ -91,9 +91,10 @@ require("../support/async-suite.cjs")(async () => {
     const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
     try {
       delete globalThis.WaffleVariants;
+      WaffleKernelHost.provide("variants", null);
       await assert.rejects(generate(p, set, {date}), /load assembly variants/i);
       assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
-    } finally { globalThis.WaffleVariants = V; }
+    } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
     const run = await release(p, set, {date});
     assert.ok(run.ok);
     for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {
@@ -358,10 +359,12 @@ require("../support/async-suite.cjs")(async () => {
       const checked = R.preflight(p, odb, {odbEnabled:true});
       assert.throws(() => R.releaseSync(p, odb, {date, preflight:checked, odbEnabled:false}), /changed since pre-flight/);
       delete globalThis.WaffleRules;
+      WaffleKernelHost.provide("rulesEngine", null);
       const partial = R.preflight(p, set);
       globalThis.WaffleRules = rules;
+      WaffleKernelHost.provide("rulesEngine", rules);
       assert.throws(() => R.releaseSync(p, set, {date, preflight:partial}), /changed since pre-flight/);
-    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; }
+    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; WaffleKernelHost.provide("rulesEngine", rules); }
   }
 
   // Pre-flight belongs to one reviewed project, job and population.

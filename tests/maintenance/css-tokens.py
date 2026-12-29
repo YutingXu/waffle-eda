@@ -80,7 +80,7 @@ MIN_DELTA_E, MIN_DELTA_E_CVD, MIN_ON_BOARD = 25.0, 25.0, 3.0
 COPPER = ["Top", "Bottom"] + ["Inner %d" % i for i in range(1, 7)]
 CVD_THEMES = {"clearview"}
 HARNESS = r"""
-LOAD(APP + "/shell/prefs-theme-i18n/theme.js"); LOAD(APP + "/shell/prefs-theme-i18n/theme-library.js");
+LOAD(APP + "/kernel/trace/kernel-host.js"); LOAD(APP + "/shell/prefs-theme-i18n/theme.js"); LOAD(APP + "/shell/prefs-theme-i18n/theme-library.js");
 var T = globalThis.WaffleTheme, L = globalThis.WaffleThemes, out = {pairs: L.TEXT, tints: L.TINTS, tintSurfaces: L.TINT_SURFACES, tintAlpha: L.TINT_ALPHA, presets: {}, themes: {}};
 T.PRESET_IDS.forEach(function (id) { out.presets[id] = {tokens: T.tokensFor({...T.DEFAULTS, preset:id, followSystem:false}), base: id, family: T.PRESETS[id].family, hc: id === "hc"}; });
 L.BUILTIN_IDS.forEach(function (id) { var r = L.resolved(id), d = L.get(id).doc;

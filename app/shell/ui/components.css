@@ -113,8 +113,13 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 }
 :is(.ui-chip):not(:has(> *)) {display:inline-block;align-content:center}
 :is(.ui-chip) > :is(.ui-chip-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
+:is(.ui-chip-icon) {flex:none;inline-size:var(--s-12);block-size:var(--s-12);margin-inline-start:calc(-1 * var(--s-2));color:currentColor}
+:is(.ui-chip-thumb) {flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline-start:calc(-1 * var(--s-4));border-radius:var(--r-sm);object-fit:cover;display:block}
+:is(.ui-chip-action) {position:relative;display:inline-flex;align-items:center;align-self:stretch;gap:var(--s-4);min-inline-size:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;line-height:inherit;text-align:start}
+:is(.ui-chip-action):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px;border-radius:var(--r-sm)}
+:is(.ui-chip-action) > :is(.ui-chip-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
 @media (hover:hover) and (pointer:fine) {
-  :where(:root:not([data-pointer=touch])) :is(button.ui-chip,.ui-chip[role=checkbox],.ui-chip[role=option]):hover:not(:disabled,[aria-disabled=true]) {
+  :where(:root:not([data-pointer=touch])) :is(button.ui-chip,.ui-chip[role=checkbox],.ui-chip[role=option],.ui-chip:has(> .ui-chip-action)):hover:not(:disabled,[aria-disabled=true]) {
     background:var(--ui-chip-hover,var(--button-face-hover,var(--hover)))
   }
 }
@@ -127,14 +132,18 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-chip)[data-invalid=true] {border-color:var(--error);color:var(--error)}
 :is(.ui-chip):focus-visible {outline:var(--focus-w) solid var(--accent);outline-offset:1px}
 :is(.ui-chip-remove) {
-  display:inline-grid;place-items:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
+  position:relative;display:inline-grid;place-items:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
   padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--faint);font-size:0;line-height:0;
 }
 :is(.ui-chip-remove)::before {content:"";inline-size:var(--s-12);block-size:var(--s-12);background:currentColor;
   -webkit-mask:var(--icon-close) center/12px no-repeat;mask:var(--icon-close) center/12px no-repeat}
 :is(.ui-chip-remove):hover {background:var(--hover);color:var(--ink)}
+:is(.ui-chip-remove):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:0}
 :is(.ui-chips) {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4);min-inline-size:0}
-@media (any-pointer:coarse) {:is(.ui-chip)::after {content:"";position:absolute;inset:calc(-1 * var(--s-2))}}
+@media (any-pointer:coarse) {
+  :is(button.ui-chip,.ui-chip[role=checkbox],.ui-chip[role=option])::after,
+  :is(.ui-chip-action,.ui-chip-remove)::after {content:"";position:absolute;inset:calc(-1 * var(--s-2))}
+}
 
 /* ---- Badge, count and status dot --------------------------------------------------------------- */
 /* A badge labels state (Draft, Stale, Offline): status ink on its tint, one pill shape and size. */
@@ -1281,6 +1290,20 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-step)[data-state=skipped] {--ui-tone:var(--muted);color:var(--muted)}
 :is(.ui-step)[data-state=failed] {--ui-tone:var(--error)}
 :is(.ui-step) > :is(.ui-step-result) {color:var(--ui-tone);font-size:var(--fs-11);white-space:nowrap}
+:is(.ui-steps):has(> :is(.ui-step)[data-expandable]) > :is(.ui-step):not([data-expandable]) > :is(.ui-row-title) {padding-inline-start:calc(var(--s-12) + var(--s-6))}
+:is(.ui-step)[data-expandable] {align-items:start}
+:is(.ui-step)[data-expandable]::before {line-height:var(--chrome-row-height)}
+:is(.ui-step-disclosure) {grid-column:2 / -1;min-inline-size:0}
+:is(.ui-step-summary) {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:var(--s-6);min-block-size:var(--chrome-row-height);border-radius:var(--r-sm);list-style:none;transition:background-color var(--motion-instant) linear}
+:is(.ui-step-summary)::-webkit-details-marker {display:none}
+@media (hover:hover) and (pointer:fine) {:where(:root:not([data-pointer=touch])) :is(.ui-step-summary):hover {background:var(--hover)}}
+:is(.ui-step-summary):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w));border-radius:var(--r-sm)}
+:is(.ui-step-chevron) {flex:none;inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);transition:transform calc(var(--motion-instant) * var(--motion-move)) linear}
+:is(.ui-step-disclosure)[open] > :is(.ui-step-summary) > :is(.ui-step-chevron) {transform:rotate(90deg)}
+:is(.ui-step-summary) > :is(.ui-step-result) {color:var(--ui-tone);font-size:var(--fs-11);white-space:nowrap}
+:is(.ui-step-detail) {padding:0 0 var(--s-6);min-inline-size:0}
+:is(.ui-step-detail) > .ui-code-block[class] {margin:0;max-block-size:12rem}
+@media (any-pointer:coarse) {:is(.ui-step-summary) {min-block-size:var(--row-h-touch)}}
 
 /* ---- Before and after values (proposals, diffs, macro previews) --------------------------------- */
 :is(.ui-diff) {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-4);min-inline-size:0;font-variant-numeric:tabular-nums}

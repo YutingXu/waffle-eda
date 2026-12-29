@@ -1,0 +1,20 @@
+/* Layout-only rules for Agent Workbench (WaffleToolSurface); every face comes from app/shell/ui/. */
+.agent-workbench {display:flex;flex-direction:column;min-block-size:0}
+.agent-workbench > .ui-tool-content {display:flex;flex-direction:column;min-block-size:0;padding:0;overflow:hidden}
+.agent-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0}
+.agent-workbench > .ui-tool-foot {display:grid;gap:var(--s-6);padding:var(--s-8) var(--s-12);border-block-start:1px solid var(--line)}
+.agent-bar {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-6);padding:var(--s-6) var(--s-12);border-block-end:1px solid var(--line)}
+.agent-bar-group {display:inline-flex;align-items:center;gap:var(--s-4);min-inline-size:0}
+.agent-strip {flex:none}
+.agent-notice {flex:none;padding:var(--s-8) var(--s-12) 0}
+.agent-notice:empty {display:none}
+.agent-body {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;display:grid;align-content:start;gap:var(--s-12);padding:var(--s-8) var(--s-12) var(--s-12)}
+.agent-composer-wrap {display:grid;gap:var(--s-6)}
+.agent-mention-popup {z-index:var(--z-popover);max-block-size:12rem;overflow:auto}
+.agent-chips {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
+.agent-chips:empty {display:none}
+.agent-composer-actions {display:flex;align-items:center;gap:var(--s-6)}
+.agent-proposal-ops {display:grid;gap:var(--s-2)}
+.agent-proposal-op {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-6);min-block-size:var(--chrome-row-height);padding:var(--s-2) var(--s-4)}
+.agent-proposal-actions {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-6);margin-block-start:var(--s-6)}
+.agent-body .ui-list[data-wrap] > .ui-row > .ui-row-text {grid-column:1 / 3}

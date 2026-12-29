@@ -1,16 +1,15 @@
 "use strict";
 if (typeof require === "function") {
+  if (!globalThis.WaffleKernelHost) require("../trace/kernel-host.js");
   if (!globalThis.WaffleResolvedLand) require("./resolved-land.js");
   if (!globalThis.WaffleGeometryCurves) require("./resolved-geometry-curves.js");
   if (!globalThis.WaffleBoardShape) require("./board-shape-core.js");
-  if (!globalThis.WaffleStackup) require("../../packages/pcb-stackup/stackup.js");
-  if (!globalThis.WaffleViaStack) require("../../packages/pcb-stackup/viastack.js");
   if (!globalThis.WaffleSpatial) require("../model/spatial.js");
   if (!globalThis.WafflePolygonOverlay) require("../../shared/geometry-graphics/polygon-overlay.js");
 }
 
 globalThis.WaffleGeometryMaterial = (() => {
-  const G = globalThis, TOL = .001, EPS = 1e-8;
+  const G = globalThis, Host = G.WaffleKernelHost, TOL = .001, EPS = 1e-8;
   const pcb = () => G.WaffleResolvedLand;
   const curves = () => G.WaffleGeometryCurves;
   const line = (a, b) => ({kind: "line", a, b});
@@ -21,7 +20,8 @@ globalThis.WaffleGeometryMaterial = (() => {
   const defsOf = project => new Map((project?.library || []).map(d => [d.id, d]));
 
   function datum(doc, defs) {
-    const S = G.WaffleStackup;
+    const S = Host.get("stackup");
+    if (!S) throw Error("The layer stack is required to resolve board geometry");
     const stored = S.stored(doc), stack = stored || S.derive(doc, defs);
     const valid = doc.stackup == null || !!stored;
     const depths = S.layerDepths(stack), dielectric = depths.filter(p => p.row.type === "Dielectric");
@@ -168,7 +168,8 @@ globalThis.WaffleGeometryMaterial = (() => {
   function visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose) {
     const via = pad.kind === "via", d = pad.drill;
     if (!(d > 0)) return;
-    const PCB = pcb(), VS = G.WaffleViaStack, at = PCB.padCenter(pad, parent);
+    const PCB = pcb(), VS = Host.get("viaStack"), at = PCB.padCenter(pad, parent);
+    if (!VS && via) throw Error("The via structures are required to resolve via bores");
     const plated = via || PCB.padPlated(pad, parent);
     const through = [keys[0], keys.at(-1)];
     const authored = via || plated && WaffleLayers.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;

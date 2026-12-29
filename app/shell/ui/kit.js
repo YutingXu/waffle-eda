@@ -72,22 +72,47 @@ globalThis.WaffleUIKit = (() => {
     if (run) b.addEventListener("click", () => run(b));
     return b;
   }
-  /** A chip. With onToggle it is a toggle (aria-pressed); with onRemove it gets a remove button. */
-  function chip(label, {pressed, onToggle, onRemove, title, invalid} = {}) {
-    const c = el(onToggle ? "button" : "span", "ui-chip");
-    put(c, el("span", "ui-chip-label", label));
+  const SAFE_THUMB_URL = /^(?:data:image\/(?:png|jpeg|webp|gif|svg\+xml);|blob:)/i;
+  /** A chip. With onToggle it is a toggle (aria-pressed); with onRemove it gets a remove button;
+   *  optional icon (sprite id), thumb (safe data:image/ or blob: URL, or Node), onOpen (click action), and doc. */
+  function chip(label, {pressed, onToggle, onRemove, onOpen, icon: iconName, thumb, title, invalid, doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const buttonRoot = !!onToggle || (!!onOpen && !onRemove);
+    const c = el(buttonRoot ? "button" : "span", "ui-chip", null, d);
+    let lead = null;
+    if (thumb) {
+      if (typeof thumb === "string") {
+        if (SAFE_THUMB_URL.test(thumb)) {
+          const img = /** @type {HTMLImageElement} */ (el("img", "ui-chip-thumb", null, d));
+          img.src = thumb; img.alt = ""; img.width = 16; img.height = 16;
+          lead = img;
+        }
+      } else if (thumb?.nodeType) {
+        thumb.classList?.add("ui-chip-thumb");
+        lead = thumb;
+      }
+    } else if (iconName) {
+      lead = icon(iconName, d);
+      lead.classList.add("ui-chip-icon");
+    }
+    // What opens is the chip itself, or a button in it beside the one that removes it.
+    const act = /** @type {HTMLButtonElement} */ (onOpen && !buttonRoot ? el("button", "ui-chip-action", null, d) : c);
+    if (act !== c) c.append(act);
+    if (act.tagName === "BUTTON") act.type = "button";
+    if (onOpen && !onToggle) act.addEventListener("click", () => onOpen(c));
+    if (lead) act.append(lead);
+    act.append(el("span", "ui-chip-label", label, d));
     if (title) c.title = title;
     if (invalid) c.dataset.invalid = "true";
     if (onToggle) {
-      const b = /** @type {HTMLButtonElement} */ (c); b.type = "button";
-      b.setAttribute("aria-pressed", String(!!pressed));
-      b.addEventListener("click", () => {
-        const on = b.getAttribute("aria-pressed") !== "true";
-        b.setAttribute("aria-pressed", String(on)); onToggle(on, b);
+      act.setAttribute("aria-pressed", String(!!pressed));
+      act.addEventListener("click", () => {
+        const on = act.getAttribute("aria-pressed") !== "true";
+        act.setAttribute("aria-pressed", String(on)); onToggle(on, act);
       });
     } else if (pressed) c.classList.add("is-on");
     if (onRemove) {
-      const x = /** @type {HTMLButtonElement} */ (el("button", "ui-chip-remove", "×"));
+      const x = /** @type {HTMLButtonElement} */ (el("button", "ui-chip-remove", "×", d));
       x.type = "button"; x.setAttribute("aria-label", "Remove " + label); x.title = "Remove";
       x.addEventListener("click", event => { event.stopPropagation(); onRemove(c); });
       c.append(x);
@@ -1027,19 +1052,34 @@ globalThis.WaffleUIKit = (() => {
     set(index, count);
     return Object.assign(p, {set, prev, next, position: out, ...(input ? {input} : {})});
   }
-  /** Ordered steps. Each: {title, state: pending|running|done|skipped|failed, result}. */
-  function steps(items) {
-    const ol = el("ol", "ui-steps");
+  /** Ordered steps. Each: {title, state: pending|running|done|skipped|failed, result, detail, open, onToggle}. */
+  function steps(items, {doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const ol = el("ol", "ui-steps", null, d);
     for (const s of items) {
-      const li = el("li", "ui-step"); if (s.state) li.dataset.state = s.state;
-      li.append(el("span", "ui-row-title", s.title), el("span", "ui-step-result", s.result || ""));
+      const li = el("li", "ui-step", null, d); if (s.state) li.dataset.state = s.state;
+      if (s.detail != null) {
+        li.dataset.expandable = "";
+        const details = /** @type {HTMLDetailsElement} */ (el("details", "ui-step-disclosure", null, d));
+        if (s.open) details.open = true;
+        const summary = el("summary", "ui-step-summary", null, d);
+        const chev = icon("chevron", d); chev.classList.add("ui-step-chevron");
+        summary.append(chev, el("span", "ui-row-title", s.title, d), el("span", "ui-step-result", s.result || "", d));
+        const detail = el("div", "ui-step-detail", null, d);
+        detail.append(s.detail?.nodeType ? s.detail : codeBlock(s.detail, {wrap: true, doc: d}));
+        details.append(summary, detail);
+        if (s.onToggle) details.addEventListener("toggle", () => s.onToggle(details.open, details));
+        li.append(details);
+      } else {
+        li.append(el("span", "ui-row-title", s.title, d), el("span", "ui-step-result", s.result || "", d));
+      }
       ol.append(li);
     }
     return ol;
   }
   /** Code or a log: a scrolling block in one soft well, 11 px mono; the surface sets its height. wrap breaks long lines. */
-  function codeBlock(text, {wrap} = {}) {
-    const pre = el("pre", "ui-code-block ui-selectable", [].concat(text).join("\n"));
+  function codeBlock(text, {wrap, doc: targetDoc = doc} = {}) {
+    const pre = el("pre", "ui-code-block ui-selectable", [].concat(text).join("\n"), targetDoc || doc);
     if (wrap) pre.dataset.wrap = "";
     return pre;
   }

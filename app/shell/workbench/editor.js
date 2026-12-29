@@ -437,7 +437,7 @@
     ...(!pcb()&&globalThis.WaffleChannelTabs?WaffleChannelTabs.canvasOptions(navHost,doc()):{})});
   const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
   const touchFree=()=>globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
-  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true});
+  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true,dynamicEdge:!["place","label","sch-place","junction","split-wire"].includes(tool)});
   function nets(d=doc()){return A.sheetNets(project,d,defs,globalThis.WaffleNavHost);}
   function schematicHighlight(d){
     if(!schematicNetHighlight||d.kind!=="schematic")return;
@@ -944,7 +944,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):pending&&pointer?ghostAt(snapAt(pointer)):null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&pending?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:picking?.from&&pointer?boxOf(picking.from,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&pending?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:picking?.from&&pointer?boxOf(picking.from,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint||tool==="route"&&!pcb())&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -2050,8 +2050,13 @@
   function netAt(p) {
     const board=pcb(),opts=lineOpts();
     for(const i of view.query?.(doc(),defs,[p[0]-.001,p[1]-.001,p[0]+.001,p[1]+.001])||doc().items){
-      if(i.kind==="part")for(const pin of A.pins(i,defs.get(i.def),doc().kind)){
-        if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts,doc()))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+      if(opts.hide?.has(i))continue;
+      if(i.kind==="part"){
+        const def=defs.get(i.def);
+        for(const pin of A.pins(i,def,doc().kind)){
+          if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts,doc()))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+        }
+        if(!board&&globalThis.WaffleDynamicSymbol?.onEdge?.(i,def,p))return {hit:true,net:""};
       }
       if(board&&!WaffleCanvas.canContact(i,null,opts,doc()))continue;
       if(["pad","via","junction","netlabel"].includes(i.kind)&&A.same([i.x,i.y],p))return {hit:true,net:i.net||i.text||""};
@@ -2563,7 +2568,7 @@
   const escapeLoading=()=>takeBack()&&!!info("The command that was loading was cancelled.");
   // A handler can also discover a missing dependency after the initial dispatch.
   function lazyRetry(a,name,run){
-    const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
+    const L=globalThis.WaffleLazy;if(!name||!L||L.has(name)||!L.modules?.().includes(name))return false;
     return waitForAction(a,name,run);
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
@@ -3225,7 +3230,7 @@
   }
   function pointerArtwork(){
     return drag||paste||measureStart||keyboardPoint||pending||laid()||
-      useRouter()||picking?.from||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
+      useRouter()||tool==="route"&&!pcb()||picking?.from||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
   function dragHint(routed,follow,d=drag){
@@ -3973,8 +3978,16 @@
     boardGeometry(root=doc(),defaults){return globalThis.WaffleResolvedGeometry?.readEditor(project,root,defaults)??null;},
     async prepareBoardGeometry(root=doc(),defaults){
       if((root?.kind!=="pcb"&&root?.kind!=="panel")||!project.documents.includes(root))return null;
-      const owner=project;
+      const owner=project,session=PS.capture(navHost);
+      const current=()=>session()&&owner.documents.includes(root);
       const geometry=await WaffleLazy.need("WaffleResolvedGeometry");
+      if(!current())return null;
+      await WaffleLazy.need(root.kind==="panel"?["WaffleJournal","WafflePanel"]:"WaffleJournal");
+      if(!current())return null;
+      if(WaffleGeometryReceipts.requiresRuleQuery(owner,root)){
+        await WaffleLazy.need(["WaffleDesignQuery","WaffleQueryExchange"]);
+        if(!current())return null;
+      }
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
@@ -4220,7 +4233,7 @@
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
-  globalThis.WaffleNavHost=navHost;WaffleFollowHost.attach(navHost);
+  globalThis.WaffleNavHost=navHost;WaffleKernelHost.provide("editor",navHost);WaffleFollowHost.attach(navHost);
   globalThis.__waffleCopyNativeDocuments=rows=>{
     const owner=PS.capture(navHost);
     const current=()=>{if(!owner())throw new DOMException("The project changed.","AbortError");};

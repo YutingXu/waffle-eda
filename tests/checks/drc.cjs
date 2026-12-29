@@ -645,9 +645,12 @@ lengths=R.netLengths(board([...items,via("vx","D2",4,2)],{thickness:1.6}),defs);
 close(lengths.get("D2").length,4);close(lengths.get("D2").viaLength,0);assert.equal(lengths.get("D2").vias,1);
 lengths=R.netLengths(board([...items,via("vx","D2",4,2),down("b1","D2",4,2)],{thickness:1.6}),defs,{viaHeights:false});
 close(lengths.get("D2").length,4.4,"via_heights:false leaves the barrel out");
-globalThis.WaffleStackup={thickness:()=>2};
+const mockStackup = {thickness:()=>2};
+globalThis.WaffleStackup=mockStackup;
+const prevStackup = WaffleKernelHost.provide("stackup", mockStackup);
 close(R.netLengths(board([via("v","N",0,0),track("a","N",[[0,0],[1,0]]),down("b","N",0,0,1)],{thickness:1.6}),defs).get("N").length,4,"WaffleStackup.thickness wins over board.thickness");
 delete globalThis.WaffleStackup;
+WaffleKernelHost.provide("stackup", prevStackup);
 const blind={...via("bv","N",0,0),fromLayer:"Top",toLayer:"Inner 1"};
 close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0],[0,1]],.2,"Inner 1"),track("i","X",[[0,0],[1,0]],.2,"Inner 2")],{thickness:1.5}),defs).get("N").viaLength,.5,"blind via spans one of three layer gaps");
 

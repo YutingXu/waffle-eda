@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Native read-only query compiler. Headless modules are resolved on the first real query.
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module !== "undefined" && typeof require === "function") {
@@ -571,6 +572,8 @@ globalThis.WaffleDesignQuery = (() => {
     }
     return plan.authorized() ? [...found.values()].slice(0,4) : [];
   }
-  return Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.WaffleDesignQueryIndex.countSnapshot(source,o),
+  const exported = Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.WaffleDesignQueryIndex.countSnapshot(source,o),
     glob,fold,caseSuggestions,unavailable,scope:R.create,validScope:R.valid});
+  WaffleKernelHost.provide("designQuery", exported);
+  return exported;
 })();

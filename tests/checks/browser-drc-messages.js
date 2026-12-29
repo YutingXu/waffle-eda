@@ -709,8 +709,8 @@ async function run(browser) {
     await messages.locator("button").filter({hasText:/^Report…$/}).waitFor({state:"attached"});
     await page.evaluate(async () => {
       const h = WaffleNavHost, ctx = {doc:h.doc(), project:h.project()};
-      globalThis.WaffleNavHost = null;
-      try {await WaffleEditorWorkflows.checkDRC(ctx);} finally {globalThis.WaffleNavHost = h;}
+      globalThis.WaffleNavHost = null; WaffleKernelHost.provide("editor", null);
+      try {await WaffleEditorWorkflows.checkDRC(ctx);} finally {globalThis.WaffleNavHost = h; WaffleKernelHost.provide("editor", h);}
     });
     assert.match(await messages.locator(".msg-foot").innerText(), /Open a board in the editor/);
     assert.equal(await page.locator("dialog[open]").count(), 0);

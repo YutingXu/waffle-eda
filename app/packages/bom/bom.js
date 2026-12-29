@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Bill of Materials: an Altium-style grouped BOM grid with CSV, Excel, HTML and
 // printed / PDF output (print-report.js). DOM-free: the dialog is bom-ui.js (WaffleBOMUI).
 globalThis.WaffleBOM = (() => {
@@ -996,6 +997,9 @@ globalThis.WaffleBOM = (() => {
   const optimise = (project, options = {}) => optimiser().analyse(project, options);
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);
 
+  WaffleKernelHost.when("model", W => W.registerValidator("bom", {
+    project(p, {normalize}) { if (normalize && p.bomViews != null) p.bomViews.forEach(v => normaliseView(v)); }
+  }), "validator:bom");
   // The dialog (bom-ui.js) also uses localQueryMatches, viewVariant, gridDefaults, sortList, dnpValue and previousMismatchOrder.
   return {collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
     viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,

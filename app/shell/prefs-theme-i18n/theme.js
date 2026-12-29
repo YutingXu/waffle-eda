@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Appearance: colour theme, accent, UI density, UI font size, motion and the canvas
 // palettes. The theme is a data-theme attribute plus a few custom properties on
@@ -800,6 +801,8 @@ globalThis.WafflePref = (() => {
     early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; }, 0); // prefs.js reads what is stored
     return value;
   }
-  return Object.freeze({get, set, envelope, parse, legacyValue});
+  const prefApi = Object.freeze({get, set, envelope, parse, legacyValue});
+  if (!WaffleKernelHost.get("prefs")) WaffleKernelHost.provide("prefs", prefApi);
+  return prefApi;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePref;

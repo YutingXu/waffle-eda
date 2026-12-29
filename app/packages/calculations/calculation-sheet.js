@@ -202,7 +202,7 @@ globalThis.WaffleCalculationSheet = (() => {
         field.tolerance != null ? String(field.tolerance) : defaultTolerance != null ? "±"+defaultTolerance*100+"% (default)" : "Tolerance unknown",
         source?.name] : ["Missing reference", b.name];
       content.append(element("p",fragments.filter(Boolean).join(" · ")));
-      if (field && !field.broken) content.append(button("Go to source",() => G.WaffleNoteFields.follow(host,field)));
+      if (field && !field.broken) content.append(button("Go to source",() => G.WaffleMentions.followField(host,field)));
       title.setAttribute("aria-label","Input " + (field?.label || b.name));
       box.addEventListener("pointerenter",event => {if (event.pointerType === "mouse") box.open = true;});
       box.addEventListener("pointerleave",event => {if (event.pointerType === "mouse" && !box.contains(document.activeElement)) box.open = false;});

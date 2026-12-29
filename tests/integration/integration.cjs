@@ -359,7 +359,7 @@ async function run(){
   node(toggleSelector).click();assert.notEqual(node(toggleSelector).getAttribute("aria-pressed"),overlay);
   action("connectivity");await until(()=>/^Board connectivity · /.test(document.querySelector('dialog[open] h2')?.textContent||""),"board connectivity");
   const search=node('[aria-label="Filter nets or terminals"]');search.value="VIN";search.oninput();
-  const gap=node("dialog[open] .ui-row");
+  await until(()=>document.querySelector("dialog[open] .ui-row"),"the connections are listed");const gap=node("dialog[open] .ui-row");
   assert.match(gap.textContent,/VIN/);assert.match(gap.textContent,/R1/);
   const pinpoint=[...gap.querySelectorAll("button")].find(b=>b.getAttribute("aria-label").includes("R1"));
   assert.ok(pinpoint,"R1 disconnected terminal");pinpoint.click();assert.equal(node('[aria-label="Designator"]').value,"R1");

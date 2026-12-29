@@ -1,8 +1,8 @@
 "use strict";
 // Board shape user interface: the Design › Board shape dialog (define, dimensions, wizard, DXF
-// import and export tabs) and the board inspector section. The geometry is WaffleBoardShape,
-// whose open() and properties() load this file and its editing dependencies on first use through
-// lazy.js when a board-shape control is opened.
+// import and export tabs) and the board inspector section. The geometry is WaffleBoardShape;
+// editor-workflows.js and inspector-host.js load this file and its editing dependencies on first
+// use through lazy.js when a board-shape control is opened.
 globalThis.WaffleBoardShapeUI = (() => {
   const Shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, apply, area, pointAt:at, bounds, contourBounds, current, fromUser, head, holes, line, originPoint, setOrigin, svgPath, toUser} = Shape;

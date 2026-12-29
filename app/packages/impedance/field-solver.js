@@ -979,3 +979,4 @@ function WaffleFieldSolverServe(scope, api) {
 }
 
 globalThis.WaffleFieldSolver = WaffleFieldSolverFactory();
+if (typeof require === "function") require("./field-solver-calls.js");

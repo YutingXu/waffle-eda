@@ -15,7 +15,11 @@ globalThis.WaffleKiCadImport = (() => {
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
-  const axis = v => typeof v === "string" && v.trim() ? Number(v) : NaN;
+  const axis = v => {
+    if (typeof v !== "string" || !v.length) return NaN;
+    const c = v.charCodeAt(0);
+    return (c > 32 && c < 127 || v.trim().length > 0) ? Number(v) : NaN;
+  };
   function requiredPoint(tuple) {
     const x = axis(tuple?.[1]), y = axis(tuple?.[2]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("A KiCad point needs two numeric coordinates.");

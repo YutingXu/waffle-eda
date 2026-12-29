@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // The native projection is an ordinary, movable schematic text frame. All live
 // geometry, field values, local preferences and resolved Review state stay derived.
@@ -395,7 +396,7 @@ globalThis.WaffleMarkup = (() => {
     if(!api?.register || foreignRegistries.has(api))return;
     api.register("inkStroke",foreignStroke);foreignRegistries.add(api);
   }
-  registerNotebook(G.WaffleNotebook);
+  WaffleKernelHost.when("notebook", api => registerNotebook(api), "notebook:markup");
   registerForeign(G.WaffleNotebookForeign);
   return Object.freeze({kind,valid,colours,paint,darkPaper,body,card,stroke,points,maxVertices,rect,reference,locate,localView,saveView,policy,read,draw,drawLeaders,hit,registerNotebook,notebookScene,registerForeign});
 })();

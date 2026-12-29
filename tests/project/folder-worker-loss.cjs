@@ -26,7 +26,7 @@ let live = 0, started = 0, deadly = null;
 const script = WaffleWorkerPool.script;
 WaffleWorkerPool.script = name => {
   const inner = script(name), last = new Map(), ops = new Map();
-  if (name !== "kernel/format2/folder-project-worker.js") return inner;
+  if (name !== "shell/loader-workers/folder-project-worker.js") return inner;
   let ended = false;
   live++; started++;
   const end = () => { if (!ended) { ended = true; live--; return inner.terminate(); } };

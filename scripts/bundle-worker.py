@@ -28,9 +28,9 @@ CAM_OPEN = (
     ".drl", ".xln", ".ncd",
 )
 FOLDER_WORKER = (
-    "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
+    "kernel/trace/kernel-host.js", "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
     "kernel/format2/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
-    "packages/notebook-authoring/notebook-image-format.js", "kernel/records/notebook.js", "kernel/records/table-data.js", "kernel/records/table-format.js",
+    "shared/parsers/notebook-image-format.js", "kernel/records/notebook.js", "kernel/records/table-data.js", "kernel/records/table-format.js",
     "kernel/records/revision-record.js", "kernel/model/revision-store.js", "packages/translator-worker/translator-provenance.js", "shared/encoding-crypto/zip.js", "shell/project-io-staging/project-archive.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
 )
 
@@ -71,14 +71,14 @@ def packaged(scripts, generated=None):
 def drc_files():
     """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses, and the DFM check."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
-    return list(dict.fromkeys(["kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
+    return list(dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
                                "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():
     """The files the refill worker loads (packages/pcb-pours/live-pour-worker.js load, ensureServices). It is no bundle."""
     names = (path.relative_to(APP).as_posix() for _, path in resolve(["polygon-pour"]) if APP in path.parents)
-    return ["kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]
+    return list(dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def design_files():
@@ -100,15 +100,15 @@ def build():
         files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
     # The design's worker (a release, extensions' engine calls) speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["design"] = ["shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]
+    dependencies["design"] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js",
+                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]))
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",
         "translator-worker-modules.js": "// Generated from translator roots and their headless module dependencies.\n"
                                        "globalThis.WaffleTranslatorWorkerModules = " + encoded(dependencies) + ";\n",
     }
-    names = dict.fromkeys(["kernel/journal/fixed-journal.js", *FRAMEWORK, *(file for files in dependencies.values() for file in files), *ADAPTERS])
+    names = dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *FRAMEWORK, *(file for files in dependencies.values() for file in files), *ADAPTERS])
     bootstrap = "globalThis.WaffleEmbeddedTranslatorScripts = {\n" + packaged(names, generated) + "\n};\n"
     bootstrap += (APP / "packages/translator-worker/import-worker.js").read_text(encoding="utf-8")
     generated["worker-source.js"] = ("// Generated by scripts/bundle-worker.py. Edit the individual translator sources.\n"
@@ -122,7 +122,7 @@ def build():
         "globalThis.WaffleFolderCopperWorkerSource = " + source_literal(copper_worker) + ";\n")
     folder_worker = ('"use strict";\nconst packaged = Object.assign({\n' + packaged(FOLDER_WORKER, generated) + "\n}, globalThis.WaffleFolderCopperScripts);\n"
                      "const loaded = new Set(), norm = p => { const o = []; for (const s of p.split('/')) if (s && s !== '.') s === '..' ? o.pop() : o.push(s); return o.join('/'); };\n"
-                     "const cur = ['kernel/format2'];\n"
+                     "const cur = ['shell/loader-workers'];\n"
                      "globalThis.importScripts = (...files) => {\n"
                      "  for (const supplied of files) {\n"
                      "    const file = (supplied.startsWith('./') || supplied.startsWith('../')) ? norm((cur[cur.length - 1] ? cur[cur.length - 1] + '/' : '') + supplied) : norm(supplied);\n"
@@ -133,7 +133,7 @@ def build():
                      "    cur.push(slash >= 0 ? file.slice(0, slash) : '');\n"
                      "    try { packaged[file](); } finally { cur.pop(); }\n"
                      "  }\n"
-                     "};\n" + (APP / "kernel/format2/folder-project-worker.js").read_text(encoding="utf-8"))
+                     "};\n" + (APP / "shell/loader-workers/folder-project-worker.js").read_text(encoding="utf-8"))
     generated["folder-project-worker-source.js"] = (
         "// Generated by scripts/bundle-worker.py. Edit the individual folder worker sources.\n"
         "globalThis.WaffleFolderProjectWorkerSource = " + source_literal(folder_worker) + ";\n")

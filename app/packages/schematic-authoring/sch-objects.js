@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../../kernel/model/sch-semantics.js");
 // Schematic place objects beyond parts, wires, junctions and net labels: power ports,
 // ports, off-sheet connectors, sheet symbols with sheet entries, buses and bus entries,
 // No ERC markers, text frames and notes, images, and the line/rectangle/arc/polygon
@@ -22,12 +24,13 @@
 //   part.parameters {NAME:"value"} (read by the BOM), part.paramShow {NAME:true}
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
 globalThis.WaffleSchObjects = (() => {
-  const A = Waffle;
-  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image", "compilemask", "blanket"]);
+  const A = Waffle, Sem = globalThis.WaffleSchSemantics;
+  const {KINDS, GRID, isFrame, busGroup: group, isBus, busParts, busMembers, busWidth, busKind, busRange, busMalformed,
+    busAlias, busSlots, busNetworks, repeatOf, repeatEntry, entryPort, entryPoint, busEntryEnd, hotspots, netSources} = Sem;
   const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
   const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
   const NOERC_SYMBOLS = ["cross", "thinCross", "triangle", "circle", "checkbox"];
-  const SH = () => globalThis.WaffleSchHarness;
+  const SH = () => WaffleKernelHost.get("harness");
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];
@@ -35,114 +38,9 @@ globalThis.WaffleSchObjects = (() => {
   const INK = {power:"#800000", port:"#800000", portFill:"#ffff80", portText:"#800000", wire:"#000080", bus:"#000080",
     sheet:"#800000", sheetFill:"#f4f1c8", entry:"#800000", entryFill:"#ffff80", noerc:"#ff0000", frame:"#000000",
     note:"#b39d00", noteFill:"#ffffd5", text:"#000080", select:"#00a000"};
-  const FONT = '"Times New Roman", Times, serif', SIZE = 2.032, GRID = 2.54;
+  const FONT = '"Times New Roman", Times, serif', SIZE = 2.032;
   const SCH = () => globalThis.WaffleSchAppearance;
 
-  // ------------------------------------------------------------------ names
-  // Altium bus syntax D[0..7] (also D[7..0]); members D0..D7. KiCad bus groups
-  // USB{DP DM} (or {DP, DM}; members may be vectors) have members USB.DP, USB.DM.
-  const BUS = /^(.*?)\[(\d+)\.\.(\d+)\]$/;
-  // A KiCad bus group -> {prefix, members}, or null. A brace after ~ ^ _ or $ is KiCad's overbar,
-  // superscript, subscript or text variable, part of a name (~{RESET}, PHY{DATA ~{RESET}}).
-  function group(text) {
-    const s = String(text ?? "").trim(), open = [];
-    let at = -1;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === "{") {
-        const markup = i > 0 && "~^_$".includes(s[i - 1]);
-        if (!markup) { if (at >= 0 || open.length) return null; at = i; }
-        open.push(markup);
-      } else if (s[i] === "}" && (!open.length || !open.pop() && i !== s.length - 1)) return null;
-    }
-    if (at < 0 || open.length) return null;
-    const members = [];
-    let name = "", depth = 0;
-    for (const c of s.slice(at + 1, -1) + " ") {
-      depth += c === "{" ? 1 : c === "}" ? -1 : 0;
-      if (!depth && /[\s,]/.test(c)) { if (name) members.push(name); name = ""; } else name += c;
-    }
-    return members.length ? {prefix: s.slice(0, at).trim(), members} : null;
-  }
-  const isBus = text => typeof text === "string" && (BUS.test(text.trim()) || !!group(text));
-  function vector(m) {
-    const a = +m[2], b = +m[3], step = a <= b ? 1 : -1, out = [];
-    if (Math.abs(b - a) > 1023) return [];
-    for (let n = a; ; n += step) {out.push([m[1] + n, n]); if (n === b) break;}
-    return out;
-  }
-  // [[member, key]]: key is the vector index, or a group member's own name.
-  function busParts(text) {
-    const s = String(text || "").trim(), g = group(s), m = BUS.exec(s);
-    if (m && !g) return vector(m);
-    if (!g) return [[s, s]];
-    const pre = g.prefix ? g.prefix + "." : "";
-    return g.members.flatMap(x => {const v = BUS.exec(x); return v ? vector(v).map(([n]) => [pre + n, n]) : [[pre + x, x]];});
-  }
-  const busMembers = text => isBus(text) ? busParts(text).map(p => p[0]) : [String(text || "")];
-  const busWidth = text => isBus(text) ? busParts(text).length : 1;
-  const busKind = text => !isBus(text) ? "" : group(text) ? "group" : "vector";
-  function busRange(text) {
-    const m = BUS.exec(String(text || "").trim());
-    if (!m) return null;
-    const a = +m[2], b = +m[3];
-    if (Math.abs(b - a) > 1023) return null;
-    return {base:m[1], a, b, lo:Math.min(a, b), hi:Math.max(a, b), width:Math.abs(b - a) + 1};
-  }
-  function busMalformed(text) {
-    const s = String(text || "").trim();
-    if (!s || isBus(s) || repeatEntry(s) || /^\s*repeat\s*\(/i.test(s)) return false;
-    return /\[[^\]]*\.\.[^\]]*\]|\[\s*\]|\{\s*\}/.test(s) || s.split("[").length !== s.split("]").length || s.split("{").length !== s.split("}").length;
-  }
-  // Member pairs joined when two differently named buses meet: vectors by index (D[0..7] on DATA[0..15]:
-  // D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
-  function busAlias(a, b) {
-    if (!isBus(a) || !isBus(b) || busKind(a) !== busKind(b)) return [];
-    const other = new Map(busParts(b).map(([n, k]) => [k, n]));
-    return busParts(a).map(([n, k]) => [n, other.get(k)]).filter(([n, m]) => m && m !== n);
-  }
-  // Where each member of a bus sits in it as KiCad counts, in the order of busMembers: a vector's from its
-  // low end (D[4..7] on Q[0..3]: D4 = Q0), a group's by member name. KiCad joins nothing to a vector of one.
-  function busSlots(text) {
-    const range = busRange(text);
-    return range?.width === 1 ? [] : busParts(text).map(([, k]) => range ? k - range.lo : k);
-  }
-  // Buses joined by their vertices, with the bus names on them: net labels, ports, off sheet
-  // connectors and sheet entries that sit on a bus segment. [{names:[{name, item, entry?}], buses}]
-  function busNetworks(doc, {includeUnnamed=false} = {}) {
-    const buses = doc.items.filter(i => i.kind === "bus" && i.points?.length > 1);
-    if (!buses.length) return [];
-    const up = buses.map((_, n) => n), root = n => {while (up[n] !== n) n = up[n] = up[up[n]]; return n;};
-    const on = (p, b) => b.points.some((q, n) => n && A.nearSegment(p, b.points[n - 1], q) < 1e-4);
-    buses.forEach((b, x) => buses.forEach((c, y) => {if (y > x && (b.points.some(p => on(p, c)) || c.points.some(p => on(p, b)))) up[root(y)] = root(x);}));
-    const nets = new Map();
-    const place = (p, name) => {const n = buses.findIndex(b => on(p, b)); if (n < 0) return; const r = root(n); if (!nets.has(r)) nets.set(r, {names:[], buses:buses.filter((_, k) => root(k) === r)}); nets.get(r).names.push(name);};
-    for (const i of doc.items) {
-      if (i.kind === "sheetsymbol") {for (const e of i.entries || []) if (isBus(e.name)) place(entryPoint(i, e), {name:e.name, item:i, entry:e});}
-      else if (["netlabel", "port", "offsheet", "power"].includes(i.kind) && isBus(i.text)) place([i.x, i.y], {name:i.text.trim(), item:i});
-    }
-    if (includeUnnamed) for (let n = 0; n < buses.length; n++) {
-      const r = root(n);
-      if (!nets.has(r)) nets.set(r, {names:[], buses:buses.filter((_, k) => root(k) === r)});
-    }
-    return [...nets.values()];
-  }
-  // Repeat(CH,1,4) on a sheet symbol; Repeat(SIG) on its entries.
-  function repeatOf(symbol) {
-    const m = /^\s*repeat\s*\(\s*([^,()]*?)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*$/i.exec(symbol?.name || "");
-    if (m) return {name:m[1] || "CH", from:+m[2], to:+m[3]};
-    const r = symbol?.repeat;
-    if (r && Number.isInteger(r.from) && Number.isInteger(r.to)) return {name:String(r.name || symbol.name || "CH"), from:r.from, to:r.to};
-    return null;
-  }
-  const repeatEntry = name => /^\s*repeat\s*\(\s*([^()]+?)\s*\)\s*$/i.exec(name || "")?.[1] || null;
-  // The child port an entry meets (Repeat(SIG): SIG).
-  const entryPort = name => repeatEntry(name) || name;
-
-  // ------------------------------------------------------------------ geometry
-  function entryPoint(s, e) {
-    const o = e.offset;
-    return e.side === "right" ? [s.x + s.w, s.y + o] : e.side === "top" ? [s.x + o, s.y] : e.side === "bottom" ? [s.x + o, s.y + s.h] : [s.x, s.y + o];
-  }
   // A sheet symbol or harness connector while an edit or a grip changes its size or its entries. set(change) changes the
   // box as it was at the start, with entries of its own; the lines on it follow and session answers for the nets, as in a move.
   function reshaping(doc, defs, box) {
@@ -161,30 +59,6 @@ globalThis.WaffleSchObjects = (() => {
     }, at => to.get(A.pointKey(at)), true)};
   }
   const entryAngle = side => ({left:0, right:180, top:90, bottom:270})[side] ?? 0;
-  function busEntryEnd(i) {const s = i.size || GRID; return A.world([s, -s], i);}
-  // Connection points, used for snapping, wire termination and connectivity nodes.
-  function hotspots(i) {
-    switch (i.kind) {
-      case "power": case "port": case "offsheet": case "noerc": case "directive": return [[i.x, i.y]];
-      case "busentry": return [[i.x, i.y], busEntryEnd(i)];
-      case "bus": return i.points.map(p => p.slice());
-      case "sheetsymbol": return (i.entries || []).map(e => entryPoint(i, e));
-      case "harnessconnector": case "signalharness": return SH()?.hotspots(i) || [];
-      default: return [];
-    }
-  }
-  // Electrical net identifiers: [point, name]; a blank name is an anonymous node (a sheet
-  // entry, whose id comes third), so wires ending on it join and are not dangling. Used by Waffle.connectivity
-  // and the ERC graph alike, so both see the same nets.
-  function netSources(i) {
-    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
-      if (i.harnessType) return [[[i.x, i.y], ""]];
-      return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
-    }
-    if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), "", e.id]);
-    if (i.kind === "harnessconnector") return SH()?.netSources(i) || [];
-    return [];
-  }
   // A local frame for drawing objects that turn in 90° steps.
   function frame(i) {return {x:i.x, y:i.y, angle:i.kind === "power" ? -(i.direction || 0) * 90 : i.angle || 0};}
   const powerPaint = (i, ink) => ({type:"power", style:POWER[i.style] ?? 2, direction:i.direction || 0, showName:i.showName !== false,
@@ -250,7 +124,6 @@ globalThis.WaffleSchObjects = (() => {
     const label = directiveText(i), stem = 2.0, h = 2.6, w = Math.max(4.5, textWidth(label, SIZE * .82) + 2.4);
     return {label, stem, h, w};
   }
-  const isFrame = i => i?.kind === "textframe" && i.role === "frame";
   const frameBounds = i => [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
   const rectContains = (b, r, eps = 1e-6) => b[0] >= r[0] - eps && b[1] >= r[1] - eps && b[2] <= r[2] + eps && b[3] <= r[3] + eps;
   const ringDist = (ring, pt) => ring.reduce((d, a, k) => Math.min(d, A.nearSegment(pt, a, ring[(k + 1) % ring.length])), Infinity);
@@ -1291,11 +1164,17 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
+  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
+  WaffleKernelHost.provide("schObjects", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("schObjects", {
+    item(i, _d, {invalid, lenient}) { validateItem(i, invalid, lenient); }
+  }), "validator:schObjects");
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("schematicObjects", {frameContents}), "tx:schematicObjects");
+  return exported;
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
   const N = globalThis.WaffleNavCommon;

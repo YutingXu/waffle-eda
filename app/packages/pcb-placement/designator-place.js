@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Automatic designator (silkscreen reference) placement.
 //
 // Model: part.designator = {x, y, angle, height}
@@ -147,5 +148,7 @@ globalThis.WaffleDesignators = (() => {
       (result.shrunk.length ? " (" + result.shrunk.length + " at reduced height)" : "") + A.locks.kept(result.locked) + " in " + result.stats.ms + " ms." + missing);
   }
 
-  return {plan, relayout, apply, placeSelection, label, labelLayer, textShape, paint, readable, metrics, isBottom, textFloor, defaults: DEFAULTS};
+  const exported = {plan, relayout, apply, placeSelection, label, labelLayer, textShape, paint, readable, metrics, isBottom, textFloor, defaults: DEFAULTS};
+  WaffleKernelHost.provide("designators", exported);
+  return exported;
 })();

@@ -20,7 +20,7 @@ function storage(init = {}) {
 // Each module runs in its own context with its own storage, as it would in a fresh profile.
 function load(files, extra = {}) {
   const ctx = vm.createContext({console, setTimeout: () => 0, clearTimeout: () => {}, ...extra});
-  for (const f of files) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(APP, f), "utf8"), ctx);
+  for (const f of ["kernel-host.js", ...files]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(APP, f), "utf8"), ctx);
   return ctx;
 }
 
@@ -120,7 +120,7 @@ function load(files, extra = {}) {
   // The key carries the version, so a newer Waffle's history (another key) is never overwritten.
   const local = storage({"atrium.clipboard.v1": fixture("clip-history-v1.json"), "atrium.clipboard.v2": "{\"from\":\"a newer Waffle\"}"});
   const {webcrypto} = require("node:crypto");
-  const ctx = load(["theme.js", "uuid-v7.js", "model.js", "parts.js", "edit-selection.js", "selection-clipboard.js", "clip-history.js"],
+  const ctx = load(["theme.js", "geometry.js", "uuid-v7.js", "sch-semantics.js", "model.js", "parts.js", "edit-selection.js", "selection-clipboard.js", "clip-history.js"],
     {localStorage: local, document: {querySelector: () => null, addEventListener: () => {}}, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}});
   const H = ctx.WaffleClipHistory;
   assert.equal(H.restore(), 1, "a pinned version 1 entry is restored");

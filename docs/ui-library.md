@@ -107,7 +107,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 - **Use** for a toolbar, heading or row action with a well-known icon from the `index.html` icon bank. New symbols follow [Icons](design-system.md#icons). `locate` (a crosshair) shows an object on the board; `book` shows it in the library.
 - **Markup** `<button class="ui-icon-button" aria-label="Add" title="Add"><svg class="icon"><use href="#i-plus"/></svg></button>`, or `K.iconButton(name, label, {size, run, pressed})`.
 - **States** hover (soft fill, mouse and pen only), `aria-pressed`/`aria-expanded` (selection fill), `disabled`, keyboard focus. Sizes are `sm` 20, `md` 24 and `lg` 28 px. The icon stays 16 px.
-- **Keyline** every icon in the bank draws with the same 1.6 stroke on the 24-unit grid and fits one optical size: about 16 units for square shapes (the geometry inside 4–20), at most 18 along the long side of a wide or tall shape, and 14 for open strokes such as plus, grid and the chevron (close stays 12). Scale a new icon to the keyline by its coordinates, never with a transform, so the stroke stays 1.6. The gallery's Icon set shows them side by side.
+- **Keyline** every icon in the bank draws with the same 1.6 stroke on the 24-unit grid and fits one optical size: about 16 units for square shapes (the geometry inside 4–20), at most 18 along the long side of a wide or tall shape, and 14 for open strokes such as plus, grid and the chevron (close stays 12). Scale a new icon to the keyline by its coordinates, never with a transform, so the stroke stays 1.6. The gallery's Icon set shows them side by side. Recent additions for the Agent Workbench: `#i-snip`, `#i-paperclip`, `#i-stop`, `#i-agent`.
 - **Tokens** `--ink` (one icon ink, as in the Projects panel), `--button-face-hover`, `--button-face-pressed`, `--selection`, `--chrome-control-radius`.
 - **Do** give every icon button a label. The label also supplies the tooltip. **Don't** use a text glyph (×, ⋯, ▸) as the icon. Close buttons use `.ui-close`.
 - The older `.tool` class (extension tools and other canvas chrome) has the same 24 px size and 6 px radius and the same hover fill, `--button-face-hover`. The canvas Active Bar keeps its own 28 px tools and takes that hover fill too.
@@ -251,7 +251,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 ![Chips](ui-library/chip.png)
 
 - **Use** for filter toggles, scope tokens and selected values in a query or picker.
-- **Markup** toggle: `<button class="ui-chip" aria-pressed="false">Wires</button>`. Token: `<span class="ui-chip"><span class="ui-chip-label">net:GND</span><button class="ui-chip-remove" aria-label="Remove net:GND">×</button></span>`. Group: `.ui-chips`. `K.chip(label, {pressed, onToggle, onRemove, invalid})`.
+- **Markup** toggle: `<button class="ui-chip" aria-pressed="false">Wires</button>`. Token: `<span class="ui-chip"><span class="ui-chip-label">net:GND</span><button class="ui-chip-remove" aria-label="Remove net:GND">×</button></span>`. Group: `.ui-chips`. `K.chip(label, {pressed, onToggle, onRemove, onOpen, icon, thumb, invalid, doc})`. Pass `icon` (sprite id) or `thumb` (safe `data:image/` or `blob:` URL, or node) for a 12 px icon (`.ui-chip-icon`) or 16 px thumbnail (`.ui-chip-thumb`) inside the 22 px chip without changing its height; pass `onOpen` to make a token chip interactive (`.ui-chip-action` when combined with `onRemove`).
 - **States** off (hairline `--line`, `--muted` text), on (`--raised` fill, no border, ink), hover (mouse and pen, soft fill for either toggle state), `disabled`, `data-invalid` (`--error`), keyboard focus (2 px accent outline). On touch the hit area grows by 2 px on each side.
 - **Size** `--chrome-pill-height` (22 px), `--chrome-control-radius`, `--fs-11`, `--fw-medium`.
 - **Don't** use pill chips, accent fills or tinted chips. A status label is a badge, not a chip.
@@ -596,7 +596,7 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Steps](ui-library/steps.png)
 
 - **Use** for an ordered list of work, such as macro steps, job stages or replay.
-- **Markup** `ol.ui-steps > li.ui-step[data-state=pending|running|done|skipped|failed]` with a title and a `.ui-step-result`. `K.steps(items)`.
+- **Markup** `ol.ui-steps > li.ui-step[data-state=pending|running|done|skipped|failed]` with a title and a `.ui-step-result`. `K.steps(items, {doc})`. When an item passes `detail` (string, string array, or node), the step renders `li.ui-step[data-expandable]` with a collapsible `<details class="ui-step-disclosure">` (`summary.ui-step-summary` + `.ui-step-detail` holding a bounded `K.codeBlock` by default; `open` and `onToggle` control disclosure state). In mixed lists, plain step titles align on the same vertical axis as expandable step titles, and the chevron respects reduced motion (`--motion-move`).
 
 <a id="diff"></a>
 ### Before and after

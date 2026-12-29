@@ -109,7 +109,8 @@ STATEFUL = {
 }
 # Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",
-                   "board-properties": "a double-click on the object (editor.js)"}
+                   "board-properties": "a double-click on the object (editor.js)",
+                   "agent-mode-toggle": "the EDA / Agent switch in the Agent panel (ai-ui.js)"}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour properties…": "the pour's properties dialog"}

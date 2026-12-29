@@ -1,10 +1,12 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./resolved-land.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 
 // Solder-mask openings have a physical face and an authored policy. Every
 // consumer settles that policy against the Gerber output settings, else DEFAULTS.
 globalThis.WaffleMaskOpenings = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const FACES = Object.freeze(["Top", "Bottom"]);
   const DEFAULTS = Object.freeze({maskExpansion:.1016,pasteExpansion:0,tentVias:true,overrideExpansions:false});
 
@@ -35,7 +37,7 @@ globalThis.WaffleMaskOpenings = (() => {
     return {...g,angle,...(mirror&&g.poly?{poly:g.poly.map(([x,y])=>[-x,y])}:null)};
   }
   function rulesFor(board, project, kind = "solder") {
-    const R = globalThis.WaffleRules;
+    const R = Host.get("rulesEngine");
     if (!R?.maskRuleResolver) return null;
     const stored = project?.rules || board?.rules ? R.stored(board, project) : null;
     // The rule engine synthesizes its generic mask default for a v1 or
@@ -63,7 +65,7 @@ globalThis.WaffleMaskOpenings = (() => {
 
   function via(item, parent, face, rules, span) {
     const side = sideOf(face);
-    const VS = globalThis.WaffleViaStack, diameter = item.diameter || item.w;
+    const VS = Host.get("viaStack"), diameter = item.diameter || item.w;
     if (!(diameter > 0)) return null;
     const [from, to] = span || VS?.spanOf(item) || [item.fromLayer || "Top", item.toLayer || "Bottom"];
     if (from !== face && to !== face) return null;
@@ -145,7 +147,7 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   function rulesForView(doc,project){
-    return {mask:rulesFor(doc,project),paste:globalThis.WaffleRules?.expansionResolver?.(doc,"paste",{project})};
+    return {mask:rulesFor(doc,project),paste:Host.get("rulesEngine")?.expansionResolver?.(doc,"paste",{project})};
   }
 
   function collect({item,doc,project,defs,defaults,layers,landRules,emit,nominal}){

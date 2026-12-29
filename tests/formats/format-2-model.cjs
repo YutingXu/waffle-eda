@@ -453,13 +453,13 @@ async function main() {
     const read = path => members.get(path), readBatch = paths => paths.map(read);
     const verifyModel = bytes => bytes;
     const expected = await C.verify(root.manifest,read,{readBatch,verifyModel});
-    const sidecars = globalThis.WaffleImportSidecars;
+    const sha256Mod = globalThis.WaffleSHA256;
     const descriptor = Object.getOwnPropertyDescriptor(globalThis,"crypto");
     if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis,"crypto",{value:{subtle:{}},configurable:true});
-    const sha = globalThis.crypto.subtle.digest ? sidecars.sha : async value => F.sha256(value);
+    const sha = globalThis.crypto.subtle.digest ? sha256Mod.bytesAsync : async value => F.sha256(value);
     try {
       let calls = 0;
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         calls++; return sha(value);
       }};
       const options = {readBatch,verifyModel,accelerateDigests:true};
@@ -474,18 +474,18 @@ async function main() {
       assert.deepEqual(await C.verify(root.manifest,read,{...options,readBatch:verifiedModels,proveModels:true,
         verifyModel(){throw Error("Native model proof should leave the model payload in the host");}}),expected);
       assert.equal(calls,2);
-      globalThis.WaffleImportSidecars = {...sidecars, async sha() {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync() {
         calls++; throw Error("Web Crypto unavailable");
       }};
       assert.deepEqual(await C.verify(root.manifest,read,options),expected);
       assert.equal(calls,3);
       const controller = new AbortController();
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         controller.abort(Error("Cancelled during digest")); return sha(value);
       }};
       await assert.rejects(C.verify(root.manifest,read,{...options,signal:controller.signal}), /Cancelled during digest/);
     } finally {
-      globalThis.WaffleImportSidecars = sidecars;
+      globalThis.WaffleSHA256 = sha256Mod;
       if (descriptor) Object.defineProperty(globalThis,"crypto",descriptor);
       else delete globalThis.crypto;
     }
@@ -731,6 +731,85 @@ async function main() {
       model("climb", "${KICAD8_3DMODEL_DIR}/../secret/tray.step"), model("home", "${HOME}/clients/secret/tray.step")]);
     M.quantize(project);
     assert.deepEqual(project.library.map(d => d.footprint.model3d.file), [kicad, kicad, "tray.step", "tray.step", "tray.step", "tray.step"]);
+  }
+  {
+    // quantize() must handle items whose saved order sorts differently from doc.items after a matching prefix.
+    const doc = Waffle.sheet("pcb", "Reorder");
+    doc.items = [
+      {kind: "track", id: "t-a", order: "a", layer: "Top", width: 0.25, points: [[0, 0], [1, 0]]},
+      {kind: "track", id: "t-c", order: "c", layer: "Top", width: 0.25, points: [[0, 2], [1, 2]]},
+      {kind: "track", id: "t-b", order: "b", layer: "Top", width: 0.25, points: [[0, 1], [1, 1]]},
+    ];
+    const project = Waffle.project("Reorder");
+    project.documents = [doc];
+    M.quantize(project);
+    assert.deepEqual(project.documents[0].items.map(i => i.id), ["t-a", "t-c", "t-b"]);
+    assert.deepEqual(project.documents[0].items.map(i => i.points[0][1]), [0, 2, 1]);
+  }
+  {
+    // In-place quantize() matches full save-and-reopen across off-grid lengths, clockwise angles,
+    // arcs, negative zero, lone surrogates, exotic x-/$literal fields, and library pins/pads (both on- and off-grid).
+    const doc = Waffle.sheet("pcb", "Parity");
+    doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+    doc.items = [
+      {kind: "track", id: "t-off", layer: "Top", net: "N1", width: 0.2500004, points: [[1.1111116, -0], [5.5, 2.2222227]]},
+      {kind: "track", id: "t-arc", layer: "Top", width: 0.2, points: [[0, 0], [2, 0]], arc: {kind: "arc", c: [1, 0], r: 1.0000004, start: 0, end: 180, ccw: true}},
+      {kind: "part", id: "p-1", def: "d-on", ref: "R1", value: "bad\ud800val", x: 10.1234567, y: 8.5, angle: -90, kicadSourceId: "src-1"},
+      {kind: "graphic", id: "g-ext", layer: "Silk", width: 0.1, points: [[0, 0], [1, 1]], "x-note": "hi\udc00"},
+      {kind: "label", id: "l-lit", layer: "Silk", x: 3, y: 4, text: "ok", extra: {$literal: 7}},
+    ];
+    const libOn = {id: "d-on", name: "R_0603", symbol: {pins: [{number: "1", x: -2.54, y: 0}], shapes: []},
+      footprint: {name: "R_0603", pads: [{number: "1", x: -0.75, y: 0, w: 0.8, h: 0.9, layer: "Top"}], shapes: [{kind: "path", layer: "Silk", width: 0.12, points: [[-1, -1], [1, 1]]}]}};
+    const libOff = {id: "d-off", name: "OffGrid", symbol: {pins: [{number: "1", x: 0.1234567, y: 0}], shapes: []},
+      footprint: {name: "OffGrid", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []}};
+    const project = Waffle.project("Parity", [libOn, libOff]);
+    project.documents = [doc];
+    const repairsBefore = F.textRepairs();
+    const exactBlock = M.quantize(project);
+    assert.equal(F.textRepairs() - repairsBefore, 2, "both lone surrogates repaired and counted");
+    assert.ok(exactBlock && exactBlock.startsWith("x1:"), "exact values block captured off-grid residuals");
+    const qdoc = project.documents[0];
+    assert.equal(qdoc.items[0].width, 0.25);
+    assert.ok(Object.is(qdoc.items[0].points[0][1], 0), "-0 normalized to +0");
+    assert.equal(qdoc.items[2].angle, 270, "clockwise angle normalized to [0, 360)");
+    assert.equal(qdoc.items[2].value, "bad\ufffdval");
+    assert.equal(qdoc.items[2].kicadSourceId, "src-1", "source field preserved");
+    assert.equal(qdoc.items[3]["x-note"], "hi\ufffd");
+    assert.deepEqual(qdoc.items[4].extra, {$literal: 7});
+    assert.ok(project.library[0].symbol.pins[0].nativeId && project.library[0].symbol.pins[0].nativeIdOwner === "d-on");
+    assert.ok(project.library[0].footprint.pads[0].nativeId && project.library[0].footprint.pads[0].nativeIdOwner === "d-on");
+    assert.ok(project.library[1].symbol.pins[0].nativeId && project.library[1].symbol.pins[0].x === 0.123457);
+    // Saving the quantized project must produce zero new residuals.
+    const saved = M.fromEditor(project);
+    assert.equal(saved.residuals.length, 0, "saving a quantized project drops zero additional precision");
+  }
+  {
+    // Adversarial edge cases for quantizeLibraryInPlace and non-key layer normalization:
+    // 1. definition.name lone surrogate repaired and counted
+    // 2. pin nativeId colliding with a board item ID is reallocated from the project pool
+    // 3. non-key layer names normalize without injecting layerSpellings onto fresh objects
+    // 4. non-array member list values (e.g. symbol.pins string) fall back and repair cleanly
+    // 5. non-HTTP sourceUrl/licenceUrl values are not repaired or counted
+    const doc = Waffle.sheet("pcb", "Edge");
+    doc.items = [{kind: "track", id: "shared-id-1", layer: "Top Layer", width: 0.25, points: [[0, 0], [5, 0]]}];
+    const lib1 = {id: "d-edge-1", name: "Cap\ud800_0603",
+      source: {sourceUrl: "file:///bad\ud800path", credit: "ok"},
+      symbol: {pins: [{number: "1", x: 0, y: 0, nativeId: "shared-id-1", nativeIdOwner: "d-edge-1"}], shapes: []},
+      footprint: {name: "C", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top Layer"}], shapes: []}};
+    const lib2 = {id: "d-edge-2", name: "NonArrayPins", symbol: {pins: "bad\ud800"}, footprint: {name: "F", pads: [], shapes: []}};
+    const project = Waffle.project("Edge", [lib1, lib2]);
+    project.documents = [doc];
+    const repairsBefore = F.textRepairs();
+    M.quantize(project);
+    assert.equal(F.textRepairs() - repairsBefore, 2, "definition.name + non-array symbol.pins repaired; non-HTTP sourceUrl skipped");
+    assert.equal(project.library[0].name, "Cap\ufffd_0603");
+    assert.equal(project.library[0].source.sourceUrl, "file:///bad\ud800path");
+    assert.notEqual(project.library[0].symbol.pins[0].nativeId, "shared-id-1", "colliding nativeId reallocated");
+    assert.equal(project.library[0].footprint.pads[0].layer, "Top");
+    assert.equal(project.library[0].layerSpellings, undefined, "no layerSpellings injected on library");
+    assert.equal(project.documents[0].items[0].layer, "Top");
+    assert.equal(project.documents[0].layerSpellings, undefined, "no layerSpellings injected on board");
+    assert.equal(project.library[1].symbol.pins, "bad\ufffd");
   }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }

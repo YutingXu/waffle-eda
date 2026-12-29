@@ -1,8 +1,9 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Editing and canvas input are optional. Saved and printed notes use the same
 // world-coordinate layout without installing this controller.
 globalThis.WaffleRichText = (() => {
-  const N=globalThis.WaffleNotebook, Fields=globalThis.WaffleNoteFields, view=globalThis.WaffleRichTextView;
+  const N=globalThis.WaffleNotebook, view=globalThis.WaffleRichTextView;
   const hit=view.hit;
   async function insert(request,style="paragraph") {
     const ctx=request.context || request,host=ctx.host || globalThis.WaffleNavHost,doc=host?.doc?.(),pt=ctx.point || [0,0];
@@ -39,7 +40,7 @@ globalThis.WaffleRichText = (() => {
     if(!item?.richText)return;
     const target=hit(host.project(),host.doc(),item,pt);
     if(target?.check!=null && e.type==="click") toggle(host,item,target.check);
-    else if((e.ctrlKey || e.metaKey) && target?.field) Fields.follow(host,target.field);
+    else if((e.ctrlKey || e.metaKey) && target?.field) { const m = WaffleKernelHost.get("mentions"); if (!m || !m.followField(host,target.field)) return; }
     else if(!(e.ctrlKey || e.metaKey) || !followLink(host,target)) return;
     e.preventDefault();e.stopImmediatePropagation();
   }
@@ -48,7 +49,7 @@ globalThis.WaffleRichText = (() => {
     if(!i?.richText || detail.canvas!==h?.canvas?.() || detail.docId!==h.currentId() || detail.tool!=="select") return false;
     const t=hit(h.project(),h.doc(),i,detail.world || detail.point);
     if(t?.check!=null)return toggle(h,i,t.check);
-    if(t?.field) return Fields.follow(h,t.field);
+    if(t?.field) { const m = WaffleKernelHost.get("mentions"); return m ? m.followField(h,t.field) : false; }
     return followLink(h,t);
   }
   globalThis.document?.addEventListener?.("waffle-canvas-tap",e=>{if(tap(e.detail))e.preventDefault();});

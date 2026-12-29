@@ -38,7 +38,7 @@ globalThis.WaffleLazy = (() => {
     WaffleNotebook: {scripts:["kernel/records/notebook.js"],deps:["WaffleNoteFields","WaffleLinkRecord","WaffleMentions"]},
     WaffleNotebookFonts: {scripts:["packages/notebook-authoring/notebook-fonts/faces.js","packages/notebook-authoring/notebook-fonts.js"],deps:["WaffleBase64"]},
     WaffleRichTextView: {scripts:["packages/notebook-authoring/rich-text-view.js"],deps:["WaffleNotebookFonts","WaffleNoteFields","WaffleMentions"]},
-    WaffleRichText: {scripts:["packages/notebook-authoring/rich-text.js"],deps:["WaffleNotebook","WaffleRichTextView"]},
+    WaffleRichText: {scripts:["packages/notebook-authoring/rich-text.js"],deps:["WaffleNotebook","WaffleRichTextView","WaffleMentions"]},
     WaffleRichTextEditor: {scripts:["packages/notebook-authoring/rich-text-editor.js"],css:["packages/notebook-authoring/rich-text-editor.css"],deps:["WaffleLayer","WaffleRichText","WaffleMentions"]},
     WaffleWireEdit: {scripts: ["packages/schematic-authoring/wire-edit.js"]}, WaffleSchCurves: {scripts: ["packages/schematic-authoring/sch-curves.js"]},
     WaffleSchClusters: {scripts: ["packages/schematic-authoring/sch-clusters.js"], deps: ["WaffleNetIntent"]},
@@ -113,7 +113,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSchObjectTools: {scripts: ["packages/schematic-authoring/sch-object-tools.js"]},
     WaffleNotebookImages: {scripts:["packages/notebook-authoring/notebook-images.js"]},
     WaffleNotebookForeign: {scripts:["packages/notebook-authoring/notebook-foreign.js"],deps:["WaffleNotebookImages","WaffleSchNoteMarkup"]},
-    WaffleNotebookMedia: {scripts:["packages/notebook-authoring/notebook-image-format.js","packages/notebook-authoring/notebook-media.js"], deps:["WaffleBase64","WaffleWorkerPool"]},
+    WaffleNotebookMedia: {scripts:["shared/parsers/notebook-image-format.js","packages/notebook-authoring/notebook-media.js"], deps:["WaffleBase64","WaffleWorkerPool","WaffleXML"]},
     WaffleDatasheetWorkerSource: {scripts:["datasheet-worker-source.js"]},
     WaffleDatasheets: {scripts:["packages/datasheets/datasheets.js"], deps:["WaffleDatasheetRecord"]},
     WaffleDocsFamily: {scripts:["shell/navigation/docs-family.js"], css:["shell/navigation/docs-family.css"], deps:["WaffleHistoryArtwork"]},
@@ -356,6 +356,10 @@ globalThis.WaffleLazy = (() => {
     WaffleWindowWorkspace: {scripts: ["shell/project-io-staging/window-workspace.js"]},
     WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
     WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit", "WafflePCBEdit", "WaffleSchPlace"]},
+    WaffleIntelUI: {scripts: ["shell/workbench/workspace-tools.js"], css: ["shell/workbench/workspace-tools.css"], deps: ["WaffleQueryPresentation"]},
+    WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"]},
+    WaffleAgentBridge: {scripts: ["packages/ai-assistant/agent-mcp-bridge.js"], deps: ["WaffleProposal"]},
+    WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleAgentOverlay", "WaffleAgentBridge"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-footprint.js", "packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleKiCadRecords", "WaffleKiCadCopper", "WaffleSexpr", "WaffleSchematicOutput", "WaffleDesignQueryParser", "WaffleRules", "WaffleMaskOpenings", "WafflePCBDraw", "WaffleZip", "WafflePCBTextRich", "WafflePolygonPour"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
@@ -399,7 +403,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculations: {scripts: ["packages/calculations/calculations.js"], deps: ["WaffleCalculationDesign", "WaffleCalculationActions", "WaffleWorkerPool"]},
     WaffleCalculationDisplay: {scripts: ["packages/calculations/calculation-display.js"], deps: ["WaffleCalculationRecords"]},
     WaffleCalculationSheet: {scripts: ["packages/calculations/calculation-sheet.js"], css: ["packages/calculations/calculation-sheet.css"],
-      deps: ["WaffleCalculations", "WaffleCalculationDisplay", "WaffleRules"]},
+      deps: ["WaffleCalculations", "WaffleCalculationDisplay", "WaffleRules", "WaffleMentions"]},
     WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WaffleBoardEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
@@ -529,7 +533,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleDesignSession", {scripts: ["shell/project-io-staging/design-copy.js", "shell/project-io-staging/design-session.js"], deps: ["WaffleJobHost", "WaffleTranslatorClient", "WaffleJournal", "WaffleRules", "WaffleSignals"]});
   // The engine calls of WaffleAPI: what each package registers, and their worker.
   register("WaffleAPICalls", {scripts: ["kernel/runtime/api-calls.js", ...["drc/drc", "erc/erc", "bom/bom", "annotate/annotate", "connectivity/connectivity", "fab-outputs/output", "pcb-routing/length",
-    "pcb-stackup/stackup", "pcb-pours/pour", "pcb-autorouter/autorouter", "pcb-placement/plan", "si/channel"].map(name => "packages/" + name + "-calls.js")], deps: ["WaffleJobs"]});
+    "pcb-stackup/stackup", "pcb-pours/pour", "pcb-autorouter/autorouter", "pcb-placement/plan", "si/channel", "slides-views/slides", "impedance/field-solver"].map(name => "packages/" + name + "-calls.js")], deps: ["WaffleJobs"]});
   register("WaffleExtensionTurns", {scripts: ["shell/extension-host/turns.js"], deps: []});
   register("WaffleEngineCalls", {scripts: ["shell/extension-host/engine-calls.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
   register("WaffleExtensionJobs", {scripts: ["shell/extension-host/extension-jobs.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
@@ -537,6 +541,10 @@ globalThis.WaffleLazy = (() => {
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleLandContours", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
   register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleJobHost", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
+  register("WafflePEEC", {scripts: ["packages/peec/peec.js"], deps: ["WaffleCopperSolver", "WaffleStackup"]});
+  register("WafflePEECView", {scripts: ["packages/peec/peec-view.js"], css: ["shell/ui/analysis-panels.css", "packages/peec/peec.css"], deps: ["WafflePEEC", "WaffleUIKit"]}, ["peec-parasitics"]);
+  register("WaffleEMC", {scripts: ["packages/emc/emc.js"], deps: ["WaffleStackup", "WaffleNetIntent", "WaffleRules", "WaffleBoardShapeAuthoring", "WafflePCBPours"]});
+  register("WaffleEMCView", {scripts: ["packages/emc/emc-view.js"], css: ["shell/ui/analysis-panels.css", "packages/emc/emc.css"], deps: ["WaffleEMC", "WaffleFindings", "WaffleMessages", "WaffleUIKit"]}, ["emc-screen"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
   register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});
@@ -713,6 +721,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePinSwap"], "pin-swap", "gate-swap", "swap-optimise");
   on(["WafflePanel"], "panelize");
   on(["WaffleAI"], "mcp");
+  on(["WaffleAskUI"], "agent-toggle", "agent-mode-toggle");
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
   on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQueryView"], "rules", "import-rules");

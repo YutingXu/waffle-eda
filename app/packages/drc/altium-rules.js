@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 
 globalThis.WaffleAltiumRules = (() => {
@@ -137,5 +138,10 @@ globalThis.WaffleAltiumRules = (() => {
     }
     return out;
   }
-  return {read,binary,checkOptions,write,describe,validate,classes};
+  const exported = {read,binary,checkOptions,write,describe,validate,classes};
+  WaffleKernelHost.provide("altiumRules", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("altiumRules", {
+    document(d) { if (d.sourceRules != null) validate(d.sourceRules); }
+  }), "validator:altiumRules");
+  return exported;
 })();

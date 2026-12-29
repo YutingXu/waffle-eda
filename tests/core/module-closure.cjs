@@ -88,7 +88,6 @@ const ELSEWHERE = {
   "locales/en.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
   "locales/en-XA.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
   "shell/prefs-theme-i18n/i18n-dom.js": "i18n-core.js loads the catalogues and i18n-dom.js when the language changes",
-  "packages/ai-assistant/ai-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/macros/macros-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/query/query-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",
   "packages/slides-views/links-ui.js": "workspace-tools.js registers the Intel panels from its SCRIPTS table",

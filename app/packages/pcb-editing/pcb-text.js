@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../../shared/geometry-graphics/stroke-font.js");
 
@@ -878,7 +879,12 @@ globalThis.WafflePCBText = (() => {
     return root;
   }
 
-  return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
+  const exported = {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
     props, layout, layoutItem, hasProjectText, hasDynamicText, shownText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
+  WaffleKernelHost.provide("pcbText", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("pcbText", {
+    item(i, _d, {invalid, lenient}) { if (i.kind === "label" && !valid(i, lenient)) invalid(); }
+  }), "validator:pcbText");
+  return exported;
 })();

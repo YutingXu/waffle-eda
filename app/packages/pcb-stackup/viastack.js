@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (typeof require === "function") {
   if (!globalThis.Waffle) require("../../kernel/model/model.js");
   if (!globalThis.WafflePCBAppearance) require("../pcb-editing/pcb-appearance.js");
@@ -1314,7 +1315,7 @@ globalThis.WaffleViaStack = (() => {
   const maskWord = m => m.diameter === 0 && m.source === "inner" ? "none" : m.open === null ? "per output" : m.open ? "open" : "tented";
 
   globalThis.WaffleResolvedLand?.setViaLandProvider?.(padOn);
-  return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
+  const exported = Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
     display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, readLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section,
@@ -1322,4 +1323,6 @@ globalThis.WaffleViaStack = (() => {
       usableSpans, chain, routeSpan, smdPads, viasInPads, stacks:viaStacks, drc:hdiDrc, notes:hdiNotes, laserLike}),
     // Shared with viastack-ui.js.
     EPS, IPC_IDS, FIELDS, TEMPLATES, plain, round, copy, layersIn, ipcOf, ipcApplies});
+  WaffleKernelHost.provide("viaStack", exported);
+  return exported;
 })();

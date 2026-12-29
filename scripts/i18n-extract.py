@@ -90,8 +90,8 @@ SOURCES = [
     ("app/shell/workbench/update-check.js", "update", "literals"),
     ("app/shell/workbench/update-check.js", "update", r'\bError\(\s*' + STR + r'\s*\)'),
     ("app/shell/extension-host/extension-dev.js", "prefs", "literals"),
-    # energy: Preferences › Energy (power.js registers the page).
-    ("app/kernel/runtime/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
+    # energy: Preferences › Energy (canvas-gpu-pref.js registers the section under Display and energy).
+    ("app/shell/canvas-host/canvas-gpu-pref.js", "prefs", r'(?:\["(?:auto|always|off)", ' + STR + r'\]|(?:mac|windows|linux|""): ' + STR + r'|textContent = power\.efficient\(\) \? ' + STR + r' : ' + STR + r')'),
     ("app/shell/extension-host/extension-dev.js", "prefs", r'\bError\(\s*' + STR + r'\s*\)'),
     # menus/i18n pass: themes (picker, editor, library names, presets) and VS Code keys.
     ("app/shell/prefs-theme-i18n/theme-picker.js", "themes", "literals"),
@@ -372,7 +372,7 @@ def harvest_commands(cat):
 
 # A define({...}) table up to its closing "})": strings (either quote, with escapes) and comments are
 # skipped whole, so "Filters ({count})" or a "}" inside a value does not end the table (tests/maintenance/i18n-extract.py).
-DEFINE = re.compile(r"WaffleI18n\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
+DEFINE = re.compile(r"(?:WaffleI18n|WaffleKernelHost)\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
 
 
 def project_command_labels(source, names):

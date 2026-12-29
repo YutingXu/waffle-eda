@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Multichannel design: one schematic sheet instantiated several times, each instance a
 // channel with its own designators, nets, board footprints and room.
@@ -789,8 +790,13 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};
+  WaffleKernelHost.provide("multichannel", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("multichannel", {
+    project(p, {lenient}) { if (p.multichannel != null) validate(p.multichannel, lenient); }
+  }), "validator:multichannel");
+  return exported;
 })();

@@ -1,12 +1,13 @@
 "use strict";
 
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./resolved-land.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 if (!globalThis.WaffleNetTies && typeof require === "function") require("../model/net-ties.js");
 
 // Exact physical aperture and process offsets, loaded for measurement and output.
 globalThis.WaffleLandContours=(()=>{
-  const L=WaffleResolvedLand;
+  const Host = globalThis.WaffleKernelHost, L=WaffleResolvedLand;
   const line=(a,b)=>({kind:"line",a,b});
   const arc=(center,radius,start,sweep)=>({kind:"arc",center,radius,start,sweep});
   function aperture(g){
@@ -151,7 +152,7 @@ globalThis.WaffleLandContours=(()=>{
   // layers the hole's region has not.
   function copperLookup(doc, defs) {
     let keys, regions;
-    const copper = () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
+    const copper = () => keys ??= Host.get("stackup")?.copperLayers?.(doc, defs) ||
       doc.stackup?.layers?.map(l => l.key).filter(k => WaffleLayers.index(k) >= 0) || ["Top", "Bottom"];
     copper.here = (p, part) => WaffleLayers.holeLayers(p, part, doc, regions === undefined ? regions = WaffleLayers.regionsOf(doc) : regions);
     return copper;

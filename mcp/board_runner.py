@@ -26,7 +26,7 @@ SI_PACKAGE = APP / "extensions" / "packages" / "waffle.si.js"
 SI_SUPPORT = ("api", "stackup", "impedance", "field-solver", "via-stubs")
 
 
-NODE_OWN = ("headless", "fixed-journal")  # what headless.js loads itself when it is Node's main script
+NODE_OWN = ("headless", "kernel-host", "fixed-journal")  # what headless.js loads itself when it is Node's main script
 
 
 def _app(name, *deps, optional=False):
@@ -59,13 +59,15 @@ API_CALLS = {name + "-calls": "packages/" + path for name, path in {
     "drc": "drc/drc-calls", "erc": "erc/erc-calls", "bom": "bom/bom-calls", "annotate": "annotate/annotate-calls",
     "connectivity": "connectivity/connectivity-calls", "output": "fab-outputs/output-calls", "length": "pcb-routing/length-calls",
     "stackup": "pcb-stackup/stackup-calls", "pour": "pcb-pours/pour-calls", "autorouter": "pcb-autorouter/autorouter-calls",
-    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls"}.items()}
+    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls",
+    "slides": "slides-views/slides-calls", "field-solver": "impedance/field-solver-calls"}.items()}
 MODULES = ModuleTable({
-    "fixed-journal": (APP / "kernel/journal/fixed-journal.js", (), False),  # first: headless.js puts its own in front of the kernel's caches
-    "journal": (APP / "kernel/journal/journal.js", ("fixed-journal",), False),
-    "headless": (HERE / "headless.js", ("fixed-journal",), False),
-    "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
-    "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures", "trace"),
+    "kernel-host": (APP / "kernel/trace/kernel-host.js", (), False),
+    "fixed-journal": (APP / "kernel/journal/fixed-journal.js", ("kernel-host",), False),  # first: headless.js puts its own in front of the kernel's caches
+    "journal": (APP / "kernel/journal/journal.js", ("kernel-host", "fixed-journal"), False),
+    "headless": (HERE / "headless.js", ("kernel-host", "fixed-journal"), False),
+    "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics", "kernel-host"),
+    "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "kernel-host", "diagnostic-failures", "trace"),
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
@@ -77,7 +79,7 @@ MODULES = ModuleTable({
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
     "format-2-upgrades": _app("kernel/format2/format-2-upgrades", "format-2-codec"),
     "revision-store": _app("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades"),  # proposals judge revision edits with it
-    "project-session": _app("kernel/runtime/project-session", "uuid-v7", "revision-record"),
+    "project-session": _app("kernel/runtime/project-session", "kernel-host", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
     "order-keys": _app("shared/encoding-crypto/order-keys"),
     "format-2-model": _app("kernel/format2/format-2-model", "order-keys", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
@@ -99,7 +101,8 @@ MODULES = ModuleTable({
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
     "copper": _app("kernel/geometry/copper"),
     "layers": _app("kernel/model/layers"),
-    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "layers", "copper", "packed-board"),
+    "sch-semantics": _app("kernel/model/sch-semantics", "kernel-host", "geometry"),
+    "model": _app("kernel/model/model", "kernel-host", "uuid-v7", "revision-record", "layers", "copper", "packed-board", "sch-semantics"),
     "packed-board": _app("kernel/model/packed-board"),
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
@@ -117,7 +120,7 @@ MODULES = ModuleTable({
     "teardrops": _app("packages/pcb-editing/teardrops", "model", "rules", "router"),
     "dynamic-symbol": _app("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
-    "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
+    "notebook-image-format": _app("shared/parsers/notebook-image-format", "mcad-xml"),
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),
@@ -154,7 +157,7 @@ MODULES = ModuleTable({
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "geometry", "resolved-land", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
-    "edit-summary": _app("kernel/transactions/edit-summary"),
+    "edit-summary": _app("kernel/transactions/edit-summary", "kernel-host"),
     "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "polygon-overlay", "stackup", "viastack", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "resolved-land", "geometry-material", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
@@ -367,12 +370,14 @@ MODULES = ModuleTable({
     "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "land-contours", "stackup", "pcb-pours", optional=True),
+    "peec": _app("packages/peec/peec", "model", "copper-solver", "land-contours", "stackup", optional=True),
+    "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
+    "impedance": _app("packages/impedance/impedance", "copper", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "model", "design-query-record"),

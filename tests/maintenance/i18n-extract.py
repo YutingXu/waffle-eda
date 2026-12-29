@@ -129,6 +129,10 @@ check("routing statuses use complete messages, including conditional branches",
       [m.group(1) for m in X.status_choices(statuses)],
       ["Ready.", "First choice.", "Second choice.", "Last choice.", "No changes (yet): continue?"])
 
+check("WaffleKernelHost.define tables are harvested by i18n-extract",
+      table('const t = WaffleKernelHost.define({"kh.title": "Kernel title", "kh.sub": "Sub {n}"});'),
+      [("kh.title", "Kernel title"), ("kh.sub", "Sub {n}")])
+
 if failures:
     print("i18n-extract tests: %d failure(s)" % len(failures))
     for f in failures:

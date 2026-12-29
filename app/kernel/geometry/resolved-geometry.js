@@ -1,10 +1,11 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("./copper.js");
 
 // The editor, workers and detached output jobs resolve the same authored owners.
 // View state (camera, visible layers, selection and render preferences) stays outside this module.
 globalThis.WaffleResolvedGeometry = (() => {
-  const G = globalThis, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
+  const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   // The steps a view can answer changes(since) for: this many, and the older ones only while all of
   // them hold fewer rows (each as it was and as it became) than this, or than half the board has. A step
   // of the whole board then serves the readers one step behind it, and the next edit lets it go: a
@@ -15,6 +16,11 @@ globalThis.WaffleResolvedGeometry = (() => {
   const module = name => {
     const api = G[name];
     if (!api) throw Error(name + " is required to resolve board geometry");
+    return api;
+  };
+  const service = (slot, label) => {
+    const api = Host.get(slot);
+    if (!api) throw Error(label + " is required to resolve board geometry");
     return api;
   };
   const curves = () => module("WaffleGeometryCurves");
@@ -111,7 +117,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     } else if (item.kind === "graphic") {
       if (item.dimension) {
         if (item.dimension.export !== false)
-          for (const [i, g] of module("WafflePCBDraw").dimensionPrimitives(item, {units: ctx.project.units}).entries())
+          for (const [i, g] of service("pcbDraw", "Board drawing support").dimensionPrimitives(item, {units: ctx.project.units}).entries())
             graphic(ctx, g, ["dimension", String(i)]);
       } else graphic(ctx, item, []);
       for (const opening of L.traceOpenings(item, item.layer)) {
@@ -213,7 +219,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     // Tracks publish copper and any explicit trace openings together.
     if (!artworkOnly && item?.kind !== "track") {
       module("WaffleMaskOpenings").collect(ctx);
-      module("WafflePCBText").collect(ctx);
+      service("pcbText", "Board text support").collect(ctx);
     }
     const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row, item, owner);
     if (bores.length) {
@@ -287,7 +293,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   // Whether a drag is moving the project's live objects outside the journal (it records them when it
   // ends). The navigation host is the page's: in a worker there is none, and nothing is dragged.
   function liveDrag(project) {
-    const host = G.WaffleNavHost;
+    const host = Host.activeEditor();
     return host?.project?.() === project && !!host.drag?.()?.before;
   }
   function stale() {
@@ -377,7 +383,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
-    const host = !binding.detached && G.WaffleNavHost?.project?.() === project ? G.WaffleNavHost : null;
+    const ed = Host.activeEditor();
+    const host = !binding.detached && ed?.project?.() === project ? ed : null;
     const inspect = () => {
       if (!G.WaffleCopper.provider() && !G.WaffleCopper.isArtwork(doc)) throw Error("The copper geometry verifier is not loaded.");
       return G.WaffleCopper.inspect(doc, host?.defs?.() ?? defs, {project});
@@ -433,7 +440,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function pathPlan(binding) {
     const {root, project, defs} = binding;
     if (root.kind === "pcb") return [{doc: root, instancePath: []}];
-    const panel = module("WafflePanel").resolvedPlacement(project, root, defs);
+    const panel = service("panel", "Panelization support").resolvedPlacement(project, root, defs);
     return [{doc: panel.board, realDoc: root, instancePath: [], panelProfile: panel.profile}, ...panel.instances.map(inst => ({
       doc: inst.board, instancePath: inst.instancePath, transform: inst.transform
     }))];
@@ -1194,9 +1201,9 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
 
   function requiresRuleQuery(project, root) {
-    const L = G.WaffleLazy, R = G.WaffleRules;
-    if (!L || !R || G.WaffleDesignQuery && G.WaffleQueryExchange) return false;
-    const sources = root.kind === "panel" ? module("WafflePanel").sourceBoards(project, root, {allowIncomplete: true}) : [root];
+    const L = G.WaffleLazy, R = Host.get("rulesEngine");
+    if (!L || !R || Host.get("designQuery") && Host.get("queryExchange")) return false;
+    const sources = root.kind === "panel" ? service("panel", "Panelization support").sourceBoards(project, root, {allowIncomplete: true}) : [root];
     return sources.some(doc => L.needsRuleQuery(R.stored(doc, project), "pcb"));
   }
 
@@ -1267,15 +1274,9 @@ globalThis.WaffleResolvedGeometry = (() => {
   async function prepareEditor(host, project, root, defaults) {
     const current = () => host.project() === project && project.documents.includes(root);
     if (!current()) return null;
-    await G.WaffleLazy.need(root.kind === "panel" ? ["WaffleJournal", "WafflePanel"] : "WaffleJournal");
-    if (!current()) return null;
-    if (requiresRuleQuery(project, root)) {
-      await G.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
-      if (!current()) return null;
-    }
     // A verified folder already has a receipt. A replacement outside a folder may still have
     // the previous project's Undo baseline until the idle journal catches up.
-    if (!host.drag() && !stamp(project, root, [])) G.WaffleJournal.sync(project);
+    if (!host.drag() && !stamp(project, root, [])) G.WaffleJournal?.sync?.(project);
     return readEditor(project, root, defaults);
   }
 

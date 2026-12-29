@@ -14,7 +14,7 @@ module.exports = async function datasheets(browser) {
   const probe = await readFile(path.join(__dirname,"../support/datasheet-probe.js"),"utf8");
   await writeFile(entry, '<!doctype html><meta charset="utf-8"><base href="'+app+
     '"><script src="datasheet-worker-source.js"></script><script src="kernel/records/datasheet-record.js"></script><script src="packages/datasheets/datasheets.js"></script>'+
-    '<script src="packages/notebook-authoring/notebook-image-format.js"></script><script src="packages/notebook-authoring/notebook-media.js"></script>'+
+    '<script src="shared/parsers/notebook-image-format.js"></script><script src="packages/notebook-authoring/notebook-media.js"></script>'+
     '<script>globalThis.WaffleLazy={need:async name=>window[name]};\n'+probe+'</script>');
   const page = await browser.newPage(), errors = [];
   page.on("pageerror",error=>errors.push(error.message));

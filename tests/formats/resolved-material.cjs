@@ -234,7 +234,9 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     visitPad(...args) { plotHits++; return material.visitPad(...args); }
   };
   globalThis.WaffleMaskOpenings = {...mask, collect(ctx) { if (ctx.item) itemArtwork++; return mask.collect(ctx); }};
-  globalThis.WafflePCBText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
+  const wrappedText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
+  globalThis.WafflePCBText = wrappedText;
+  WaffleKernelHost.provide("pcbText", wrappedText);
   try {
     const body = Waffle3D.meshFor(design, board, 0, false), initialWalks = walks;
     assert.equal(itemArtwork, 0, "a cold body build does not materialize item artwork");
@@ -259,6 +261,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     globalThis.WaffleGeometryMaterial = material;
     globalThis.WaffleMaskOpenings = mask;
     globalThis.WafflePCBText = text;
+    WaffleKernelHost.provide("pcbText", text);
   }
 }
 {

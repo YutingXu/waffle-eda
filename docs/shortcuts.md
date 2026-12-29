@@ -113,7 +113,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-332 of 541 commands have a default key.
+333 of 546 commands have a default key.
 
 These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
 
@@ -518,6 +518,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Projects panel | `Mod+B` | Always |
 | Properties panel | `Mod+Alt+B` | Always |
 | Messages panel | `Mod+J` | Always |
+| Agent workbench | `Mod+I` | Always |
 | Selection memory panel | `Ctrl+Q` | Always |
 | Next document | `Ctrl+Tab` | Always |
 |  | `Mod+Alt+Right` | Always |
@@ -610,7 +611,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (176). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (177). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -803,6 +804,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
+| Agent workbench | — | |
 | Selection memory panel | — | |
 | Next document | — | |
 | Previous document | — | |
@@ -858,7 +860,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (260). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (261). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -1161,6 +1163,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
+| Agent workbench | — | |
 | Selection memory panel | — | |
 | Next document | — | |
 | Previous document | — | |
@@ -1389,7 +1392,7 @@ Only the commands this preset changes are listed (21). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (271). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (272). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1655,6 +1658,7 @@ Only the commands this preset changes are listed (271). Everything else is as in
 | Close split | `Mod+K` `Mod+W` | Always |
 | Properties panel | `Mod+Alt+I` | Always |
 |  | `Mod+I` | Always |
+| Agent workbench | — | |
 | Selection memory panel | — | |
 | Next document | `Ctrl+Tab` | Always |
 |  | `Mod+}` | Always |

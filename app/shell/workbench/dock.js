@@ -55,7 +55,8 @@ globalThis.WaffleDock = (() => {
     {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right", action: "clipboard-panel"},
     {id: "history", title: "History", match: '.ui-dock-panel[data-dock="history"]', area: "right", action: "history-panel"},
     {id: "mcad", title: "MCAD", match: ".panel-mcad", area: "right", action: "mcad-panel"},
-    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
+    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"},
+    {id: "agent", title: "Agent", match: '.ui-tool-surface[data-tool-surface="agent"]', area: "right", action: "agent-toggle"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
   const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);
@@ -75,9 +76,11 @@ globalThis.WaffleDock = (() => {
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
-      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]}
+      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]},
+    agent: {name: "Agent", areas: {left: [G(["agent", "projects"])],
+      right: [G(["properties", "components"])], bottom: []}, floats: [], sizes: {left: 420}, hide: {right: true}, open: ["agent"]}
   });
-  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review"};
+  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review", agent: "layout-agent"};
   function builtin(key) {const b = BUILTINS[key]; return b ? normalize({...clone(b), name: b.name}) : null;}
   const num = (v, lo, hi) => Number.isFinite(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : null;
 
@@ -194,7 +197,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, snapshot: () => null, currentOpen: () => [], current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -238,6 +241,8 @@ globalThis.WaffleDock = (() => {
     }
     return null;
   }
+  // The group whose ⋯ menu asked for a panel that was not loaded takes it as a tab.
+  const joinPending = id => {if (pendingInto?.id === id) {L = move(L, id, pendingInto.target); pendingInto = null;}};
   function register(spec) {
     if (!spec?.id) return null;
     const node = spec.element || (spec.match && D.querySelector(spec.match));
@@ -250,7 +255,7 @@ globalThis.WaffleDock = (() => {
     if (p.el.matches(".msg-panel,.pl-panel,.script-console")) p.el.style.height = "";
     reg.set(p.id, p);
     if (!locate(L, p.id)) L = place(L, p.id, p.area);
-    if (pendingInto?.id === p.id) {L = move(L, p.id, pendingInto.target); pendingInto = null;}
+    joinPending(p.id);
     hidden.observe(p.el, {attributes: true, attributeFilter: ["hidden"]});
     // A module usually builds its panel and opens it in one go: the new panel takes its group's tab.
     const fresh = !prev?.el;
@@ -900,6 +905,7 @@ globalThis.WaffleDock = (() => {
       const rect = defaultFloatRect(saved?.where === "window" ? {...p, defaultSize: {w: saved.w || p.defaultSize?.w, h: saved.h || p.defaultSize?.h}} : p);
       L = move(L, id, {area: "float", rect, minW: p.minSize?.w, minH: p.minSize?.h});
     }
+    joinPending(id);
     p.wasOpen = isOpen(p);
     opened(p);
     render();
@@ -1043,10 +1049,16 @@ globalThis.WaffleDock = (() => {
         if (at) preserved.push({p, at});
       }
     }
-    const want = normalize(layout);
+    let want = normalize(layout);
+    const windowed = new Set([...reg.values()].filter(p => p.transient && p.host === "window").map(p => p.id));
+    if (windowed.size) {
+      want = stripTransient(want, windowed);
+      if (Array.isArray(want.open)) want.open = want.open.filter(id => !windowed.has(id));
+    }
     if (name) want.name = name;
     L = reg.size ? [...reg.values()].filter(p => !p.transient).reduce((acc, p) => place(acc, p.id, p.area), want) : want;
     for (const {p, at} of preserved) {
+      if (locate(want, p.id)) continue;
       if (at.where === "float") {
         L = move(L, p.id, {area: "float", rect: {x: at.group.x, y: at.group.y, w: at.group.w, h: at.group.h}, minW: p.minSize?.w, minH: p.minSize?.h});
       } else {
@@ -1082,7 +1094,7 @@ globalThis.WaffleDock = (() => {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
       const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
       if (id === "design-query") b.hidden = b.disabled = !allowed; // a scoped row (Pours) follows the document
-      const on = allowed && !!at && isOpen(p) && !D.body.classList.contains("hide-" + at.where);
+      const on = allowed && isOpen(p) && (p.host === "window" || !!at && !D.body.classList.contains("hide-" + at.where));
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
     for (const [key, action] of Object.entries(BUILTIN_ACTION)) for (const b of D.querySelectorAll('[data-action="' + action + '"]'))
@@ -1764,6 +1776,6 @@ globalThis.WaffleDock = (() => {
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,
-    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
+    reopen, snapshot, currentOpen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

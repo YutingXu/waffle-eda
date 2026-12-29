@@ -18,6 +18,7 @@
 // from exports and imports (AI and supplier keys stay with their own modules).
 // Appearance is WaffleTheme's own versioned store; the dialog shows its page and an export
 // includes it under "appearance".
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WafflePref && typeof require === "function") require("./theme.js");
 globalThis.WafflePrefs = (() => {
   const STORE = "atrium.prefs", FORMAT = "atrium-prefs", VERSION = 1, SCH_PLACE = "atrium-sch-place";
@@ -856,11 +857,13 @@ globalThis.WafflePrefs = (() => {
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();
   }
-  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, GRADUATED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
+  const exported = Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, GRADUATED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
     junctions, exportSettings, importSettings, scrub, extend,
     pages: () => catalog().map(p => ({id: p.id, title: p.title})), open, close, openStartPage, newProject,
     // Tests: reload from storage.
     reload: load});
+  WaffleKernelHost.provide("prefs", exported);
+  return exported;
 })();
 
 globalThis.WaffleExternalTools?.prefsPage?.(WafflePrefs);

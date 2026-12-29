@@ -91,6 +91,10 @@ globalThis.WafflePaletteWords = Object.freeze({
     "revision-compare": "compare with revision diff rev a b changes",
     "length": "length matching tuning match lengths",
     "calculators": "engineering calculators trace width current ohms impedance via divider RC track e-series",
+    "peec-parasitics": "r l m spice .subckt resistance self mutual inductance loop extract",
+    "emc-screen": "emi radiated emissions screening loop area return via stitching crosstalk isolation checks",
+    "agent-toggle": "ai assistant ask chat",
+    "agent-mode-toggle": "agent workbench layout mode",
     // Names these commands had before.
     "rotate-cw": "rotate selection",
     "swap-variant": "cycle next footprint variant size",

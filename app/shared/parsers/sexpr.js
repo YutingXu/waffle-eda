@@ -30,42 +30,55 @@ globalThis.WaffleSexpr = (() => {
       }
       else if (c === 41) {
         if (!starts.length) throw Error("Unbalanced ')' at character " + i + ".");
-        const start = starts.pop(), list = values.slice(start, size);
+        const start = starts.pop(), len = size - start;
+        let list;
+        if (len === 3) list = [values[start], values[start + 1], values[start + 2]];
+        else if (len === 2) list = [values[start], values[start + 1]];
+        else if (len === 4) list = [values[start], values[start + 1], values[start + 2], values[start + 3]];
+        else { list = new Array(len); for (let k = 0; k < len; k++) list[k] = values[start + k]; }
         values[start] = list; size = start + 1; i++;
       }
       else if (c <= 32) i++;
       else if (c === 35 && startsLine(text, i)) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c === 34) {
-        let s = "", j = i + 1;
-        for (;;) {
-          if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
-          const d = text.charCodeAt(j);
-          if (d === 34) break;
-          if (d === 92) {
-            const e = text[++j];
-            if (Object.hasOwn(ESCAPES, e)) { s += ESCAPES[e]; j++; continue; }
-            CODE.lastIndex = j;
-            const code = CODE.exec(text)?.[0];
-            if (code) { s += String.fromCharCode(code[0] === "x" ? parseInt(code.slice(1), 16) : parseInt(code, 8) & 255); j += code.length; }
-            else s += "\\";
-            continue;
+        let j = i + 1;
+        while (j < n) { const d = text.charCodeAt(j); if (d === 34 || d === 92) break; j++; }
+        if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+        if (text.charCodeAt(j) === 34) {
+          values[size++] = own(text.slice(i + 1, j)); i = j + 1;
+        } else {
+          let s = text.slice(i + 1, j);
+          for (;;) {
+            if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+            const d = text.charCodeAt(j);
+            if (d === 34) break;
+            if (d === 92) {
+              const e = text[++j];
+              if (Object.hasOwn(ESCAPES, e)) { s += ESCAPES[e]; j++; continue; }
+              CODE.lastIndex = j;
+              const code = CODE.exec(text)?.[0];
+              if (code) { s += String.fromCharCode(code[0] === "x" ? parseInt(code.slice(1), 16) : parseInt(code, 8) & 255); j += code.length; }
+              else s += "\\";
+              continue;
+            }
+            let k = j;
+            while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
+            s += text.slice(j, k); j = k;
           }
-          let k = j;
-          while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
-          s += text.slice(j, k); j = k;
+          values[size++] = own(s); i = j + 1;
         }
-        values[size++] = own(s); i = j + 1;
       } else {
         let j = i, hash = 0;
         while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; hash = Math.imul(hash, 31) + x | 0; j++; }
-        const slot = (hash ^ hash >>> 14) & 16383;
+        const len = j - i, slot = (hash ^ hash >>> 14) & 16383;
         let word = words[slot];
-        if (word.length !== j - i || !text.startsWith(word, i)) {
+        if (word.length !== len || word.charCodeAt(0) !== c || !text.startsWith(word, i)) {
           word = text.slice(i, j);
-          if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
-          if (j - i < 13) words[slot] = word;
+          if ((c === 60 || c === 62) && len === 7 && (word === "<<<<<<<" || word === ">>>>>>>")) throw Error(CONFLICT);
+          if (len < 13) words[slot] = word;
+          else word = own(word);
         }
-        values[size++] = own(word); i = j;
+        values[size++] = word; i = j;
       }
     }
     if (starts.length) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
@@ -73,8 +86,17 @@ globalThis.WaffleSexpr = (() => {
     return values[0];
   }
   const isList = Array.isArray;
-  const all = (node, head) => node ? node.filter(x => isList(x) && x[0] === head) : [];
-  const one = (node, head) => node ? node.find(x => isList(x) && x[0] === head) : undefined;
+  function all(node, head) {
+    if (!node) return [];
+    const out = [];
+    for (let i = 0; i < node.length; i++) { const x = node[i]; if (isList(x) && x[0] === head) out.push(x); }
+    return out;
+  }
+  function one(node, head) {
+    if (!node) return undefined;
+    for (let i = 0; i < node.length; i++) { const x = node[i]; if (isList(x) && x[0] === head) return x; }
+    return undefined;
+  }
   const val = (node, head, i = 1) => one(node, head)?.[i];
   const num = (v, fallback = 0) => { const x = parseFloat(v); return Number.isFinite(x) ? x : fallback; };
   const xy = (node, head) => { const k = one(node, head); return k ? [num(k[1]), num(k[2])] : null; };

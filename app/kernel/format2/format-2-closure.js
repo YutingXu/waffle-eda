@@ -1,7 +1,9 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
 // Verify a complete read lease. The callback resolves logical members through the host grant.
 globalThis.WaffleFormat2Closure = (() => {
-  const G = globalThis, F = G.WaffleFormat2, M = G.WaffleFormat2Model;
+  const G = globalThis, Host = G.WaffleKernelHost, F = G.WaffleFormat2, M = G.WaffleFormat2Model;
   const modelProofs = new WeakMap();
   const checkedDigest = Symbol();
   const modelByteLimit = 32 * 1048576;
@@ -151,7 +153,7 @@ globalThis.WaffleFormat2Closure = (() => {
       } else if (ref.kind === "source" || ref.kind === "asset") {
         identity(ref, length, physicalSha256);
       } else if (ref.kind === "import-index") {
-        const I = G.WaffleImportSidecars;
+        const I = Host.get("importSidecars");
         if (!I) fail("unsupported-feature", "The import provenance reader is unavailable.");
         let binding, inputs;
         try {
@@ -203,7 +205,7 @@ globalThis.WaffleFormat2Closure = (() => {
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});
     const prefetched = new Map();
-    const sha = accelerateDigests && G.crypto?.subtle && G.WaffleImportSidecars?.sha;
+    const sha = accelerateDigests && G.crypto?.subtle && G.WaffleSHA256?.bytesAsync;
     let state = cursor.next();
     while (!state.done) {
       const {ref, model, ahead} = state.value;

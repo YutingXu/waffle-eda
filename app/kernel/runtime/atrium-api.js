@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../model/sch-semantics.js");
 if (!globalThis.WaffleAPICalls && typeof require === "function") require("./api-calls.js");
 // WaffleAPI v1: the single stable facade that scripts, extensions and the MCP
 // headless runner program against. The same object shape is built in three places:
@@ -16,7 +18,8 @@ if (!globalThis.WaffleBoardShape && typeof require === "function") require("../g
 if (!globalThis.WaffleCommit && typeof require === "function") require("../transactions/commit.js");
 if (!globalThis.WaffleHeadlessKeeper && typeof require === "function") require("../transactions/headless-keeper.js");
 globalThis.WaffleAPI = (() => {
-  const VERSION = 1, C = globalThis.WaffleAPICalls, {fork, documentById, pinRows, plain, toPlain} = C;
+  const VERSION = 1, Host = globalThis.WaffleKernelHost, Sem = globalThis.WaffleSchSemantics;
+  const C = globalThis.WaffleAPICalls, {fork, documentById, pinRows, plain, toPlain} = C;
 
   // ------------------------------------------------------------------ facade
   // invoke(method, args) returns a value (editor, headless) or a Promise (worker).
@@ -369,7 +372,7 @@ globalThis.WaffleAPI = (() => {
       return [hit.d, op.op === "remove" ? hit.item : writable(hit)];
     };
     // Draft on copies of what a move can take along: everything on a sheet, and the dimensions of a board.
-    const isolated = new Set(), wired = new Map(), WE = globalThis.WaffleWireEdit;
+    const isolated = new Set(), wired = new Map(), WE = C.transactionHost("wireEdit");
     function isolate(d) {
       if (!copyOnWrite || isolated.has(d)) return;
       for (const [at, item] of d.items.entries()) if (d.kind === "schematic" || item.dimension?.refs)
@@ -406,7 +409,7 @@ globalThis.WaffleAPI = (() => {
     }
     function place() {
       for (const [d, list] of poses) {
-        const E = globalThis.WafflePCBEdit;
+        const E = C.transactionHost("pose");
         if (!E) throw Error("Moving components is unavailable in this build.");
         isolate(d); drop(d);
         if (copyOnWrite && [...list.values()].some(p => p.to.side)) {
@@ -418,18 +421,18 @@ globalThis.WaffleAPI = (() => {
           try { E.placeAll(d, project, new Map([...list].filter(([id]) => !ids?.has(id)).map(([id, p]) => [id, p.to])), defs); }
           catch (e) { throw Error((e.id ? labelOf(list.get(e.id).n) : "") + e.message + (e.refused && !ids ? " Write the wires and the move in one transaction." : "")); }
         };
-        if (d.kind === "schematic") placeOnSheet(d, list, move); else move();
+        if (d.kind === "schematic") placeOnSheet(d, list, move, E); else move();
         for (const {item, n} of list.values()) checkItem(d, item, n);
       }
     }
     // A script that also draws or removes something may have written all of the new state. When that keeps the nets and
     // leaves no line behind, it stays as written. Otherwise the objects move as a drag moves them, with the rest as it
     // was, and then what the script drew goes in.
-    function placeOnSheet(d, list, move) {
+    function placeOnSheet(d, list, move, E) {
       const {base, drawn} = sheetOf(d), {items} = d, fresh = items.filter(isNew), old = items.filter(i => !isNew(i));
       if (!drawn.size && !fresh.length && !removed.get(d)?.size) return move();
       const start = {...d, items: [...base.values()]}, before = WE?.wireSnapshot(start, defs, start.items.filter(i => list.has(i.id))) || [];
-      const whole = WafflePCBEdit.putOnSheet(d, list.values()), left = stranded(start, base, old, id => list.has(id) || drawn.has(id));
+      const whole = E.putOnSheet(d, list.values()), left = stranded(start, base, old, id => list.has(id) || drawn.has(id));
       const keeps = whole && (sameNets(start.items, items) || sameNets(old.map(i => base.get(i.id)), old));
       const written = new Map(items.map(i => [i, {...i}]));
       const become = (i, as) => { for (const k of Object.keys(i)) if (!(k in as)) delete i[k]; Object.assign(i, as); };
@@ -452,8 +455,8 @@ globalThis.WaffleAPI = (() => {
     // Whether something the script did not place would have gone along with what it moved: a line on a place that
     // moved away, or the contents of a frame. A join of no length on such a place goes along here.
     function stranded(start, base, old, placed) {
-      const S = globalThis.WaffleSchObjects, LINES = ["wire", "bus", "signalharness"];
-      const contacts = i => i.points ? [i.points[0], i.points.at(-1)] : [...A.terminalContacts(i, defs), ...(S?.KINDS.has(i.kind) ? S.hotspots(i) : [])];
+      const S = C.transactionHost("schematicObjects"), LINES = ["wire", "bus", "signalharness"];
+      const contacts = i => i.points ? [i.points[0], i.points.at(-1)] : [...A.terminalContacts(i, defs), ...(Sem.KINDS.has(i.kind) ? Sem.hotspots(i) : [])];
       const went = old.filter(i => placed(i.id)).flatMap(i => {
         const to = contacts(i);
         return contacts(base.get(i.id)).map((at, n) => [at, to[n]]).filter(([at, to]) => to && !A.same(at, to));
@@ -463,7 +466,7 @@ globalThis.WaffleAPI = (() => {
       return lines.some(({points}) => {
         const [x0, y0, x1, y1] = A.bounds(points), near = ([x, y]) => x > x0 - .01 && x < x1 + .01 && y > y0 - .01 && y < y1 + .01;
         return went.some(([from, to]) => near(from) && A.wireArms(from, points) && !A.wireArms(to, points));
-      }) || start.items.some(i => placed(i.id) && S?.isFrame(i) && S.frameContents(start, i, defs).some(c => !placed(c.id) && !A.locks.is(c)));
+      }) || start.items.some(i => placed(i.id) && Sem.isFrame(i) && S?.frameContents?.(start, i, defs).some(c => !placed(c.id) && !A.locks.is(c)));
     }
     // Whether the pins and tags on both lists are joined alike.
     function sameNets(a, b) {
@@ -517,8 +520,8 @@ globalThis.WaffleAPI = (() => {
             if (d.kind === "pcb" && !["Top", "Bottom"].includes(copy.layer ?? "Top")) throw Error(label + "a component is on Top or Bottom.");
             const rawDef = defs.get(copy.def);
             const def = rawDef?.mirrorOf ? defs.get(rawDef.mirrorOf) || rawDef : rawDef;
-            const obsolete = def && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete");
-            if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def.name || def.id) + " is marked obsolete and cannot be placed."));
+            const blocked = C.unplaceableReason(def);
+            if (blocked) throw Error(label + blocked);
           }
           checkItem(d, copy, n);
           where.set(copy.id, {d, item: copy, at: d.items.length, owned: true, fresh: true}); d.items.push(copy); added.push(copy.id);
@@ -537,8 +540,8 @@ globalThis.WaffleAPI = (() => {
           if (item.kind === "part" && op.set.def != null && op.set.def !== item.def) {
             const rawDef = defs.get(op.set.def);
             const targetDef = rawDef?.mirrorOf ? defs.get(rawDef.mirrorOf) || rawDef : rawDef;
-            const obsolete = targetDef && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(targetDef) : String(targetDef.state || "").trim().toLowerCase() === "obsolete");
-            if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(targetDef) : (targetDef.name || targetDef.id) + " is marked obsolete and cannot be placed."));
+            const blocked = C.unplaceableReason(targetDef);
+            if (blocked) throw Error(label + blocked);
           }
           const hit = where.get(op.id), to = {}, part = item.kind === "part", sheet = d.kind === "schematic" && !hit.fresh && Number.isFinite(item.x);
           const placed = part && d.kind === "pcb" ? ["x", "y", "angle", "mirror", "layer"] : !sheet ? [] : part ? ["x", "y", "angle", "mirror"] : ["x", "y", "angle"];
@@ -598,9 +601,11 @@ globalThis.WaffleAPI = (() => {
             else if (k === "grid") { if (!(v >= A.units.MIN_GRID - 1e-9 && v < 1e4)) throw Error(label + "invalid grid."); d.grid = v; }
             else if (k === "outline") { if (!(Array.isArray(v) && (v.length === 0 || A.validOutline(v)))) throw Error(label + "the outline must enclose an area."); try { WaffleBoardShape.setOutline(d, v); } catch (e) { throw Error(label + e.message); } }
             else if (k === "sheet") {
-              // A schematic's size and orientation, through the Properties inspector's writer, which replaces d.sheet.
+              // A schematic's size and orientation, through the registered document-field writer.
               if (!plain(v) || Object.keys(v).some(f => f !== "size" && f !== "orientation")) throw Error(label + "sheet takes size and orientation.");
-              try { WaffleSchAppearance.setSheetSetup(d, v); } catch (e) { throw Error(label + e.message); }
+              const writer = C.documentField("sheet");
+              if (!writer) throw Error(label + "Sheet setup is unavailable in this build.");
+              try { writer(d, v); } catch (e) { throw Error(label + e.message); }
             }
             else throw Error(label + "document field " + k + " cannot be set from a script.");
           }
@@ -668,8 +673,6 @@ globalThis.WaffleAPI = (() => {
     }
     throw Error(label + " must be a Uint8Array or ArrayBuffer.");
   }
-  // si-sim: field-solver results by geometry, shared by every caller (the key is the whole input).
-  const FIELD_CACHE = new Map();
 
   // ------------------------------------------------------------ main-side API
   // host: {project(), documentId(), selection(), select(ids), edit(fn), amend?(fn),
@@ -1014,17 +1017,21 @@ globalThis.WaffleAPI = (() => {
         return then(decide, settled);
       }));
     }
-    function commit(label, ops, select, mode, pending) {
+    function commit(label, ops, select, mode, pending, prepared) {
       if (!Array.isArray(ops)) throw Error("Transaction operations must be a list.");
       const live = project(), docs = new Set(), ids = new Set(), named = new Set();
       for (const o of ops) {
         if (o?.op === "add" || o?.op === "document") named.add(o.doc || docOf().id);
         else if (o?.id) ids.add(o.id);
       }
-      // The sheet transform comes with a sheet, or with the first script that changes objects of one.
-      if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id)))) {
-        const request = pending || editRequest({mode}), at = asked;
-        return WaffleLazy.need("WaffleSchPlace").then(() => atRest(() => request.denied() || under(at, () => commit(label, ops, select, mode, request))));
+      for (const prepare of C.prepares("transaction")) {
+        if (prepared?.has(prepare)) continue;
+        const wait = prepare({project: live, ids, named});
+        if (typeof wait === "function") {
+          const request = pending || editRequest({mode}), at = asked, done = new Set(prepared);
+          done.add(prepare);
+          return Promise.resolve().then(wait).then(() => atRest(() => request.denied() || under(at, () => commit(label, ops, select, mode, request, done))));
+        }
       }
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
@@ -1162,7 +1169,7 @@ globalThis.WaffleAPI = (() => {
     function netlist(o = {}) {
       const p = project(), sheets = o.doc ? [docOf(o.doc)] : p.documents.filter(d => d.kind === "schematic");
       if (!sheets.length || sheets.some(d => d.kind !== "schematic")) throw Error("A netlist needs a schematic sheet.");
-      const comps = [], nets = new Map(), channels = !o.doc && globalThis.WaffleMultichannel?.netlist(p, defs());
+      const comps = [], nets = new Map(), channels = !o.doc && Host.get("multichannel")?.netlist(p, defs());
       for (const d of channels ? [] : sheets) {
         const c = A.connectivity(d, defs());
         for (const item of d.items) {
@@ -1195,7 +1202,6 @@ globalThis.WaffleAPI = (() => {
       lines.push(".end");
       return {...json, text: lines.join("\n") + "\n"};
     }
-    const fieldQueue = {last: Promise.resolve(), pending: 0};
     // ---- si-sim: read-only signal-integrity calls (simulation.*) for the Signal Integrity extension and
     // any other. The routed copper, stack-up and via data of one net; the field solver; IBIS models the
     // project stores in project.simulation (written only through reviewed proposals).
@@ -1220,40 +1226,6 @@ globalThis.WaffleAPI = (() => {
       const m = models[key];
       return {key, name: String(m.name || key).slice(0, 200), kind: String(m.kind || "ibis").slice(0, 20), text: m.text};
     }
-    // The 2D field solver for one cross-section (WaffleFieldSolver, in its own worker). Results are cached
-    // for the session; at most a few solves are queued per caller.
-    function simulationFieldSolve(geom, o = {}) {
-      const checkSmallPlain = (v, msg) => { if (!plain(v) || !jsonSafe(v) || JSON.stringify(v).length > 4096) throw Error(msg); };
-      checkSmallPlain(geom, "simulation.fieldSolve expects a cross-section object (see the field solver's geometry keys).");
-      const opts = plain(o) ? o : {};
-      const quality = opts.quality === "fast" ? "fast" : "normal", fGHz = Number(opts.fGHz) > 0 && Number(opts.fGHz) <= 100 ? Number(opts.fGHz) : undefined;
-      let roughness;
-      if (opts.roughness != null) {
-        checkSmallPlain(opts.roughness, "simulation.fieldSolve: roughness must be a small plain JSON object.");
-        roughness = clone(opts.roughness);
-      }
-      const dispersion = typeof opts.dispersion === "string" ? opts.dispersion : undefined;
-      const key = JSON.stringify([geom, quality, fGHz ?? null, roughness ?? null, dispersion ?? null]);
-      if (FIELD_CACHE.has(key)) return clone(FIELD_CACHE.get(key));
-      if (fieldQueue.pending >= 8) throw Error("Too many field solves are waiting; await the ones already running.");
-      fieldQueue.pending++;
-      const L = globalThis.WaffleLazy;
-      const job = fieldQueue.last.then(() => globalThis.WaffleFieldSolver || (L?.need ? L.need("WaffleFieldSolver").then(() => globalThis.WaffleFieldSolver) : null)).then(FS => {
-        if (!FS) throw Error("The field solver is unavailable in this build.");
-        return FS.async(clone(geom), {quality, fGHz, roughness, dispersion});
-      }).then(r => {
-        const pickN = k => (Number.isFinite(r?.[k]) ? r[k] : null);
-        const out = {ok: r?.ok !== false, error: r?.error ? String(r.error) : null};
-        for (const k of ["z", "z0", "zodd", "zeven", "zdiff", "zcommon", "eeff", "eeffOdd", "eeffEven", "delay", "kb", "kf", "kfPsPerMm", "alpha_c", "alpha_d", "ms"]) out[k] = pickN(k);
-        if (r?.matrices && plain(r.matrices)) out.matrices = clone(r.matrices);
-        out.warnings = Array.isArray(r?.warnings) ? r.warnings.map(String).slice(0, 20) : [];
-        if (FIELD_CACHE.size >= 256) FIELD_CACHE.delete(FIELD_CACHE.keys().next().value);
-        FIELD_CACHE.set(key, out);
-        return clone(out);
-      }).finally(() => { fieldQueue.pending--; });
-      fieldQueue.last = job.catch(() => {});
-      return job;
-    }
     // A text file the user picks (IBIS models, tables). Read only through the picker; size-capped.
     function pickText(o = {}) {
       if (!host.pickFile) throw Error("Opening files is unavailable here.");
@@ -1274,136 +1246,27 @@ globalThis.WaffleAPI = (() => {
       return result;
     }
 
+    const canNeedModules = () => typeof options.needModules === "function" || typeof globalThis.WaffleLazy?.need === "function";
     async function needModules(names) {
+      if (typeof options.needModules === "function") return options.needModules(names);
       const missing = names.filter(n => !globalThis[n]);
       if (!missing.length) return;
       const L = globalThis.WaffleLazy;
       if (L && typeof L.need === "function") await L.need(missing);
     }
-    function slideRefs() {
+    function documentRefs() {
       return host.documentRefs?.() ?? project().documents;
     }
     // The folder session that owns project p, when p is a folder project (its members load on demand).
     function folderOf(p) {
       return project() === p ? host.folderProject?.() : null;
     }
-    // A waffle:// link to the slide, or null (no link at all) when the project or slide id
-    // cannot form a valid record link; never a hand-built link that would not open.
-    const slideLink = (V, p, id) => V.pageSourceLink?.(p, id) ?? null;
-    // The options slides.render accepts, each checked; anything else is refused rather than
-    // passed on to the print pipeline.
-    const SLIDE_RENDER_OPTIONS = {
-      width: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
-      height: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
-      color: v => ["color", "grey", "mono"].includes(v) || "\"color\", \"grey\" or \"mono\"",
-      includeTitle: v => typeof v === "boolean" || "true or false",
-      includeTables: v => typeof v === "boolean" || "true or false",
-      recordLinks: v => typeof v === "boolean" || "true or false"
-    };
-    function slideRenderOptions(o) {
-      const out = {};
-      for (const [key, value] of Object.entries(o)) {
-        if (value === undefined) continue;
-        const check = Object.prototype.hasOwnProperty.call(SLIDE_RENDER_OPTIONS, key) ? SLIDE_RENDER_OPTIONS[key] : null;
-        if (!check) throw Error("slides.render: unknown option " + key + " (use " + Object.keys(SLIDE_RENDER_OPTIONS).join(", ") + ").");
-        const ok = check(value);
-        if (ok !== true) throw Error("slides.render: " + key + " must be " + ok + ".");
-        out[key] = value;
-      }
-      return out;
-    }
-    async function slidesList(o = {}) {
-      if (o != null && !plain(o)) throw Error("slides.list expects an options object.");
-      o = o || {};
-      if (o.ids != null && (!Array.isArray(o.ids) || o.ids.some(id => typeof id !== "string")))
-        throw Error("slides.list: ids must be an array of slide ids.");
-      const p = project();
-      if (!(p.slides?.length) && !globalThis.WaffleSlides && !globalThis.WaffleLazy?.need) {
-        return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
-      }
-      const current = capture();
-      await needModules(["WaffleSavedViews", "WaffleSlides", "WaffleLinkRecord"]);
-      await atRest(() => checkRead(current));
-      const S = globalThis.WaffleSlides, V = globalThis.WaffleSavedViews;
-      if (!S || !V) throw Error("Slides support is unavailable in this build.");
-      const refs = slideRefs();
-      const docMap = new Map([...refs, ...(p.documents || [])].map(d => [d.id, d]));
-      const byId = new Map(S.list(p).map(s => [s.id, s]));
-      const chosen = o.ids ? o.ids.map(id => byId.get(id)).filter(Boolean) : S.list(p);
-      const described = S.describeMany(p, {offset: 0, limit: Math.max(chosen.length, S.list(p).length, 1)}, refs);
-      const descMap = new Map(described.slides.map(d => [d.id, d]));
-      return {
-        projectId: p.id ?? null,
-        projectName: p.name ?? "Waffle",
-        slides: chosen.map(slide => {
-          const d = descMap.get(slide.id) || {};
-          const doc = d.documentId ? docMap.get(d.documentId) : null;
-          let status = d.status || "ready";
-          if (status === "ready" && slide.source?.kind === "frame" && Array.isArray(doc?.items)) {
-            const frame = doc.items.find(i => i.id === slide.source.frameId);
-            if (!frame || !(globalThis.WaffleSchObjects?.isFrame ? globalThis.WaffleSchObjects.isFrame(frame) : frame.kind === "textframe" && frame.role === "frame"))
-              status = "missing-frame";
-          }
-          const uri = slideLink(V, p, slide.id);
-          return {
-            id: slide.id,
-            name: slide.name,
-            aspect: slide.aspect || "16:9",
-            notes: typeof slide.notes === "string" ? slide.notes : "",
-            source: clone(slide.source),
-            documentId: d.documentId ?? null,
-            documentName: doc?.name ?? null,
-            documentKind: doc?.kind ?? null,
-            status,
-            uri
-          };
-        })
-      };
-    }
-    async function slidesRender(id, o = {}) {
-      if (typeof id !== "string" || !id) throw Error("slides.render expects a slide id.");
-      if (o != null && !plain(o)) throw Error("slides.render expects an options object.");
-      o = slideRenderOptions(o || {});
-      const current = capture();
-      await needModules(["WaffleSavedViews", "WaffleSlides", "WafflePrint", "WaffleLinkRecord"]);
-      await atRest(() => checkRead(current));
-      const S = globalThis.WaffleSlides, V = globalThis.WaffleSavedViews, P = globalThis.WafflePrint;
-      if (!S || !V || !P?.renderPresentationSlide) throw Error("Slide rendering is unavailable in this build.");
-      const p = project(), slide = S.find(p, id);
-      if (!slide) throw Error("Slide " + id + " was not found.");
-      const refs = slideRefs();
-      const documentId = slide.source?.kind === "frame" ? slide.source.documentId : V.find(p, slide.source?.savedViewId)?.documentId;
-      let doc = documentId ? V.document(p, documentId, refs) : null;
-      const folder = folderOf(p);
-      if (documentId && doc && !doc.missing && !Array.isArray(doc.items) && folder) {
-        doc = await folder.ensureDocument(documentId, {purpose: "Slides export"});
-      }
-      if (doc?.kind === "drawing") await needModules(["WaffleDrawing"]);
-      if (doc?.kind === "panel") await needModules(["WafflePanel"]);
-      if (o.includeTables) await needModules(["WaffleSheetWidgets", "WaffleTableVisual"]);
-      await atRest(() => checkRead(current));
-      const view = await S.resolve(p, id, {
-        doc, refs, revision: revision(),
-        query: V.queryResolver({source: "editor", project: p, revision: revision(), services: {enabled: f => !!globalThis.WaffleButter?.state?.(f)?.enabled}})
-      });
-      await atRest(() => checkRead(current));
-      if (!view.camera) throw Error("The source of slide \u201c" + slide.name + "\u201d is unavailable (" + view.status + ").");
-      const notes = [];
-      if (view.missingSelection?.length) notes.push(slide.name + ": some highlighted objects are missing.");
-      if (view.filter && view.filter.status !== "complete") notes.push(slide.name + ": the saved filter could not finish.");
-      const job = {...view, title: slide.name, camera: V.restore(view.camera), aspect: slide.aspect || "16:9", margin: 0, uri: slideLink(V, p, id)};
-      if (folder && P.readFor) { await P.readFor(folder, {presentation: [job]}); await atRest(() => checkRead(current)); }
-      const rendered = await P.renderPresentationSlide(p, job, {...o, includeTitle: o.includeTitle === true});
-      const png = cleanBinaryPayload(rendered.png, "slides.render png");
-      return {
-        width: rendered.width,
-        height: rendered.height,
-        png,
-        warnings: [...notes, ...(rendered.warnings || [])],
-        recordLinks: rendered.recordLinks || [],
-        tables: rendered.tables || []
-      };
-    }
+    const apiToken = Object.freeze({});
+    const methodCtx = Object.freeze({
+      apiToken, project, defs, docOf, board, revision, capture, atRest, checkRead,
+      folderOf, documentRefs, canNeedModules, needModules,
+      cleanBinaryPayload, plain, jsonSafe, clone
+    });
 
     const R = "read:project", E = "edit", F = "outputs:write", U = "ui", UP = "ui:panel", UC = "ui:command", UD = "ui:decorations", MR = "read:motion", X = "run:external", N = null;
     // ui.decorations.set: at most DECORATION_LIMITS.callsPerSecond calls per second per extension.
@@ -1454,7 +1317,7 @@ globalThis.WaffleAPI = (() => {
       "layers.list": [R, (o = {}) => {
         const d = docOf(o.doc);
         if (d.kind !== "pcb") return {copper: [], other: []};
-        const copper = globalThis.WaffleCanvas?.routingLayers ? WaffleCanvas.routingLayers(d, defs()) : [...new Set(["Top", ...d.items.map(i => i.layer).filter(l => /^(Top|Bottom|Inner \d+)$/.test(l || "")), "Bottom"])];
+        const copper = (options.routingLayers || host.routingLayers || Host.get("routingLayers"))?.(d, defs()) || [...new Set(["Top", ...d.items.map(i => i.layer).filter(l => /^(Top|Bottom|Inner \d+)$/.test(l || "")), "Bottom"])];
         const other = [...new Set(d.items.map(i => i.layer).filter(l => l && !copper.includes(l)))].sort();
         return {copper, other};
       }],
@@ -1470,7 +1333,7 @@ globalThis.WaffleAPI = (() => {
         return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire), byTag: Object.fromEntries(c.byTag)};
       }],
       "rules.query": [R, (type, o = {}) => ask("rules.query", {type, where: o}, board(o.doc).id)],
-      "rules.get": [R, (o = {}) => { const d = docOf(o.doc); return globalThis.WaffleRules?.stored(d, project()) || globalThis.WaffleRules?.defaults() || null; }],
+      "rules.get": [R, (o = {}) => { const d = docOf(o.doc), re = Host.get("rulesEngine"); return re?.stored(d, project()) || re?.defaults() || null; }],
       "transaction.commit": [E, commit],
       "proposals.draft": [E, draft],
       "proposals.review": [E, reviewDraft],
@@ -1480,6 +1343,8 @@ globalThis.WaffleAPI = (() => {
       "proposals.fields": [N, () => clone(PROPOSE_FIELDS)],
       "motion.inspect": [MR, inspectMotion],
       "commands.register": [UC, (id, meta = {}) => {
+        const ns = C.commandNamespace(id);
+        if (ns?.reservedMessage) throw Error(ns.reservedMessage);
         if (id.startsWith("butter.")) throw Error("Butter command IDs belong to Waffle.");
         const prior = registry.commands.get(id);
         if (prior && prior.owner !== ext.id) throw Error("Command " + id + " belongs to " + prior.owner + ".");
@@ -1491,14 +1356,11 @@ globalThis.WaffleAPI = (() => {
       }],
       "commands.unregister": [N, id => { if (registry.commands.get(id)?.owner === ext.id) registry.commands.delete(id); return true; }],
       "commands.execute": [UC, (id, args = []) => {
+        const ns = C.commandNamespace(id);
+        if (ns?.execute) return ns.execute(id, args, {ext, can, allowed, atRest});
         if (id.startsWith("butter.")) {
-          const butter = globalThis.WaffleButter;
           if (!can("read:project")) throw Error(ext.id + " needs read:project permission for Butter commands.");
-          if (!butter) throw Error("This Butter command is unavailable.");
-          const {spec} = butter.resolve(id, "extension");
-          if (spec.kind === "edit" && !allowed("edit"))
-            throw Error("This Butter command is outside the extension's command permissions.");
-          return butter.run(id, args[0], {source:"extension", atRest});
+          throw Error("This Butter command is unavailable.");
         }
         if (id.startsWith("waffle.") || id.startsWith("atrium.")) {
           const name = id.slice(7);
@@ -1517,7 +1379,7 @@ globalThis.WaffleAPI = (() => {
       "events.subscribe": [N, name => {
         if (!["panelShown", "panelHidden", "settingsChanged"].includes(String(name)) && !can("read:project")) throw Error(ext.id + " needs the read:project permission for design events."); options.subscribe?.(String(name)); return true; }],
       "commands.list": [N, () => [...BUILTIN.map(b => ({id: "waffle." + b, title: b, owner: "waffle"})),
-        ...(can("read:project") ? globalThis.WaffleButter?.list("extension").filter(c => c.kind === "read" || allowed("edit")) ?? [] : []),
+        ...C.commandNamespaces().flatMap(ns => ns.list?.({ext, can, allowed}) || []),
         ...[...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner}))]],
       "ui.showMessage": [U, (text, o = {}) => { const t = String(text); if (ui) ui.message(ext, t, o); else host.info?.(t); return true; }],
       "ui.setStatus": [UC, (id, item) => (ui ? ui.status(ext, String(id), item) : true)],
@@ -1548,8 +1410,15 @@ globalThis.WaffleAPI = (() => {
         const payload = typeof text === "string" ? text : cleanBinaryPayload(text, "files.export payload");
         return host.exportFile(name, payload);
       }],
-      "slides.list": [R, (o = {}) => slidesList(o)],
-      "slides.render": [R, (id, o = {}) => slidesRender(id, o)],
+      "slides.list": [R, (o = {}) => {
+        if (o != null && !plain(o)) throw Error("slides.list expects an options object.");
+        if (o?.ids != null && (!Array.isArray(o.ids) || o.ids.some(id => typeof id !== "string")))
+          throw Error("slides.list: ids must be an array of slide ids.");
+        const p = project();
+        if (!(p.slides?.length)) return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
+        throw Error("Slides support is unavailable in this build.");
+      }],
+      "slides.render": [R, (id, o = {}) => { throw Error("Slide rendering is unavailable in this build."); }],
       "netlist": [R, (o = {}) => netlist(o)],
       "files.pickText": [U, pickText],
       "simulation.get": [R, simulationGet],
@@ -1558,7 +1427,7 @@ globalThis.WaffleAPI = (() => {
         if (typeof net !== "string" || !net) throw Error("simulation.channel expects a net name.");
         return ask("simulation.channel", {...o, net}, board(o.doc).id);
       }],
-      "simulation.fieldSolve": [R, simulationFieldSolve],
+      "simulation.fieldSolve": [R, (geom, o = {}) => { throw Error("The field solver is unavailable in this build."); }],
       "jobs.run": [N, (id, args = null) => { if (!options.job) throw Error("Only an extension can run the jobs it declares."); return options.job(String(id), args); }],
       "assets.read": [N, path => { if (!options.assets) throw Error("This context has no bundled assets."); return options.assets(String(path)); }],
       "external.tools": [X, () => (options.external ? options.external.tools(ext) : {available: false, reason: EXTERNAL_UNAVAILABLE, tools: []})],
@@ -1583,10 +1452,21 @@ globalThis.WaffleAPI = (() => {
       "outputs.gerber": [R, (o = {}) => ask("outputs.gerber", o, board(o.doc).id)],
       "outputs.drill": [R, (o = {}) => ask("outputs.drill", o, board(o.doc).id)]
     };
+    // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
+    const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    function resolveHandler(method) {
+      if (typeof method !== "string") return null;
+      const spec = C.method(method);
+      if (spec) return [spec.permission ?? null, (...args) => spec.run(methodCtx, ...args), !!spec.onDemand];
+      if (!Object.prototype.hasOwnProperty.call(handlers, method)) return null;
+      const h = handlers[method];
+      return [h[0], h[1], READS_ON_DEMAND.has(method)];
+    }
+    const permissionOf = method => resolveHandler(method)?.[0] ?? null;
     // Throws unless the extension holds the permission `method` needs (the host checks this
     // before size work that only a permitted caller may ask for).
     function assertAllowed(method) {
-      const h = handlers[method];
+      const h = resolveHandler(method);
       if (!h) throw Error("Unknown API method " + method + ".");
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
@@ -1619,8 +1499,6 @@ globalThis.WaffleAPI = (() => {
       if (denied?.revoked && request.epoch === options.editEpoch?.()) assertAllowed(method);
       return denied;
     }
-    // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
-    const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
     // Reads of what is in front and not of one document, so another one in front makes their answer old.
     const READS_FRONT = new Set(["project.info", "documents.active", "selection.get", "selection.items"]);
     // A command that outlives its draft still reads, and still has what is its own. Every other call may change the
@@ -1649,7 +1527,7 @@ globalThis.WaffleAPI = (() => {
       const end = gestureEnd();
       if (!end) return answer(method, args, inProcess, signal);
       if (options.leaving?.()) { end.catch(() => { /* silent: cancelled */ }); return Promise.reject(leaving()); }
-      const perm = handlers[method]?.[0] ?? null, here = () => capture({revision: false, document: true});
+      const perm = resolveHandler(method)?.[0] ?? null, here = () => capture({revision: false, document: true});
       if (!queued++) place = here();
       const asked = () => place(), edit = perm === E && editRequest({current: asked});
       return waitGesture(end, () => {
@@ -1680,10 +1558,10 @@ globalThis.WaffleAPI = (() => {
         if (!transaction) return {applied: 0, stale: true};
         args = [...list.slice(0, 3), undefined, transaction];
       }
-      const h = handlers[method];
+      const h = resolveHandler(method);
       if (!h) throw Error("Unknown API method " + method + ".");
       checkDeadline();
-      const [perm, fn] = h;
+      const [perm, fn, onDemand] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       const denied = transaction && commitDenied(transaction, method);
       if (denied) return denied;
@@ -1696,7 +1574,7 @@ globalThis.WaffleAPI = (() => {
       const run = () => under(at, () => fn(...(Array.isArray(args) ? args : [args])));
       const reads = perm === R, activate = method === "documents.activate";
       const current = (reads || activate) && capture({document: activate || READS_FRONT.has(method)});
-      const folder = (reads || perm === E || activate) && !READS_ON_DEMAND.has(method) && folderOf(project());
+      const folder = (reads || perm === E || activate) && !onDemand && folderOf(project());
       const waiting = folder && !folder.completeFor("extension") ? folder.requireClosure({purpose:"extension"}) : perm === E && arriving;
       let value;
       if (waiting) {
@@ -1724,7 +1602,7 @@ globalThis.WaffleAPI = (() => {
     };
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
-    return {api, call, commandCurrent, assertAllowed, registry, handlers, env, release, waited};
+    return {api, call, commandCurrent, assertAllowed, permissionOf, registry, handlers, env, release, waited};
   }
 
   // ------------------------------------------------------------ headless host
@@ -1770,7 +1648,9 @@ globalThis.WaffleAPI = (() => {
   // Documentation table: what each method needs. Used by README, MCP and tests.
   function describe() {
     const probe = create({project: () => Waffle.project("x"), documentId: () => null, edit: f => f()});
-    return Object.entries(probe.handlers).map(([method, [perm]]) => ({method, permission: perm || "none"}));
+    const table = new Map(Object.entries(probe.handlers).map(([method, [perm]]) => [method, perm || "none"]));
+    for (const [method, spec] of C.methods()) table.set(method, spec.permission || "none");
+    return [...table.entries()].map(([method, permission]) => ({method, permission}));
   }
 
   return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});

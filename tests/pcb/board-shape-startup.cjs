@@ -9,10 +9,10 @@ const read = name => String(fs.readFileSync(require("../support/app-source-paths
 const evaluate = (context, code) => vm.runInContext(code, context);
 const load = (context, files) => files.forEach(name => evaluate(context, read(name)));
 const eager = [...read("index.html").matchAll(/<script src="((?:kernel\/geometry\/)?board-shape[^"]*)"><\/script>/g)].map(match => match[1]);
-const modules = ["uuid-v7.js", "layers.js", "copper.js", "packed-board.js", "model.js", "resolved-land.js", "pcb-appearance.js", "geometry.js", "spatial.js", "land-contours.js", "connectivity.js", "canvas.js"];
+const modules = ["uuid-v7.js", "layers.js", "copper.js", "packed-board.js", "sch-semantics.js", "model.js", "resolved-land.js", "pcb-appearance.js", "geometry.js", "spatial.js", "land-contours.js", "connectivity.js", "canvas.js"];
 const makeContext = shapeFiles => {
   const context = vm.createContext({console, performance: {now: () => 0}, setTimeout, clearTimeout, __waffleUUIDSeed: "dafedcafba0123456789"});
-  load(context, ["lazy.js", "geometry.js", ...shapeFiles, ...modules]);
+  load(context, ["kernel-host.js", "lazy.js", "geometry.js", ...shapeFiles, ...modules]);
   return context;
 };
 
@@ -98,9 +98,10 @@ assert.deepEqual(result.retained, {version:7, value:"untouched"});
 console.log("PASS first board paint, cutout connectivity, hit, and native validation match the full shape library");
 
 async function shapeBeforeItsStyle() {
+  load(fullContext, ["shell/workbench/editor-workflows.js"]);
   const calls = [], api = {
-    open: () => { calls.push("open"); return "dialog"; },
-    properties: () => { calls.push("properties"); }
+    open: (_ctx, opts) => { calls.push(["open", opts?.tab]); return "dialog"; },
+    properties: () => { calls.push(["properties"]); }
   };
   let sheet;
   fullContext.document = {
@@ -115,16 +116,40 @@ async function shapeBeforeItsStyle() {
   const loadUI = fullContext.WaffleLazy.need("WaffleBoardShapeUI");
   assert.equal(fullContext.WaffleBoardShapeUI, api);
   assert.ok(sheet && fullContext.WaffleLazy.pending("WaffleBoardShapeUI"));
-  const shape = fullContext.WaffleBoardShape;
-  const opening = shape.open({});
-  shape.properties({replaceChildren() {}}, {});
-  shape.properties({isConnected:false, replaceChildren() {}}, {});
-  assert.deepEqual(calls, [], "direct dialog and inspector entries wait while the style is in flight");
+  assert.equal(fullContext.WaffleLazy.has("WaffleBoardShapeUI"), false, "pending CSS means WaffleLazy.has is still false");
+  // Simulate editor.js lazyRetry (checks !L.has(name)) + editor-workflows.js open("board-shape").
+  const retried = [];
+  let openedAfterRetry = null;
+  const retry = name => {
+    const L = fullContext.WaffleLazy;
+    if (!name || !L || L.has(name) || !L.modules().includes(name)) return false;
+    retried.push(name);
+    openedAfterRetry = L.need(name).then(() => fullContext.WaffleEditorWorkflows.open("board-shape", {
+      selectBoard: () => true, retry: () => false, context: () => ({}), info: msg => { throw Error(msg); }
+    }));
+    return true;
+  };
+  fullContext.WaffleEditorWorkflows.open("board-shape", {
+    selectBoard: () => true, retry, context: () => ({}), info: msg => { throw Error(msg); }
+  });
+  assert.deepEqual(retried, ["WaffleBoardShapeUI"], "editor-workflows retries while style is in flight");
+  // Simulate inspector-host.js Board shape section wait (connected vs disconnected).
+  const mountProps = container => {
+    const ui = fullContext.WaffleLazy.pending("WaffleBoardShapeUI") ? null : fullContext.WaffleBoardShapeUI;
+    if (ui) ui.properties(container, {}, {compact: true});
+    else fullContext.WaffleLazy.need("WaffleBoardShapeUI").then(U => { if (container.isConnected !== false) U.properties(container, {}, {compact: true}); });
+  };
+  mountProps({replaceChildren() {}});
+  mountProps({isConnected: false, replaceChildren() {}});
+  assert.deepEqual(calls, [], "dialog and inspector entries wait while the style is in flight");
   sheet.onerror(); // Preserve usable controls if a stylesheet cannot be read.
   await loadUI;
-  assert.equal(await opening, "dialog");
-  assert.deepEqual(calls, ["open", "properties"]);
-  assert.equal(shape.open({}), "dialog", "a settled UI still opens synchronously");
-  console.log("PASS direct Board Shape dialog and inspector wait for their shared startup stylesheet");
+  await openedAfterRetry;
+  assert.deepEqual(calls, [["open", "define"], ["properties"]]);
+  fullContext.WaffleEditorWorkflows.open("board-shape", {
+    selectBoard: () => true, retry: () => false, context: () => ({}), info: msg => { throw Error(msg); }
+  });
+  assert.equal(calls.length, 3, "a settled UI still opens synchronously");
+  console.log("PASS Board Shape dialog and inspector wait for their shared startup stylesheet");
 }
 require("../support/async-suite.cjs")(shapeBeforeItsStyle);

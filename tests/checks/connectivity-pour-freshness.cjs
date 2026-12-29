@@ -363,7 +363,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
     R.edit(project, book => { const base = clearance(book); base.priority = 2; book.list.push({...base, id: "tag", name: "Tagged", priority: 1, gap: .3, scope: Q.selector("tag", "Wide"), scope2: Q.selector("all")}); });
     S.edit(project, store => { store.tags.push({name: "Wide"}); store.signals.push({id: "w", name: "W", kind: "single", tags: ["Wide"], legs: [{nets: ["OTHER"]}]}); });
   };
-  const loaded = on => { if (on) globalThis.WaffleDesignQuery = DQ; else delete globalThis.WaffleDesignQuery; };
+  const loaded = on => { if (on) { globalThis.WaffleDesignQuery = DQ; WaffleKernelHost.provide("designQuery", DQ); } else { delete globalThis.WaffleDesignQuery; WaffleKernelHost.provide("designQuery", null); } };
   try {
     const project = A.project("Pending"), board = project.documents.find(d => d.kind === "pcb"), defs = new Map();
     U.reset(); P.live.reset(); P.live.setMode("manual");
@@ -433,7 +433,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
 {
   const L = WaffleConnectivityLive, DQ = globalThis.WaffleDesignQuery, lazy = globalThis.WaffleLazy, host0 = globalThis.WaffleNavHost, real = globalThis.WafflePolygonPour;
   globalThis.WaffleLazy = {need: () => new Promise(() => {})};
-  const loaded = on => { if (on) globalThis.WaffleDesignQuery = DQ; else delete globalThis.WaffleDesignQuery; };
+  const loaded = on => { if (on) { globalThis.WaffleDesignQuery = DQ; WaffleKernelHost.provide("designQuery", DQ); } else { delete globalThis.WaffleDesignQuery; WaffleKernelHost.provide("designQuery", null); } };
   // (a full sweep without the pours' contacts: what the kept base must be)
   const contactOnly = (doc, defs, options) => { globalThis.WafflePolygonPour = new Proxy({}, {get: (_, k) => k === "contactRegions" ? () => [] : real[k]}); try { return C.inspectFull(doc, defs, options); } finally { globalThis.WafflePolygonPour = real; } };
   const steps = +(process.env.STEPS || 40), seeds = 3 + +(process.env.SEEDS || 0);

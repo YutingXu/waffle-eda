@@ -2,6 +2,8 @@
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (typeof require === "function") {
   if (!globalThis.WaffleGeometry) require("../../shared/geometry-graphics/geometry.js");
+  if (!globalThis.WaffleStackup) require("../pcb-stackup/stackup.js");
+  if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
   if (!globalThis.WaffleGeometryMaterial) require("../../kernel/geometry/geometry-material.js");
 }
 // 3D measurement snapping, inner copper layers, and plated through-hole / via barrels

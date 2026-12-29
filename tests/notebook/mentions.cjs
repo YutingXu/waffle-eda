@@ -174,10 +174,10 @@ function makeProject() {
     view: () => ({ camera: () => ({ x: 0, y: 0, zoom: 1 }), restoreCamera: c => calls.push(["cam", c]) }),
     canvas: () => ({ clientWidth: 800, clientHeight: 600 })
   };
-  assert.equal(NF.follow(host, NF.resolve(project, schMain, "@U1.1", pinField.binding)), true);
+  assert.equal(M.followField(host, NF.resolve(project, schMain, "@U1.1", pinField.binding)), true);
   assert.ok(calls.some(c => c[0] === "select" && c[1][0] === u1.id));
   assert.ok(calls.some(c => c[0] === "redraw"));
-  assert.ok(NF.follow(host, { broken: false, docId: schMain.id, binding: { scope: "sheet", docId: schMain.id, field: "name" } }));
+  assert.ok(M.followField(host, { broken: false, docId: schMain.id, binding: { scope: "sheet", docId: schMain.id, field: "name" } }));
 }
 
 // 4. Backlink indexing for todo @mentions
@@ -251,7 +251,7 @@ function makeProject() {
     canvas: () => ({ clientWidth: 800, clientHeight: 600 })
   };
   const vccField = NF.resolve(project, schMain, "@VCC_3V3");
-  assert.equal(NF.follow(netHost, vccField), true);
+  assert.equal(M.followField(netHost, vccField), true);
   assert.ok(netCalls.some(c => c[0] === "doc" && c[1] === schMain.id), "net follow switches to schematic containing net");
   assert.ok(netCalls.some(c => c[0] === "hl" && c[1] === "VCC_3V3"), "net follow highlights VCC_3V3");
 
