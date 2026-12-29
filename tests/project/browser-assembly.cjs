@@ -1461,6 +1461,17 @@ require("../support/async-suite.cjs")(async () => {
       await side("W1").click();
       assert.equal(await page.locator(".asm .asm-notice").innerText(), "");
       assert.equal(await page.locator(".asm .asm-detail").locator("button", {hasText: /^(Edit…|Remove)$/}).count(), 0, "nothing offers an edit");
+      assert.deepEqual(await page.locator(".asm .asm-bar button", {hasText: /^(Add…|Connect…)$/}).evaluateAll(all => all.map(b => b.disabled)), [true, true]);
+      // A command from the palette tells why, before a dialog asks for anything. Delete does nothing.
+      await side("W1").focus(); await page.keyboard.press("Delete");
+      for (const id of ["assembly-add-board", "assembly-connect"]) {
+        await page.evaluate(id => { window.__told.length = 0; WaffleNavHost.act(id); }, id);
+        await page.waitForFunction(() => window.__told.length > 0);
+        assert.deepEqual([await dlg.count(), (await page.evaluate(() => window.__told)).length], [0, 1], id);
+        assert.match((await page.evaluate(() => window.__told))[0], /Rev Z|read-only|new revision/i);
+      }
+      const [strip, foot] = await Promise.all([".revision-banner", ".asm .asm-foot"].map(at => page.locator(at).boundingBox()));
+      assert.ok(strip.y + strip.height <= foot.y, "the read-only strip leaves the status line free");
       await shot(page, "22-released-product");
     }
     console.log("PASS 3. Nested product real folderOpenChild, synced Variants, Variants view, Ribbon cable strip, Quantities, Nested 3D, Release dialog");

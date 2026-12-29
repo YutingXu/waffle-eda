@@ -60,11 +60,14 @@ globalThis.WaffleAssemblyUI = (() => {
     return {active, waived, stale, diagnostics: spaceMeta?.diagnostics || [], notes: spaceMeta?.notes || [], status: C.status?.("assembly") || null};
   }
 
+  // Why the product takes no edit now, or null.
+  const refusal = (host, {model, locked}) => !model.readOnly ? null : locked ? G.WaffleRevisionRecord.message(host.project()) : t("assembly.readonly");
   function makeActions(ctx) {
     const {host, reader, state, life, put, syncFromProject} = ctx;
     // What a dialog asks for: a refusal is an error, which the dialog shows.
     async function apply(edits) {
-      if (state.model.readOnly) throw Error(state.locked ? G.WaffleRevisionRecord.message(host.project()) : t("assembly.readonly"));
+      const refused = refusal(host, state);
+      if (refused) throw Error(refused);
       const now = PS.capture(host, {revision: true});
       const {label, rows, notes} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
       if (life.signal.aborted) return false;
@@ -408,8 +411,15 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly-releases": async tab => (await D()).releases(tab)
   };
 
+  // These only look. A dialog that could save nothing does not open.
+  const READS = new Set(["assembly", "assembly-build-numbers", "assembly-release", "assembly-releases"]);
+
   async function run(host, id, of) {
-    try { const tab = await open(host); if (tab && COMMANDS[id]) await COMMANDS[id](tab, of); }
+    try {
+      const tab = await open(host), refused = tab && !READS.has(id) && refusal(host, tab.state);
+      if (refused) throw Error(refused);
+      if (tab && COMMANDS[id]) await COMMANDS[id](tab, of);
+    }
     catch (error) { if (error?.name !== "AbortError") host.info(error.message); }
   }
 

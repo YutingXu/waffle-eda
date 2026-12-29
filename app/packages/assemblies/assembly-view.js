@@ -958,11 +958,12 @@ globalThis.WaffleAssemblyView = (() => {
     const {model, productVariants, variant, build, reading} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
     const hasContent = model.sources.size > 0 || model.instances.size > 0 || model.parts.size > 0;
     const addCtrl = hasContent ? K.menuButton(t("assembly.add_menu"), [
-      {label: t("assembly.add"), enabled: !ro, run: () => tab.command("assembly-add-board")},
-      {label: t("assembly.add_part"), enabled: !ro, run: () => tab.command("assembly-add-part")},
-      {label: t("assembly.publish_conn"), enabled: !ro, run: () => tab.command("assembly-publish-connector")}
-    ], {variant: "secondary"}) : K.button(t("assembly.add"), {size: "sm", disabled: ro, run: () => tab.command("assembly-add-board")});
+      {label: t("assembly.add"), run: () => tab.command("assembly-add-board")},
+      {label: t("assembly.add_part"), run: () => tab.command("assembly-add-part")},
+      {label: t("assembly.publish_conn"), run: () => tab.command("assembly-publish-connector")}
+    ], {variant: "secondary"}) : K.button(t("assembly.add"), {size: "sm", run: () => tab.command("assembly-add-board")});
     addCtrl.dataset.key = "bar-add";
+    addCtrl.disabled = ro;
     const items = [
       addCtrl,
       K.button(t("assembly.connect"), {size: "sm", disabled: ro || model.instances.size < 2, run: () => tab.command("assembly-connect")}),
