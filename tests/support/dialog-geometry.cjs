@@ -913,6 +913,20 @@ async function fit(page, session, scope) {
 
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
+// A drawing keeps its height while the pointer moves over it: the coordinates and hints it brings take no room from it.
+async function drawingHeights(page, scope) {
+  const result = [];
+  for (const canvas of await scope.locator("canvas[tabindex]:visible").elementHandles()) {
+    const {x, y, width, height} = await canvas.boundingBox(), label = await canvas.getAttribute("aria-label");
+    await page.mouse.move(x + width / 2 - 5, y + height / 2);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await settle(page);
+    const now = await canvas.evaluate(node => node.getBoundingClientRect().height);
+    result.push({kind:"drawing resized by the pointer", label, actual:now, expected:height}, {kind:"drawing too low", label, actual:Math.max(0, 120 - now), expected:0});
+  }
+  return result;
+}
+
 // Gives the window another size, and waits until the page has heard of it and placed its surfaces again: Playwright returns
 // before the resize event, and what is sized by an observer follows it a frame later.
 async function resizeWindow(page, size) {
@@ -933,7 +947,7 @@ async function fitMinimum(page, session, scope) {
   const size = page.viewportSize(), {width, height} = MINIMUM_WINDOW, result = [];
   // A dialog or tool (not a panel's content, which its dock scrolls) also lies inside the window itself.
   const own = await scope.evaluate(node => node.hasAttribute("data-geometry-surface"));
-  const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope)].map(metric => ({...metric, smallest:true}));
+  const measure = async () => [...own ? await viewportGeometry(scope) : [], ...await fit(page, session, scope), ...await drawingHeights(page, scope)].map(metric => ({...metric, smallest:true}));
   if (size.width < width) return [];
   if (size.width === width && size.height === height) return measure();
   const place = () => scope.evaluate(node => { const {left, top} = node.getBoundingClientRect(); return node.matches("[data-placed]") ? {left, top} : {}; });
