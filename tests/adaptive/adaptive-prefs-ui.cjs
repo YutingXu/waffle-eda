@@ -410,7 +410,7 @@ async function testUI() {
     frecency: ["2 contextual search items remembered"],
     domains: [
       {id: "routing-habits", title: "Routing habits", lines: ["8 routes observed."]},
-      {id: "quick-search", title: "Quick Search ranking", lines: ["Quick Search ranking: 5 choices ranked.", "12 commands boosted."]},
+      {id: "quick-search", title: "Quick search ranking", lines: ["Quick search ranking: 5 choices ranked.", "12 commands boosted."]},
       {id: "empty-domain", title: "Empty domain", lines: []}
     ]
   });
@@ -422,8 +422,8 @@ async function testUI() {
     "Rails: 3V3 (4)",
     "2 contextual search items remembered",
     "Routing habits: 8 routes observed.",
-    "Quick Search ranking: 5 choices ranked.",
-    "Quick Search ranking: 12 commands boosted."
+    "Quick search ranking: 5 choices ranked.",
+    "Quick search ranking: 12 commands boosted."
   ], "Registered domains render into Learned locally without duplicating prefixes or emitting empty domains");
   // Fallback makeGroup links heading.id via aria-labelledby
   const sections = domContainer.querySelectorAll("section");
@@ -610,7 +610,7 @@ async function testUI() {
         frecency: [],
         domains: [
           {id: "routing-habits", title: "Routing habits", lines: ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."]},
-          {id: "palette-search", title: "Quick Search ranking", lines: ["No Quick Search history learned yet."]}
+          {id: "palette-search", title: "Quick search ranking", lines: ["No Quick search history learned yet."]}
         ]
       }),
       clear: () => { clearAfterDispose++; },

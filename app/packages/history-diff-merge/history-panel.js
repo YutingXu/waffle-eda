@@ -6,7 +6,7 @@
 //             Hover outlines the objects the step
 //             touched on the canvas. Redo states an edit replaced are kept as alternate branches.
 //   Timeline  autosave snapshots, explicit saves and (in the desktop app, for a saved project) Git
-//             commits. Each has Compare with Current (Review Changes) and Restore as Copy.
+//             commits. Each has Compare with Current (Review changes) and Restore as Copy.
 // The undo states are WaffleUndoStore states (undo-store.js); labels come from the store's changes()
 // between two states, which parses only the objects the step changed. diff() reads trees of the
 // earlier store. diff(), summarize() and label() need no DOM (tests).
@@ -522,7 +522,7 @@ globalThis.WaffleHistoryPanel = (() => {
     const nodes = entries.map(e => {
       if (e.error) return el("p", "hist-note", e.error);
       const run = (fn, what) => async () => { try { if (!current()) throw Error("The project changed. Reopen Timeline."); await fn(); } catch (err) { say(what + ": " + err.message); } };
-      const actions = [btn("Compare", "hist-btn", run(async () => compare(await entryProject(e, current), (e.git ? e.rev.slice(0, 7) + " · " : "") + e.title + " · " + ago(e.ts), current), "Compare"), "Compare with current (Review Changes)"),
+      const actions = [btn("Compare", "hist-btn", run(async () => compare(await entryProject(e, current), (e.git ? e.rev.slice(0, 7) + " · " : "") + e.title + " · " + ago(e.ts), current), "Compare"), "Compare with current (Review changes)"),
         btn("Restore copy", "hist-btn", run(() => restoreCopy(e, sameProject), "Restore"), session ? "Leave the session and open a private copy of this version" : "Open this version as a private copy")];
       if (session?.mode === "start" && (e.git || ownSnapshot(e.snapshot))) {
         actions.push(btn("Review restore…", "hist-btn", run(() => reviewRestore(e), "Restore"), "Compare this version before restoring it for everyone"));

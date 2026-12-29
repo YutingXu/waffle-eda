@@ -6,19 +6,19 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
   const el=(name,t,cl)=>WaffleNavCommon.el(name, t, cl);
   const button=(t,fn)=>{const b=el("button",t,"ui-button");b.type="button";b.addEventListener("click",fn);return b;};
   const id=()=>G.Waffle.id();
-  function input(parent,label,value,fn,{type="text",options,max=2048,numeric}={}) {
+  function input(parent,label,value,fn,{type="text",options,max=2048,numeric,placeholder}={}) {
     const l=el("label",null,"sw-field"),caption=el("span",label);caption.id="sw-label-"+id();l.append(caption);
     const e=el(options?"select":"input",null,"ui-field");e.setAttribute("aria-labelledby",caption.id);
     if (options) for (const [v,t] of options) e.append(new Option(t,v));
-    else {e.type=type;e.maxLength=max;if(type==="number")e.step="any";}
+    else {e.type=type;e.maxLength=max;if(placeholder)e.placeholder=placeholder;if(type==="number")e.step="any";}
     if(numeric)G.WaffleLazy?.numericField?.(e,numeric);
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);l.append(e);parent.append(l);return e;
   }
   // A control alone, named by its aria-label: the to-do list's detail rows and the simple table's cells place it themselves.
-  function control(label,value,fn,{type="text",options,max=2048}={}) {
+  function control(label,value,fn,{type="text",options,max=2048,placeholder}={}) {
     const e=el(options?"select":"input",null,"ui-field");e.setAttribute("aria-label",label);
     if (options) for (const [v,t] of options) e.append(new Option(t,v));
-    else {e.type=type;e.maxLength=max;}
+    else {e.type=type;e.maxLength=max;if(placeholder)e.placeholder=placeholder;}
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);return e;
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
@@ -102,7 +102,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         const target=project.documents.find(d=>d.id===v.documentId), blocks=target?.items.filter(i=>i.calculation || i.kind==="calculation" || i.calc) || [];
         if(blocks.length) rest.push(at("Calculation",v.blockId,blockId=>replace({...v,blockId}),{options:[["unbound","Choose a calculation"],...blocks.map(i=>[i.id,i.text || i.name || i.id])]}));
         else rest.push(at("Calculation block ID",v.blockId==="unbound"?"":v.blockId,blockId=>replace({...v,blockId:blockId || "unbound"})));
-        rest.push(at("Instance (optional)",v.instanceId || "",instanceId=>{const n={...v};if(instanceId)n.instanceId=instanceId;else delete n.instanceId;replace(n);}));
+        rest.push(at("Instance",v.instanceId || "",instanceId=>{const n={...v};if(instanceId)n.instanceId=instanceId;else delete n.instanceId;replace(n);},{placeholder:"Optional"}));
       }
       if(!rows)form.prepend(source,first,...rest);
     }
@@ -171,7 +171,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
           // The row takes or drops its thread; a thread made here is a new record of project.review.
-          edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
+          edit(()=>fn(target),"Link review thread",[{doc,items:[live]},{fields:["review"]}]);
         }});
       const linked=!!(r.threadId && G.WaffleReviewComments?.thread(project,r.threadId));
       for(const b of thread.querySelectorAll("button")){

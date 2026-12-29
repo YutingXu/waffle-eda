@@ -25,7 +25,7 @@ globalThis.WaffleShell = (() => {
     write(key, values) { try { globalThis.localStorage?.setItem(key, JSON.stringify([...values])); } catch {} }
   };
   const SECTION_KEY = "atrium.collapsed-sections";
-  const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection Filter"]));
+  const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection filter"]));
   function collapseBody(container, heading) {
     const wrapper = doc.createElement("div"), content = doc.createElement("div");
     const focused = container.contains(doc.activeElement) && doc.activeElement;

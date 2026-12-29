@@ -8,8 +8,8 @@
 //   This board has 41 design rules from Altium. Use them?
 //   [Use the board's rules] [Keep Waffle defaults] [Review…]
 //
-// Use runs Rules › Altium Source Rules › Replace with supported rules (WaffleAltiumRuleConversion.replaceWithSource)
-// as one undoable edit; Review… opens the rules editor on Altium Source Rules. The preference
+// Use runs Rules › Altium source rules › Replace with supported rules (WaffleAltiumRuleConversion.replaceWithSource)
+// as one undoable edit; Review… opens the rules editor on Altium source rules. The preference
 // pcb.importRules (Preferences › PCB › Imported boards) answers for the user: "use" (default: the
 // board is checked and poured under its own rules, as in its source tool), "ask" or "keep". KiCad, Eagle and EasyEDA boards are never asked: their importers convert the
 // rules directly (into the project rule book), so there are no source records left to decide on.
@@ -97,12 +97,12 @@ globalThis.WaffleImportRules = (() => {
       [...list.map(x => ({doc: x.doc, items: [], fields: true})), {fields: true}]);
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
-      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Design rules › Altium Source Rules)" : "") + unfilled(done));
+      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Design rules › Altium source rules)" : "") + unfilled(done));
     return used(host, holding(host), done);
   }
   // The project the rules are offered for, through every refresh that brings it back as new objects.
   const holding = host => WaffleProjectSession.capture(host, {draft:false, object:false});
-  const CHANGED = "The project or board changed. Design › Design rules › Altium Source Rules has the board's rules.";
+  const CHANGED = "The project or board changed. Design › Design rules › Altium source rules has the board's rules.";
   async function review(host, x, held) {
     try {
       if (!held()) throw Error(CHANGED);
@@ -147,7 +147,7 @@ globalThis.WaffleImportRules = (() => {
       host.info("Using the board's own design rules. Preferences › PCB › Imported boards changes this.");
       return m;
     }
-    if (!M) {host.info("This board has design rules from Altium: Design › Design rules › Altium Source Rules converts them."); return m;}
+    if (!M) {host.info("This board has design rules from Altium: Design › Design rules › Altium source rules converts them."); return m;}
     const n = list.reduce((s, x) => s + x.count, 0), tools = [...new Set(list.map(x => x.tool))].join(" and ");
     let open = true;
     const finish = rows => {open = false; M.show(ctx, {title:"Imported board rules", group:GROUP, messages:rows, actions:[], focus:false});};
@@ -170,8 +170,8 @@ globalThis.WaffleImportRules = (() => {
               if (now) finish(use(host, now));
             } catch (error) {host.info(error.message);}
           }},
-        {label:"Keep Waffle defaults", title:"Check the board against Waffle's default rules; Design › Design rules › Altium Source Rules converts them later",
-          run:() => {const now = still(); if (now) {finish(row(host, held, now, "Info", "Keeping Waffle's default rules. Design › Design rules › Altium Source Rules converts the board's rules later.")); host.info("Keeping Waffle's default design rules");}}},
+        {label:"Keep Waffle defaults", title:"Check the board against Waffle's default rules; Design › Design rules › Altium source rules converts them later",
+          run:() => {const now = still(); if (now) {finish(row(host, held, now, "Info", "Keeping Waffle's default rules. Design › Design rules › Altium source rules converts the board's rules later.")); host.info("Keeping Waffle's default design rules");}}},
         {label:"Review…", title:"Open Design › Design rules on the board's " + plural(n, "source rule"),
           run:() => {const now = still(); if (now) review(host, now[0], held);}}]});
     host.info("This board has " + plural(n, "design rule") + " from " + tools + ": choose in Messages whether to use them.");
@@ -226,7 +226,7 @@ globalThis.WaffleImportRules = (() => {
     M?.show(ctx, {title:"Imported board rules", group:GROUP, messages:rows, focus:false,
       actions:[{label:"Review…", title:"Open Design › Design rules on the board's converted and source-only rules", run:() => review(host, done[0], held)}]});
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
-      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Design rules › Altium Source Rules)" : "") +
+      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Design rules › Altium source rules)" : "") +
       (failed.length ? " · " + plural(failed.length, "board") + " could not convert source rules" : "") + unfilled(done));
     return "use";
   }

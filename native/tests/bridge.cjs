@@ -291,7 +291,7 @@ async function main() {
   reply({name:"parts.atrlib",path:"/libs/parts.atrlib",text:'{"defs":[]}'});
   const reloaded=await reread;assert.equal(reloaded.path,"/libs/parts.atrlib");assert.equal(await reloaded.text(),'{"defs":[]}');
   console.log("Passed native folder leases, private draft checks, recent files and library reload requests.");
-  // Preferences › External Tools: the tool id travels as toolId; the request id is always the bridge's
+  // Preferences › External tools: the tool id travels as toolId; the request id is always the bridge's
   // own number (a payload "id" once overwrote it, so Choose…, Use <path> and Forget never completed).
   const ids=new Set(calls.map(c=>c.id));
   const forgot=host.externalToolForget("kicad-cli");

@@ -55,7 +55,7 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.never": "not refilled this session",
     "pours.failed": "Kept its previous copper: {reason}.",
     "pours.failed_bare": "No copper: {reason}.",
-    "pours.retry": "Retry",
+    "pours.retry": "Try again",
     "pours.locked": "Locked",
     "pours.selected": "Pour",
     "pours.none_selected": "Select a pour in the list or on the board to edit it.",

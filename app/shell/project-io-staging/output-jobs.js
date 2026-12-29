@@ -112,7 +112,7 @@ globalThis.WaffleOutputJobs = (() => {
     ipc2581: {label: "IPC-2581", folder: "IPC-2581", fields: [
       ["specRevision", "Revision", "select", [["C", "Revision C (IPC-2581C)"], ["B", "Revision B (IPC-2581B)"]]],
       ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
-      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance Specs"]]},
+      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance specs"]]},
     ipc356: {label: "IPC-D-356A test netlist", folder: "Test", fields: [
       ["units", "Units", "select", [["mm", "Millimetres (0.001 mm)"], ["in", "Inches (0.0001 in)"]]],
       ["origin", "Origin", "select", ORIGINS],
@@ -735,7 +735,7 @@ globalThis.WaffleOutputJobs = (() => {
       const rows = r.messages.filter(m => m.check !== "summary");
       const data = opt.format === "json" ? JSON.stringify({passed: r.passed, complete:r.complete, diagnostics:r.diagnostics, summary: r.summary, counts: r.counts,
         messages: rows.map(m => ({class: m.class, check: m.check, text: m.text, document: m.documentId ?? null}))}, null, 2) + "\n"
-        : htmlReport("Electrical Rule Check", ctx, r.summary || "", ["Class", "Check", "Message"], rows.map(m => [m.class, m.check, m.text]));
+        : htmlReport("Electrical rule check", ctx, r.summary || "", ["Class", "Check", "Message"], rows.map(m => [m.class, m.check, m.text]));
       return threshold({files: [{name, data}], warnings: [], summary: (opt.level === "Warning" ? count(counted.length, "warning or error", "warnings or errors") : count(counted.length, "error")) + ", " + count(rows.length, "message")}, counted.length, opt.failOver, ["ERC message", "ERC messages"]);
     }
   };

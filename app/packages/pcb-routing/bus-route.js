@@ -1975,7 +1975,7 @@ globalThis.WaffleBusRoute = (() => {
     box.append(...WaffleNavCommon.shortcutParts("Bus routing: the ribbon follows the cursor. Click anchors[ · {route-back} undoes][ · {layer-next} / {layer-prev} change layer with a via array]" +
       "[ · {bus:neck} necks down][ · {bus:via-pattern} changes the via pattern][ · {bus:reverse} reverses the order] · Ctrl+click reaches the next load or finishes · {escape} ends.",
       {escape:"Escape"}, {kind: "pcb", facts: ROUTING_BUS}));
-    const x = uiBtn("Got it", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
+    const x = uiBtn("Close", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
     box.append(x); anchor.after(box);
     setTimeout(() => box.remove(), 20000);
   }

@@ -828,7 +828,7 @@ globalThis.WaffleBOM = (() => {
     const source = collected.source === "pcb" ? "Board · " + (collected.board?.name || "") :
       "Schematic · " + collected.sheets.length + " sheet" + (collected.sheets.length === 1 ? "" : "s");
     const report = {
-      title: "Bill of Materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
+      title: "Bill of materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
       ...(collected.variant ? {variant: collected.variant.name} : {}),
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: collected.parts.length, lineCount: rows.length, excluded: collected.excluded.length,
@@ -870,7 +870,7 @@ globalThis.WaffleBOM = (() => {
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function colName(n) { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
-  const SHEET = "Bill of Materials";
+  const SHEET = "Bill of materials";
   const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const PKG = "http://schemas.openxmlformats.org/package/2006/relationships";

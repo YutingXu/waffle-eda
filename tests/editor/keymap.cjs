@@ -614,7 +614,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
   const power=net=>({dataset:{action:"sch-power",powerNet:net}});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"","a net placement cannot advertise the generic Power Port picker");
   let placed=0;
-  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
+  const port=KM.registerCommand({id:"power:GND",title:"Place power port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"Alt+F12");
   assert.equal(KM.menuHintKey(power("VCC"),"schematic"),"");
   assert.ok(KM.hintKey("sch-power","schematic"),"the picker keeps its own shortcut");

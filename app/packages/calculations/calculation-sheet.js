@@ -83,7 +83,7 @@ globalThis.WaffleCalculationSheet = (() => {
     const block = records().backing({id:nextId(),x,y,source:answer.source,bindings:structured(answer.bindings || []),
       assertions:[],...(answer.functions ? {functions:structured(answer.functions)} : {})});
     if (!records().valid(block)) error("The calculation contains an invalid binding.");
-    commit(host,project,doc,"Insert calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},[block]);
+    commit(host,project,doc,"Place calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},[block]);
     host.select?.([block.id],block.id);
     return {status:"inserted",blockId:block.id};
   }
@@ -104,7 +104,7 @@ globalThis.WaffleCalculationSheet = (() => {
     const update = () => {
       const n = accepted.result.value / field.scale;
       value = String(n) + " " + field.unit;
-      text.textContent = (doc.name || "Sheet") + " · " + item.ref + " · current Value " + before;
+      text.textContent = (doc.name || "Sheet") + " · " + item.ref + " · current value " + before;
       preview.textContent = accepted.result.display === value ? value : accepted.result.display + "  (" + value + ")";
     };
     const review = stale => {
@@ -387,7 +387,7 @@ globalThis.WaffleCalculationSheet = (() => {
         const item = records().backing(draft,existing || {});
         if (!records().valid(item)) error("The calculation contains an invalid binding or assertion.");
         if (existing && JSON.stringify(item) === JSON.stringify(existing)) return;
-        commit(host,project,doc,existing ? "Edit calculation" : "Insert calculation",() => {
+        commit(host,project,doc,existing ? "Edit calculation" : "Place calculation",() => {
           if (existing) Object.assign(existing,item); else doc.items.push(item);
           if (item.calculation.primaryAssertionId || assertions.length || record.assertions?.length) calc().syncRules(project);
         },existing ? [existing] : [item]);
@@ -397,7 +397,7 @@ globalThis.WaffleCalculationSheet = (() => {
         return false;
       }
     };
-    const primary = {label:existing ? "Save calculation" : "Insert calculation",role:"primary",default:false,run:save};
+    const primary = {label:existing ? "Save calculation" : "Place calculation",role:"primary",default:false,run:save};
     const dlg = G.WaffleShell.dialog({title:existing ? "Edit calculation" : "Place calculation",size:"small",labelWidth:120,className:"calculation-dialog",
       body,initialFocus:formula,actions:[{label:"Cancel",role:"dismiss"},primary]});
     for (const clause of record.assertions || []) if (clause.id !== record.primaryAssertionId) add(clause);

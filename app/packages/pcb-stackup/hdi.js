@@ -49,7 +49,7 @@ globalThis.WaffleHDI = (() => {
 
   // Rule objects as rules.js makes them: field defaults, scope All.
   function newRule(R, type, name) {
-    const t = R.types[type], r = {id:globalThis.Waffle.id(), type, name, comment:"Added by HDI Via Setup.", enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
+    const t = R.types[type], r = {id:globalThis.Waffle.id(), type, name, comment:"Added by HDI via setup.", enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
     for (const f of t.fields) r[f.key] = Array.isArray(f.def) ? [...f.def] : f.def && typeof f.def === "object" ? {...f.def} : f.def;
     return r;
   }

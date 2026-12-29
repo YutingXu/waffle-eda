@@ -158,7 +158,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         ],
         objects: () => (actions.pins?.() || []).map((p, i) => ({
           key: kind + ":pin:" + i, kind: "pin", label: (kind === "symbol" ? "Pin " : "Pad ") + p.number + (p.name && p.name !== p.number ? " · " + p.name : ""),
-          detail: kind === "symbol" ? "Symbol Editor" : kind === "ipc" ? "Footprint Wizard" : "Footprint Editor",
+          detail: kind === "symbol" ? "Symbol editor" : kind === "ipc" ? "Footprint wizard" : "Footprint editor",
           run: () => {actions.select?.(i); surface.centerOn([p.x, p.y]);}
         })),
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))

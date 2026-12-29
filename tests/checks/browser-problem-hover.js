@@ -137,7 +137,7 @@ async function desktop(browser, {theme, shots}) {
     assert.match(c.meta, /Warning/);
     assert.ok(c.text.includes(m.text), "the card says what is wrong: " + m.text);
     for (const name of m.objects) assert.ok(c.text.includes(name), "the card names " + name);
-    assert.ok(c.actions.includes("Show in Messages"));
+    assert.ok(c.actions.includes("Show in messages"));
     assert.equal(c.tooltip, false, "no object hover card on top of it");
     assert.equal(c.preview, false, "no connection preview card on top of it");
     assert.equal(c.active, c.before, "the card takes no focus");

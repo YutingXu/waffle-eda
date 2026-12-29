@@ -125,12 +125,12 @@ globalThis.WaffleLeaveProject = (() => {
   }
 
   // Standard Save / Don’t save / Cancel prompt shared by Close Project and native window close. Resolves "Save",
-  // "Don’t Save" (the value its callers compare, whatever the label says), "Cancel" or null.
+  // "discard", "Cancel" or null.
   async function confirmSave(name) {
     const label = name || "Untitled", p = document.createElement("p");
     p.textContent = "Your changes to “" + label + "” are lost if you close it without saving.";
     return G.WaffleShell.dialog({title: "Save changes to “" + label + "” before closing?", body: [p], className: "close-project-dialog",
-      actions: [{label: "Don’t save", value: "Don’t Save"}, {label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary"}]}).done;
+      actions: [{label: "Don’t save", value: "discard"}, {label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary"}]}).done;
   }
 
   // Save All, including the first save of a new or imported project, uses the active

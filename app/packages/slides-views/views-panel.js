@@ -93,7 +93,7 @@ globalThis.WaffleViewsPanel = (() => {
     return {slot, paint() {
       const n = model.notice;
       slot.replaceChildren(...(n ? [K.notice({tone: n.tone, title: n.title, text: n.text, live: true,
-        actions: [...(n.actions || []), K.button("Dismiss", {variant: "quiet", size: "sm", run: () => { model.notice = null; slot.replaceChildren(); }})]})] : []));
+        actions: [...(n.actions || []), K.button("Close", {variant: "quiet", size: "sm", run: () => { model.notice = null; slot.replaceChildren(); }})]})] : []));
       slot.hidden = !n;
     }};
   }
@@ -594,7 +594,7 @@ globalThis.WaffleViewsPanel = (() => {
     if (!slides.total) return;
     await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting PowerPoint", async () => {
       const X = G.WaffleExtensions || await G.WaffleLazy.need("WaffleExtensions");
-      if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
+      if (!pptxState(X)) throw Error("PowerPoint export is disabled or paused. Enable it in Tools › Extensions.");
       const r = await X.execute("pptx.exportSlides");
       return r && !r.cancelled && r.exported !== false && {name: r.name, notes: r.warnings, size: r.count + (r.count === 1 ? " slide" : " slides")};
     });

@@ -209,7 +209,7 @@ def render(data):
     w("- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence "
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
     w("- Shortcuts contributed by bundled extensions apply while those extensions are enabled.")
-    w("- Commands without a key are still reachable from the menus and Quick Search "
+    w("- Commands without a key are still reachable from the menus and Quick search "
       "(`Mod+Shift+P`, or F1 except in KiCad-like).")
     w("")
     w("Presets: " + ", ".join("[%s](#%s)" % (p["title"], anchor(p["title"])) for p in data["presets"]) + ".")
@@ -235,11 +235,11 @@ def render(data):
     w("| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick search… (`>`) |")
     w("| `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |")
     w("| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick search… |")
-    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to object…, Jump to location… |")
+    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick search | Edit › Jump to object…, Jump to location… |")
     w("")
-    w("Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. "
+    w("Find and replace text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. "
       "Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip board on boards "
-      "(Flip board stays on `V` `B` and View › Flip board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search "
+      "(Flip board stays on `V` `B` and View › Flip board), `Mod+P` was Print (File › Print…) and `/` opened Quick search "
       "in Insert mode at the pointer (Place › Insert or search…).")
     w("")
     if data.get("decisions"):
@@ -336,12 +336,12 @@ def render_modern(data):
     w("")
     for line in (
             "**File and edit commands** use the familiar Mac shortcuts, including ⌘S for Save, ⇧⌘S for Save As, ⌘Z for Undo and ⇧⌘Z for Redo.",
-            "**⌘K and ⇧⌘P open Quick Search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. "
-            "Once Quick Search opens, press Command with the next key to complete the shortcut, or type to search.",
+            "**⌘K and ⇧⌘P open Quick search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. "
+            "Once Quick search opens, press Command with the next key to complete the shortcut, or type to search.",
             "**One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, "
             "C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the shortcut reference (⌘?), whose "
             "*Single keys* group lists them first.",
-            "**No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick Search.",
+            "**No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick search.",
             "**Nothing macOS keeps for itself** (the list under *Left off* below; tests/editor/keymap.cjs checks every key of every binding against it). "
             "No ⌘ arrows either: on a PC they would be Ctrl arrows, which macOS uses for Spaces.",
             "**On Windows and Linux, Ctrl stands in for ⌘** (`Mod`), so the preset works there unchanged; it is not Mac-only. "

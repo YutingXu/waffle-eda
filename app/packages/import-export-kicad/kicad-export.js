@@ -529,7 +529,7 @@ globalThis.WaffleKiCad = (() => {
       catch{chorded.value=true;return stored;}
     };
     // A pour, or the pour of a poured region.
-    const pourName=o=>{const p=o.kind==="polygon"?o:doc.items.find(i=>i.id===o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
+    const pourName=o=>{const p=o.kind==="polygon"?o:doc.items.find(i=>i.id===o.polygon);return p?.name||((p?.net||o.net||"No net")+" on "+(p?.layer||o.layer||"?"));};
     const contours=region=>WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
     function storedFill(region){
       try{

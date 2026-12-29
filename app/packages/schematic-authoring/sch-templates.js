@@ -39,7 +39,7 @@ globalThis.WaffleSchTemplates = (() => {
     return out;
   }
 
-  function capture(doc, name = "Custom Template") {
+  function capture(doc, name = "Custom template") {
     const cur = globalThis.WaffleSchAppearance?.sheetOf?.(doc) || {}, raw = plain(doc?.sheet) ? doc.sheet : {};
     const sharedParams = {};
     for (const [k, v] of Object.entries(cur.params || {})) if (!PER_SHEET_PARAMS.has(k.toLowerCase())) sharedParams[k] = String(v);
@@ -51,7 +51,7 @@ globalThis.WaffleSchTemplates = (() => {
       ...(raw.customTitleBlock ? {customTitleBlock: clone(raw.customTitleBlock)} : {}),
       ...(Object.keys(sharedParams).length ? {params: sharedParams} : {})
     };
-    return {id: globalThis.Waffle?.id?.() || "tpl-" + Date.now().toString(36), name: String(name || "Custom Template").trim(), sheet};
+    return {id: globalThis.Waffle?.id?.() || "tpl-" + Date.now().toString(36), name: String(name || "Custom template").trim(), sheet};
   }
   function saveUserTemplate(tpl) {
     const all = loadUserTemplates().filter(t => t.id !== tpl.id);

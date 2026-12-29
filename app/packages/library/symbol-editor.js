@@ -1032,7 +1032,7 @@ globalThis.WaffleSymbolEditor = (() => {
         if (p?.models?.[0]) im.model = p.models[0];
       }));
       if (!ib) {
-        ibSec.append(el("p", "Attach an IBIS buffer model to automatically resolve pins during Signal Integrity simulation.", "fe-note"));
+        ibSec.append(el("p", "Attach an IBIS buffer model to automatically resolve pins during signal integrity simulation.", "fe-note"));
         rowBox(ibSec, "se-table-actions").append(ui.button("Attach IBIS model", () => change(() => { ensureIb(); }), "lib-mini"), ui.button("Load IBIS file…", loadIbis, "lib-mini"));
       } else {
         const r1 = rowBox(ibSec);
@@ -1243,7 +1243,7 @@ globalThis.WaffleSymbolEditor = (() => {
         placeAt(snapG(point), {});
         if (id === "pin") { clearSel(); selection.pins.add(model.pins.length - 1); setTool("select"); }
       },
-      commands: () => SH.undoCommands("symbol", "Symbol Editor", undo, redo, doUndo)
+      commands: () => SH.undoCommands("symbol", "Symbol editor", undo, redo, doUndo)
     });
     frame.setTitle(meta.name);
     frame.show();

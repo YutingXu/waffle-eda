@@ -120,7 +120,7 @@ async function namingConventions(browser, url, {theme, capture}) {
     return page;
   };
   const dialog = page => page.getByRole("dialog", {name: "Group library", exact: true});
-  const openGroup = page => page.getByRole("button", {name: "Open Group Library…", exact: true}).click();
+  const openGroup = page => page.getByRole("button", {name: "Open group library…", exact: true}).click();
   const propose = page => page.getByRole("dialog", {name: /^Review proposal · Naming conventions$/});
   try {
     const source = await open(sourceContext, "Conventions source");

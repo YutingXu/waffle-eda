@@ -1308,8 +1308,8 @@ globalThis.WaffleFolderProject = (() => {
       // project. A watcher can change the live cursors while the copy is built.
       const checkCopy = hashes => {
         check(signal); check(readAbort.signal);
-        if (base !== manifestHash || before !== dirty.seq) throw Error("The project changed while preparing the copy. Try Save As again.");
-        const changed = path => Error(path + " changed on disk. Review the changes in this window, then try Save As again.");
+        if (base !== manifestHash || before !== dirty.seq) throw Error("The project changed while preparing the copy. Try File › Save as… again.");
+        const changed = path => Error(path + " changed on disk. Review the changes in this window, then try File › Save as… again.");
         if (hashes.get(manifestPath) !== base) throw changed(manifestPath);
         for (const ref of membership.values()) {
           const hash = hashOf(ref.id);
@@ -1990,7 +1990,7 @@ globalThis.WaffleFolderProject = (() => {
           const loadPacks = reader => readPacks(reader,refs,project.revisions);
           if (!refs.length) read = {store:{},packs:[],failed:[],missingAssets:new Set()};
           else read = await (lease ? loadPacks(lease) : withLease({purpose:"revisions",duringWrite},loadPacks));
-          if (lease && (refs !== revisionPacks || manifestHash !== base)) throw Error("The revisions changed while preparing the copy. Try Save As again.");
+          if (lease && (refs !== revisionPacks || manifestHash !== base)) throw Error("The revisions changed while preparing the copy. Try File › Save as… again.");
           if (closed) throw stopped();
         } while (refs !== revisionPacks); // the manifest changed during the read: read the new list
         const store = {...read.store,...heldChunks,...project.revisionStore};

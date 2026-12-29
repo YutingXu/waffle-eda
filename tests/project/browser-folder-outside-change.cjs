@@ -292,7 +292,7 @@ async function removedOutside(browser) {
     },two);
     const removal=page.getByRole("dialog",{name:"Document removed",exact:true});
     await removal.getByText(/S4 ADC was removed/).waitFor();
-    await removal.getByRole("button",{name:"Discard Document",exact:true}).click();
+    await removal.getByRole("button",{name:"Discard document",exact:true}).click();
     await page.waitForFunction(()=>!WaffleNavHost.project().documents.some(doc=>doc.id==="s4"));
 
     // A removal confirmation only covers the edit shown. A later change needs its own answer.
@@ -305,14 +305,14 @@ async function removedOutside(browser) {
       await page.evaluate(([file,root])=>outside([root.path,file],root),[missing[n-4],manifest]);
     };
     const removedDialog=page.getByRole("dialog",{name:"Document removed",exact:true});
-    const discard=removedDialog.getByRole("button",{name:"Discard Document",exact:true});
+    const discard=removedDialog.getByRole("button",{name:"Discard document",exact:true});
     assert.ok(await rename("s5","First edit"));
     await unlist(5);
     await removedDialog.waitFor();
     assert.ok(await rename("s5","Later edit"));
     await discard.click();
     await removedDialog.getByText(/Later edit/).waitFor();
-    await removedDialog.getByRole("button",{name:"Keep in Project"}).click();
+    await removedDialog.getByRole("button",{name:"Keep in project"}).click();
     assert.deepEqual(await page.evaluate(()=>[WaffleNavHost.docById("s5").name,WaffleNavHost.folderProject().modified("s5")]),["Later edit",true]);
     assert.ok(await rename("s6","Fresh edit"));
     await unlist(6);
@@ -322,7 +322,7 @@ async function removedOutside(browser) {
     await page.evaluate(()=>{const h=WaffleNavHost;h.edit(()=>{h.docById("s5").name="Next edit";},"Rename");h.act("undo");});
     const left=await settled();
     assert.ok(left.documents.includes("s5") && !left.documents.includes("s6"),"a discarded sheet is no part of the next edit: "+left.documents.join(", "));
-    console.log("PASS late edits need fresh removal approval and Keep in Project preserves them");
+    console.log("PASS late edits need fresh removal approval and Keep in project preserves them");
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }

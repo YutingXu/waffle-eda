@@ -361,7 +361,7 @@ def lock_demo(cdp, out, shared):
     wait(cdp, 0, BAR + ".includes('asks to edit')", "Alice sees Bob's request")
     check(True, "Alice sees “Bob asks to edit Board”")
     cdp.shot(out / "collab-lock-ask.png")
-    cdp.run(0, "[...document.querySelectorAll('.collab-bar button')].find(b => b.textContent === 'Hand Over').click(); return true;")
+    cdp.run(0, "[...document.querySelectorAll('.collab-bar button')].find(b => b.textContent === 'Hand over').click(); return true;")
     wait(cdp, 0, "!WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Alice releases")
     cdp.run(1, "await WaffleCollabLock.manager().tick(); return true;")
     wait(cdp, 1, "WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Bob receives the board")

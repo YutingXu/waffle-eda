@@ -39,7 +39,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.none": "No design insights on this document.",
     "insights.ui.off": "Design insights are off (Preferences › Design insights).",
     "insights.ui.count": "Insight {index} of {count}: {message}",
-    "insights.ui.messages_title": "Design Insights · {name}",
+    "insights.ui.messages_title": "Design insights · {name}",
     "insights.ui.refresh": "Check again",
     "insights.ui.refresh_title": "Run every insight check on this document again",
     "insights.ui.prefs": "Preferences…",

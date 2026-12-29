@@ -7,6 +7,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             *-button, *-close, *-chip, *-badge, *-pill, *-tag, *-toggle, *-switch, *-segment, *-tab);
   elevation a drop shadow that is not --elev-1/2/3 (inset rings and focus shadows are fine);
   cursor    cursor:pointer or grab/grabbing on anything except a link (a[href], role=link, *-link);
+  capitals  a feature stylesheet writes a text in capitals (text-transform uppercase or capitalize): a label is sentence
+            case as it is written, and a name a person typed stays as typed (docs/ui-library.md › Words);
   select    a select opts out of WaffleSelectPopup ([data-native-select]) or a stylesheet restyles
             a select's appearance;
   listbox   a script builds its own option list or dropdown (role "listbox") outside shell/ui/select-popup.js.
@@ -333,6 +335,8 @@ def findings():
                     found.append(("elevation", rel, sel, prop + ":" + v))
                 if prop == "cursor" and re.search(r"\b(pointer|grab|grabbing)\b", v) and not all(re.search(r"(?<![\w-])a\[href\]|link", part) for part in sel.split(",")):
                     found.append(("cursor", rel, sel, prop + ":" + v))
+                if prop == "text-transform" and re.search(r"\b(?:uppercase|capitalize)\b", v):
+                    found.append(("capitals", rel, sel, prop + ":" + v))
                 if prop in ("appearance", "-webkit-appearance") and re.search(r"(?<![\w-])select(?![\w-])", sel):
                     found.append(("select", rel, sel, prop + ":" + v))
     for path in feature_js():

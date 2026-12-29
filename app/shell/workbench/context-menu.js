@@ -759,7 +759,7 @@ globalThis.WaffleContextMenu = (() => {
         async prompt({name}) {
           const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
           if (!t.current()) return false;
-          if (choice !== "Save") return choice === "Don’t Save";
+          if (choice !== "Save") return choice === "discard";
           if (t.inactive) {
             const previous = G.WaffleProjectSession.hold(host);
             if (!await host.activateProject?.(session.id) || !t.current() || t.inactive) return false;

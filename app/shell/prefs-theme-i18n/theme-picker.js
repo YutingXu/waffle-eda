@@ -33,7 +33,7 @@ globalThis.WaffleThemePicker = (() => {
   const t = labelTranslator();
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
   globalThis.WaffleI18n?.define?.({"themes.light_themes": "Light themes", "themes.dark_themes": "Dark themes", "themes.high_contrast_themes": "High contrast themes",
-    "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "current", "themes.color_theme_name": "Colour theme: {name}",
+    "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "Current", "themes.color_theme_name": "Colour theme: {name}",
     "themes.imported_appearance_settings_from_file": "Imported appearance settings from {file}.",
     "themes.imported_name_as_one_of_your_themes": "Imported {name} as one of your themes.",
     "themes.n_contrast_warnings": "{n} contrast warnings: Customise… shows them.", "themes.n_contrast_warnings_one": "{n} contrast warning: Customise… shows it.",
@@ -203,7 +203,7 @@ globalThis.WaffleThemePicker = (() => {
         if (source) copy.append(el("span", "nav-palette-detail", source));
         row.append(strip(x.id), copy);
         // The badge's word is the option's state in its name ("Light current"); it shows capitalised.
-        if (x.id === current) { const badge = globalThis.WaffleUI.badge(t("themes.current")); badge.classList.add("thq-current"); row.append(badge); }
+        if (x.id === current) row.append(globalThis.WaffleUI.badge(t("themes.current")));
         group.append(row); qp.items.push(x);
       }
       frag.append(group);

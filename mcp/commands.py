@@ -633,11 +633,11 @@ COVERAGE = {
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
     "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
-    "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
-    "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-dc": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-ac": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-tran": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate": I("opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command."),
+    "simulate-op": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-dc": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-ac": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-tran": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 }
 # Live collaboration and document locks are scoped to the open editor session.
 COVERAGE.update({
@@ -731,7 +731,7 @@ COVERAGE.update({
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
     "import-spice-model": I("imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models."),
     "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
-    "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-noise": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 })
 # Single-sheet channels (#373, app/packages/schematic-authoring/channels.js) and status bar customisation (#371).
 _CHANNELS = I("repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. "

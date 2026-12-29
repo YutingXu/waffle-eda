@@ -119,13 +119,13 @@ globalThis.WaffleERCUI = (() => {
       ]}
     ];
     const ALL_PAGES = NAV_GROUPS.flatMap(g => g.items);
-    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical", "strict-hierarchical": "Strict Hierarchical"};
+    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical", "strict-hierarchical": "Strict hierarchical"};
     const SCOPE_NOTES = [
       ["Global", "Net labels, ports and power ports connect across all schematic sheets."],
       ["Automatic", "Uses hierarchical scope when sheet symbols have entries, flat scope when the project has ports, and global scope otherwise."],
       ["Flat", "Net labels stay local to their sheet; ports, off-sheet connectors and power ports connect across sheets. Duplicate nets are reported."],
       ["Hierarchical", "Ports connect to the matching sheet entries on their parent sheet symbol; power ports connect globally. Duplicate nets are reported."],
-      ["Strict Hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
+      ["Strict hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
     ];
 
     // The library's manager: the pages and the search on the side, the selected page (or the search results) beside it.

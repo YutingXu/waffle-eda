@@ -99,7 +99,7 @@ module.exports = async function documentsDialogs(browser) {
     // Drawing templates: Enter in Name saves a template and stays; New drawing keeps the template's stored name.
     await act("drawing-templates");
     const templates = dialog("Drawing templates");
-    assert.deepEqual(await footer(templates), ["New drawing", "Cancel", "Apply to current"]);
+    assert.deepEqual(await footer(templates), ["New drawing", "Cancel", "Apply to current drawing"]);
     await templates.getByRole("option", {name: /^Fabrication drawing/, selected: true}).waitFor();
     await templates.getByRole("textbox", {name: "New template name", exact: true}).press("Enter");
     assert.ok(await templates.isVisible());

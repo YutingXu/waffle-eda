@@ -186,10 +186,10 @@ globalThis.WaffleECOView = (() => {
     const roomsAvailable=!!globalThis.WaffleRooms;
     // On by default only when a sheet has inline channel groups: their rooms are what Copy Room Formats pairs.
     const inline=sheets.some(s=>s.channelGroups?.length),hasChannels=inline||globalThis.WaffleMultichannel?.channels?.(project)?.length>0;
-    const [roomsLabel,roomsBox]=check(hasChannels?"Create a room per channel / sheet":"Create a room per sheet",roomsAvailable&&pref("rooms",inline),!roomsAvailable?"Rooms need the multichannel module.":hasChannels?"Adds a room (placement area) around each channel or sheet's footprints, enabling Copy Room Formats.":"Adds a room (placement area) around each sheet's new footprints, as Altium does.");
+    const [roomsLabel,roomsBox]=check(hasChannels?"Create a room per channel or sheet":"Create a room per sheet",roomsAvailable&&pref("rooms",inline),!roomsAvailable?"Rooms need the multichannel module.":hasChannels?"Adds a room (placement area) around each channel or sheet's footprints, enabling Copy room formats.":"Adds a room (placement area) around each sheet's new footprints, as Altium does.");
     roomsBox.disabled=!roomsAvailable;
     // After Execute, pack the added footprints inside the outline (arrange.js, Tools › Component placement).
-    const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component placement › Arrange within board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
+    const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After you execute, packs the added footprints inside the board outline (Tools › Component placement › Arrange within board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
     if(!globalThis.WaffleArrange&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleArrange").catch(()=>{});
     const bar=node("div",null,"eco-bar");
     const route=node("span",null,"eco-route"),arrow=node("span","→","eco-arrow");
@@ -201,7 +201,7 @@ globalThis.WaffleECOView = (() => {
     bar.append(route,swap);
     const opts=node("div",null,"eco-opts");opts.append(removeLabel,removeRoomsLabel,roomsLabel,arrangeLabel);
     // Search and filters.
-    const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
+    const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(WaffleUI.searchField(search),chips);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {project: proj, doc: () => board(), onReady: () => render(), onAccept: () => { query = search.value.trim(); render(); }});
@@ -280,7 +280,7 @@ globalThis.WaffleECOView = (() => {
     function renderDiff(){
       diffBox.hidden=!diff;if(!diff)return;
       const s=diff.summary;
-      diffTitle.textContent=(executed?"What changed: ":"What Execute will change: ")+(s.identical?"nothing":s.text);
+      diffTitle.textContent=(executed?"What changed: ":"What will change: ")+(s.identical?"nothing":s.text);
       diffList.replaceChildren(...(s.headline||[]).slice(0,10).map(t=>node("li",t)));
     }
     // ---- linked preview on the target canvas
@@ -346,7 +346,7 @@ globalThis.WaffleECOView = (() => {
     let validate=null,run2=null,footStart=null,footEnd=null;
     const doValidate=()=>{
       try{runValidate();render();
-        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":checked.applied===1?"The ticked change can be executed.":"All "+checked.applied+" ticked changes can be executed."));
+        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before you execute (above).":checked.applied===1?"The ticked change can be executed.":"All "+checked.applied+" ticked changes can be executed."));
       }catch(e){say(e.message);}
     };
     let confirmArmed=false;
@@ -357,7 +357,7 @@ globalThis.WaffleECOView = (() => {
         if(stale){say("The design changed. Re-compare, then execute.");return;}
         // Validate first; warnings are shown and explained, and a second click executes.
         if(!checked||!warned){runValidate();if(checked.error){render();say(checked.error);return;}}
-        if(warned.length&&!confirmArmed){confirmArmed=true;render();say("Read the notes above, then Execute again to apply.");run2.focus();return;}
+        if(warned.length&&!confirmArmed){confirmArmed=true;render();say("Read the notes above, then execute again to apply.");run2.focus();return;}
         let r=null;const p=current;
         let arranged=null;
         executing=true;
@@ -726,7 +726,7 @@ globalThis.WaffleECOView = (() => {
       // Warnings Validate found, explained; and the report after Execute.
       warnBox.replaceChildren();warnBox.hidden=executed||!warned?.length;
       if(warned?.length&&!executed){
-        warnBox.append(node("h3",confirmArmed?"Before you execute":"To know before Execute"));
+        warnBox.append(node("h3",confirmArmed?"Before you execute":"To know before you execute"));
         const ul=node("ul");for(const w of warned){const li=node("li",null,"eco-w eco-w-"+w.kind);li.append(node("strong",w.text),node("span"," "+w.why));ul.append(li);}warnBox.append(ul);
       }
       reportBox.replaceChildren();reportBox.hidden=!executed;

@@ -3431,7 +3431,7 @@ globalThis.WaffleSchChannels = (() => {
       if (fitBounds) HOST.zoomTo?.(fitBounds, {margin: 0.14});
       startExplosion(doc, plan);
       const hasPcb = HOST.project()?.documents?.some(d => d.kind === "pcb");
-      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy Room Formats." : ""));
+      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy room formats." : ""));
     }
 
     // Enter repeats from any field, as the Repeat button does.

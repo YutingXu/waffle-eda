@@ -277,7 +277,7 @@ globalThis.WaffleMergeUI = (() => {
         const drcError = baseError || now.drcError;
         const part = (name, n, b) => n == null ? "" : name + " " + n + (b != null && b !== n ? " (" + (n > b ? "+" : "") + (n - b) + " vs ours)" : "");
         const drcText = drcError ? "DRC unavailable" : part("DRC", now.drc, baseline?.drc);
-        if (drcError) host.info?.("Design Rule Check unavailable: " + drcError);
+        if (drcError) host.info?.("Design rule check unavailable: " + drcError);
         const open_ = result.conflicts.filter(x => !choices[x.id]).length;
         status([open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", drcText, part("ERC errors", now.erc, baseline?.erc)].filter(Boolean).join(" · "));
       }, 250);

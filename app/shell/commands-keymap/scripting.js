@@ -192,7 +192,7 @@ return parts.length + " rows";`}
     WaffleNavCommon.shortcutTitle(runB, "Run script", "Mod+Enter");
     const stopB = K.button("Stop", {variant: "quiet", size: "sm", title: "Stop the running script", disabled: true, run: () => { globalThis.WaffleExtensions?.stopScripts(); }});
     stopB.classList.add("script-stop");
-    const snippets = K.select([["", "Snippets…"], ...SNIPPETS.map((s, i) => [String(i), s.name])], {label: "Insert snippet"});
+    const snippets = K.select([["", "Snippets"], ...SNIPPETS.map((s, i) => [String(i), s.name])], {label: "Insert snippet"});
     snippets.onchange = () => { const s = SNIPPETS[Number(snippets.value)]; snippets.value = ""; if (s) setCode(s.code, true); };
     const scripts = K.select([], {label: "Saved scripts"});
     scripts.onchange = () => { const v = scripts.value; scripts.value = ""; openSaved(v); };

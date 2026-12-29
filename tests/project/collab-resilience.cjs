@@ -10,7 +10,7 @@
 //   * the host's heartbeat confirms what it holds, and only then may a guest drop its own edits;
 //     with an older host that never confirms, a connected guest trims as before;
 //   * past UNSENT edits away from the host, the guest says so plainly, offers Save As and keeps its
-//     edits to itself (memory stays bounded); Use the Host's Copy then takes the host's copy;
+//     edits to itself (memory stays bounded); Use the host's copy then takes the host's copy;
 //   * a host whose window is the relay ends the session for its guests when it leaves: final, said
 //     so, Save As offered; while unreachable the status says it is the host's computer;
 //   * hostile peers: only the verified host can confirm edits, end the session or say it relays;
@@ -18,7 +18,7 @@
 //   * with the Undo journal (app/kernel/transactions/undo-store.js) in the editors: a guest's offline pastes,
 //     deletes and personal undo publish from the journal (itemEdits {structure}) and still reach the
 //     host past the bounded log; a copy that no longer fits the session publishes nothing through the
-//     whole-project audit at save; Use the Host's Copy starts a replica whose kept view takes scoped
+//     whole-project audit at save; Use the host's copy starts a replica whose kept view takes scoped
 //     patches from then on.
 const assert = require("node:assert/strict");
 const {network, editor, until, tick, paint} = require("../support/live-editors.cjs");
@@ -164,7 +164,7 @@ async function testOlderHost() {
 
 async function testCap() {
   // Away from the host past UNSENT edits: said plainly, Save As offered, the edits stay in this
-  // copy only (memory bounded), and Use the Host's Copy takes the host's copy when it is back.
+  // copy only (memory bounded), and Use the host's copy takes the host's copy when it is back.
   const {net, H, G} = await pair(40100);
   net.online("Guest", false);
   deleteKv(G, 40050);
@@ -175,7 +175,7 @@ async function testCap() {
   assert.match(G.bar(), /more changes away from the session than this window can keep for it \(40,05\d\)/);
   assert.ok(G.notes.some(n => /no longer fit the session/.test(n)));
   assert.ok(S.r.stats().log <= 4000, "the log is bounded again: " + S.r.stats().log);
-  G.barButton("Save As…").onclick();
+  G.barButton("Save as…").onclick();
   assert.deepEqual(G.acts, ["save-as"]);
   // Back online: its edits do not reach the host, which keeps editing and is heard.
   net.online("Guest", true);
@@ -201,14 +201,14 @@ async function testCap() {
   assert.equal(H.project.name, "Shared", "a copy that no longer fits the session publishes nothing through the audit");
   assert.ok(!net.log.some(m => m.from === "Guest" && m.kind === "ops" && JSON.stringify(m.body).includes("found by the audit")));
   const old = S.r, oldStats = JSON.stringify(old.stats());
-  G.barButton("Use the Host's Copy").onclick();
+  G.barButton("Use the host's copy").onclick();
   await until(() => !G.session().diverged && kvCount(G) === 40100, "the host's copy replaced this one");
   await paint();
   assert.equal(G.bar(), "");
   assert.equal(G.project.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x, 9);
   // A new replica with its own view: the host's next edits patch it scoped, the old one is done.
   const fresh = G.session().r, C = G.ctx.WaffleCollabCRDT;
-  assert.notEqual(fresh, old, "Use the Host's Copy starts a new replica");
+  assert.notEqual(fresh, old, "Use the host's copy starts a new replica");
   assert.equal(C.canon(G.project), C.canon(fresh.project()), "the editor holds the new replica's view");
   const refreshed = fresh.stats().refreshed;
   H.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); d.items.find(i => i.id === "v1").x = 11; d.items.push({id: "after-reset", kind: "via", x: 1, y: 1, diameter: .5}); });
@@ -233,10 +233,10 @@ async function testHostEnds() {
   H.Live.leave();
   await until(() => !G.Live.active(), "the session ended for the guest");
   await paint();
-  assert.match(G.bar(), /Host ended the session\. This window keeps your copy, unsaved: Save As keeps it\./);
+  assert.match(G.bar(), /Host ended the session\. This window keeps your copy, unsaved: File › Save as… keeps it\./);
   assert.ok(G.notes.some(n => /Host ended the session\. Your copy stays open/.test(n)));
   assert.equal(G.project.name, "Shared", "the copy stays");
-  G.barButton("Save As…").onclick();
+  G.barButton("Save as…").onclick();
   assert.deepEqual(G.acts, ["save-as"]);
   // With a relay server, a host that leaves does not end it (guests go on).
   const two = await pair(0);
@@ -300,5 +300,5 @@ require("../support/async-suite.cjs")(async () => {
   await testCap();
   await testReturnedSetAside();
   clearTimeout(watchdog);
-  console.log("collab-resilience: ok (offline and in-flight edits past the bounded log reach the host, host confirmation, older host, cap notice with Save As and the host's copy, host-relayed session ends, hostile confirmations and endings, quiet heartbeat; with the Undo journal: offline and in-flight pastes, deletes and undo past the bounded log reach the host; no audit publication from a copy past the cap; a scoped view after Use the Host's Copy; a board returned from set-aside reaches the editor with the edit that returned it, and the save audit removes nothing)");
+  console.log("collab-resilience: ok (offline and in-flight edits past the bounded log reach the host, host confirmation, older host, cap notice with Save As and the host's copy, host-relayed session ends, hostile confirmations and endings, quiet heartbeat; with the Undo journal: offline and in-flight pastes, deletes and undo past the bounded log reach the host; no audit publication from a copy past the cap; a scoped view after Use the host's copy; a board returned from set-aside reaches the editor with the edit that returned it, and the save audit removes nothing)");
 });

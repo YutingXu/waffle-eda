@@ -57,7 +57,7 @@ async function waivers(browser) {
     await violations(page);
     await step(page, "remove a waiver in the inspector", async () => {
       await page.evaluate(() => { const d = WaffleNavHost.doc(), w = WaffleDRCView.waived(d.id)[0]; WaffleDRCInspector.open(WaffleNavHost, w.violation || w); });
-      await press(page, "Remove Waiver", ".drc-insp");
+      await press(page, "Remove waiver", ".drc-insp");
     });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // A waiver whose violation got worse turns stale: Keep re-baselines it, Remove Stale removes it.

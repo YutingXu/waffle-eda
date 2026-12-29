@@ -212,10 +212,10 @@ async function checkExternalToolsFirstOpen(browser) {
       WaffleStartPage.close();
       WafflePrefs.open("external-tools");
     });
-    const section = page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("group", {name:"External Tools", exact:true});
+    const section = page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("group", {name:"External tools", exact:true});
     await section.getByText("Running external tools needs the Waffle desktop app.", {exact:true}).waitFor();
     assert.equal(await page.evaluate(() => WaffleLazy.has("WaffleExternalTools")), true);
-    console.log("PASS opening External Tools directly loads its provider on first use");
+    console.log("PASS opening External tools directly loads its provider on first use");
   } finally { await page.close(); }
 }
 

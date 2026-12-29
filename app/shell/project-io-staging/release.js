@@ -177,7 +177,7 @@ globalThis.WaffleRelease = (() => {
     const items = [...errors, ...warns].map(m => ({finding: findingOf("erc", m), text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
     return check("erc", "Electrical rules (ERC)", errors.length ? "fail" : warns.length ? "warn" : "pass",
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
-      items, {action: "compile", label: "Open Messages"});
+      items, {action: "compile", label: "Open messages"});
   }
   function bomCheck(project, selected, tgts) {
     const {set} = selected;
@@ -250,7 +250,7 @@ globalThis.WaffleRelease = (() => {
     if (g.dirty) items.push({text: "The saved project differs from Git commit " + String(g.commit || "").slice(0, 10) + ".", level: "fail", target: null});
     if (g.conflicted) items.push({text: "The project has unresolved merge conflicts.", level: "fail", target: null});
     return check("git", "Saved and committed", items.length ? "fail" : "pass", items.length ? items.map(i => i.text).join(" ") : "Committed at " + String(g.commit || "").slice(0, 10) + (g.branch ? " on " + g.branch : "") + ".", items,
-      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open History"} : null);
+      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open history"} : null);
   }
   function outputsCheck(set) {
     const K = J().KINDS, items = [];

@@ -350,7 +350,7 @@ function cases(page) {
       },
     },
     {
-      name:"Via Stack in Full Stack mode",
+      name:"Via stack in full stack mode",
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await target.getByRole("radio", {name:"Full stack", exact:true}).click();

@@ -320,7 +320,7 @@
           const revision = next.authoredRevision;
           const choice = await LP.confirmSave(next.name);
           if (!leave.current() || leave.inactive || next.disposed) { approved = false; break; }
-          if (choice === "Don’t Save") discarded.set(next, revision);
+          if (choice === "discard") discarded.set(next, revision);
           else if (choice !== "Save" || !await LP.saveForClose(host, next)) approved = false;
         }
         if (approved && id) {

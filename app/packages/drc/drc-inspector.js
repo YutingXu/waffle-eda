@@ -9,7 +9,7 @@
 //   - the actual and the required value;
 //   - the objects involved, each a button that selects it and frames it;
 //   - Fix (the suggested fixes of drc-fixes.js, previewed on the board as each is hovered or
-//     focused), Waive… (drc-waivers.js) or Remove Waiver, Show in Messages and Rules….
+//     focused), Waive… (drc-waivers.js) or Remove waiver, Show in messages and Rules….
 // Escape (in the Select tool) or a click on the board away from a marker closes it. Nothing is
 // modal: the board, the menus and the rest of Properties keep working while it is open.
 // After an edit the violation is looked up again; when online DRC no longer reports it the
@@ -126,7 +126,7 @@ globalThis.WaffleDRCInspector = (() => {
     if (where) body.push(el("p", "At " + where[0].toFixed(2) + ", " + where[1].toFixed(2), "drc-insp-where"));
     const acts = el("div", null, "drc-insp-actions");
     if (objs.length) acts.append(btn("Waive…", () => waiveProblem(v), "drc-insp-action is-primary"));
-    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"));
+    acts.append(btn("Show in messages", () => showInMessages(v), "drc-insp-action"));
     if (v.source === "erc") acts.append(btn("Options…", () => host.act("erc"), "drc-insp-action"));
     body.push(acts, foot("sheet"));
     root.replaceChildren(...body);
@@ -206,14 +206,14 @@ globalThis.WaffleDRCInspector = (() => {
     // Actions: Fix and Waive… first, one click away.
     const acts = el("div", null, "drc-insp-actions"), fixable = !v.waived && !!F()?.hasFix?.(v);
     if (fixable) {
-      const fix = btn(state.fixes ? "Hide Fixes" : "Fix…", () => toggleFixes(), "drc-insp-action is-primary");
+      const fix = btn(state.fixes ? "Hide fixes" : "Fix…", () => toggleFixes(), "drc-insp-action is-primary");
       fix.title = "Suggested fix: " + (F().fixLabel?.(v) || "") + ". Previewed on the board before it is applied.";
       fix.setAttribute("aria-expanded", String(!!state.fixes));
       acts.append(fix);
     }
-    if (v.waived) acts.append(btn("Remove Waiver", () => unwaive(v), "drc-insp-action"));
+    if (v.waived) acts.append(btn("Remove waiver", () => unwaive(v), "drc-insp-action"));
     else if (v.id || v.otherId || v.copper) acts.append(btn("Waive…", () => waive(v), "drc-insp-action"));
-    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"), btn("Design rules…", () => host.act("rules"), "drc-insp-action"));
+    acts.append(btn("Show in messages", () => showInMessages(v), "drc-insp-action"), btn("Design rules…", () => host.act("rules"), "drc-insp-action"));
     body.push(acts);
     if (state.fixes) body.push(state.fixes);
     else if (!fixable && !v.waived) body.push(el("p", "No automatic fix for this rule. Move or resize the objects, or waive it if it is acceptable.", "drc-insp-note"));

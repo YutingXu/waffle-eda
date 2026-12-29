@@ -672,15 +672,15 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `selmem-store-9` | Store selection in memory 9 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `sheet-overview` | Sheet overview | project | interactive only: Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist. |
 | `shortcuts` | Shortcut reference | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `show-problems` | Open Problems | toolbar | interactive only: Opens the editor’s live Problems view, which includes findings from unsaved edits. Use check for findings on the saved project. |
+| `show-problems` | Open problems | toolbar | interactive only: Opens the editor’s live Problems view, which includes findings from unsaved edits. Use check for findings on the saved project. |
 | `si-analysis` | Signal integrity analysis… | tools | `si_analysis` |
 | `signals-panel` | Signals | window | `signals` |
-| `simulate` | Mixed sim | design | interactive only: opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command. |
-| `simulate-ac` | AC analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-dc` | DC sweep | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-noise` |  | packages/spice/sim-menu.js registerAction | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-op` | Operating point | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-tran` | Transient analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate` | Mixed sim | design | interactive only: opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command. |
+| `simulate-ac` | AC analysis | design | interactive only: runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-dc` | DC sweep | design | interactive only: runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-noise` |  | packages/spice/sim-menu.js registerAction | interactive only: runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-op` | Operating point | design | interactive only: runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-tran` | Transient analysis | design | interactive only: runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
 | `slides-move-earlier` | Slides: move slide earlier | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order. |
 | `slides-move-later` | Slides: move slide later | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order. |
 | `slides-present` | Slides: present from this slide | lazy.js | interactive only: presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck. |

@@ -142,7 +142,7 @@ function cases(page) {
   });
   add("Connector Generator for a placed header", async () => {
     const ref = await placeFixture("connector");
-    await button(page.locator("#inspector"), "Edit Connector…").click();
+    await button(page.locator("#inspector"), "Edit connector…").click();
     await dialog("Edit connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
   });
   add("Bind a placed resistor to a manufacturer part", async () => {

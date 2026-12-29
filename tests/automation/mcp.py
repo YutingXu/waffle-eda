@@ -4076,9 +4076,9 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
-            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
-            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
-            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key(s): pin_nets"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key: drillSize"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key: keepoutRestriction"),
+            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key: pin_nets"),
         ):
             err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
             self.assertIn(needle, err)

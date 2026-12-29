@@ -45,12 +45,12 @@ globalThis.WaffleEditorWorkflows = (() => {
     const status = text => {
       if (!current()) return;
       ctx?.info?.(text);
-      M()?.show(at, {title:"Design Rule Check", group:"DRC", detail:true, status:text,
+      M()?.show(at, {title:"Design rule check", group:"DRC", detail:true, status:text,
         rerun:host && (() => host.act("drc"))});
     };
     if (!host) {
       try {if (!M()) await L?.need("WaffleMessages");} catch { /* status can still use the caller */ }
-      status("Open a board in the editor to run Design Rule Check.");
+      status("Open a board in the editor to run the design rule check.");
       return null;
     }
     ctx.info?.("Checking…");
@@ -63,9 +63,9 @@ globalThis.WaffleEditorWorkflows = (() => {
         await L.need(names);
       }
       if (!current()) return null;
-      if (!globalThis.WaffleDRCView) throw Error("Design Rule Check is unavailable.");
+      if (!globalThis.WaffleDRCView) throw Error("Design rule check is unavailable.");
       return await WaffleDRCView.run({...ctx, focusMoved:at.focusMoved});
-    } catch (error) {status("Could not run Design Rule Check. " + error.message); return null;}
+    } catch (error) {status("Could not run the design rule check. " + error.message); return null;}
   }
   function open(a,{selectBoard,retry,context,info}){
     if (a === "drc") return selectBoard() ? checkDRC(context()) : null;

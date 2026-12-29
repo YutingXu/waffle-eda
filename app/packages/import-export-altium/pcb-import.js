@@ -1523,7 +1523,7 @@ globalThis.WafflePCB = (() => {
       }
     }
     notes.push(planes.length+(planes.length===1?" net-assigned split plane":" net-assigned split planes")+" imported as editable internal copper. The source outlines include their edge pullback.");
-    if(partial)notes.push("Only the supported global internal plane settings were applied. Review the original Plane Clearance and Plane Connect Style rules for scoped overrides or missing values.");
+    if(partial)notes.push("Only the supported global internal plane settings were applied. Review the original “Plane Clearance” and “Plane Connect Style” rules for scoped overrides or missing values.");
   }
   function unitPoint(p,x="X",y="Y"){return [mm(p[x]),-mm(p[y])];}
   // A length a board can hold (mm), or null and a note: Altium's boards are at most 2540 mm wide.

@@ -102,7 +102,7 @@ globalThis.WaffleRules = (() => {
   const PACKAGES=[["default","Default (any component)"],["bga","BGA"],["lcc","LCC"],["soic","SOIC"],["small","Small components"]];
   const FANOUT_STYLE=[["auto","Auto"],["inline","Inline rows"],["staggeredIn","Staggered in"],["staggeredOut","Staggered out"],["underPads","Under pads"]];
   const FANOUT_DIRECTION=[["disable","Disable"],["in","In only"],["out","Out only"],["inThenOut","In then out"],["outThenIn","Out then in"],["alternating","Alternating in and out"]];
-  const VIA_PLACEMENT=[["close","Close to pad (follow rules)"],["centered","Centered between pads"]];
+  const VIA_PLACEMENT=[["close","Close to pad (follow rules)"],["centered","Centred between pads"]];
   const WIDTH_LAYER_VALUES={widthMin:"min",widthPreferred:"preferred",widthMax:"max"};
   const WIDTH_LAYER_KEYS=Object.keys(WIDTH_LAYER_VALUES);
   const PAIR_KEYS=[...WIDTH_LAYER_KEYS,"gapMin","gapPreferred","gapMax"];
@@ -198,7 +198,7 @@ globalThis.WaffleRules = (() => {
         C("source","Current",[["rule","Required current"],["pdn","PDN analyser currents"],["both","Larger of the two"]],"rule"),B("checkVias","Check via barrels",true),B("checkPads","Check pads (necks)",true),I("plating","Via plating",25,5,100,"µm")]},
     // Creepage and clearance by working voltage (creepage.js): IEC 62368-1, IEC 60664-1 or IPC-2221B tables.
     creepage:{poured:()=>"features",reads:["*"],category:"Electrical",title:"Creepage Distance",altium:"CreepageByVoltage",two:true,
-      help:"Copper of nets at different working voltages keeps the clearance and creepage the standard asks for them. Voltages are the ones you confirmed: a tag with a Voltage parameter or a voltage name (400V, Mains), or a signal confirmed as a rail; grounds count as 0 V, and nets without a confirmed voltage as 0 V unless set otherwise. Mains is reinforced from other circuits, basic to mains and to earth; other circuits from the check voltage are functional, at basic values. Creepage is the surface path: the straight gap unless a board cutout at least the groove width wide lies in the way. Inner layers have no clearance requirement and use pollution degree 1. Voltages known only from names, power ports and connectors are Design Insights instead.",
+      help:"Copper of nets at different working voltages keeps the clearance and creepage the standard asks for them. Voltages are the ones you confirmed: a tag with a Voltage parameter or a voltage name (400V, Mains), or a signal confirmed as a rail; grounds count as 0 V, and nets without a confirmed voltage as 0 V unless set otherwise. Mains is reinforced from other circuits, basic to mains and to earth; other circuits from the check voltage are functional, at basic values. Creepage is the surface path: the straight gap unless a board cutout at least the groove width wide lies in the way. Inner layers have no clearance requirement and use pollution degree 1. Voltages known only from names, power ports and connectors are design insights instead.",
       fields:[C("standard","Standard",[["iec62368","IEC 62368-1"],["iec60664","IEC 60664-1"],["ipc2221b","IPC-2221B"]],"iec62368"),C("pollution","Pollution degree",[[1,"1"],[2,"2"],[3,"3"]],2),
         C("material","Material group",[["I","I (CTI 600 and above)"],["II","II (CTI 400 to 600)"],["IIIa","IIIa (CTI 175 to 400)"],["IIIb","IIIb (CTI 100 to 175)"]],"IIIb"),
         C("overvoltage","Overvoltage category",[["I","I"],["II","II"],["III","III"],["IV","IV"]],"II"),C("mainsInsulation","Mains to other circuits",[["reinforced","Reinforced"],["basic","Basic"]],"reinforced"),
@@ -206,7 +206,7 @@ globalThis.WaffleRules = (() => {
         I("mainsVoltage","Mains voltage when not named",250,1,1000,"V RMS"),I("threshold","Check from",30,1,1000,"V"),
         C("ipcClass","IPC-2221B external conductors",[["B2","B2 uncoated, up to 3050 m"],["B3","B3 uncoated, over 3050 m"],["B4","B4 permanent polymer coating"],["A5","A5 conformal coating"]],"B2"),
         C("unknown","Nets without a confirmed voltage",[["zero","Checked at 0 V"],["skip","Not checked"]],"zero")]},
-    supplyNets:{poured:false,reads:["*"],category:"Signal Integrity",title:"Supply Nets",altium:"SupplyNets",help:"Supply voltage used by Signal Integrity for the nets in scope.",
+    supplyNets:{poured:false,reads:["*"],category:"Signal Integrity",title:"Supply Nets",altium:"SupplyNets",help:"Supply voltage used by the signal integrity check for the nets in scope.",
       fields:[{key:"voltage",label:"Supply voltage",kind:"volts",unit:"V",def:0}]},
     modifiedPolygon:{poured:()=>"board",reads:["*"],category:"Electrical",title:"Modified Polygon",altium:"UnpouredPolygon",help:"Checks whether polygons are shelved or require a repour. The batch check uses each polygon's stored fill and dependencies.",
       fields:[B("allowModified","Allow modified polygons",false),B("allowShelved","Allow shelved polygons",false)]},
@@ -267,7 +267,7 @@ globalThis.WaffleRules = (() => {
     viasUnderSmd:{poured:false,category:"Manufacturing",title:"Vias Under SMD",altium:"ViasUnderSMD",reads:["via","part","pad"],help:"Controls whether vias may be placed inside surface-mount (SMD) pads. Unfilled vias under SMD pads can wick solder during reflow; filled and capped (IPC-4761 Type V–VII) vias can be allowed separately.",
       fields:[B("allowed","Allow vias under SMD pads",false),B("allowFilled","Allow filled and capped vias (IPC-4761 V–VII)",true)]},
     polygonConnect:{poured:()=>"board",reads:["*"],category:"Plane",title:"Polygon Connect Style",altium:"PolygonConnect",
-      help:"How a polygon pour joins pads and vias of its own net. Relief adds thermal spokes across an air gap; Direct pours over the pad; No Connect clears it. Auto (smart) decides per pad: vias, exposed pads and power or high-current pads connect directly; small passives (0201–0805) and through-hole pads get reliefs whose spokes are sized for the net current. As set on the polygon uses each polygon's Connect Style. Rows for through-hole pads, SMD pads and vias override the rule values.",
+      help:"How a polygon pour joins pads and vias of its own net. Relief adds thermal spokes across an air gap; Direct pours over the pad; No Connect clears it. Auto (smart) decides per pad: vias, exposed pads and power or high-current pads connect directly; small passives (0201–0805) and through-hole pads get reliefs whose spokes are sized for the net current. As set on the polygon uses each polygon's connect style. Rows for through-hole pads, SMD pads and vias override the rule values.",
       fields:[C("style","Connect style",CONNECT,"polygon"),L("conductorWidth","Conductor width",.254),C("entries","Conductors",[[2,"2"],[4,"4"]],4),C("angle","Angle",[[90,"90°"],[45,"45°"]],90),
         L("airGap","Air gap",.254),{key:"minEntries",label:"Minimum connected spokes",kind:"integer",min:0,max:4,def:2},
         L("powerWidth","Auto: power net at preferred width",.5),I("tempRise","Auto: temperature rise",10,1,100,"°C"),

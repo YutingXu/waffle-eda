@@ -142,7 +142,7 @@ globalThis.WaffleDRCFixesUI = (() => {
       // describe() titles a marker "<rule name> · <rule kind>": the kind once when the rule has no name of its own.
       const [name, kind] = (md?.title || v.ruleName || v.type).split(" · ");
       pop = K.popover({title: kind && kind !== name ? name + " · " + kind : name, body: [K.statusLine(md?.measured || v.detail || "", {tone: "danger"}), list],
-        status: "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
+        status: document.documentElement.dataset.pointer === "touch" ? "Tap to apply (one undo step)" : "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
       pop.classList.add("drc-fix-pop"); pop.setAttribute("aria-label", "Suggested fixes"); pop.removeAttribute("aria-labelledby");
       // Tab stays in the popover (its × and the fix list) until it closes: the library popover leaves it to the page.
       pop.addEventListener("keydown", e => {

@@ -75,11 +75,11 @@ globalThis.WaffleInsights = (() => {
   // ")" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
   const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   const t = I18N.define({
-    "insights.group": "Design Insights",
+    "insights.group": "Design insights",
     "insights.source": "Insight · {title}",
     "insights.summary_one": "{count} design insight · advice only: insights never fail DRC, ERC or Release", "insights.summary": "{count} design insights · advice only: insights never fail DRC, ERC or Release",
     "insights.summary_none": "No design insights on this document",
-    "insights.dismissed_summary": "{count} dismissed (Preferences › Design Insights shows them again)"
+    "insights.dismissed_summary": "{count} dismissed (Preferences › Design insights shows them again)"
   });
 
   // ---------------------------------------------------------------- geometry helpers (shared by the checks)
@@ -185,11 +185,11 @@ globalThis.WaffleInsights = (() => {
     if (!project || typeof project !== "object") throw Error("No project to keep the dismissal in.");
     let s = project.insights;
     if (s == null) s = project.insights = {version: STORE_VERSION, dismissed: {}, muted: {}};
-    if (!plain(s)) throw Error("The project's Design Insights store is not readable by this version; nothing was changed.");
+    if (!plain(s)) throw Error("The project's design insights store is not readable by this version; nothing was changed.");
     if (!Number.isInteger(s.version)) s.version = STORE_VERSION;
     if (s.dismissed == null) s.dismissed = {};
     if (s.muted == null) s.muted = {};
-    if (!plain(s.dismissed) || !plain(s.muted)) throw Error("The project's Design Insights store is not readable by this version; nothing was changed.");
+    if (!plain(s.dismissed) || !plain(s.muted)) throw Error("The project's design insights store is not readable by this version; nothing was changed.");
     return s;
   }
   const today = () => new Date().toISOString().slice(0, 10);
@@ -1098,7 +1098,7 @@ globalThis.WaffleInsights = (() => {
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const docs = a.document_id ? project.documents.filter(d => d.id === a.document_id) : project.documents.filter(d => KINDS.includes(d.kind));
     if (a.document_id && !docs.length) throw Error("Unknown document " + a.document_id + ". list_documents lists the documents with their IDs.");
-    if (docs.length === 1 && !KINDS.includes(docs[0].kind)) throw Error("Document " + docs[0].name + " is not a schematic sheet or PCB layout; Design Insights read only those.");
+    if (docs.length === 1 && !KINDS.includes(docs[0].kind)) throw Error("Document " + docs[0].name + " is not a schematic sheet or PCB layout; design insights read only those.");
     if (a.check && !CHECKS.has(a.check)) throw Error("Unknown insight check " + a.check + ". Checks: " + [...CHECKS.keys()].join(", ") + ".");
     let items = [], notes = [], ms = 0;
     // What was examined (Waffle.examined), so that no findings reads as a pass of named checks rather than of nothing.

@@ -363,7 +363,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         if (!yes || !current()) { cols.value = s.cols; return; }
         edit(p => GP().edit(p, part, {cols: next, force: true}), "Edit connector");
       };
-      box.append(WaffleNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));
+      box.append(WaffleNavCommon.actionButton("Edit connector…", () => connectorDialog(host, {part, def})));
     } else {
       if (!F.colours) valueInput(box, g.family, () => part.value, {cls: "gp-field", tolerance: () => part.parameters?.Tolerance, apply: v => { if (v !== part.value) apply({value: v}); }});
       else field(box, "Colour", select(F.colours.includes(part.value) ? F.colours : [part.value, ...F.colours], part.value, "Colour"), "field-row").onchange = e => apply({value: e.target.value});
@@ -379,7 +379,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     const bound = part.boundTo ? Object.entries(part.parameters || {}).find(([k]) => /^(mpn|manufacturer part)/i.test(k))?.[1] : null;
     const actions = el("div", null, "gp-actions");
     if (bound) { box.append(el("p", "Bound to " + bound + " (" + (part.boundTo.source || "library") + ")", "gp-note")); actions.append(WaffleNavCommon.actionButton("Unbind", () => edit(p => { GP().unbind(p, part); return true; }, "Unbind manufacturer part"))); }
-    actions.append(WaffleNavCommon.actionButton(bound ? "Bind to Another Part…" : "Bind to Manufacturer Part…", () => bindDialog(host, part)));
+    actions.append(WaffleNavCommon.actionButton(bound ? "Bind to another part…" : "Bind to manufacturer part…", () => bindDialog(host, part)));
     if (GP().customised(def)) actions.append(WaffleNavCommon.actionButton("Regenerate", () => {
       const touched = [];
       try { ctx.edit(() => GP().regenerate(host.project(), def.id, touched), "Regenerate generic part", () => touched); } catch (e) { ctx.info?.(e.message); }

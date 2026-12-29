@@ -4,7 +4,7 @@
 //
 //   * Presence on the document tabs and the Projects tree: a small avatar initial for who
 //     edits (holds the lock) or views each document.
-//   * One non-blocking bar above the canvas: read-only ("Bob is editing…", Ask to Edit, Take
+//   * One non-blocking bar above the canvas: read-only ("Bob is editing…", Ask to edit, Take
 //     Over when stale), hand-over requests, a lock someone took, the file changing on disk
 //     (Reload / Compare with Theirs) and a save stopped by a conflict.
 //   * Project › Collaboration… (people, locks, Git LFS locks) and Preferences › Collaboration.
@@ -314,7 +314,7 @@ globalThis.WaffleCollabPresence = (() => {
     b.dataset.kind = kind; b.replaceChildren(el("span", null, "collab-bar-icon"), el("span", message, "collab-bar-text"));
     const acts = el("span", null, "collab-bar-actions");
     for (const [label, fn, primary, title] of actions) acts.append(btn(label, fn, "collab-button" + (primary ? " is-primary" : ""), title));
-    if (key) acts.append(btn("Dismiss", () => { dismissed.add(key); paintBar(); }, "collab-button is-quiet", "Hide this message"));
+    if (key) acts.append(btn("Close", () => { dismissed.add(key); paintBar(); }, "collab-button is-quiet", "Hide this message"));
     b.append(acts); b.hidden = false;
   }
   function paintBar() {
@@ -323,26 +323,26 @@ globalThis.WaffleCollabPresence = (() => {
     if (M && id) {
       const s = M.docState(id);
       if (s.lost) return show("warning", (s.owner?.name || "Someone") + " took over " + name + ". Your later changes to it are read-only until they release it.", [
-        ["Ask to Edit", () => lockAction(M, () => M.ask(id)), true]], "lost:" + id);
+        ["Ask to edit", () => lockAction(M, () => M.ask(id)), true]], "lost:" + id);
       if (s.owner && !s.held) {
         const who = s.owner.name;
         if (s.stale) return show("warning", who + "'s lock on " + name + " looks stale (no heartbeat for over " + Math.round(L().constants.STALE / 1000) + " s). Waffle may have quit on their computer.", [
-          ["Take Over", () => takeOver(id, who, M), true, "Take the lock. If " + who + " is still editing, their unsaved changes to this document will conflict."],
-          ["Open Read-Only", () => { dismissed.add("ro:" + id); paintBar(); }, false]], "stale:" + id);
+          ["Take over", () => takeOver(id, who, M), true, "Take the lock. If " + who + " is still editing, their unsaved changes to this document will conflict."],
+          ["Open read-only", () => { dismissed.add("ro:" + id); paintBar(); }, false]], "stale:" + id);
         return show("info", who + " is editing " + name + (s.owner.started ? " (since " + WaffleNavCommon.when(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
-          [s.asked ? "Asked…" : "Ask to Edit", () => lockAction(M, () => M.ask(id), () => { say("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
+          [s.asked ? "Asked…" : "Ask to edit", () => lockAction(M, () => M.ask(id), () => { say("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
       }
       if (s.held && s.askers.length) {
         const a = s.askers[0];
         return show("info", a.name + " asks to edit " + name + ".", [
-          ["Hand Over", () => handOver(id, a, M), true, "Save if needed, then release the lock to " + a.name],
-          ["Keep Editing", () => { dismissed.add("ask:" + id + ":" + a.session + ":" + (a.asks.find(x => x.doc === id)?.at || 0)); paintBar(); }, false]],
+          ["Hand over", () => handOver(id, a, M), true, "Save if needed, then release the lock to " + a.name],
+          ["Keep editing", () => { dismissed.add("ask:" + id + ":" + a.session + ":" + (a.asks.find(x => x.doc === id)?.at || 0)); paintBar(); }, false]],
           "ask:" + id + ":" + a.session + ":" + (a.asks.find(x => x.doc === id)?.at || 0));
       }
     }
     // A live session's copy that only this window holds (the host ended the session, or offline
-    // edits the session can no longer take): Save As keeps it.
-    if (sessionNotice) return show("warning", sessionNotice.text, [["Save As…", () => host?.act?.("save-as"), true, "Save this copy of the project as a file"], ...(sessionNotice.actions || [])], sessionNotice.key);
+    // edits the session can no longer take): File › Save as… keeps it.
+    if (sessionNotice) return show("warning", sessionNotice.text, [["Save as…", () => host?.act?.("save-as"), true, "Save this copy of the project as a file"], ...(sessionNotice.actions || [])], sessionNotice.key);
     b.hidden = true;
   }
   function setSessionNotice(notice) { sessionNotice = notice; soon(); }
@@ -763,7 +763,7 @@ globalThis.WaffleCollabPresence = (() => {
     // The session is over for this window, and with its host for everyone. Nothing of the other draft is sent or taken.
     function leaveDraft(session) {
       const joined = session.mode === "join", text = "The live session ended here: it shares one board revision, and the project went on to another. " +
-        (joined ? "This window keeps your copy, unsaved: Save As keeps it." : "The others keep an unsaved copy.");
+        (joined ? "This window keeps your copy, unsaved: File › Save as… keeps it." : "The others keep an unsaved copy.");
       leave(false, true);
       if (joined) host.markUnsaved();
       setSessionNotice({key: "ended:" + Date.now(), text});
@@ -897,9 +897,9 @@ globalThis.WaffleCollabPresence = (() => {
     function diverge(session, n) {
       session.diverged = true;
       const take = () => { if (S !== session || session.base === "other") return; session.base = "other"; hello(); setSessionNotice({...sessionNotice, actions: []}); };
-      setSessionNotice({key: "diverged:" + session.started, actions: [["Use the Host's Copy", take, false, "Replace this window's copy with the session's when the host is reachable; your changes that did not reach it are discarded"]],
-        text: "You made more changes away from the session than this window can keep for it (" + n.toLocaleString() + "). They stay in this copy only and no longer reach the others. Save As keeps them."});
-      say("Your offline changes no longer fit the session. Save As keeps them.", "warning");
+      setSessionNotice({key: "diverged:" + session.started, actions: [["Use the host's copy", take, false, "Replace this window's copy with the session's when the host is reachable; your changes that did not reach it are discarded"]],
+        text: "You made more changes away from the session than this window can keep for it (" + n.toLocaleString() + "). They stay in this copy only and no longer reach the others. File › Save as… keeps them."});
+      say("Your offline changes no longer fit the session. File › Save as… keeps them.", "warning");
     }
     // moved: the project is on another draft now (leaveDraft).
     function leave(immediate = false, moved = false) {
@@ -965,7 +965,7 @@ globalThis.WaffleCollabPresence = (() => {
       else if (state === "ended") status(S.r ? "The host ended the session. You can save your copy." : "The host ended the session before the shared project arrived.");
       // When the host's own window is the relay, "the relay" is the host's computer.
       else if (state === "offline") status(!S.r ? "Connection lost while waiting for the shared project. Reconnecting…"
-        : S.hostRelays ? "Can't reach the host's computer — your edits are kept here and sync if the session comes back. Save As keeps a copy."
+        : S.hostRelays ? "Can't reach the host's computer — your edits are kept here and sync if the session comes back. File › Save as… keeps a copy."
         : "Offline — edits are kept and sync when the relay is back");
       else if (state === "connecting") status("Connecting…");
       else if (state === "error") status("Relay: " + (d || "Connection error"));
@@ -1197,8 +1197,8 @@ globalThis.WaffleCollabPresence = (() => {
       leave(true);
       // The copy is now this window's alone: unsaved, as the notice says.
       if (kept && copy === host.project()) host.markUnsaved();
-      if (kept) setSessionNotice({key: "ended:" + Date.now(), text: p.name + " ended the session. This window keeps your copy, unsaved: Save As keeps it."});
-      say(p.name + " ended the session." + (kept ? " Your copy stays open; Save As keeps it." : " Your project is unchanged."), "warning");
+      if (kept) setSessionNotice({key: "ended:" + Date.now(), text: p.name + " ended the session. This window keeps your copy, unsaved: File › Save as… keeps it."});
+      say(p.name + " ended the session." + (kept ? " Your copy stays open; File › Save as… keeps it." : " Your project is unchanged."), "warning");
     }
     function dropPeer(p, from) {
       if (!S.peers.has(from)) return;
@@ -1701,7 +1701,7 @@ globalThis.WaffleCollabPresence = (() => {
         strip.append(b);
       }
       const waiting = S.mode === "join" && !S.r;
-      strip.append(btn(waiting ? "Cancel Join" : "Leave", () => leave(), "collab-strip-leave"));
+      strip.append(btn(waiting ? "Cancel join" : "Leave", () => leave(), "collab-strip-leave"));
     }
     // Copies, then says so on the button for two seconds.
     async function copyFrom(b, label, text) {

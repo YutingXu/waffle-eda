@@ -639,7 +639,7 @@ globalThis.WaffleEagleImport = (() => {
       const hits = touched(doc, at), other = hits.find(n => n.toUpperCase() !== upper);
       if (other) {
         evidence?.use(inst, null, "Power pin " + pin + " is on no net, so Eagle joins it to " + net + ", but net " + other + " touches it there; the join would merge the two nets, so it is left out; review the connection.");
-        notes.add("Unwired power pins that another net touches are not joined; the Import Report lists them for review");
+        notes.add("Unwired power pins that another net touches are not joined; the import report lists them for review");
         continue;
       }
       if (hits.length) continue;
@@ -659,7 +659,7 @@ globalThis.WaffleEagleImport = (() => {
         if (!power.length) continue;
         evidence?.use(sourcePart, null, "Gate " + g.attrs.name + (g.attrs.addlevel ? " (add level " + g.attrs.addlevel + ")" : "") + " is not placed; Eagle joins its power pins " +
           power.join(", ") + " to the nets named after them, and the schematic does not show those connections; review them.");
-        notes.add("Power pins of gates that are not placed have no schematic connection; the Import Report lists them for review");
+        notes.add("Power pins of gates that are not placed have no schematic connection; the import report lists them for review");
       }
     }
     if (sheets.length > 1) notes.add("Each Eagle sheet became a schematic document. Nets join across sheets by name");

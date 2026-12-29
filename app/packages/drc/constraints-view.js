@@ -269,10 +269,10 @@ globalThis.WaffleConstraintsView = (() => {
     // An empty tab says what goes there; an empty result says what hides the rows and shows them again. (Rows that could
     // not be read are neither: the footer says why.)
     const MAKE = {
-      signals: ["No signals yet", "A signal carries one or more nets from end to end.", "Open Signals panel", "signals-panel"],
-      classes: ["No net classes yet", "Tag nets in the Signals panel to give them the same rules.", "Open Signals panel", "signals-panel"],
-      tags: ["No tags yet", "Tag signals or nets in the Signals panel to give them the same rules.", "Open Signals panel", "signals-panel"],
-      pairs: ["No differential pairs yet", "Set a signal's kind to Differential in the Signals panel.", "Open Signals panel", "signals-panel"],
+      signals: ["No signals yet", "A signal carries one or more nets from end to end.", "Open signals panel", "signals-panel"],
+      classes: ["No net classes yet", "Tag nets in the Signals panel to give them the same rules.", "Open signals panel", "signals-panel"],
+      tags: ["No tags yet", "Tag signals or nets in the Signals panel to give them the same rules.", "Open signals panel", "signals-panel"],
+      pairs: ["No differential pairs yet", "Set a signal's kind to Differential in the Signals panel.", "Open signals panel", "signals-panel"],
       groups: ["No matched groups yet", "A Matched Lengths rule makes a group of the nets it covers.", "Design rules…", "rules"],
       xsignals: ["No xSignals yet", "An xSignal is a path between two pins, through any series parts.", "xSignals…", "xsignal-wizard"]
     };
@@ -697,7 +697,7 @@ globalThis.WaffleConstraintsView = (() => {
         });
         // Per-net, per-pair, and same-net spacing rows beneath the class-to-class matrix.
         const secHead = el("div", null, "ui-section-head cm-spacing-sec");
-        secHead.append(el("h3", "Per-Net & Per-Pair Spacing Rules", "ui-section-title"));
+        secHead.append(el("h3", "Per-net and per-pair spacing rules", "ui-section-title"));
         const addBar = el("div", null, "cm-spacing-add");
         const scopeOpts = () => {
           const out = [["all:", "All"]];

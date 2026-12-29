@@ -76,7 +76,7 @@ globalThis.WafflePartInspector = (() => {
       }
       body.append(table);
     } else body.append(el("p", "No parameters yet. Add MPN, manufacturer and other BOM fields from the component on the schematic.", "empty-state"));
-    const go = el("button", "Edit on Sheet ↗"); go.type = "button";
+    const go = el("button", "Edit on sheet ↗"); go.type = "button";
     globalThis.WaffleUI?.button(go, "secondary");
     go.title = "Cross-probe to this component on the schematic, where its parameters are edited";
     go.onclick = () => (ctx.act || globalThis.WaffleNavHost?.act)?.("cross-probe");

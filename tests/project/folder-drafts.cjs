@@ -833,9 +833,9 @@ async function draftFailureWarningAndDiagnostics() {
         if (prevWindowClient === undefined) delete globalThis.WaffleProjectWindowClient; else globalThis.WaffleProjectWindowClient = prevWindowClient;
       }
       // Clicking Dismiss clears all active warnings.
-      const dismissBtn = bar1.children.at(-1).children.find(b => b.textContent === "Dismiss");
+      const dismissBtn = bar1.children.at(-1).children.find(b => b.textContent === "Close");
       dismissBtn.onclick({type: "click"});
-      assert.equal(children.length, 0, "Dismiss button clears the warning bar even when passed a DOM event");
+      assert.equal(children.length, 0, "Close clears the warning bar even when passed a DOM event");
     } finally {
       if (prevNavCommon === undefined) delete globalThis.WaffleNavCommon; else globalThis.WaffleNavCommon = prevNavCommon;
       if (prevKit === undefined) delete globalThis.WaffleUIKit; else globalThis.WaffleUIKit = prevKit;

@@ -12,7 +12,7 @@ globalThis.WafflePalette = (() => {
     "palette.no_answer":"No calculation result",
     "palette.answer_unavailable":"Calculation unavailable",
     "palette.copy_result":"Copy result",
-    "palette.insert_calculation":"Insert calculation",
+    "palette.insert_calculation":"Place calculation",
     "palette.apply_calculation":"Set selected part value…",
     "palette.copy_name":"Copy name",
     "palette.edit_options":"Options…",
@@ -25,8 +25,8 @@ globalThis.WafflePalette = (() => {
     "palette.badge_drawing":"Drawing",
     "palette.badge_top_layer":"Top Layer",
     "palette.badge_bottom_layer":"Bottom Layer",
-    "palette.badge_board_net":"Board Net",
-    "palette.badge_schematic_net":"Schematic Net",
+    "palette.badge_board_net":"Board net",
+    "palette.badge_schematic_net":"Schematic net",
     "palette.badge_footprint":"Footprint",
     "palette.badge_symbol":"Symbol",
     "palette.meta_position":"Position",
@@ -989,7 +989,7 @@ globalThis.WafflePalette = (() => {
     const docRows = docs.filter(e => !used.has(e.key)).slice(0, 5);
     const groups = [];
     if (recentRows.length) groups.push(["Recent", recentRows]);
-    if (suggested.length) groups.push([k === "pcb" ? "Suggested for PCB" : "Suggested for Schematic", suggested]);
+    if (suggested.length) groups.push([k === "pcb" ? "Suggested for PCB" : "Suggested for schematic", suggested]);
     if (docRows.length) groups.push(["Documents", docRows]);
     if (!groups.length) return search(cmds, "", {recent});
     return groupEntries(groups, null, recentRows.length + suggested.length + docRows.length);
@@ -1718,7 +1718,7 @@ globalThis.WafflePalette = (() => {
     const A = globalThis.WaffleAdaptive;
     if (!A?.registerDomain) return false;
     A.registerDomain("palette-search", {
-      title: "Quick Search ranking",
+      title: "Quick search ranking",
       describe: describeAdaptive,
       reset: resetAdaptive
     });

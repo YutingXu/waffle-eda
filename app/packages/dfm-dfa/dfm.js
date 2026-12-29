@@ -746,7 +746,7 @@ globalThis.WaffleDFM = (() => {
     const presets = [...names].join(", ");
     const summary = counts.error ? counts.error + " DFM error" + (counts.error === 1 ? "" : "s") + (counts.warning ? ", " + counts.warning + " warning" + (counts.warning === 1 ? "" : "s") : "") + " against " + presets + "."
       : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + presets + ")." : "No DFM problems against " + presets + ".";
-    return check("dfm", "Manufacturability (DFM)", counts.error ? "fail" : counts.warning ? "warn" : "pass", summary, items, {action: "dfm-check", label: "Open DFM Check"});
+    return check("dfm", "Manufacturability (DFM)", counts.error ? "fail" : counts.warning ? "warn" : "pass", summary, items, {action: "dfm-check", label: "Open DFM check"});
   }
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {

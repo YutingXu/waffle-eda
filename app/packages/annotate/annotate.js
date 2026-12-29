@@ -517,7 +517,7 @@ globalThis.WaffleAnnotate=(()=>{
 
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
-      title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
+      title:"Engineering change order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
       run:()=>{const target=ctx.project.documents.find(b=>b.id===state.board)||A.currentBoard(ctx.project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
     const actions=[...(globalThis.WaffleECOView&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
@@ -584,7 +584,7 @@ globalThis.WaffleAnnotate=(()=>{
       if(!work)counts=nothingToDo(pendingCount);
       say(message||counts);
       accept.button.disabled=!job||!work||stale();
-      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":counts;
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = engineering change order: the same renaming is recorded as a list of changes for the board, so the board can follow.":counts;
     }
     function acceptChanges(){
       if(!job)return;

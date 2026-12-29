@@ -3,7 +3,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // WaffleExternalTools: programs the user installed (LTspice, ngspice, ...) that connector extensions
 // run through the run:external permission, VS Code style (like an interpreter path):
 //
-//   - The USER chooses each program in Preferences › External Tools: Choose… opens the system file
+//   - The USER chooses each program in Preferences › External tools: Choose… opens the system file
 //     picker, and a detected install path (CANDIDATES, checked by the desktop host) is used only after
 //     the host's own confirmation dialog. Nothing is downloaded, and nothing is chosen silently.
 //   - The desktop host keeps the chosen paths. Pages and extensions name a tool by id; they never pass
@@ -61,7 +61,7 @@ globalThis.WaffleExternalTools = (() => {
     if (!available()) throw Error(UNAVAILABLE);
     const l = await list();
     if (r.cancelled?.()) return {exitCode: null, signal: null, timedOut: false, cancelled: true, durationMs: 0, truncated: false, stdout: "", stderr: "", files: []};
-    if (!l.tools[r.tool]?.path) throw Error(r.toolName + " is not set up. Choose it in Preferences \u203a External Tools.");
+    if (!l.tools[r.tool]?.path) throw Error(r.toolName + " is not set up. Choose it in Preferences \u203a External tools.");
     const files = Object.entries(r.files || {}).map(([name, v]) => ({name, data: toBase64(bytesOf(v))}));
     runs.set(r.runKey, true);
     try {
@@ -96,7 +96,7 @@ globalThis.WaffleExternalTools = (() => {
     return out;
   }
   function prefsPage(P) {
-    P.registerPage({id: "external-tools", title: "External Tools", order: 5.4, keywords: "external tools programs ltspice ngspice simulator path executable connector run",
+    P.registerPage({id: "external-tools", title: "External tools", order: 5.4, keywords: "external tools programs ltspice ngspice simulator path executable connector run",
       render(c, api) {
         const g = api.group(c, "Programs extensions may run");
         if (!available()) { api.setting(g, "External programs", globalThis.WaffleUI.badge("Desktop app only"), {help: UNAVAILABLE, fit: true, search: "external tools programs desktop app only"}); return; }

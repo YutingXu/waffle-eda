@@ -324,7 +324,7 @@ async function inspector(browser) {
       const launch = () => {
         open();
         globalThis.WaffleMessages = null;
-        click("Show in Messages");
+        click("Show in messages");
         globalThis.WaffleMessages = {...messages, revealProblem:v => { if (v === finding) reveals++; return true; }};
         click("Waive…");
       };

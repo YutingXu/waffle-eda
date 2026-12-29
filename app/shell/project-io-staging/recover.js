@@ -389,7 +389,7 @@ globalThis.WaffleRecover = (() => {
       const K = globalThis.WaffleUIKit;
       bar = K.notice({tone: "warning", floating: true, text: " ", actions: [K.button("Save project", {run: () => barHost?.act?.("save")}),
         K.button("Recover…", {run: () => globalThis.WaffleProjectWindowClient && globalThis.WaffleProjectWindowClient.isMirror() ? barHost?.act?.("recover") : browser(barAutosave, barHost)}),
-        K.button("Dismiss", {run: () => hideWarning()})]});
+        K.button("Close", {run: () => hideWarning()})]});
       bar.classList.add("recover-warning"); bar.setAttribute("role", "alert");
       WaffleToast.notice(bar);
     }

@@ -110,7 +110,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Mod+W","Close editor","— (⌘W is the window; Ctrl+W routes, Altium)","Close document tab (not while routing)","Ctrl+W keeps routing while a route is live; P T and W still route."],
     ["Mod+F4","Close editor (Windows/Linux)","Close document tab","Close document tab",""],
     ["Mod+Shift+T","Reopen closed editor","Align top (Altium)","Reopen closed document tab","Align Top stays on A T and E G T."],
-    ["Mod+Shift+E","Explorer","Focus Projects","Focus Projects",""],
+    ["Mod+Shift+E","Explorer","Focus projects","Focus projects",""],
     ["Mod+Shift+X","Extensions","Extensions","Extensions",""],
     ["Ctrl+`","Terminal","Scripting console","Scripting console",""],
     ["F2","Rename symbol","Rename designator or net","Rename designator or net","Opens the Properties field; not while placing."],
@@ -153,7 +153,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Right-click › Done / Oops / Cancel","finish, undo a pick, abort","F6 / F7 / F8","Done / Oops / Cancel","Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced."],
     ["Right-click › Next","next candidate under the pointer","—","—","No equivalent: click again to cycle overlapping objects."],
     ["Strokes (right-drag gestures)","stroke commands (copy, move, zoom, undo…)","—","—","Right-drag pans in Waffle; there is no stroke recogniser."],
-    ["Typed commands (add connect, slide, move, delete, show element, zoom fit…)","the command console","X, then the command","The command line maps the common ones","add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search."],
+    ["Typed commands (add connect, slide, move, delete, show element, zoom fit…)","the command console","X, then the command","The command line maps the common ones","add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick search."],
     ["Environment aliases / funckey","user key bindings in the env file","—","Tools › Keyboard shortcuts…","Waffle imports VS Code keybindings, not Allegro env files."],
     ["Design Workflow / Options, Find and Visibility panes","the right-hand panes","—","Properties, Filter and View configuration panels","Not key bindings."]
   ];
@@ -222,10 +222,10 @@ globalThis.WaffleKeymapPresets = (() => {
     "library:library-panel","library:footprint-wizard","library:footprint-editor","library:symbol-editor"]});
   // Why each Modern binding is what it is, by key (docs/keymap-modern-mac.md). Keys not listed take their command's note.
   const MODERN_WHY={
-    "F1":"Open Quick Search.","/":"Search everything (commands, objects, documents).",
+    "F1":"Open Quick search.","/":"Search everything (commands, objects, documents).",
     "Mod+N":"macOS: New.","Mod+O":"macOS: Open.","Mod+S":"macOS: Save (repeated ⌘S is safe: incremental save).","Mod+Shift+S":"macOS: Save As / Duplicate.",
     "Mod+P":"macOS: Print stays standard. Quick open moves to ⇧⌘O.","Mod+W":"Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits.","Mod+Shift+T":"Safari and browsers: reopen the closed tab.",
-    "Mod+K":"Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style).","Mod+Shift+P":"VS Code alias for Quick Search.",
+    "Mod+K":"Linear, Raycast, Figma, Slack: ⌘K is Quick search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style).","Mod+Shift+P":"VS Code alias for Quick search.",
     "Mod+Shift+O":"Xcode: Open Quickly.","Mod+Z":"macOS: Undo.","Mod+Shift+Z":"macOS: Redo.","Mod+Y":"PC fallback: Ctrl+Y redo (⌘Y is free on macOS).","Mod+Alt+Z":"Open History beside Undo and Redo.",
     "Mod+X":"macOS: Cut.","Mod+C":"macOS: Copy.","Mod+V":"macOS: Paste.","Mod+Shift+V":"Paste Special (Mac apps use ⇧⌘V for a special paste).","Mod+Alt+V":"Clipboard history: the visual clipboard.",
     "Mod+A":"macOS: Select All.","Mod+Shift+A":"Deselect (Illustrator, Affinity).","Mod+D":"Figma, Sketch: Duplicate.",
@@ -278,7 +278,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["⌘1…⌘9 selection memory, J 1…9 saved views","⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Panels › Selection memory and the palette."],
     ["⌘G Find Next","Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma."],
     ["⇧⌘1 / ⇧1 zoom to fit (Figma)","Shift+digit types a different character on each layout; ⌘0 fits."],
-    ["F2 rename","Return renames, as in Finder."],["Move object, Move selection and Drag (M M, M S, M D)","No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]
+    ["F2 rename","Return renames, as in Finder."],["Move object, Move selection and Drag (M M, M S, M D)","No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick search, and Move object on the Active bar."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]
   ];
   // Altium's own single keys on a sheet that the Altium-style set leaves off.
   const ALTIUM_LEFT_OFF=[

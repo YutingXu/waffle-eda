@@ -888,7 +888,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     assert.equal(P.registerAdaptive(), true);
     const domain = mock._registered.get("palette-search");
     assert.ok(domain, "registered palette-search domain");
-    assert.equal(domain.title, "Quick Search ranking");
+    assert.equal(domain.title, "Quick search ranking");
 
     // Start from clean palette state
     domain.reset();
@@ -917,7 +917,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     const populatedDesc = domain.describe();
     assert.equal(populatedDesc.length, 1);
     assert.ok(populatedDesc[0].endsWith("remembered locally."), "clean populated summary: " + populatedDesc[0]);
-    assert.ok(!/quick search/i.test(populatedDesc[0]), "domain describe does not stutter Quick Search: " + populatedDesc[0]);
+    assert.ok(!/quick search/i.test(populatedDesc[0]), "domain describe does not stutter Quick search: " + populatedDesc[0]);
 
     // Delegation: WaffleAdaptive.frecency.isPortableKey takes precedence over fallback regex
     const checkedKeys = [];

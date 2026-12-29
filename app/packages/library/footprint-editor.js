@@ -2237,7 +2237,7 @@ globalThis.WaffleFootprintEditor = (() => {
         }
         // Full per-layer padstack editor (simple, tmb, full).
         const curMode = same("stackMode") || (pads.every(p => !p.stackMode) ? "simple" : "");
-        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]];
+        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / middle / bottom"], ["full", "Full per-layer stack"]];
         field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v, ctx.innerLayers?.())), {
           values: curMode === "" ? [["", "—"], ...stackValues] : stackValues,
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
@@ -2639,8 +2639,8 @@ globalThis.WaffleFootprintEditor = (() => {
         if (id === "pad") setTool("select");
       },
       commands: () => [
-        ...undoCommands("footprint", "Footprint Editor", undo, redo, doUndo),
-        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D Preview", detail: "Footprint Editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
+        ...undoCommands("footprint", "Footprint editor", undo, redo, doUndo),
+        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D preview", detail: "Footprint editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
       ]
     });
     // ResizeObserver for live 3D canvas repaint.

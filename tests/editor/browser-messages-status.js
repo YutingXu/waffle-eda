@@ -32,7 +32,7 @@ async function run(browser) {
     });
 
     await page.waitForFunction(() =>
-      document.querySelector(".msg-panel .msg-empty .ui-empty")?.textContent.includes("Could not run Design Rule Check")
+      document.querySelector(".msg-panel .msg-empty .ui-empty")?.textContent.includes("Could not run the design rule check")
     );
 
     const narrow = await page.evaluate(() => {
@@ -58,7 +58,7 @@ async function run(browser) {
     assert.ok(narrow.isList, "narrow right-docked Messages panel is in list mode: " + JSON.stringify(narrow));
     assert.equal(narrow.label, "Message list", "the Messages grid keeps its accessible name");
     assert.ok(narrow.quiet, "the Messages grid keeps cut text quiet (no hover pop-ups)");
-    assert.match(narrow.text, /Could not run Design Rule Check\. The board worker could not start\./);
+    assert.match(narrow.text, /Could not run the design rule check\. The board worker could not start\./);
     assert.equal(narrow.whiteSpace, "normal", "empty/status cell wraps text");
     assert.ok(narrow.tdOverflow <= 1 && narrow.boxOverflow <= 1 && narrow.rightOverflow <= 1,
       "failed status text is not clipped horizontally: " + JSON.stringify(narrow));
@@ -77,7 +77,7 @@ async function run(browser) {
     );
     const recoveredFoot = await page.locator(".msg-panel .msg-foot").innerText();
     assert.match(recoveredFoot, /Run DRC to check this revision\./);
-    assert.doesNotMatch(recoveredFoot, /Could not run Design Rule Check/);
+    assert.doesNotMatch(recoveredFoot, /Could not run the design rule check/);
     assert.deepEqual(errors, []);
     console.log("PASS browser-messages-status: narrow panel wraps failed status and clears it after recovery");
   } finally {

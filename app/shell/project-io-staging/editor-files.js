@@ -62,9 +62,9 @@ globalThis.WaffleEditorFiles = (() => {
     const standalone = host.isStarter?.() === true;
     options.current?.();
     options.beforeCommit?.();
-    const inst = await viewer.open({files, standalone, title: title || "Gerber Viewer", source});
+    const inst = await viewer.open({files, standalone, title: title || "Gerber viewer", source});
     const count = inst?.lastLoadedCount?.() ?? inst?.layers?.()?.length ?? 0;
-    info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
+    info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber viewer` : "Opened Gerber viewer");
     return true;
   }
   function nativeFiles(rows) {
@@ -110,7 +110,7 @@ globalThis.WaffleEditorFiles = (() => {
   async function confirmReplace({name, dirty, save, isDirty}) {
     if (dirty) {
       const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
-      return choice === "Save" ? await save() !== false && !isDirty() : choice === "Don’t Save";
+      return choice === "Save" ? await save() !== false && !isDirty() : choice === "discard";
     }
     const detail = element("p", "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
     return WaffleShell.dialog({title:"Replace current project?", body:[detail], actions:[
@@ -434,7 +434,7 @@ globalThis.WaffleEditorFiles = (() => {
           items.push({name: file.name, data: await again(), again});
         }
         options.current?.();
-        const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
+        const title = selection.length === 1 ? selection[0].name : "Gerber viewer";
         const source = selection.map(f => f.name).join(", ");
         return await openInGerberViewer(items, {host, info, title, source}, options);
       }

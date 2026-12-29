@@ -497,9 +497,9 @@ globalThis.WaffleReleaseUI = (() => {
         };
         const tool = (text, fn, title) => button(text, fn, null, title, {variant: "quiet", size: "sm"});
         acts.replaceChildren(
-          tool("Inspect in viewer…", () => void launch("WaffleGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), "Open generated CAM layers in the Gerber viewer"),
+          tool("Inspect in viewer…", () => void launch("WaffleGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber output"})), "Open generated CAM layers in the Gerber viewer"),
           tool("Overlay on PCB", () => void launch("WaffleGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), "Overlay generated CAM layers over the live PCB layout"),
-          tool("Diff vs PCB…", () => void launch("WaffleGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), "Visual diff between output files and live PCB")
+          tool("Diff vs PCB…", () => void launch("WaffleGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output job", vsPcb: true, project, doc})), "Visual diff between output files and live PCB")
         );
       } else acts.replaceChildren();
       entry.files.replaceChildren(...(row.files || []).slice(0, 8).map(f =>

@@ -77,10 +77,10 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-signal-harness": begin("signalharness", {}, "Click to start the signal harness. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-noerc": begin("noerc", {}, "Click a pin or wire end to place a No ERC marker."); return;
       case "sch-directive-netclass":
-        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive.[ {tool-properties} edits it.]");
+        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a net class directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-diffpair":
-        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive.[ {tool-properties} edits it.]");
+        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a differential pair directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-rule":
         begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive.[ {tool-properties} edits it.]");

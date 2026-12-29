@@ -1,5 +1,5 @@
 "use strict";
-// Show in Messages (problem hover card, the DRC marker's context menu, WaffleMessages.reveal) reveals the
+// Show in messages (problem hover card, the DRC marker's context menu, WaffleMessages.reveal) reveals the
 // exact message: the Messages tab in front of its dock, on the right view (Problems or Log), with a chip,
 // class toggle or filter text that hid it cleared and said so, scrolled into view, selected with the
 // panel's selection style and holding the keyboard focus, which the arrow keys then move row by row.
@@ -110,7 +110,7 @@ module.exports = async function showInMessages(browser) {
     let m = await marker(page);
     await page.mouse.move(m.x + 1, m.y + 1, {steps: 4});
     await page.locator("#waffle-problem-card:not([hidden])").waitFor({state: "visible", timeout: 1500});
-    await page.locator("#waffle-problem-card .ui-tooltip-actions button", {hasText: "Show in Messages"}).click();
+    await page.locator("#waffle-problem-card .ui-tooltip-actions button", {hasText: "Show in messages"}).click();
     await page.waitForFunction(() => document.querySelector(".msg-panel tbody tr[aria-selected=true]") && !globalThis.WaffleMotion?.active());
     let s = await shown(page);
     revealed(s, "hover card");
@@ -154,7 +154,7 @@ module.exports = async function showInMessages(browser) {
     await page.waitForFunction(() => document.activeElement?.matches?.(".msg-panel tr[aria-selected=true]"));
     s = await shown(page);
     revealed(s, "a Log message far down the list");
-    assert.equal(s.tab, "Log", "Show in Messages switches to the Log tab");
+    assert.equal(s.tab, "Log", "Show in messages switches to the Log tab");
     assert.equal(await page.evaluate(() => WaffleMessages.reveal(() => false)), false, "no match: false, and nothing changes");
 
     // ---- the Fix buttons of Problems rows belong to those rows (not to the Log row with the same number)
@@ -202,5 +202,5 @@ module.exports = async function showInMessages(browser) {
     await fixesInTable(touch.page, 36, "touch");
     assert.deepEqual(touch.errors, []);
   } finally { await touch.context.close(); }
-  console.log("PASS Show in Messages: hover card, context menu and reveal() select, scroll to, focus and unhide the exact message on its tab");
+  console.log("PASS Show in messages: hover card, context menu and reveal() select, scroll to, focus and unhide the exact message on its tab");
 };

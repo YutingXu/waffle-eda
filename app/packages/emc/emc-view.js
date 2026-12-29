@@ -16,7 +16,7 @@ globalThis.WaffleEMCView = (() => {
     board_edge_setback: "Board edge setback",
     parallel_crosstalk: "Parallel crosstalk",
     isolation_barrier: "Isolation barrier",
-    stubs_and_islands: "Stubs & islands"
+    stubs_and_islands: "Stubs and islands"
   };
 
   const activeDoc = () => ui?.tDoc?.() || document;
@@ -183,7 +183,7 @@ globalThis.WaffleEMCView = (() => {
         const badge = WaffleNavCommon.elementIn(tDoc(), "span", "8 checks", "ui-badge");
         sctx.setBadge(badge);
         const body = WaffleNavCommon.elementIn(tDoc(), "div", null, "ui-split-workspace");
-        const msgBtn = WaffleUI.nativeButton("Send to messages", () => toMessages(true), "ui-button", "List EMC findings in Messages", {doc: tDoc()});
+        const msgBtn = WaffleUI.nativeButton("Send to messages", () => toMessages(true), "ui-button", "List EMC findings in messages", {doc: tDoc()});
         const status = WaffleUIKit.statusLine("8 quantitative EMC geometric rules");
         status.setAttribute("aria-live", "polite");
         const footStart = WaffleNavCommon.elementIn(tDoc(), "div", null, "ui-split-foot-start");

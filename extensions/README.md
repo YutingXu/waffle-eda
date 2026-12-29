@@ -6,7 +6,7 @@ Waffle extensions add commands, menus, panels and design automation. They are wr
 - in the Scripting Console (Tools › Scripting console);
 - headlessly over MCP (`WaffleScripting.runHeadless`).
 
-Samples live in `extensions/examples/` (see its README). First-party extensions shipped with Waffle live in `app/extensions/<id>/`. Every call is documented in the generated [API reference](../docs/extension-api.md); `scripts/new-extension.py <id>` scaffolds a new extension, and **Preferences › Extension Development** turns on developer mode (Load unpacked…, Reload from folder, Console).
+Samples live in `extensions/examples/` (see its README). First-party extensions shipped with Waffle live in `app/extensions/<id>/`. Every call is documented in the generated [API reference](../docs/extension-api.md); `scripts/new-extension.py <id>` scaffolds a new extension, and **Preferences › Extension development** turns on developer mode (Load unpacked…, Reload from folder, Console).
 
 Prepare a fresh checkout with `python3 scripts/prepare-assets.py` before running the extension harness.
 
@@ -75,7 +75,7 @@ exports.deactivate = function () {};
 
 ### Developer mode
 
-**Preferences › Extension Development › Developer mode** (off by default) adds **Load unpacked…** to the manager. An unpacked extension runs in the same sandbox with the same prompts and checks, carries a **Developer** badge, and is pinned to the SHA-256 of the files loaded: grants are keyed `id@sha256`, the digest is re-checked whenever its code starts, and a reload that asks for different permissions prompts again. Its code is held in memory only, so it is gone when Waffle quits or developer mode is turned off, and it cannot take the id of an installed, project or built-in extension. **Reload from folder** re-reads the files the folder picker granted (or asks for the folder again); **Console** shows its log live.
+**Preferences › Extension development › Developer mode** (off by default) adds **Load unpacked…** to the manager. An unpacked extension runs in the same sandbox with the same prompts and checks, carries a **Developer** badge, and is pinned to the SHA-256 of the files loaded: grants are keyed `id@sha256`, the digest is re-checked whenever its code starts, and a reload that asks for different permissions prompts again. Its code is held in memory only, so it is gone when Waffle quits or developer mode is turned off, and it cannot take the id of an installed, project or built-in extension. **Reload from folder** re-reads the files the folder picker granted (or asks for the folder again); **Console** shows its log live.
 
 ### Installing
 
@@ -242,7 +242,7 @@ First-party extensions use the same API and the same worker sandbox, and they de
 - are enabled by default unless `enabledByDefault` is `false`;
 - show as *Built-in* in the manager, where they can be disabled and their permissions revoked, but not uninstalled.
 
-The Engineering Calculators extension (`extensions/calculators`) is the reference example. It provides:
+The Engineering calculators extension (`extensions/calculators`) is the reference example. It provides:
 
 - IPC-2221 track width;
 - via current;
@@ -251,9 +251,9 @@ The Engineering Calculators extension (`extensions/calculators`) is the referenc
 
 It reads the board's width rule and via drills, and never edits.
 
-### AI Assistant
+### AI assistant
 
-The AI Assistant (`extensions/ai-assistant`, Tools › AI assistant) chats with Claude, ChatGPT or a local model about the open design, using the user's own API key.
+The AI assistant (`extensions/ai-assistant`, Tools › AI assistant) chats with Claude, ChatGPT or a local model about the open design, using the user's own API key.
 
 - **Files.** `agent.js` holds the provider adapters and the tool loop (no editor access; tested with recorded streams). `tools.js` holds the tools, which reuse the MCP server's names (`run_drc`, `list_components`, `propose_component_edits`, …). `main.js` holds the panel and commands.
 - **Providers.** Anthropic Messages API (`claude-opus-5-5` by default), OpenAI Chat Completions, and any OpenAI-compatible server on this computer (Ollama, LM Studio). Replies stream over SSE, with tool use. 429 and overloaded errors back off and retry. A reply stops after the configured number of tool rounds (default 8).
@@ -264,7 +264,7 @@ The AI Assistant (`extensions/ai-assistant`, Tools › AI assistant) chats with 
 - **Commands.** `ai.show` and `ai.askSelection` (Ask AI about selection, Mod+Alt+I). The Modern profile uses Mod+Alt+Shift+I.
 - **Tests.** `scripts/test-jsc.sh ai-assistant`.
 
-### SPICE Simulation
+### SPICE simulation
 
 Open **Design › Simulate › Mixed sim** on a schematic, or **Tools › SPICE simulation** from either editor. The built-in solver runs offline in the extension worker. On the desktop, **Configure simulators…** opens **Preferences › External Tools**. Choose your installed ngspice or LTspice executable there. Waffle asks for approval when an extension first runs that program.
 

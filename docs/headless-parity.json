@@ -148,7 +148,7 @@
    ],
    "labels": [
     "Agent",
-    "Open Agent workbench",
+    "Open agent workbench",
     "Agent workbench"
    ],
    "menus": [
@@ -9789,7 +9789,7 @@
    "action": "show-problems",
    "commands": [],
    "labels": [
-    "Open Problems"
+    "Open problems"
    ],
    "menus": [
     "toolbar"
@@ -9848,7 +9848,7 @@
    "menus": [
     "design"
    ],
-   "reason": "opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command.",
+   "reason": "opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
     "packages/spice/sim-menu.js registerAction",
@@ -9868,7 +9868,7 @@
    "menus": [
     "design"
    ],
-   "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
+   "reason": "runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
     "packages/spice/sim-menu.js registerAction",
@@ -9888,7 +9888,7 @@
    "menus": [
     "design"
    ],
-   "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
+   "reason": "runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
     "packages/spice/sim-menu.js registerAction",
@@ -9901,7 +9901,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
+   "reason": "runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "packages/spice/sim-menu.js registerAction"
    ],
@@ -9919,7 +9919,7 @@
    "menus": [
     "design"
    ],
-   "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
+   "reason": "runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
     "packages/spice/sim-menu.js registerAction",
@@ -9939,7 +9939,7 @@
    "menus": [
     "design"
    ],
-   "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
+   "reason": "runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
     "packages/spice/sim-menu.js registerAction",

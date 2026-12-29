@@ -572,13 +572,13 @@ globalThis.WaffleInspectorHost = (() => {
           const sch = pcb && !parts && project.documents.some(x => x.kind === "schematic" && x.items.some(i => i.kind === "part"));
           const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB document (Design › Update PCB document…)", "eco"]
             : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place component[ ({library})]", "library"]
-            : !d.outline.length ? ["Set the board shape before routing.", "Define Board Shape…", "board-wizard"] : null)
+            : !d.outline.length ? ["Set the board shape before routing.", "Define board shape…", "board-wizard"] : null)
             : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place component[ ({library})]", "library"] : null;
           if (next) s.append(el("p", next[0], "side-note empty-hint"), inspectorButton(G.WaffleKeymap.phrase(next[1]), next[2]));
         }
         if (pcb && !d.outline.length) {
-          if (!parts) s.append(inspectorButton("Define Board Shape…", "board-wizard"));
-          s.append(inspectorButton("Enter Coordinates…", () => h.outlineDialog(d)));
+          if (!parts) s.append(inspectorButton("Define board shape…", "board-wizard"));
+          s.append(inspectorButton("Enter coordinates…", () => h.outlineDialog(d)));
         }
         const parentSheet = !pcb && G.WaffleHierarchy?.parentOf(project, d.id);
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));

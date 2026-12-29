@@ -788,7 +788,7 @@ globalThis.WaffleECO = (() => {
         }else{
           const src="object where "+nets.map(n=>"net.name = "+JSON.stringify(n)).join(" or ");
           if(src.length>(Q.sourceLimit||2000)){
-            cx.issues.add(g.sheetName+": directive rule on "+nets.length+" nets exceeds the query length limit; assign a Net Class on the directive or blanket instead.");
+            cx.issues.add(g.sheetName+": directive rule on "+nets.length+" nets exceeds the query length limit; assign a net class on the directive or blanket instead.");
             return;
           }
           try{scopeObj=Q.create(src);}catch(e){
@@ -1419,7 +1419,7 @@ globalThis.WaffleECO = (() => {
     lines.push("Waffle engineering change order — "+(ecoPlan.direction==="sch"?"Update schematics from "+ecoPlan.boardName:"Update "+ecoPlan.boardName),"");
     for(const g of GROUPS){
       const list=ecoPlan.changes.filter(c=>c.group===g);if(!list.length)continue;
-      lines.push(g+" ("+list.length+")");
+      lines.push(g[0]+g.slice(1).toLowerCase()+" ("+list.length+")");
       for(const c of list){const r=st.get(c.id);lines.push("  ["+(c.selected?"x":" ")+"] "+describe(c)+(r?"  — "+r.state+(r.message?": "+r.message:""):""));}
       lines.push("");
     }

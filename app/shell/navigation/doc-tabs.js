@@ -26,8 +26,8 @@
 //   WaffleDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
 //   WaffleDocTabs.askSave(name) -> Promise<"save"|"discard"|null>: the same question for one named document or editor
 globalThis.WaffleDocTabs = (() => {
-  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Drawing", panel: "Panel", library: "Library", schlib: "Schematic Library",
-    pcblib: "PCB Library", rules: "Rules", compare: "Compare"};
+  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Drawing", panel: "Panel", library: "Library", schlib: "Schematic library",
+    pcblib: "PCB library", rules: "Rules", compare: "Compare"};
   const kindName = k => KINDS[k] || (k ? k[0].toUpperCase() + k.slice(1) : "Other");
   const D = () => globalThis.document, V = () => globalThis.WaffleVSKeys, ST = () => globalThis.WaffleSplitTabs;
   globalThis.WaffleI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
@@ -213,7 +213,7 @@ globalThis.WaffleDocTabs = (() => {
           for (const k of Object.keys(d)) delete d[k];
           Object.assign(d, copy);
         }
-      }), "Don’t Save", told) === false) return null;
+      }), "Don’t save", told) === false) return null;
     }
     return none;
   }

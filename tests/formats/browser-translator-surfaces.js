@@ -74,7 +74,7 @@ async function checkOriginalCommands(page,touch=false) {
   await click(originalButton(page,0));
   const close=page.locator(".dv-close");await close.waitFor();
   await close.click();await close.waitFor({state:"hidden"});
-  const tab=page.getByRole("tab",{name:/Import Report/});await tab.click();
+  const tab=page.getByRole("tab",{name:/Import report/});await tab.click();
   await click(originalButton(page,1));
   const cancel=page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true});
   await cancel.waitFor();await click(cancel);await cancel.waitFor({state:"hidden"});
@@ -92,7 +92,7 @@ async function checkTouchReport(browser) {
       if(width===390)await checkOriginalCommands(page,true);
     } finally {await page.close();}
   }
-  console.log("PASS Import Report touch hit targets, visible focus order, narrow wrapping, Compare and cancelled Re-import");
+  console.log("PASS Import report touch hit targets, visible focus order, narrow wrapping, Compare and cancelled Re-import");
 }
 async function checkTabs(browser) {
   const page = await browser.newPage(), errors = [];
@@ -100,7 +100,7 @@ async function checkTabs(browser) {
   try {
     await page.goto(app);
     await open(page, path.join(fixtures,"import/demo.kicad_pcb"));
-    const firstTab = page.getByRole("tab", {name:/Import Report.*demo.kicad_pcb/});
+    const firstTab = page.getByRole("tab", {name:/Import report.*demo.kicad_pcb/});
     assert.equal(await firstTab.getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("dialog[open]").count(),0);
     assert.deepEqual(await view(page).getByRole("columnheader").allTextContents(),
@@ -183,7 +183,7 @@ async function checkTabs(browser) {
     const choosing = page.waitForEvent("filechooser");
     await page.getByRole("menuitem",{name:"Add existing document to project…"}).click();
     await (await choosing).setFiles(path.join(fixtures,"import/child.kicad_sch"));
-    const sheetTab = page.getByRole("tab",{name:/Import Report.*child.kicad_sch/});
+    const sheetTab = page.getByRole("tab",{name:/Import report.*child.kicad_sch/});
     await sheetTab.waitFor();
     assert.equal(await sheetTab.getAttribute("aria-selected"), "true");
     assert.equal(await firstTab.getAttribute("aria-selected"), "false");
@@ -209,7 +209,7 @@ async function checkCoveredBoard(browser) {
     await open(page, path.join(fixtures,"import/demo.kicad_pcb"));
     const initialGeometryDemand = await page.evaluate(() => WaffleNavHost.canvasGeometryRoots().length);
     const id = await page.evaluate(() => WaffleNavHost.doc().id);
-    const tab = page.getByRole("tab",{name:/Import Report.*demo.kicad_pcb/});
+    const tab = page.getByRole("tab",{name:/Import report.*demo.kicad_pcb/});
     await openDocument(page, id);
     const gpu = await page.evaluate(async id => {
       const h = WaffleNavHost;
@@ -322,7 +322,7 @@ async function checkCoveredBoard(browser) {
       WaffleNavHost.panes()[1].canvas.parentNode.querySelector(".atrium-gpu-board")),gpu);
     if (gpu) assert.ok(await page.evaluate(() => coveredBoardTest.gpu.isConnected&&!coveredBoardTest.splitGpu.isConnected));
     assert.deepEqual(errors,[]);
-    console.log("PASS Import Report defers covered PCB work, preserves split rendering and reveals the edited pixels",
+    console.log("PASS Import report defers covered PCB work, preserves split rendering and reveals the edited pixels",
       {renderer:gpu?"gpu":"2d",covered:hidden.hidden,revealed:revealed.frames,before:initial,edited:revealed.pixel});
   } finally { await page.close(); }
 }
@@ -476,7 +476,7 @@ async function checkReferenceColumns(browser) {
     await page.goto(app);
     await pick(page,["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(name=>path.join(fixture,name)));
     await view(page).waitFor();
-    await page.getByRole("tab",{name:/Import Report/}).first().click();
+    await page.getByRole("tab",{name:/Import report/}).first().click();
     const table=view(page).locator("table");
     const widths=()=>table.evaluate(t=>[...t.tHead.rows[0].cells].map(c=>Math.round(c.getBoundingClientRect().width*10)/10));
     const tableWidth=()=>table.evaluate(t=>t.getBoundingClientRect().width);
@@ -525,7 +525,7 @@ async function checkReferenceColumns(browser) {
       await table.evaluate(t=>t.scrollIntoView({block:"start",inline:"start"}));
       await page.screenshot({path:path.join(process.env.IMPORT_REPORT_REVIEW_DIR,"import-report-references.png")});
     }
-    console.log("PASS Import Report source references expand without changing column widths");
+    console.log("PASS Import report source references expand without changing column widths");
   } finally {await page.close();}
 }
 

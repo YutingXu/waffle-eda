@@ -4,7 +4,7 @@ Each row names the source that owns the surface. Several workflow outcomes can u
 
 Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
 
-Design Rule Check results appear in the Messages dock. The Dock surface inventory covers that panel.
+Design rule check results appear in the Messages dock. The Dock surface inventory covers that panel.
 
 ## Dialog and popover construction
 
@@ -89,7 +89,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/ai-assistant/ai.js | shell | 1 | AI integration and proposed edit review |
 | app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
-| app/shell/commands-keymap/keymap-editor.js | shell | 1 | Keyboard shortcuts editor |
+| app/shell/commands-keymap/keymap-editor.js | shell | 1 | Keyboard shortcuts |
 | app/shell/commands-keymap/scripting.js | shell | 1 | Save script |
 | app/shell/extension-host/extension-dev.js | shell | 2 | New extension and the modeless extension console |
 | app/shell/extension-host/extension-registry.js | shell | 1 | Browse extensions |

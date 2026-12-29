@@ -405,8 +405,8 @@ async function checkDialogStates(page) {
   });
   const want = {busy:"true", status:"status", cancel:[false, "1"], rename:[true, "0.45"]};
   if (JSON.stringify(specimen) !== JSON.stringify(want)) out.push("busy dialog specimen " + JSON.stringify(specimen) + ", expected " + JSON.stringify(want));
-  await page.locator("#ui-dialog button", {hasText:"Open Dialog…"}).click();
-  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename Net"})});
+  await page.locator("#ui-dialog button", {hasText:"Open dialog…"}).click();
+  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename net"})});
   await dlg.waitFor();
   const opened = await dlg.evaluate(d => [document.activeElement === d.querySelector("input"), d.querySelector(".ui-dialog-status")?.getAttribute("role")]);
   if (opened.join() !== "true,status") out.push("live dialog opened with " + JSON.stringify(opened) + ", expected focus on Name and an announced status");

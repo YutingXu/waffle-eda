@@ -44,8 +44,8 @@ globalThis.WafflePCBEdit = (() => {
   // Selection filter, as Altium's: one set of object kinds per editor, each toggled independently.
   const KINDS = [["parts", "Components"], ["tracks", "Tracks"], ["vias", "Vias"], ["pads", "Pads"], ["polygons", "Polygons"],
     ["regions", "Regions"], ["fills", "Fills"], ["keepouts", "Keepouts"], ["text", "Texts"], ["other", "Other"]];
-  const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net Labels"], ["ports", "Ports"],
-    ["power", "Power Ports"], ["sheets", "Sheet Symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
+  const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net labels"], ["ports", "Ports"],
+    ["power", "Power ports"], ["sheets", "Sheet symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
   const copperName = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const isKeepout = i => WaffleLayers.isKeepout(i);
   function kindOf(i, docKind = "pcb") {
@@ -110,7 +110,7 @@ globalThis.WafflePCBEdit = (() => {
   const SCH_FIELDS = {
     part: [["value", "Comment", "text"], ...XY, ROT, ["mirror", "Mirrored", "bool"], ["showRef", "Show designator", "bool"], ["showValue", "Show comment", "bool"], ["componentKind", "Component type", "select", SCH_COMP_OPTS], LOCK],
     wire: [["width", "Width", "length"], ...SIG_FULL, LOCK],
-    bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], LOCK],
+    bus: [["net", "Net / bus", "text"], ["width", "Width", "length"], LOCK],
     busentry: [...XY, ROT, ["size", "Size", "length"], LOCK],
     netlabel: [...XY, ROT, ["text", "Text", "text"], ["size", "Text height", "length"], ...SIG_FULL, LOCK],
     power: [...XY, ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["showName", "Show net name", "bool"], ...SIG_SHORT, LOCK],
@@ -982,7 +982,7 @@ globalThis.WafflePCBEdit = (() => {
       // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
       if (filterBuilt?.key === key && filterBuilt.doc.deref() === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
-      section.dataset.collapseKey = "Selection Filter";
+      section.dataset.collapseKey = "Selection filter";
       const header = el("div", null, "inspect-section-heading");
       const head = el("h3", "Selection filter"), count = kinds.filter(([k]) => f[k]).length;
       if (count < kinds.length) head.append(el("span", " " + count + "/" + kinds.length, "pcb-edit-filter-count"));
@@ -1035,7 +1035,7 @@ globalThis.WafflePCBEdit = (() => {
       const S = globalThis.WaffleSchSimilar;
       if (S) { S.open(host); return; }
       const L = globalThis.WaffleLazy;
-      if (!L?.need) { ctx.info("Find Similar Objects is unavailable in this build."); return; }
+      if (!L?.need) { ctx.info("Find similar objects is unavailable in this build."); return; }
       L.need("WaffleSchSimilar").then(m => m.open(host), e => ctx.info(e.message));
     }
 

@@ -648,7 +648,7 @@ globalThis.WaffleStartPage = (() => {
   }
   function renderTutorial() {
     const v = tutorialProgress();
-    ui.tutorial.textContent = v && !v.finished && v.index > 0 ? "Resume Your First Board" : "Your first board · 10 min";
+    ui.tutorial.textContent = v && !v.finished && v.index > 0 ? "Resume your first board" : "Your first board · 10 min";
   }
   function renderTemplates() {
     ui.grid.replaceChildren();

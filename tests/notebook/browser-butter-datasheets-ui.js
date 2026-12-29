@@ -38,7 +38,7 @@ module.exports = async function datasheetsUI(browser) {
     const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
     assert.ok(paletteLabels.includes("Datasheet reader"));
     assert.ok(paletteLabels.includes("Open datasheet PDF…"));
-    assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
+    assert.ok(!paletteLabels.includes("Extract datasheet text"), "arg-only commands are suppressed from Quick Search");
     await page.keyboard.press("Escape");
 
     // 3. Window › Panels › Datasheet opens and closes the docked panel.

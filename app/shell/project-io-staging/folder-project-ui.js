@@ -568,7 +568,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   function revertOwner(session,id,host) {
-    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => globalThis.WaffleFolderProject.update(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
+    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => globalThis.WaffleFolderProject.update(host.docById(id),previous)),"Don’t save",() => whole(host.docById(id)),{documents:[id]}));
   }
   function restoreView(session, views) {
     for (const [id, v] of Object.entries(session.localState.cameras || {})) {
@@ -640,8 +640,8 @@ globalThis.WaffleFolderProjectUI = (() => {
     const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
       " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
     const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
-      {label:"Keep in Project", value:"keep", role:"primary"},
-      {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
+      {label:"Keep in project", value:"keep", role:"primary"},
+      {label:one ? "Discard document" : "Discard documents", value:"discard", variant:"danger", default:false}], {cancel:false});
     if (choice !== "discard" || !current()) return;
     const discarded = await session.discardRemoved(rows,current);
     if (!current()) return;

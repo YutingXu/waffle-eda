@@ -88,7 +88,7 @@ globalThis.WaffleVariantsUI = (() => {
       const makeActive = {label: "Make active", enabled: !isAct, run: () => { activate(c, id); paint_(); }};
       return v ? [makeActive,
         {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
-        {label: "Rename", run: () => renameVariant(v)},
+        {label: "Rename…", run: () => renameVariant(v)},
         {label: "Edit description…", run: () => describeVariant(v)},
         "-",
         {label: "Delete", run: () => askDelete(v)},

@@ -5,7 +5,7 @@ globalThis.WaffleImportSaveView = (() => {
   const t = WaffleI18n.define({
     "import_save.source": "Imported from {format}",
     "import_save.waffle": "Save as Waffle project…",
-    "import_save.report": "Import Report",
+    "import_save.report": "Import report",
     "import_save.question": "Save “{name}” as a Waffle project?",
     "import_save.detail": "This design was imported from {format}. Saving as a Waffle project keeps everything you add and makes saves instant and Git-friendly. Your original {format} files stay untouched.",
     "import_save.export_to": "Export to {format}…",

@@ -152,8 +152,8 @@ SOURCES = [
     ("app/shell/workbench/editor-workflows.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
 ]
 # Shared dialog buttons: every scope, every dialog.
-COMMON = ["OK", "Cancel", "Apply", "Close", "Yes", "No", "Save", "Don’t Save", "Done", "Reset", "Back", "Next", "Continue",
-          "Browse…", "Add", "Remove", "Delete", "Edit", "Help", "Retry", "Discard"]
+COMMON = ["OK", "Cancel", "Apply", "Close", "Yes", "No", "Save", "Don’t save", "Reset", "Back", "Next", "Continue",
+          "Browse…", "Add", "Remove", "Delete", "Edit", "Help", "Try again", "Discard"]
 # index.html: element ids whose text is data, numbers or units (replaced at runtime).
 HTML_SKIP_IDS = {"project-name", "doc-name", "coords", "zoom-value", "grid-value", "unit-toggle", "tool-value", "part-count"}
 HTML_NS_BY_ID = {"status": "status", "doc-kind": "status"}

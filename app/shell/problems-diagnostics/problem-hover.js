@@ -5,7 +5,7 @@
 // Insights: insights-ui.js; the badge for problems kept on the other document: checks-cross.js) and,
 // after a short pause, a small WaffleTooltip-style card (docs/ui-library.md › Hover cards) shows the
 // severity, the check's title, one line on what is wrong and the objects involved. A marker that stands
-// for several problems (the count beside it) lists them all. Two small actions: Show in Messages
+// for several problems (the count beside it) lists them all. Two small actions: Show in messages
 // (Problems) and, for a DRC violation with an automatic fix, Fix… (the DRC fix popover).
 //   - The card never covers the marker or the objects it is about; it closes when the pointer leaves
 //     the marker (a short grace lets it move into the card), on any camera change, on Escape, on a press
@@ -26,9 +26,9 @@ globalThis.WaffleProblemHover = (() => {
     "problems.hover.more": "{count} more",
     "problems.hover.board": "On the board",
     "problems.hover.sheet": "On the schematic",
-    "problems.hover.messages": "Show in Messages",
+    "problems.hover.messages": "Show in messages",
     "problems.hover.fix": "Fix…",
-    "problems.hover.ask_agent": "Ask Agent",
+    "problems.hover.ask_agent": "Ask agent",
     "problems.hover.rule": "rule {name}"
   });
   const DWELL = 350, LEAVE = 220, SLOP = 4, GAP = 8, LIST = 6;

@@ -42,7 +42,7 @@ globalThis.WaffleViaStack = (() => {
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
-  const MODES = [["simple", "Simple"], ["tmb", "Top-Middle-Bottom"], ["full", "Full Stack"]];
+  const MODES = [["simple", "Simple"], ["tmb", "Top-Middle-Bottom"], ["full", "Full stack"]];
   const SHAPES = [["round", "Round"], ["rect", "Square"], ["octagon", "Octagonal"]];
   // IPC-4761 via protection types. covered: solder mask (or dry film) over the
   // hole on the applied side(s); sided: has -a (one side) and -b (both) forms.

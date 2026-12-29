@@ -9,7 +9,7 @@ globalThis.WaffleSchObjectForms = (() => {
     const inputs = {}, body = K.el("div");
     let answer = null;
     for (const f of fields) {
-      const input = inputs[f.key] = f.options ? K.select(f.options, {value:f.value}) : f.type === "textarea" ? K.el("textarea", "ui-field") : K.field({value:f.value ?? ""});
+      const input = inputs[f.key] = f.options ? K.select(f.options, {value:f.value}) : f.type === "textarea" ? K.el("textarea", "ui-field") : K.field({value:f.value ?? "", placeholder:f.placeholder});
       if (f.type === "textarea") {input.rows = 4; input.value = f.value ?? "";}
       if (!f.options) {input.autocomplete = "off"; input.spellcheck = false;}
       if (f.required) {input.required = true; input.pattern = ".*\\S.*";}
@@ -81,9 +81,9 @@ globalThis.WaffleSchObjectForms = (() => {
     const quick = presets.map(([name, entries]) => ({label: name, values: {harnessType: name, entries: entries.join(", "), side: "right"}}));
     const r = await ask(c, "Place harness connector", [
       {key: "harnessType", label: "Harness type", value: "SPI", required: true},
-      {key: "entries", label: "Entries (comma-separated)", value: "SCK, MOSI, MISO, CS"},
+      {key: "entries", label: "Entries", value: "SCK, MOSI, MISO, CS"},
       {key: "side", label: "Harness pin side", value: "right", options: [["right", "Right"], ["left", "Left"], ["top", "Top"], ["bottom", "Bottom"]]}
-    ], {quick, note: "Choose a preset or enter a harness type and signal names. Connect matching harness connectors with a Signal Harness."});
+    ], {quick, note: "Choose a preset or enter a harness type and its signal names, separated by commas. Connect matching harness connectors with a signal harness."});
     if (!r?.harnessType) return;
     const entries = String(r.entries || "").split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
     begin("harnessconnector", {harnessType: r.harnessType, side: r.side || "right", entries}, "Click to place " + r.harnessType + " harness connector.");
@@ -98,7 +98,7 @@ globalThis.WaffleSchObjectForms = (() => {
     let conn = hit.item;
     const r = await ask(ctx, "Add harness entry", [
       {key: "name", label: "Signal name", value: "SIG" + ((conn.entries?.length || 0) + 1), required: true},
-      {key: "harnessType", label: "Nested harness type (optional)", value: ""}
+      {key: "harnessType", label: "Nested harness type", value: "", placeholder: "Optional"}
     ], {ok: "Add"});
     if (!r?.name) return;
     doc = ctx.doc(); conn = doc.items.find(i => i.id === conn.id);

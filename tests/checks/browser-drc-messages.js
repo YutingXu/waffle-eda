@@ -440,7 +440,7 @@ async function workerUnavailable(browser) {
     let seen = await blocked.evaluate(state);
     assert.equal(seen.status, "DRC unavailable");
     assert.match(seen.store || "", /board worker could not start/, "the check store carries the reason");
-    assert.match(seen.foot, /Could not run Design Rule Check\. .*The board worker could not start\./);
+    assert.match(seen.foot, /Could not run the design rule check\. .*The board worker could not start\./);
     assert.ok(seen.rerun, "Messages keeps its Run DRC action");
     // Online DRC: each edit is applied at once and reports the check as unavailable. After two starts that failed in a
     // row nothing is started any more, and one notice says so.
@@ -450,7 +450,7 @@ async function workerUnavailable(browser) {
     }
     const notice = blocked.locator(".fault-notice");
     await notice.waitFor();
-    assert.match(await notice.innerText(), /Design rule checks stopped working\. What it showed may be out of date\./);
+    assert.match(await notice.innerText(), /Design rule checks stopped working\. What was shown may be out of date\./);
     seen = await blocked.evaluate(state);
     assert.deepEqual(seen.local, [], "no rule engine ran in the editor");
     assert.equal(await blocked.evaluate(() => WaffleDRCView.violations("nw").length), 0, "an unavailable check shows no findings");
@@ -479,7 +479,7 @@ async function workerUnavailable(browser) {
     await notice.waitFor();
     assert.match(await notice.innerText(), /Design rule checks stopped working\./);
     await blocked.evaluate(() => window.allowWorkers());
-    await notice.getByRole("button", {name:"Try Again"}).click();
+    await notice.getByRole("button", {name:"Try again"}).click();
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance") &&
       !/Design rule/.test(document.querySelector(".fault-notice")?.innerText || ""));
     assert.ok((await blocked.evaluate(() => WaffleDiagnostics.services())).some(row => row.service === "drc" && row.outcome === "failed"));
@@ -490,7 +490,7 @@ async function workerUnavailable(browser) {
       WaffleFaults.lost(window.lose[0], "crash");
     });
     assert.match(await notice.innerText(), /^One stopped\./);
-    await notice.getByRole("button", {name:"Dismiss"}).click();
+    await notice.getByRole("button", {name:"Close"}).click();
     assert.equal(await notice.count(), 0);
     await blocked.evaluate(() => { WaffleFaults.lost(window.lose[0], "crash"); });
     assert.equal(await notice.count(), 0);
@@ -704,7 +704,7 @@ async function run(browser) {
         names.includes("WaffleDRCView") ? Promise.reject(Error("Injected DRC load failure")) : loader.need(names)};
       try {await WaffleNavHost.act("drc");} finally {globalThis.WaffleLazy = loader;}
     });
-    assert.match(await messages.locator(".msg-foot").innerText(), /Could not run Design Rule Check.*Injected DRC load failure/);
+    assert.match(await messages.locator(".msg-foot").innerText(), /Could not run the design rule check.*Injected DRC load failure/);
     await page.evaluate(() => WaffleNavHost.act("drc"));
     await messages.locator("button").filter({hasText:/^Report…$/}).waitFor({state:"attached"});
     await page.evaluate(async () => {

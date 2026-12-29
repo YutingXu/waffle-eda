@@ -5,7 +5,7 @@ globalThis.WaffleSheetOverview = (() => {
   const pageSize = 12, svgNS = "http://www.w3.org/2000/svg";
   const arrows = new Set(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End"]);
   const t = G.WaffleI18n.define({
-    "overview.title":"Sheet Overview",
+    "overview.title":"Sheet overview",
     "overview.diagram":"Sheet diagram",
     "overview.keyboard":"Use the arrow keys to move between sheets and Enter to open a sheet. Tab moves to the connections.",
     "overview.sheet.one":"{count} sheet",

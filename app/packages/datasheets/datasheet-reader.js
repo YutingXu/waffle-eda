@@ -368,7 +368,7 @@ globalThis.WaffleDatasheetReader = (() => {
     const spec = {
       missing_datasheet: {tone: "warning", title: "Not on this computer.", text: "Select the original PDF to verify it" + (ref?.sourceURL ? ", or download it from the supplier." : "."), actions: [pick, ...(download ? [download] : [])]},
       source_changed: {tone: "danger", title: "Different PDF.", text: "The file doesn't match this datasheet's recorded copy. Select the exact original.", actions: [pick]},
-      pdf_timeout: {tone: "danger", title: "Took too long.", text: "The PDF reader stopped after 20 seconds.", actions: [K.button("Retry", {size: "sm", run: () => void show(ref.id, o.page)})]},
+      pdf_timeout: {tone: "danger", title: "Took too long.", text: "The PDF reader stopped after 20 seconds.", actions: [K.button("Try again", {size: "sm", run: () => void show(ref.id, o.page)})]},
       pdf_unavailable: {tone: "danger", title: "Reader unavailable.", text: "This computer can't start the PDF reader."},
       cache_unavailable: {tone: "danger", title: "Cache unavailable.", text: error.message, actions: [pick]},
       cancelled: null
@@ -571,7 +571,7 @@ globalThis.WaffleDatasheetReader = (() => {
   function markFailed(n, error) {
     const node = pageNode(n); if (!node) return;
     node.dataset.state = "failed";
-    node.replaceChildren(K.empty({text: "Page " + n + " couldn't be drawn.", actions: [K.button("Retry", {size: "sm", run: () => { open_?.failed.delete(n); node.dataset.state = "pending"; node.replaceChildren(); schedule(); }})]}));
+    node.replaceChildren(K.empty({text: "Page " + n + " couldn't be drawn.", actions: [K.button("Try again", {size: "sm", run: () => { open_?.failed.delete(n); node.dataset.state = "pending"; node.replaceChildren(); schedule(); }})]}));
     const t = ui.strip.tile(String(n)); if (t) t.dataset.state = "failed";
     if (error?.message) node.dataset.tooltip = error.message;
   }

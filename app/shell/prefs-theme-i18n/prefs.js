@@ -402,7 +402,7 @@ globalThis.WafflePrefs = (() => {
     row(m, "pcb.showRatsnest", "Show connection lines (ratsnest)", "Toggle on the board."); // key help: prefs-controls.js
     row(m, "pcb.designatorsFollow", "Designators follow moved and rotated parts");
     row(m, "pcb.livePours", "Repour polygons after each edit", "Repour the affected copper after each edit.",
-      {options: [["live", "Automatically (live pours)"], ["manual", "Only with Repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
+      {options: [["live", "Automatically (live pours)"], ["manual", "Only with repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
     row(m, "pcb.livePourDrag", "Polygon pours while dragging", "Large pours update when you drop the part.",
       {options: [["live", "Follow the part"], ["drop", "Repour on drop"]], keywords: "polygon pour drag realtime preview copper"});
     const r = group(c, "Routing defaults");
@@ -437,7 +437,7 @@ globalThis.WafflePrefs = (() => {
     links(group(c, "Integrations", {note: "API keys stay with each integration and never appear in a preferences export."}),
       [["Extensions", "extensions", "Install, enable and configure extensions."], ["AI integration", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
-  registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
+  registerPage({id: "search", title: "Quick search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     follows: true, resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.WafflePalettePersonal;
     if (P) return P.renderPreferences(c,api);

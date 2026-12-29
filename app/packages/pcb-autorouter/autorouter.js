@@ -2300,7 +2300,7 @@ globalThis.WaffleAutorouter = (() => {
       if (r.tuning) rows.push(["Length tuning", r.tuning.nets + (r.tuning.nets === 1 ? " net" : " nets") + " tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
       if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + (r.viaMinimize.saved === 1 ? " via" : " vias") + " removed"]);
       if (r.flexErrors) message(r.notes.at(-1), "ar-warn");
-      if (r.alternate) rows.push(["Retry", "best result from " + r.alternate]);
+      if (r.alternate) rows.push(["Best result", "from " + r.alternate]);
       if (r.changes) rows.push(["Changes", r.changes.length + (r.changes.length === 1 ? " net" : " nets") + ": " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
       rows.push(["Passes", r.passes.map(p => p.name + " " + Math.round(p.ms) + " ms").join(" · ")]);
       if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + (r.grid.layers === 1 ? " layer" : " layers") + " · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);

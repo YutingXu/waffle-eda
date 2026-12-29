@@ -1,6 +1,6 @@
 {
   "id": "waffle.spice",
-  "name": "SPICE Simulation",
+  "name": "SPICE simulation",
   "publisher": "Waffle",
   "version": "1.1.0",
   "apiVersion": 1,
@@ -18,7 +18,7 @@
       {"id": "ngspice", "name": "ngspice", "description": "Run a SPICE test bench in batch mode.", "homepage": "https://ngspice.sourceforge.io", "args": ["-n", "-b", "-r"]}
     ],
     "commands": [
-      {"command": "spice.show", "title": "SPICE simulation", "description": "Open the SPICE Simulation panel in the editor."},
+      {"command": "spice.show", "title": "SPICE simulation", "description": "Open the SPICE simulation panel in the editor."},
       {"command": "spice.probeSelection", "title": "Probe selected nets (SPICE)", "when": "schematic && selection", "description": "Add SPICE probes for the currently selected schematic nets or parts."},
       {
         "command": "spice.exportNetlist",
@@ -116,7 +116,7 @@
         "command": "spice.modelWizard",
         "title": "SPICE model wizard…",
         "when": "schematic",
-        "description": "Open the SPICE Model Wizard in the editor, optionally for a part designator.",
+        "description": "Open the SPICE model wizard in the editor, optionally for a part designator.",
         "argsSchema": {"type": "array", "maxItems": 1, "prefixItems": [{"type": "string", "description": "Optional part designator."}]}
       }
     ],
@@ -126,6 +126,6 @@
       "edit": [{"command": "spice.probeSelection", "when": "schematic && selection"}]
     },
     "keybindings": [{"command": "spice.probeSelection", "key": "mod+alt+shift+p", "when": "schematic && selection"}],
-    "panels": [{"id": "waffle.spice", "title": "SPICE Simulation", "location": "right", "tall": true}]
+    "panels": [{"id": "waffle.spice", "title": "SPICE simulation", "location": "right", "tall": true}]
   }
 }

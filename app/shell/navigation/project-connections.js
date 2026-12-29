@@ -84,7 +84,7 @@ globalThis.WaffleProjectConnections = (() => {
     ], ticket);
   }
   // touched: what apply changes, for the undo journal; the connection scope it may also set is in the rule book.
-  async function convert(host, {from, to, apply, touched, keep = true, switch:canSwitch = true, reason = "", label = "Convert Frame to Sheet"}) {
+  async function convert(host, {from, to, apply, touched, keep = true, switch:canSwitch = true, reason = "", label = "Convert frame to sheet"}) {
     const project = host.project(), revision = host.revision(), setting = H().scopeSetting(project);
     if (!P()) await globalThis.WaffleLazy.need("WaffleRules");
     if (host.project() !== project || host.revision() !== revision) return false;
@@ -107,7 +107,7 @@ globalThis.WaffleProjectConnections = (() => {
       if (applied && (setting === "automatic" || setting === "flat")) {
         const scope = setting === "automatic" ? "Automatic → " + name(to) : name(to);
         notice(host, "Frame converted to a sheet. Connections: " + scope + ". " + descriptions[to],
-          [["Dismiss"]], {project, revision:host.revision()});
+          [["Close"]], {project, revision:host.revision()});
       }
       return applied;
     }

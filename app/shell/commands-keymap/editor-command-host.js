@@ -62,7 +62,7 @@
         if (cur?._sheet === sheet) { cur.dataset.butterDatasheet = sig; return; }
         insp.querySelector("[data-butter-datasheet]")?.remove();
         const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
-        const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
+        const tip = ref ? "Open " + (ref.title || "datasheet") + " in datasheet reader" : "Open datasheet reader to link a datasheet";
         const btn = G.WaffleUI.nativeButton(label, () => {
           const current = G.WaffleProjectSession.capture(host, {document:true, revision:true}), [part] = host.selection();
           L.need("WaffleDatasheetReader").then(r => {

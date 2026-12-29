@@ -134,7 +134,7 @@ async function check(browser, origin) {
     await open("/calc 3 V * 2"); await choose("Calculation");
     const composer=page.getByRole("dialog",{name:"Place calculation"});
     assert.equal(await composer.getByLabel("Expression",{exact:true}).inputValue(),"3 V * 2");
-    await composer.getByRole("button",{name:"Insert calculation",exact:true}).click();
+    await composer.getByRole("button",{name:"Place calculation",exact:true}).click();
     await wait(()=>WaffleNavHost.doc().items.some(i=>i.calculation));
     const block=await page.evaluate(()=>{
       const item=WaffleNavHost.doc().items.at(-1);

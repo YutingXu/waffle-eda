@@ -227,7 +227,7 @@ The job set name must match a saved set or a preset (`--cli run_output_job --arg
 - `run_script` runs WaffleAPI v1 code (the same API as extensions) in a short-lived child process with a fresh JavaScriptCore context, a watchdog, a 1 GB memory guard and a wall-clock kill. Node is refused unless `ATRIUM_ALLOW_NODE_SCRIPTS=1` is set.
 - `pipeline` runs up to 32 steps on one working copy, so DRC sees the result of an earlier repour. The steps finish as one proposal, or one write. Its `verification` says which checks ran and whether they passed (`passed: null` when none ran), with the DRC findings the edits introduced and resolved.
 
-## The in-app AI Assistant
+## The in-app AI assistant
 
 **Tools → AI assistant** is a built-in extension that chats about the open design with Claude, ChatGPT or a local OpenAI-compatible server, using the same tool names as the MCP server.
 

@@ -93,7 +93,7 @@ globalThis.WaffleLibraryView = (() => {
 
     // Centre toolbar (shared K.toolbar + K.search + K.chips + New actionMenu)
     const searchWrap = k.search({
-      placeholder: "Search name, value, package, MPN…",
+      placeholder: "Search name, value, package, MPN",
       label: "Search library workspace",
       value: S.query,
       onInput: val => { cancelIntent(); S.query = val; render(); }
@@ -614,7 +614,7 @@ globalThis.WaffleLibraryView = (() => {
       if (lib || inProject) S.reveal = {id: def.id, source: S.source};
       clearFilters();
       if (S.lib?.unopened) api.folderUI(u => u.restore([S.lib.folder]));
-      if (!lib && !inProject) ctx.info?.((def.name || def.id) + " is a built-in part. Place it from Quick Place; it is listed here once placed.");
+      if (!lib && !inProject) ctx.info?.((def.name || def.id) + " is a built-in part. Place it from Quick place; it is listed here once placed.");
     }
 
     return {

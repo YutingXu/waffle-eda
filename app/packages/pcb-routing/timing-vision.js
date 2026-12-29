@@ -1,5 +1,5 @@
 "use strict";
-// Timing Vision and time-domain tuning (Allegro Timing Vision, AiDT/AiPT; KiCad 10
+// Timing vision and time-domain tuning (Allegro Timing vision, AiDT/AiPT; KiCad 10
 // time-domain tuning).
 //
 //   Delay model   model(board, defs): propagation delay per copper layer (ps/mm, εeff from the
@@ -608,7 +608,7 @@ globalThis.WaffleTiming = (() => {
   const on = () => always || live && busy();
 
   function statusFor(d) {
-    try { return targets(d, host.defs(), {revision: host.revision?.() ?? 0}); } catch (e) { globalThis.console?.warn?.("Timing Vision", e); return new Map(); }
+    try { return targets(d, host.defs(), {revision: host.revision?.() ?? 0}); } catch (e) { globalThis.console?.warn?.("Timing vision", e); return new Map(); }
   }
   // While routing: the one net's entry of the revision's status map, the same Map object every frame
   // (paths() is keyed on it, so the tracks' paths are rebuilt once per revision and net, not per frame).
@@ -769,7 +769,7 @@ globalThis.WaffleTiming = (() => {
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live); host?.invalidate(); later();
   }
   function set(change) { if (shared) shared.change(change); else change(); showSettings(); }
-  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing vision shows only while routing and tuning" + (live ? "." : " (off)."));}
   function setLive(v) { set(() => { live = !!v; }); }
 
   function attach(h) {

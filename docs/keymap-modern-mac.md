@@ -7,9 +7,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 ## Design
 
 - **File and edit commands** use the familiar Mac shortcuts, including ⌘S for Save, ⇧⌘S for Save As, ⌘Z for Undo and ⇧⌘Z for Redo.
-- **⌘K and ⇧⌘P open Quick Search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once Quick Search opens, press Command with the next key to complete the shortcut, or type to search.
+- **⌘K and ⇧⌘P open Quick search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once Quick search opens, press Command with the next key to complete the shortcut, or type to search.
 - **One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the shortcut reference (⌘?), whose *Single keys* group lists them first.
-- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick Search.
+- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick search.
 - **Nothing macOS keeps for itself** (the list under *Left off* below; tests/editor/keymap.cjs checks every key of every binding against it). No ⌘ arrows either: on a PC they would be Ctrl arrows, which macOS uses for Spaces.
 - **On Windows and Linux, Ctrl stands in for ⌘** (`Mod`), so the preset works there unchanged; it is not Mac-only. Ctrl+` (console) stays on Control everywhere because ⌘` cycles windows on macOS. Alt+letter (align) may open a menu on a Windows host with native menu mnemonics; Waffle's web menus have none.
 - **Context, not modes.** One key can mean two things only in contexts that never overlap: R routes, but rotates while you place or move a part; V selects, but adds a via while routing; arrows nudge a selection, step the cursor while placing and pan otherwise. The preset has no conflicts on PC or Mac (tests/editor/keymap.cjs).
@@ -25,9 +25,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+P` | Print… | Always | macOS: Print stays standard. Quick open moves to ⇧⌘O. |
 | `Mod+W` | Close document tab | Always | Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits. |
 | `Mod+Shift+T` | Reopen closed document tab | Always | Safari and browsers: reopen the closed tab. |
-| `Mod+K` | Show all commands | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
-| `Mod+Shift+P` | Show all commands | Always | VS Code alias for Quick Search. |
-| `F1` | Show all commands | Always | Open Quick Search. |
+| `Mod+K` | Show all commands | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
+| `Mod+Shift+P` | Show all commands | Always | VS Code alias for Quick search. |
+| `F1` | Show all commands | Always | Open Quick search. |
 | `/` | Quick search… | Always | Search everything (commands, objects, documents). |
 | `Mod+Shift+O` | Quick open… | Always | Xcode: Open Quickly. |
 | `Mod+Z` | Undo | Always | macOS: Undo. |
@@ -242,7 +242,7 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |
-| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar. |
+| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick search, and Move object on the Active bar. |
 | Ctrl+W route, Ctrl+M measure, Ctrl+H select net | Altium-isms on Control; R, M and the palette replace them. |
 
 Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `` Meta+` ``, `` Shift+Meta+` ``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.

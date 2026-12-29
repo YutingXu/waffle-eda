@@ -14,7 +14,7 @@ It has no edit, file or network permission.
 
 ## Develop
 
-1. Turn on **Preferences › Extension Development › Developer mode**.
+1. Turn on **Preferences › Extension development › Developer mode**.
 2. **Tools › Extensions… › Load unpacked…** and pick this folder. It carries a *Developer* badge.
 3. Edit `main.js`, then press **Reload from folder**. **Console** shows `console.log` output and errors.
 

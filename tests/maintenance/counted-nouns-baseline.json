@@ -5,7 +5,6 @@
   "app/kernel/model/signals.js": 1,
   "app/kernel/runtime/adaptive.js": 2,
   "app/packages/ai-assistant/ai.js": 3,
-  "app/packages/drawings/drawing-fab.js": 1,
   "app/packages/drawings/drawing-ui.js": 2,
   "app/packages/drc/constraints-view.js": 2,
   "app/packages/drc/drc.js": 1,

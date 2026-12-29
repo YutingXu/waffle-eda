@@ -109,7 +109,7 @@ globalThis.WaffleAltiumKeys = (() => {
       const room = R.roomFor(doc, o.point ? {point:o.point} : {selection:ids});
       if (!room) return {ids:[], locked:0, message:"Click inside a room, or select an object in one."};
       found = doc.items.filter(i => routed(i) && shape(i).every(p => R.inside(room, p))); what = "inside room " + (room.name || "");
-    } else return {ids:[], locked:0, message:"Unknown Un-Route scope " + scope + "."};
+    } else return {ids:[], locked:0, message:"Unknown unroute scope " + scope + "."};
     const locked = found.filter(i => i.locked).length, out = found.filter(i => !i.locked).map(i => i.id);
     const n = out.length;
     return {ids:out, locked, message:n ? "Un-routed " + n + " track and via object" + (n === 1 ? "" : "s") + " " + what + (locked ? " (" + locked + " locked kept)" : "") + ". Undo restores them."
@@ -243,7 +243,7 @@ globalThis.WaffleAltiumKeys = (() => {
     }
   }
   async function areaSelect(outside) {
-    const a = await host.pickPoint((outside ? "Select Outside Area" : "Select Inside Area") + ": click the first corner.", {reads:true});
+    const a = await host.pickPoint((outside ? "Select outside area" : "Select inside area") + ": click the first corner.", {reads:true});
     if (!a) return;
     const b = await host.pickPoint("Click the opposite corner.", {from:a, reads:true});
     if (!b) return;
@@ -393,8 +393,8 @@ globalThis.WaffleAltiumKeys = (() => {
     if (!list.length) {host.info("No " + (kind === "width" ? "track width" : "via") + " presets for this net."); return;}
     closeMenu(false);
     const C = globalThis.WaffleNavCommon, el = C.el;
-    menu = el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", kind === "width" ? "Track Width" : "Via Size");
-    const head = el("div", kind === "width" ? "Track Width" : "Via Size", "nav-menu-head"); head.setAttribute("role", "presentation"); menu.append(head);
+    menu = el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", kind === "width" ? "Track width" : "Via size");
+    const head = el("div", kind === "width" ? "Track width" : "Via size", "nav-menu-head"); head.setAttribute("role", "presentation"); menu.append(head);
     const items = [];
     list.slice(0, 9).forEach((v, n) => {
       const current = kind === "width" ? Math.abs(v - (st.width ?? -1)) < 1e-9 : st.via && Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9;

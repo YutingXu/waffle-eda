@@ -1052,7 +1052,7 @@ globalThis.WaffleExtensions = (() => {
       // Opens Preferences; at most once every 10 s, so an extension cannot keep reopening it.
       configure: (ext, id) => {
         tool(id);
-        if (Date.now() - (e.configuredAt || 0) < 10000) throw Error("Preferences \u203a External Tools was opened a moment ago.");
+        if (Date.now() - (e.configuredAt || 0) < 10000) throw Error("Preferences \u203a External tools was opened a moment ago.");
         e.configuredAt = Date.now();
         return externalModule().then(T => T.configure(id));
       }
@@ -2581,7 +2581,7 @@ globalThis.WaffleExtensions = (() => {
 
   // ------------------------------------------------------------ developer mode
   // An unpacked folder loaded for development (app/extension-dev.js: Load unpacked…, Reload from
-  // folder, Console). Off by default: Preferences › Extension Development. The sandbox does not
+  // folder, Console). Off by default: Preferences › Extension development. The sandbox does not
   // change: the code runs in its own worker in the CSP-locked iframe with the same per-call
   // permission checks and prompts. The code is held in memory only (never stored, gone at the next
   // start), and each load is pinned to the SHA-256 of its exact files: grants belong to id@sha256
@@ -2598,7 +2598,7 @@ globalThis.WaffleExtensions = (() => {
   const samePermissions = (a, b) => JSON.stringify([...(a.permissions || [])].sort()) === JSON.stringify([...(b.permissions || [])].sort());
   const installDev = files => serial(files, () => installDevNow(files));
   async function installDevNow(files) {
-    if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension Development.");
+    if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension development.");
     if (typeof files?.["waffle-extension.json"] !== "string") throw Error("The folder has no waffle-extension.json.");
     const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);

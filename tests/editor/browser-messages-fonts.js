@@ -13,7 +13,7 @@ const {closeTab} = require("../support/window-panels.cjs");
 const APP = path.join(__dirname, "../../app");
 const logs = [
   ["Imported board rules", "Import", "Import"],
-  ["Board Shape", "Board Shape", "Board shape"],
+  ["Board shape", "Board shape", "Board shape"],
   ["PDN", "PDN", "Power"],
   ["Thermal", "Thermal", "Thermal"],
   ["Fab outputs", "Gerber", "Output"],

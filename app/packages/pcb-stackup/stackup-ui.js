@@ -611,7 +611,7 @@ globalThis.WaffleStackupUI = (() => {
       }
       // Copper foil grade and surface roughness
       if (!shared && isCopper(l)) {
-        const foils = ML.list("foil", customMaterials).map(f => [f.id, f.name + (f.rq != null ? " (Rq " + f.rq + " µm)" : f.hurayRadius != null ? " (a " + f.hurayRadius + " µm" + (f.sr != null ? ", SR " + f.sr : "") + ")" : "")]);
+        const foils = ML.list("foil", customMaterials).map(f => [f.id, f.name + (f.rq != null ? " · Rq " + f.rq + " µm" : f.hurayRadius != null ? " · a " + f.hurayRadius + " µm" + (f.sr != null ? ", SR " + f.sr : "") : "")]);
         const foilSel = pick("Copper foil grade", [["", "Default (smooth)"], ...(!l.foil && l.roughness ? [["__custom__", "Custom or manual"]] : []), ...foils], l.foil || (l.roughness ? "__custom__" : ""));
         foilSel.onchange = () => {
           if (foilSel.value === "__custom__") return;
@@ -1232,7 +1232,7 @@ globalThis.WaffleStackupUI = (() => {
     impSide.append(K.section("Profiles", {quiet:true, actions:[impDelete, impAdd]}, impList));
     const impPane = el("div", null, "ui-manager-main"); impPane.append(impMain);
     panels.impedance = el("div", null, "ui-split-manager stk-imp"); panels.impedance.append(impSide, impPane);
-    const impAbout = K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile."));
+    const impAbout = K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to the 2D field solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile."));
 
     // Dialog-local 2D field solver caches and async worker orchestrator.
     const fieldMemo = new Map();   // fieldSignature -> packed field result

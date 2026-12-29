@@ -1,5 +1,5 @@
 /* Review comments and canvas annotation. Tokens only. */
-.rc-group h3 {margin:var(--s-6) var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.rc-group h3 {margin:var(--s-6) var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
 .rc-thread {margin:0 var(--s-6) var(--s-6);padding:var(--s-6) var(--s-8);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
 .rc-thread[aria-selected=true] {border-color:var(--accent);box-shadow:var(--sel-bar)}
 .rc-thread[data-status=resolved] {opacity:.8}

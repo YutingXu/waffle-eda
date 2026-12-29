@@ -568,13 +568,13 @@ globalThis.WaffleLibraryImportDbLib = (() => {
     sheetSelect.disabled = true;
 
     const mapKeys = [
-      ["keyField", "Key / Part number"],
+      ["keyField", "Key / part number"],
       ["symbolRefField", "Symbol ref"],
       ["symbolPathField", "Symbol library path"],
       ["footprintRefField", "Footprint ref"],
       ["footprintPathField", "Footprint library path"],
       ["descriptionField", "Description"],
-      ["commentField", "Value / Comment"]
+      ["commentField", "Value / comment"]
     ];
     const mapSelects = {};
     const mappingSection = k.section("Column mapping");

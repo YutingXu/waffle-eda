@@ -57,7 +57,7 @@ globalThis.WaffleAI=(()=>{
     }
     editorDraft(proposal,project);
     const prepared=P().prepare(project,proposal,Waffle.validate);
-    const count=prepared.apply((change,touched,scope)=>draft.host.edit(change,"Apply AI Proposal",touched,scope));
+    const count=prepared.apply((change,touched,scope)=>draft.host.edit(change,"Apply AI proposal",touched,scope));
     if(count)editorDrafts.delete(proposal);
     return count?proposal.ops.length:0;
   }

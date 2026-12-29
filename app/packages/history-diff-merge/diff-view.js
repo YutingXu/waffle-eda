@@ -583,7 +583,7 @@ globalThis.WaffleDiffView = (() => {
     stage.append(panes, prog, layers);
     const side = el("aside", null, "dv-side"); side.setAttribute("aria-label", "Changes");
     const filters = el("div", null, "dv-filters");
-    const search = el("input", null, "dv-search ui-field"); search.type = "search"; search.placeholder = "Find a designator, net, layer…"; search.setAttribute("aria-label", "Find changes (/)");
+    const search = el("input", null, "dv-search ui-field"); search.type = "search"; search.placeholder = "Find a designator, net or layer"; search.setAttribute("aria-label", "Find changes (/)");
     search.oninput = () => { S.filter.query = search.value; refreshList(); };
     S.search = search;
     const sev = el("div", null, "dv-sev"); sev.setAttribute("role", "group"); sev.setAttribute("aria-label", "Severity (E: electrical only)");

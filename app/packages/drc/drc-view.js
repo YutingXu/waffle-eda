@@ -380,7 +380,7 @@ globalThis.WaffleDRCView = (() => {
   // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
-    if (!host) return {done: Promise.reject(Error("Design Rule Check is not attached.")), cancel() {}};
+    if (!host) return {done: Promise.reject(Error("Design rule check is not attached.")), cancel() {}};
     bindProject();
     const owner = host, project = owner.project(), here = () => host === owner && owner.project() === project;
     const request = {id:operation, doc:d, stays:here}, cancelled = () => Object.assign(Error("Cancelled"), {cancelled:true});
@@ -613,7 +613,7 @@ globalThis.WaffleDRCView = (() => {
   function run(ctx = {}) {
     cancelPrecommit("run");
     const owner = host;
-    if (!owner) return globalThis.WaffleNavHost ? ctx.info?.("Design Rule Check is unavailable.") :
+    if (!owner) return globalThis.WaffleNavHost ? ctx.info?.("Design rule check is unavailable.") :
       globalThis.WaffleEditorWorkflows?.checkDRC(ctx);
     bindProject();
     owner.putMoveBack?.();   // (the check would wait for its end)
@@ -632,7 +632,7 @@ globalThis.WaffleDRCView = (() => {
     const panel = () => globalThis.WaffleMessages;
     const at = {...owner.messageContext?.(), info:owner.info};
     if (ctx.focusMoved) at.focusMoved = ctx.focusMoved;
-    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(at, {title:"Design Rule Check · " + d.name +
+    const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(at, {title:"Design rule check · " + d.name +
         ((name) => name ? " · rule set " + name : "")(globalThis.WaffleRuleSets?.label(project, d)),
         group:"DRC", detail:true, messages, status, focus, preserve:!focus,
         rerun:() => run({checkMode:ctx.checkMode}), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
@@ -642,7 +642,7 @@ globalThis.WaffleDRCView = (() => {
       over();
       settle(d);
       if (stays()) {
-        const status = error ? "Could not run Design Rule Check. " + error.message : "Run DRC to check this revision.";
+        const status = error ? "Could not run the design rule check. " + error.message : "Run DRC to check this revision.";
         owner.info(status);
         if (error) unavailable(d, error);
         else publish(d, enabled);
@@ -705,7 +705,7 @@ globalThis.WaffleDRCView = (() => {
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
-        if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
+        if (result.complete === false) unavailable(d, Error("Design rule check is incomplete."));
         if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
         owner.invalidate();
         let expanded = false, unit = owner.units();
@@ -718,7 +718,7 @@ globalThis.WaffleDRCView = (() => {
           panel()?.update("DRC", messages(), {animate:false});
           return true;
         };
-        const view = () => showPanel(messages(), result.complete === false ? "Design Rule Check is incomplete." : null, [
+        const view = () => showPanel(messages(), result.complete === false ? "Design rule check is incomplete." : null, [
           {label:"Units: " + unit, run:() => {unit = unit === "mm" ? "mil" : "mm"; R().units.remember(unit); view();}},
           {label:"Locate other object", enabled:m => batchCurrent(d) && !!m?.drc?.id && !!m.drc.otherId && m.drc.id !== m.drc.otherId,
             run:m => {if (batchCurrent(d)) panel()?.locate({...m, objectId:m.drc.otherId, point:m.drc.otherAt}, true);}},
@@ -727,7 +727,7 @@ globalThis.WaffleDRCView = (() => {
         last.view = view;
         if (panel()?.detail() === "DRC") view();
         const total = waivers(d) ? WaffleDRCWaivers.apply(d, result).result.total : result.total;
-        if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
+        if (result.complete === false) owner.info(d.name + ": Design rule check is incomplete.");
         else {
           owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
           C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
@@ -1079,7 +1079,7 @@ globalThis.WaffleDRCView = (() => {
         }
         if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true);
         else if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
-        if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
+        if (!checked.complete) unavailable(d, Error("Online design rule check is incomplete."));
         refreshMessages(d);
         return checked;
       };
@@ -1165,7 +1165,7 @@ globalThis.WaffleDRCView = (() => {
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
     adoptNetState(state, r.netWide, version);
     if (r.complete !== false || !holdsBatch(state, key)) show(d, list);
-    if (r.complete === false) unavailable(d, Error("Online Design Rule Check is incomplete."));
+    if (r.complete === false) unavailable(d, Error("Online design rule check is incomplete."));
     if (r.mode !== "none" || !reuse) {redrawBoard(d); refreshMessages(d);}
     return r;
   }

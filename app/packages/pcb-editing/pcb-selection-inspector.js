@@ -138,12 +138,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
     }
     // The via's whole construction in place, as Altium's via Properties: template, span, lands, drill,
     // protection and back-drill. Each change is one undo step and detaches the via from its template, as
-    // the Via Stack dialog does; Cross-section… keeps the drawing and the per-layer land shapes.
+    // the Via stack dialog does; Cross-section… keeps the drawing and the per-layer land shapes.
     function viaStackSection(itemSection,item,VS,set){
       const {field,row,section}=globalThis.WaffleNavHost.ui,{inspect,info}=ctx;
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
-      const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
+      const s=section(itemSection,"Via stack");s.classList.add("pcb-via-stack");
       globalThis.WaffleNavHost.ui.arrange(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
       const change=fn=>ctx.edit(()=>{delete item.template;fn();if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);

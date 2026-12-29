@@ -1,5 +1,5 @@
 "use strict";
-// Interactive Multi-Routing, first version (MCP multi_route; the editor action route-multi now opens Interactive Bus Routing). Lazy: app/lazy.js
+// Interactive multi-routing, first version (MCP multi_route; the editor action route-multi now opens Interactive Bus Routing). Lazy: app/lazy.js
 // loads it as a dependency of the bus router (bus-route.js).
 //
 //   WaffleMultiRoute.plan(board, defs, o) -> {ok, plan:{add, remove, modify}, members, width, gap, pitch, order, ms}
@@ -175,12 +175,12 @@ globalThis.WaffleMultiRoute = (() => {
     const d = host.doc?.();
     const ids = host.selection?.() || [];
     const nets = new Set(d.items.filter(i => ids.includes(i.id) && i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net));
-    if (nets.size < 2) { host.info("Interactive Multi-Routing: select tracks or vias on two or more nets first, then run it again."); return; }
+    if (nets.size < 2) { host.info("Interactive bus routing: select tracks or vias on two or more nets first, then run it again."); return; }
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const to = await host.pickPoint?.("Multi-route " + nets.size + " nets: click where the bus should end. Escape cancels.");
     if (!to) return;
     // The board may have changed (or been replaced by undo) while the point was picked.
-    if (!current()) { host.info("The board changed while the end point was picked. Run Interactive Multi-Routing again."); return; }
+    if (!current()) { host.info("The board changed while the end point was picked. Run Interactive bus routing again."); return; }
     try {
       const starts = startsFrom(d, ids, to), layer = host.activeLayer?.();
       const r = plan(d, host.defs(), {starts, to, layer: R6Layer(layer, starts), project: host.project(), unit: host.units?.()});

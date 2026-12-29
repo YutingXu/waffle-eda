@@ -1131,7 +1131,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     // Dock heading (.pane-heading is adopted by WaffleDock; hidden when the dock tab bar shows).
     const head = el("header", "pane-heading");
     head.append(el("h2", null, "Library"));
-    const close = k.closeButton(() => api.togglePanel(P.ctx, false), "Close the Library panel");
+    const close = k.closeButton(() => api.togglePanel(P.ctx, false), "Close the library panel");
     close.classList.add("lib-panel-close");
     head.append(close);
 
@@ -1140,7 +1140,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     const sourceSel = k.select([], {label: "Library source"});
     sourceSel.classList.add("lib-source");
     const addBtn = k.iconButton("plus", "Add library");
-    const openTabBtn = k.iconButton("book", "Open full Library tab", {
+    const openTabBtn = k.iconButton("book", "Open full library tab", {
       run: () => openWorkspace(P.selected ? currentDefinition(P.selected) : null, P.lib)
     });
     const moreBtn = k.iconButton("more", "Library commands");
@@ -1149,7 +1149,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     const selectSource = id => { if (id && P.source !== id) { P.source = id; P.selected = null; } render(); };
     globalThis.WaffleNavCommon?.actionMenu?.(addBtn, addLibraryMenu(() => P.ctx, api, {getLib: () => P.lib, selectSource, render}));
     globalThis.WaffleNavCommon?.actionMenu?.(moreBtn, () => [
-      {label: "Open Library tab", run: () => P.ctx.act?.("library-workspace") || globalThis.WaffleNavHost?.act?.("library-workspace")},
+      {label: "Open library tab", run: () => P.ctx.act?.("library-workspace") || globalThis.WaffleNavHost?.act?.("library-workspace")},
       "-",
       // `action` shows the command's key from WaffleKeymap; `run` opens it with this panel's context.
       {label: "New symbol…", action: "symbol-editor", run: () => api.openSymbolEditor(P.ctx, null)},
@@ -1568,7 +1568,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     let hintsKind;
     function updateToolHints() {
       hintsKind = documentKind();
-      api.ui.shortcut(close, "Close the Library panel", WaffleKeymap.hintKey("library-panel", hintsKind), " from the design canvas");
+      api.ui.shortcut(close, "Close the library panel", WaffleKeymap.hintKey("library-panel", hintsKind), " from the design canvas");
     }
     const offKeys = WaffleKeymap.onChange(() => { if (visible()) updateToolHints(); });
 

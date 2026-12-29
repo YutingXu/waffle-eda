@@ -205,7 +205,7 @@ async function netTags(browser) {
     await page.evaluate(() => WaffleNavHost.act("sheet-overview"));
     await page.locator("#doc-view-sheet-overview .sheet-overview-node", {hasText:"Channel"}).click();
     await page.evaluate(() => WaffleNavHost.select(["part-r"], "part-r"));
-    await showsChannel(page, "CH2", "Sheet Overview");
+    await showsChannel(page, "CH2", "Sheet overview");
     const override = page.locator('#inspector [aria-label="Channel designator override"]');
     await override.fill("R7"); await override.press("Enter");
     assert.deepEqual(await page.evaluate(() => {

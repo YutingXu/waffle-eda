@@ -510,7 +510,7 @@ globalThis.WaffleChecks = (() => {
         items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
         stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), document_id: w.doc})), notes: r.notes,
         ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),
-        note: "One list for every check: ERC, DRC, DFM (origin fab) and Design Insights (severity hint). Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
+        note: "One list for every check: ERC, DRC, DFM (origin fab) and design insights (severity hint). Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
     }
     if (op === "waive") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();

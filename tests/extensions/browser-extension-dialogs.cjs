@@ -148,7 +148,7 @@ async function extensionsManager(browser) {
     let state = await reachable(page, m);
     assert.deepEqual(state.shown, ["Activate"], "Installed: the bar shows Activate, not Disable beside it");
     assert.deepEqual(state.all, ["Activate", "Disable"], "Installed (built-in): Disable and Activate are both reachable");
-    await bar.getByText("AI Assistant", {exact:true}).waitFor();
+    await bar.getByText("AI assistant", {exact:true}).waitFor();
     // An extension that is only installed offers Activate; Disable is in its row's menu (OWNER-DECISIONS section 7).
     assert.equal(await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Installed"}).count(), 1);
     await button(bar, "Activate").waitFor();
@@ -296,7 +296,7 @@ async function snapGridAndKeys(browser) {
 
     // Keyboard shortcuts: Enter in the search keeps it open; Restore defaults… needs a binding of yours.
     await page.evaluate(() => WaffleKeymap.open());
-    const keys = dialog(page, "Keyboard shortcuts editor");
+    const keys = dialog(page, "Keyboard shortcuts");
     const search = keys.getByRole("searchbox", {name:"Search shortcuts"});
     await search.waitFor();
     await search.press("Enter");

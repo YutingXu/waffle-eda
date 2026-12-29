@@ -674,7 +674,7 @@ class Automation:
                   order={"type": "array", "items": STRING, "maxItems": 64}, topology={"enum": ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "flyBy", "tBranch", "starburst"]},
                   max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit),
              [needs("net", "nets", ({"action": "set_order"}, "key"))], "edit")
-        tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
+        tool("si_simulate", "Signal integrity simulation (the Signal integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
              "The channel follows the routed copper (and two-pin series parts into the next net) or a synthetic pre-layout topology; each segment's Z0, delay and loss come from the 2D field solver "
              "for its cross-section; vias are lumped with stubs after back-drill; IBIS models and per-part assignments come from project.simulation "
              "(unassigned pins use a generic 3.3 V CMOS buffer). Returns per corner and receiver: overshoot, undershoot, ringback margin, settling, flight time "
@@ -762,7 +762,7 @@ class Automation:
              dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "minItems": 1, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",
                   "ring", "silkPad", "drillCopper", "drillEdge", "holeToHole", "minHole", "slot", "thermal", "panel", "text"]}},
                   limit={"type": "integer", "minimum": 1, "maximum": 5000}))
-        tool("list_insights", "Design Insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
+        tool("list_insights", "Design insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
              "DRC, ERC and Release do not count them). Board: narrow necks in pours, high-speed tracks over a split or void in their reference plane and layer "
              "changes without a stitching via or capacitor, acute angles, stubs on high-speed nets, track width and thermal reliefs against the net's current "
              "(IPC-2152), unfilled vias in pads, distant decoupling capacitors, differential-pair coupling and skew, crosstalk, silkscreen over pads, annular "
@@ -775,7 +775,7 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design Insights (severity hint) in one list, "
+        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design insights (severity hint) in one list, "
              "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>), "
              "severity (fatal, error, warning, hint), domain, document, objects, locations (mm), measure {actual, required, limit, unit} and text. "
              "Duplicated questions (annular ring, hole to hole, silk over copper, copper to edge, acid traps, floating inputs, single-pin nets) are one check: "
@@ -784,7 +784,7 @@ class Automation:
                   domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout"]}},
                   severity={"type": "array", "uniqueItems": True, "items": {"enum": ["fatal", "error", "warning", "hint"]}},
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
-                  hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
+                  hints=dict(BOOL, description="false: leave Design insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
         tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
@@ -2375,7 +2375,7 @@ class Automation:
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
-    # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
+    # Design insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
         import extensions as EXT
         from board_runner import MODULES

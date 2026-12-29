@@ -383,9 +383,9 @@ globalThis.WafflePCBAppearance = (() => {
   }
   // Altium's View Configuration groups. Layers not listed fall into "Other".
   function group(layer){
-    if(index(layer)>=0)return "Signal Layers";
-    if(/^Mechanical/.test(layer))return "Mechanical Layers";
-    return "Other Layers";
+    if(index(layer)>=0)return "Signal layers";
+    if(/^Mechanical/.test(layer))return "Mechanical layers";
+    return "Other layers";
   }
   // Waffle's own names for the system colours: sentence case and short.
   const systemNames=Object.freeze({

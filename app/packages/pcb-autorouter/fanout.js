@@ -622,7 +622,7 @@ globalThis.WaffleFanout = (() => {
     const parts = doc.items.filter(i => i.kind === "part" && (Waffle.placedFootprint(defs, i, doc)?.pads || []).some(p => !(p.drill > 0)));
     const sel = new Set(selectedIds(ctx));
     const selectedParts = parts.filter(p => sel.has(p.id));
-    const fromRule = ["rule", "From Fanout control rule"];
+    const fromRule = ["rule", "From the Fanout Control rule"];
     const scope = K.select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], {value: selectedParts.length ? "selected" : "all"});
     const comp = K.select(parts.map(p => [p.id, p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value)]), {value: selectedParts[0]?.id || parts[0]?.id || "", label: "Component"});
     const style = K.select([fromRule, ...STYLES], {value: "rule"});

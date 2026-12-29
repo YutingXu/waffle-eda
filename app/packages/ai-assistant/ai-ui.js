@@ -708,7 +708,7 @@ globalThis.WaffleAskUI = (() => {
       row.title = provider.label + "\n" + detail;
       return row;
     });
-    for (const e of state.pending) providerRows.push(K.row({title: e.name, detail: "Waiting for approval in Extensions",
+    for (const e of state.pending) providerRows.push(K.row({title: e.name, detail: "Waiting for approval in extensions",
       actions: [K.button("Review…", {variant: "quiet", size: "sm", run: () => G.WaffleExtensions?.openManager?.()})], reveal: false, role: "listitem"}));
     // Each row keeps its own columns, so a provider without buttons has the whole width of a narrow dock for its name.
     const providers = K.list(providerRows, {role: "list", label: "Providers"}); delete providers.dataset.columns; providers.dataset.wrap = "";
@@ -805,7 +805,7 @@ globalThis.WaffleAskUI = (() => {
     const tabs = K.tabs([["ask", "Ask"], ["activity", "Activity"], ["access", "Access"]], {value: tab, strip: true, label: "Agent views", onChange: setTab});
     const modeSeg = K.segmented([["eda", "EDA"], ["agent", "Agent"]], {value: workspaceMode, size: "sm", label: "Workspace mode", onChange: setWorkspaceMode});
     const trustSeg = K.segmented([["read", "Read"], ["review", "Review"], ["write", "Write", {tone: "warning"}]], {value: trust, size: "sm", label: "Trust mode", onChange: v => { trust = v; }});
-    const followBtn = K.iconButton("locate", "Follow Agent on canvas", {size: "sm", pressed: followAgent, run: () => {
+    const followBtn = K.iconButton("locate", "Follow agent on canvas", {size: "sm", pressed: followAgent, run: () => {
       followAgent = !followAgent;
       followBtn.setAttribute("aria-pressed", String(followAgent));
     }});

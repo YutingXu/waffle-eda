@@ -364,7 +364,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, uLabel("Width"), ...dim("width"));
         break;
       case "bus":
-        field(s, "Net / Bus", item.net || "", v => edit(() => {if (v.trim()) item.net = v.trim(); else delete item.net;}));
+        field(s, "Net / bus", item.net || "", v => edit(() => {if (v.trim()) item.net = v.trim(); else delete item.net;}));
         field(s, uLabel("Width"), ...dim("width", 0.6));
         break;
       case "busentry":

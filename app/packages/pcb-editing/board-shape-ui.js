@@ -447,7 +447,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             syncPrimary();
           }
           function publishGaps(list) {
-            globalThis.WaffleMessages?.show?.(ctx, {title: "Board Shape", group: "Board Shape", messages: list.map(g => ({class: "Warning", source: "Board Shape", document: live().name, documentId: live().id,
+            globalThis.WaffleMessages?.show?.(ctx, {title: "Board shape", group: "Board shape", messages: list.map(g => ({class: "Warning", source: "Board shape", document: live().name, documentId: live().id,
               objectId: g.ids[0], point: g.at, text: (Number.isFinite(g.distance) ? "Outline gap of " + u.fmt(g.distance) : "Open outline end") + " at " + u.show(toUser(live(), g.at)[0]) + ", " + u.show(toUser(live(), g.at)[1])}))});
           }
           analyse();

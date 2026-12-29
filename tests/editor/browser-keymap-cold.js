@@ -16,7 +16,7 @@ async function coldEditorSearch(browser, url) {
   try {
     await page.goto(url, {waitUntil:"domcontentloaded"});
     await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));
-    const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
+    const editor = page.getByRole("dialog", {name:"Keyboard shortcuts"});
     const search = editor.getByRole("searchbox", {name:"Search shortcuts"});
     await page.waitForFunction(() => WaffleLazy.pending("WaffleKeymapEditor") && WaffleLazy.pending("WaffleUIKit") ||
       document.querySelector(".keymap-dialog[open]"));

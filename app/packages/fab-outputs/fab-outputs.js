@@ -367,7 +367,7 @@ globalThis.WaffleFabOutputs = (() => {
       throw Error("The copper pours cannot be checked or filled because the pour engine is not loaded. No outputs were made.");
     return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: imported(stored.filter(r => r.polygon == null).length)};
   }
-  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No Net") + " on " + (p?.layer || "?")); };
+  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No net") + " on " + (p?.layer || "?")); };
   // Which copper data the outputs use, for the readme and the dialog.
   function copperText(model) {
     const c = model.copper, n = model.pourRegions, out = [];
@@ -2450,7 +2450,7 @@ globalThis.WaffleFabOutputs = (() => {
   // ---------------------------------------------------------------------------
   // Dialog
   const remembered = new WeakMap();
-  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit > Origin)" : "Board origin, else lower-left corner"],
+  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit › Origin)" : "Board origin, else lower-left corner"],
     ["outline", "Board lower-left corner"], ["absolute", "Design origin (absolute)"]];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   async function open(ctx) {

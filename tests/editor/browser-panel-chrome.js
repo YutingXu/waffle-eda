@@ -501,7 +501,7 @@ async function latePanels(browser) {
     {first:"messages", act:"compile", panel:dock("messages"), script:"erc-ui.js"},
     // and a menu row and a button load the code themselves.
     {first:"context-menu", press:'.nav-menu [data-menu-action="rules"]', panel:"#doc-view-rules", script:"rules-editor.js"},
-    {first:"library-panel", press:'[aria-label="Open full Library tab"]', panel:"#doc-view-library", script:"library-workspace.js"}];
+    {first:"library-panel", press:'[aria-label="Open full library tab"]', panel:"#doc-view-library", script:"library-workspace.js"}];
   for (const {first, act, press, panel, script} of cases)
     for (const to of ["nothing", "Preferences", "a field"]) {
       let release;

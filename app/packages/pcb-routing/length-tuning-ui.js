@@ -301,7 +301,7 @@ globalThis.WaffleLengthUI = (() => {
     d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog",
       toolbar: [WaffleUI.searchField(search), vias, phase, "->", targets, tuneAll],
       body, status,
-      actions: [{label: "Export CSV", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],
+      actions: [{label: "Export CSV…", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],
       onClose: () => { clearTimeout(searchTimer); disposeQF?.(); }});
     return d;
   }

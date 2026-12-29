@@ -154,7 +154,7 @@ globalThis.WaffleAPI = (() => {
       // Bytes bundled in the extension's own package (for example a .wasm module), as an ArrayBuffer.
       assets: {read: m("assets.read")},
       jobs: {run: m("jobs.run")},
-      // run:external: tools the user installed and chose in Preferences › External Tools (desktop app only).
+      // run:external: tools the user installed and chose in Preferences › External tools (desktop app only).
       external: {tools: m("external.tools"), run: m("external.run"), cancel: m("external.cancel"), configure: m("external.configure")},
       // Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.
       transfer: v => (env.transfer ? env.transfer(v) : v),
@@ -208,7 +208,7 @@ globalThis.WaffleAPI = (() => {
     "ui:widgets": "Render notebook widgets and update their own state on interaction",
     "ui:command": "Add commands, menu items, toolbar buttons, shortcuts and status items",
     "ui:decorations": "Draw read-only labels, probes and markers on the canvas (removed when it stops)",
-    "run:external": "Run programs you installed and choose in Preferences › External Tools (you approve each one)"
+    "run:external": "Run programs you installed and choose in Preferences › External tools (you approve each one)"
   });
   const PERMISSIONS = Object.freeze(Object.keys(PERMISSION_DESCRIPTIONS));
   const NETWORK_PERMISSION = /^network:(([a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?|localhost)$/;
@@ -239,7 +239,7 @@ globalThis.WaffleAPI = (() => {
 
   // ---------------------------------------------------------- external tools
   // external.run(tool, {args, files, outputs, timeoutMs, maxOutputBytes, runId, encoding}): the desktop
-  // host runs the executable the USER chose for `tool` (Preferences › External Tools), with these
+  // host runs the executable the USER chose for `tool` (Preferences › External tools), with these
   // arguments as a list (no shell), in a fresh temporary folder holding `files`, and returns exit
   // status, stdout, stderr and the `outputs` it finds there. The host asks before the first run of each
   // program for each extension version (full command shown) and again for any argument outside the

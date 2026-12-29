@@ -15,7 +15,7 @@ How to read the tables:
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
-- Commands without a key are still reachable from the menus and Quick Search (`Mod+Shift+P`, or F1 except in KiCad-like).
+- Commands without a key are still reachable from the menus and Quick search (`Mod+Shift+P`, or F1 except in KiCad-like).
 
 Presets: [Altium-style (default)](#altium-style-default), [Waffle Classic](#waffle-classic), [KiCad-like](#kicad-like), [VS Code-like](#vs-code-like), [Allegro-like](#allegro-like), [Modern (Mac)](#modern-mac), [Altium + RTS camera (WASD, edge scroll)](#altium--rts-camera-wasd-edge-scroll).
 
@@ -33,9 +33,9 @@ There is one search surface, **Quick search**, with scope tabs (`All`, `Commands
 | `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick search… (`>`) |
 | `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |
 | `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick search… |
-| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to object…, Jump to location… |
+| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick search | Edit › Jump to object…, Jump to location… |
 
-Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip board on boards (Flip board stays on `V` `B` and View › Flip board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search in Insert mode at the pointer (Place › Insert or search…).
+Find and replace text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip board on boards (Flip board stays on `V` `B` and View › Flip board), `Mod+P` was Print (File › Print…) and `/` opened Quick search in Insert mode at the pointer (Place › Insert or search…).
 
 ## VS Code keys
 
@@ -69,7 +69,7 @@ VS Code habits that apply to a schematic and PCB editor. The policy, per key: th
 | Mod+W | Close editor | — (⌘W is the window; Ctrl+W routes, Altium) | Close document tab (not while routing) | Ctrl+W keeps routing while a route is live; P T and W still route. |
 | Mod+F4 | Close editor (Windows/Linux) | Close document tab | Close document tab |  |
 | Mod+Shift+T | Reopen closed editor | Align top (Altium) | Reopen closed document tab | Align Top stays on A T and E G T. |
-| Mod+Shift+E | Explorer | Focus Projects | Focus Projects |  |
+| Mod+Shift+E | Explorer | Focus projects | Focus projects |  |
 | Mod+Shift+X | Extensions | Extensions | Extensions |  |
 | Ctrl+` | Terminal | Scripting console | Scripting console |  |
 | F2 | Rename symbol | Rename designator or net | Rename designator or net | Opens the Properties field; not while placing. |
@@ -103,7 +103,7 @@ The *Allegro-like* preset builds on the Altium-style default and adds the functi
 | Right-click › Done / Oops / Cancel | finish, undo a pick, abort | F6 / F7 / F8 | Done / Oops / Cancel | Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced. |
 | Right-click › Next | next candidate under the pointer | — | — | No equivalent: click again to cycle overlapping objects. |
 | Strokes (right-drag gestures) | stroke commands (copy, move, zoom, undo…) | — | — | Right-drag pans in Waffle; there is no stroke recogniser. |
-| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search. |
+| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick search. |
 | Environment aliases / funckey | user key bindings in the env file | — | Tools › Keyboard shortcuts… | Waffle imports VS Code keybindings, not Allegro env files. |
 | Design Workflow / Options, Find and Visibility panes | the right-hand panes | — | Properties, Filter and View configuration panels | Not key bindings. |
 

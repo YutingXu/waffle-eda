@@ -438,7 +438,7 @@ globalThis.WaffleMCADPanel = (() => {
     const inbox = MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), done = inbox.filter(x => x.status !== "pending").slice(-200).reverse();
     K.keepFocus(ui.live, () => ui.live.replaceChildren(!live.length ?
       K.section("Proposals", {}, K.empty({text: "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure."})) :
-      K.section("Proposals", {count: live.length, actions: [btn("Review…", () => run(review), "Compare the board with every pending proposal applied (Review Changes)", "quiet"),
+      K.section("Proposals", {count: live.length, actions: [btn("Review…", () => run(review), "Compare the board with every pending proposal applied (Review changes)", "quiet"),
         btn("Reject all", () => decideAll(false), null, "quiet"), btn("Accept all", () => decideAll(true), null, "quiet")]}, rows(live.map(x => row(x, true, stale)), "Incoming MCAD proposals"))));
     K.keepFocus(ui.decided, () => {
       const box = done.length ? K.section("Decided and notes", {collapsible: true, open: ui.open, count: done.length}, rows(done.map(x => row(x, false)), "Decided and notes")) : null;

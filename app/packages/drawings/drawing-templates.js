@@ -266,7 +266,7 @@ globalThis.WaffleDrawingTemplates = (() => {
     if (resolved.style === "iso") {
       // ISO 7200 layout (180 × 36 mm)
       baseRows = [
-        [0, 12, [[0, 62, "Legal owner / Company", f.company, 3.2, true], [62, 78, "Title", f.title, 3.8, true], [140, 40, "Doc. Type", "FAB / ASM", textSize]]],
+        [0, 12, [[0, 62, "Legal owner / company", f.company, 3.2, true], [62, 78, "Title", f.title, 3.8, true], [140, 40, "Doc. Type", "FAB / ASM", textSize]]],
         [12, 8, [[0, 62, "Identification No.", f.number, 3, true], [62, 24, "Rev.", f.revision, 3, true], [86, 36, "Date of issue", f.date, textSize], [122, 26, "Scale", f.scale, textSize], [148, 32, "Sheet", f.sheet, textSize]]],
         [20, 8, [[0, 45, "Created by", f.drawn, textSize], [45, 45, "Checked by", f.checked, textSize], [90, 45, "Approved by", f.approved, textSize], [135, 22, "Size", f.size, textSize], [157, 23, "Units", f.units, textSize]]],
         [28, 8, [[0, 60, "Project", f.project, textSize], [60, 65, "Board", f.board, textSize], [125, 55, "Variant", f.variant, textSize]]]
@@ -306,10 +306,10 @@ globalThis.WaffleDrawingTemplates = (() => {
 
   // ------------------------------------------------------------------ built-in drawing templates
   const FAB_NOTES = Object.freeze([
-    "Board material, copper weights, and finished thickness: see Graphical Stackup Legend.",
+    "Board material, copper weights, and finished thickness: see the graphical stackup legend.",
     "All dimensions are in millimetres. Hole sizes are finished plated/unplated sizes.",
-    "Drill symbols match the Drill Table. Layer pairs, slots, and back-drills are specified separately.",
-    "Controlled-impedance traces shall meet targets and tolerances per the Impedance Table.",
+    "Drill symbols match the drill table. Layer pairs, slots, and back-drills are specified separately.",
+    "Controlled-impedance traces shall meet targets and tolerances per the impedance table.",
     "Fabricate per IPC-6012 Class 2 unless otherwise specified. Remove burrs and sharp edges."
   ]);
   // The last note on a flex or rigid-flex board, whose standard is another one.
@@ -367,9 +367,9 @@ globalThis.WaffleDrawingTemplates = (() => {
         fields: {title: "=Title — Fabrication", number: "=DocumentNumber", revision: "=Revision", date: "=Date", sheet: "=Sheet"},
         customFields: [
           {id: "cf-layers", label: "Layers", value: "=LayerCount"},
-          {id: "cf-thick", label: "Board Thickness", value: "=BoardThickness"},
-          {id: "cf-cu", label: "Outer Copper", value: "=CopperWeight"},
-          {id: "cf-holes", label: "Total Holes", value: "=HoleCount"}
+          {id: "cf-thick", label: "Board thickness", value: "=BoardThickness"},
+          {id: "cf-cu", label: "Outer copper", value: "=CopperWeight"},
+          {id: "cf-holes", label: "Total holes", value: "=HoleCount"}
         ]
       },
       notes: [...FAB_NOTES],
@@ -377,14 +377,14 @@ globalThis.WaffleDrawingTemplates = (() => {
     },
     {
       version: TEMPLATE_VERSION, id: "assembly", name: "Assembly Drawing", builtin: true,
-      description: "PCB assembly sheet: top & bottom assembly views, bill of materials, and 3D isometric view.",
+      description: "PCB assembly sheet: top and bottom assembly views, bill of materials, and 3D isometric view.",
       size: "A3", orientation: "landscape",
       titleBlock: {
         style: "waffle",
         fields: {title: "=Title — Assembly", number: "=DocumentNumber", revision: "=Revision", date: "=Date", sheet: "=Sheet"},
         customFields: [
-          {id: "cf-variant", label: "Assembly Variant", value: "=Variant"},
-          {id: "cf-size", label: "Board Outline", value: "=BoardSize"}
+          {id: "cf-variant", label: "Assembly variant", value: "=Variant"},
+          {id: "cf-size", label: "Board outline", value: "=BoardSize"}
         ]
       },
       preset: "assembly"
@@ -566,7 +566,7 @@ globalThis.WaffleDrawingTemplates = (() => {
     return normalizeTemplate({
       version: TEMPLATE_VERSION,
       id: opts.id,
-      name: opts.name || (doc.name + " Template"),
+      name: opts.name || (doc.name + " template"),
       description: opts.description || ("Captured from " + doc.name + " (" + sheet.size + " " + sheet.orientation + ")."),
       size: sheet.size,
       orientation: sheet.orientation,

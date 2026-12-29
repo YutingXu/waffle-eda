@@ -111,14 +111,14 @@ globalThis.WaffleSchObjects = (() => {
     const pair = i.diffPair || (i.directiveKind === "diffPair" ? i.signal : "");
     if (i.directiveKind === "diffPair" || i.diffPair || i.polarity === 1 || i.polarity === -1) {
       const pol = i.polarity === 1 ? " (+)" : i.polarity === -1 ? " (−)" : "";
-      parts.push((pair ? "Diff: " + pair : "Diff Pair") + pol);
+      parts.push((pair ? "Diff: " + pair : "Diff pair") + pol);
     } else if (i.signal) parts.push("Sig: " + i.signal);
     if (Array.isArray(i.rules) && i.rules.length) {
       const r = i.rules[0], tag = r.name || RULE_TAGS[r.type]?.(r) || r.type || "Rule";
       parts.push(tag + (i.rules.length > 1 ? " +" + (i.rules.length - 1) : ""));
     }
     if (!parts.length && Array.isArray(i.tags) && i.tags.length) parts.push(i.tags.join(", "));
-    return parts.join(" · ") || {netClass:"Net Class", diffPair:"Diff Pair", rule:"PCB Rule"}[i.directiveKind] || "Directive";
+    return parts.join(" · ") || {netClass:"Net class", diffPair:"Diff pair", rule:"PCB rule"}[i.directiveKind] || "Directive";
   }
   function directiveShape(i) {
     const label = directiveText(i), stem = 2.0, h = 2.6, w = Math.max(4.5, textWidth(label, SIZE * .82) + 2.4);
@@ -217,7 +217,7 @@ globalThis.WaffleSchObjects = (() => {
     sheet: "Inside a compile mask, which this format does not have: written without its entries, which are drawn and not connected. Its child sheet is still compiled, as in Waffle.",
     flatSheet: "Inside a compile mask, which this format does not have: drawn, with its entries as text. This format has no sheet symbols: the child sheet's ports join nets by name, as they do without a mask.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
-  const maskCaption = i => (i.text || "Compile Mask") + (i.enabled === false ? " (off)" : "");
+  const maskCaption = i => (i.text || "Compile mask") + (i.enabled === false ? " (off)" : "");
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
     const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
@@ -362,7 +362,7 @@ globalThis.WaffleSchObjects = (() => {
     if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
       if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
-      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile Mask" : ""));
+      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile mask" : ""));
       if (px >= x && px <= r && py >= y && py <= b) {
         if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);

@@ -171,7 +171,7 @@ async function keyboardProfiles(browser){
     await press("Mod+s");assert.equal(await palette.count(),1,"ordinary palette opening does not start a Modern chord");
     await press("Escape");await focus();
     await press("Mod+k");await palette.waitFor();await press("Mod+s");
-    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true}));
+    await waitFor(page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true}));
     await press("Escape");
 
     await profile("rts");
@@ -233,7 +233,7 @@ async function keyboardProfiles(browser){
     assert.equal(await row("pcb-arc-center").count(),0);
     await row("sch-power").first().waitFor();
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
-    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true});
+    const custom=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
     assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
     await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();

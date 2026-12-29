@@ -85,7 +85,7 @@ globalThis.WaffleKeymapEditor = (() => {
     // `editing`: a shortcut being recorded or a context being typed, in a cell marked so for K.redraw.
     let editing=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
-    const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
+    const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,

@@ -23,7 +23,7 @@ globalThis.WaffleNaming = (() => {
     "naming.group.title": "Group conventions",
     "naming.group.use": "Use group conventions",
     "naming.group.library": "Group library",
-    "naming.group.open": "Open Group Library…",
+    "naming.group.open": "Open group library…",
     "naming.group.ready": "{group} · revision {rev}",
     "naming.group.update": "Use revision {rev}",
     "naming.group.empty": "Approve naming conventions in a group library to use them here.",

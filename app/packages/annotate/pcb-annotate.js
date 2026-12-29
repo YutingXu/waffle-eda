@@ -371,7 +371,7 @@ globalThis.WafflePCBAnnotate = (() => {
       ctx.info(count ? "Saved " + count + " channel designator override" + (count === 1 ? "" : "s") + "." : "All channel designators reset to formula.");
     }};
 
-    const filterWrap = K.search({placeholder: "Filter designators…", label: "Filter channel designators", onInput: () => render()});
+    const filterWrap = K.search({placeholder: "Filter designators", label: "Filter channel designators", onInput: () => render()});
     const filter = filterWrap.input;
     globalThis.WaffleLazy?.queryFilter?.(filter, {domain: "parts", project: () => ctx.project, doc: () => ctx.doc, onReady: () => render(), onAccept: () => render()});
     const reset = K.button("Reset all to formula", {variant: "quiet", run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }});

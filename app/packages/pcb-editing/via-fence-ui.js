@@ -655,7 +655,7 @@ globalThis.WaffleViaFenceUI = (() => {
     }
     if (a === "fence-remove") {
       const ids = [...new Set((doc.items || []).filter(i => sel.has(i.id)).map(fenceOfItem).filter(Boolean))];
-      if (!ids.length) { if (fences(doc).length) open(ctx, {mode:"path"}); ctx.info?.("Select a fence via to remove its fence, or use the list in Via Fencing."); return; }
+      if (!ids.length) { if (fences(doc).length) open(ctx, {mode:"path"}); ctx.info?.("Select a fence via to remove its fence, or use the list in Via fencing."); return; }
       const p = removePlan(doc, ids);
       ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p));
       ctx.select?.([]); ctx.info?.("Removed " + ids.length + " fence" + (ids.length === 1 ? "" : "s") + unfilled(p)); return;

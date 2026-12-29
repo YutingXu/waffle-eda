@@ -102,7 +102,7 @@ globalThis.WafflePlaceholderUI = (() => {
     const box = el("div", null, "gp-inspector");
     box.append(el("p", "Resolved from a " + (PH().FAMILIES[r.family]?.label(r.params) || r.family) + " placeholder · " + WaffleI18n.plural(Object.keys(r.map || {}).length, "pin") + " mapped", "gp-note"));
     const actions = el("div", null, "gp-actions");
-    actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => {
+    actions.append(WaffleNavCommon.actionButton("Revert to placeholder", () => {
       const touched = GP().touching(host.project(), part);
       let r;
       try { ctx.edit(() => { r = PH().revert(host.project(), part); }, "Revert " + part.ref + " to placeholder", () => touched(false, r.library)); } catch (e) { ctx.info?.(e.message); }
@@ -142,7 +142,7 @@ globalThis.WafflePlaceholderUI = (() => {
     const memberships = new Map();
     const memberOf = c => { const owner = c.lib || project(); if (!memberships.has(owner)) memberships.set(owner, F?.memberships?.(owner) || new Map()); return memberships.get(owner).get(c.def_id); };
     function renderList() {
-      if (!all.length) { side.replaceChildren(K().empty({text: "No library component covers this placeholder's functions. Add one to the project or a library source (Symbol Wizard, import), then try again. Waffle does not invent part numbers."})); return; }
+      if (!all.length) { side.replaceChildren(K().empty({text: "No library component covers this placeholder's functions. Add one to the project or a library source (symbol wizard, import), then try again. Waffle does not invent part numbers."})); return; }
       const groups = new Map();
       for (const c of all) { const m = memberOf(c), fam = m?.name || c.name; if (!groups.has(fam)) groups.set(fam, []); groups.get(fam).push({c, chip: m?.part || c.name}); }
       side.replaceChildren(...[...groups].map(([fam, rows]) => {

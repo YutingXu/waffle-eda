@@ -551,7 +551,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         }
       }
       const missing = [...want].filter(w => !matchedKeys.has(w));
-      if (missing.length) fail("Component(s) not found on source board: " + missing.join(", ") + ".");
+      if (missing.length) fail("Not found on the source board: " + missing.join(", ") + ".");
       pickedParts = found;
     }
 
@@ -929,7 +929,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // Only fail on unmapped layers that are actually used by objects in the block.
     const usedUnmapped = unmappedLayers.filter(l => (block.layersUsed || []).includes(l));
     if (usedUnmapped.length) {
-      fail("Block uses copper layer(s) " + usedUnmapped.join(", ") + " which do not exist on the target board (" +
+      fail("The block uses copper layers that the target board does not have: " + usedUnmapped.join(", ") + " (it has " +
         dstCopper.join(", ") + "). Supply layer_map (e.g. " + JSON.stringify(Object.fromEntries(usedUnmapped.map(l => [l, "Bottom"]))) +
         ") or set auto_map_layers: true.");
     }

@@ -95,7 +95,7 @@
 .bom-hint-text p {margin:0;color:var(--muted)}
 .bom-hint-head {display:flex;align-items:baseline;gap:8px;min-width:0}
 .bom-hint-head strong {font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bom-hint-kind {flex:none;font-size:var(--fs-10);text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.bom-hint-kind {flex:none;font-size:var(--fs-10);color:var(--muted)}
 .bom-hint-save {flex:none;color:var(--ok-ink);font-variant-numeric:tabular-nums}
 .bom-hint-label {display:inline-block;min-width:64px;color:var(--faint);font-size:var(--fs-11)}
 .bom-hint-text p.bom-hint-change {color:var(--ink)}

@@ -1,13 +1,13 @@
 "use strict";
 // Routing habits: a small, human-readable profile learned from the user's own accepted
-// suggestions and hand-routed tracks, used only to weigh legal choices in Route Suggestions
+// suggestions and hand-routed tracks, used only to weigh legal choices in Route suggestions
 // (route-suggest-engine.js). Rules always win: a habit never changes a clearance, never picks a
 // width outside the Width rule and never overrides the Routing Corners rule; every suggestion is
 // audited exactly after the habits have weighed it.
 //
 // Privacy: the profile lives in this browser's local storage, per user ("atrium.routing.habits")
 // or per project ("atrium.routing.habits@<project name>"). It is never written into the project
-// file unless exported, and never sent anywhere. Preferences › Route Suggestions shows it, resets
+// file unless exported, and never sent anywhere. Preferences › Route suggestions shows it, resets
 // it and turns learning off (routing.habits).
 //
 // Profile (format atrium-routing-habits, version 1), all lengths in mm:
@@ -280,7 +280,7 @@ globalThis.WaffleRouteHabits = (() => {
     return clean(raw);
   }
 
-  // Preferences › Route Suggestions (self-registered, as camera.js does, so prefs.js stays small):
+  // Preferences › Route suggestions (self-registered, as camera.js does, so prefs.js stays small):
   // the switches, the Tab policy, and the learned profile with Reset, Export and Import.
   const PREF_DEFAULTS = Object.freeze({"routing.suggest": true, "routing.suggestOn": "hover", "routing.suggestTab": "ghost", "routing.suggestNext": true, "routing.habits": true, "routing.habitsScope": "user"});
   const ROWS = [
@@ -388,7 +388,7 @@ globalThis.WaffleRouteHabits = (() => {
   }
   function registerPage() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;
-    return P.registerPage({id: "route-suggestions", title: "Route Suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
+    return P.registerPage({id: "route-suggestions", title: "Route suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
   function registerAdaptive() {
     const A = globalThis.WaffleAdaptive;

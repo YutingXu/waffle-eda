@@ -103,7 +103,7 @@ globalThis.WaffleERC = (() => {
   // Altium does. Imported harness connectivity is not modelled.
   const SCOPES = {global:"Global (net labels and ports connect across sheets)", automatic:"Automatic (from sheet entries and ports)",
     flat:"Flat (only ports and power ports connect across sheets)", hierarchical:"Hierarchical (ports connect to their parent's sheet entries)",
-    "strict-hierarchical":"Strict Hierarchical (ports and power ports are local to their sheet)"};
+    "strict-hierarchical":"Strict hierarchical (ports and power ports are local to their sheet)"};
   const SO = () => globalThis.WaffleSchObjects, H = () => globalThis.WaffleHierarchy;
   const scopeOf = (project, cfg = settings(project)) => cfg.scope;
 

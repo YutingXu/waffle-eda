@@ -347,7 +347,7 @@ globalThis.WaffleCollabLock = (() => {
     const m = manager();
     if (!m?.blocked(id)) return "";
     const reason = (m.owner(id)?.name || "Someone") + " is editing " + (nav.docById?.(id)?.name || "this document") +
-      ". It is read-only here. Use Ask to Edit.";
+      ". It is read-only here. Use Ask to edit.";
     say(reason, "warning");
     emit({type:"blocked", doc:id});
     return reason;

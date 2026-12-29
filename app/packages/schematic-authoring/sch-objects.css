@@ -10,7 +10,7 @@
 
 #inspector .sch-param-grid {display:grid;grid-template-columns:34px minmax(0,.9fr) minmax(0,1.4fr) 20px;gap:4px 4px;align-items:center}
 @container (max-width:219px) {#inspector .sch-param-grid {grid-template-columns:34px minmax(66px,1fr) minmax(0,1fr) 20px}}
-#inspector .sch-param-head {font-size:var(--fs-10);color:var(--faint);text-transform:uppercase;letter-spacing:.03em}
+#inspector .sch-param-head {font-size:var(--fs-10);color:var(--faint)}
 #inspector .sch-param-identity {display:flex;align-items:center;flex-wrap:wrap;gap:2px 4px;min-width:0}
 #inspector .sch-param-name {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-tight)}
 #inspector .sch-param-grid input[type=checkbox] {margin:0;justify-self:center}

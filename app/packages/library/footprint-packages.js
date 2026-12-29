@@ -652,7 +652,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     "Module 15×20, 1.5, 3 sides (11+8+11)": MOD(15, 20, 3, [11, 8, 11], 1.5, 1, 1.6, 2.5)
   }, {keywords: "castellated module half hole stamp edge wifi radio",
     fields: [tolField("W", "Module width"), tolField("L", "Module length"), ["sides", "Sides with pads", [["2", "2 (left, right)"], ["3", "3 (left, bottom, right)"], ["4", "4"]]],
-      ["per", "Pads per side (comma separated, from the left side, CCW)", "text"], numField("pitch", "Pitch"), tolField("padW", "Castellation width"), tolField("padL", "Castellation length"),
+      ["per", "Pads per side, counter-clockwise from the left", "text"], numField("pitch", "Pitch"), tolField("padW", "Castellation width"), tolField("padL", "Castellation length"),
       ["halfHoles", "Build", [["false", "Host land pattern"], ["true", "Module edge (plated half-holes)"]]], numField("hole", "Half-hole drill"), tolField("H", "Height")],
     generate(spec, ctx) {
       const g = goal("lcc", lv(ctx)); push(ctx, g.flagged, spec.flag);

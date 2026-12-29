@@ -1,5 +1,5 @@
 "use strict";
-// Find and Replace Text (Edit menu, Ctrl/⌘+F on schematics, Ctrl/⌘+H): designators,
+// Find and Replace text (Edit menu, Ctrl/⌘+F on schematics, Ctrl/⌘+H): designators,
 // comments, net labels, ports, power ports, off sheet connectors, sheet symbols and entries,
 // part parameters and free text, on the current document, the selection or the whole
 // project. Case, whole-word and regular-expression options. Replace All is one undo step.
@@ -358,7 +358,7 @@ globalThis.WaffleFindReplace = (() => {
           committed = H.edit(() => {
             done = edit.apply();
             if (!done.changed) throw Object.assign(Error(WafflePCBEdit.resultText(done)),{quiet:true});
-          },all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});
+          },all ? "Replace all text" : "Replace text",edit.touched,{documents:edit.documents,items:edit.items});
         } catch (e) {
           if (!e.quiet) throw e;
           H.info(e.message); say(e.message,"danger");

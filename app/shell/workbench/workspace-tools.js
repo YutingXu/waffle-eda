@@ -241,9 +241,9 @@ globalThis.WaffleIntelUI = (() => {
   const commands = new Map(), installed = new Set();
   const SURFACES = {
     ai:[{id:"assist.ask-ai", title:"Ask AI…", run:() => open("ai")}],
-    query:[{id:"assist.design-query", title:"Design Query", run:() => open("query")}],
+    query:[{id:"assist.design-query", title:"Design query", run:() => open("query")}],
     macros:[{id:"assist.macros", title:"Macros", run:() => open("macros")}],
-    links:[{id:"assist.open-link", title:"Open Waffle Link…", run:() => view("links").then(ui => ui.openPrompt())}]
+    links:[{id:"assist.open-link", title:"Open Waffle link…", run:() => view("links").then(ui => ui.openPrompt())}]
   };
   const CATEGORY = {ai:"AI", query:"Query", macros:"Macros", links:"Links"};
   async function open(feature, options) {
@@ -278,7 +278,7 @@ globalThis.WaffleIntelUI = (() => {
   function queryRows(source, result, scope) {
     if (!enabled("query")) return [];
     const more = result?.complete && result.count > (result.rows?.length ?? 0);
-    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in Query",
+    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in query",
       detail:source, run:() => open("query", {source,scope})}];
   }
   function sync(feature) {

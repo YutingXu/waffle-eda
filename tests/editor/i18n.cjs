@@ -91,21 +91,15 @@ for (const k of keys) {
   if (e.length >= 12 && !e.includes("{")) assert.ok(x.length - 2 >= Math.floor(e.length * 1.3), k + " is about 35% longer");
 }
 // Menu, context-menu and command words (docs/translating.md, glossary rule 6): sentence case, British spelling, "and".
-// After the first word of each path segment or sentence, a capital is kept only by acronyms and formats (two capitals
-// or a digit), single letters and these names. Waffle's own panel and window names are not here: inside a phrase they
-// are lower case ("Show in messages").
-const PROPER = new Set(["Altium", "Designer", "Draftsman", "Escape", "Excellon", "Finder", "Gerber", "Gerbers", "Git", "Protel", "Waffle", "Zip"]);
+const {plainOf, titleCase} = require("../support/ui-words.cjs");
 // American families: -ize/-yze and their forms, -or for -our, center, gray, license as a noun, miter.
 const AMERICAN = /\b\w+(?:iz|yz)(?:e|es|ed|ing|er|ers|ation|ations)\b|\b(?:color|behavior|favor|honor|neighbor|labor)\w*\b|\bcenter(?:s|ed)?\b|\bgray\b|\blicenses?\b|\bmiter/gi;
 // Words of that shape that are not American spellings. "Panelize" is the approved redesign's dialog title (meta b4-12),
 // and a command keeps its dialog's word, so its spelling is open for the owner.
 const NOT_AMERICAN = new Set(["size", "sizes", "sized", "sizing", "resize", "resized", "resizing", "prize", "seize", "panelize"]);
-const capitalOk = w => !/^[A-Z]/.test(w) || /\d|^[A-Z][^-]*[A-Z]/.test(w) || /^[A-Z](-|$)/.test(w) || PROPER.has(w);
 function menuWordProblem(text) {
-  // A placeholder is a word of its own, and the menu a path inside a sentence starts from keeps its capital.
-  const plain = text.replace(/\{[^{}]*\}/g, "x").replace(/[A-Z][\w-]*(?= [›»→] )/g, w => w.toLowerCase());
-  for (const segment of plain.split(/ › | » | → |: |[.?!] /))
-    for (const w of (segment.match(/[A-Za-z][\w’'®+-]*/g) || []).slice(1)) if (!capitalOk(w)) return "Title Case “" + w + "”";
+  const plain = plainOf(text), word = titleCase(text);
+  if (word) return "Title Case “" + word + "”";
   const us = (plain.match(AMERICAN) || []).find(w => !NOT_AMERICAN.has(w.toLowerCase()));
   return us ? "American “" + us + "”" : plain.includes("&") ? "“&”" : "";
 }

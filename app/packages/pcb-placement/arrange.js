@@ -269,7 +269,7 @@ globalThis.WaffleArrange = (() => {
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   function summary(r, where) {
     if (!r.moves.length && !r.failed.length) return r.locked?.length ? "Locked components are not moved." : "Nothing to arrange: every component is already inside the board. Select components to rearrange them.";
-    return "Arranged " + plural(r.moved ?? r.moves.length, "component") + " " + where + (r.failed.length ? " · " + r.failed.length + " did not fit" : "") + (r.locked?.length ? " · " + r.locked.length + " locked" : "") + (r.optimised ? " · refined by Auto Place" : "") + ".";
+    return "Arranged " + plural(r.moved ?? r.moves.length, "component") + " " + where + (r.failed.length ? " · " + r.failed.length + " did not fit" : "") + (r.locked?.length ? " · " + r.locked.length + " locked" : "") + (r.optimised ? " · refined by Auto place" : "") + ".";
   }
 
   // Editor entry. ctx: {doc, defs, project, selection:[ids], edit, info, pickPoint, select}.

@@ -171,7 +171,7 @@ async function generics(page) {
   await step(page, "generic part package", () => row(page, "Package", "0402", box));
   await select(page, ["GR"]);
   await step(page, "bind a manufacturer part", async () => {
-    await page.locator(box).getByRole("button", {name: "Bind to Manufacturer Part…"}).click();
+    await page.locator(box).getByRole("button", {name: "Bind to manufacturer part…"}).click();
     // A press selects a matching part; Bind binds it.
     const d = page.locator("dialog[open]").last();
     await d.getByRole("option").first().click();
@@ -185,7 +185,7 @@ async function generics(page) {
   await step(page, "connector pins per row", () => row(page, "Pins per row", "5", box));
   await select(page, ["GC"]);
   await step(page, "edit a connector", async () => {
-    await page.locator(box).getByRole("button", {name: "Edit Connector…"}).click();
+    await page.locator(box).getByRole("button", {name: "Edit connector…"}).click();
     const d = page.locator("dialog[open]").last();
     await d.getByLabel("Mount", {exact: true}).selectOption("smd");
     await d.getByRole("button", {name: "Apply"}).click();
@@ -208,7 +208,7 @@ async function placeholders(page) {
     await d.getByRole("button", {name: "Apply"}).click();
   });
   await select(page, ["GO"]);
-  await step(page, "revert to a placeholder", () => page.locator(box).getByRole("button", {name: "Revert to Placeholder"}).click());
+  await step(page, "revert to a placeholder", () => page.locator(box).getByRole("button", {name: "Revert to placeholder"}).click());
 }
 
 // A dynamic connector: placed, given two pins by wires on its edge, then its pins dialog, a part on

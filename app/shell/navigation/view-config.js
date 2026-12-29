@@ -47,16 +47,16 @@ globalThis.WaffleViewConfig=(()=>{
     }
     names.add("Top");names.add("Bottom");names.add("Mechanical");
     for(const k of standardOther)names.add(k);
-    const groups={"Signal Layers":[],"Mechanical Layers":[],"Other Layers":[]};
-    for(const k of names)(groups[PCB.group(k)]||groups["Other Layers"]).push(k);
-    groups["Signal Layers"].sort((a,b)=>WaffleLayers.index(a)-WaffleLayers.index(b));
+    const groups={"Signal layers":[],"Mechanical layers":[],"Other layers":[]};
+    for(const k of names)(groups[PCB.group(k)]||groups["Other layers"]).push(k);
+    groups["Signal layers"].sort((a,b)=>WaffleLayers.index(a)-WaffleLayers.index(b));
     const mech=k=>k==="Mechanical"?1:+(/\d+$/.exec(k)?.[0]||99);
-    groups["Mechanical Layers"]=[...new Set(groups["Mechanical Layers"])].sort((a,b)=>mech(a)-mech(b));
-    groups["Other Layers"].sort((a,b)=>(otherRank.get(a)??99)-(otherRank.get(b)??99)||a.localeCompare(b));
+    groups["Mechanical layers"]=[...new Set(groups["Mechanical layers"])].sort((a,b)=>mech(a)-mech(b));
+    groups["Other layers"].sort((a,b)=>(otherRank.get(a)??99)-(otherRank.get(b)??99)||a.localeCompare(b));
     // Large stacks (up to 128 copper layers): signal layers in groups of 16.
-    const sig=groups["Signal Layers"];if(sig.length<=32)return groups;
-    const out={};for(let i=0;i<sig.length;i+=16)out["Signal Layers L"+(i+1)+"–L"+Math.min(sig.length,i+16)]=sig.slice(i,i+16);
-    delete groups["Signal Layers"];return Object.assign(out,groups);
+    const sig=groups["Signal layers"];if(sig.length<=32)return groups;
+    const out={};for(let i=0;i<sig.length;i+=16)out["Signal layers L"+(i+1)+"–L"+Math.min(sig.length,i+16)]=sig.slice(i,i+16);
+    delete groups["Signal layers"];return Object.assign(out,groups);
   }
   function el(tag,cls,text){ return WaffleNavCommon.classedElement(document, tag, cls, text); }
   // Icon-bank style: 24-unit grid, 1.6 stroke, round caps, currentColor (the .icon class).

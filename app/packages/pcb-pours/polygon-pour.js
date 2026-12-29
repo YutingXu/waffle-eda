@@ -10123,7 +10123,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const k of want){
       const p=byId.get(k);
       if(!p||p.kind!=="polygon")throw Error("That object is not a polygon pour.");
-      if(p.shelved)throw Error("This pour is shelved. Restore it in the Polygon Manager to pour it.");
+      if(p.shelved)throw Error("This pour is shelved. Restore it in the polygon pour manager to pour it.");
     }
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
     const ids=affected(doc,want,defs);
@@ -11268,7 +11268,7 @@ globalThis.WafflePolygonPour=(()=>{
       wasVisible=state.visible;
       wakeSettle(); // (a hidden window's refill rests, so a Save stops waiting for it)
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the polygon pour manager.");});
     noteKnown();
     specListen();
     bindDragPause();

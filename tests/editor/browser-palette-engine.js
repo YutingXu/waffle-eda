@@ -165,7 +165,7 @@ module.exports = async function paletteEngine(browser) {
       }
       await box.press("Control+k");
       const menu = dialog.getByRole("menu",{name:"Actions",exact:true});
-      for (const name of ["Copy result","Insert calculation","Set selected part value…"]) {
+      for (const name of ["Copy result","Place calculation","Set selected part value…"]) {
         await menu.getByRole("menuitem",{name,exact:true}).waitFor();
       }
       await page.keyboard.press("Escape");

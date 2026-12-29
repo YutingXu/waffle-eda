@@ -5,7 +5,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 globalThis.WafflePartChoices = (() => {
   const MAX = 50;
   const STATUSES = Object.freeze(["preferred", "approved", "alternate", "backup", "do-not-use"]);
-  const STATUS_LABELS = Object.freeze({preferred: "Preferred", approved: "Approved", alternate: "Alternate", backup: "Backup", "do-not-use": "Do Not Use"});
+  const STATUS_LABELS = Object.freeze({preferred: "Preferred", approved: "Approved", alternate: "Alternate", backup: "Backup", "do-not-use": "Do not use"});
   const STATUS_TONES = Object.freeze({preferred: "success", approved: "info", alternate: "", backup: "warning", "do-not-use": "danger"});
   const ALLOWED = new Set(["id", "mpn", "manufacturer", "supplier", "supplierPn", "rank", "status", "note"]);
   const OPT_FIELDS = [["manufacturer", 120, "manufacturer name"], ["supplier", 80, "supplier name"], ["supplierPn", 120, "supplier part number"], ["note", 500, "note"]];

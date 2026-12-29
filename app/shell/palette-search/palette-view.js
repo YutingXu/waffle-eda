@@ -38,7 +38,7 @@ globalThis.WafflePaletteView = (() => {
     "palette.group_top": "Top hit",
     "palette.group_recent": "Recent",
     "palette.group_suggested_pcb": "Suggested for PCB",
-    "palette.group_suggested_schematic": "Suggested for Schematic",
+    "palette.group_suggested_schematic": "Suggested for schematic",
     "palette.group_insert": "Insert",
     "palette.group_commands": "Commands",
     "palette.group_jumps": "Jumps",
@@ -65,7 +65,7 @@ globalThis.WafflePaletteView = (() => {
   const artworkAspects = new WeakMap();
   const GROUPS = new Map([
     ["Top hit", "palette.group_top"], ["Recent", "palette.group_recent"],
-    ["Suggested for PCB", "palette.group_suggested_pcb"], ["Suggested for Schematic", "palette.group_suggested_schematic"],
+    ["Suggested for PCB", "palette.group_suggested_pcb"], ["Suggested for schematic", "palette.group_suggested_schematic"],
     ["Insert", "palette.group_insert"], ["Commands", "palette.group_commands"],
     ["Jumps", "palette.group_jumps"], ["Answer", "palette.group_answer"], ["Actions", "palette.actions"],
     ["Documents", "palette.group_documents"], ["Objects", "palette.group_objects"], ["Components", "palette.group_components"], ["Pins and pads", "palette.group_pins_pads"],

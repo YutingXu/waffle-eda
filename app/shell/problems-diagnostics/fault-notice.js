@@ -1,14 +1,14 @@
 "use strict";
-// The one notice of the background work that has failed (WaffleFaults): what stopped, in plain words, and Try Again.
+// The one notice of the background work that has failed (WaffleFaults): what stopped, in plain words, and Try again.
 // Loaded with the first failure, it follows them from then on: with nothing failed it goes. Dismissed, it comes back with
-// the next failure. An undo is a Try Again too: it may take back the edit that the work could not stand.
+// the next failure. An undo is a Try again too: it may take back the edit that the work could not stand.
 globalThis.WaffleFaultNotice = (() => {
   const G = globalThis, F = G.WaffleFaults;
   const t = G.WaffleI18n.define({
     "faults.several": "Some background work stopped.",
-    "faults.text": "What it showed may be out of date. Your design is not affected.",
-    "faults.dismiss": "Dismiss",
-    "faults.retry": "Try Again"
+    "faults.text": "What was shown may be out of date. Your design is not affected.",
+    "faults.dismiss": "Close",
+    "faults.retry": "Try again"
   });
   let shown = null, of = "", dismissed = new Set();
   const named = ({key, id}) => key + " " + id;

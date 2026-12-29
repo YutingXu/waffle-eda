@@ -218,7 +218,7 @@ async function run() {
     await until(() => [...inspector().querySelectorAll("summary")].some(s => s.textContent.startsWith("Parameters")), "Parameters disclosure");
     const d = [...inspector().querySelectorAll("details")].find(x => x.querySelector("summary").textContent.startsWith("Parameters"));
     d.open = true; d.ontoggle?.(); d.dispatchEvent(new window.Event("toggle"));
-    const editOnSheet = () => [...d.querySelectorAll("button")].find(button => button.textContent === "Edit on Sheet ↗");
+    const editOnSheet = () => [...d.querySelectorAll("button")].find(button => button.textContent === "Edit on sheet ↗");
     await until(editOnSheet, "Parameters body with Edit on Sheet");
     const grid = d.querySelector(".sch-param-grid");
     if (grid) for (const input of grid.querySelectorAll("input")) assert.ok(input.readOnly || input.disabled, "read-only " + input.getAttribute("aria-label"));
@@ -243,11 +243,11 @@ async function run() {
     globalThis.WaffleSchPlace.closePopover();
   });
 
-  await test("one List panel: SCH List on a sheet, PCB List on a board, with domain columns", async () => {
+  await test("one List panel: SCH list on a sheet, PCB list on a board, with domain columns", async () => {
     H.selectDocument(sheet().id);
     globalThis.WafflePCBList.open({scope: "all"});
     const panel = $(".pl-panel"), heads = () => [...panel.querySelectorAll("thead th")].map(th => th.textContent.replace(/ \(.*\)$/, ""));
-    assert.equal(panel.querySelector("h2").textContent, "SCH List");
+    assert.equal(panel.querySelector("h2").textContent, "SCH list");
     assert.ok([...panel.querySelectorAll('[aria-label="Object kind"] option')].some(o => o.textContent === "Wires"));
     // The sheet's own Net column (#334) replaces the board's: one Net heading, the schematic net.
     assert.ok(heads().includes("Comment") && !heads().includes("Layer") && heads().filter(h => h === "Net").length === 1, heads().join(","));
@@ -255,7 +255,7 @@ async function run() {
     assert.ok(keys.includes("schNet") && !keys.includes("net"), keys.join(","));
     assert.ok(panel.querySelectorAll("tbody tr").length > 0 || globalThis.WafflePCBList.rows(H.doc(), H.defs()).length > 0);
     H.selectDocument(board().id);
-    await until(() => panel.querySelector("h2").textContent === "PCB List", "PCB List title on the board");
+    await until(() => panel.querySelector("h2").textContent === "PCB list", "PCB list title on the board");
     await until(() => heads().includes("Layer"), "board columns");
     globalThis.WafflePCBList.toggle(false);
     assert.equal($('#sub-window-panels [data-action="pcb-list"]').dataset.scope, undefined, "Window › Panels › List serves both editors");

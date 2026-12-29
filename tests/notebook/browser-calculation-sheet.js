@@ -103,14 +103,14 @@ async function run() {
       // The keyboard goes with the button that can be pressed: to the review, and back to Apply after it.
       const focused=()=>page.evaluate(()=>document.activeElement.textContent.trim());
       assert.equal(await focused(),"Review current selection");
-      await page.keyboard.press("Enter"); await proposal.getByText(/current Value 470/).waitFor();
+      await page.keyboard.press("Enter"); await proposal.getByText(/current value 470/).waitFor();
       await page.waitForFunction(()=>document.activeElement.textContent.trim()==="Apply value");
       await proposal.getByRole("button",{name:"Cancel"}).click(); assert.equal(await value(),"470");
       await query("1kΩ","1 kΩ");
       const panel = page.locator("dialog[open]").first();
       await panel.getByRole("button",{name:"Actions",exact:true}).click();
       const menu = panel.getByRole("menu",{name:"Actions",exact:true});
-      const insertion = menu.getByRole("menuitem",{name:"Insert calculation",exact:true});
+      const insertion = menu.getByRole("menuitem",{name:"Place calculation",exact:true});
       await insertion.waitFor(); await shot("actions");
       assert.ok(await menu.getByRole("menuitem",{name:"Copy result",exact:true}).isVisible());
       assert.ok(await menu.getByRole("menuitem",{name:"Set selected part value…",exact:true}).isVisible());
@@ -143,7 +143,7 @@ async function run() {
       const place=page.getByRole("dialog",{name:"Place calculation",exact:true});
       await place.getByRole("button",{name:"Insert R5",exact:true}).tap();
       assert.equal(await place.getByLabel("Expression",{exact:true}).inputValue(),"R5");
-      await place.getByRole("button",{name:"Insert calculation",exact:true}).click();
+      await place.getByRole("button",{name:"Place calculation",exact:true}).click();
       await page.waitForFunction(()=>WaffleNavHost.doc().items.some(i=>i.calculation && i.text==="R5" && i.calculation.bindings[0].target.itemId==="new-r5"));
       await page.evaluate(()=>WaffleNavHost.act("undo")); assert.equal(await count(),1);
       const metrics=await page.evaluate(()=>{

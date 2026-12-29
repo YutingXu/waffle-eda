@@ -533,12 +533,12 @@ async function shortcuts(page, session, profile, report) {
   await reference.waitFor({state:"hidden"});
 
   await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));
-  const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
+  const editor = page.getByRole("dialog", {name:"Keyboard shortcuts"});
   await editor.waitFor();
   const row = editor.locator('[data-command="save"]');
   await row.scrollIntoViewIfNeeded();
-  samples.push(await renderedShortcut(row.locator(shortcut).first(), "Keyboard shortcuts editor"));
-  await auditDialogs(page, session, report, "Keyboard shortcuts editor", "shortcuts", new Set());
+  samples.push(await renderedShortcut(row.locator(shortcut).first(), "Keyboard shortcuts"));
+  await auditDialogs(page, session, report, "Keyboard shortcuts", "shortcuts", new Set());
   report.columns = await editor.locator(".km-table").evaluate(table => {
     const rows = [...table.querySelectorAll("tbody tr[data-command]")].filter(row => row.getClientRects().length);
     return rows.flatMap(row => {

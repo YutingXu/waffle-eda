@@ -160,10 +160,10 @@ async function preferences(page, audit, detailed) {
     for (let i = 0; i < 30 && !(await focused(link)); i++) await page.keyboard.press("Tab");
     assert.ok(await focused(link), "the filtered Preferences command is reachable by Tab");
     await page.keyboard.press("Enter");
-    const shortcuts = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
+    const shortcuts = page.getByRole("dialog", {name:"Keyboard shortcuts"});
     await shortcuts.waitFor();
     assert.ok(await dlg.evaluate(d => d.open && !d.matches(":modal")), "Preferences stays open behind the shortcuts editor");
-    await audit("Keyboard shortcuts editor");
+    await audit("Keyboard shortcuts");
     await page.keyboard.press("Tab");
     assert.ok(await shortcuts.evaluate(d => d.matches(":modal") && d.contains(document.activeElement)),
       "Tab remains in the modal shortcuts editor");

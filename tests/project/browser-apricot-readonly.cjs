@@ -103,7 +103,7 @@ async function run(){
       assert.equal(disk.get(member).toString(),bytes.toString().replace('"text":"SENSE"}','"text":"SENSE_RENAMED"}'));
     }
     assert.equal(await raw(),initial);
-    await select("callout-note");await page.locator("#inspector").getByRole("button",{name:"Edit in Review Notes"}).waitFor();
+    await select("callout-note");await page.locator("#inspector").getByRole("button",{name:"Edit in review notes"}).waitFor();
     await select("math-note");
     await page.mouse.dblclick(...await screenPoint("math-note"));const dialog=page.locator("dialog.math-editor[open]");await dialog.waitFor();
     const firstEquation=await page.evaluate(()=>window.nativeEquationOpen && {...nativeEquationOpen,open:performance.now()});

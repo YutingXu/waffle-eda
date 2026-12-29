@@ -3150,7 +3150,7 @@ globalThis.WaffleSI = (() => {
           const openRow = fallbackRow.hidden;
           fallbackRow.hidden = !openRow;
           fallbackBtn.setAttribute("aria-expanded", String(openRow));
-        }, "ui-button", "Default impedance targets for nets without a Layer Stack profile");
+        }, "ui-button", "Default impedance targets for nets without a layer stack profile");
         fallbackBtn.dataset.variant = "quiet"; fallbackBtn.dataset.size = "sm"; fallbackBtn.setAttribute("aria-expanded", "false");
         const editStackBtn = button("Edit in layer stack manager…", () => { H.act?.("stackup"); }, "ui-button", "Configure impedance profiles in the layer stack manager");
         editStackBtn.dataset.variant = "quiet"; editStackBtn.dataset.size = "sm";
