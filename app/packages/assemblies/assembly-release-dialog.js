@@ -59,6 +59,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     "assembly.rel.quantities": "Quantities",
     "assembly.rel.col_release": "Release",
     "assembly.rel.col_date": "Date",
+    "assembly.rel.changed_since": "This product changed while this window was open. Open it again.",
     "assembly.rel.no_releases": "No assembly releases recorded yet.",
     "assembly.rel.matches_children": "{name} matches the current children.",
     "assembly.rel.differs_children": "{name} differs ({count})."
@@ -222,8 +223,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     }, () => [tab.host.project().id]);
   }
 
-  async function executeReleaseBuild(tab, Rel, {bArg, gateRows, reasons, isDraft, freezeOpt, ladder, fitData, leave}) {
-    const host = tab.host, session = PS.capture(host, {revision: true});
+  async function executeReleaseBuild(tab, Rel, {session, bArg, gateRows, reasons, isDraft, freezeOpt, ladder, fitData, leave}) {
+    const host = tab.host;
     if (typeof host.requireProjectClosure === "function") await host.requireProjectClosure({purpose: "release"});
     if (!session()) throw Error("This product changed while preparing the release.");
     if (typeof tab.reader.models === "function") await tab.reader.models(tab.given(), {use: "release", options: {build: bArg}, signal: tab.signal});
@@ -295,7 +296,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     const Rel = await G.WaffleLazy.need("WaffleAssemblyRelease");
     const product0 = tab.host.project(), {vs, hasVs, counts} = seedCounts(tab, product0);
     await tab.refresh({compare: true});
-    const readLadder = async () => await tab.ensure("before", {force: true}) || {steps: [], used: [], takes: [], ready: false}, fields = numbers();
+    let session = null; // whether the product is still the one that was checked
+    const readLadder = async () => { session = PS.capture(tab.host, {revision: true}); return await tab.ensure("before", {force: true}) || {steps: [], used: [], takes: [], ready: false}; }, fields = numbers();
 
     let ladder = await readLadder(), includeBase = hasVs && (counts.get(null) || 0) > 0, gateRows = [], fitData = {fit: undefined, baseFit: undefined};
     let dlg = null, released = false, releasing = null, checking = true, gateSeq = 0, gateErr = null, boardOrderCount = tab.state.quantities?.boards?.length ?? null;
@@ -337,7 +339,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
             ? {label: t("assembly.rel.open_name", {name: firstActionable.name}), role: "primary", run: () => { void tab.openChild({name: firstActionable.name, project: {id: firstActionable.project, path: firstActionable.path}}); return true; }}
             : {label: freezeOpt.on ? t("assembly.rel.release_rev", {letter: freezeOpt.letter}) : t("assembly.rel.release"), role: "primary", disabled: checking || !!gateErr || emptyBuild || unwaived.length > 0 || steps.length > 0, run: d => releasing = runChecked(d, async () => {
                 if (checking) throw Error(t("assembly.rel.checking"));
-                return released = await executeReleaseBuild(tab, Rel, {bArg: currentBuildArg(), gateRows, reasons, isDraft, freezeOpt, ladder, fitData, leave: () => d.close()});
+                if (!session()) throw Error(t("assembly.rel.changed_since"));
+                return released = await executeReleaseBuild(tab, Rel, {session, bArg: currentBuildArg(), gateRows, reasons, isDraft, freezeOpt, ladder, fitData, leave: () => d.close()});
               }, fields)}
         ]
       });

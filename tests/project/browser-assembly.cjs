@@ -841,8 +841,15 @@ require("../support/async-suite.cjs")(async () => {
         waivers: (p.waivers?.list || []).length
       };
     });
-    if (afterSaveCancel.dlgStillOpen) await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+    // The checks were made of the product as it was, so one that changed meanwhile is not released with them.
+    assert.equal(afterSaveCancel.dlgStillOpen, true);
+    await page.evaluate(() => { const tab = WaffleAssemblyUI.current(), [id] = tab.state.model.mates.keys(); return tab.apply([{op: "set", id, values: {name: "Meanwhile"}}]); });
+    await page.locator("dialog[open] [data-variant=primary]").click();
+    await page.waitForFunction(() => /changed while this window was open/.test(document.querySelector("dialog[open]")?.textContent));
+    assert.equal(await page.evaluate(() => (WaffleNavHost.project().releases || []).length), 0);
+    await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
     await cancelRelRun;
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(afterSaveCancel.releases, 0, "Cancelling Save ZIP did NOT record a release");
     assert.equal(afterSaveCancel.locked, false, "Cancelling Save ZIP did NOT freeze the revision");
     assert.equal(afterSaveCancel.waivers, 0, "Cancelling Save ZIP did NOT persist draft waivers");
@@ -1406,6 +1413,30 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => /W1 changed while this window was open/.test(document.querySelector("dialog[open]")?.textContent));
       await page.keyboard.press("Escape"); await closed();
       assert.deepEqual(await cablesNow(), before); await undo();
+      // Nor is what a window decides by without changing it: the active variant, who else uses the cable, the revision of the board.
+      const sensors = await now(m => { const [i] = [...m.instances.values()].filter(i => i.name === "Reference"); return {inst: i.id, source: i.source}; }), stored = () => page.evaluate(() => JSON.stringify(Object.entries(WaffleNavHost.project()).filter(([k]) => /^(assembly|interface)\./.test(k))));
+      const edits = list => page.evaluate(list => WaffleAssemblyUI.current().apply(list), list), editW1 = async () => { await side("W1").click(); await detail.locator("button", {hasText: "Edit…"}).click(); await dlg.locator("[aria-label='Supply'] button", {hasText: /drawing/i}).click(); }, revised = () => edits([{op: "set", id: sensors.source, values: {revision: "working"}}]);
+      const command = id => () => page.evaluate(([id, source]) => void WaffleAssemblyUI.current().command(id, source), [id, sensors.source]);
+      for (const [what, variant, open, meanwhile, button] of [
+        ["the active variant", variantId, editW1, () => active(null)],
+        ["who uses the cable", null, editW1, () => edits([{op: "connect_cable", id: before.W2.run, cable: nested.ids.long}])],
+        ["a connector", null, () => page.evaluate(async id => { const D = await WaffleLazy.need("WaffleAssemblyDialogs"), tab = WaffleAssemblyUI.current(); void D.jointStatement(tab, id, tab.state.boards.find(b => b.instance === id).interfaces[0].id); }, sensors.inst), revised],
+        ["the contacts of a board", null, command("assembly-contacts"), revised],
+        ["an update", null, command("assembly-review-update"), revised, "Accept"]
+      ]) {
+        await active(variant); assert.ok(await page.evaluate(() => WaffleAssemblyUI.current().refresh().then(Boolean)), "the boards are read again");
+        await open(); await dlg.waitFor();
+        const act = button ? dlg.locator("button", {hasText: button}).last() : dlg.locator("[data-variant=primary]");
+        await act.waitFor();
+        await meanwhile();
+        const kept = await stored();
+        await act.click();
+        await page.waitForFunction(() => /changed while this window was open/.test(document.querySelector("dialog[open]")?.textContent)).catch(() => assert.fail(what + " changed and the window saved"));
+        assert.equal(await stored(), kept, what);
+        await page.keyboard.press("Escape"); await closed(); await undo();
+      }
+      await active(null); await side("W1").click();
+      assert.deepEqual(await cablesNow(), before);
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
       assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");
@@ -1556,15 +1587,29 @@ require("../support/async-suite.cjs")(async () => {
       }, {product: nested.product, folders: nestedFolders, lost: {id: lost.id, dir: lost.dir}});
       await page.waitForFunction(() => WaffleAssemblyUI.current()?.state.missing.length);
       assert.ok(await page.evaluate(() => { const {missing, model} = WaffleAssemblyUI.current().state; return missing.length > 1 && !model.sources.has(missing[0].source); }), "the first missing board is inside a module");
+      // A variant whose name cannot be read is not the base design.
+      const field = page.locator(".asm-page:not([hidden]) .asm-detail .ui-prop-row", {hasText: /^Variant/});
+      await page.evaluate(({us, path}) => { const tab = WaffleAssemblyUI.current(); tab.switchVariant(us); tab.choose({kind: "instance", id: path}); }, {us: nested.ids.us, path: nested.ids.modules[2] + "/" + nested.inside.sensor});
+      await field.waitFor(); assert.equal(await field.innerText().then(text => text.replace(/\s+/g, " ")), "Variant Not known");
       const openBoard = choose => page.evaluate(async ({id, choose}) => { window.__choose = choose; window.__told.length = 0; const tab = WaffleAssemblyUI.current(); await tab.openChild([...tab.state.model.sources.values()].find(s => s.project.id === id)); return window.__told; }, {id: lost.id, choose});
       assert.deepEqual(await openBoard(null), []);
       assert.match((await openBoard(nestedFolders.find(f => f.id !== lost.id).dir)).join(), /^The folder you chose is not /);
       await page.evaluate(dir => { window.__choose = dir; }, lost.dir);
       await page.locator(".asm-notice button", {hasText: "Locate…"}).click();
       await page.waitForFunction(() => window.__chosen && !WaffleAssemblyUI.current().state.reading && !WaffleAssemblyUI.current().state.missing.length);
-      // A project's page names the variant that each installed one has.
-      await page.evaluate(({us, module}) => { const tab = WaffleAssemblyUI.current(); tab.switchVariant(us); tab.choose({kind: "source", id: [...tab.state.model.sources.values()].find(s => s.project.id === module).id}); }, {us: nested.ids.us, module: nested.module.id});
-      await page.waitForFunction(() => /Lite/.test(document.querySelector(".asm-page:not([hidden]) .asm-detail").textContent));
+      assert.equal(await field.innerText().then(text => text.replace(/\s+/g, " ")), "Variant Low cost");
+      // A project's page names the variant that each installed one has, and no other while the variant is changed.
+      const named = await page.evaluate(async ({us, demo, module}) => {
+        const tab = WaffleAssemblyUI.current(), box = document.querySelector(".asm-page:not([hidden]) .asm-detail"), seen = new Set(), row = () => [...box.querySelectorAll(".ui-row")].find(r => /Module 3/.test(r.textContent))?.textContent;
+        tab.switchVariant(demo); tab.choose({kind: "source", id: [...tab.state.model.sources.values()].find(s => s.project.id === module).id});
+        while (!/Base design/.test(row())) await new Promise(r => setTimeout(r, 20));
+        const watch = new MutationObserver(() => seen.add(row())); watch.observe(box, {childList: true, subtree: true});
+        tab.switchVariant(us);
+        while (!/Lite/.test(row())) await new Promise(r => setTimeout(r, 20));
+        watch.disconnect();
+        return [...seen];
+      }, {us: nested.ids.us, demo: nested.ids.demo, module: nested.module.id});
+      assert.ok(named.length && !named.some(text => /Base design/.test(text)), JSON.stringify(named));
     }
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check

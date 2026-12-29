@@ -407,9 +407,10 @@ globalThis.WaffleAssemblyDialogs = (() => {
     return changed;
   }
 
-  // Saving writes back all that the dialog read, so it is refused once the rows are no longer what it was opened on. (See WaffleProjectSession.holdValue.)
-  function held(tab, name, mine) {
-    const same = PS.holdValue(() => { const p = tab.host.project(); return Object.keys(p).filter(k => mine(k, p[k])).map(k => [k, p[k]]); });
+  // Saving writes back what the dialog read, so it is refused once that is another. read(project): all that the dialog decides by, also what it
+  // only shows. (See WaffleProjectSession.holdValue.)
+  function held(tab, name, read) {
+    const same = PS.holdValue(() => read(tab.host.project()));
     return () => { if (!same()) throw Error(t("assembly.dlg.changed", {name})); };
   }
 
@@ -479,7 +480,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       return bad.length ? [K.notice({tone: bad.some(f => /^(?:error|fatal)$/i.test(f.severity || "")) ? "danger" : "warning", text: bad[0].text})] : [];
     };
     // The wires as the worker has them. What was drawn before stays until they are there.
-    void tab.reader.ask("assembly.preview", {product: tab.given(), variant: tab.state.variant?.id ?? null, edits: buildConnectEdits(tab, draft)}, {signal: tab.signal}).then(({wires = [], cables = [], findings = []}) => {
+    void tab.reader.ask("assembly.preview", {product: tab.given(), variant: draft.variant?.id ?? null, edits: buildConnectEdits(tab, draft)}, {signal: tab.signal}).then(({wires = [], cables = [], findings = []}) => {
       if (seq !== previewCtl.seq || tab.signal.aborted) return;
       const order = (cables[0]?.plugs || []).map(p => p.end), told = notices(findings), faults = new Set();
       for (const f of findings) if (["cable-wiring", "supply", "role-mismatch", "cable-changed"].includes(f.kind)) for (const v of f.values || []) if (Number.isInteger(v)) faults.add(v);
@@ -639,7 +640,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     }})] : [];
     // Several connections may use one cable: a change is for this one, unless all are meant. Another kind is always another cable.
     const shared = !others.length || draft.kind !== draft.cable.kind ? [] : [
-      K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", draft.only ? t("assembly.dlg.change_variant", {name: tab.state.variant.name}) : t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all")]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paint(); }})),
+      K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", draft.only ? t("assembly.dlg.change_variant", {name: draft.variant.name}) : t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all")]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paint(); }})),
       K.statusLine(t("assembly.dlg.used_by", {list: [draft.here, ...others].join(", ")}))
     ];
     const sections = [
@@ -656,7 +657,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   // The edits that make the product as the dialog says. row: the connection or the installed cable that is changed, which stays the same row.
   function buildConnectEdits(tab, draft) {
-    const {model, variant} = tab.state, {row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
+    const {model} = tab.state, {variant, row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
     const name = draft.name.trim() || endsOf(draft).slice(0, 2).map(on => model.instances.get(on[0])?.name || t("assembly.dlg.board")).join(" to ");
     const forVariant = values => ({op: "choose", id: row.id, variant: variant.id, values});
     if (isMate(kind)) {
@@ -698,22 +699,24 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const row = id === null ? null : model.mates.get(id) ?? model.runs.get(id);
     if (row === undefined) throw Error(t("assembly.dlg.choose_conn_first"));
     const at = variant?.id ?? null, mate = row?.type === "mate" ? Rows.settled(row, at) : null, run = row?.type === "run" ? row : null, cable = run && model.cables.get(Rows.settled(run, at).cable) || null;
+    // The other places that use the cable, for which a change of it counts too.
+    const uses = p => cable ? Rows.elsewhere(S.read(p), cable.id, run.id, at, G.Waffle.variants.list(p).map(v => v.id)) : [];
     const variants = tab.state.productVariants, nameIn = (r, v) => v === null ? r.name : t("assembly.dlg.use_in", {name: r.name, variant: variants.find(x => x.id === v).name});
     const start = k => [instances[k].id, boardInterfaces(tab, instances[k].id)[0]?.id || ""], fresh = k => ({on: start(k), end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: k * 60}});
     const plugs = cable ? cable.ends.map(end => ({on: [...(run.plugs.find(p => p.id === end.id)?.on ?? ["", ""])], end: {...end}})) : run ? run.plugs.map(p => ({on: [...p.on], end: {id: p.id}})) : [];
     while (plugs.length < 2) plugs.push(fresh(plugs.length));
     const draft = {
-      row, cable,
+      row, cable, variant,
       // With a variant active the cable or the lead is changed for that variant only.
       only: at !== null && !!(cable || mate?.harness),
-      others: cable ? Rows.elsewhere(model, cable.id, run.id, at, variants.map(v => v.id)).map(u => nameIn(u.row, u.variant)) : [], here: row && nameIn(row, at),
+      others: uses(tab.host.project()).map(u => nameIn(u.row, u.variant)), here: row && nameIn(row, at),
       kind: run ? cable?.kind || "ribbon" : mate?.harness ? "wires" : "touching", name: row?.name || "",
       from: mate ? [...mate.from] : start(0), to: mate ? [...mate.to] : start(1), pins: mate ? mate.pins.map(p => ({...p})) : [], partIsBoard: mate?.partIsBoard || "",
       harness: mate?.harness ? G.Waffle.clone(mate.harness) : null,
       activePlug: 0, plugs, cableName: cable?.name || "", supply: cable?.supply || "parts", wires: cable?.wires ? G.Waffle.clone(cable.wires) : [], led: null
     };
     draft.own = draft.others.length > 0;
-    const unchanged = held(tab, row?.name, k => k === "assembly." + row?.id || k === "assembly." + cable?.id);
+    const unchanged = held(tab, row?.name, p => row && [G.Waffle.variants.current(p)?.id, p["assembly." + row.id], p["assembly." + cable?.id], uses(p).map(u => [u.row.id, u.variant])]);
     const pair = how => { draft.pins = pinsFrom(tab, draft, how(tab, [draft.from, draft.to])); };
     if (!row) pair(pairsByName);
 
@@ -828,7 +831,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
   async function jointStatement(tab, instId, faceId) {
     const board = tab.state.boards.find(b => b.instance === instId);
     const face = boardInterfaces(tab, instId).find(f => f.id === faceId), {project, pcb} = tab.state.model.sources.get(tab.state.model.instances.get(instId).source);
-    const unchanged = held(tab, face?.name || t("assembly.dlg.connector"), (k, row) => k.startsWith("interface.") && row?.project === project.id && row.pcb === pcb);
+    const unchanged = held(tab, face?.name || t("assembly.dlg.connector"), p => [p["assembly." + p["assembly." + instId]?.source], Object.entries(p).filter(([k, row]) => k.startsWith("interface.") && row?.project === project.id && row.pcb === pcb)]);
     let stored = board?.joints?.[faceId] || null;
     if (!stored && typeof tab.reader?.ask === "function") {
       try {
@@ -871,6 +874,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const {model, boards} = tab.state, src = model.sources.get(sourceId);
     if (!src) throw Error(t("assembly.dlg.choose_board_update"));
     const insts = [...model.instances.values()].filter(i => i.source === src.id).sort(byName);
+    const unchanged = held(tab, src.name, p => Object.entries(p).filter(([k, row]) => k === "assembly." + src.id || row?.source === src.id));
     const key = boards.find(b => insts.some(i => i.id === b.instance))?.child || G.WaffleAssemblyTree.keyOf(src);
     const revs = (await tab.reader.ask("assembly.choices", {key}, {signal: tab.signal})).revisions || [];
     let targetRev = revs.filter(r => r.status === "released").at(-1) || "working";
@@ -912,6 +916,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       paint();
     }
     async function applyUpdate(subset) {
+      unchanged();
       const revArg = targetRev === "working" ? "working" : {id: targetRev.id, root: targetRev.root, letter: targetRev.letter};
       changed = await tab.apply([{op: "update_revision", source: src.id, revision: revArg, ...(subset ? {instances: subset} : {})}]);
       return changed;
@@ -1090,13 +1095,14 @@ globalThis.WaffleAssemblyDialogs = (() => {
       }).done;
       return changed;
     }
-    const key = boards.find(b => model.instances.get(b.instance)?.source === src.id)?.child || G.WaffleAssemblyTree.keyOf(src);
+    const key = boards.find(b => model.instances.get(b.instance)?.source === src.id)?.child || G.WaffleAssemblyTree.keyOf(src), unchanged = held(tab, src.name, p => p["assembly." + src.id]);
     const pads = padPicker(await tab.reader.ask("assembly.contacts", {key, revision: src.revision, pcb: src.pcb, variant: null}, {signal: tab.signal}));
     let ifaceName = "Edge", changed = false;
     await G.WaffleShell.dialog({
       title: t("assembly.dlg.contacts") + " · " + src.name, size: "large", labelWidth: 120,
       body: [K.section(t("assembly.dlg.product_contacts"), {}, K.propRow(t("assembly.dlg.iface_name"), K.field({value: ifaceName, label: t("assembly.dlg.iface_name"), onInput: v => { ifaceName = v; }})), ...pads.els)],
       actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.save"), role: "primary", run: d => runChecked(d, async () => {
+        unchanged();
         changed = await tab.apply([{op: "publish", name: ifaceName.trim() || "Edge", pcb: src.pcb, project: src.project.id, contacts: pads.take()}]);
         return changed;
       })}]

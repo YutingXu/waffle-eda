@@ -688,7 +688,7 @@ globalThis.WaffleAssemblyCable = (() => {
         return Object.keys(kept).length ? [[v, kept]] : [];
       });
       const title = name ?? replaced?.name ?? next.map(p => onBoard(draft, p.on).name).join(" to ");
-      draft.put("assembly", {type: "run", name: title.slice(0, 160), cable: key, plugs: next, ...(want?.length && {want}), ...(old?.info && {info: old.info}), ...(replaced && !old ? fitted(replaced) : {...(old?.installed === false && {installed: false}), ...(choices.length && {choices: Object.fromEntries(choices)})})}, which);
+      draft.put("assembly", {type: "run", name: title.slice(0, 160), cable: key, plugs: next, ...(want?.length && {want}), ...(replaced?.info && {info: replaced.info}), ...(replaced && !old ? fitted(replaced) : {...(old?.installed === false && {installed: false}), ...(choices.length && {choices: Object.fromEntries(choices)})})}, which);
       if (old && plain(cable)) draft.sweep(cablesOf(old));
       return which === undefined ? "connect with cable" : "change " + title;
     },

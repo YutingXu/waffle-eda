@@ -225,6 +225,15 @@ globalThis.WaffleAssemblyView = (() => {
   const mateOf = ({state: {model, variant}}, id) => model.mates.has(id) ? Rows.settled(model.mates.get(id), variant?.id ?? null) : null;
   const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
 
+  // The variant that an installed board or product has, as the active variant has it. Its name is in the report: there is none until that is
+  // read, and "Not known" when the child could not be.
+  function variantName({state: {model, variant, report}}, path) {
+    const row = model.instances.get(path), node = report?.tree?.find(n => n.path === path), id = row ? Rows.settled(row, variant?.id ?? null).variant : node?.variant && node.variant.id;
+    if (id === null) return t("assembly.base_design");
+    if (node?.installed === false) return t("assembly.not_installed");
+    return node?.variant?.id === id ? node?.variant?.name ?? t("assembly.not_known") : "";
+  }
+
   function cableText(cable) {
     if (!cable) return t("assembly.cable");
     const kind = cable.kind === "ffc" ? t("assembly.ffc") : cable.kind === "table" ? t("assembly.table_cable") : t("assembly.ribbon");
@@ -743,7 +752,7 @@ globalThis.WaffleAssemblyView = (() => {
     ].filter(Boolean);
     const left = K.section(src.name, {actions: acts}, K.propRow(t("assembly.detail.revision"), revLabel(src.revision)), K.propRow(t("assembly.detail.project"), src.project.path || src.project.id), K.propRow(t("assembly.detail.supply"), supplySel));
     const instRows = mine.map(i => {
-      const r = K.row({title: i.name, icon: src.pcb === null ? "project" : "board", meta: metaOf(tab.state.report?.tree?.find(n => n.path === i.id)?.variant?.name || t("assembly.base_design"))});
+      const r = K.row({title: i.name, icon: src.pcb === null ? "project" : "board", meta: metaOf(variantName(tab, i.id))});
       r.dataset.key = "src-inst:" + i.id;
       r.addEventListener("click", () => tab.choose({kind: "instance", id: i.id}));
       return r;
@@ -763,7 +772,7 @@ globalThis.WaffleAssemblyView = (() => {
     if (deep) {
       const decider = node?.by?.name || t("assembly.detail.product");
       return [K.section(name, {}, K.notice({tone: "info", text: t("assembly.decides", {name: decider}), actions: [K.button(t("assembly.open_name", {name: decider}), {size: "sm", run: () => tab.openChild({name: decider, project: {id: node?.by?.project || node?.project}})})]}),
-        K.propRow(t("assembly.detail.board"), (node?.title || name) + " " + revLabel(node?.revision)), K.propRow(t("assembly.variant"), node?.variant?.name || t("assembly.base_design")))];
+        K.propRow(t("assembly.detail.board"), (node?.title || name) + " " + revLabel(node?.revision)), K.propRow(t("assembly.variant"), variantName(tab, path)))];
     }
     if (!installed && variant) {
       const whyBox = K.el("div"); whyBox.append(K.statusLine(t("assembly.detail.checking_why")));
@@ -795,7 +804,7 @@ globalThis.WaffleAssemblyView = (() => {
     const cKey = sourceCacheKey(src);
     if (src && !uiState.choiceCache.has(cKey)) void loadSourceChoices(src, board?.child);
     const vList = uiState.choiceCache.get(cKey)?.variants || board?.variants || [];
-    let variantCtrl = node?.variant?.name || t("assembly.base_design");
+    let variantCtrl = variantName(tab, path);
     if (vList.length) {
       if (variant) {
         const stored = inst.choices && Object.hasOwn(inst.choices, variant.id) ? inst.choices[variant.id] : null;

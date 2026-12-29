@@ -358,12 +358,13 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   const e = abc(), [clip_] = e.edit({op: "add_part", name: "Clip", part: {comment: "Clip", mpn: "C-1"}, on: e.run}).keys, bare = globalThis.WaffleVariants.create(e.p, {name: "Bare"}).id;
   e.edit({op: "remove", id: e.id("C")});
   e.edit({op: "choose", id: e.run, variant: bare, values: {installed: false}});
+  e.edit({op: "set", id: e.run, values: {info: {more: 1}}});
   const joined_ = {id: e.run, from: e.on("A"), to: e.on("B")}, lead = copy(e.p);
   S.edit(lead, {op: "connect", ...joined_, harness: {name: "Lead", parts: []}}, e.children);
-  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.made], lead[clip_].on], ["mate", "W1", {[bare]: {installed: false}}, undefined, e.run]);
+  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.run].info, lead["assembly." + e.made], lead[clip_].on], ["mate", "W1", {[bare]: {installed: false}}, {more: 1}, undefined, e.run]);
   assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /^Dropped from W1, .*: the lead of the base design, the installation choice of Bare\.$/);
   S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "ribbon"}, plugs: [{on: e.on("A")}, {on: e.on("B")}]}, e.children);
-  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, S.read(lead).cables.size], ["run", "W1", {[bare]: {installed: false}}, 1]);
+  assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.run].info, S.read(lead).cables.size], ["run", "W1", {[bare]: {installed: false}}, {more: 1}, 1]);
   const {plugs: at_} = lead["assembly." + e.run];
   S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "table", ends: at_.map(p => ({id: p.id})), wires: [Object.fromEntries(at_.map(p => [p.id, "1"]))]}, plugs: at_}, e.children);
   assert.deepEqual([...S.read(lead).cables.values()].map(r => r.kind), ["table"]);

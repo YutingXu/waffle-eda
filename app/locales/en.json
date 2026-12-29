@@ -411,6 +411,7 @@
   "assembly.rel.build_total": "{products}, {orders}",
   "assembly.rel.cancel": "Cancel",
   "assembly.rel.changed": "Changed",
+  "assembly.rel.changed_since": "This product changed while this window was open. Open it again.",
   "assembly.rel.check_again": "Check again",
   "assembly.rel.checking": "Checking…",
   "assembly.rel.checks": "Checks",
