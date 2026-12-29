@@ -103,7 +103,7 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
     await test("a deleted layout stays deleted when the other window changes something", async () => {
       const layouts = page => page.evaluate(() => Object.keys(WafflePrefs.get("workbench.layouts") || {}).join());
       await A.evaluate(() => { const l = WafflePrefs.get("workbench.layout") || {}; WafflePrefs.set("workbench.layouts", {one: l, two: l}); }); await A.waitForTimeout(1300); await A.evaluate(() => WaffleNavHost.act("layout-manage"));
-      await A.getByRole("button", {name: "Delete one"}).click(); await A.waitForTimeout(100); await B.evaluate(() => WafflePrefs.set("pcb.snapRadius", 9)); await A.waitForTimeout(200);
+      await A.getByRole("button", {name: "Delete one"}).click(); await A.getByRole("button", {name: "Delete", exact: true}).click(); await A.waitForTimeout(100); await B.evaluate(() => WafflePrefs.set("pcb.snapRadius", 9)); await A.waitForTimeout(200);
       for (const page of [A, B]) assert.equal(await layouts(page), "two"); await A.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close()));
     });
     await test("each window keeps its own layout for boards and for sheets", async () => {

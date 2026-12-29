@@ -111,7 +111,7 @@ async function dnp(page) {
   assert.equal(await toggle.count(), 1, "the DNP control is a labelled checkbox");
   const description = await toggle.evaluate(n => document.getElementById(n.getAttribute("aria-describedby"))?.textContent || "");
   assert.match(description, /do not populate/i, "the DNP control describes what DNP means");
-  assert.match(description, /Not Fitted/, "the description names the variant model");
+  assert.match(description, /Not fitted/, "the description names the variant model");
   assert.equal(await dialog.getByRole("button", {name: "DNP", exact: true}).count(), 0, "no unexplained DNP button");
   assert.equal(await dialog.getByRole("button", {name: "Columns", exact: true}).count(), 0, "no Columns button: the chooser is a side panel");
   const before = await lineCount(page);
