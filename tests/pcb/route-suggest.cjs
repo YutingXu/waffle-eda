@@ -774,6 +774,300 @@ test("pair suggestions reject via transitions that violate partner-net via rules
   const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
   assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
 });
+
+test("lazy single-layer rasterization and direct-connector fast path cut stampCells while preserving legality and habits", () => {
+  // 1. Unobstructed connection hits direct-connector fast path with 0 stampCells calls.
+  const clear = board();
+  const rDirect = E.suggest(clear.d, clear.defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", alternatives: false, shove: false});
+  assert.ok(rDirect.ok, rDirect.reason);
+  assert.equal(rDirect.stats.fastDirect, true, "unobstructed connection uses direct-connector fast path");
+  assert.equal(rDirect.stats.stampCalls, 0, "direct fast path performs 0 stampCells calls");
+  assert.ok(legal(clear.d, clear.defs, rDirect.alternatives[0], "SIG"));
+  assert.deepEqual(rDirect.alternatives[0].layers, ["Top"]);
+
+  // 2. Direct fast path respects habit layer bias and exitAxis preference.
+  const botBias = {layers: {Top: 0, Bottom: 1}, dirs: {Bottom: "h", Top: "v"}};
+  const rBot = E.suggest(clear.d, clear.defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", alternatives: false, shove: false, bias: botBias});
+  assert.ok(rBot.ok);
+  assert.deepEqual(rBot.alternatives[0].layers, ["Bottom"], "direct fast path picks habit-preferred Bottom");
+  assert.equal(rBot.stats.stampCalls, 0);
+  // Cross-axis exitAxis penalty prevents direct fast path from skipping a cheaper exit search.
+  const rExit = E.suggest(clear.d, clear.defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", alternatives: false, shove: false, bias: {exitAxis: [0, 1]}});
+  assert.ok(rExit.ok && legal(clear.d, clear.defs, rExit.alternatives[0], "SIG"));
+  assert.equal(rExit.stats.fastDirect, false, "direct fast path defers to grid search when exitAxis penalizes direct line");
+
+  // 3. SMD connection with a small obstacle (detour < 2*viaCost) stamps only 1 layer before onFirst.
+  const smd = board({layer: "Top", items: [{id: "blk", kind: "track", layer: "Top", width: 0.3, net: "GND", points: [[20, 14], [20, 16]]}]});
+  let firstStats = null;
+  const rSmd = E.suggest(smd.d, smd.defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", alternatives: true, shove: false}, {
+    onFirst: r => { firstStats = r.stats; }
+  });
+  assert.ok(rSmd.ok && firstStats, "first ghost emitted via onFirst");
+  assert.equal(firstStats.fastDirect, false, "blocked direct connector uses grid search");
+  assert.equal(firstStats.stampCalls, 1, "first ghost stamps only the single routed layer (1 call vs 4 eager)");
+  assert.ok(legal(smd.d, smd.defs, rSmd.alternatives[0], "SIG"));
+  assert.equal(rSmd.alternatives[0].viaCount, 0);
+  // Full multi-layer alternatives still complete after onFirst.
+  assert.ok(rSmd.alternatives.length >= 1 && rSmd.alternatives.every(a => legal(smd.d, smd.defs, a, "SIG")));
+});
+
+test("worker pre-warms on Route tool idle and canvas hover while respecting Efficiency, cancel, and suggestOn=start", async () => {
+  const {d, defs} = board();
+  let curTool = "select", efficient = false;
+  const listeners = new Map(), workers = [], idleQueue = [];
+  let idleSeq = 0;
+  const emit = (ev, detail) => (listeners.get(ev) || []).forEach(fn => fn(detail));
+  const h = {
+    canvas: () => CANVAS, setTool(t) { curTool = t; emit("tool", t); }, doc: () => d, defs: () => defs,
+    project: () => ({name: "WarmTest", documents: [d], library: []}), tool: () => curTool, revision: () => 1,
+    view: () => ({scale: () => 20}), connections: () => ({airwires: wiresOf(d)()}), readConnections: async () => ({airwires: wiresOf(d)()}),
+    activeLayer: () => "Top", units: () => "mm", edit(fn) { fn(); }, info() {}, redrawOverlay() {},
+    on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
+  };
+  const priorWorker = globalThis.Worker, priorIdle = globalThis.WaffleIdle, priorPower = globalThis.WafflePower, priorPref = globalThis.WafflePref;
+  globalThis.WaffleNavHost = h;
+  globalThis.WafflePower = {visible: () => true, efficient: () => efficient, onChange: () => () => {}};
+  globalThis.WaffleIdle = {
+    idle(fn) { const id = ++idleSeq; idleQueue.push({id, fn, cancelled: false}); return id; },
+    cancel(id) { const e = idleQueue.find(x => x.id === id); if (e) e.cancelled = true; },
+    afterFrame: fn => setTimeout(fn, 0)
+  };
+  globalThis.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage(m) { if (m.type === "ping") this.pinged = true; }
+    terminate() { this.stopped = true; }
+  };
+  try {
+    RS.stopWorker();
+    RS._state.installed = false;
+    RS.install();
+    assert.equal(workers.length, 0, "install does not start a worker");
+    // Switching to route then leaving before idle cancels warm-up.
+    h.setTool("route");
+    assert.equal(idleQueue.length, 1, "switching to Route schedules an idle warm-up");
+    h.setTool("select");
+    assert.equal(idleQueue[0].cancelled, true, "leaving Route cancels pending warm-up");
+    for (const e of idleQueue) if (!e.cancelled) e.fn();
+    assert.equal(workers.length, 0, "cancelled warm-up starts no worker");
+
+    // Efficiency suppresses idle warm-up and hover warm-up.
+    efficient = true;
+    h.setTool("route");
+    RS.probe([1, 1]);
+    for (const e of idleQueue) if (!e.cancelled) e.fn();
+    assert.equal(workers.length, 0, "Efficiency starts no warm-up worker");
+
+    // Normal power + Route tool warms on idle before any airwire hover.
+    efficient = false;
+    h.setTool("select");
+    h.setTool("route");
+    const lastIdle = idleQueue.at(-1);
+    assert.ok(lastIdle && !lastIdle.cancelled);
+    lastIdle.fn();
+    assert.equal(workers.length, 1, "Route tool idle pre-warms the worker");
+    assert.equal(workers[0].pinged, true);
+
+    // Stop worker: bare canvas hover with suggestOn="start" does not warm; hover mode does warm before hitting a wire.
+    RS.stopWorker();
+    globalThis.WafflePref = {get: k => k === "routing.suggestOn" ? "start" : undefined};
+    RS.probe([1, 1]); // far from airwire at y=15
+    assert.equal(workers.length, 1, "suggestOn=start does not speculatively warm on hover");
+    delete globalThis.WafflePref;
+    RS.probe([1, 1]); // far from airwire at y=15
+    assert.equal(workers.length, 2, "canvas pointer move with Route tool warms worker before reaching airwire");
+
+    // Cold-start lazy load: install() called when host.tool() is ALREADY "route" schedules idle warm-up after settle,
+    // and respects routing.suggest=false and Efficiency mode.
+    RS.stopWorker();
+    idleQueue.length = 0;
+    curTool = "route";
+    globalThis.WafflePref = {get: k => k === "routing.suggest" ? false : undefined};
+    RS._state.installed = false; RS.install();
+    await sleep(75);
+    assert.equal(idleQueue.length, 0, "disabled routing.suggest does not warm on cold-start install");
+    delete globalThis.WafflePref;
+
+    efficient = true;
+    RS._state.installed = false; RS.install();
+    await sleep(75);
+    assert.equal(idleQueue.length, 0, "Efficiency mode does not warm on cold-start install");
+
+    efficient = false;
+    RS._state.installed = false; RS.install();
+    assert.equal(workers.length, 2, "cold-start install does not synchronously start a worker");
+    await until(() => idleQueue.length === 1);
+    assert.equal(idleQueue[0].cancelled, false, "cold-start install when already in Route tool queues WaffleIdle warm-up");
+    idleQueue[0].fn();
+    assert.equal(workers.length, 3, "idle callback warms worker for cold-start Route tool activation");
+    assert.equal(workers[2].pinged, true);
+
+    // If build() throws after startWorker() creates a fresh worker in send(), idleStop is still armed.
+    RS.stopWorker();
+    const origDefs = h.defs;
+    let defsThrows = false;
+    h.defs = () => { if (defsThrows) throw new Error("boom"); return origDefs(); };
+    const prevWarn = console.warn;
+    console.warn = () => {};
+    try {
+      RS._state.key = "";
+      RS.probe([12, 15]);
+      RS.stopWorker(); // drop warmed worker so send() itself calls startWorker()
+      const beforeW = workers.length;
+      defsThrows = true;
+      await sleep(30);
+      assert.equal(workers.length, beforeW + 1, "send() created a fresh worker before build() threw");
+      assert.ok(RS._state.worker && RS._state.idleStop, "freshly started worker keeps idleStop armed even when build() throws");
+    } finally {
+      console.warn = prevWarn;
+      h.defs = origDefs;
+    }
+  } finally {
+    RS.probe(null); RS.stopWorker(); RS._state.installed = false;
+    delete globalThis.WaffleNavHost;
+    if (priorPower) globalThis.WafflePower = priorPower; else delete globalThis.WafflePower;
+    if (priorIdle) globalThis.WaffleIdle = priorIdle; else delete globalThis.WaffleIdle;
+    if (priorWorker) globalThis.Worker = priorWorker; else delete globalThis.Worker;
+    if (priorPref) globalThis.WafflePref = priorPref; else delete globalThis.WafflePref;
+  }
+});
+
+test("diffPairMap cache invalidates on rule edit, undo, and document switch matching uncached lookup", () => {
+  const mkPairBoard = (name, withPair) => {
+    const d = A.sheet("pcb", name); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    d.items.push(
+      {id: "p1", kind: "pad", x: 5, y: 14.6, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net: "D_P"},
+      {id: "n1", kind: "pad", x: 5, y: 15.4, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net: "D_N"},
+      {id: "p2", kind: "pad", x: 35, y: 14.6, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net: "D_P"},
+      {id: "n2", kind: "pad", x: 35, y: 15.4, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net: "D_N"}
+    );
+    if (withPair) {
+      const rs = WaffleRules.create();
+      rs.diffPairs = [{name: "DP0", positive: "D_P", negative: "D_N"}];
+      d.rules = rs;
+    }
+    return d;
+  };
+  let doc = mkPairBoard("PairA", false), rev = 0;
+  let project = {name: "PairPrj", documents: [doc], library: []};
+  const defs = new Map(), listeners = new Map();
+  const emit = ev => (listeners.get(ev) || []).forEach(fn => fn());
+  const wires = () => [
+    {net: "D_P", from: [5, 14.6], to: [35, 14.6]},
+    {net: "D_N", from: [5, 15.4], to: [35, 15.4]}
+  ];
+  const h = {
+    canvas: () => CANVAS, setTool() {}, doc: () => doc, defs: () => defs,
+    project: () => project, tool: () => "route", revision: () => rev,
+    view: () => ({scale: () => 20}), connections: () => ({airwires: wires()}), readConnections: async () => ({airwires: wires()}),
+    activeLayer: () => "Top", units: () => "mm", edit(fn) { fn(); rev++; emit("change"); }, info() {}, redrawOverlay() {},
+    on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
+  };
+  const prevHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = h;
+  try {
+    RS._state.installed = false; RS._state.aw = null; RS._state.pairIndex = null;
+    RS.install();
+    const q = {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top"};
+    assert.equal(RS._build(q).query.pair, null, "no diff pair before rule added");
+    // Add diff pair rule via edit (bumps revision).
+    h.edit(() => {
+      const rs = WaffleRules.create();
+      rs.diffPairs = [{name: "DP0", positive: "D_P", negative: "D_N"}];
+      WaffleRules.store(doc, project, rs);
+    });
+    const afterAdd = RS._build(q).query.pair;
+    assert.ok(afterAdd && afterAdd.partner === "D_N", "cache refreshes after rule edit");
+    assert.equal(WaffleRules.diffPairs(doc, {project}).length, 1, "matches uncached WaffleRules.diffPairs");
+    // Undo rule removal (reverts rules, bumps revision).
+    h.edit(() => { const rs = WaffleRules.create(); rs.diffPairs = []; WaffleRules.store(doc, project, rs); });
+    assert.equal(RS._build(q).query.pair, null, "cache invalidates on undo");
+    assert.equal(WaffleRules.diffPairs(doc, {project}).length, 0, "undo matches uncached WaffleRules.diffPairs");
+    // Document switch to another board with a diff pair invalidates cache even at same revision.
+    doc = mkPairBoard("PairB", false);
+    project = {name: "PairPrj2", documents: [doc], library: []};
+    { const rs = WaffleRules.create(); rs.diffPairs = [{name: "DP0", positive: "D_P", negative: "D_N"}]; WaffleRules.store(doc, project, rs); }
+    emit("document");
+    const afterSwitch = RS._build(q).query.pair;
+    assert.ok(afterSwitch && afterSwitch.partner === "D_N", "cache invalidates on document switch");
+    assert.equal(WaffleRules.diffPairs(doc, {project}).length, 1, "document switch matches uncached WaffleRules.diffPairs");
+    // Stubbed WaffleRules with diffPairs but without stored still resolves diff pairs cleanly.
+    const origRules = globalThis.WaffleRules;
+    RS._state.pairIndex = null;
+    globalThis.WaffleRules = {diffPairs: () => [{name: "DP_STUB", positive: "D_P", negative: "D_N"}]};
+    try {
+      const stubPair = RS._build(q).query.pair;
+      assert.ok(stubPair && stubPair.partner === "D_N", "diffPairMap works when WaffleRules.stored is absent");
+    } finally {
+      globalThis.WaffleRules = origRules;
+    }
+  } finally {
+    RS.probe(null); RS.stopWorker(); RS._state.installed = false; RS._state.pairIndex = null; RS._state.aw = null;
+    if (prevHost) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
+  }
+});
+
+test("worker MessageChannel trigger drains back-to-back messages latest-wins and skips board rebuild on same revision", async () => {
+  const vm = require("node:vm"), dir = path.join(__dirname, "../../app/packages/pcb-routing");
+  class FakeChannel {
+    constructor() {
+      this.port1 = {onmessage: null};
+      this.port2 = {postMessage: () => setTimeout(() => this.port1.onmessage?.({data: 0}), 0)};
+    }
+  }
+  const scope = vm.createContext({TextDecoder, TextEncoder, console, setTimeout, clearTimeout, MessageChannel: FakeChannel});
+  scope.self = scope;
+  scope.importScripts = (...names) => { for (const name of names) { const filename = path.resolve(dir, name); vm.runInContext(fs.readFileSync(filename, "utf8"), scope, {filename}); } };
+  scope.importScripts("route-suggest-worker.js");
+  const replies = [];
+  scope.postMessage = reply => replies.push(structuredClone(reply));
+  scope.onmessage({data: {type: "ping"}});
+  assert.ok(replies.some(r => r.type === "ready"), "worker answers ping ready");
+
+  const {d, defs} = board({wall: true});
+  const {items, ...boardMeta} = d;
+  const q1 = {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs: 60, alternatives: false, shove: false};
+  scope.onmessage({data: {type: "suggest", id: 1, board: boardMeta, items, defs: [], defIds: [], query: q1, options: {}}});
+  scope.onmessage({data: {type: "suggest", id: 2, board: null, items, defs: [], defIds: [], query: q1, options: {}}});
+  await until(() => replies.some(r => r.id === 2 && !r.partial));
+  assert.deepEqual(replies.find(r => r.id === 1), {type: "result", id: 1, stale: true}, "older queued query dropped stale");
+  assert.equal(replies.find(r => r.id === 2 && !r.partial)?.result?.ok, true, "newest query completes legally");
+
+  // Same-revision second hover skips rebuilding boardPayload (WaffleCopper.regions not called again).
+  const origCopper = globalThis.WaffleCopper;
+  let regionCalls = 0;
+  d.pcbDrawing = {pours: []};
+  globalThis.WaffleCopper = {...origCopper, regions: (...a) => { regionCalls++; return origCopper.regions(...a); }};
+  const priorWorker = globalThis.Worker, priorPower = globalThis.WafflePower;
+  const h = fakeHost(d, defs, wiresOf(d));
+  const prj = h.project();
+  h.project = () => prj;
+  const posts = [];
+  globalThis.WaffleNavHost = h;
+  globalThis.WafflePower = {visible: () => true, efficient: () => false, onChange: () => () => {}};
+  globalThis.Worker = class {
+    postMessage(m) {
+      if (m.type === "ping") this.onmessage?.({data: {type: "ready"}});
+      else { posts.push(m); this.onmessage?.({data: {type: "result", id: m.id, result: {ok: true, alternatives: [{kind: "best", legs: [{layer: "Top", width: 0.25, points: [[5, 15], [35, 15]]}], vias: [], length: 30, viaCount: 0}]}}}); }
+    }
+    terminate() {}
+  };
+  try {
+    HB.reset(prj);
+    RS.stopWorker(); RS._state.installed = false; RS.install();
+    RS.probe([12, 15]); await until(() => posts.length === 1);
+    assert.equal(regionCalls, 1, "first hover builds boardPayload once");
+    assert.ok(posts[0].board !== null, "first hover sends board");
+    RS.probe(null); RS.probe([12, 15]); await until(() => posts.length === 2);
+    assert.equal(regionCalls, 1, "same-revision second hover skips boardPayload rebuild");
+    assert.equal(posts[1].board, null);
+  } finally {
+    globalThis.WaffleCopper = origCopper;
+    RS.probe(null); RS.stopWorker(); RS._state.installed = false;
+    delete globalThis.WaffleNavHost;
+    if (priorPower) globalThis.WafflePower = priorPower; else delete globalThis.WafflePower;
+    if (priorWorker) globalThis.Worker = priorWorker; else delete globalThis.Worker;
+  }
+});
 require("../support/async-suite.cjs")(async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }
