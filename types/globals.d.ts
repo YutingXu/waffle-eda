@@ -1028,7 +1028,7 @@ declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
-declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/folder-project-engine.js
+declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/shell/project-io-staging/folder-project-engine.js
 declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
 declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
 declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
@@ -1081,7 +1081,7 @@ declare var WaffleI18n: WaffleGen<"WaffleI18n">; // app/i18n.js
 declare var WaffleI18nCore: WaffleGen<"WaffleI18nCore">; // app/i18n-core.js
 declare var WaffleI18nDOM: WaffleGen<"WaffleI18nDOM">; // app/i18n-dom.js
 declare var WaffleIDF: WaffleGen<"WaffleIDF">; // app/mcad-idf.js
-declare var WaffleIdle: WaffleGen<"WaffleIdle">; // app/idle.js
+declare var WaffleIdle: WaffleGen<"WaffleIdle">; // app/shell/loader-workers/idle.js
 declare var WaffleIDX: WaffleGen<"WaffleIDX">; // app/mcad-idx.js
 declare var WaffleImpedance: WaffleGen<"WaffleImpedance">; // app/impedance.js
 declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/impedance-checks.js
@@ -1176,10 +1176,6 @@ declare var WaffleGeometryReceipts: {
     {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
   boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
     ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
-  boardItemGeometry(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
-    ((item: Item) => {bounds: import("../app/kernel/geometry/resolved-geometry").Bounds | null;
-      features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[];
-      bores: readonly {bore: import("../app/kernel/geometry/resolved-geometry").Bore; bounds: import("../app/kernel/geometry/resolved-geometry").Bounds}[]}) | null;
   ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
     owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
@@ -1256,7 +1252,7 @@ declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
 declare var WafflePourPaint: WaffleGen<"WafflePourPaint">; // app/shell/canvas-host/pour-paint.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
-declare var WafflePower: WaffleGen<"WafflePower">; // app/power.js
+declare var WafflePower: WaffleGen<"WafflePower">; // app/shell/loader-workers/power.js
 declare var WafflePref: WaffleGen<"WafflePref">; // app/theme.js
 declare var WafflePreferredValues: WaffleGen<"WafflePreferredValues">; // app/preferred-values.js
 declare var WafflePrefs: WaffleGen<"WafflePrefs">; // app/prefs.js

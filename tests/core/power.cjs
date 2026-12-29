@@ -97,6 +97,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
     delete require.cache[path]; require(path);
     const X = globalThis.WafflePower;
     globalThis.WafflePower = saved.G; setNavigator(saved.nav);
+    globalThis.WaffleKernelHost?.provide?.("power", saved.G ?? null);
     if (saved.pre === undefined) delete globalThis.__wafflePowerState; else globalThis.__wafflePowerState = saved.pre;
     return X;
   };

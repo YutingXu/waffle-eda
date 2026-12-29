@@ -50,6 +50,7 @@ require("../support/async-suite.cjs")(async () => {
     vm.runInContext(require("node:fs").readFileSync(source, "utf8"), realm);
     const native = realm.WaffleIdle, sample = diagnostics.startPerformance();
     assert.equal(native.native, true);
+    assert.equal(realm.WaffleKernelHost.get("idle"), native, "native requestIdleCallback branch provides WaffleKernelHost idle slot");
     native.cancel(native.idle(() => assert.fail("cancelled native callback ran")));
     const deadline = {didTimeout: false};
     const done = native.idle(d => { assert.equal(d, deadline); });

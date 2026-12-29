@@ -7,7 +7,7 @@ if (!globalThis.process?.versions?.node) return;
 const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
-for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "merge3", "collab-crdt", "pour-manager", "command-broker",
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "merge3", "pour-manager", "command-broker",
   "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit", "pcb-edit", "sch-author",
   "project-history-summary", "format-2-git", "window-workspace"])
   require(paths.appFile(name + ".js"));

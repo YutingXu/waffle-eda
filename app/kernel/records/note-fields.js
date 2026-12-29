@@ -505,7 +505,7 @@ globalThis.WaffleNoteFields = (() => {
     return out;
   }
   // The objects whose printed text shows a field, filed by the names they show (shownNames). Resolved geometry
-  // and the packed store each keep one, so both resolve the same objects again after an edit.
+  // keeps a cache so it resolves the same objects again after an edit.
   //   file(item, defs, doc)   file an object as it is now (again after each edit to it)
   //   drop(id)                an object gone
   //   dependents(items, every)  id -> object for the objects that show a field of these objects (both sides

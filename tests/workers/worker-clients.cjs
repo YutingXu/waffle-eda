@@ -236,10 +236,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(starts(from), 9); assert.equal(page.started.slice(from, from + 8).filter(w => w.alive).length, 7, "the seven beside it go on");
     for (const s of stops) s.abort(); assert.ok((await Promise.all(reads)).filter(r => r.cancelled).length === 9); await quiet("eleven Gerber files");
     // Two while saving energy, and all eight again as soon as that ends.
-    from = page.started.length; globalThis.WafflePower = {efficient: () => true}; faults = Array(9).fill(HANG);
+    from = page.started.length; globalThis.WafflePower = {efficient: () => true}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower); faults = Array(9).fill(HANG);
     const few = Array.from({length: 10}, () => new AbortController()), slow = few.map(({signal}) => ending(G.read({name: "Top.GTL", data: film(5)}, {signal})));
     await asked(() => open() === 2); await new Promise(give => wait(give, 50)); assert.equal(starts(from), 2);
-    delete globalThis.WafflePower; few[0].abort(); await asked(() => open() === 9); assert.equal(page.alive(), 8);
+    delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null); few[0].abort(); await asked(() => open() === 9); assert.equal(page.alive(), 8);
     for (const s of few) s.abort(); await Promise.all(slow); await quiet("saving energy");
   }
   { // One stop ends all of a load: the reads that waited start no worker for it. The next load has its places at once.

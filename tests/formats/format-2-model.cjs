@@ -890,6 +890,6 @@ async function main() {
     const conflictProof = await C.verify(conflictManifest, optRead(baseOptFiles));
     assert.equal(conflictProof.members.find(m => m.path === optModelPath)?.unavailable, undefined, "conflicting optional model byteLength verifies cleanly with proveModels: false");
   }
-  console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
+  console.log("format-2-model: owner, asset, release and closure checks passed");
 }
 require("../support/async-suite.cjs")(main);

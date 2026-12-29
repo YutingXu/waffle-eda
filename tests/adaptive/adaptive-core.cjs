@@ -1305,6 +1305,7 @@ async function main() {
     } finally {
       require.cache[adaptivePath] = savedCache;
       globalThis.WaffleAdaptive = savedGlobal;
+      globalThis.WaffleKernelHost?.provide?.("adaptive", savedGlobal ?? null);
     }
   });
 

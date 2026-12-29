@@ -794,7 +794,7 @@ async function waits() {
   visible = true;
   hear.get("change")({visible});
   delete globalThis.WaffleWorkerPool;
-  if (power) { globalThis.WafflePower = power; globalThis.WaffleKernelHost?.provide?.("power", power); } else { delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null); globalThis.WaffleKernelHost?.provide?.("power", null); }
+  if (power) { globalThis.WafflePower = power; globalThis.WaffleKernelHost?.provide?.("power", power); } else { delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null); }
   await until(settled, "nothing is left over when the window shows");
 }
 
@@ -1329,6 +1329,7 @@ async function run(cases = Object.keys(CASES)) {
       try { require("../../app/engine-core.js"); } catch { /* Optional WebAssembly engine. */ }
     }
     const original = mocked.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+    const savedPowerSlot = globalThis.WaffleKernelHost?.get?.("power") ?? null;
     try {
       await run();
       console.log("live-pours: " + name + " passed");
@@ -1344,6 +1345,7 @@ async function run(cases = Object.keys(CASES)) {
         if (original[i]) Object.defineProperty(globalThis, key, original[i]);
         else delete globalThis[key];
       });
+      globalThis.WaffleKernelHost?.provide?.("power", savedPowerSlot);
     }
   }
 }

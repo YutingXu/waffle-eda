@@ -44,8 +44,10 @@ globalThis.WaffleIdle = (() => {
       measured?.delete(id);
       return G.cancelIdleCallback?.(id);
     }
-    return Object.freeze({idle, cancel,
+    const api = Object.freeze({idle, cancel,
       afterFrame: fn => typeof raf === "function" ? raf.call(G, () => later(fn)) : later(fn), sampleFrame, cancelSample, native: true, slow});
+    WaffleKernelHost.provide("idle", api);
+    return api;
   }
   let busy = -Infinity, asked = -Infinity, seq = 0, timer = 0;
   const queue = new Map(), frames = new Set();   // id → {fn, due}; requested animation frames

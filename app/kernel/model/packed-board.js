@@ -2,7 +2,7 @@
 // WafflePackedBoard: a board's rows (its items) held as typed columns, for a mirror that keeps a whole
 // board. A row is read through a small view with the row's own field names, one view for the row's life,
 // so lists, Maps and === work on it as on the plain object. Every value reads back bit for bit, in the
-// row's key order (plain). Not WafflePackedStore, which holds what is derived from the items.
+// row's key order (plain).
 //
 // Tables. A row's shape is its kind, exact key order, the value type of each key, and whether every number of
 // it is on the grid (whole 1e-6 mm within Int32). A shape that MANY rows have gets a table for

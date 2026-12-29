@@ -1632,7 +1632,7 @@ globalThis.WaffleCanvas = (() => {
     function prepareGeometry(){
       const c=cache,pending=c?.preparation,idle=globalThis.WaffleKernelHost?.get?.("idle");
       if(preparing?.cache!==c || preparing?.pending!==pending)cancelPreparation();
-      if(preparing || !pending || last?.[0]!==c.doc || globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false)return;
+      if(preparing || !pending || !idle || last?.[0]!==c.doc || globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false)return;
       const job=preparing={cache:c,pending,id:null};
       job.id=idle.idle(deadline=>{
         if(preparing!==job)return;
