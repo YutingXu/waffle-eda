@@ -367,7 +367,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 :is(.ui-field-with) > :first-child {flex:1 1 auto;min-inline-size:0}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
-:is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0}
+:is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6)}
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
    cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
    carries the field's face and states (controls.css › disabled and read-only fields), so the input inside stays
@@ -425,7 +425,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* Every field in a settings row takes the row's 13 px text, also inside a number's box or a search field. */
 :is(.ui-settings-control) :is(select.ui-field,input.ui-field) {font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-segmented) {inline-size:100%;display:flex}
-:is(.ui-settings-control) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6);white-space:nowrap}
+:is(.ui-settings-control) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6)}
 :is(.ui-settings-control) > :is(.ui-stepper) {font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-stepper) input {font-size:var(--fs-13)}
 :is(.ui-settings-row)[data-modified]::after {

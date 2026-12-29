@@ -581,6 +581,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   background:var(--button);
   gap:var(--s-4);
   cursor:default;
+  white-space:nowrap; /* a word never breaks inside its segment */
 }
 :where(.ui-segment:not(:has(> *))):is(button) {display:inline-block;align-content:center}
 :where(.ui-segment) + :where(.ui-segment) {margin-inline-start:-1px}
