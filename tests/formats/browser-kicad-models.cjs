@@ -560,3 +560,10 @@ module.exports = async function kicadModels(browser) {
     console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off, multi-model replacement, in-flight folder switch, cross-alias replacement and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
 };
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"},
+    browser => module.exports(browser),
+    error => { console.error(error); process.exitCode = 1; });
+}

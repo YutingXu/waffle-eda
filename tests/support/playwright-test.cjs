@@ -17,7 +17,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function load() {
   const trace = [];
   const fakeContext = options => ({
-    options, scripts: [],
+    options, scripts: [], listeners: [],
+    on(event, listener) { this.listeners.push([event, listener]); },
     async addInitScript(script) { this.scripts.push(script); trace.push(["init"]); },
     pages: () => [],
   });
