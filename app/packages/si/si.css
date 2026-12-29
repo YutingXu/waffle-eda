@@ -10,7 +10,7 @@
 
 /* 2-pane Master-Detail workspace */
 /* The table of nets needs 590 px; in a narrower tool the detail gives way first. */
-.si-workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(244px,100cqi - 590px,336px);flex:1 1 0;min-height:0;overflow:hidden}
+.si-workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,100cqi - 590px,336px);flex:1 1 0;min-height:0;overflow:hidden}
 
 /* Left pane: tabbed results table */
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
@@ -36,7 +36,7 @@
 .si-step.si-antipad {stroke:var(--muted)}
 .si-step.si-nomodel {stroke:var(--err-mark);stroke-dasharray:3 2}
 
-.si-dialog {--ui-prop-label:120px}
+.si-detail {--ui-prop-label:72px}
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
 
