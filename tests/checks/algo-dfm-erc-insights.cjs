@@ -12,7 +12,7 @@ for (const m of [
   "model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text",
   "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
   "rules", "viastack", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb",
-  "mask-openings", "dfm", "dfa", "sch-objects", "erc", "findings", "cross-findings",
+  "mask-openings", "dfm", "dfa", "sch-objects", "erc", "findings", "cross-findings", "checks",
   "checks-cross", "net-intent", "net-intent-index", "insights", "insights-pcb", "insights-sch",
   "insights-intent", "undo-store"
 ]) require(appFile(m + ".js"));

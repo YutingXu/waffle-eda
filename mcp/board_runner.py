@@ -104,7 +104,7 @@ MODULES = ModuleTable({
     "sch-semantics": _app("kernel/model/sch-semantics", "kernel-host", "geometry"),
     "model": _app("kernel/model/model", "kernel-host", "uuid-v7", "revision-record", "layers", "copper", "packed-board", "sch-semantics"),
     "packed-board": _app("kernel/model/packed-board"),
-    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
+    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model", "spatial"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "body-models", "notebook", "calculations"),
