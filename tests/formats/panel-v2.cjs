@@ -105,6 +105,15 @@ const codes = c => c.items.map(i => i.code);
   const r = P.build(p, d, {date}); gerbersClean(r); assert.ok(!file(r, ".GBL")); assert.equal(r.model.layers.get("Top").filter(f => f.instance).length, 4);
   d.panel.cells = {"0,1": {mirror: true}};
   assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Clear Flipped for this board/);
+  // The boards and the frame between them are one sheet, whichever way the boards lie and with uneven films.
+  const four = S.preset(4); four.layers.find(l => l.type === "Solder Mask").thickness = .05;
+  const own = S.flexLayers(["Top", "Inner 1"], four.layers); own[0].thickness = .05;
+  b.stackup = S.normalize({...four, substacks: [{id: "one", name: "FPC 2L", flex: true, layers: own}], regions: b.stackup.regions});
+  for (const cells of [{}, {"0,0": {mirror: true}}, {"0,0": {mirror: true}, "0,1": {mirror: true}}]) {
+    d.panel.cells = cells;
+    const flat = P.flatten(p, d).doc, copper = WaffleRigidFlex.regionsResolved(flat, new Map()).regions.map(r => r.layers.filter(S.isCopper).map(l => l.z0.toFixed(4)).join());
+    assert.equal(new Set(copper).size, 1, JSON.stringify(cells) + ": " + copper);
+  }
 }
 
 // ---- boards of different build-up: the panel is made, with a warning ----
