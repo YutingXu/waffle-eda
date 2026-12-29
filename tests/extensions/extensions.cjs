@@ -914,6 +914,16 @@ const done=(async()=>{
   assert.equal(JSON.stringify(project),beforeDRC);
   assert.equal(revision,drcRevision);
 
+  // Uncloneable RPC arguments must fail locally in the worker rather than invoking the host with empty args.
+  await X.install(pkg({id:"test.unclone",activationEvents:["onCommand:test.unclone"],permissions:["read:project","ui:command"]},
+    `exports.activate = api => api.commands.register("test.unclone", async () => {
+      const c = {fn: () => 1}; c.self = c;
+      try { await api.items.list(c); return "unexpected-ok"; }
+      catch (e) { return "rejected:" + e.message; }
+    });`));
+  const uncloneRes = await X.execute("test.unclone");
+  assert.match(uncloneRes, /^rejected:/, "uncloneable RPC call rejects locally instead of calling host with args: []");
+
   X.shutdown();
   assert.deepEqual(X.workers,[]);
   console.log("extensions tests passed");

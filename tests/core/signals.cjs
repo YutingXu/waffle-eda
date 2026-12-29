@@ -347,4 +347,49 @@ const xsBoard = () => board(classBoard().items);
     {series: [["1", "8"], ["3", "6"], ["4", "5"]], rails: [["2", "7"]]});
   assert.deepEqual(rails({id: "r", ref: "R9", pinNets: {"1": "+3V3", "2": "A"}}, null), {series: [], rails: [["2", "1"]]}, "a two-pin pull-up");
 }
+{
+  // Multi-board reconcile splits shared unscoped net/pair/xSignal records (and buses) without wiping other boards,
+  // emits no zombie empty classes, and is idempotent on repeat applyClasses.
+  const mk = () => board([ic("U1", ["VCC", "DP_P", "DP_N"]), ic("U2", ["DP_P", "DP_N"])]);
+  const b1 = mk(), b2 = mk(), p = project(b1, b2);
+  p.signals = {
+    version: 1,
+    tags: [
+      {name: "PWR", as: {net: "PWR", pair: null, xsignal: null}},
+      {name: "HS_P", as: {net: null, pair: "HS_P", xsignal: null}},
+      {name: "XS_C", as: {net: null, pair: null, xsignal: "XS_C"}},
+    ],
+    nets: {VCC: {tags: ["PWR"]}},
+    signals: [
+      {id: "s-shared", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS_P"],
+        paths: [{name: "X0", from: {part: "U1", pin: "2"}, to: {part: "U2", pin: "1"}, nets: ["DP_P"], tags: ["XS_C"]}]},
+      {id: "bus-shared", kind: "bus", name: "BUS0", members: ["s-shared"]},
+    ],
+  };
+  const b1Clear = {netClasses: {}, diffPairs: [{name: "DP0", positive: "DP_P", negative: "DP_N"}], diffPairClasses: {}, xSignals: [], xSignalClasses: {}};
+  assert.equal(S.applyClasses(p, b1, b1Clear), true);
+  assert.equal(S.applyClasses(p, b1, b1Clear), false, "repeat applyClasses is idempotent");
+  assert.deepEqual(S.model(p, b1).legacy().netClasses, {}, "board 1 cleared PWR net class cleanly");
+  assert.deepEqual(S.model(p, b2).legacy().netClasses, {PWR: ["VCC"]}, "board 2 kept PWR net class");
+  assert.deepEqual(S.model(p, b1).legacy().diffPairClasses, {}, "board 1 cleared HS_P pair class cleanly");
+  assert.deepEqual(S.model(p, b2).legacy().diffPairClasses, {HS_P: ["DP0"]}, "board 2 kept HS_P pair class");
+  assert.deepEqual(S.model(p, b1).legacy().xSignalClasses, {}, "board 1 cleared XS_C xSignal class cleanly");
+  assert.deepEqual(S.model(p, b2).legacy().xSignalClasses, {XS_C: ["X0"]}, "board 2 kept XS_C xSignal class");
+  assert.deepEqual([...S.model(p, b1).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 1 still includes split signal");
+  assert.deepEqual([...S.model(p, b2).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 2 still includes original signal");
+  // Multi-role tag (net + pair): clearing pair role on single board preserves net class; clearing net role on b1 isolates from b2.
+  const sb = mk(), sp = project(sb);
+  sp.signals = {version: 1, tags: [{name: "HS", as: {net: "HS", pair: "HS", xsignal: null}}], nets: {VCC: {tags: ["HS"]}},
+    signals: [{id: "s1", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS"]}]};
+  S.applyClasses(sp, sb, {diffPairClasses: {}});
+  assert.deepEqual(S.model(sp, sb).legacy().netClasses, {HS: ["DP_N", "DP_P", "VCC"]}, "single-board clearing pair role keeps diff nets in net class");
+  const mb1 = mk(), mb2 = mk(), mp = project(mb1, mb2);
+  mp.signals = {version: 1, tags: [{name: "HS", as: {net: "HS", pair: "HS", xsignal: null}}], nets: {VCC: {tags: ["HS"]}},
+    signals: [{id: "s1", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS"]}]};
+  S.applyClasses(mp, mb1, {netClasses: {}});
+  assert.deepEqual(S.model(mp, mb1).legacy().netClasses, {}, "multi-board clearing net role clears b1 net class completely");
+  assert.deepEqual(S.model(mp, mb1).legacy().diffPairClasses, {HS: ["DP0"]}, "multi-board clearing net role preserves b1 pair class");
+  assert.deepEqual(S.model(mp, mb2).legacy().netClasses, {HS: ["DP_N", "DP_P", "VCC"]}, "multi-board clearing net role on b1 leaves b2 net class intact");
+  assert.deepEqual(S.model(mp, mb2).legacy().diffPairClasses, {HS: ["DP0"]}, "multi-board clearing net role on b1 leaves b2 pair class intact");
+}
 console.log("signals ok");

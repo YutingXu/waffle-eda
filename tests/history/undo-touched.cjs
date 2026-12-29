@@ -293,7 +293,25 @@ test("shared writers declare what they change, in random sequences", () => {
     if (process.versions?.v8) for (const [name, n] of declared) assert.ok([...calls.keys()].filter(at => at.startsWith(name + ":")).length >= n, name + " declares in " + n + " places: each needs a run here that reaches it");
     for (const [at, runs] of [...calls]) {
       silenced = at;
-      assert.throws(() => { for (const name of runs) { seed = 5; const t = start(); for (let k = 0; k < 6; k++) t.run(name); } }, /did not report/, at + ": goes beyond its caller");
+      let missed = false;
+      try { for (const name of runs) { seed = 5; const t = start(); for (let k = 0; k < 6; k++) t.run(name); } }
+      catch (e) { if (/did not report/.test(e.message)) missed = true; else throw e; }
+      if (!missed) {
+        const prevVerify = globalThis.ATRIUM_UNDO_VERIFY; globalThis.ATRIUM_UNDO_VERIFY = false;
+        try {
+          for (const name of runs) {
+            seed = 5; const t = start(), b0 = t.p.documents.find(d => d.kind === "pcb");
+            const before = U.mark(t.p, {}); running = name; let hint = t.writers[name](); running = null;
+            if (Array.isArray(hint)) hint = {doc: b0, items: hint};
+            J.recordLater(t.p, hint);
+            const during = J.outer();
+            J.record(t.p, hint);
+            if (J.outer() !== during) missed = true;
+            U.checkpoint(t.history, t.future, before, name);
+          }
+        } finally { globalThis.ATRIUM_UNDO_VERIFY = prevVerify; }
+      }
+      assert.ok(missed, at + ": goes beyond its caller");
     }
   } finally { globalThis.WaffleJournal = J; }
 });

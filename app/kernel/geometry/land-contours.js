@@ -163,8 +163,13 @@ globalThis.WaffleLandContours=(()=>{
   // reaches several, the first pad with a net, in pad order, gives it. A net tie's copper takes the tie's first net
   // (net-ties.js). The rule check and the pour both read a part's shapes here.
   const CONTACT = 1e-5; // As the Clearance check: 10 nm.
-  const isCopper = s => !s.keepout && !s.cutout && s.kind !== "text" && (s.layer === "Multi" || WaffleLayers.index(s.layer) >= 0);
-  const takesNet = s => !s.net && isCopper(s);
+  const shapeLayer = (s, frame) => WaffleLayers.shapeLayer(frame || {layer: "Top"}, s);
+  const isCopper = (s, frame) => {
+    if (s.keepout || s.cutout || s.kind === "text" || s.kind === "label") return false;
+    const layer = shapeLayer(s, frame);
+    return layer === "Multi" || WaffleLayers.index(layer) >= 0;
+  };
+  const takesNet = (s, frame) => !s.net && isCopper(s, frame);
   // Copper as edges grown by a radius, and its rings where it is filled. bore: the drill in a land, which is no copper.
   function inked(layer, rings, filled, radius, bore = null) {
     const at = WaffleLayers.index(layer), box = [Infinity,Infinity,-Infinity,-Infinity], edges = [];
@@ -185,24 +190,25 @@ globalThis.WaffleLandContours=(()=>{
     return a.edges.some(([p,q]) => !clear([Math.min(p[0],q[0])-a.radius,Math.min(p[1],q[1])-a.radius,Math.max(p[0],q[0])+a.radius,Math.max(p[1],q[1])+a.radius],b.box) &&
       b.edges.some(([u,v]) => WaffleGeometry.closestSegments(p,q,u,v).d <= reach));
   }
-  function shapeInk(s) {
-    const C = WaffleGeometryCurves, out = [];
+  function shapeInk(s, frame) {
+    const C = WaffleGeometryCurves, out = [], layer = shapeLayer(s, frame);
     C.artworkInk(s, s.width || 0, (ink, kind) => {
       if (ink.kind === "stroke") {
-        if (!s.fill && ink.width > 0) out.push(inked(s.layer,[C.project(ink.centerline,.001,{closed:!!s.closed || kind === "ring"})],false,ink.width/2));
+        if (!s.fill && ink.width > 0) out.push(inked(layer,[C.project(ink.centerline,.001,{closed:!!s.closed || kind === "ring"})],false,ink.width/2));
         return;
       }
-      const {outer,holes} = ink.islands[0];
-      out.push(inked(s.layer,[outer,...holes].map(loop => C.project(loop,.001,{closed:true}).slice(0,-1)),true,kind === "disk" ? 0 : (s.width || 0)/2));
+      const radius = kind !== "disk" && s.strokeOutline && s.width > 0 ? s.width / 2 : 0;
+      for (const {outer,holes} of ink.islands)
+        out.push(inked(layer,[outer,...holes].map(loop => C.project(loop,.001,{closed:true}).slice(0,-1)),true,radius));
     });
     return out;
   }
   // The joined shapes of a footprint that reach a pad: [{shapes, pads}], places in its lists, pads in order. Of its shapes
   // of no net on every layer, or (on: a copper layer) of all its copper on that layer alone.
   function joinedShapes(fp, frame, copper, on) {
-    const at = on && WaffleLayers.index(on), there = ink => !on || ink.span[0] <= at && at <= ink.span[1], takes = on ? isCopper : takesNet;
+    const at = on && WaffleLayers.index(on), there = ink => !on || ink.span[0] <= at && at <= ink.span[1], takes = on ? s => isCopper(s, frame) : s => takesNet(s, frame);
     const inks = [], {find:root,union} = WaffleGeometry.unionFind(fp.shapes.length), pads = new Map();
-    fp.shapes.forEach((s,j) => {if (takes(s)) for (const ink of shapeInk(s)) if (there(ink)) inks.push({ink,shape:j});});
+    fp.shapes.forEach((s,j) => {if (takes(s)) for (const ink of shapeInk(s, frame)) if (there(ink)) inks.push({ink,shape:j});});
     (fp.pads || []).forEach((p,pad) => {
       const q = {...p,kind:p.kind === "via" ? "via" : "pad",w:p.w || p.diameter,h:p.h || p.diameter};
       const bore = q.drill > 0 ? {core:L.padDrillCore(q,frame),radius:q.drill/2} : null;
@@ -234,7 +240,7 @@ globalThis.WaffleLandContours=(()=>{
     const unrecorded = store?.unrecorded?.();let sides = unrecorded ? null : footprintJoins.get(fp);
     if (sides && (sides.pads !== fp.pads || sides.shapes !== fp.shapes)) sides = null;
     if (!sides) {
-      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(takesNet),on:new Map()};
+      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(s => takesNet(s)),on:new Map()};
       if (!unrecorded) footprintJoins.set(fp,sides); // (an edit not yet recorded can be put back, and no version tells)
     }
     if (!on && !sides.takes) return null;
@@ -252,12 +258,29 @@ globalThis.WaffleLandContours=(()=>{
   function partShapes(part, defs, doc) {
     const fp = Waffle.placedFootprint(defs,part,doc), shapes = fp?.shapes || [], joins = shapes.length ? joinsOf(fp,part,doc,defs) : null;
     if (!joins) return shapes;
-    const tie = WaffleNetTies.bridgeNet(part,defs), nets = new Map();
-    if (!tie) for (const g of joins) for (const k of g.pads) {
-      const net = padNet(part,fp.pads[k]);
-      if (net) {for (const j of g.shapes) nets.set(j,net);break;}
+    const tie = WaffleNetTies.bridgeNet(part,defs), tieDef = WaffleNetTies.isTiePart(part,defs) ? Waffle.placedDefinition(defs,part,doc) : null;
+    const tieGroupsByPin = tieDef ? (() => {
+      const m = new Map();
+      WaffleNetTies.groups(tieDef,"pcb").forEach((pins,gi) => { for (const p of pins) m.set(String(p), gi); });
+      return m;
+    })() : null;
+    const nets = new Map(), groups = new Map();
+    for (const g of joins) {
+      let net = null;
+      const gSet = tieGroupsByPin ? new Set() : null;
+      for (const k of g.pads) {
+        const pad = fp.pads[k];
+        if (!net) net = padNet(part,pad) || null;
+        if (gSet && tieGroupsByPin.has(String(pad.number))) gSet.add(tieGroupsByPin.get(String(pad.number)));
+      }
+      if (net) for (const j of g.shapes) nets.set(j,net);
+      if (gSet?.size) { const list = [...gSet]; for (const j of g.shapes) groups.set(j,list); }
     }
-    return tie || nets.size ? shapes.map((s,j) => tie && takesNet(s) ? {...s,net:tie} : nets.has(j) ? {...s,net:nets.get(j)} : s) : shapes;
+    return tie || nets.size || groups.size ? shapes.map((s,j) => {
+      const hasNet = nets.has(j), hasGroup = groups.has(j);
+      if (hasNet || hasGroup) return {...s,...(hasNet ? {net:nets.get(j)} : {}),...(hasGroup ? {tieGroups:groups.get(j)} : {})};
+      return tie && takesNet(s,part) ? {...s,net:tie} : s;
+    }) : shapes;
   }
   // Whether the copper of a part's shape is joined to its net on a layer: asks(s, j, layer), s the shape j of partShapes.
   // Copper on one layer that names its net is, as a track is. Nothing joins the layers of a shape on Multi, and a net can

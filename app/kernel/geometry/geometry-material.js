@@ -173,7 +173,7 @@ globalThis.WaffleGeometryMaterial = (() => {
 
   // Source board coordinates. The resolver rebases the owner and transforms the cutter for each panel occurrence.
   // Plot metadata is a separate callback argument and does not enter the public Bore.
-  function visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose) {
+  function visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose, substrate) {
     const via = pad.kind === "via", d = pad.drill;
     if (!(d > 0)) return;
     const PCB = pcb(), VS = Host.get("viaStack"), at = PCB.padCenter(pad, parent);
@@ -183,7 +183,8 @@ globalThis.WaffleGeometryMaterial = (() => {
     const authored = via || plated && WaffleLayers.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;
     const [from, to] = authored || [pad.fromLayer ?? through[0], pad.toLayer ?? through[1]];
     const A = copper.get(from), B = copper.get(to);
-    const z = authored && A && B ? [B[0], A[1]] : null;
+    const full = authored && from === through[0] && to === through[1];
+    const z = authored && A && B ? (full && substrate ? [Math.min(B[0], substrate[0]), Math.max(A[1], substrate[1])] : [B[0], A[1]]) : null;
     if (!z) diagnose(member, "unknown-bore-depth");
     const core = via ? [at] : PCB.padDrillCore(pad, parent, at);
     const cutter = core.length > 1 ? {kind: "slot", centerline: [line(...core)], diameter: d}
@@ -208,8 +209,10 @@ globalThis.WaffleGeometryMaterial = (() => {
   function collect({doc, defs, item, layers: occupied, copper, defaults, bore, diagnose}) {
     if (!item || !["pad", "via", "part"].includes(item.kind)) return;
     copper ??= new Map(occupied.filter(layer => layer.kind === "copper").map(layer => [layer.name, layer.z]));
+    const dielectrics = occupied ? occupied.filter(layer => layer.kind === "dielectric" && layer.z) : [];
+    const substrate = dielectrics.length ? [Math.min(...dielectrics.map(l => l.z[0])), Math.max(...dielectrics.map(l => l.z[1]))] : null;
     const keys = [...copper.keys()];
-    const emit = (pad, parent, member) => visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose);
+    const emit = (pad, parent, member) => visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose, substrate);
     if (item.kind === "pad" || item.kind === "via") emit(item, null, []);
     else if (item.kind === "part") {
       const pads = pcb().readDefinition(defs, item.def, doc, item)?.footprint?.pads;

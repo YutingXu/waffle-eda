@@ -125,8 +125,31 @@ globalThis.WaffleResolvedLand = (() => {
     if (land.holeOnly === true) return true;
     if (!(land.drill >= Math.min(w, h) - .00001)) return false;
     if ((p.plated === false || p.plated !== true && !p.number && !p.net) && p.plotLand !== true) return true;
-    const core = Waffle.drillCore(p, [0, 0], p.angle || 0), end = Waffle.rotate(w > h ? [w / 2, 0] : [0, h / 2], land.angle || 0), x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
-    return [1, -1].every(s => Waffle.nearSegment([x + s * end[0], y + s * end[1]], core[0], core.at(-1)) <= land.drill / 2 + .00001);
+    const core = Waffle.drillCore(p, [0, 0], p.angle || 0), a = land.angle || 0, x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
+    const shape = padShape(land.shape, w, h), hw = w / 2, hh = h / 2, lim = land.drill / 2 + .00001;
+    const within = (pts, slack = 0) => lim >= slack && pts.every(pt => {
+      const rp = Waffle.rotate(pt, a);
+      return Waffle.nearSegment([x + rp[0], y + rp[1]], core[0], core.at(-1)) <= lim - slack;
+    });
+    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3) return within(land.poly);
+    if (shape === "rect") return within([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]);
+    if (shape === "octagon") {
+      const t = Math.min(w, h) * .25;
+      return within([[-hw + t, -hh], [hw - t, -hh], [hw, -hh + t], [hw, hh - t], [hw - t, hh], [-hw + t, hh], [-hw, hh - t], [-hw, -hh + t]]);
+    }
+    if (shape === "roundrect") {
+      const r = Math.min(w, h) * Waffle.padCornerRatio(land), dx = Math.max(0, hw - r), dy = Math.max(0, hh - r);
+      return within([[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]], r);
+    }
+    if (shape === "circle") return within([[0, 0]], hw);
+    if (shape === "obround") {
+      const r = Math.min(hw, hh), d = Math.max(0, Math.max(hw, hh) - r);
+      return within(w >= h ? [[-d, 0], [d, 0]] : [[0, -d], [0, d]], r);
+    }
+    // Ellipse: check 32 perimeter points around the boundary.
+    const pts = [];
+    for (let i = 0; i < 32; i++) { const t = i * Math.PI / 16; pts.push([hw * Math.cos(t), hh * Math.sin(t)]); }
+    return within(pts);
   }
   function geometry(p, source) {
     const w = source.w ?? source.diameter, h = source.h ?? source.diameter;

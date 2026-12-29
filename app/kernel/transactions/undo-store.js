@@ -322,8 +322,8 @@ globalThis.WaffleUndoStore = (() => {
         if (was.size || is.size) { r.removed = r.removed.filter(own); r.inserted = r.inserted.filter(own); J.markLibraryShared(); }
       }
     }
-    const taken = path => { if (over.has(path)) return true; for (let p = path; p; p = up(p)) if (hit.has(p)) return true; return false; };
-    const clash = r => other.has(r) || touches(S, r).some(taken);
+    const taken = path => { if (hit.has("") || over.has(path)) return true; for (let p = path; p; p = up(p)) if (hit.has(p)) return true; return false; };
+    const clash = r => hit.has("") || other.has(r) || touches(S, r).some(taken);
     const at = log.findLastIndex(clash) + 1, drop = (list, n) => list?.splice(0, n).length || 0;
     let lost = 0;
     if (at) {
@@ -646,6 +646,9 @@ globalThis.WaffleUndoStore = (() => {
     if (!m || !J.node() || J.shadowSerial() !== m.serial || m.diskEpoch !== J.diskEpoch()) return null;
     if (m.pos >= J.start() && m.pos <= J.end() && recordBefore(S, m.pos) === m.last) return {back: J.records(m.pos).reverse(), forward: []};
     if (m.last === undefined) return null;
+    // After derived repour inversions or adopt(), m.last may sit at a shifted index on the live log.
+    const logRecs = J.records(), logAt = logRecs.lastIndexOf(m.last);
+    if (logAt >= 0) return {back: J.records(J.start() + logAt + 1).reverse(), forward: []};
     // Undone past it: the moment is where its record is on the redo states' records (they continue the
     // log from where the undo left it) or on an alternate branch's (they continue it from its anchor).
     const lines = [];
@@ -657,8 +660,8 @@ globalThis.WaffleUndoStore = (() => {
     for (const br of S.branches) lines.push([br.anchor, branchRecs(br)]);
     for (const [from, recs] of lines) {
       if (from < J.start() || from > J.end()) continue;
-      const j = m.pos - from - 1;
-      if (j >= 0 && j < recs.length && recs[j] === m.last) return {back: J.records(from).reverse(), forward: recs.slice(0, j + 1)};
+      const j = m.pos - from - 1, at = j >= 0 && j < recs.length && recs[j] === m.last ? j : recs.indexOf(m.last);
+      if (at >= 0) return {back: J.records(from).reverse(), forward: recs.slice(0, at + 1)};
     }
     return null;
   }

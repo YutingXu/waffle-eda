@@ -140,9 +140,26 @@ globalThis.WaffleWaivers = (() => {
 
   // ---------------------------------------------------------------- holding
   const itemIndex = new WeakMap();
+  let activeMaps = null;
+  function withDocMaps(fn) {
+    const prev = activeMaps;
+    activeMaps = prev || new WeakMap();
+    try { return fn(); } finally { activeMaps = prev; }
+  }
   function byId(d) {
+    if (activeMaps?.has(d)) return activeMaps.get(d);
+    const J = globalThis.WaffleJournal, dv = J && !J.unrecorded?.() ? J.documentVersions?.(d) : null;
+    if (dv == null) {
+      const map = new Map(d.items.map(i => [i.id, i]));
+      if (activeMaps) activeMaps.set(d, map);
+      return map;
+    }
     let m = itemIndex.get(d);
-    if (!m || m.items !== d.items || m.n !== d.items.length) { m = {items: d.items, n: d.items.length, map: new Map(d.items.map(i => [i.id, i]))}; itemIndex.set(d, m); }
+    if (!m || m.J !== J || m.floor !== dv.floor || m.ver !== dv.items || m.items !== d.items || m.n !== d.items.length) {
+      m = {J, floor: dv.floor, ver: dv.items, items: d.items, n: d.items.length, map: new Map(d.items.map(i => [i.id, i]))};
+      itemIndex.set(d, m);
+    }
+    if (activeMaps) activeMaps.set(d, m.map);
     return m.map;
   }
   const docOf = (project, id) => (project?.documents || []).find(d => d.id === id) || null;
@@ -212,6 +229,7 @@ globalThis.WaffleWaivers = (() => {
   }
   // Waivers applied to findings; o.doc: only those of one document.
   function match(project, violations, o = {}) {
+    return withDocMaps(() => {
     const recs = o.records || records(project, o.doc || null), byKey = new Map();
     for (const r of recs) if (r.store !== "insights") {
       const list = byKey.get(r.key);
@@ -259,6 +277,7 @@ globalThis.WaffleWaivers = (() => {
     const states = new Map();
     for (const r of recs) states.set(r.id, seen.get(r.id) || state(r, project, null, !!o.complete && r.store !== "insights" && !!r.doc && !!o.complete(r.doc, r)));
     return {active, waived, stale: recs.filter(r => states.get(r.id) === "stale"), states, records: recs};
+    });
   }
 
   let editCount = 0;
@@ -386,6 +405,7 @@ globalThis.WaffleWaivers = (() => {
   // Waivers added, removed, changed (note, holds) and stale (their objects changed since they were waived:
   // until-changed signatures or deleted objects; while-not-worse needs a check run and is not decided here).
   function diff(before, after) {
+    return withDocMaps(() => {
     const a = new Map(records(before).map(r => [r.store + ":" + r.id, r])), b = new Map(records(after).map(r => [r.store + ":" + r.id, r])), out = [];
     for (const [k, r] of b) {
       const p = a.get(k);
@@ -406,6 +426,7 @@ globalThis.WaffleWaivers = (() => {
     for (const r of b.values()) if (r.store !== "insights" && !objectsHold(r, after, r.holds === "until-changed") && (!a.has(r.store + ":" + r.id) || objectsHold(a.get(r.store + ":" + r.id), before, r.holds === "until-changed")))
       out.push({kind: "stale", waiver: r});
     return out;
+    });
   }
 
   // What waive(), remove() and keep() write, as the undo journal's hints: each board's waivers, the project's

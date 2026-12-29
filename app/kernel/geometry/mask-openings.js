@@ -27,8 +27,7 @@ globalThis.WaffleMaskOpenings = (() => {
       at:Waffle.world([q.x,q.y],{x:at[0],y:at[1],angle,mirror}), pad:L.profile("rect",q.w,q.h,angle),
       expand:"paste",expandBy:0
     }));
-    let ruleExpand;
-    try { ruleExpand = rule?.(item,parent,face); } catch {}
+    const ruleExpand = rule?.(item, parent, face);
     return [{at, pad:placedProfile(land,parent), expand:"paste",expandBy:own(item,"pasteExpansion"),
       ruleExpand:Number.isFinite(ruleExpand)?ruleExpand:undefined}];
   }
@@ -98,8 +97,8 @@ globalThis.WaffleMaskOpenings = (() => {
   function facesIn(region,item,parent,cover=false){
     const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),copper=WaffleLayers.index(layer)>=0,faces=via?FACES:padFaces(layer,item.drill,copper);
     if(!region)return faces.map(face=>[face,face]);
-    const coverlay=face=>cover&&!region.mask[face]&&region.coverlay[face]&&faces.includes(face);
-    return FACES.filter(face=>region.mask[face]||coverlay(face)).map(face=>[face,face==="Top"?region.copper[0]:region.copper.at(-1)])
+    const coverlay=face=>cover&&!region.mask[face]&&region.coverlay[face];
+    return FACES.filter(face=>region.mask[face]||coverlay(face)).map(face=>[face,coverlay(face)?face:face==="Top"?region.copper[0]:region.copper.at(-1)])
       .filter(([face,outer])=>outer===face||!via&&!copper&&layer!=="Multi"?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item))
       .map(open=>coverlay(open[0])?[open[0],open[0],true]:open);
   }
@@ -109,7 +108,7 @@ globalThis.WaffleMaskOpenings = (() => {
   // growth: with a number, also the openings of a coverlay (facesIn).
   function* seedsIn(region,item,parent,rules,span,growth=null){
     for(const [face,outer,coverlay] of facesIn(region,item,parent,growth!=null)){
-      if(coverlay){for(const {mask,land} of maskSeeds(item,parent,[face],rules)){const open=inCoverlay(mask,growth);if(open)yield {mask:open,land};}continue;}
+      if(coverlay){for(const {mask,land} of maskSeeds(item,parent,[face],rules,span)){const open=inCoverlay(mask,growth);if(open)yield {mask:open,land};}continue;}
       if(outer===face){yield* maskSeeds(item,parent,[face],rules,span);continue;}
       if(item.kind!=="via"){const mask=pad(item,parent,face,rules);if(mask)yield {mask,land:padLand(item,outer)};continue;}
       // A back-drill that takes the outer land away leaves its own hole to open over, as on the main stack (maskOpening).
@@ -150,6 +149,13 @@ globalThis.WaffleMaskOpenings = (() => {
     return {mask:rulesFor(doc,project),paste:Host.get("rulesEngine")?.expansionResolver?.(doc,"paste",{project})};
   }
 
+  // The paste faces exposed for a pad on `roleLayer` in `region` (or on a single-stack board when `region` is null).
+  // Outer copper drawn on Top/Bottom follows its face; an inner copper layer acting as outer foil in a flex region
+  // only gets paste on a face with an open solder mask (never onto an unexposed coverlay or dielectric back).
+  function pasteFaces(region,roleLayer){
+    if(!region)return FACES.includes(roleLayer)?[roleLayer]:[];
+    return FACES.filter(f=>(f==="Top"?region.copper[0]:region.copper.at(-1))===roleLayer&&(FACES.includes(roleLayer)?f===roleLayer:!!region.mask[f]));
+  }
   function collect({item,doc,project,defs,defaults,layers,landRules,emit,nominal}){
     if(!item)return;
     const part=item.kind==="part"?item:null;
@@ -176,14 +182,15 @@ globalThis.WaffleMaskOpenings = (() => {
         const role=/silk/i.test(roleLayer)?"legend":/ mask$/.test(roleLayer)?"mask":/ paste$/.test(roleLayer)?"paste":null;
         if(role)emit(member,role,roleLayer,flash(source,part),{net});
       }
-      for(const {mask,land} of seedsIn(regionOf(regions,p,part),p,part,rules.mask)){
+      const reg=regionOf(regions,p,part);
+      for(const {mask,land} of seedsIn(reg,p,part,rules.mask)){
         if(!land.min&&!(p.drill>0))continue;
         const opening=aperture(mask,land,policy,rules.mask?.defaultExpansion);
         if(opening?.w>0&&opening.h>0)emit(member,"mask",mask.face+" mask",flash(opening,part));
       }
-      for(const [j,feature] of paste(p,part,roleLayer,L.geometry(p,roleLayer,copper),rules.paste).entries()){
+      for(const pasteFace of pasteFaces(reg,roleLayer))for(const [j,feature] of paste(p,part,pasteFace,L.geometry(p,roleLayer,copper),rules.paste).entries()){
         const land=plotPad(feature,policy);
-        if(land)emit([...member,"paste",String(j)],"paste",roleLayer+" paste",{
+        if(land)emit([...member,"paste",String(j)],"paste",pasteFace+" paste",{
           kind:"flash",aperture:C.aperture(land),at:feature.at,clockwiseDegrees:land.angle,mirrorLocalX:false
         });
       }
@@ -191,5 +198,5 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   return Object.freeze({FACES, DEFAULTS, openingShape:L.core, rulesFor, rulesForView, collect, pad, via, maskSeeds, decide, aperture, padShape:(raw,w,h)=>L.shape(raw,w,h,true),
-    padGeom:L.profile, padFaces, regionOf, facesIn, inCoverlay, seedsIn, padLand, expandPad, placedProfile, paste, plotPad});
+    padGeom:L.profile, padFaces, pasteFaces, regionOf, facesIn, inCoverlay, seedsIn, padLand, expandPad, placedProfile, paste, plotPad});
 })();

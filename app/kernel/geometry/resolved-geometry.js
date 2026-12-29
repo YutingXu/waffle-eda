@@ -723,7 +723,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     for (const {group, delta} of deltas) {
       const {doc, rows, input} = group, old = previous.versions.get(doc), v = next.versions.get(doc);
       if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
-          (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
+          (input.doc.pcbDrawing?.pours?.length || group.board.geometry.copper || group.board.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
         // Only items changed (no field of the board, no pour, no definition): the board's geometry stands.
         const itemsOnly = !definitionChanges?.size && copperVersion(v) === copperVersion(old) && outside(v) === outside(old);

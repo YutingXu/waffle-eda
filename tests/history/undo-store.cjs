@@ -1201,6 +1201,33 @@ const sameCopy = (e, what) => { J.sync(); const now = U.stats().shadow, other = 
     console.log("outside changes: " + runs + " sequences, " + json(count) + ", " + Math.round(clock() - t) + " ms");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; U.reset(); }
 }
+// Phase A regressions: savedPath after derived repour inversion + Undo + Redo back onto log, and yieldTo root "" clash.
+{
+  U.reset();
+  const h = [], f = [];
+  const p = {id: "p-saved", library: [], documents: [{id: "d1", kind: "pcb", items: [{id: "t1", kind: "track", width: 0.2}], pcbDrawing: {pours: []}}]};
+  let b = U.mark(p);
+  p.documents[0].items[0].width = 0.3; U.checkpoint(h, f, b, "Edit 1"); J.record(p);
+  b = U.mark(p);
+  p.documents[0].items[0].width = 0.4; U.checkpoint(h, f, b, "Edit 2"); J.record(p);
+  const saved = U.savedMark(p);
+  assert.ok(U.jump(h, f, U.mark(p), -1), "undo edit 2");
+  // Derived repour happens while undone past the saved moment.
+  p.documents[0].pcbDrawing.pours = [{id: "pr1", islands: []}];
+  J.record(p, {doc: p.documents[0], fields: ["pcbDrawing"]});
+  assert.ok(U.jump(h, f, U.mark(p), -1), "undo edit 1");
+  assert.ok(U.savedChanges(saved) !== null, "savedPath finds saved moment in redo stack after derived inversion");
+  assert.ok(U.jump(h, f, U.mark(p), 2), "redo back to saved state");
+  const changesAtSaved = U.savedChanges(saved);
+  assert.ok(changesAtSaved !== null && changesAtSaved.size === 0, "savedPath finds saved moment at shifted log index after Redo");
+  // Root "" outside change clashes with earlier history steps via U.reconcile / yieldTo.
+  const b3 = U.mark(p);
+  p.documents[0].items[0].width = 0.5; U.checkpoint(h, f, b3, "Edit 3"); J.record(p);
+  const beforeRoot = h.length;
+  U.reconcile(p, () => { p.name = "Replaced"; p.documents = [{id: "d2", kind: "pcb", items: []}]; }, {history: h, future: f, fields: true, structureChanged: true});
+  assert.ok(h.length <= beforeRoot, "outside change runs cleanly with yieldTo");
+  U.reset();
+}
 // ---- undeclared nested mutations: 100% Undo/Redo, journal, hash, and serialization parity -------------
 {
   const p = board(600), d = B(p);

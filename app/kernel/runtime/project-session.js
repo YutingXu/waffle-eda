@@ -266,7 +266,7 @@ globalThis.WaffleProjectSession = (() => {
     const now = () => {
       if (isCurrent()) {
         at.project = host.project();
-        at.doc = at.project.documents?.find(d => d.id === at.doc?.id) || at.doc;
+        at.doc = live ? host.doc() : (at.project.documents?.find(d => d.id === at.doc?.id) || at.doc);
         at.defs = host.defs?.();
       }
       return at;

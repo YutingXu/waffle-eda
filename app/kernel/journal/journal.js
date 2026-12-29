@@ -1220,26 +1220,45 @@ globalThis.WaffleJournal = (() => {
     if (!n.locked) { n.locked = new Set(); for (let i = 0; i < n.vals.length; i++) holdLock(n, i); }
     return n.locked;
   }
+  function sameLockedTable(e, was) {
+    const ts = tableState(e);
+    if (!ts || ts.cells.length !== cellCount(was.cells)) return false;
+    if (js({...e, widget: {...e.widget, state: {...ts, cells: null}}}) !== was.shell) return false;
+    let at = 0;
+    for (const prior of cellChunks(was.cells)) {
+      if (js(ts.cells.slice(at, at + prior.count)) !== chunkText(prior)) return false;
+      at += prior.count;
+    }
+    return true;
+  }
   // What an edit, asked before it is recorded, did to locked objects: [{before, after}], after null for one that left
-  // its document. With a hint it reads the locked objects the hint names; without one, or when a list changed in a way
-  // the names do not explain, every locked object of the list. Nothing is locked: it reads nothing.
-  function lockedChanges(hint) {
+  // its document. Walks every locked object in live documents (matching documents by id if replaced by a copy; a whole
+  // document deleted is the document's removal, matching Waffle.locks.changes). Nothing is locked: it reads nothing.
+  function lockedChanges() {
     const L = root?.kids.get("documents"), out = [];
     if (L?.t !== "l") return out;
-    const named = hint && new Map();
-    if (hint) for (const h of [hint, told].flat(2)) if (h?.doc) named.set(h.doc, [...(named.get(h.doc) || []), ...(h.items || [])]);
+    const liveList = root.ref?.documents || [], liveSet = new Set(liveList);
+    let liveById = null;
     for (const d of L.vals) {
       const n = d?.kids?.get("items"), doc = d?.ref;
-      if (n?.t !== "a" || named && !named.has(doc)) continue;
+      if (n?.t !== "a") continue;
       const locked = lockedOf(n);
       if (!locked.size) continue;
-      const told = named && declaredItems(doc, named.get(doc)), here = told ? null : new Set(doc.items);
-      let byId;
-      for (const [e, present] of told ? told.items : [...locked].map(e => [e, here.has(e)])) {
-        if (!locked.has(e)) continue;
-        const was = n.vals[place(n, e)];
-        if (present && (isSnap(was) ? sameSnap(e, was) : js(e) === (was.table ? snapshotJSON(was) : was))) continue;
-        out.push({before: parse(was), after: present ? e : (byId ??= new Map(doc.items.map(i => [i?.id, i]))).get(e.id) ?? null});
+      const liveDoc = liveSet.has(doc) ? doc : (doc?.id != null ? (liveById ??= new Map(liveList.filter(x => x?.id != null).map(x => [x.id, x]))).get(doc.id) : null);
+      if (!liveDoc) continue;
+      const items = liveDoc.items || [];
+      let here = null, byId = null;
+      for (const e of locked) {
+        const idx = place(n, e);
+        const was = n.vals[idx];
+        const present = items[idx] === e || (here ??= new Set(items)).has(e);
+        if (present && (isSnap(was) ? sameSnap(e, was) : was.table ? sameLockedTable(e, was) : js(e) === was)) continue;
+        const before = parse(was);
+        if (!present && !byId) {
+          byId = new Map();
+          for (const it of items) if (it?.id != null) byId.set(it.id, it);
+        }
+        out.push({before, after: present ? e : (before?.id != null ? byId.get(before.id) ?? null : null)});
       }
     }
     return out;
@@ -1465,7 +1484,7 @@ globalThis.WaffleJournal = (() => {
   const outsideLeft = new WeakMap();   // an element an outside change took out -> the element it stood behind
   function placed(n, list, rem, ins) {
     if (!n.shared) return [rem, ins];
-    const map = rem.length + ins.length > SPLICE_MAX ? new Map(list.map((e, i) => [e, i])) : null;
+    let map = rem.length + ins.length > SPLICE_MAX ? new Map(list.map((e, i) => [e, i])) : null;
     const find = e => map ? map.get(e) ?? -1 : list.indexOf(e), byPlace = (a, b) => a[0] - b[0];
     const move = (op, i, left) => { const to = [i, op[1], op[2], left], wire = wireSplices.get(op); if (wire) wireSplices.set(to, wire); return to; };
     rem = rem.map(op => { const i = find(op[1]); if (i < 0) throw Error("undo: an object is missing from its list"); return move(op, i, list[i - 1]); }).sort(byPlace);
@@ -1474,9 +1493,19 @@ globalThis.WaffleJournal = (() => {
     const runs = [];
     for (const op of ins) {
       if (runs.length && op[3] === runs.at(-1)[1].at(-1)[1]) { runs.at(-1)[1].push(op); continue; }
-      let left = op[3];
-      while (left !== undefined && find(left) < 0) left = outsideLeft.get(left);
-      runs.push([left === undefined ? 0 : kept[find(left) + 1], [op]]);
+      let left = op[3], idx = left === undefined ? -1 : find(left);
+      if (left !== undefined && idx < 0) {
+        const seen = new Set();
+        let hops = 0;
+        while (left !== undefined && idx < 0) {
+          if (seen.has(left)) { left = undefined; break; }
+          seen.add(left);
+          left = outsideLeft.get(left);
+          if (++hops === 8 && !map) map = new Map(list.map((e, i) => [e, i]));
+          idx = left === undefined ? -1 : find(left);
+        }
+      }
+      runs.push([left === undefined ? 0 : kept[idx + 1], [op]]);
     }
     let came = 0;
     return [rem, runs.sort(byPlace).flatMap(([at, ops]) => ops.map(op => move(op, at + came++, op[3])))];

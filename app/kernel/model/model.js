@@ -49,7 +49,8 @@ globalThis.Waffle = (() => {
   }
   function padDimensions(pad,field,value) {
     const next={...pad,[field]:value};
-    const drill=next.drill>0 ? Math.min(next.drill,next.w,next.h) : 0;
+    const maxLand=next.w>0&&next.h>0 ? Math.min(next.w,next.h) : Infinity;
+    const drill=next.drill>0 ? (next.holeOnly ? next.drill : Math.min(next.drill,maxLand)) : 0;
     if(drill>0) {
       next.drill=drill;next.layer="Multi";
       if(next.slotLength>drill) {
@@ -2064,8 +2065,10 @@ globalThis.Waffle = (() => {
     for(const [k,p] of coords){add(rows,Math.round(p[1]*10000),[k,p]);add(cols,Math.round(p[0]*10000),[k,p]);}
     for(const [w,k] of wires)for(let n=1;n<w.points.length;n++){
       const a=w.points[n-1],b=w.points[n];
-      const candidates=a[1]===b[1]?rows.get(Math.round(a[1]*10000)):a[0]===b[0]?cols.get(Math.round(a[0]*10000)):coords;
-      for(const [j,p] of candidates||[])if(nearSegment(p,a,b)<wireContactTolerance)join(k,j);
+      if(a[1]===b[1]||a[0]===b[0]){
+        const axis=a[1]===b[1]?rows:cols,at=Math.round((a[1]===b[1]?a[1]:a[0])*10000);
+        for(let d=-2;d<=2;d++)for(const [j,p] of axis.get(at+d)||[])if(nearSegment(p,a,b)<wireContactTolerance)join(k,j);
+      }else for(const [j,p] of coords)if(nearSegment(p,a,b)<wireContactTolerance)join(k,j);
     }
     // Signal harness local connections: entries with the same member name on one harness network join.
     const harness = Host.get("harness");
@@ -2255,8 +2258,8 @@ globalThis.Waffle = (() => {
   // Capture the local electrical contacts before moving a symbol. Current vertices, pins,
   // and explicit dots use the same contact rules as connectivity above.
   function onWireSpan(p, a, b) {
-    return (a[1] === b[1] ? Math.round(p[1] * 10000) === Math.round(a[1] * 10000)
-      : a[0] !== b[0] || Math.round(p[0] * 10000) === Math.round(a[0] * 10000))
+    return (a[1] === b[1] ? Math.abs(p[1] - a[1]) < wireContactTolerance
+      : a[0] !== b[0] || Math.abs(p[0] - a[0]) < wireContactTolerance)
       && nearSegment(p, a, b) < wireContactTolerance;
   }
   const onWirePath = (p, points) => points.some((b, n) => n > 0 && onWireSpan(p, points[n - 1], b));
@@ -3341,8 +3344,8 @@ globalThis.Waffle = (() => {
     });
     const dropped=list.length-next.length;
     if(dropped){
-      if(next.length)board.lengthTuning.meanders=next;
-      else delete board.lengthTuning.meanders;
+      const {meanders:_m,...rest}=board.lengthTuning;
+      board.lengthTuning=next.length?{...rest,meanders:next}:rest;
       wroteMeanders(board);
     }
     return dropped;

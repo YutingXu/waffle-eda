@@ -414,7 +414,7 @@ globalThis.WaffleFormat2Model = (() => {
     const model = modelFor(value, state, blobs);
     if (model) data.model = model;
     else if (state && typeof data.file === "string" && data.file) {
-      state.modelDiagnostics.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
+      state.modelDiagnostics?.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
     }
     if (typeof data.file === "string") data.file = modelFile(data.file);
     return data;
@@ -435,7 +435,7 @@ globalThis.WaffleFormat2Model = (() => {
       const alias = fields(entry, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
       const model = resolve(entry.id);
       if (typeof alias.file === "string") alias.file = modelFile(alias.file);
-      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
+      if (!model && state && alias.file) state.modelDiagnostics?.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
       return model ? {...alias, model} : alias;
     });
   }
@@ -1745,7 +1745,10 @@ globalThis.WaffleFormat2Model = (() => {
     if (put.length) {
       root = F.edit(root, {put});
       const need = [...root.records()].some(r => r.kind === "document" && r.requires?.includes(F.tableFeature));
-      if (need !== !!root.header.requires?.includes(F.tableFeature)) root = F.applyDelta(root, {header: F.withTable(root.header, need)}).file;
+      if (need !== !!root.header.requires?.includes(F.tableFeature)) {
+        const baseHeader = need && root.header.formatVersion === "2.1" && !root.header.requires?.length ? {...root.header, formatVersion: "2.0"} : root.header;
+        root = F.create(F.withTable(baseHeader, need), [...root.records()], readOptions("project", root.header.id));
+      }
     }
     addRefs(dependencies(root).filter(r => binaryKinds.has(r.kind)));
     return {manifestPath: conv.manifestPath, files: [{path: conv.manifestPath, bytes: F.serialize(root)}, ...files],

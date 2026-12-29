@@ -113,12 +113,34 @@ globalThis.WaffleNetTies = (() => {
   // carry the owning object id (the part) and a label ("Pad NT1-1", "Track …").
   function drcTies(doc, defs) {
     const map = new Map();
-    for (const t of parts(doc, defs)) map.set(t.item.id, new Set(t.tied));
+    for (const t of parts(doc, defs)) {
+      const byPin = new Map(), groupNets = t.nets.map(list => new Set(list.filter(Boolean)));
+      t.groups.forEach((pins, gi) => { for (const p of pins) byPin.set(String(p), gi); });
+      const byNet = new Map();
+      groupNets.forEach((set, gi) => { for (const n of set) { if (!byNet.has(n)) byNet.set(n, new Set()); byNet.get(n).add(gi); } });
+      map.set(t.item.id, {byPin, groupNets, byNet, single: t.groups.length === 1});
+    }
     if (!map.size) return null;
-    const bridge = f => map.has(f.id) && !/^Pad /.test(f.label || "");
+    const isPad = f => f.kind === "pad" || f.ck === "smd" || f.ck === "th" || f.ck === "hole" || f.pin != null;
+    const groupsOf = (info, f) => {
+      if (isPad(f)) {
+        const pin = f.pin != null ? String(f.pin) : f.item?.number != null ? String(f.item.number) : null;
+        if (pin != null) return info.byPin.has(pin) ? [info.byPin.get(pin)] : [];
+        return info.single ? [0] : [];
+      }
+      const explicit = f.tieGroups ?? f.item?.tieGroups;
+      if (Array.isArray(explicit)) return explicit;
+      if (f.net && info.byNet.has(f.net)) return [...info.byNet.get(f.net)];
+      return info.single ? [0] : [];
+    };
+    const bridgeAllows = (info, f, otherNet) => !isPad(f) && !!otherNet && groupsOf(info, f).some(gi => info.groupNets[gi].has(otherNet));
     return {has: id => map.has(id), skip(a, b) {
-      if (a.id === b.id && map.has(a.id)) return true;
-      return bridge(a) && map.get(a.id).has(b.net) || bridge(b) && map.get(b.id).has(a.net);
+      const ia = map.get(a.id), ib = a.id === b.id ? ia : map.get(b.id);
+      if (ia && a.id === b.id) {
+        const ga = groupsOf(ia, a), gb = groupsOf(ia, b);
+        return ga.some(g => gb.includes(g));
+      }
+      return !!(ia && bridgeAllows(ia, a, b.net) || ib && bridgeAllows(ib, b, a.net));
     }};
   }
   // The net DRC gives unnamed bridge copper of a tie part (the first tied net),

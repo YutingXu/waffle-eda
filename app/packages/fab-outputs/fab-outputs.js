@@ -766,12 +766,14 @@ globalThis.WaffleFabOutputs = (() => {
       // Pads explicitly drawn on artwork films are flashes on that film.
       if (nominal && !d && ["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"].includes(layer))
         add(layer,{t:"flash",at,pad:M.placedProfile(nominal,parent)});
-      for (const {mask,land} of M.seedsIn(M.regionOf(regions,p,parent),p,parent,maskRules)) {
+      const padReg = M.regionOf(regions, p, parent);
+      for (const {mask,land} of M.seedsIn(padReg,p,parent,maskRules)) {
         if (!land.min && !(d > 0)) continue;
         add(mask.face + " mask", {t: "flash", at:L.place(land,parent).at, pad:M.placedProfile(land,parent), mask, ruleDefault:maskRules?.defaultExpansion, ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid});
       }
-      for(const paste of M.paste(p,parent,layer,L.geometry(p,layer,stack),pasteRule))
-        add(layer + " paste",{t:"flash",...paste});
+      for (const pasteFace of M.pasteFaces(padReg, layer))
+        for(const paste of M.paste(p,parent,pasteFace,L.geometry(p,layer,stack),pasteRule))
+          add(pasteFace + " paste",{t:"flash",...paste});
       if (d > 0) {
         if (d > Math.min(w, h) + 1e-6) note("Pads whose drill exceeds the pad size were drilled at the hole size.");
         drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta);
