@@ -811,6 +811,51 @@ async function main() {
     assert.equal(project.documents[0].layerSpellings, undefined, "no layerSpellings injected on board");
     assert.equal(project.library[1].symbol.pins, "bad\ufffd");
   }
+  {
+    // Regression checks for retainedValue() and metadataEdits()/sameEncodedMember() edge cases:
+    // 1. Primitive-array 3-way merge retains unchanged raw elements (including raw objects with x- keys).
+    const base1 = M.createDocument({...Waffle.sheet("pcb", "Merge3"), id: "m3-arr",
+      tags: [10, 20], mixed: [{"x-vendor": 1, a: 2}, 20], items: []});
+    const ed1 = M.documentEdits(base1, {id: "m3-arr", kind: "pcb", tags: [1, 3], mixed: [10, 30]},
+      {settings: true, settingsBefore: {id: "m3-arr", kind: "pcb", tags: [1, 2], mixed: [10, 20]}});
+    const after1 = M.document(F.applyDelta(base1, ed1).file);
+    assert.deepEqual(after1.tags, [10, 3], "primitive-array 3-way merge retains unchanged raw primitive");
+    assert.deepEqual(after1.mixed, [{"x-vendor": 1, a: 2}, 30], "primitive-array 3-way merge retains raw x- object");
+
+    // 2. Non-string $number inside a decoded $literal object preserves x- extension keys and rejects edits to them.
+    const base2 = M.createDocument({...Waffle.sheet("pcb", "LitNum"), id: "m3-lit",
+      meta: {$number: {a: 1, "x-ext": "keep-me"}}, items: []});
+    const doc2 = M.document(base2);
+    doc2.meta.$number.a = 2;
+    const after2 = F.applyDelta(base2, M.documentEdits(base2, doc2, {settings: true})).file;
+    assert.deepEqual(M.document(after2).meta, {$number: {a: 2, "x-ext": "keep-me"}},
+      "editing sibling field in decoded $literal $number object preserves x-ext");
+    const doc2Bad = M.document(base2);
+    doc2Bad.meta.$number["x-ext"] = "changed";
+    assert.throws(() => M.documentEdits(base2, doc2Bad, {settings: true}),
+      err => err instanceof F.FormatError && err.code === "read-only-format",
+      "modifying x-ext inside decoded $literal $number object throws read-only-format");
+
+    // 3. sameEncodedMember() matches V.encode() stackup/layer path context:
+    // (a) Nested property shaped like a layer record must encode with path length 1 (non-stackup).
+    const base3a = M.createDocument({...Waffle.sheet("pcb", "NestedLayer"), id: "m3-nested",
+      bodies3d: [{id: "b1", info: {type: "Signal", thickness: 0.035, dkFreq: 1}}], items: []});
+    const doc3a = M.document(base3a);
+    doc3a.bodies3d[0].info.dkFreq = "1";
+    const ed3a = M.documentEdits(base3a, doc3a, {settings: true});
+    assert.equal(ed3a.put.length, 1, "nested layer-shaped property change (1 -> '1') emits an edit row");
+    assert.strictEqual(M.document(F.applyDelta(base3a, ed3a).file).bodies3d[0].info.dkFreq, "1");
+
+    // (b) Top-level non-layer subdocument with thickness + bends (isLayerRecord at path length 0)
+    // must still encode bendAngle for -180 vs 180 and emit the edit.
+    const base3b = M.createDocument({...Waffle.sheet("pcb", "TopLayerLike"), id: "m3-top",
+      bodies3d: [{id: "b1", type: "Signal", thickness: 0.035, bends: [{angle: 180}]}], items: []});
+    const doc3b = M.document(base3b);
+    doc3b.bodies3d[0].bends[0].angle = -180;
+    const ed3b = M.documentEdits(base3b, doc3b, {settings: true});
+    assert.equal(ed3b.put.length, 1, "top-level thickness subdocument bend 180 -> -180 emits an edit row");
+    assert.equal(M.document(F.applyDelta(base3b, ed3b).file).bodies3d[0].bends[0].angle, -180);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 require("../support/async-suite.cjs")(main);

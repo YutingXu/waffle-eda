@@ -21,6 +21,11 @@ globalThis.WaffleFormat2Units = (() => {
     return {negative: match[1] === "-" && digits !== "0", digits, shift: Number(match[5] || 0) - fractional.length};
   }
   function decimal(value) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (value === 0) return "0";
+      const s = String(value);
+      if (s.indexOf("e") < 0) return s;
+    }
     const {negative, digits, shift} = split(value);
     if (digits === "0") return "0";
     let body;
