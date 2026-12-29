@@ -34,8 +34,8 @@
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 34,
-   "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "count": 35,
+   "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints. The settings of a project under validation are looked through for the rows of a product."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
@@ -138,8 +138,8 @@
    "why": "Search options, not a row."
   },
   "packages/editor-tools/variants.js": {
-   "count": 3,
-   "why": "own() and parameter tables: a part's parameters, not its row."
+   "count": 5,
+   "why": "own() and parameter tables: a part's parameters, not its row. carryChoices copies the rows of a product, which are settings of the project."
   },
   "packages/erc/erc.js": {
    "count": 1,
