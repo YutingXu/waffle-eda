@@ -596,7 +596,7 @@ globalThis.WaffleUI = (() => {
               return;
             }
             const lost = current === d.body || !available(current);
-            const returnToOpener = dlg.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from));
+            const returnToOpener = dlg.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from)) || (state.from?.closest?.(".doc-view") && available(state.from));
             if (d !== doc) {
               if (lost && state.from && state.from !== d.body && available(state.from)) state.from.focus({preventScroll:true});
               return;
