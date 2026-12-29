@@ -396,9 +396,42 @@ function measureSegments(root) {
   return result;
 }
 
+// A section's heading and its actions each have their room, at the text size shown and at the largest one, and in the
+// narrowest dock: actions with words leave the heading whole or go under it, and none runs past the head's end.
+function measureHeadRoom(root) {
+  const page = document.documentElement, shown = page.dataset.uiFont, style = root.getAttribute("style"), result = [];
+  const heads = [...root.querySelectorAll(".ui-section-head:not(.ui-popover-head):has(> .ui-section-title):has(> .ui-section-actions)")]
+    .filter(head => head.checkVisibility({visibilityProperty:true}));
+  const ink = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; };
+  const measure = place => {
+    for (const head of heads) {
+      const title = head.querySelector(":scope > .ui-section-title"), actions = head.querySelector(":scope > .ui-section-actions");
+      const controls = [...actions.children].filter(node => node.getClientRects().length), label = `${title.textContent.trim()} at ${place}`;
+      if (!controls.length || !head.clientWidth) continue;
+      const beside = actions.getBoundingClientRect().top < title.getBoundingClientRect().bottom - 1, end = head.getBoundingClientRect().right;
+      if (beside && controls.some(node => node.matches(".ui-button,.ui-segmented")))
+        result.push({kind:"section title cut beside its actions", label, actual:Math.max(0, title.scrollWidth - title.clientWidth - 1), expected:0});
+      // (what an action draws ends where the head ends, up to the room an icon has in its box; a quiet one's face stands out)
+      result.push({kind:"section actions past the head", label, actual:Math.max(0, ...controls.map(node => ink(node) - end - 4)), expected:0});
+    }
+  };
+  const sizes = place => {
+    measure(`the size shown${place}`);
+    try { page.dataset.uiFont = "14"; measure(`14 px${place}`); }
+    finally { if (shown === undefined) delete page.dataset.uiFont; else page.dataset.uiFont = shown; }
+  };
+  sizes("");
+  if (heads.length && root.closest(".dock-area")) try {
+    for (const [name, value] of [["width", WaffleDock.MIN.right + "px"], ["min-width", "0"], ["flex", "none"]]) root.style.setProperty(name, value, "important");
+    sizes(" in the narrowest dock");
+  } finally { if (style === null) root.removeAttribute("style"); else root.setAttribute("style", style); }
+  return result;
+}
+
 async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {
   await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
-  return [...await scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole}), ...await scope.evaluate(measureSegments)];
+  return [...await scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole}), ...await scope.evaluate(measureSegments),
+    ...await scope.evaluate(measureHeadRoom)];
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -638,7 +671,9 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
       if (!titleText) continue;
       const titleCentre = texts.capCentre(titleText);
       const wrapper = head.querySelector(":scope > .ui-section-actions");
-      const actions = [...(wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
+      // (actions that go under the title share no line with it)
+      const under = wrapper && wrapper.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1;
+      const actions = [...(under ? [] : wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
       for (const action of actions) {
         const name = action.getAttribute("aria-label") || action.title || action.textContent.trim() || action.className;
         const icon = [...action.querySelectorAll("svg")].find(visible), own = text(action);

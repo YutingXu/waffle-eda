@@ -297,8 +297,11 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-section-title) {flex:1 1 auto;min-inline-size:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font:var(--fw-semibold) var(--fs-12)/round(var(--lh) * 1em,1px) var(--font-ui)}
 :is(.ui-section-head) > :is(.ui-section-actions) {display:flex;align-items:center;gap:var(--s-2);flex:none}
-/* A segmented control that has no room beside its heading goes under it. */
-.ui-section-head:has(> .ui-section-actions > .ui-segmented) {flex-wrap:wrap;& > .ui-section-actions {max-inline-size:100%}}
+/* Actions with words that have no room beside the heading go under it, at the same end; icon buttons stay beside it. */
+.ui-section-head:not(.ui-popover-head):has(> .ui-section-actions > :is(.ui-button,.ui-segmented)) {
+  flex-wrap:wrap;
+  & > .ui-section-actions {flex-wrap:wrap;justify-content:end;max-inline-size:100%;margin-inline-start:auto}
+}
 :is(.ui-section-head):is([data-quiet],[data-bleed]) {border-block-end:0}
 :is(.ui-section-note) {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 /* A collapsible section (K.section(title, {collapsible})): the head is the summary, with the library's disclosure

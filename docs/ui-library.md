@@ -330,11 +330,11 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** to group content in panels, inspectors, dialogs and settings.
 - **Markup** `<section class="ui-section"><div class="ui-section-head"><h3 class="ui-section-title">Net Classes</h3><div class="ui-section-actions">…</div></div>…</section>`, optional `.ui-section-note`. `K.section(title, {count, actions, note, quiet, collapsible, open, foot}, ...content)`. Pass a number or a `K.count` node for the count after the heading. `data-quiet` removes the hairline when a property list follows.
-- **Actions** an action on the whole section (Add, Clear, Copy all) is a quiet small button on its heading row. `foot` takes the actions on the selected rows of the list or table above: small buttons in `.ui-section-foot`, 8 px under it, start-aligned.
+- **Actions** an action on the whole section (Add, Clear, Copy all) is a quiet small button on its heading row. Where buttons with words have no room beside the heading, the library puts them under it, at the same end, so neither is cut; icon buttons stay beside it. `foot` takes the actions on the selected rows of the list or table above: small buttons in `.ui-section-foot`, 8 px under it, start-aligned.
 - **Collapsible** `collapsible:true` (closed with `open:false`) draws `details.ui-section > summary.ui-section-head` with the library's disclosure chevron, never the native marker; a closed section has no hairline. The section and its toggle take their accessible names from the heading, excluding the actions.
 - **Bleed** `data-bleed` on the head draws the full-width divider of a docked panel. It reaches the panel's edges through the panel's side padding, `--ui-panel-pad` (8 px unless the panel sets it; Properties sets 12 px).
 - **Tokens** `--fw-semibold`, `--fs-12`, `--head-ink`, `--line`.
-- **Don't** put the section in a bordered card, and don't put its actions in a separate row.
+- **Don't** put the section in a bordered card, and don't put its actions in a row of their own: the head gives them one when it is narrow.
 
 <a id="prop-row"></a>
 ### Property rows
