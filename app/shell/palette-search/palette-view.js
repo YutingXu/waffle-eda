@@ -433,6 +433,8 @@ globalThis.WafflePaletteView = (() => {
         if (entry.hint) {
           const keys = C.el("span", null, "nav-palette-keys"); keys.append(shortcutBadge(entry.hint, false)); row.append(keys);
         }
+        // (search.css skips what is in a row out of view, so its name cannot come from there)
+        row.setAttribute("aria-label", [title, detail, source, badge, row.querySelector(".shortcut-spoken")?.textContent].filter(Boolean).join(" "));
         if (!enabled) row.setAttribute("aria-disabled", "true");
         item = {row, label, signature};
       }

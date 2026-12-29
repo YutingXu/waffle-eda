@@ -77,7 +77,7 @@ globalThis.WaffleMultichannelUI = (() => {
       if (!list.length && !inlineList.length) {channelsBody.replaceChildren(K.empty({text:"This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels."})); return;}
       const table = el("table", null, "ui-table"), head = el("tr"), body = el("tbody"), thead = el("thead");
       for (const [t, cls] of [["Channel"], ["Sheet"], ["Parts", "is-number"], ["On board", "is-number"], ["Room"]]) head.append(el("th", t, cls));
-      thead.append(head); table.append(thead, body);
+      thead.append(head); table.append(thead, body); table.setAttribute("aria-label", "Channels");
       const row = (label, sheet, parts, id) => {
         const placed = board ? board.items.filter(i => isPart(i) && i.channel === id).length : 0, room = board ? R().list(board).find(r => r.channel === id) : null;
         const tr = el("tr");

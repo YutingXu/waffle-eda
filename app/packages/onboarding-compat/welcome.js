@@ -413,6 +413,7 @@ globalThis.WaffleWelcome = (() => {
     canvas.setAttribute("aria-label", "Toggle board zoom");
     canvas.append(board, toast);
     const section = el("details", "inspector-disclosure wl-mock-section"); section.open = true;
+    section.setAttribute("aria-label", "R1");
     const summary = el("summary", "ui-section-head ui-disclosure-marker", "R1"); summary.dataset.bleed = "";
     const collapse = el("div", "ui-collapse"), content = el("div", "ui-collapse-content"), props = el("div", "wl-mock-props");
     const valRow = el("div", "wl-mock-prop"); valRow.append(el("span", null, "Value"), el("strong", null, "10 kΩ"));

@@ -737,7 +737,10 @@ globalThis.WaffleMessages = (() => {
     const height = ui.grid.clientHeight;
     if (height) {
       scrolled = true;
-      const h = rowHeight(), head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
+      // (rows painted before their height was measured stand in a list of the wrong length, which the scroll would stop at)
+      const measured = ui.rowH, h = rowHeight();
+      if (ui.rowH !== measured) paintRows(true);
+      const head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
       if (center) ui.grid.scrollTop = Math.max(0, Math.round(at * h - (view - h) / 2));
       else if (at * h < top) ui.grid.scrollTop = at * h; else if ((at + 1) * h > top + view) ui.grid.scrollTop = (at + 1) * h - view;
       paintRows(false);
