@@ -17,7 +17,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Products of several boards.** **Tools › Assembly** joins boards from this and other projects, and other products, with connectors and cables. It checks the connections and the fit in 3D, and handles variants, quantities, STEP of the whole product and its release. Other projects are only read.
 - **KiCad 3D models.** Open **Design › Library › Library sources…** and choose your model folders with **KiCad 3D model folders…**. All models of a footprint are kept, each with its own place and size, and used in 3D, the checks and the exports. Import KiCad boards from 0.8.9 again: it did not keep their models.
 - **3D checks while you edit.** The online DRC now covers Component Clearance, and measures Height on the real 3D models.
-- **Flipped boards in a panel.** **Flipped (bottom side up)** in Panelize turns single boards over.
+- **Flipped boards in a panel.** In Panelize, pick a board in the panel and turn on **Flipped** to turn it bottom side up.
 - **Gerber X3.** **Component files** on the Gerber tab adds the placed parts of each side to the films.
 - **EMC and parasitics.** **Tools › EMC geometric screening…** runs eight checks for likely EMC problems. **Tools › PEEC layout parasitics…** works out resistance and inductance, and gives them as a SPICE subcircuit to copy.
 - **Losses from SPICE.** Thermal analysis can take the parts’ average power from the latest transient simulation.
@@ -40,7 +40,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Mechanical CAD.** Large enclosures are still there after you open a project again, clearance to them is measured on exact shapes, and IDF heights and keep-outs are read and written correctly.
 - **Moving a part.** Autosave, exports and analyses no longer use the position of a part you are still holding.
 - **Recovery.** After a crash, 0.8.9 offered none of a project’s unsaved work if you had also changed its settings and they hold decimals, such as a 0.2 mm rule. Now it is offered. Drafts also go on working after you undo a restore. On Windows and Linux, the lock left by a crashed Waffle goes at once.
-- **Large projects.** KiCad imports, zooming over pours, Preferences and Messages are faster, and Quick search no longer hesitates while you type.
+- **Large projects.** KiCad imports, zooming over pours, Preferences and Messages are faster.
 - **Constraint manager.** Rows no longer go blank on boards with many nets.
 - **Fab profiles** no longer say that a board meets the limits above rows that fail, and now find tracks that end too close to the board edge or cross it.
 - **Orders.** When you change the board house of an order on the Release page, its file layout, names and order notes now change too, and your own choices stay. Order notes use the limits for the board’s number of layers: those of a 4-layer board for JLCPCB were compared with the 2-layer limits.
@@ -66,7 +66,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Checks can report more,** also on boards that passed before. Pours can read out of date once and need a refill. If you had set **Online: none**, choose it again to turn off the new 3D checks.
 - **DFM** says whose limits it used. A board with a JLCPCB preset is now checked against that preset in panels and the via stack too.
 - **Menus.** Menus are regrouped, and right-click menus share one order with Properties first. **Discard import data** is now under **File › Import**, DRC commands such as **Online DRC** and **DRC waivers…** under **Tools › Rule checks**, and **Live session…** and **Collaboration…** directly under **Project**.
-- **Names.** Some commands have shorter names, for example **Component library…**, **Compare versions…**, **Project options…** and **Shortcut reference**. Search still finds the old ones. One **Fab profiles…** window takes the place of two.
+- **Names.** Some commands have new names, for example **Component library…** (was Component catalogue…), **Compare versions…** (was Compare…), **Project options…** and, in the Help menu, **Shortcut reference** (was Keyboard shortcuts). Search still finds the old ones. One **Fab profiles…** window takes the place of two.
 - **Enter saves.** When Waffle asks whether to save, Enter now saves instead of cancelling. Enter never confirms something that destroys work.
 - **Deleting** something that cannot be undone asks first, and only such buttons are red.
 - **Live sessions** need the same version for everyone: 0.8.9 and 0.8.10 cannot share one.
