@@ -107,5 +107,5 @@
    Below 621 px a theme field stacks its caption above the control, where it keeps its line; in Preferences the
    window's own width decides (shell/prefs-theme-i18n/prefs.css). */
 @supports (text-box: trim-both cap alphabetic) {
-  @media (min-width:621px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label.thp-field:not(.prf-appearance *) > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+  @media (min-width:621px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover) label.thp-field:not(.prf-appearance *) > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
 }

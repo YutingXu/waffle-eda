@@ -520,11 +520,6 @@ body > .statusbar {order:2}
 .library-name {display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .library-name strong,.library-name small {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-name strong {font-weight:600;font-size:var(--fs-12)}
-.message-dialog ul {margin:0 0 16px;padding-inline-start:19px}
-.message-dialog li {margin-block:6px;color:var(--muted);font-size:var(--fs-12);line-height:1.55;overflow-wrap:anywhere}
-.message-dialog form {display:block}
-.message-dialog input:not([type=checkbox],[type=radio]) {width:100%}
-.message-dialog textarea {width:100%;min-height:100px;font-variant-numeric:tabular-nums;margin:var(--s-8) 0}
 
 /* Collapsible sections (wired by shell.js). The header button carries the state
    so headings keep their place in the document outline. */
@@ -562,7 +557,7 @@ body > .statusbar {order:2}
   /* Canvas motion while routing (route-feel.js reads these once): shove, settle flash, halo fade, gloss, via ring, glyph hold. */
   --motion-push:var(--motion-instant);--motion-settle:var(--motion-base);--motion-fade:var(--motion-fast);--motion-gloss:var(--motion-fast);--motion-via:var(--motion-base);--motion-glyph-hold:1000ms}
 @media (hover:hover) and (pointer:fine) {
-  .command-link,.work-dialog button:not(.ui-button),.message-dialog button:not(.ui-button) {
+  .command-link,.work-dialog button:not(.ui-button) {
     transition:background-color var(--motion-instant) ease,color var(--motion-instant) ease}
 }
 @keyframes atrium-rise {from {opacity:0;translate:0 calc(3px * var(--motion-move))}}

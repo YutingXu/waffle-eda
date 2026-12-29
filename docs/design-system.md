@@ -112,8 +112,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   on their existing lifecycle.
   The shell uses `--surface`, `--r-lg`, `--elev-3`, 16/24 px padding and a semibold
   `--fs-14` title. Titles, body sections and action rows carry `.ui-dialog-title`,
-  `.ui-dialog-body` and `.ui-dialog-actions`. Add `.ui-sticky-actions` to keep a
-  standard-padded dialog’s action row visible while its content scrolls. [Dialog inventory](dialog-inventory.md)
+  `.ui-dialog-body` and `.ui-dialog-actions`. [Dialog inventory](dialog-inventory.md)
 - **Dialog actions.** In-app action rows place the primary action last, at the far end of the row,
   on every platform (owner, 2026-12-18; Windows used to put it first). The builder orders its footer by action
   role: options for the primary, utilities and the status line at the start; alternatives, the dismiss, Back and

@@ -630,7 +630,6 @@ button.ui-choice[data-size=touch] {display:flex;flex-direction:column;align-item
 button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);outline-offset:-3px}
 .ui-choice:is([aria-checked=true],[aria-pressed=true],:has(> input:checked)) {border-color:var(--ui-checked-line,currentColor);box-shadow:var(--ui-checked-halo,none)}
 .ui-choice-tinted:is([aria-checked=true],[aria-pressed=true],:has(> input:checked)) {--shortcut-ink:var(--ui-checked-ink,var(--selection-ink));background:var(--ui-checked-fill,var(--selection));color:var(--shortcut-ink)}
-.ui-choice:has(> input:checked) .ui-choice-meta {color:inherit}
 .ui-choice-focus:has(> input:focus-visible) {outline:var(--ui-choice-focus-width,var(--focus-w)) solid var(--focus);outline-offset:var(--ui-choice-focus-offset,2px)}
 /* ---- Table: a plain data table (lists with columns; the editable grid is shell/ui/spreadsheet.css) ---- */
 :is(.ui-table) {inline-size:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:var(--lh);font-variant-numeric:tabular-nums}
@@ -1175,7 +1174,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    feature's own margin for it still wins. */
 :where(.ui-section,.ui-settings-group,.ui-popover,.ui-dialog-body,.ui-tool-content,.ui-manager-detail,td) .ui-empty:where(:not([data-centred])),
 :where(.ui-dialog-body).ui-empty:where(:not([data-centred])) {margin:0}
-:where(.ui-list,.ui-manager-side,.ui-split-pane) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
+:where(.ui-list,.ui-manager-side) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
 :is(.ui-empty-title) {margin:0;color:var(--ink);font-weight:var(--fw-semibold)}
 :is(.ui-empty) > :where(p) {margin:0;max-inline-size:44ch}
 :is(.ui-empty-actions) {display:flex;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-4)}
