@@ -221,6 +221,28 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
   assert.deepEqual(again.files.map(f => J.sha256(f.data)), out.files.map(f => J.sha256(f.data)));
 }
 
+// ---- An order sent to the other board house is laid out and worded as that house's own order, and keeps the user's choices ----
+for (const [from, to] of [["JLCPCB", "PCBWay"], ["PCBWay", "JLCPCB"]]) {
+  const p = project(), kept = f => !/README|SHA256SUMS|DRC|Assembly/i.test(f.name), files = set => J.run(p, set, {date}).files.filter(kept).map(f => [f.name, J.sha256(f.data)]);
+  const own = files(to + " order"), order = J.resolve(p, from + " order"), sent = J.repack(order, "vendor", to);
+  assert.equal(own.length, 4); assert.deepEqual(files(sent), own, from + " order sent to " + to);
+  assert.equal(sent.description, J.resolve(p, to + " order").description);
+  assert.deepEqual(files(J.repack(sent, "vendor", from)), files(order), "and back");
+  // By way of a folder, which keeps the layout of the house it was made for.
+  assert.deepEqual(files(J.repack(J.repack(order, "folder"), "vendor")), files(order));
+  const mine = structuredClone(order), of = (set, kind) => set.outputs.find(o => o.kind === kind).options;
+  of(mine, "pnp").units = "mil"; of(mine, "notes").name = "Mine.txt";
+  const moved = J.repack(mine, "vendor", to);
+  assert.deepEqual([of(moved, "pnp").units, of(moved, "notes").name, of(moved, "notes").vendor], ["mil", "Mine.txt", to]);
+  assert.equal(mine.package.vendor, from, "the set given is not changed");
+  // MCP's release does the same.
+  require(require("../support/app-source-paths.cjs").appFile("release.js"));
+  const state = {};
+  WaffleRelease.headless("release_run", {job: from + " order", package: "vendor", vendor: to, overrides: ["drc", "bom"].map(check => ({check, reason: "Test"})), date: "2026-11-18T12:00:00Z"},
+    {project: () => p, board: (_, id) => ({id}), dateOf: t => new Date(t), text: d => ({binary: true, body: d}), state});
+  assert.match(text(state.release.files.find(f => /Order-Notes/.test(f.name)).data), new RegExp("^Order notes: Sensor board \\(" + to + "\\)"));
+}
+
 // ---- Full release: one ZIP, every output kind --------------------------------
 {
   const p = project();

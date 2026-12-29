@@ -311,10 +311,10 @@ globalThis.WaffleOutputJobs = (() => {
   };
   const layout = vendor => globalThis.WaffleFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
   const o = (kind, options = {}, extra = {}) => ({id: kind + (extra.n || ""), kind, enabled: true, options, ...extra});
+  const vendorWords = vendor => "The files " + vendor + " asks for, laid out flat for its upload form. " + (layout(vendor).notes || []).join(" ");
   function vendorSet(name, vendor, more) {
     const L = layout(vendor);
-    return {name, preset: true, package: {mode: "vendor", vendor},
-      description: "The files " + vendor + " asks for, laid out flat for its upload form. " + (L.notes || []).join(" "),
+    return {name, preset: true, package: {mode: "vendor", vendor}, description: vendorWords(vendor),
       folder: "{project}-{rev}-" + vendor + "-{date}", zip: false, outputs: [
         o("drc", {failOver: 0, format: "html"}),
         o("gerber", {units: L.gerberUnits || "mm", drillUnits: L.drillUnits || "mm", readme: false, pack: L.gerberZip, ...(L.x2 != null ? {x2: L.x2} : {})}, {folder: ""}),
@@ -833,13 +833,35 @@ globalThis.WaffleOutputJobs = (() => {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data), out = s.replace(/^%T[FAOD][^\n]*\n/gm, "");
     return typeof data === "string" ? out : new TextEncoder().encode(out);
   }
+  // What a board house's layout says of each kind of output.
+  function vendorOptions(vendor) {
+    const L = layout(vendor);
+    return L && {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
+      pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
+  }
+  // The set packed another way. For another board house (vendor; without one, the house it has), what it holds as the
+  // first house wants it becomes what the other wants. The user's own choices stay.
+  function repack(set, mode, vendor) {
+    const was = set.package?.vendor || set.outputs.find(o => o.kind === "notes")?.options.vendor;
+    const next = {...set, package: packageOf({package: {mode, vendor: vendor || was}}), zip: mode === "zip"}, to = next.package.vendor;
+    if (!was || !to || was === to) return next;
+    const before = vendorOptions(was), after = vendorOptions(to);
+    for (const k of ["fabProfile", "fabPreset"]) if (layout(set[k])?.vendor === was) delete next[k];
+    if (set.description === vendorWords(was)) next.description = vendorWords(to);
+    next.folder = set.folder.replaceAll(was, to);
+    next.outputs = set.outputs.map(out => {
+      const options = {...out.options};
+      for (const [k, v] of Object.entries(before[out.kind] || {})) if (v !== undefined && options[k] === v) {
+        if (after[out.kind][k] === undefined) delete options[k]; else options[k] = after[out.kind][k];
+      }
+      return {...out, options};
+    });
+    return next;
+  }
   // A vendor package fills in the board house's layout where the set leaves an option or folder unset.
   function vendorFill(set) {
-    if (set.package?.mode !== "vendor") return set;
-    const L = layout(set.package.vendor);
-    if (!L) return set;
-    const fill = {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
-      pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor: set.package.vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
+    const fill = set.package?.mode === "vendor" && vendorOptions(set.package.vendor);
+    if (!fill) return set;
     return {...set, outputs: set.outputs.map(out => {
       const f = fill[out.kind];
       if (!f) return out;
@@ -1097,7 +1119,7 @@ globalThis.WaffleOutputJobs = (() => {
   WaffleKernelHost.when("model", W => W.registerValidator("outputJobs", {
     project(p, {normalize}) { if (normalize && p.outputJobs != null) p.outputJobs.forEach(j => normalise(j)); }
   }), "validator:outputJobs");
-  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
+  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, groupOf, defaultsOf, normalise, migrate, packageOf, repack, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
     run:(project,ref,opts={})=>measuredBuild(()=>run(project,ref,opts)),
     selection, revisionOf, releaseBOMs, bomSnapshot, drcReportLimit, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});

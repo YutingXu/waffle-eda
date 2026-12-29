@@ -786,7 +786,7 @@ globalThis.WaffleRelease = (() => {
     const p = h.project();
     const setOf = () => {
       let set = J().resolve(p, a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."), a);
-      if (a.package) set = {...set, package: a.package === "vendor" ? {mode: "vendor", vendor: a.vendor || set.package?.vendor || "JLCPCB"} : {mode: a.package}, zip: a.package === "zip"};
+      if (a.package || a.vendor) set = J().repack(set, a.package || set.package.mode, a.vendor);
       if (a.board != null) set.board = h.board(p, a.board).id;
       return set;
     };

@@ -234,6 +234,11 @@ require("../support/async-suite.cjs")(async () => {
       await d.getByRole("region", {name: "Released packages"}).getByRole("treeitem").first().press("Enter"); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
       const r = await page.evaluate(() => ({saved: K.saved, record: WaffleRelease.list(WaffleNavHost.project()).at(-1).packages[0].files}));
       assert.match(r.saved[0][0], /\.zip$/); assert.equal(r.saved[1][1], r.record.find(f => /README/.test(f.path)).sha256, "a single file is its own bytes, not the archive's");
+      // An order sent to the other board house is that house's in every output, and an output chosen before is still the one being set.
+      await d.getByRole("tab", {name: /Outputs/}).click(); await d.locator(".rel-output", {hasText: "Order notes"}).click();
+      await d.getByRole("combobox", {name: "Board house"}).selectOption("PCBWay"); await status.getByText(/^Previews ready/).waitFor({timeout: 60000}); await shot("release-house");
+      assert.equal(await d.getByRole("combobox", {name: "Fab", exact: true}).inputValue(), "PCBWay"); assert.match(await d.locator(".rel-inspector").innerText(), /Order notes: .*\(PCBWay\)/);
+      await d.getByRole("textbox", {name: "File name"}).fill("Mine.txt"); await page.keyboard.press("Tab"); await d.locator(".rel-output", {hasText: "Mine.txt"}).waitFor({timeout: 60000});
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});
     }
     { // Board revisions with outputs: the frozen copy, the record and the archive come from one job.
