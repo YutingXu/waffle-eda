@@ -393,7 +393,7 @@ globalThis.WafflePanelUI = (() => {
       if (!doc) {
         doc = PN().create(project, {board: board.id});
         const preset = PN().PRESETS.find(x => x.id === PN().startPreset(board, new Map((project.library || []).map(d => [d.id, d]))));
-        doc.panel = PN().applyPreset(doc.panel, preset.id);
+        doc.panel = PN().applyPreset(doc.panel, preset.id, project);
         if (host.edit(() => { project.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return null;
         host.info("Panel " + doc.name + " created from the “" + preset.name + "” preset. Its boards stay linked: board edits show here.");
       }
@@ -455,7 +455,7 @@ globalThis.WafflePanelUI = (() => {
         presetSel.onchange = () => {
           const pr = presetList.find(x => x.id === presetSel.value);
           if (!pr) return;
-          set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
+          set(next => { const q = PN().applyPreset(next, pr.id, host.project()); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
           pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
         };
         const presetRow = row("Preset", presetSel, {help: " "}), presetHint = presetRow.querySelector(".ui-prop-help");
@@ -541,7 +541,7 @@ globalThis.WafflePanelUI = (() => {
 
         // Panel check: the fab profile it checks against and its findings (a finding with a place zooms to it).
         const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
-        const fab = pSel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
+        const fab = pSel([["", "From board (default JLCPCB)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
         fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
         const findings = pel("div");
         const chk = section("Panel check (approximate)", row("Fab profile", fab), findings);

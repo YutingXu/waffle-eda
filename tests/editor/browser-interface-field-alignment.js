@@ -192,6 +192,13 @@ async function surfaces(page, sample, profile) {
   ]) {
     await openAction(page,action);
     const scope = page.locator(selector + ":visible");
+    // Proposed changes from the enclosure's side, for the section with the most actions.
+    if (id === "mcad") await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleMCADPanel","WaffleMCADStep"]);
+      const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,3).map((part, index) => ({
+        ident:{scope:"ATRIUM",number:part.id,version:1}, ref:part.ref, name:part.ref, x:part.x + 1 + index, y:part.y, z:0, angle:part.rotation || 0, side:part.side || "Top"}));
+      WaffleMCADPanel.receive({source:"idx",kind:"changes",full:false,parts},"fixture.idx","idx");
+    });
     if (id === "scripting") await scope.getByRole("textbox",{name:"Script",exact:true}).fill("// Field alignment fixture\n// No execution");
     await sample("Dock · " + id,scope,fields,id);
     const closeButton = close && scope.getByRole("button",{name:close}).first();

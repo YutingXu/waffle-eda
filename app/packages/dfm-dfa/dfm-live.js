@@ -36,13 +36,14 @@ globalThis.WaffleDFMLive = (() => {
   }
   const words = p => "DFM check: " + p.label;
 
-  // Its part of Check Design: a board with a fab preset, against that preset's limits. -> false when the user cancelled
-  // it, which ends Check Design; {unavailable: true} when it could not run.
+  // Its part of Check Design: a board against the limits of its own fab preset or profile. -> false when the user cancelled
+  // it, which ends Check Design; {unavailable: true} when it could not run; {note} when Waffle has no limits for its fab.
   async function check(ctx, board) {
     const h = WaffleFollowHost.host();
-    if (!board.fabPreset?.id) return true;
+    if (!board.fabPreset?.id && !board.fabProfile?.id) return true;
     try {
       const parts = await load(h.project()), limits = ctx.isCurrent() && parts.D.limitsFor(h.project(), board);
+      if (limits?.instead) return {note: limits.skipped};
       if (limits) {
         const job = run(parts, h, board, () => parts.D.limitsFor(h.project(), board));
         parts.M.follow(job, words);

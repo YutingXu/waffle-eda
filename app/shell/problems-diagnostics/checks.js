@@ -475,8 +475,8 @@ globalThis.WaffleChecks = (() => {
     if (!current()) return;
     const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id)?.per === per)
       .sort((a, b) => F.engine(a.id).order - F.engine(b.id).order);
-    const unavailable = new Set();
-    const record = (id, r) => { if (r?.unavailable) unavailable.add(F.engine(id)?.label || id.toUpperCase()); };
+    const unavailable = new Set(), notes = new Set();
+    const record = (id, r) => { if (r?.unavailable) unavailable.add(F.engine(id)?.label || id.toUpperCase()); if (r?.note) notes.add(r.note); };
     for (const {id, check} of partsOf("project")) {
       const fe = F.engine(id);
       if (typeof fe.applies === "function") {
@@ -507,15 +507,15 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const s = summary(domains.length === 1 ? {domain: domains[0]} : {}), ms = Math.round(now() - t0);
+    const s = summary(domains.length === 1 ? {domain: domains[0]} : {}), ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
     if (unavailable.size) {
       s.unavailable = [...unavailable];
       const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");
       const found = s.total ? " · " + (s.fatal + s.error) + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + (s.hint ? " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s") : "") : "";
-      h.info?.("Check design incomplete: " + parts + " unavailable" + found + " · " + ms + " ms");
+      h.info?.("Check design incomplete: " + parts + " unavailable" + found + end);
     } else {
       const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
-      h.info?.("Check design: " + text + " · " + ms + " ms");
+      h.info?.("Check design: " + text + end);
     }
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;

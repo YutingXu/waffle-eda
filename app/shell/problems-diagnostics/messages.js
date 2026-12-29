@@ -977,12 +977,13 @@ globalThis.WaffleMessages = (() => {
     const said = K().statusInfo("assembly"), u = said ? null : K().unchecked("assembly");
     return said || (u ? {kind: "unassessed", text: u.text, busy: !!u.busy} : null);
   }
-  // The notice above Problems: what an engine's online check has not looked at (yet), else which limits the manufacturing
-  // check took in place of the board's own (dfm.js limitsFor), for as long as its findings are listed.
-  const displayedNote = () => state.view !== "problems" || state.domain === "schematic" ? null : !state.fab && K()?.unchecked?.(state.domain) || (state.domain === "assembly" ? null : otherLimits());
-  function otherLimits() {
-    const said = new Set((K()?.sources?.() || []).map(l => l.meta?.instead).filter(Boolean));
-    return said.size ? {text:[...said].join(" "), fab:true} : null;
+  // The notice above Problems: what an engine's online check has not looked at (yet), and which limits the manufacturing
+  // check took in place of the board's own (dfm.js limitsFor), for as long as its findings are in the list. One line each.
+  function displayedNote() {
+    if (state.view !== "problems" || state.domain === "schematic") return null;
+    const said = state.domain === "assembly" ? [] : [...new Set((K()?.sources?.() || []).map(l => l.meta?.instead).filter(Boolean))];
+    const unchecked = !state.fab && K()?.unchecked?.(state.domain) || null;
+    return said.length ? {...unchecked, text:[unchecked?.text, ...said].filter(Boolean).join("\n"), fab:!unchecked} : unchecked;
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;

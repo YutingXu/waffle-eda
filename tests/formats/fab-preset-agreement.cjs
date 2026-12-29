@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "impedance", "stackup", "viastack", "polygon-pour", "query", "altium-rules", "rules", "rule-groups", "rigid-flex",
   "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start",
-  "pcb-appearance", "pcb-text", "board-shape", "dfm", "findings", "dfm-findings", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "pcb-pours", "pcb-appearance", "pcb-text", "board-shape", "fab-outputs", "dfm", "findings", "dfm-findings", "panel", "zip", "variants", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const F = WaffleFabProfiles, FP = WaffleFabPresets, T = WaffleTemplates, RS = WaffleRuleSets, R = WaffleRules, A = Waffle;
 const COVERED = new Set(FP.ruleRecords(FP.get("jlcpcb-2l")).map(r => r.type));
 // The board's fab rules without ids that only differ by origin: what DRC checks.
@@ -81,8 +81,12 @@ const run = async () => {
     const mcp = WaffleDFM.headless({document_id: board.id}, {project: () => project});
     const all = WaffleFindings.run(project, {domains: ["layout"], documents: [board], fab: true});
     const panel = WafflePanel.create(project, {board: board.id}); project.documents.push(panel);
-    return {L, log: WaffleDFM.messages(result, board).at(-1).text, mcp, all, gate: WaffleDFM.releaseGate(project, {board: board.id}, check), panel: WafflePanel.check(project, panel),
-      via: WaffleViaStack.validate({kind: "via", x: 0, y: 0, drill: .3, diameter: .6}, board).maxAspect};
+    // The notes a release sends: of a set as it is listed, of the user's own for that house, and of one that names a profile.
+    const sent = (name, change) => { const set = WaffleOutputJobs.resolve(project, name), out = WaffleOutputJobs.run(project, {...set, outputs: set.outputs.filter(o => o.kind === "notes"), ...change});
+      return Buffer.from(out.files[0].data).toString().match(/^Against (.*) \(approximate\): (.*?)\r?$/m)?.slice(1); };
+    const scored = {...panel, panel: WafflePanel.applyPreset(panel.panel, "jlc-vscore-2x2", project)};
+    return {L, sent, scored: scored.panel.fabProfile, log: WaffleDFM.messages(result, board).at(-1).text, mcp, all, gate: WaffleDFM.releaseGate(project, {board: board.id}, check), panel: WafflePanel.check(project, panel),
+      notes: vendor => WafflePanel.orderNotes(project, board.id, {vendor}).profile, via: WaffleViaStack.validate({kind: "via", x: 0, y: 0, drill: .3, diameter: .6}, board).maxAspect};
   };
   const boardWith = (layers, record) => {
     const project = A.project("Limits", []), board = project.documents.find(d => d.kind === "pcb");
@@ -100,12 +104,32 @@ const run = async () => {
     assert.deepEqual([x.gate.status, x.gate.summary], ["skip", "Waffle has no DFM limits for " + p.name + ". Not checked."], about);
     assert.equal(x.panel.items.some(i => i.code === "profile"), !F.panelRules(p.id), about);
   }
+  // The order notes and all else that asks for a house: the board's own profile, or for another house than its own that one's for its layer count.
+  const HOUSE = {JLCPCB: {2: "jlcpcb-2l", 4: "jlcpcb-4l", 6: "jlcpcb-6l", 8: "jlcpcb-6l"}, PCBWay: {2: "pcbway-standard", 4: "pcbway-standard", 6: "pcbway-standard", 8: "pcbway-advanced"}};
+  const notes = (x, own, layers, about) => {
+    about += " on " + layers + " layers, ordered from ";
+    const of = vendor => own && (!vendor || vendor === own.vendor) ? own.id : HOUSE[vendor]?.[layers] || null;
+    assert.equal(x.notes(undefined), of(undefined), about + "no house");
+    assert.equal(x.scored, of("JLCPCB"), about + "JLCPCB, V-scored");
+    for (const vendor of Object.keys(HOUSE)) {
+      const p = F.get(of(vendor)), outside = layers < p.layers[0] || layers > p.layers[1];
+      assert.equal(x.notes(vendor), p.id, about + vendor);
+      for (const change of [{}, {name: "Mine", outputs: [{kind: "notes"}]}]) assert.deepEqual(x.sent(vendor + " order", change), [p.name, outside ? layers + " layers outside " + p.layers.join("–") + "." : "within the profile's limits."], about + vendor + ", " + (change.name || "as listed"));
+      assert.equal(x.sent(vendor + " order", {fabProfile: "jlcpcb-2l"})[0], F.get("jlcpcb-2l").name, about + vendor + ", a profile the job names stays");
+    }
+  };
+  for (const layers of [2, 4, 6, 8]) {
+    for (const p of F.BUILTIN) notes(boardWith(layers, board => { board.fabProfile = {id: p.id, name: p.name}; }), p, layers, p.id);
+    const x = boardWith(layers, () => {});
+    notes(x, null, layers, "no profile"); assert.equal(x.panel.profile, HOUSE.JLCPCB[layers], "a panel of a board without a profile");
+  }
   const bare = boardWith(4, () => {});
   same(bare, "jlcpcb-4l", "no profile");
   assert.match(bare.log, /^Main has no fab profile\./); assert.equal(bare.gate, null);
   // A preset without a profile record, as MCP applies it: a variant takes the profile of its base.
   for (const preset of FP.list().filter(p => F.get(p.base || p.id))) {
     const x = boardWith(preset.layers, board => { board.fabPreset = FP.recordOf(preset); }), own = F.get(preset.base || preset.id);
+    notes(x, own, preset.layers, preset.id);
     same(x, preset.id, preset.id); assert.equal(x.L.instead, undefined);
     assert.deepEqual([x.panel.profile, x.via], [own.id, own.maxAspect], preset.id + ": the panel and the via check use " + own.id);
   }

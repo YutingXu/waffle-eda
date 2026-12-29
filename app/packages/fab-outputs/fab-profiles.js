@@ -323,6 +323,11 @@ globalThis.WaffleFabProfiles = (() => {
     const preset = WaffleFabPresets.get(board?.fabPreset?.id), p = preset && (get(preset.id) || get(preset.base));
     return p ? limitsOf(p) : null;
   }
+  // The profile of a board house for a board: the board's own when it is of that house, else the one for its copper count.
+  function ofHouse(board, vendor, defs) {
+    const own = get(ofBoard(board)?.id);
+    return own?.vendor === vendor ? own : WaffleFabPresets.nearest(board, copperCount(board, defs) || 2, vendor, BUILTIN);
+  }
   const templatesOf = (board, p) => (board.viaTemplates?.list || []).filter(t => String(t.id).startsWith("fab-" + p.id + "-"));
   const otherPreset = (board, p) => !!board.fabPreset && board.fabPreset.id !== p.preset?.id;
   // A profile's via templates and its limits, on the board, in place of another house's preset.
@@ -478,5 +483,5 @@ globalThis.WaffleFabProfiles = (() => {
   }
 
   return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, readFrom, saveUser, removeUser, exportText, importText,
-    ruleRecords, profileTemplates, applyProfile, install, record, recorded, ofBoard, compare, edgeCheck, fromBoard, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
+    ruleRecords, profileTemplates, applyProfile, install, record, recorded, ofBoard, ofHouse, compare, edgeCheck, fromBoard, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

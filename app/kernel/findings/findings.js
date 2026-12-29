@@ -24,8 +24,8 @@
 //   grows     (pattern) the ids that function may add later: it is asked again for one nobody has yet
 //   finding   (raw, doc, result) → finding or null; doc: the document or its id, null from an engine that reads them all
 //   run       ({project, defs, request, env}, document or documents) → {raw, notes?, diagnostics?, ...}, or null when it did
-//             not check, or the request does not ask for it. order (also which of two equal findings a merge keeps),
-//             reads (document kinds) and per ("document" | "project") say when run() calls it on what
+//             not check, or the request does not ask for it ({notes} alone says why it did not). order (also which of two
+//             equal findings a merge keeps), reads (document kinds) and per ("document" | "project") say when run() calls it on what
 //   label     names it in the note and diagnostic a failed run leaves; without one its error ends the whole run
 //   title     (check id without its domain) → display title
 //   merge     (out, finding, others, {title}) → suffix to append to text/said, and any engine-specific fields on out
@@ -260,10 +260,11 @@ globalThis.WaffleFindings = (() => {
       try {
         const result = engine.run(context, target);
         if (!result) return;
+        out.notes.push(...result.notes || EMPTY);
+        if (!result.raw) return;
         out.engines.add(engine.id);
         for (const d of docs) out.documents.add(d);
         for (const raw of result.raw) { const v = engine.finding(raw, engine.per === "document" ? target : null, result); if (v) out.list.push(v); }
-        out.notes.push(...result.notes || EMPTY);
         out.diagnostics.push(...result.diagnostics || EMPTY);
         if (result.notChecked?.length) (out.notChecked ||= []).push(...result.notChecked);
       } catch (e) {

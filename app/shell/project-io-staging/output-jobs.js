@@ -311,9 +311,9 @@ globalThis.WaffleOutputJobs = (() => {
   };
   const layout = vendor => globalThis.WaffleFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
   const o = (kind, options = {}, extra = {}) => ({id: kind + (extra.n || ""), kind, enabled: true, options, ...extra});
-  function vendorSet(name, vendor, profile, more) {
+  function vendorSet(name, vendor, more) {
     const L = layout(vendor);
-    return {name, preset: true, fabProfile: profile, package: {mode: "vendor", vendor},
+    return {name, preset: true, package: {mode: "vendor", vendor},
       description: "The files " + vendor + " asks for, laid out flat for its upload form. " + (L.notes || []).join(" "),
       folder: "{project}-{rev}-" + vendor + "-{date}", zip: false, outputs: [
         o("drc", {failOver: 0, format: "html"}),
@@ -327,8 +327,8 @@ globalThis.WaffleOutputJobs = (() => {
   // Release presets, in the order the Release page lists them. Each is a template: running it
   // changes nothing; editing one and saving makes a project job set ("from" names the preset).
   const PRESETS = () => [
-    vendorSet("JLCPCB order", "JLCPCB", "jlcpcb-2l", []),
-    vendorSet("PCBWay order", "PCBWay", "pcbway-standard", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
+    vendorSet("JLCPCB order", "JLCPCB", []),
+    vendorSet("PCBWay order", "PCBWay", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
     {name: "Generic fab + assembly", description: "Gerber X2, drill, IPC-2581, BOM, pick and place and assembly drawings for any board house, with the DRC and ERC gates.",
       folder: "{project}-{rev}-{date}", package: {mode: "zip"}, outputs: [
         o("erc", {failOver: 0, level: "Error"}), o("drc", {failOver: 0}), o("gerber"), o("ipc2581"),
@@ -583,6 +583,7 @@ globalThis.WaffleOutputJobs = (() => {
     }),
     pnp: translatedBy("fabrication", (ctx, opt) => {
       const style = ["altium", "jlc", "macrofab", "eurocircuits"].includes(opt.style) ? opt.style : "altium";
+      const fabProfile = ctx.fabProfile || ctx.vendor && globalThis.WaffleFabProfiles?.ofHouse(ctx.board, ctx.vendor, new Map((ctx.project.library || []).map(d => [d.id, d])))?.id;
       const o = {
         pnp: true,
         pnpUnits: opt.units === "mil" ? "mil" : "mm",
@@ -595,7 +596,7 @@ globalThis.WaffleOutputJobs = (() => {
         ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
         ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
         ...(typeof opt.provenance === "boolean" ? {pnpProvenance: opt.provenance} : {}),
-        ...(ctx.fabProfile ? {fabProfile: ctx.fabProfile} : {}),
+        ...(fabProfile ? {fabProfile} : {}),
         readme: false, assemblyTop: false, assemblyBottom: false
       };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
@@ -820,7 +821,7 @@ globalThis.WaffleOutputJobs = (() => {
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
-    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, date, vars, connections: null,
+    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, vendor: set.package?.mode === "vendor" ? set.package.vendor : null, date, vars, connections: null,
       calculationSnapshot: opts.calculationSnapshot, ruleChecks: opts.ruleChecks, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 
@@ -839,7 +840,7 @@ globalThis.WaffleOutputJobs = (() => {
     if (!L) return set;
     const fill = {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
       pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor: set.package.vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
-    return {...set, fabProfile: set.fabProfile || ({JLCPCB: "jlcpcb-2l", PCBWay: "pcbway-standard"})[set.package.vendor], outputs: set.outputs.map(out => {
+    return {...set, outputs: set.outputs.map(out => {
       const f = fill[out.kind];
       if (!f) return out;
       const options = {...out.options};

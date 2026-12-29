@@ -25,7 +25,7 @@ globalThis.WaffleNavCommon = {
 
 // A check store that publishes the findings given, and counts the reads of their objects and points.
 const listeners = new Set();
-let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null;
+let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null, layers = [];
 const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -34,7 +34,7 @@ globalThis.WaffleChecks = {
   status: () => drcStatus,
   statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
   note: () => null, hasAssemblyRows: () => false,
-  unchecked: () => uncheckedNote ? {...uncheckedNote} : null,
+  unchecked: () => uncheckedNote ? {...uncheckedNote} : null, sources: () => layers,
   formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };
 // (named false: no engine has registered its checks, and a title is the check's id, as findings.js title())
@@ -213,6 +213,15 @@ test("fresh {text, busy} unchecked note objects with equal values do not trigger
     publish([]);
     assert.equal(repaints, 1);
     assert.equal(notice.dataset.tone, "info");
+    // Limits that are not the board's own are told as well, while their findings are listed, not one or the other.
+    const own = uncheckedNote.text, limits = "Waffle has no DFM limits for PCBWay Standard.";
+    layers = [{source: "dfm", meta: {instead: limits}}];
+    publish([]);
+    assert.equal(notice.textContent.includes(own) && notice.textContent.includes(limits), true, notice.textContent);
+    layers = [];
+    publish([]);
+    assert.equal(document.querySelector(".msg-notice .ui-notice-text").textContent, own);
+    repaints = 1;
     // Transitioning drcStatus hides the notice and triggers 1 repaint; unchanged stay quiet.
     drcStatus = "Checking…";
     publish([]);
