@@ -1,7 +1,8 @@
 "use strict";
 // Everything a project can hold, through the editor and the folder it is saved to: an entry added at the end and before
-// others, changed, renamed, moved and deleted, each of them undone and redone. After each save the folder has what a
-// complete save of the editor's project writes, a second window of the folder follows it, and it opens again the same.
+// others, changed, renamed, moved and deleted, each of them undone and redone, and several of them before one save.
+// After each save the folder has what a complete save of the editor's project writes, a second window of the folder
+// follows it, and it opens again the same.
 // Run: node tests/project/folder-save-every-field.cjs [name of one collection]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -31,9 +32,9 @@ require("../support/async-suite.cjs")(async () => {
   const lists = {
     documents: {of: p => p.documents, make: n => sheet(n, n % 2 ? "schematic" : "drawing"), ...named, change: d => { (d.items ||= []).push({kind: "netlabel", id: d.id + "-label-" + d.items.length, x: 1.27, y: 2.54, text: "L"}); }},
     library: {of: p => p.library, make: definition, ...named, change: d => { d.footprint.pads[0].w += .5; }},
-    layoutBlocks: {of: p => p.layoutBlocks ||= [], make: block, ...named, change: b => { b.items.splice(1, 0, track(9)); b.library[0].name += "'"; b.items.reverse(); b.size[0] += 1; }},
-    "board objects": {of: p => board(p).items, make: track, rename: (t, n) => { t.net = "NET" + n; }, change: t => { t.points[1][1] += 1; }},
-    "sheet objects": {of: p => schematic(p).items, make: n => ({id: "wire-" + n, kind: "wire", points: [[n * 2.54, 0], [n * 2.54, 2.54]]}), rename: (w, n) => { w.name = "W" + n; }, change: w => { w.points[1][1] += 2.54; }},
+    layoutBlocks: {of: p => p.layoutBlocks ||= [], make: block, ...named, change: b => { b.items.splice(1, 0, track(9 + b.items.length)); b.library[0].name += "'"; b.items.reverse(); b.size[0] += 1; }},
+    "board objects": {owner: board, of: p => board(p).items, make: track, rename: (t, n) => { t.net = "NET" + n; }, change: t => { t.points[1][1] += 1; }},
+    "sheet objects": {owner: schematic, of: p => schematic(p).items, make: n => ({id: "wire-" + n, kind: "wire", points: [[n * 2.54, 0], [n * 2.54, 2.54]]}), rename: (w, n) => { w.name = "W" + n; }, change: w => { w.points[1][1] += 2.54; }},
     variants: {of: p => p.variants ||= [], make: n => ({id: "variant-" + n, name: "Variant " + n, parts: {}}), ...named, change: v => { v.parts["track-1"] = {fitted: false}; }},
     outputJobs: {of: p => p.outputJobs ||= [], make: n => ({id: "job-" + n, name: "Job " + n, outputs: []}), ...named, change: j => { j.note = "N"; }},
     bomViews: {of: p => p.bomViews ||= [], make: n => ({id: "bom-" + n, name: "BOM " + n, columns: ["ref"]}), ...named, change: b => { b.columns.push("value"); }},
@@ -140,6 +141,14 @@ require("../support/async-suite.cjs")(async () => {
     H.act("undo"); await saved(what + ", undone");
     H.act("redo"); await saved(what + ", redone");
   }
+  // Edits and undos with no save between them, then kept as a private draft and saved.
+  async function together(what, ...steps) {
+    for (const step of steps) if (step === "undo") H.act("undo");
+      else assert.notEqual(H.edit(() => step(H.project()), what, undefined, H.touchedAll), false, what);
+    try { await session.flushDrafts({required: true}); }
+    catch (error) { lost.push(what + ": no private draft: " + error.message); }
+    await saved(what);
+  }
   async function again(what) {
     const before = written(H.project());
     await other.close();
@@ -192,6 +201,12 @@ require("../support/async-suite.cjs")(async () => {
     const {of, make, rename, change} = kind;
     await edit(name + ": three added", p => of(p).push(make(1), make(2), make(3)));
     if (!kind.unordered) await edit(name + ": one added before others", p => of(p).splice(1, 0, make(4)));
+    // (Enough of them that the one deleted stood before others that keep their places.)
+    const all = p => of(p).forEach(entry => change(entry)), drop = p => of(p).splice(1, 1);
+    await together(name + ": all changed, one deleted and two added", p => { all(p); drop(p); of(p)[kind.unordered ? "push" : "unshift"](make(7)); of(p).push(make(8)); });
+    await together(name + ": one deleted and put back, all changed, another deleted", p => of(p).shift(), "undo", all, drop);
+    if (kind.owner) await together(name + ": one deleted, then their document deleted and put back", drop,
+      p => { p.documents = p.documents.filter(d => d !== kind.owner(p)); }, "undo");
     await edit(name + ": changed", p => change(of(p).at(-1)));
     await edit(name + ": renamed", p => rename(of(p).at(-2), 5));
     if (!kind.unordered) {
@@ -229,20 +244,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([p.documents, p.library, p.layoutBlocks].map(list => list.map(d => d.id).sort()),
       [["board", "sheet"], ["def-1", "def-90"], ["block-1", "block-2", "block-90"]], "what was not read is kept");
 
-    // Two changes merged outside Waffle left one position key to two objects: another still goes between them.
+    // Two changes merged outside Waffle left one position key to two objects, twice: another still goes between them,
+    // and one of the others can be deleted with it.
     const merged = start();
-    board(merged).items = [track(1), track(2), track(3)];
+    board(merged).items = [track(1), track(2), track(3), track(4)];
     const full = M.fromEditor(merged), files = new Map(full.files.map(f => [f.path, F.serialize(f.file)]));
-    const at = full.files.find(f => f.file.header.id === "board"), order = at.file.get("track-1").order;
-    files.set(at.path, F.serialize(F.applyDelta(at.file, {put: [{...at.file.get("track-2"), order}], remove: []}).file));
+    const at = full.files.find(f => f.file.header.id === "board"), as = (n, m) => ({...at.file.get("track-" + n), order: at.file.get("track-" + m).order});
+    files.set(at.path, F.serialize(F.applyDelta(at.file, {put: [as(2, 1), as(4, 3)], remove: []}).file));
     await folders.openFiles(full.manifestPath, files);
     session = H.folderProject();
     await session.requireClosure({purpose: "test"});
     const ids = p => board(p).items.map(i => i.id);
-    assert.deepEqual(ids(H.project()), ["track-1", "track-2", "track-3"]);
-    H.edit(() => board(H.project()).items.splice(1, 0, track(4)), "Add", undefined, H.touchedAll);
+    assert.deepEqual(ids(H.project()), ["track-1", "track-2", "track-3", "track-4"]);
+    H.edit(() => { const {items} = board(H.project()); items.splice(2, 1); items.splice(1, 0, track(5)); }, "Add", undefined, H.touchedAll);
     assert.equal(await H.saveAll(), true, document.getElementById("status").textContent);
-    assert.deepEqual(ids(await disk()), ["track-1", "track-4", "track-2", "track-3"], "an object goes between two with one key");
+    assert.deepEqual(ids(await disk()), ["track-1", "track-5", "track-2", "track-4"], "an object goes between two with one key");
   }
   console.log("PASS every collection and field of a project: saved, undone, redone, opened again, and followed by a second window");
 });
