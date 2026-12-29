@@ -338,8 +338,15 @@ globalThis.WaffleNavCommon = (() => {
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
 
   // index.html lays the whole menu bar out. A row of a feature that can be off is hidden there until the feature is on.
+  // Quick Search lists the rows in view, so a change here rebuilds its command list too.
   function showMenuRow(action, on) {
-    if (hasDOM()) for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) b.hidden = !on;
+    if (!hasDOM()) return;
+    let changed = false;
+    for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) {
+      changed ||= b.hidden === !!on;
+      b.hidden = !on;
+    }
+    if (changed) globalThis.WafflePalette?.invalidateCommands?.();
   }
   function menuLabel(button) {
     return (button.dataset.label || [...button.childNodes]

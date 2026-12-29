@@ -194,17 +194,18 @@ test("shared writers declare what they change", () => {
     }
     if (process.versions?.v8) for (const [name, n] of declared) ok([...calls.keys()].filter(at => at.startsWith(name + ":")).length >= n, name);
     for (const [at, runs] of [...calls]) {
-      silenced = at; let missed = false;
-      try { for (const name of runs) { seed = 5; const t = start(); for (let k = 0; k < 6; k++) t.run(name); } }
-      catch (e) { if (/did not report/.test(e.message)) missed = true; else throw e; }
-      if (!missed) withVerify(false, () => {
-        for (const name of runs) {
-          seed = 5; const t = start(), b0 = pcbOf(t.p), before = U.mark(t.p, {}); running = name; let hint = t.writers[name](); running = null;
-          if (Array.isArray(hint)) hint = {doc: b0, items: hint}; J.recordLater(t.p, hint); const during = J.outer(); J.record(t.p, hint);
-          if (J.outer() !== during) missed = true; U.checkpoint(t.history, t.future, before, name);
-        }
-      });
-      ok(missed, at);
+      silenced = at;
+      // The meanders are put in place of the old ones whole, so the record finds them without a word. The word is for
+      // who asks before the record: without it the board seems the same until then.
+      if (at.startsWith("model.js:") && runs.has("tuning")) {
+        const late = () => withVerify(false, () => {
+          seed = 5; const t = start(), hint = {doc: pcbOf(t.p), items: t.writers.tuning()};
+          J.recordLater(t.p, hint); const before = J.outer(); J.record(t.p, hint); return J.outer() !== before;
+        });
+        ok(late(), at + ": the board seems the same before the record"); silenced = null; ok(!late(), at + ": its word is heard before the record");
+        continue;
+      }
+      throws(() => { for (const name of runs) { seed = 5; const t = start(); for (let k = 0; k < 6; k++) t.run(name); } }, /did not report/, at + ": goes beyond its caller");
     }
   } finally { globalThis.WaffleJournal = J; }
 });

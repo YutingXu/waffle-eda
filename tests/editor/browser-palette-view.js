@@ -587,12 +587,12 @@ async function testWarmReopenAndViewportGuard(browser) {
     await page.waitForFunction(() => !document.getElementById("palette").open);
     assert.equal(await dialog.locator('[role="listbox"] [role="option"]').count(), 0, "closed palette releases DOM rows from listbox");
 
-    // Instrument IX.setGroup, dialog.style.setProperty, and row DOM identity before warm reopen.
+    // Instrument what IX.setGroup writes, dialog.style.setProperty, and row DOM identity before warm reopen.
     await page.evaluate(() => {
       const ix = WafflePalette.index(), dlg = document.getElementById("palette");
-      window.__warmProbe = {setGroupCalls: [], styleWrites: []};
+      window.__warmProbe = {indexed: [], styleWrites: []};
       const origSet = ix.setGroup;
-      ix.setGroup = (name, list) => { window.__warmProbe.setGroupCalls.push(name); return origSet(name, list); };
+      ix.setGroup = (name, list) => { const was = ix.version(); origSet(name, list); if (ix.version() !== was) window.__warmProbe.indexed.push(name); };
       const origStyleSet = dlg.style.setProperty.bind(dlg.style);
       dlg.style.setProperty = (k, v, p) => {
         if (String(k).startsWith("--palette-")) window.__warmProbe.styleWrites.push(k);
@@ -602,7 +602,7 @@ async function testWarmReopenAndViewportGuard(browser) {
       window.__warmOrigStyleSet = origStyleSet;
     });
 
-    // Warm reopen #1: record row DOM node references and verify 0 IX.setGroup + 0 viewport style writes.
+    // Warm reopen #1: record row DOM node references and verify 0 index writes + 0 viewport style writes.
     await page.keyboard.press("F1");
     await dialog.getByRole("option").first().waitFor();
     const firstWarm = await page.evaluate(() => {
@@ -610,18 +610,18 @@ async function testWarmReopenAndViewportGuard(browser) {
       window.__warmRowRefs = new Map(rows.map(r => [r.id, r]));
       return {
         rowCount: rows.length,
-        setGroupCalls: window.__warmProbe.setGroupCalls.slice(),
+        indexed: window.__warmProbe.indexed.slice(),
         styleWrites: window.__warmProbe.styleWrites.slice()
       };
     });
     assert.ok(firstWarm.rowCount >= 20, "warm open renders command rows");
-    assert.deepEqual(firstWarm.setGroupCalls, [], "warm command-mode reopen triggers 0 IX.setGroup calls");
+    assert.deepEqual(firstWarm.indexed, [], "warm command-mode reopen writes nothing to the index");
     assert.deepEqual(firstWarm.styleWrites, [], "unchanged viewport triggers 0 --palette-* style writes");
 
     // Close and warm reopen #2: verify exact DOM row nodes are reused (0 rebuilt rows).
     await input.press("Escape");
     await page.waitForFunction(() => !document.getElementById("palette").open);
-    await page.evaluate(() => { window.__warmProbe.setGroupCalls.length = 0; window.__warmProbe.styleWrites.length = 0; });
+    await page.evaluate(() => { window.__warmProbe.indexed.length = 0; window.__warmProbe.styleWrites.length = 0; });
     await page.keyboard.press("F1");
     await dialog.getByRole("option").first().waitFor();
     const secondWarm = await page.evaluate(() => {
@@ -630,12 +630,12 @@ async function testWarmReopenAndViewportGuard(browser) {
       return {
         rowCount: rows.length,
         reused,
-        setGroupCalls: window.__warmProbe.setGroupCalls.slice(),
+        indexed: window.__warmProbe.indexed.slice(),
         styleWrites: window.__warmProbe.styleWrites.slice()
       };
     });
     assert.equal(secondWarm.reused, secondWarm.rowCount, "warm reopen reuses 100% of command row DOM nodes");
-    assert.deepEqual(secondWarm.setGroupCalls, [], "second warm reopen triggers 0 IX.setGroup calls");
+    assert.deepEqual(secondWarm.indexed, [], "second warm reopen writes nothing to the index");
     assert.deepEqual(secondWarm.styleWrites, [], "second warm reopen triggers 0 --palette-* style writes");
 
     // Keymap change invalidates the cached command and rebuilds its row immediately.
@@ -647,27 +647,90 @@ async function testWarmReopenAndViewportGuard(browser) {
     await input.press("Escape");
     await page.waitForFunction(() => !document.getElementById("palette").open);
 
-    // Dense scene preview draw budget: previewing a wide net on a large board bounds art.draw calls.
-    await page.evaluate(async () => {
+    // A macro saved, renamed or deleted is so in the next opening, without a word to the palette.
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      h.select([h.doc().items.find(i => i.kind === "part").id]);
+      window.__macros = globalThis.WaffleMacros;
+      globalThis.WaffleMacros = {selectionCommands: () => window.__macroRows.map(([id, name]) => ({id, name, alias:id, command:"macro." + id}))};
+    });
+    for (const rows of [[["m1", "Sweep fixture"]], [["m1", "Sweep fixture again"], ["m2", "Count fixture"]], [["m2", "Count fixture"]], []]) {
+      await page.evaluate(rows => {window.__macroRows = rows;}, rows);
+      await page.locator("#canvas").focus();
+      await page.keyboard.press("F1");
+      await dialog.getByRole("option").first().waitFor();
+      assert.deepEqual(await page.evaluate(() => WafflePalette.index().source("provider:builtin").filter(e => e.group === "Macros").map(e => [e.key.slice(13), e.label])), rows, "the macros offered are those there are");
+      await input.press("Escape");
+      await page.waitForFunction(() => !document.getElementById("palette").open);
+    }
+    await page.evaluate(() => {if (window.__macros) globalThis.WaffleMacros = window.__macros; else delete globalThis.WaffleMacros; WaffleNavHost.select([]);});
+
+    // So is the wording of the commands after a change of language.
+    const worded = () => page.evaluate(() => {
+      WafflePalette.open("command", document.activeElement);
+      const rows = WafflePalette.index().source("commands").map(e => e.key + " " + e.label + " " + e.detail);
+      WafflePalette.close(false); WafflePalette.invalidateCommands();
+      WafflePalette.open("command", document.activeElement);
+      const fresh = WafflePalette.index().source("commands").map(e => e.key + " " + e.label + " " + e.detail);
+      WafflePalette.close(false);
+      return {rows, fresh};
+    });
+    const english = await worded();
+    for (const language of ["en-XA", "en"]) {
+      await page.evaluate(async language => {WafflePrefs.set("general.language", language); while (WaffleI18n.locale() !== language) await new Promise(r => setTimeout(r, 20)); await new Promise(r => setTimeout(r, 0));}, language);
+      const {rows, fresh} = await worded();
+      assert.deepEqual(rows, fresh, "the commands read as the menus do in " + language);
+      assert.equal(rows.join() === english.rows.join(), language === "en", "the language " + language + " changes the wording");
+    }
+
+    // The picture of a dense board leaves nothing out, and no slice of its drawing holds up a frame. The same board as a
+    // document that is not open has no view to ask, and shows the same.
+    await page.evaluate(() => {
       const h = WaffleNavHost, doc = h.doc();
-      const base = doc.items.find(i => i.kind === "track") || {kind:"track", layer:"Top", width:0.2, points:[[0,0],[5,0]]};
       h.edit(() => {
-        for (let i = 0; i < 1500; i++) {
-          doc.items.push({...base, id:"perf-t-" + i, net:"N_WIDE", points:[[(i % 50) * 2, Math.floor(i / 50) * 2], [(i % 50) * 2 + 1, Math.floor(i / 50) * 2]]});
+        for (let i = 0; i < 6000; i++) {
+          const x = (i % 100) * 2, y = 60 + Math.floor(i / 100) * 2;
+          doc.items.push({kind:"track", layer:"Top", width:.4, id:"perf-t-" + i, net:"N_WIDE", points:[[x, y], [x + 1, y]]});
         }
       });
       WafflePalette.readyIndex();
-      window.__drawCount = 0;
-      const art = WaffleCanvas.schematicArtwork, origDraw = art.draw;
-      art.draw = function(...args) { window.__drawCount++; return origDraw.apply(this, args); };
-      window.__restoreDraw = () => { art.draw = origDraw; };
+      const art = WaffleCanvas.schematicArtwork, draw = art.draw;
+      window.__drawn = new Set(); window.__longest = 0;
+      let frame = -1, spent = 0;
+      art.draw = function(...args) {
+        const now = document.timeline.currentTime, from = performance.now();
+        if (now !== frame) {frame = now; spent = 0;}
+        draw.apply(this, args); window.__drawn.add(args[1].id);
+        window.__longest = Math.max(window.__longest, spent += performance.now() - from);
+      };
+      window.__restoreDraw = () => {art.draw = draw;};
     });
+    const boardName = await page.evaluate(() => WaffleNavHost.doc().name);
+    const art = dialog.locator('.nav-palette-preview canvas[data-artwork="scene-pcb"]');
+    const settled = () => page.waitForFunction(() => {
+      const n = window.__drawn.size, same = n > 0 && n === window.__last; window.__last = n; return same;
+    }, null, {polling:250});
+    for (const [open, search] of [["pcb", "@N_WIDE"], ["pcb", "@" + boardName], ["schematic", "@" + boardName]]) {
+      await page.locator(`#document-tabs [data-kind="${open}"]`).click();
+      await page.locator("#canvas").focus();
+      await page.evaluate(() => {window.__drawn.clear(); window.__longest = 0; window.__last = 0;});
+      await page.keyboard.press("/");
+      await input.fill(search);
+      await art.waitFor();
+      await settled();
+      const {missing, longest} = await page.evaluate(() => {
+        const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb");
+        return {missing:board.items.filter(i => i.id.startsWith("perf-t-") && !window.__drawn.has(i.id)).length, longest:window.__longest};
+      });
+      assert.equal(missing, 0, `the picture for ${search} with the ${open} open holds every track`);
+      assert.ok(longest < 50, `no frame draws for long (${longest.toFixed(1)} ms)`);
+      await input.press("Escape");
+      await page.waitForFunction(() => !document.getElementById("palette").open);
+    }
+    await page.evaluate(() => window.__restoreDraw());
+    await page.locator('#document-tabs [data-kind="pcb"]').click();
+    await page.locator("#canvas").focus();
     await page.keyboard.press("/");
-    await input.fill("@N_WIDE");
-    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor();
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const drawCount = await page.evaluate(() => { window.__restoreDraw?.(); return window.__drawCount; });
-    assert.ok(drawCount > 0 && drawCount <= 800, `scene preview draws bounded subset on dense net (got ${drawCount})`);
 
     // Zero-size -> non-zero layout transition on preview canvas must trigger ResizeObserver redraw.
     await page.evaluate(() => {
