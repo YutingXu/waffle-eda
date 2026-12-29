@@ -55,13 +55,77 @@ globalThis.WaffleSaveCache = (() => {
     for (const k of Object.keys(v).sort()) o[k] = sorted(v[k]);
     return o;
   }
+  // Character (= UTF-8 byte) length of a non-negative integer < 1e9.
+  function uintLen(n) {
+    return n < 10 ? 1 : n < 100 ? 2 : n < 1000 ? 3 : n < 10000 ? 4 : n < 100000 ? 5 : n < 1000000 ? 6 : n < 10000000 ? 7 : n < 100000000 ? 8 : 9;
+  }
+  // Character (= UTF-8 byte) length of JSON.stringify(num(x)) for a number x, without allocating
+  // strings for integers or exact millionths in [1e-6, 1e6).
+  function numLen(x) {
+    if (!Number.isFinite(x)) return 4;
+    const q = num(x);
+    if (Number.isInteger(q)) {
+      if (q === 0) return 1;
+      if (q > 0 && q < 1e9) return uintLen(q);
+      if (q < 0 && q > -1e9) return 1 + uintLen(-q);
+      return String(q).length;
+    }
+    const neg = q < 0 ? 1 : 0, abs = neg ? -q : q;
+    if (abs >= 1e-6 && abs < 1e6) {
+      const m = Math.round(abs * 1e6);
+      if (m / 1e6 === abs) {
+        const ip = Math.floor(m / 1e6);
+        let f = m - ip * 1e6, fl = 6;
+        if (f % 1000 === 0) { f /= 1000; fl -= 3; }
+        if (f % 100 === 0) { f /= 100; fl -= 2; }
+        if (f % 10 === 0) fl -= 1;
+        return neg + uintLen(ip) + 1 + fl;
+      }
+    }
+    return String(q).length;
+  }
+  function arcsLength(n, sum, d) {
+    if (!n) return 2;
+    const min = n + 1 + sum;
+    return d >= FRONTIER && min <= LINE ? min : 2 + 2 * d + n * (2 * d + 4) + sum;
+  }
+  // Formats a flat numeric array (region arcs) identically to layoutValue(sorted(arr), d)
+  // without cloning through sorted(), discarding a minified JSON.stringify on large arrays,
+  // or recursing into layoutValue/JSON.stringify per element.
+  function formatArcs(arr, d) {
+    const n = arr.length;
+    if (!n) return "[]";
+    const parts = new Array(n);
+    const mayInline = d >= FRONTIER && n <= LINE >> 1;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const x = arr[i];
+      if (typeof x !== "number") return layoutValue(sorted(arr), d);
+      let s;
+      if (Number.isFinite(x)) { const q = num(x); s = q === 0 ? "0" : String(q); }
+      else s = "null";
+      parts[i] = s;
+      if (mayInline) sum += s.length;
+    }
+    if (mayInline && n + 1 + sum <= LINE) return "[" + parts.join(",") + "]";
+    const inner = pad(2 * d + 2);
+    return "[\n" + inner + parts.join(",\n" + inner) + "\n" + pad(2 * d) + "]";
+  }
   // v is sorted(); d its depth (the project is 0). Values at depth >= FRONTIER fit on one line
   // when their minified text is at most LINE characters.
   function layoutValue(v, d) {
     if (v === null || typeof v !== "object") return JSON.stringify(v);
-    if (d >= FRONTIER) { const m = JSON.stringify(v); if (m.length <= LINE) return m; }
+    if (d >= FRONTIER && !(Array.isArray(v) && v.length > LINE >> 1)) { const m = JSON.stringify(v); if (m.length <= LINE) return m; }
     const inner = pad(2 * d + 2), outer = pad(2 * d);
-    if (Array.isArray(v)) return v.length ? "[\n" + inner + v.map(x => skip(x) ? "null" : layoutValue(x, d + 1)).join(",\n" + inner) + "\n" + outer + "]" : "[]";
+    if (Array.isArray(v)) {
+      if (!v.length) return "[]";
+      const parts = new Array(v.length);
+      for (let i = 0; i < v.length; i++) {
+        const x = v[i];
+        parts[i] = typeof x === "number" ? (Number.isFinite(x) ? (x === 0 ? "0" : String(x)) : "null") : skip(x) ? "null" : layoutValue(x, d + 1);
+      }
+      return "[\n" + inner + parts.join(",\n" + inner) + "\n" + outer + "]";
+    }
     const keys = Object.keys(v).filter(k => !skip(v[k]));
     return keys.length ? "{\n" + inner + keys.map(k => JSON.stringify(k) + ": " + layoutValue(v[k], d + 1)).join(",\n" + inner) + "\n" + outer + "}" : "{}";
   }
@@ -159,11 +223,64 @@ globalThis.WaffleSaveCache = (() => {
     // The arcs of a region whose copper holds them (WafflePCBPours.copperArcs): a segment whose text is
     // the node text the arcs array would have here (layoutValue at depth d), made when asked (String()).
     // One per copper and depth, so an island that did not change keeps its segment and its chunk.
-    class ArcsText {
-      constructor(copper, d) { this.copper = copper; this.d = d; this.chars = this.toString().length; }
-      toString() { return layoutValue(sorted(G.WafflePCBPours.copperArcs(this.copper)), this.d); }
+    // Its length (chars) is computed lazily from the copper's immutable runs without materialising text.
+    let arcsSegments = new WeakMap(), runArcs = new WeakMap();
+    function runArcsMeta(r) {
+      let m = runArcs.get(r);
+      if (m !== undefined) return m;
+      const ra = r.arcs, n = ra.length;
+      let tail = 0, plainRings = Number.isInteger(r.n) && r.n > 0;
+      for (let i = 0; i < n; i += 5) {
+        const ring = ra[i], a = ra[i + 1], b = ra[i + 2], c = ra[i + 3], e = ra[i + 4];
+        if (typeof ring !== "number" || typeof a !== "number" || typeof b !== "number" || typeof c !== "number" || typeof e !== "number") {
+          runArcs.set(r, null); return null;
+        }
+        if (plainRings && (!Number.isInteger(ring) || ring < 0 || ring >= r.n)) plainRings = false;
+        tail += numLen(a) + numLen(b) + numLen(c) + numLen(e);
+      }
+      runArcs.set(r, m = {tail, count: n, plainRings});
+      return m;
     }
-    const arcsSegments = new WeakMap();
+    function arcsArrayChars(arr, d) {
+      const n = arr.length;
+      if (!n) return 2;
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const x = arr[i];
+        if (typeof x !== "number") return layoutValue(sorted(arr), d).length;
+        sum += numLen(x);
+      }
+      return arcsLength(n, sum, d);
+    }
+    function arcsChars(copper, d) {
+      const C = G.WafflePCBPours, runs = C?.copperRuns?.(copper);
+      if (runs) {
+        let total = 0, sum = 0, k = 0, ok = true;
+        for (let rIdx = 0; rIdx < runs.length; rIdx++) {
+          const r = runs[rIdx], ra = r.arcs;
+          if (ra) {
+            if (ra.length % 5 !== 0) { ok = false; break; }
+            const m = runArcsMeta(r);
+            if (!m) { ok = false; break; }
+            total += m.count;
+            sum += m.tail;
+            if (m.plainRings && Number.isInteger(k) && k >= 0 && k + r.n <= 1e9 && uintLen(k) === uintLen(k + r.n - 1)) {
+              sum += (m.count / 5) * uintLen(k);
+            } else {
+              for (let i = 0; i < ra.length; i += 5) sum += numLen(ra[i] + k);
+            }
+          }
+          k += r.n;
+        }
+        if (ok) return arcsLength(total, sum, d);
+      }
+      return arcsArrayChars(C.copperArcs(copper), d);
+    }
+    class ArcsText {
+      constructor(copper, d) { this.copper = copper; this.d = d; this._chars = -1; }
+      get chars() { return this._chars < 0 ? (this._chars = arcsChars(this.copper, this.d)) : this._chars; }
+      toString() { return formatArcs(G.WafflePCBPours.copperArcs(this.copper), this.d); }
+    }
     function arcsSegment(copper, d) {
       let m = arcsSegments.get(copper);
       if (!m) arcsSegments.set(copper, m = new Map());
@@ -252,7 +369,7 @@ globalThis.WaffleSaveCache = (() => {
       const t0 = perf(), {segs, nodes, owners, defs} = layout(p), ents = new Array(segs.length), liveLarge = new Set(), texts = o.texts !== false, J = journal();
       // (the texts made in this pass, for equal nodes met again in it)
       const fresh = texts ? null : new Map();
-      let i = 0, spent = perf() - t0, done = null, owner = null, at = 0;
+      let i = 0, bj = 0, bytes = null, total = 0, spent = perf() - t0, done = null, owner = null, at = 0;
       stats.made = stats.reused = 0; stats.certified = 0;
       // Versions now, per document; a document whose versions are unchanged since the last pass
       // that read it is certified, and is certified again at the end only if they still hold.
@@ -298,9 +415,15 @@ globalThis.WaffleSaveCache = (() => {
             i += 3;
             if ((i & 63) === 0 && perf() - t >= ms) { spent += perf() - t; return false; }
           }
-          const bytes = new Array(segs.length);
-          let total = 0;
-          for (let j = 0; j < segs.length; j++) { const n = ents[j] ? ents[j].b : typeof segs[j] === "string" ? utf8(segs[j]) : segs[j].chars; bytes[j] = n; total += n; }
+          if (!bytes) bytes = new Array(segs.length);
+          while (bj < segs.length) {
+            const seg = segs[bj], ent = ents[bj];
+            const n = ent ? ent.b : typeof seg === "string" ? utf8(seg) : seg.chars;
+            bytes[bj++] = n; total += n;
+            if ((!ent && typeof seg !== "string" || (bj & 255) === 0) && bj < segs.length && perf() - t >= ms) {
+              spent += perf() - t; return false;
+            }
+          }
           done = {segs, bytes, total, ents};
           spent += perf() - t;
           prune(ents, nodes.length / 3, liveLarge);
@@ -711,7 +834,7 @@ globalThis.WaffleSaveCache = (() => {
         if (typeof x?.text === "string") return x.text;
         const runs = Array.isArray(x?.runs || x?.arcs) && C ? (x.runs || x.arcs).map(id => run(id)?.run) : null;
         if (!runs?.every(r => r?.bytes)) return null;
-        return x.arcs ? layoutValue(sorted(C.arcsText(runs)), x.d) : C.copperText(runs);
+        return x.arcs ? formatArcs(C.arcsText(runs), x.d) : C.copperText(runs);
       });
     }
 
@@ -727,7 +850,7 @@ globalThis.WaffleSaveCache = (() => {
         for (const e of byText.values()) { cacheChars += e.c.length + (e.t?.length ?? 0); if (e.t) texts++; }
         return {...stats,byText:byText.size,cacheChars,texts};
       },
-      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; lasts=new WeakMap(); }};
+      reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; lasts=new WeakMap(); arcsSegments=new WeakMap(); runArcs=new WeakMap(); }};
   }
   const api = create();
   const exported = Object.freeze({...api, create, constants: {FRONTIER, MAX_D}});
