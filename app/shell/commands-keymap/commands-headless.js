@@ -28,7 +28,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   const appearance = () => need("WaffleSchAppearance", "packages/schematic-authoring/sch-appearance.js");
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet"}, named = k => KIND_NAMES[k] || k;
   // The chosen objects a routing command left alone because they are locked, for its result.
-  const lockedKept = (doc, ids) => { const locked = doc.items.filter(i => ids.includes(i.id) && A().locks.is(i)).map(i => i.id); return locked.length ? {locked} : {}; };
+  const lockedKept = (doc, ids) => { const set = new Set(ids), locked = doc.items.filter(i => set.has(i.id) && A().locks.is(i)).map(i => i.id); return locked.length ? {locked} : {}; };
   // Keys agents send for an add_items field, and the field they mean.
   const NEAR_KEYS = {hole: "drill", holeSize: "drill", drillSize: "drill", rotation: "angle"};
   // The IDs of new items the server generated (WaffleUUID's format): an ID the caller chose is design text.
@@ -139,21 +139,34 @@ globalThis.WaffleCommandsHeadless = (() => {
   function targets(doc, a, {required = true, min = 1, idsArg = "ids"} = {}) {
     if (a.where != null) return where(doc, a, min);
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
+    let byRef = null;
+    const partsByRef = () => {
+      if (byRef) return byRef;
+      byRef = new Map();
+      for (const i of doc.items) if (i.kind === "part") {
+        const key = String(i.ref).toUpperCase(), list = byRef.get(key);
+        if (list) list.push(i); else byRef.set(key, [i]);
+      }
+      return byRef;
+    };
     for (const id of a.ids || []) {
-      if (!byId.has(id)) fail(idsArg + ": Document " + doc.name + " has no object with ID " + id + "." + (doc.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(id).toUpperCase()) ?
+      if (!byId.has(id)) fail(idsArg + ": Document " + doc.name + " has no object with ID " + id + "." + (partsByRef().has(String(id).toUpperCase()) ?
         " " + id + " is a designator: pass it in designators." : " list_items lists the objects with their IDs."));
       out.add(id);
     }
     for (const ref of a.designators || []) {
-      const hit = doc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === String(ref).toUpperCase());
-      if (!hit.length) fail("designators: Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
+      const hit = partsByRef().get(String(ref).toUpperCase());
+      if (!hit?.length) fail("designators: Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
       for (const i of hit) out.add(i.id);
     }
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
     return [...out];
   }
-  const moved = (doc, {moves, left, why, dropped}, locked, stayed = left, reasons = left.length ? [why] : []) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
-    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(stayed.length ? {skipped: stayed, kept: reasons} : {}), ...(dropped && {meander_records_dropped: dropped})});
+  const moved = (doc, {moves, left, why, dropped}, locked, stayed = left, reasons = left.length ? [why] : []) => {
+    const leftSet = new Set(left);
+    return {document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
+      locked_moved: (locked || []).filter(id => !leftSet.has(id)), ...(stayed.length ? {skipped: stayed, kept: reasons} : {}), ...(dropped && {meander_records_dropped: dropped})};
+  };
   const unmoved = why => fail("Nothing changed: " + why + ".");
   function guided(fn) {
     return (p, a) => {
@@ -264,6 +277,73 @@ globalThis.WaffleCommandsHeadless = (() => {
     return revisions.headless(name, p, a, name === "variant_bom" ? {page} : host);
   }});
 
+  function componentIndex(p, scopedDoc) {
+    const docs = scopedDoc ? [scopedDoc] : p.documents;
+    let idMap = null, scopedMap = null, docRefs = null, refDocs = null, itemOrder = null;
+    const ensureIds = () => {
+      if (idMap) return idMap;
+      idMap = new Map();
+      for (const d of docs) for (const i of d.items) if (i.kind === "part" && !idMap.has(i.id)) idMap.set(i.id, {doc: d, item: i});
+      return idMap;
+    };
+    const ensureRefs = () => {
+      if (docRefs) return;
+      docRefs = new Map(); refDocs = new Map(); itemOrder = new Map();
+      for (const d of docs) {
+        const byRef = new Map();
+        docRefs.set(d, byRef);
+        for (let n = 0; n < d.items.length; n++) {
+          const i = d.items[n];
+          if (i.kind !== "part") continue;
+          itemOrder.set(i, n);
+          const key = String(i.ref).toUpperCase();
+          let set = byRef.get(key); if (!set) byRef.set(key, set = new Set()); set.add(i);
+          let ds = refDocs.get(key); if (!ds) refDocs.set(key, ds = new Set()); ds.add(d);
+        }
+      }
+    };
+    return {
+      byId: id => ensureIds().get(id) || null,
+      hasRef: id => { ensureRefs(); return refDocs.has(String(id).toUpperCase()); },
+      byRef(designator) {
+        ensureRefs();
+        const want = String(designator).toUpperCase();
+        const held = !scopedDoc && refDocs.get(want);
+        const doc = scopedDoc || (held?.size === 1 ? held.values().next().value : docOf(p, {designators: [designator]}));
+        const set = docRefs.get(doc)?.get(want), matches = set ? [...set] : [];
+        if (matches.length > 1) matches.sort((a, b) => itemOrder.get(a) - itemOrder.get(b));
+        return {doc, matches};
+      },
+      byIds(idSet) {
+        if (!scopedMap) {
+          scopedMap = new Map();
+          for (let n = 0; n < scopedDoc.items.length; n++) scopedMap.set(scopedDoc.items[n].id, {item: scopedDoc.items[n], n});
+        }
+        const hits = [];
+        for (const id of idSet) { const hit = scopedMap.get(id); if (hit) hits.push(hit); }
+        hits.sort((a, b) => a.n - b.n);
+        return hits.map(h => h.item);
+      },
+      rename(doc, item, nextRef) {
+        if (!docRefs) return;
+        const oldKey = String(item.ref).toUpperCase(), newKey = nextRef.toUpperCase();
+        if (oldKey === newKey) return;
+        const byRef = docRefs.get(doc);
+        if (!byRef) return;
+        const oldSet = byRef.get(oldKey);
+        if (oldSet) {
+          oldSet.delete(item);
+          if (!oldSet.size) {
+            byRef.delete(oldKey);
+            const ds = refDocs.get(oldKey);
+            if (ds) { ds.delete(doc); if (!ds.size) refDocs.delete(oldKey); }
+          }
+        }
+        let nextSet = byRef.get(newKey); if (!nextSet) byRef.set(newKey, nextSet = new Set()); nextSet.add(item);
+        let ds = refDocs.get(newKey); if (!ds) refDocs.set(newKey, ds = new Set()); ds.add(doc);
+      }
+    };
+  }
   function applyComponentTextEdits(targetDoc, item, c, idx, defs, PA, D, fieldWarnings) {
     // Explicit PCB designator placement: {x, y, angle?, height?} (centre-anchored, part-local mm) or null to clear.
     if (Object.hasOwn(c, "designator_placement")) {
@@ -409,8 +489,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       return transformSheet(p, a, a.axis);
     }},
     flip_side: {run(p, a) {
-      const doc = docOf(p, a, "pcb"), ids = targets(doc, a);
-      const locked = doc.items.filter(i => ids.includes(i.id) && i.locked === true).map(i => i.id);
+      const doc = docOf(p, a, "pcb"), ids = targets(doc, a), idSet = new Set(ids);
+      const locked = doc.items.filter(i => idSet.has(i.id) && i.locked === true).map(i => i.id);
       if (locked.length && !a.include_locked) fail("Locked objects would flip: " + locked.join(", ") + ".");
       const {items, plan} = transformed(p, doc, ids, {mirror: true}, a.include_locked), flipped = new Set(plan.steps.map(s => s.id));
       return {document_id: doc.id, flipped: items.filter(i => flipped.has(i.id)).map(i => ({id: i.id, ...(i.kind === "part" ? {ref: i.ref, side: i.layer || "Top"} : {kind: i.kind, ...(i.layer && {layer: i.layer})})})), ...keptOf(plan)};
@@ -499,6 +579,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         image: new Set(["x", "y", "w", "h", "angle", "src", "asset", "name", "extent", "crop", "caption", "alt", "clip", "schPaint"]),
         imageMarkup: new Set(["x", "y", "imageId", "shape", "at", "to", "width", "colour", "points", "richText"]),
       };
+      let libById = null;
       for (let idx = 0; idx < a.items.length; idx++) {
         const i = JSON.parse(JSON.stringify(a.items[idx]));
         if (i.id == null) i.id = A().id(); else if (typeof i.id !== "string" || used.has(i.id)) fail("Item id " + i.id + " is not a new string id.");
@@ -562,9 +643,10 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
-          def = p.library.find(d => d.id === i.def);
+          libById ??= defsOf(p);
+          def = libById.get(i.def);
           if (!def) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
-          const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
+          const primary = def.mirrorOf ? libById.get(def.mirrorOf) || def : def;
           const placeable = globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
           if (!placeable) {
             fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
@@ -588,8 +670,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       for (const item of added) doc.items.push(item);
       // Added junctions follow the rule for a moved or pasted one (WaffleWireEdit.finish): an automatic dot
       // where no T needs it is removed, or made manual (a new id) where it joins wires that are otherwise apart.
-      const dots = doc.kind === "schematic" ? added.filter(i => i.kind === "junction") : [];
-      const manual = dots.length ? (globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), dots) || []).filter(i => !added.includes(i)) : [];
+      const dots = doc.kind === "schematic" ? added.filter(i => i.kind === "junction") : [], addedSet = dots.length ? new Set(added) : null;
+      const manual = dots.length ? (globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), dots) || []).filter(i => !addedSet.has(i)) : [];
       const live = new Set(doc.items);
       const kept = [...added, ...manual].filter(item => live.has(item)), warning = offGridWarning(doc, kept, defsOf(p));
       return {document_id: doc.id, added: kept.map(item => item.id), ids: newIds(kept), ...(layers.length ? {layers} : {}), ...(warning ? {warnings: [warning]} : {})};
@@ -614,6 +696,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
       const defs = defsOf(p), PA = globalThis.WafflePCBAppearance, D = globalThis.WaffleDesignators;
       const updated = [], poses = new Map(), renamed = new Map(), fieldWarnings = [];
+      const index = componentIndex(p, scopedDoc);
       const set = (doc, ids, key, value, o) => {
         const {skipped: [no, ...more], inserted} = WafflePCBEdit.applyField(doc, p, ids, key, value, defs, {includeLocked: true, ...o});
         if (no) fail((more.length ? "" : "Component " + (doc.items.find(i => i.id === no.id).ref || no.id) + ": ") + no.reason);
@@ -632,23 +715,20 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (!editKeys.some(k => Object.hasOwn(c, k))) fail("changes[" + idx + "] has no fields to update.");
         let targetDoc = null, matches = [];
         if (c.component_id != null) {
-          for (const d of scopedDoc ? [scopedDoc] : p.documents) {
-            const hit = d.items.find(i => i.kind === "part" && i.id === c.component_id);
-            if (hit) { targetDoc = d; matches = [hit]; break; }
-          }
-          if (!matches.length) {
-            const named = (scopedDoc ? [scopedDoc] : p.documents).some(d => d.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(c.component_id).toUpperCase()));
+          const hit = index.byId(c.component_id);
+          if (hit) { targetDoc = hit.doc; matches = [hit.item]; }
+          else {
+            const named = index.hasRef(c.component_id);
             fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component with ID " + c.component_id + "." +
               (named ? " " + c.component_id + " is a designator: pass it as designator (with document_id)." : " list_components lists the components with their IDs."));
           }
         } else if (c.designator != null) {
-          targetDoc = scopedDoc || docOf(p, {designators: [c.designator]});
-          const want = String(c.designator).toUpperCase();
-          matches = targetDoc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === want);
+          const resolved = index.byRef(c.designator);
+          targetDoc = resolved.doc; matches = resolved.matches;
           if (!matches.length) fail("Document " + targetDoc.name + " has no component " + c.designator + ".");
         } else if (c.where != null) {
           targetDoc = scopedDoc;
-          matches = targetDoc.items.filter(i => selected[idx].has(i.id));
+          matches = index.byIds(selected[idx]);
           if (matches.some(i => i.kind !== "part")) fail("changes[" + idx + "]: the where query must select components, for example part where value = \"10k\".");
           const single = ["ref", "x", "y"].filter(k => c[k] != null);
           if (matches.length > 1 && single.length) fail("changes[" + idx + "]: " + single.join(", ") + " cannot be set on the " + matches.length + " components the where query selects.");
@@ -682,6 +762,7 @@ globalThis.WaffleCommandsHeadless = (() => {
             const r = String(c.ref).trim();
             if (!r || /\s/.test(r)) fail("Invalid designator.");
             if (!renamed.has(item)) renamed.set(item, {doc: targetDoc, was: item.ref});
+            index.rename(targetDoc, item, r);
             item.ref = r; // a later change finds the part by its new name
           }
           if (c.value != null) set(targetDoc, [item.id], "value", String(c.value));
@@ -710,8 +791,13 @@ globalThis.WaffleCommandsHeadless = (() => {
       }
       const touchedDocs = new Set(updated.map(u => u.document_id));
       // The new designators are judged together, so a batch can trade names.
-      for (const d of new Set([...renamed.values()].map(r => r.doc))) {
-        const own = [...renamed].filter(([, r]) => r.doc === d), values = new Map(own.map(([i]) => [i.id, i.ref]));
+      const renamedByDoc = new Map();
+      for (const entry of renamed) {
+        const d = entry[1].doc, list = renamedByDoc.get(d);
+        if (list) list.push(entry); else renamedByDoc.set(d, [entry]);
+      }
+      for (const [d, own] of renamedByDoc) {
+        const values = new Map(own.map(([i]) => [i.id, i.ref]));
         for (const [i, r] of own) i.ref = r.was;
         set(d, values.keys(), "ref", undefined, {values});
       }
@@ -869,7 +955,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     place_designators: {run(p, a) {
       const D = need("WaffleDesignators", "packages/pcb-placement/designator-place.js"), doc = docOf(p, a, "pcb");
-      const ids = picked(a) ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
+      const parts = picked(a) ? new Set(doc.items.filter(i => i.kind === "part").map(i => i.id)) : null;
+      const ids = parts ? targets(doc, a).filter(id => parts.has(id)) : undefined;
       const r = D.plan(doc, defsOf(p), {ids, project: p});
       if (r.moves.length) D.apply(doc, r);
       return {document_id: doc.id, placed: r.moves.length, ...(r.locked ? {locked: r.locked} : {}), shrunk: r.shrunk.length, unplaced: r.unplaced};
@@ -896,7 +983,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
       const o = {ids: targets(doc, a, {required: !a.pair}), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p};
       // The objects retrace takes a pair from (diffpair.js retrace): one on a net of a differential pair.
-      if (!a.pair && !o.ids.some(id => { const t = doc.items.find(i => i.id === id); return t?.net && D.find(doc, t.net, o); }))
+      const byId = !a.pair && o.ids.length ? new Map(doc.items.map(i => [i.id, i])) : null;
+      if (!a.pair && !o.ids.some(id => { const t = byId.get(id); return t?.net && D.find(doc, t.net, o); }))
         fail("ids, designators or where chose nothing on a net of a differential pair. Choose its tracks, or give pair.");
       if (a.width > 0) o.width = a.width;
       if (a.pair) o.pair = a.pair;
@@ -967,7 +1055,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.action === "add") {
         if (!a.points) fail("Give the room's points.");
         if (new Set(a.points.map(q => q.join(","))).size < 3) fail("points needs at least three distinct vertices for a room.");
-        const bound = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : a.empty ? [] : undefined;
+        const parts = a.ids || a.designators ? new Set(doc.items.filter(i => i.kind === "part").map(i => i.id)) : null;
+        const bound = parts ? targets(doc, a).filter(id => parts.has(id)) : a.empty ? [] : undefined;
         const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel, project: p});
         return {document_id: doc.id, room: row(room)};
       }
@@ -1094,9 +1183,12 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (operation === "read" || outer) change(project); else host.commit(change);
       if (typeof result === "function") result = result();
       // The locked objects that went along with what moved did not stay, so they are not among the skipped.
-      const followed = L.followed().map(i => i.id).filter(id => !(args?.include_locked && args.ids?.includes(id)));
-      if (followed.length && !Array.isArray(result))
-        result = {...result, ...(Array.isArray(result.skipped) && {skipped: result.skipped.filter(id => !followed.includes(id))}), followed};
+      const askedIds = args?.include_locked && args.ids?.length ? new Set(args.ids) : null;
+      const followed = L.followed().map(i => i.id).filter(id => !askedIds?.has(id));
+      if (followed.length && !Array.isArray(result)) {
+        const followedSet = Array.isArray(result.skipped) ? new Set(followed) : null;
+        result = {...result, ...(followedSet && {skipped: result.skipped.filter(id => !followedSet.has(id))}), followed};
+      }
       // A selector the command did not read would leave it acting on more than the query chose.
       if (args?.where != null && !active.resolved.length) fail("These arguments do not use a selection, so the where query would be ignored. Nothing was changed.");
       if (!active.resolved.length || Array.isArray(result)) return result;
