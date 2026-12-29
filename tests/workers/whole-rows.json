@@ -246,7 +246,7 @@
    "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
-   "count": 6,
+   "count": 8,
    "why": "Stackup, impedance and drill pair records, not rows."
   },
   "packages/pcb-stackup/via-stubs.js": {

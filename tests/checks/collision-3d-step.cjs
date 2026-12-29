@@ -1252,7 +1252,7 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.deepEqual(run(parts, [area("a", "component", [12, 0, 28, 20])]), [[], []], "contact is no conflict");
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [3, null])]), [["U1 is in a component keep-out that starts 3 mm above the board"], []]);
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [8, 20])]), [[], []]);
-  // 0 to 3 mm: legacy unmarked [0, 3] keeps the pre-0.8.8 IDF compatibility heuristic; 0.9+ mcadVolume: true strictly forbids [0, 3].
+  // 0 to 3 mm without a mark may be the height that an IDF file allows (0.8.9 and earlier); with mcadVolume it bars [0, 3].
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [0, 3])]), [["U1 is in a component keep-out and rises above its 3 mm"], [not("U2", "a component keep-out up to 3 mm that may allow lower parts")]]);
   const volArea = {...area("a", "component", [0, 0, 60, 20], [0, 3]), mcadVolume: true};
   assert.deepEqual(run(parts, [volArea]), [["U1 is in a component keep-out up to 3 mm above the board", "U2 is in a component keep-out up to 3 mm above the board"], []], "volumetric [0, 3] flags parts inside [0, 3] without unsure");

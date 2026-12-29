@@ -101,7 +101,7 @@ footprint was turned over left to right and which mirrors no other definition, a
 An EAGLE import also writes `false`, for a package that was not turned over: without the field, the side of its parts tells.
 A flip here turns a footprint over the same way and is known by `mirrorOf`. Altium, KiCad and EasyEDA Pro turn it over top
 to bottom, which is half a turn round from that, so the field decides the rotation that files for them, pick and place
-files and fabrication data state. The geometry is stored as drawn either way. Releases 0.8.0 to 0.8.8 open, draw and re-save
+files and fabrication data state. The geometry is stored as drawn either way. Releases 0.8.0 to 0.8.9 open, draw and re-save
 the project with the field intact, and state those rotations half a turn off, as they always did.
 [Physical project](../tests/fixtures/format-2/turned-over-footprints) · [Sides and rotations](../app/kernel/model/model.js)
 

@@ -9,6 +9,8 @@ if (!globalThis.WaffleJobs && typeof require === "function") require("../jobs/jo
 //   call: name     what the user calls it, for the job host's messages
 //         engine   the global it runs, handed to the functions below; it is loaded first where modules load on demand
 //         ready(engine, design, options)         loads what else this call needs, on the page; may answer later
+//         shapes(engine, design, options)        whether it measures the bodies of parts: the STEP files that the project's
+//                                                folder keeps then go with the design
 //         run(engine, design, options)           a read: its answer, as plain data
 //     or  steps(engine, design, options)         a read of what the page keeps up to date from edit to edit, as a generator:
 //                                                the editor answers it on the page, between two frames. undefined: the

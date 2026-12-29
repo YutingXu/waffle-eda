@@ -9,6 +9,7 @@ globalThis.WaffleAPICalls.register("drc", "drc", {
       const prepare = () => globalThis.WaffleDRC?.prepare(o.rules || R.stored(doc, project) || undefined, doc), L = globalThis.WaffleLazy;
       return globalThis.WaffleDRC || !L?.need ? prepare() : L.need("WaffleDRC").then(prepare);
     },
+    shapes: (R, {project, doc}, o) => R.measuresBodies(o.rules || R.stored(doc, project), doc),
     run(R, {project, defs, doc, tell}, o) {
       const rules = o.rules || R.stored(doc, project) || undefined, r = R.checkBoard(doc, defs, rules, {project, types: o.types, limit: o.limit, tell});
       if (!R.fullyChecked(r)) r.complete = false;   // (its notes name what was not checked)

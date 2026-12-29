@@ -429,6 +429,7 @@ globalThis.WafflePanel = (() => {
       arc: WaffleBoardShape.placeContour([arc], i.T, i.rotation, i.mirror)[0]})));
     const traced = !anyRouted ? {...trace([[0, 0, W, H]]), segs: null} :
       routedProfile([...rails.map(r => r.rect), ...tabs.map(t => t.rect), ...instances.filter(i => joined.has(i)).map(i => i.box)], alone.map(i => i.poly), arcs, P.mill?.radius || 0);
+    if (traced.open) blocking("outline", "The routed outline of the panel does not close, so parts of a board could be routed away. Move the tabs or change the spacing.");
     if (traced.outer.length > 1) blocking("pieces", "The panel falls apart into " + traced.outer.length + " pieces: add rails or tabs so every board is held.");
     const cutouts = [], cutoutRegions = {};
     for (const i of instances) {
@@ -468,7 +469,8 @@ globalThis.WafflePanel = (() => {
     return vcutNumbered(n);
   }
   const vcutNumbered = n => ({...VCUT, ext: "GM" + n, title: "Mechanical " + n + " (V-Cut)", layer: "Mechanical " + n});
-  const vcutName = G => G.vcut.layer + " / " + G.vcut.ext;
+  // One board without rails has no line to cut (G.vcut null).
+  const scoredText = G => "V-score (" + (G.vcut ? "lines on " + G.vcut.layer + " / " + G.vcut.ext : "no lines") + ")";
   // How each side of a board's outline box (board coordinates: top is min Y) is separated in a panel,
   // over every instance of the board: {top, right, bottom, left} → ["vscore"] | ["mousebite"] | both.
   function boardEdges(project, ref, boardId) {
@@ -545,19 +547,24 @@ globalThis.WafflePanel = (() => {
     for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return [text(a[i]), " against ", text(b[i])];
     return "";
   }
+  // The instance whose build-up is that of the panel: the first that lies as its board is drawn, and only without one the
+  // first, whose stack is then turned over. ODB++ repeats the boards that lie so, on the same stack.
+  const leadOf = (G, board) => { const list = board ? G.instances.filter(i => i.board === board) : G.instances; return list.find(i => !i.mirror) || list[0]; };
+  const lying = (inst, stack) => stack && inst.mirror ? WaffleStackup.turnedOver(stack, inst.transform.layer) : stack;
+  const stackupOf = G => { const lead = leadOf(G); return lead && (lead.mirror && WaffleStackup.stored(lead.board) ? lying(lead, WaffleStackup.stored(lead.board)) : lead.board.stackup); };
   // Per-board fab models, the board-level reasons a panel cannot be built (rigid-flex, mixed copper
   // stacks) and what a panel can carry but the fab must know. Geometry reasons are in layout().errors.
   function boardProblems(project, G, options = {}) {
     const Fo = F(), models = new Map(), problems = [], warnings = [];
     const modelOf = b => { if (!models.has(b.id)) models.set(b.id, Fo.analyse(project, b.id, {variant:options.variant, provenance:options.provenance})); return models.get(b.id); };
     if (!G.instances.length) return {modelOf, problems, warnings};
-    const base = modelOf(G.instances[0].board);
+    const lead = leadOf(G), base = modelOf(lead.board);
     for (const b of [...new Set(G.instances.map(i => i.board))]) {
       const m = modelOf(b);
       if (m.flex?.resolved.mixed) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: its layer stack differs from region to region, which a panel does not carry. Panelize boards with one layer stack only, or let the fab panelize."});
       const flex = d => !!modelOf(d).physicalStack?.main?.flex;
-      if (flex(b) !== flex(G.instances[0].board)) problems.push({code: "flex-mismatch", message: (flex(b) ? b.name + " is a flexible board and " + G.instances[0].board.name + " is rigid" : b.name + " is rigid and " + G.instances[0].board.name + " is a flexible board") + ": they are made from different materials. Give each its own panel."});
-      if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + G.instances[0].board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
+      if (flex(b) !== flex(lead.board)) problems.push({code: "flex-mismatch", message: (flex(b) ? b.name + " is a flexible board and " + lead.board.name + " is rigid" : b.name + " is rigid and " + lead.board.name + " is a flexible board") + ": they are made from different materials. Give each its own panel."});
+      if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + lead.board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
       const turned = G.instances.find(i => i.board === b && i.mirror);
       const lost = turned && mirrorProblem(b, m.stack, turned.transform);
       if (lost) problems.push({code: "mirror-stack", message: lost + " Clear Flipped for this board."});
@@ -568,8 +575,8 @@ globalThis.WafflePanel = (() => {
       if (G.bites.length) warnings.push({code: "flex-bites", message: "The boards are flexible and mouse bites can start a tear. Set the hole diameter of the tabs to 0 (preset Flex frame, bridge tabs)."});
     }
     // Boards of different build-up may share a panel, as in Altium Designer, which warns.
-    const first = G.instances[0], from = {board:first.board, defs:base.defs, mirror:first.mirror}, seen = new Set();
-    if (!problems.length) for (const i of G.instances) {
+    const from = {board:lead.board, defs:base.defs, mirror:lead.mirror}, seen = new Set();
+    if (!problems.length) for (const i of [lead, ...G.instances]) {
       const key = i.board.id + "|" + !!i.mirror;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -611,7 +618,7 @@ globalThis.WafflePanel = (() => {
   // A model WaffleFabOutputs.plan/generate/gerber/drill/pickPlace accept, for the whole panel.
   function analyse(project, ref, options = {}, prepared) {
     const {doc, layout: G, modelOf, warnings = []} = prepared || prepare(project, ref, options), Fo = F();
-    const base = modelOf(G.instances[0].board), models = [...new Set(G.instances.map(inst => modelOf(inst.board)))], notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
+    const lead = leadOf(G), base = modelOf(lead.board), physicalStack = lying(lead, base.physicalStack), models = [...new Set(G.instances.map(inst => modelOf(inst.board)))], notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
     if (options.omitUnconnectedMidLayerPads === true)
       note("Panel output retains inner-layer lands. Apply isolated-land omission to an individual board.");
     // Every layer any board plots (a mechanical layer may exist on one board only).
@@ -720,7 +727,7 @@ globalThis.WafflePanel = (() => {
     if (G.vlines.length) {
       // V-cut gets a mechanical layer no board uses, so it never shares a file name with board artwork.
       const taken = new Set(Fo.gerberLayers({stack: base.stack, layers, outline: [], flex, doc: base.doc, defs: base.defs,
-        stackStored: false, physicalStack:base.physicalStack}).map(l => l.ext));
+        stackStored: false, physicalStack}).map(l => l.ext));
       // The outputs may still number a film of their own there (the region drawing of a flex board).
       let n = +G.vcut.ext.slice(2); while (taken.has("GM" + n)) n++;
       const {layer, ...vcut} = G.vcut = vcutNumbered(n);
@@ -738,14 +745,14 @@ globalThis.WafflePanel = (() => {
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (!shape) note("Panel profile: only the outer frame was plotted (board-shape.js is not loaded).");
-    const pdoc = {...base.doc, id: doc.id, name: doc.name};
+    const pdoc = {...base.doc, id: doc.id, name: doc.name, stackup: stackupOf(G)};
     delete pdoc.origin;
     // Which copper the boards plot (fab-outputs.js copperText): every instance's, combined.
     const copper = joinedCopper(G.instances.map(i => modelOf(i.board).copper), pourRegions);
     return Fo.prepareDrills({doc: pdoc, defs: partDefs, project, stack: base.stack, stackStored: base.stackStored,
-      physicalStack:base.physicalStack, getDrillPairs:base.getDrillPairs, expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
+      physicalStack, ...(!lead.mirror && {getDrillPairs:base.getDrillPairs}), expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
       outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex, extraLayers, panel: G, boardNets,
-      ...(options.odbRepeat && {odbBoards:new Map(G.instances.map(i => [i.board.id, modelOf(i.board)]))})});
+      ...(options.odbRepeat && {odbBoards:new Map(G.instances.filter(i => !i.mirror).map(i => [i.board.id, modelOf(i.board)]))})});
   }
   const baseName = s => (F()?.baseName ? F().baseName(s) : String(s || "Panel").replace(/[\\/:*?"<>|]/g, "-"));
   // Like WaffleFabOutputs.build, for a panel: {name, files, warnings, model, options}.
@@ -761,8 +768,8 @@ globalThis.WafflePanel = (() => {
   const turnOf = i => i.rotation + " deg" + (i.rotation % 180 ? " clockwise" : "") + (i.mirror ? ", flipped (bottom side up)" : "");
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + (P.rows === 1 ? " row" : " rows") + " x " + P.cols + (P.cols === 1 ? " column" : " columns") + ", " + G.instances.length + (G.instances.length === 1 ? " board" : " boards"),
-      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on " + vcutName(G) + ")" : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
-      ...(G.mixed ? ["  V-score (lines on " + vcutName(G) + "): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? scoredText(G) : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
+      ...(G.mixed ? ["  " + scoredText(G) + ": " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
       ...(P.mill ? ["Routing: inside corners filleted for a " + r4(P.mill.radius * 2) + " mm bit"] : []), "Rails: " + (G.rails.map(r => r.side).join(", ") || "none") + (G.rails.length ? " (" + P.rails.width + " mm)" : ""),
@@ -936,9 +943,8 @@ globalThis.WafflePanel = (() => {
   // Occurrence identity is the authored row/column, independent of skipped cells.
   function resolvedPlacement(project, doc, defs) {
     const layout = WafflePanel.layout(project, doc, defs);
-    const first = layout.instances[0]?.board;
     const board = {id: doc.id, kind: "pcb", name: doc.name, items: panelItems(layout),
-      outline: layout.profile.outer[0] || [], stackup: first?.stackup};
+      outline: layout.profile.outer[0] || [], stackup: stackupOf(layout)};
     return {board, profile: layout.profile, instances: layout.instances};
   }
   const projections = new WeakMap();
@@ -976,29 +982,30 @@ globalThis.WafflePanel = (() => {
   }
   // The stack of the flat board, for STEP: that of its board with the most copper layers, saved and then made (rigid-flex.js
   // builtStack), with the regions, bends and stiffeners of every instance in their own places. note: the boards whose main
-  // stack is another than that one. A panel of rigid boards alone has the stack of its first board. The frame has the stack
+  // stack is another than that one. A panel of rigid boards alone has one stack (leadOf). The frame has the stack
   // that board is made with, without stiffeners: a one-layer flex is a substack, and its main stack is nowhere in the panel.
   function placedStack(G, outer, defs) {
     const S = WaffleStackup, RF = globalThis.WaffleRigidFlex, boards = [...new Set(G.instances.map(i => i.board))];
     const resolved = new Map(RF && boards.map(b => [b, RF.regionsResolved(b, defs)])), all = [...resolved.values()];
-    if (!all.some(R => R.flexBoard)) return {stackup: boards[0]?.stackup};
+    if (!all.some(R => R.flexBoard)) return {stackup: stackupOf(G)};
     const made = new Map(boards.map(b => [b, RF.builtStack(b, defs)])), copper = b => made.get(b).layers.filter(S.isCopper).map(l => l.key);
     const base = boards.reduce((a, b) => (S.copperLayers(b, defs).length - S.copperLayers(a, defs).length || copper(b).length - copper(a).length) > 0 ? b : a);
     if (S.unreadable(base)) return {stackup: {...base.stackup, regions: [], bends: [], stiffeners: []}};
-    const {derived, ...main} = S.get(base, defs), stacks = new Map(), notes = [], regions = [], bends = [], stiffeners = [];
+    const lead = leadOf(G, base), {derived, ...main} = lying(lead, S.get(base, defs)), stacks = new Map(), notes = [], regions = [], bends = [], stiffeners = [];
     const drilled = S.layerDepths(main).filter(p => S.isCopper(p.row)), top = drilled[0], bottom = drilled.at(-1);
     for (const {board, mirror, index, poly, transform: {at, layer}} of G.instances) {
       const R = resolved.get(board), key = board.id + "|" + mirror;
       const add = (list, row, fields) => list.push({id: index + "-" + list.length, name: row.name + "_" + index, ...fields});
       if (!stacks.has(key)) {
         const mains = !R.regions.length || R.regions.some(r => r.stack === "main");
-        const difference = mains && Waffle.units.sentence(stackDifference({board: base, defs}, {board, defs, mirror})) || S.unreadable(board).replace(/\.$/, "");
+        const difference = mains && Waffle.units.sentence(stackDifference({board: base, defs, mirror: lead.mirror}, {board, defs, mirror})) || S.unreadable(board).replace(/\.$/, "");
         const lost = mirror && mirrorProblem(board, copper(board), {layer});
         if (lost) notes.push(lost);
         // A mirrored board made with substacks alone is turned over in its own place, its copper in the planes that copper
         // has in the frame: depth is where the first copper layer of each then starts (rigid-flex.js stackFacts). Where that
-        // would lift copper out of the main stack, which the drills go through, it is turned over like any other board.
-        const foils = r => r.layers.filter(S.isCopper), whole = mirror && R.regions.find(r => r.stack === made.get(board).main?.id);
+        // would lift copper out of the main stack, which the drills go through, or that stack is turned over itself, it is
+        // turned over like any other board.
+        const foils = r => r.layers.filter(S.isCopper), whole = mirror && !lead.mirror && R.regions.find(r => r.stack === made.get(board).main?.id);
         const turn = whole && foils(whole)[0].z0 + foils(whole).at(-1).z1, within = whole && R.regions.every(r => turn - foils(r).at(-1).z1 > top.z - 1e-6 && turn - foils(r)[0].z0 < bottom.end + 1e-6);
         const depth = id => { const r = within && R.regions.find(r => r.stack === id); return r && {depth: turn - foils(r).at(-1).z1}; };
         if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (flipped)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
@@ -1009,7 +1016,7 @@ globalThis.WafflePanel = (() => {
       for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.width, dynamic: b.dynamic, order: b.order});
       for (const s of R.stiffeners) if (s.region == null) add(stiffeners, s, {side: layer(s.side), material: s.material, thickness: s.thickness, points: s.points.map(at)});
     }
-    const frame = S.substacks(base, defs).filter(s => s.id === made.get(base).main?.id).map(s => ({...s, id: "frame", layers: s.layers.filter(l => l.type !== "Stiffener")}));
+    const frame = S.substacks(main).filter(s => s.id === made.get(base).main?.id).map(s => ({...s, id: "frame", layers: s.layers.filter(l => l.type !== "Stiffener")}));
     // The slots by their exact corners, as the STEP model cuts them (geometry-material.js), not by the coarser chords.
     const slots = G.profile.segs?.holes.map(h => WaffleBoardShape.flattenContour(h, .001)) || G.profile.holes;
     return {stackup: {...main, substacks: [...frame, ...[...stacks.values()].flatMap(m => [...m.values()])], bends, stiffeners,
@@ -1088,7 +1095,7 @@ globalThis.WafflePanel = (() => {
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (shape) flat.boardShape = shape;
     for (const key of Object.keys(models)) if (models[key].length) flat[key] = models[key];
-    const {stackup, note} = options.canvas ? {stackup: first?.stackup} : placedStack(G, outer, defs);
+    const {stackup, note} = options.canvas ? {stackup: stackupOf(G)} : placedStack(G, outer, defs);
     if (stackup) flat.stackup = stackup;
     const notes = [note, !options.canvas && G.vlines.length && "The model shows the panel before it is scored: it has no V-score grooves."].filter(Boolean);
     if (notes.length) flat.stackNote = notes.join(" ");

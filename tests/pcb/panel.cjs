@@ -8,7 +8,7 @@ require("../../app/shell/prefs-theme-i18n/i18n.js");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
 for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","impedance","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
-  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","board-edit","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb","board-edit","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
 const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
 const date=new Date(Date.UTC(2026,10,18,12,0,0));
@@ -340,6 +340,29 @@ for(const name of ["main","Main"]){
   assert.ok(P.check(p,d).items.some(i=>i.code==="vscore-misaligned"&&i.level==="error"));
   assert.throws(()=>P.build(p,d,{date}),/cannot be fabricated.*V-score line/);
 }
+// The routed outline is the rails, tabs and boards, whatever edges lie on each other: outlines with a cut-out on a grid of
+// places put tabs flush with a step of either board. Points are asked, not the code that joins the edges.
+{
+  const cuts=(w,h,x,cw,ch)=>[[[0,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h],[0,h]],[[0,0],[x,0],[x,ch],[x+cw,ch],[x+cw,0],[w,0],[w,h],[0,h]],[[0,0],[x,0],[x+ch/2,ch],[x+cw+ch,ch],[x+cw+ch,0],[w,0],[w,h],[0,h]],
+    [[cw,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h-ch],[w-cw,h-ch],[w-cw,h],[cw,h],[cw,h-ch],[0,h-ch],[0,ch],[cw,ch]]];
+  for(const [w,h] of [[100,60],[60,60],[41,37]])for(const cw of [5,8,10])for(const ch of [5,10,12])for(const x of [7,15])cuts(w,h,x,cw,ch).forEach((outline,shape)=>{
+    const {p,b,d}=withPanel({rows:2,cols:2,spacing:2,mill:{radius:0},alternate:x===7?"none":"both",rails:{top:x===7,bottom:true,left:false,right:false,width:5}});
+    b.outline=outline;delete b.boardShape;b.items=[];
+    const G=P.layout(p,d),{outer,holes}=G.profile,name=[w,h,cw,ch,x,shape].join(),inside=WaffleGeometry.inRing;
+    assert.deepEqual(G.errors,[],name);
+    for(let i=0;i<41;i++)for(let j=0;j<41;j++){
+      const q=[(i+.37)*G.W/41,(j+.41)*G.H/41],made=[...G.rails,...G.tabs].some(({rect:r})=>q[0]>r[0]&&q[0]<r[2]&&q[1]>r[1]&&q[1]<r[3])||G.instances.some(k=>inside(q,k.poly));
+      assert.equal(outer.some(l=>inside(q,l))&&!holes.some(l=>inside(q,l)),made,name+" at "+q);
+    }
+  });
+}
+
+// One V-scored board without rails has nothing to score, and is made.
+{
+  const off={top:false,bottom:false,left:false,right:false,width:5},{p,b,d}=withPanel({rows:1,cols:1,separation:"vscore",rails:off});rectangular(b);
+  assert.match(file(P.build(p,d,{date}),/-Panel\.txt$/).content,/Separation: V-score \(no lines\)/);
+}
+
 // H2: the real outline is routed (chamfers reach GM1) and tabs land on it; V-score refuses it.
 {
   const {p,d}=withPanel({rows:1,cols:1});
@@ -724,6 +747,31 @@ for(const separation of ["vscore","mousebite"]) {
     }
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }
+// ---- a panel whose boards all lie flipped has their build-up turned over, in every output -------------------------
+{
+  const {p,b,d}=withPanel({rows:1,cols:2,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}}),S=WaffleStackup;
+  b.stackup=S.preset("6");
+  const rows=b.stackup.layers,own=rows.filter(l=>l.type==="Dielectric");
+  own.forEach((l,i)=>{l.thickness=.1+i/50;l.material="M"+i;});
+  rows.find(l=>l.key==="Inner 4").type="Signal";b.stackup.drillPairs=[{from:"Top",to:"Inner 1"}];
+  b.items.push({id:"blind",kind:"via",x:18,y:3,size:.5,drill:.2,fromLayer:"Top",toLayer:"Inner 1",net:"GND"});
+  const drawn=own.map(l=>l.material),turned=drawn.slice().reverse(),of=stack=>stack.layers.filter(l=>l.type==="Dielectric").map(l=>l.material);
+  const model=P.analyse(p,d),r=P.build(p,d,{date});
+  assert.deepEqual(of(model.physicalStack),turned);
+  assert.deepEqual(of(P.flatten(p,d).doc.stackup),turned,"the 3D model");
+  // Inner 1, the ground plane next to the drawn top, is Inner 4 of the panel, and the blind vias come from the other side.
+  assert.deepEqual(model.physicalStack.layers.filter(l=>l.type==="Plane").map(l=>l.key),["Inner 4"]);
+  assert.match(text(file(r,/drill-report|\.drr$|drill.*\.txt$/i).content),/Inner 4|Mid-Layer 4|GND/);
+  assert.doesNotMatch(r.files.map(f=>text(f.content)).join("\n")+r.warnings.join("\n"),/not (on )?a drill pair/i);
+  const order=t=>[...new Set(t.match(/\bM\d\b/g))];
+  assert.deepEqual(order(text(WaffleIPC2581.build(p,b,{model,date}).content)),turned,"IPC-2581");
+  const odb=require("node:zlib").gunzipSync(WaffleODB.build(p,b,{panelId:d.id,date}).bytes).toString("latin1");
+  assert.deepEqual(order(odb.slice(odb.indexOf("<",odb.indexOf("matrix/stackup.xml")))),turned,"ODB++");
+  // One board of a mixed panel that lies as drawn keeps the panel's build-up as drawn.
+  d.panel.cells={"0,0":{mirror:true}};
+  assert.deepEqual([of(P.analyse(p,d).physicalStack),of(P.flatten(p,d).doc.stackup)],[drawn,drawn]);
+}
+
 // ---- UX regressions: tooling-hole error matches UI controls; stack-difference warning uses unit-aware lengths ----
 {
   const {p,b,d}=withPanel({rows:1,cols:1});

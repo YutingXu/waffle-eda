@@ -37,7 +37,7 @@ globalThis.WafflePickAndPlace = (() => {
     Object.freeze(["top-view-add180", "Top-view + 180°"])
   ]);
   const BOTTOM_CONVENTION_IDS = new Set(BOTTOM_CONVENTIONS.map(m => m[0]));
-  // The stored name of a convention, or undefined. Settings up to 0.8.7 had two names for the view from below, which
+  // The stored name of a convention, or undefined. Settings up to 0.8.9 had two names for the view from below, which
   // gave two answers half a turn apart depending on how the part came to the bottom.
   const bottomConventionOf = v => v === "bottom-view-x" ? "bottom-view-mirror" : BOTTOM_CONVENTION_IDS.has(v) ? v : undefined;
 

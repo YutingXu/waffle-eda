@@ -37,13 +37,6 @@ globalThis.WafflePartBody = (() => {
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records.filter(b => b?.hidden !== true) : null, own,
       owners: altDef ? [altFp] : own ? (fpOwned ? [fp] : [doc, fp]) : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
   }
-  // Normalized iterable list of resolved 3D model entries for a bodySource.
-  function resolvedModels(source) {
-    if (!source) return [];
-    if (Array.isArray(source.models) && source.models.length) return source.models.filter(Boolean);
-    if (Array.isArray(source.models3d) && source.models3d.length) return source.models3d.filter(Boolean);
-    return source.m3 ? [source.m3] : [];
-  }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
   // idOrBody may be a modelId string or a body record ({modelId, footprintModel}); footprintModel resolves against the
@@ -367,6 +360,6 @@ globalThis.WafflePartBody = (() => {
     return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, resolvedModels, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
     L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop});
 })();
