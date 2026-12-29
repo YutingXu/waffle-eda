@@ -72,8 +72,15 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.deepEqual(labels(older), []);
   assert.deepEqual(MC.compare(p, d, F.read(older.replace("0 270 BOTTOM", "0 300 BOTTOM"))).map(x => [x.ref, x.after.angle]), [["U1", 60]]);
   assert.match(labels(older.replace("BOTH 2.5\n", "BOTH 4\n")).join(), /^Keep-out \(component\) from 4 mm up changed$/);
-  assert.match(labels(older.replace('"Waffle"', '"MCAD"')).join("|"), /^U1 rotated\|All components on the bottom have their angle counted the other way round/);
+  assert.match(labels(older.replace('"Waffle"', '"MCAD"')).join("|"), /^U1 rotated\|The angles of components on the bottom look counted the other way round/);
   assert.deepEqual(labels(w.emn.text.replace('"Waffle 2"', '"MCAD"')), []);
+  // The tool writes because somebody edited: one part more is turned there, in a file of the older count and in one of today's.
+  for (const [ref, x, angle] of [["U2", 30, 30], ["U3", 20, 0]]) d.items.push({...d.items.find(i => i.ref === "U1"), id: "p" + ref, ref, x, angle});
+  const now = F.write(p, d, {date: DATE}).emn.text.replace('"Waffle 2"', '"MCAD"'), old = now.replace(/^(\S+ \S+ \S+) (\S+) BOTTOM/gm, (_, at, angle) => at + " " + (360 - angle) % 360 + " BOTTOM");
+  const read = (text, from, to) => { const edited = text.replace(from + " BOTTOM", to + " BOTTOM"); assert.notEqual(edited, text); return labels(edited).map(l => l.split(",")[0]); };
+  const note = "The angles of components on the bottom look counted the other way round";
+  assert.deepEqual(read(old, "20 -12 0 0", "20 -12 0 45"), ["U1 rotated", "U2 rotated", "U3 rotated", note]);
+  assert.deepEqual(read(now, "40 -12 0 90", "40 -12 0 270"), ["U1 rotated"], "a part turned to the opposite angle, among others that kept theirs");
 }
 // A cutout cut short is not one MCAD removed, nor is a slot, which IDF has as a cutout.
 {
