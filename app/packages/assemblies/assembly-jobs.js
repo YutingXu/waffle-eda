@@ -330,11 +330,11 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.contacts": input => S().contacts(design(input), input.pcb, input.variant),
     // ---- the rows
     // variant, everywhere: of the product, null for the base design
-    // {product, variant} -> {report, links, missing, boards: [{instance: path, child: key, revision, variant, interfaces, size, outline, mask, connectors, joints}]}
+    // {product, variant} -> {report, links, missing: with child: {name, project, revision, key} (also of a product inside), boards: [{instance: path, child: key, revision, variant, interfaces, size, outline, mask, connectors, joints}]}
     "assembly.report": ({product, variant}) => {
       const view = S().open(product, children, {variant}), {selected, missing, flat: {model}} = view;
       const report = S().report(product, children, {variant}, view);
-      return {report, links: reportLinks(view, report), missing, boards: [...selected.values()].map(s => {
+      return {report, links: reportLinks(view, report), missing: missing.map(m => { const {name, project, revision, key} = view.sources.get(m.source); return {...m, child: {name, project, revision, key}}; }), boards: [...selected.values()].map(s => {
         const inst = model.instances.get(s.path[0]), srcStated = inst ? view.faces.get(inst.source)?.stated : null;
         const geom = boardGeom(s.project, s.board, s.interfaces, s.contacts, srcStated);
         return {instance: s.path[0], child: model.places.get(s.path[0]).key, pcb: s.board,

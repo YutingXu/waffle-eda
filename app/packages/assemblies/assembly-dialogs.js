@@ -1105,12 +1105,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   async function locate(tab, sourceId) {
-    const src = tab.state.model.sources.get(sourceId);
+    const own = tab.state.model.sources.get(sourceId), src = own ?? tab.state.missing.find(m => m.source === sourceId)?.child; // or one of a product inside, whose row is not ours
     if (!src) throw Error(t("assembly.dlg.choose_locate"));
     if (typeof tab.reader.locate !== "function") { tab.host.info(t("assembly.dlg.locate") + ": " + t("assembly.dlg.locate_desktop")); return false; }
     const nextPath = await tab.reader.locate(src);
     if (!nextPath) return false;
-    if (nextPath !== src.project.path) await tab.apply([{op: "set", id: src.id, values: {project: {...src.project, path: nextPath}}}]);
+    if (own && nextPath !== src.project.path) await tab.apply([{op: "set", id: src.id, values: {project: {...src.project, path: nextPath}}}]);
     else await tab.refresh();
     return true;
   }
