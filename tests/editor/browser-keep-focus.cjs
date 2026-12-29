@@ -39,6 +39,16 @@ const show = process.argv.includes("--show");
       }), {"the same one, moved with its row": "b:Up", "the next one in the row when it is off now": "b:Down", "the one before it at the end of the row": "a:Up", "the one now in the place of a row that is gone": "c:Up",
         "the last one": "a:Down", "the container": "container", "a field": "a:Name", selection: [2, 4], "one that the rebuild chose": "b:Down", "a focus elsewhere": ":Other"});
     });
+    // The timer that ends a press, the click, then the timer that pays what is owed: a busy page puts them in this order.
+    await test("a click after its press has ended draws at once", async () => assert.deepEqual(await page.evaluate(async () => {
+      const box = document.body.appendChild(document.createElement("div")), drawn = [];
+      const draw = () => { box.innerHTML = "<input><button>Remove</button>"; box.lastChild.onclick = () => drawn.push(WaffleUIKit.redraw(box, draw, () => ["one"])); };
+      WaffleUIKit.redraw(box, draw, () => ["one"]);
+      const press = type => box.lastChild.dispatchEvent(new PointerEvent(type, {bubbles: true}));
+      press("pointerdown"); press("pointerup");
+      await new Promise(done => setTimeout(() => { box.lastChild.click(); done(); }));
+      box.remove(); return drawn;
+    }), [true]));
 
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
     // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what

@@ -1231,12 +1231,13 @@ globalThis.WaffleUIKit = (() => {
     on("keydown", e => { if ((e.key === "Enter" || e.key === "Escape") && !e.isComposing) { s.typed = null; pay(); } });
     on("focusout", pay);
     on("scroll", e => { s.scrolled.add(e.target); });
-    // A press that leaves a field is for the control under it, which stays until its click.
+    // A press that leaves a field is for the control under it, which stays until its click. (A click that comes later than
+    // that finds no press: what it changes is drawn at once.)
     on("pointerdown", () => {
       s.press?.abort(); s.press = new AbortController(); s.busy = true;
       const w = winOf(container), at = {capture: true, signal: s.press.signal}, end = () => { s.press?.abort(); s.press = null; };
       w.addEventListener("click", () => { end(); s.busy = false; }, at);
-      for (const type of ["pointerup", "pointercancel", "keydown", "blur"]) w.addEventListener(type, e => { if (type !== "blur" || e.target === w) setTimeout(() => { end(); pay(); }); }, at);
+      for (const type of ["pointerup", "pointercancel", "keydown", "blur"]) w.addEventListener(type, e => { if (type !== "blur" || e.target === w) setTimeout(() => { end(); s.busy = false; pay(); }); }, at);
     }, false);
     holds.set(container, s);
     return s;
