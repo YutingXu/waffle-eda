@@ -285,10 +285,9 @@ globalThis.WafflePolygonPourUI=(()=>{
     WaffleUIKit.statusJob(handle,()=>label);
     return handle.done;
   }
-  // WafflePolygonPour.repour as a job, with its own arguments. info hears what came of it, not that it began.
+  // WafflePolygonPour.repour as a job, with its own arguments.
   async function repour(doc,defs,options,edit,info){
-    const say=text=>{if(!text.endsWith("…"))info(text);};
-    try{return await job("Repouring polygon pours",doc,({signal})=>solve(doc,defs,{...options,signal},edit,say));}
+    try{return await job("Repouring polygon pours",doc,({signal})=>solve(doc,defs,{...options,signal},edit,info));}
     catch(error){if(!error.cancelled)throw error;info("Repour cancelled.");}
   }
   // A Save that waits for `copper`, the refill under way or due. Saves that wait for the same one share the job; a

@@ -351,14 +351,15 @@ async function main() {
     move(12);
     await until(() => held, "the edit's live refill has its reply held back");
     let busy = null, saving = null, asked = null;
-    await P.repour(board, defs, {project}, () => {busy = P.live.busy;saving = P.live.pendingSave(board);asked = requests;},
-      message => {
-        if (message !== "Repouring polygon pours…") return;
-        holdResult = false;
-        held(); held = null;
-        // An edit while Repour All fills the board: its live refill waits.
-        move(13);
-      });
+    // Asked as Repour All begins to fill.
+    host.afterWorkspaceGesture = async () => {
+      delete host.afterWorkspaceGesture;
+      holdResult = false;
+      held(); held = null;
+      // An edit while Repour All fills the board: its live refill waits.
+      move(13);
+    };
+    await P.repour(board, defs, {project}, () => {busy = P.live.busy;saving = P.live.pendingSave(board);asked = requests;}, () => {});
     assert.equal(busy, false, "no live refill is under way or due while Repour All fills the board");
     assert.ok(saving, "Save waits for Repour All alone");
     assert.equal(commits, before, "the refused Repour All stored nothing");

@@ -10031,7 +10031,6 @@ globalThis.WafflePolygonPour=(()=>{
       // from the copper replaced here.
       if(!options.only){token.whole=doc;WaffleFollow.cancel("refill");live.client?.release();}
       if(up)main+=up.main;rev=revisionOf(H);if(rev!==rev0||H.drag?.()?.before)basis=null;
-      info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
@@ -10486,6 +10485,7 @@ globalThis.WafflePolygonPour=(()=>{
     const n=before-earlierPours(doc).length;
     return "Polygon pours repoured"+(n>0?", including "+n+" last filled by an earlier version of Waffle":"");
   };
+  // info hears what came of it, never that it began: a run that is stopped would leave that in the status line for good.
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -10503,14 +10503,11 @@ globalThis.WafflePolygonPour=(()=>{
       specOnChange();
       const start=()=>{
         if(!owned())return;
-        if(pooled!=null)return info("Repouring polygon pours…");
+        if(pooled!=null)return;
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
-        info("Repouring polygon pours…");
-        return WaffleLazy.need("WaffleWorkerPool").then(start,start);
-      }
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need)return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       return start();
     }
     const before=earlierPours(doc).length;

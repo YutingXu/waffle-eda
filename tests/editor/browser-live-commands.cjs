@@ -180,16 +180,34 @@ module.exports = async function liveCommands(browser) {
         before = c;
       });
       // What was not refused does not edit a draft either.
-      const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return [T.design() !== was, T.status()]; };
+      const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return T.design() !== was; };
       await each(rest, false, (c, changed) => { if (changed) edits.push(c); });
       // (Those are asked again, each at rest: a check or a pour still running reports, or lands, after the next command.)
-      for (const c of edits) { const [changed] = await ask(c, false), [, said] = await ask(c, true); if (changed && !/read-only/.test(said)) bad.push(c.action + " changes a draft, and on a released one says: " + said); }
+      // (The answer may come after work, as Release… fills the copper first. It is the last thing said.)
+      for (const c of edits) {
+        if (!await ask(c, false)) continue;
+        await ask(c, true); await T.until(() => /read-only/.test(T.status()), "refused").catch(() => {}); await T.wait(150);
+        if (!/read-only/.test(T.status())) bad.push(c.action + " changes a draft, and on a released one says: " + T.status());
+      }
       // (So are those that found a dialog open: it may be the one of a command before them.)
       for (const c of opened) { await ask(c, true); await T.wait(300); if (T.dialog() && refused.includes(c.action) && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); }
       await T.setup(kind);
       return {refused, bad};
     }, {kind, some, picks:PICKS});
     assert.ok(refused.length > (some ? 40 : 20), "control: refused: " + refused); assert.deepEqual(bad, []);
+  });
+
+  for (const released of [false, true]) await check((released ? "a released board" : "a draft") + ": Release… closed while it fills the copper leaves the status line as it was", async () => {
+    const [design, said] = await inPage(async released => {
+      await T.setup("pcb", {released}); await WaffleLazy.need(["WafflePolygonPour", "WaffleOutputJobs", "WaffleReleaseUI"]);
+      const H = WaffleNavHost, was = T.design(), wait = H.afterWorkspaceGesture; let filling = false;
+      H.info("-");
+      // (The fill asks this as it begins.)
+      H.afterWorkspaceGesture = fn => { if (T.dialog()) { filling = true; for (const d of document.querySelectorAll("dialog[open]")) d.close(); } return wait.call(H, fn); };
+      try { H.executeKey("output-jobs"); await T.until(() => filling, "filling"); await T.wait(300); } finally { H.afterWorkspaceGesture = wait; }
+      return [T.design() === was, T.status()];
+    }, released);
+    assert.deepEqual([design, said], [true, "-"]);
   });
 
   // ------------------------------------------------------------ with real keys and presses
