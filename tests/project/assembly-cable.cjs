@@ -361,7 +361,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   const joined_ = {id: e.run, from: e.on("A"), to: e.on("B")}, lead = copy(e.p);
   S.edit(lead, {op: "connect", ...joined_, harness: {name: "Lead", parts: []}}, e.children);
   assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.made], lead[clip_].on], ["mate", "W1", {[bare]: {installed: false}}, undefined, e.run]);
-  assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /^Dropped from W1, .*: the installation choice of Bare\.$/);
+  assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /^Dropped from W1, .*: the lead of the base design, the installation choice of Bare\.$/);
   S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "ribbon"}, plugs: [{on: e.on("A")}, {on: e.on("B")}]}, e.children);
   assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, S.read(lead).cables.size], ["run", "W1", {[bare]: {installed: false}}, 1]);
   const {plugs: at_} = lead["assembly." + e.run];

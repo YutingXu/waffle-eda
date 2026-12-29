@@ -223,7 +223,8 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual((again["interface"], again["name"], again["contacts"][0]["contact"]), (kept["interface"], "Probe", kept["contacts"][0]["contact"]), "a contact keeps its ID by name")
             # A connection made again without the harness, by equal names, then taken away with its board.
             mate = self.report(section="connections")["items"][0]["mate"]
-            self.edit([{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Port", "Edge"]}], "write")
+            again = self.edit([{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Port", "Edge"]}], "write")
+            self.assertIn("the lead of the base design", json.dumps(again))
             wires = [w for w in self.report(section="connections")["items"] if w["mate"] == mate]
             self.assertEqual([(w["connection"], w["state"], w["from"]["name"], w["to"]["name"]) for w in wires], [("Bay 1", "joined", p, p) for p in PINS])
             self.edit([{"op": "remove", "id": "Port"}], "write")

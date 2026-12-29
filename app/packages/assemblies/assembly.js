@@ -803,7 +803,7 @@ globalThis.WaffleAssembly = (() => {
       const ends = [from, to].map(end => known(draft, end)), wires = pins.map(({from, to, via}) => ({from, to, ...(via != null && {via})}));
       // What the variants chose is of the lead, so it stays with one.
       const kept = harness && old ? old.type === "mate" ? {...(old.installed === false && {installed: false}), ...(old.choices && {choices: old.choices})} : Cable.fitted(old) : {};
-      draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? old?.name ?? ends.join(" to "), from, to, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), ...(harness && {harness}), ...kept}), id);
+      draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? old?.name ?? ends.join(" to "), from, to, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), ...(harness && {harness}), ...(old?.info && {info: old.info}), ...kept}), id);
       if (old?.type === "run") draft.sweep(Cable.cablesOf(old));
       return id === undefined ? "connect boards" : "change connection";
     },
@@ -904,7 +904,7 @@ globalThis.WaffleAssembly = (() => {
   function dropped(product, was, now, {op, values, clear = []}) {
     if (op === "choose" && !values && !clear.length) return null;
     const asked = [...Object.keys(values ?? {}), ...clear], gone = (who, old, left, keys) => keys.filter(k => old[k] !== undefined && left?.[k] === undefined && !asked.includes(k)).map(k => [k, "the " + (LOSES[k] ?? k) + " of " + who]);
-    const lost = [...gone("the base design", was, now, ["installed", "want"]), ...Object.entries(was.choices ?? {}).flatMap(([v, c]) => { const chosen = A.variants.find(product, {id: v}); return chosen ? gone(chosen.name, c, now.choices?.[v], Object.keys(c)) : []; })];
+    const lost = [...gone("the base design", was, now, ["installed", "want", "harness"]), ...Object.entries(was.choices ?? {}).flatMap(([v, c]) => { const chosen = A.variants.find(product, {id: v}); return chosen ? gone(chosen.name, c, now.choices?.[v], Object.keys(c)) : []; })];
     return lost.length ? "Dropped from " + was.name + ", because it does not fit any more: " + someOf(lost.map(([, text]) => text)) + "." + (now.type === "run" && lost.some(([k]) => k === "want") ? " Look at the wires and accept them again." : "") : null;
   }
   // One edit: {op, …} with the arguments above. Everything is checked first, then the rows change in place. children is
