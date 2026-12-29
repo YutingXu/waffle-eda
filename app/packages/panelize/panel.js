@@ -1501,7 +1501,9 @@ globalThis.WafflePanel = (() => {
     if (whole) for (const b of others) own.set(b, facts(project, b, modelOf(b)));
     const f = whole ? panelFacts(G, own) : own.get(board);
     const R = model.flex?.resolved, flex = !!R?.flexBoard;
-    const FP = globalThis.WaffleFabProfiles, chosen = options.fabProfile || FP?.ofBoard(board)?.id || "", vendor = options.vendor || FP?.get(chosen)?.vendor || "";
+    const FP = globalThis.WaffleFabProfiles, asked = options.fabProfile || FP?.ofBoard(board)?.id, house = FP?.get(asked)?.vendor, vendor = options.vendor || house || "";
+    // An order to another house than that of the board's own profile is compared with that other house's limits.
+    const chosen = options.fabProfile || house === vendor ? asked : "";
     // The fab profiles describe rigid boards. A flex board is compared with its own fab preset.
     let prof = null; if (!flex) try { prof = FP?.get?.(chosen || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
