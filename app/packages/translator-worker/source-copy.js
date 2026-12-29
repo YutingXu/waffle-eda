@@ -101,6 +101,8 @@ globalThis.WaffleSourceCopy = (() => {
     });
   }
 
+  const firstById = list => { const m = new Map(); for (const d of list) if (!m.has(d.id)) m.set(d.id, d); return m; };
+  function origDefIndex(libraryIds, libraryById) { const rank = new Map(), byName = new Map(); let r = 0; for (const lid of libraryIds) { const x = libraryById.get(lid); if (x && !x.mirrorOf) { rank.set(lid, r); let inner = byName.get(x.name); if (!inner) byName.set(x.name, inner = new Map()); if (!inner.has(x.footprintName)) inner.set(x.footprintName, {lid, r}); } r++; } return (item, d) => { const dr = rank.get(item.def), nb = d && byName.get(d.name)?.get(d.footprintName); return dr !== undefined && (!nb || dr <= nb.r) ? item.def : nb ? nb.lid : item.def; }; }
   function nativeSourceProjection(base, target, library, digest, groups, repoured, blockers=null) {
     const sources = Array.isArray(groups) ? groups : [groups];
     const candidates = sources.filter(group=>
@@ -136,11 +138,9 @@ globalThis.WaffleSourceCopy = (() => {
       alignPolygons(base.doc,alignedDoc);
       alignedBase = alignMeanders(base.doc,alignedDoc);
     }
-    const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set(), libraryById = new Map(library.map(d => [d.id, d])), targetBySourceKey = new Map(); for (const x of target.items) { const k = sourceKey(x); if (k && !targetBySourceKey.has(k)) targetBySourceKey.set(k, x.id); }
-    const origDefFor = item => {
-      const d = base.defs.get(item.def);
-      return [...libraryIds].find(lid => { const x = libraryById.get(lid); return x && !x.mirrorOf && (lid === item.def || (d && x.name === d.name && x.footprintName === d.footprintName)); }) || item.def;
-    };
+    const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set(), libraryById = firstById(library), targetBySourceKey = new Map();
+    for (const x of target.items) { const k = sourceKey(x); if (k && !targetBySourceKey.has(k)) targetBySourceKey.set(k, x.id); }
+    let origLookup; const origDefFor = item => (origLookup ||= origDefIndex(libraryIds, libraryById))(item, base.defs.get(item.def));
     const recordBlocker = entry => { if (blockers) blockers.push(entry); else throw Error(entry.message); };
     const items = base.doc.items.flatMap((item,i)=>{
       // An unlinked import can only propose the existing all-fields, in-order review.
@@ -213,7 +213,7 @@ globalThis.WaffleSourceCopy = (() => {
         restoredDefs.set(def.id,fromNative(originalDefs.get(def.id),def,current));
       }
     }
-    const inner = target.kind === "pcb" ? innerCount(target, currentDefs) : 0, storedById = new Map(stored.library.map(d => [d.id, d]));
+    const inner = target.kind === "pcb" ? innerCount(target, currentDefs) : 0, storedById = firstById(stored.library);
     for (const mirrorDef of library) {
       if (!mirrorDef.mirrorOf) continue;
       const storedBase = storedById.get(mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);

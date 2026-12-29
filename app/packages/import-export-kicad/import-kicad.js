@@ -9,6 +9,7 @@ if (!globalThis.WaffleFlexTransfer) { if (typeof importScripts === "function" &&
 // unchanged. KiCad angles turn counter-clockwise on screen; Waffle's turn the other
 // way, so every angle is negated (the inverse of kicad-export.js).
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 
 globalThis.WaffleKiCadImport = (() => {
   const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr, KR = globalThis.WaffleKiCadRecords;
@@ -1375,7 +1376,7 @@ globalThis.WaffleKiCadImport = (() => {
       const l = L.layer(ln), layerFills = fillsByLayer.get(l) || [];
       for (let oi = 0; oi < outlines.length; oi++) {
         const points = outlines[oi], box = outlineBoxes?.[oi];
-        const own = !box ? layerFills : layerFills.filter(f => {
+        const own = !outlineBoxes ? layerFills : !box ? [] : layerFills.filter(f => {
           const q = f.ring[0];
           return q[0] >= box[0] && q[0] <= box[2] && q[1] >= box[1] && q[1] <= box[3] && WaffleGeometry.inRing(q, points);
         });
@@ -1911,33 +1912,20 @@ globalThis.WaffleKiCadImport = (() => {
   const netClassFields = k => all(k, "property").filter(f => CLASS_FIELD.test(f[1])).flatMap(f => String(f[2] ?? "").split(",")).map(x => x.trim()).filter(Boolean);
   function netClassDirectives(doc, list, defs, notes, audit) {
     if (!list.length) return;
-    const TOL = .0001, CELL = 4, WIDE_CELLS = 64, {boxGrid, safeCell} = WaffleGeometry;
-    const onWire = (p, i) => i.points.some((q, n) => n > 0 && A.nearSegment(p, i.points[n - 1], q) < TOL);
+    const TOL = .0001;
     const label = i => ["netlabel", "offsheet", "port"].includes(i.kind) && !globalThis.WaffleSchObjects?.isBus?.(i.text);
-    const wires = [], wideWires = [], wireGrid = boxGrid(CELL), labelsByKey = new Map();
+    const wireSegs = [], labelsByKey = new Map();
     for (const i of doc.items) {
       if (i.kind === "wire") {
-        const wIdx = wires.push(i) - 1;
-        let wideAdded = false;
-        for (let n = 1; n < i.points.length; n++) {
-          const a = i.points[n - 1], b = i.points[n];
-          const x0 = Math.min(a[0], b[0]) - TOL, y0 = Math.min(a[1], b[1]) - TOL, x1 = Math.max(a[0], b[0]) + TOL, y1 = Math.max(a[1], b[1]) + TOL;
-          const cx0 = Math.floor(x0 / CELL), cy0 = Math.floor(y0 / CELL), cx1 = Math.floor(x1 / CELL), cy1 = Math.floor(y1 / CELL);
-          if (safeCell(cx0) && safeCell(cy0) && safeCell(cx1) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= WIDE_CELLS) wireGrid.insert(wIdx, x0, y0, x1, y1);
-          else if (!wideAdded) { wideWires.push(wIdx); wideAdded = true; }
-        }
+        for (let n = 1; n < i.points.length; n++) wireSegs.push({w: i, a: i.points[n - 1], b: i.points[n]});
       } else if (label(i)) {
         const pk = A.pointKey([i.x, i.y]);
         if (!labelsByKey.has(pk)) labelsByKey.set(pk, i);
       }
     }
-    const wireAt = p => {
-      let best = Infinity;
-      const check = wIdx => { if (wIdx < best && onWire(p, wires[wIdx])) best = wIdx; };
-      wireGrid.query(p[0] - TOL, p[1] - TOL, p[0] + TOL, p[1] + TOL, check);
-      for (const wIdx of wideWires) check(wIdx);
-      return best < Infinity ? wires[best] : null;
-    };
+    const wireGrid = WaffleSpatial.create(wireSegs, s => [Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])]);
+    const wireAt = p => Number.isFinite(p[0]) && Number.isFinite(p[1])
+      ? wireGrid.query([p[0] - TOL, p[1] - TOL, p[0] + TOL, p[1] + TOL]).find(s => A.nearSegment(p, s.a, s.b) < TOL)?.w || null : null;
     let pinByKey = null;
     const pinAt = p => {
       if (!pinByKey) {

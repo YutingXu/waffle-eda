@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleEasyEDAProWriter = (() => {
   // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda.js).
   const tables=()=>WaffleEasyEDAImport.tables;
@@ -189,9 +190,13 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const masks=maskPlan.of(d), dashed=d.items.some(i=>i.kind==="compilemask");
       const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,...(dashed?[dashStyle]:[]),font];
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
-      const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
-      const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
+      const ON_PAD=1e-3, on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
+      const wireSegs=[];
+      for(const w of wires)for(let n=1;n<w.points.length;n++)wireSegs.push({w,a:w.points[n-1],b:w.points[n]});
+      const wireGrid=WaffleSpatial.create(wireSegs,s=>[Math.min(s.a[0],s.b[0]),Math.min(s.a[1],s.b[1]),Math.max(s.a[0],s.b[0]),Math.max(s.a[1],s.b[1])],25.4);
+      const at=(p,kind="wire")=>wireGrid.query([p[0]-ON_PAD,p[1]-ON_PAD,p[0]+ON_PAD,p[1]+ON_PAD]).find(s=>s.w.kind===kind && on(p,s.a,s.b))?.w;
       const joints=d.items.filter(i=>i.kind==="junction" && !masks.ids.has(i.id)).map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
+      const jointGrid=WaffleSpatial.create(joints,p=>[p[0],p[1],p[0],p[1]],25.4);
       const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
       for(const i of d.items)if(i.kind==="netlabel" && !masks.ids.has(i.id)){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
@@ -209,7 +214,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           const k=wireIds.get(i.id), segs=[];
           let current=[];
           for(let j=1;j<i.points.length;j++) {
-            const a=i.points[j-1],b=i.points[j],inner=joints.filter(p=>!Waffle.same(p,a)&&!Waffle.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
+            const a=i.points[j-1],b=i.points[j],inner=jointGrid.query([Math.min(a[0],b[0])-ON_PAD,Math.min(a[1],b[1])-ON_PAD,Math.max(a[0],b[0])+ON_PAD,Math.max(a[1],b[1])+ON_PAD]).filter(p=>!Waffle.same(p,a)&&!Waffle.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
             if(!current.length)current.push(...sp(a));
             for(const p of inner){current.push(...sp(p));segs.push(current);current=sp(p);}
             current.push(...sp(b));

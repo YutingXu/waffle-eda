@@ -134,7 +134,6 @@ globalThis.WaffleBoardShapeSources = (() => {
     const outerShape = {contour: outer}, cutoutGrid = globalThis.WaffleSpatial.create([], c => contourBounds(c));
     let outside = 0, islands = 0;
     for (const l of loops.slice(1)) {
-      if (l.area < 1e-9) continue;
       const p = probe(l.contour);
       if (!contains(outerShape, p) && !crossings(outer, p)) { outside++; continue; }
       if (cutouts.length && cutoutGrid.query([p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL]).some(c => crossings(c, p))) { islands++; continue; }
