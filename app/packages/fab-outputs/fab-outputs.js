@@ -1055,7 +1055,8 @@ globalThis.WaffleFabOutputs = (() => {
       o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
     } else delete o.pnpAssembler;
     if (o.pnpBottomConvention != null && o.pnpBottomConvention !== "") {
-      if (!["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"].includes(o.pnpBottomConvention)) delete o.pnpBottomConvention;
+      o.pnpBottomConvention = WafflePickAndPlace.bottomConventionOf(o.pnpBottomConvention);
+      if (!o.pnpBottomConvention) delete o.pnpBottomConvention;
     } else delete o.pnpBottomConvention;
     if (o.pnpDirection != null && o.pnpDirection !== "") {
       if (o.pnpDirection !== "cw" && o.pnpDirection !== "ccw") delete o.pnpDirection;
@@ -2242,9 +2243,11 @@ globalThis.WaffleFabOutputs = (() => {
       const cx = trim(X((box[0] + box[2]) / 2) - b[0] + margin, 4), cy = trim((box[1] + box[3]) / 2 - b[1] + margin, 4);
       labels.push("<text x=\"" + cx + "\" y=\"" + cy + "\" font-size=\"" + trim(size, 3) + "\"" + (vertical ? " transform=\"rotate(-90 " + cx + " " + cy + ")\"" : "") + ">" + xml(item.ref || "") + "</text>");
     }
-    svg.push("<g id=\"pads\" fill=\"#c9c9c4\" stroke=\"none\">", ...pads, "</g>",
-      "<g id=\"components\" stroke-linejoin=\"round\" stroke-linecap=\"round\">", ...bodies, "</g>",
-      "<g id=\"designators\" fill=\"#1d4ed8\" font-family=\"Helvetica, Arial, sans-serif\" font-weight=\"600\" text-anchor=\"middle\" dominant-baseline=\"central\">", ...labels, "</g>");
+    // One text a group: a panel has more pads than a call takes arguments.
+    const rows = list => list.length ? [list.join("\n")] : [];
+    svg.push("<g id=\"pads\" fill=\"#c9c9c4\" stroke=\"none\">", ...rows(pads), "</g>",
+      "<g id=\"components\" stroke-linejoin=\"round\" stroke-linecap=\"round\">", ...rows(bodies), "</g>",
+      "<g id=\"designators\" fill=\"#1d4ed8\" font-family=\"Helvetica, Arial, sans-serif\" font-weight=\"600\" text-anchor=\"middle\" dominant-baseline=\"central\">", ...rows(labels), "</g>");
     const ty = H - title + 3.5;
     svg.push("<g id=\"title\" fill=\"#000000\" font-family=\"Helvetica, Arial, sans-serif\">",
       "<text x=\"" + margin + "\" y=\"" + trim(ty, 3) + "\" font-size=\"" + trim(headingSize, 3) + "\" font-weight=\"600\">" + xml(heading) + "</text>",
@@ -2356,14 +2359,11 @@ globalThis.WaffleFabOutputs = (() => {
     const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);
     const pnpRotLine = (() => {
       if (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw") {
-        return "Pick and place rotation: degrees counter-clockwise viewed from the top, for both sides (Altium's convention). Bottom-side parts are mirrored about their Y axis; in IPC-7351B's bottom-view convention a bottom part's rotation is (360 - value) mod 360. X is always the top-view X.";
+        return "Pick and place rotation: degrees counter-clockwise viewed from the top, for both sides (Altium's convention). Seen from the bottom, as IPC-7351B states it, a bottom part's rotation is (180 - value) mod 360. X is always the top-view X.";
       }
       const dir = pnpCfg.direction === "cw" ? "degrees clockwise" : "degrees counter-clockwise";
       if (pnpCfg.bottomConvention === "bottom-view-mirror") {
-        return "Pick and place rotation: " + dir + " viewed from the top for Top parts, and mirrored as viewed from the bottom ((360 - top CCW) mod 360, IPC-7351B) for Bottom parts. X is always the top-view X.";
-      }
-      if (pnpCfg.bottomConvention === "bottom-view-x") {
-        return "Pick and place rotation: " + dir + " viewed from the top for Top parts, and X-mirrored ((180 - top CCW) mod 360) for Bottom parts. X is always the top-view X.";
+        return "Pick and place rotation: " + dir + " viewed from the top for Top parts, and as viewed from the bottom ((180 - top CCW) mod 360, IPC-7351B) for Bottom parts. X is always the top-view X.";
       }
       if (pnpCfg.bottomConvention === "top-view-add180") {
         return "Pick and place rotation: " + dir + " viewed from the top for Top parts, and top-view + 180° for Bottom parts. X is always the top-view X.";

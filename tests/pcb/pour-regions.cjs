@@ -16,7 +16,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs"), {nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
-  "rigid-flex", "polygon-pour", "pour-manager", "zip", "fab-outputs", "bom", "variants", "resolved-geometry", "step-export", "step-import", "panel"]) require(appFile(m + ".js"));
+  "rigid-flex", "polygon-pour", "pour-manager", "zip", "fab-outputs", "bom", "variants", "resolved-geometry", "step-export", "step-import", "board-edit", "panel"]) require(appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core */ }
 const A = Waffle, P = WafflePolygonPour, S = WaffleStackup, RF = WaffleRigidFlex, engine = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null;
 const cores = engine ? [["JS", undefined], ["WebAssembly", engine]] : [["JS", undefined]];

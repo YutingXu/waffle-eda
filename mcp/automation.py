@@ -449,14 +449,20 @@ def validate(schema, value, where="arguments", *, butter=False):
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
 
+# The translators that write the shape or the height of a part (part-models.js writers).
+MODEL_WRITERS = ("step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad")
+
+
 def export_needs_models(name, args):
-    if name == "export_altium" or name == "export_step":
+    if name in ("export_altium", "export_step", "export_kicad", "export_idx", "mcad_status", "import_mcad_changes"):
         return True
+    if name == "release":  # its job can write the shape of a part
+        return args.get("mode") == "write"
     if name != "export_design":
         return False
     translator = args.get("translator")
     if translator not in ("step", "glb"):
-        return translator == "altium"
+        return translator in MODEL_WRITERS
     options = args.get("options", {})
     # A step with references receives full schema validation after they are resolved.
     if not isinstance(options, dict) or set(options) == {"$ref"}:
@@ -910,7 +916,7 @@ class Automation:
         tool("panelize", "Create or update a panel document (an embedded array that references a board, so board edits flow into it): rows x columns, spacing, "
              "rotation, rails, mouse-bite tab routing or V-score, fiducials, tooling holes and rail text. Returns the layout and an approximate panel check "
              "(tab and mouse-bite spacing, V-score copper clearance, minimum panel size for the fab profile). generate also writes the panel Gerber, drill "
-             "(mouse bites as NPTH, V-score on GM2) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
+             "(mouse bites as NPTH, V-score on its own mechanical layer) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
              dict(document_id=DOC, panel_id={"type": "string", "maxLength": 256, "description": "Update this panel (ID or name) instead of creating one."},
                   name={"type": "string", "maxLength": 120}, rows={"type": "integer", "minimum": 1, "maximum": 30}, cols={"type": "integer", "minimum": 1, "maximum": 30},
                   spacing={"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between boards in mm (0 for V-score)."},
@@ -1699,6 +1705,10 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        while "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
+            for ref, text in self.server.folder.shapes(head["modelsWanted"]):
+                runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+            head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
             # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
             told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
@@ -2588,8 +2598,9 @@ class Automation:
             options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
-        if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
-                "export_design", {"translator": translator, "options": options}):
+        if self.server.folder and not self.loaded_models and (
+                any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None
+                else export_needs_models("export_design", {"translator": translator, "options": options})):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)

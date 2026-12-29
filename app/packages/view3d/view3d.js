@@ -242,23 +242,53 @@ globalThis.Waffle3D = (() => {
     for (let i = 0; i < keep.length; i++) J[i] = map[keep[i]];
     return {...p, positions: P, normals: Q, indices: J};
   }
+  // For many rays from the eye to points within px pixels of (x, y): the triangles of a mesh (in world coordinates) that can lie
+  // before a point, from a list for each square of that window. A mesh is gone through once, when a ray first needs it.
+  function trianglesBefore(vp, [x, y], [w, h], px) {
+    const n = 8, k = n / 2 / px, sorted = new Map(), row = f => [0, 4, 8, 12].map(f);
+    const U = row(i => k * (vp[i] * w / 2 + vp[i + 3] * (w / 2 - x + px))), V = row(i => k * (vp[i + 3] * (h / 2 - y + px) - vp[i + 1] * h / 2)), W = row(i => vp[i + 3]);
+    const on = (r, a, b, c) => r[0] * a + r[1] * b + r[2] * c + r[3];
+    const clampCell = v => Math.max(0, Math.min(n - 1, Math.floor(v)));
+    const sort = ({positions: P, indices: I}) => {
+      const cells = Array.from({length: n * n}, () => ({positions: P, indices: []})), at = new Float32Array(P.length / 3 * 2);
+      for (let i = 0, j = 0; i < P.length; i += 3) {
+        const d = on(W, P[i], P[i + 1], P[i + 2]), q = d > 1e-9 ? 1 / d : NaN; // behind the eye: anywhere
+        at[j++] = on(U, P[i], P[i + 1], P[i + 2]) * q; at[j++] = on(V, P[i], P[i + 1], P[i + 2]) * q;
+      }
+      for (let i = 0; i < I.length; i += 3) {
+        const a = I[i] * 2, b = I[i + 1] * 2, c = I[i + 2] * 2;
+        let u0 = Math.min(at[a], at[b], at[c]) - 0.01, u1 = Math.max(at[a], at[b], at[c]) + 0.01, v0 = Math.min(at[a + 1], at[b + 1], at[c + 1]) - 0.01, v1 = Math.max(at[a + 1], at[b + 1], at[c + 1]) + 0.01;
+        if (u1 < 0 || v1 < 0 || u0 > n || v0 > n) continue;
+        if (u0 !== u0) { u0 = v0 = 0; u1 = v1 = n; }
+        u1 = clampCell(u1); v1 = clampCell(v1);
+        for (let v = clampCell(v0); v <= v1; v++) for (let u = clampCell(u0); u <= u1; u++) cells[v * n + u].indices.push(I[i], I[i + 1], I[i + 2]);
+      }
+      sorted.set(P, cells);
+      return cells;
+    };
+    return (mesh, p) => {
+      const d = on(W, ...p);
+      return (sorted.get(mesh.positions) || sort(mesh))[clampCell(on(V, ...p) / d) * n + clampCell(on(U, ...p) / d)];
+    };
+  }
   // Nearest hit along a world ray. Components test a world box, then their
-  // triangles in the part frame; board and layers (opts.surfaces) test triangles.
+  // triangles in the part frame; board and layers (opts.surfaces) test triangles. With
+  // opts.within any hit nearer than that will do; opts.mesh gives the triangles of a batch that are worth a test.
   function pick(scene, o, d, opts = {}) {
     const visible = opts.visible || (() => true), clip = opts.clip;
-    let best = {t: Infinity, inst: null, point: null};
+    let best = {t: opts.within ?? Infinity, inst: null, point: null};
     const keep = t => { if (!clip) return true; const p = add(o, d, t); return dot(p, clip.n) <= clip.d + 1e-9; };
     const test = (inst, lo, ld, scale) => {
-      const P = inst.batch.positions, I = inst.batch.indices;
+      const {positions: P, indices: I} = opts.mesh?.(inst.batch) || inst.batch;
       for (let i = 0; i < I.length; i += 3) {
         const t = rayTri(lo, ld, P, I[i], I[i + 1], I[i + 2]) * scale;
-        if (t < best.t && keep(t)) best = {t, inst, point: null};
+        if (t < best.t && keep(t)) { best = {t, inst, point: null}; if (opts.within) return; }
       }
     };
     for (const b of scene.batches) {
       if (b.kind !== "component" && !opts.surfaces) continue;
       for (const inst of b.instances) {
-        if (!visible(inst)) continue;
+        if (!visible(inst) || opts.within && best.inst) continue;
         const tb = rayBox(o, d, inst.box);
         if (!(tb < best.t)) continue;
         if (b.kind !== "component") { test(inst, o, d, 1); continue; }
@@ -572,9 +602,10 @@ void main(){
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true, hiddenInnerLayers: []};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
   function loadOptions() {
-    try { const o = JSON.parse(globalThis.localStorage?.getItem(STORE) || "null"); if (o && typeof o === "object") return {...DEFAULTS, ...o}; } catch { /* default */ }
+    // Hidden inner layers are not an option of every board (hiddenInner); a stored text may still have them.
+    try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }
   function saveOptions(o) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(o)); } catch { /* private window */ } }
@@ -602,8 +633,13 @@ void main(){
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleJournal?.documentVersions?.(doc, project, committed) ?? null;
-  const nativeBodyKey = asset => asset?.model && !asset.zlib && !asset.stepText
-    ? [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/") : null;
+  const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
+  const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
+  // The shapes this view has read, as WaffleSTEP.mesh takes them.
+  const shapesOf = doc => (asset, text) => {
+    const c = cache.get(doc), I = globalThis.WaffleSTEPImport;
+    return text ? c?.textModels.get(text) || I?.ensure(text) : c?.nativeBodies.get(bodyKey(asset))?.mesh || I?.cachedAsset(asset);
+  };
   function excludedParts(project, doc) {
     const excluded = new Set(), include = globalThis.WaffleVariants?.includer(project);
     if (include) for (const i of doc.items || []) if (i.kind === "part" && !include(i)) excluded.add(i);
@@ -648,8 +684,14 @@ void main(){
   function cachedMesh(project, doc, revision, versions, folder, geometry, build = buildMesh) {
     const c = cache.get(doc);
     if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
-    if (c.readyModels || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
+    if (c.modelsReady || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
+    // No part names the definition that the active variant fits in its place.
+    if (old?.library !== versions?.library) {
+      const alternates = globalThis.WaffleVariants?.alternates(project, doc);
+      const changed = alternates?.size && globalThis.WaffleJournal?.libraryChanges(old?.library, versions?.library);
+      if (changed === null || changed && [...changed].some(id => alternates.has(id))) return null;
+    }
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
     if (c.variants !== globalThis.WaffleVariants || old?.assembly !== versions?.assembly || variantSig !== c.variantSig) {
       const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
@@ -691,17 +733,22 @@ void main(){
     const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i), resolveModel,
       deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
-    const ready = same ? old.readyModels : null;
-    const getModel = text => ready?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+    // What this board uses stays with it, whatever the importer's shared cache drops.
+    // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
+    const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
+      const r = known?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+      if (r && r.worker !== "worker-lost") textModels.set(text, r); // that one is asked for again, but not at once
+      return r;
+    };
     const pendingModels = [...new Set(model.parts.filter(p => p.source === "model" && !p.model.asset && !getModel(p.model.text)).map(p => p.model.text))];
     // A library publication or an edit can rebuild placements without changing the STEP bytes.
     // Keep only still-referenced verified meshes in this board and folder's existing cache.
-    const pendingBodies = new Map(), nativeBodies = new Map();
+    const pendingBodies = new Map(), nativeBodies = new Map(), leftOut = new Map(), bodyWarnings = [];
     let bodyBytes = 0;
     for (const p of model.parts) {
       const a = p.model?.asset;
       if (!a) continue;
-      const key = nativeBodyKey(a), retained = same && old.nativeBodies.get(key);
+      const key = bodyKey(a), retained = same && old.nativeBodies.get(key);
       if (retained) {
         if (!nativeBodies.has(key)) { nativeBodies.set(key, retained); bodyBytes += retained.bytes; }
         continue;
@@ -709,10 +756,16 @@ void main(){
       if (!pendingBodies.has(a)) pendingBodies.set(a, []);
       pendingBodies.get(a).push(p);
     }
+    // A body that did not fit is not read again until there is room for it.
+    for (const a of pendingBodies.keys()) {
+      const key = bodyKey(a), left = same && old.leftOut.get(key);
+      if (!left || bodyBytes + left.bytes <= BODY_LIMIT) continue;
+      pendingBodies.delete(a); leftOut.set(key, left); bodyWarnings.push(left.warning); model.notes.push(left.warning);
+    }
     const sceneModel = update ? {...model, board: update.board ? model.board : {bodies: []},
       parts: model.parts.filter(part => update.parts.has(part.id))} : model;
     const meshed = S.mesh(sceneModel, {tolerance: 0.02, modelMesh: assetOrText => typeof assetOrText === "string" ?
-      getModel(assetOrText) : nativeBodies.get(nativeBodyKey(assetOrText))?.mesh});
+      getModel(assetOrText) : nativeBodies.get(bodyKey(assetOrText))?.mesh});
     if (update) {
       // Regenerate only changed body meshes. Retain array identity for unchanged
       // components and preserve model order so picks and GPU reuse agree.
@@ -732,8 +785,8 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
-      readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -758,6 +811,7 @@ void main(){
   async function loadBodyMeshes(c, importer, {signal, selected, current, update} = {}) {
     if (c.loadingBodies || !c.pendingBodies.size || signal?.aborted) return;
     c.loadingBodies = true;
+    const away = new Set();
     try {
       const first = selected?.size ? [...c.pendingBodies].sort((a, b) =>
         Number(b[1].some(p => selected.has(p.id))) - Number(a[1].some(p => selected.has(p.id)))) : c.pendingBodies;
@@ -766,16 +820,18 @@ void main(){
         const parts = c.pendingBodies.get(asset);
         c.pendingBodies.delete(asset);
         const bytes = r.parts.reduce((n, g) => n + g.positions.byteLength + g.normals.byteLength + g.indices.byteLength, 0);
-        const key = nativeBodyKey(asset);
-        if (!r.parts.length || c.bodyBytes + bytes > 128 * 1048576) {
+        const key = bodyKey(asset);
+        if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
           const warning = "STEP body " + (asset.file || asset.id) + " was omitted. " + (r.error || (bytes ? "The view exceeds its 128 MB component mesh limit." : "No readable faces."));
           c.model.notes.push(warning);
-          if (key) c.bodyWarnings.push(warning);
+          c.bodyWarnings.push(warning);
+          if (bytes) c.leftOut.set(key, {bytes, warning});
+          else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
           const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
           for (const p of more.parts) c.meshed.parts.push(p);
           c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
-          if (key) c.nativeBodies.set(key, {mesh: r, bytes});
+          c.nativeBodies.set(key, {mesh: r, bytes});
         }
         c.bodyRevision++;
         update?.();
@@ -783,12 +839,23 @@ void main(){
       const assets = [...first].map(([asset]) => asset);
       await importer.readAssets(assets, {
         signal,
-        readModel: ({ownerId, model}) => {
+        readModel: asset => {
+          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal});
+          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // The files that could not be read from the project folder are asked for again: one that was away may be back.
+  function readAgain(c) {
+    if (!c?.awayBodies.size || c.loadingBodies) return false;
+    for (const [asset, {parts, warning}] of c.awayBodies) {
+      c.pendingBodies.set(asset, parts);
+      for (const list of [c.bodyWarnings, c.model.notes]) { const idx = list.indexOf(warning); if (idx >= 0) list.splice(idx, 1); }
+    }
+    c.awayBodies.clear();
+    return true;
   }
   const VIEW_LAYERS = ["Top", "Bottom", "Top mask", "Bottom mask", "Silk", "Bottom silk"];
   const BARRELS_KEY = "__barrels__";
@@ -985,9 +1052,10 @@ void main(){
     const session = ctx.folder?.();
     if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
   }
+  // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
+  const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
-  const refreshQueue = new Set();
-  let refreshTimer = 0;
+  const refreshQueue = new Set(); let refreshTimer = 0;
   function refreshSoon(d) {
     refreshQueue.add(d);
     if (!refreshTimer) refreshTimer = setTimeout(() => {
@@ -996,6 +1064,7 @@ void main(){
       for (const view of [...viewers.values()]) if (docs.has(view.doc?.())) view.refresh();
     }, 16);
   }
+  const enclosureSoon = (d, ctx) => WaffleLazy.need("WaffleMCADEnclosure").then(E => E.once(d)).then(enc => { if (enc) refreshSoon(d); }, e => ctx.info?.(e.message));
   let cssLoaded = false, optionsId = 0;
   function ensureCSS() {
     if (cssLoaded || !globalThis.document) return; cssLoaded = true;
@@ -1173,27 +1242,30 @@ void main(){
       if (!coll.on || !visible()) return;
       const C = globalThis.WaffleCollision3D, d = docOf(), project = projectOf();
       if (!C || !d) return;
-      const rules = collisionRules(d, project), r = rules[0];
+      const rules = collisionRules(d, project);
       let res;
-      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, t: fold.t, gap: r ? r.gap : 0, vertical: r ? r.vertical : 0, mode: r?.mode, skipMissingBody: r?.skipMissingBody, board: r ? r.board !== false : true}); }
+      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, modelMesh: shapesOf(d), t: fold.t, gap: 0}); }
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
       const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
-      const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
+      const encGap = C.resolveEnclosure(d).enc ? (d.mcad?.enclosure?.gap ?? 1) : 0;
       const len = mm => Waffle.units.format(mm, displayUnit());
-      const what = r ? "closer than " + Waffle.units.value(r.gap, displayUnit()) + " / " + len(r.vertical) : encGap > 0 ? "touching / " + len(encGap) + " enclosure" : "touching";
+      const gaps = [...new Set(rules.map(r => Waffle.units.value(r.gap, displayUnit()) + " / " + len(r.vertical)))];
+      const what = gaps.length > 1 ? "closer than their rules allow" : gaps.length ? "closer than " + gaps[0] : encGap > 0 ? "touching / " + len(encGap) + " enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
-      coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
-        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + Waffle.units.readout(f.actual, displayUnit(), 2))).join(", ") + (n > 4 ? " …" : "")
-        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
+      const found = " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "");
+      const idle = !n && rules.length && globalThis.WaffleFlexFold?.hasBends(d) && rules.every(r => r.fold === (res.folded ? "flat" : "folded"));
+      coll.text = idle ? "Collisions not checked: no Component Clearance rule covers the " + (res.folded ? "folded" : "flat") + " board"
+        : (n ? n + " " + noun + found + ": " + res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + Waffle.units.readout(f.actual, displayUnit(), 2))).join(", ") + (n > 4 ? " …" : "")
+          : "No collisions" + found) + C.leftOut(res.unassessed) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
     function setCollisions(on) {
       coll.on = on; collBtn.setAttribute("aria-pressed", String(on)); collBtn.classList.toggle("is-on", on);
       if (!on) { coll.ids = new Set(); coll.findings = []; coll.text = ""; colorsDirty = true; hudText(); invalidate(); return Promise.resolve(null); }
       const L = globalThis.WaffleLazy, ready = globalThis.WaffleCollision3D ? Promise.resolve() : L ? L.need("WaffleCollision3D") : Promise.reject(Error("unavailable"));
-      return ready.then(() => { runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
+      return ready.then(() => { if (readAgain(cache.get(docOf()))) refresh(); runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
     }
     const collisionsSoon = () => { if (!coll.on || !visible()) return; clearTimeout(coll.timer); coll.timer = setTimeout(runCollisions, fold.anim ? 120 : 0); };
     // The folded STEP export, read back with the STEP reader and shown instead of the live model.
@@ -1216,7 +1288,8 @@ void main(){
       const t = fold.t > 0 ? fold.t : 1, t0 = now(), controller = new AbortController();
       previewController = controller;
       let out;
-      try { out = await J.build(project, d, {fold: t, deterministic: true}, controller.signal); }
+      const folder = ctx.folder?.(), readModel = folder?.readModel && (a => folder.readModel({ownerId: a.ownerId, modelRef: a.model, signal: controller.signal}));
+      try { out = await J.build(project, d, {fold: t, deterministic: true, readModel}, controller.signal); }
       catch (error) { if (controller.signal.aborted) return null; throw error; }
       finally { if (previewController === controller) previewController = null; }
       if (!current()) return null;
@@ -1241,8 +1314,7 @@ void main(){
     function foldedParts(c, d, project, layers) {
       foldSrc = {c, d, project, layers, placement: globalThis.WaffleMCADStep?.current?.(d)?.matrix};
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
-      let has = false;
-      try { has = !!F?.hasBends(d); } catch { has = false; }
+      let has = false; try { has = !!F?.hasBends(d); } catch { has = false; }
       foldBoard(d, project, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
       try { return F.fold(all, {doc: d, project, t: fold.t}).concat(ref3d); }
@@ -1283,9 +1355,9 @@ void main(){
     }
     function setOpt(k, val) { opt[k] = val; saveOptions(opt); colorsDirty = true; if (k === "copper" || k === "silk" || k === "innerLayers" || k === "barrels") ensureLayers(); if (k === "components") rebuild(); invalidate(); }
     function toggleInnerLayer(key) {
-      const hidden = new Set(opt.hiddenInnerLayers || []);
-      if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
-      setOpt("hiddenInnerLayers", [...hidden]);
+      const d = docOf(), hidden = hiddenInner(d);
+      hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
+      for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.();
     }
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
@@ -1310,16 +1382,28 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const mask = K.select([...MASKS, ...(MASKS.some(m => m[1] === opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
-      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour", onInput: value => setOpt("mask", value)});
-      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
+      const isMaskPreset = c => MASKS.some(m => m[1].toLowerCase() === String(c || "").toLowerCase());
+      const mask = K.select([...MASKS, ...(isMaskPreset(opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
+      const syncMask = value => {
+        const preset = MASKS.find(m => m[1].toLowerCase() === String(value || "").toLowerCase());
+        let custom = [...mask.options].find(o => !isMaskPreset(o.value));
+        if (preset) { custom?.remove(); mask.value = preset[1]; pick.value = preset[1]; }
+        else {
+          if (!custom) { custom = el("option", null, "Custom"); mask.append(custom); }
+          custom.value = value; mask.value = value; pick.value = value;
+        }
+      };
+      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour",
+        onInput: value => { setOpt("mask", value); syncMask(value); },
+        onChange: value => { setOpt("mask", value); syncMask(value); }});
+      mask.addEventListener("change", () => { setOpt("mask", mask.value); syncMask(mask.value); });
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
-        const hiddenSet = new Set(opt.hiddenInnerLayers || []);
+        const hidden = hiddenInner(docOf());
         const chips = K.chips(innerElev.innerKeys.map(key => {
           const info = innerElev.copper.get(key), lbl = info?.name && info.name !== key ? key + " · " + info.name : key;
-          const chip = K.chip(lbl, {pressed: !hiddenSet.has(key), onToggle: () => { toggleInnerLayer(key); renderPop(); }});
+          const chip = K.chip(lbl, {pressed: !hidden.includes(key), onToggle: () => { toggleInnerLayer(key); renderPop(); }});
           chip.dataset.v3dControl = "inner-" + key;
           return chip;
         }), "Inner copper layers");
@@ -1373,8 +1457,7 @@ void main(){
     }
     function stopJournalWait() {
       if (journalIdle) globalThis.WaffleIdle?.cancel(journalIdle);
-      clearTimeout(journalTimer);
-      journalIdle = journalTimer = 0;
+      clearTimeout(journalTimer); journalIdle = journalTimer = 0;
     }
     function waitForJournal() {
       if (journalTimer) return;
@@ -1465,11 +1548,11 @@ void main(){
         .then(rs => {
           c.loadingModels = false;
           if (cache.get(d) !== c) return;
-          const ready = new Map(rs.map((r, n) => [pending[n], r])), shown = rs.some(r => r.parts?.length); // with those that failed: not tried again at once
+          rs.forEach((r, n) => c.textModels.set(pending[n], r));
+          c.modelsReady = rs.some(r => r.parts?.length);
           c.pendingModels = pending.slice(rs.length);
           const bad = rs.filter(r => r.error);
-          if (shown) c.readyModels = ready;
-          if (shown || c.pendingModels.length) {
+          if (c.modelsReady || c.pendingModels.length) {
             for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
           } else if (openingSpan && opt.components && current()) finishFallbackOpening();
           if (bad.length && current()) ctx.info?.(bad.length + " STEP model" + (bad.length === 1 ? "" : "s") + " could not be read and show as boxes: " + bad[0].error);
@@ -1547,6 +1630,7 @@ void main(){
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
         externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
+        if (d.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(d)) enclosureSoon(d, ctx);
         const curUnit = displayUnit();
         if (curUnit !== lastUnit) {
           lastUnit = curUnit;
@@ -1603,7 +1687,7 @@ void main(){
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
       if (x.kind === "copper" || x.kind === "opening") return opt.copper;
-      if (x.kind === "inner-copper") return opt.copper && opt.innerLayers && !(opt.hiddenInnerLayers || []).includes(x.layerKey);
+      if (x.kind === "inner-copper") return opt.copper && opt.innerLayers && !hiddenInner(built.doc).includes(x.layerKey);
       if (x.kind === "barrel" || x.kind === "backdrill-bore") return opt.barrels;
       if (x.kind === "silk") return opt.silk;
       if (x.kind === "preview" || x.kind === "enclosure") return true;
@@ -1697,6 +1781,7 @@ void main(){
       if (openingSpan && complete) { readyOpening(); endOpening(outcome); }
     }
     function paintFrame() {
+      if (contextLost) return;
       const t = now(), dpr = pixelRatio(), cssSize = size(), [cw, ch] = cssSize;
       const w = Math.max(1, Math.round(cw * dpr)), h = Math.max(1, Math.round(ch * dpr));
       globalThis.WaffleCanvas.resizeBacking(canvas, w, h);
@@ -1792,25 +1877,31 @@ void main(){
       if (!ML || !d || !scene) return null;
       const includeInner = !!(opt.copper && opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
       const rev = built.revision;
-      const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
+      const sig = [includeInner, hiddenInner(d).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
       if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.revision === rev && snapCache.sig === sig) return snapCache.targets;
-      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
+      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: hiddenInner(d), visibleInst, foldT: fold.t});
       snapCache = {scene, doc: d, revision: rev, sig, targets};
       return targets;
+    }
+    // Whether the board hides a point near the pointer from the eye: the far side of a thin one is hardly deeper than the near side.
+    function boardCover(vp, eye, pointer, clip) {
+      const visible = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x), before = trianglesBefore(vp, pointer, size(), SNAP_PX);
+      return p => { const to = sub(p, eye), d = len(to); return !!pick(scene, eye, to.map(v => v / d), {visible, surfaces: true, within: d - 0.05, clip, mesh: b => before(b, p)}).inst; };
     }
     function snapAt(x, y, opts = {}) {
       const h = pickAt(x, y, true), ML = globalThis.WaffleView3DMeasureLayers;
       if (!ML || !scene) return {snapped: false, point: h.point, kind: h.point ? "surface" : "none", label: "", target: null};
       const [w, vh] = size(), m = v.lastMatrices || matrices(cam, w / vh, scene.sphere);
-      const c = clipPlane(), opaque = !opt.xray && opt.boardOpacity >= 0.99;
+      const c = clipPlane(), opaque = !opt.xray && opt.boardOpacity >= 0.99, section = c && {n: c.slice(0, 3), d: c[3]};
       return ML.snapMeasurePoint(snapTargets(), {
         ray: h.ray, vp: m.vp, viewport: [w, vh], pointer: [x, y],
-        clip: c ? {n: c.slice(0, 3), d: c[3]} : null,
+        clip: section, snapRadiusPx: SNAP_PX,
         fallbackPoint: h.point,
         fallbackLabel: h.inst?.ref || (h.inst?.kind === "board" ? "Board surface" : "Surface"),
         enabled: opts.freePick ? false : opt.measureSnap !== false,
         maxDepth: h.point && opaque ? h.t : Infinity,
-        allowOccluded: !!opt.xray
+        allowOccluded: !!opt.xray,
+        hidden: opaque ? boardCover(m.vp, h.ray.o, [x, y], section) : null
       });
     }
     function updateHover() {
@@ -2138,6 +2229,7 @@ void main(){
       refresh(); invalidate();
       collisionsSoon();
     }
+    const powerChanged = () => { if (visible()) readAgain(cache.get(docOf())); visibilityChanged(); };
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       // Observation starts after the synchronous opening draw. Redraw only
       // if the viewport changed or drawing was suspended while it was hidden.
@@ -2148,8 +2240,8 @@ void main(){
       visibilityChanged();
     }) : null;
     ro?.observe(stage);
-    const offPower = globalThis.WafflePower?.onChange?.(visibilityChanged);
-    if (!offPower) document.addEventListener?.("visibilitychange", visibilityChanged);
+    const offPower = globalThis.WafflePower?.onChange?.(powerChanged);
+    if (!offPower) document.addEventListener?.("visibilitychange", powerChanged);
     const offTheme = globalThis.WafflePCBAppearance?.onChange?.(() => invalidate());
     const onTheme = () => { colorsDirty = true; invalidate(); };
     globalThis.addEventListener?.("atrium-theme", onTheme);
@@ -2227,7 +2319,7 @@ void main(){
       previewPending = null; previewController?.abort();
       ro?.disconnect(); offPower?.(); offTheme?.(); offShortcuts?.();
       globalThis.removeEventListener?.("blur", cancelInput);
-      if (!offPower) document.removeEventListener?.("visibilitychange", visibilityChanged);
+      if (!offPower) document.removeEventListener?.("visibilitychange", powerChanged);
       globalThis.removeEventListener?.("atrium-theme", onTheme);
       globalThis.removeEventListener?.("atrium-kicad-models-change", modelsChanged);
       canvas.removeEventListener("webglcontextlost", onLost); canvas.removeEventListener("webglcontextrestored", onRestored);

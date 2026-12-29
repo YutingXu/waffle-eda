@@ -76,8 +76,12 @@ globalThis.WaffleReleaseSession = (() => {
     };
     // The worker's copy is good for one state of the design. A check also needs the page's own modules, no more and no
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.
-    async function worker(signal, checks) {
-      if (await copy.ready(signal, more => checks && (more || !clean))) checked = false;
+    // set: the outputs that it will be asked for. Those that show the shape of parts, and checks that measure it, need their STEP files.
+    async function worker(project, signal, checks, set) {
+      // The saved enclosures, which the checks and the DRC reports read (a check of its boards has them by now).
+      await WaffleLazy.enclosures(project.documents);
+      const M = WafflePartModels, shapes = WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d));
+      if (await copy.ready(signal, {shapes, again: more => checks && (more || !clean)})) checked = false;
       clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
       return copy;
     }
@@ -90,7 +94,7 @@ globalThis.WaffleReleaseSession = (() => {
       return job;
     }
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, landing, provenance, preflight, freeze, ...options}) =>
-      use(heard((await worker(signal, true)).run("release.check", input(project, ref, options)), show));
+      use(heard((await worker(project, signal, true, WaffleOutputJobs.resolve(project, ref, options))).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       show({index: 0, total: 1, label: "Preparing"});   // not counted: the checks give their own count
@@ -118,7 +122,7 @@ globalThis.WaffleReleaseSession = (() => {
         examine: examine(project, use, part => at(1, part.label, part)),
         pack: async ({set, packages, options}) => {
           judged = options.preflight.checks;
-          held = await worker(signal);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
+          held = await worker(project, signal, false, all);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
           const given = await sources(project, packages, options, signal);
@@ -142,7 +146,7 @@ globalThis.WaffleReleaseSession = (() => {
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: filling(show),
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
-          const s = await worker(signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
+          const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"), set);
           clean = false;
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});

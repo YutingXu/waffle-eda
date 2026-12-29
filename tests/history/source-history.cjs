@@ -37,7 +37,12 @@ async function checkNativeSourceGrant() {
   }
   assert.equal(calls.length, initial);
 
+  const several = host.pickFile([".emn", ".emp"], {multiple: true});
+  assert.deepEqual([calls.at(-1).multiple, calls.at(-1).extensions], [true, [".emn", ".emp"]]);
+  reply([{name:"b.emn", data:""}, {name:"b.emp", data:""}]);
+  assert.deepEqual((await several).map(f => f.name), ["b.emn", "b.emp"]);
   const pick = host.pickFile([".schdoc"]);
+  assert.equal("multiple" in calls.at(-1), false);
   reply([{name:"Sheet.SchDoc", data:"", sourceToken:"altium-copy"}]);
   const copy = await pick;
   host.acceptHistorySource([copy]);

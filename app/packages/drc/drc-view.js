@@ -59,9 +59,11 @@ globalThis.WaffleDRCView = (() => {
     if (split) result = split.result;
     for (const v of result.violations) rows.push({class:v.type === "unrouted" || v.warning ? "Warning" : "Error", source:(v.ruleSet ? v.ruleSet + " › " : "") + (v.ruleName || v.source || v.type), text:plain(v) + measure(v, unit),
       document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v});
-    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(checker()?.describe?.(r, rules, unit) || r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
+    // A rule of a type that was not checked in full has not passed; the notes below say what was left out.
+    const open = new Set(result.unassessed?.map(u => u.type)), passed = result.rules.filter(r => !r.count && !open.has(r.type));
+    const rule = r => ({class:"Info", source:"Rule summary", text:(checker()?.describe?.(r, rules, unit) || r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") + (open.has(r.type) ? ", not checked in full" : "") : open.has(r.type) ? "not checked in full" : "passed"),
       document:doc?.name || "", documentId:doc?.id, time});
-    for (const r of result.rules) if (r.count) rows.push(rule(r));
+    for (const r of result.rules) if (!passed.includes(r)) rows.push(rule(r));
     if (passed.length) {
       rows.push({class:"Info", source:"Rule summary", text:passed.length + " rule" + (passed.length === 1 ? "" : "s") + " passed" + (expanded ? " (click or Enter to hide the list)" : " (click or Enter to list them)"),
         document:doc?.name || "", documentId:doc?.id, time, ruleSummary:true});
@@ -336,11 +338,16 @@ globalThis.WaffleDRCView = (() => {
         await WaffleLazy.need(modules);
         if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
       }
+      const whole3D = operation === "batch" || operation === "report";
+      if (whole3D && d.mcad?.enclosure) {
+        await WaffleLazy.enclosures([d]);
+        if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
+      }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       if (operation === "batch" || operation === "dfm") session.worker?.again();   // Run DRC / DFM tries again, whatever failed before.
-      const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
+      const encPayload = whole3D ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version:journal,outer:boardOuter(version,key),budget,needed:session.needed,retried:session.retried,drag,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,needed:session.needed,retried:session.retried,drag,folder:host.folderProject?.(),have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -724,8 +731,9 @@ globalThis.WaffleDRCView = (() => {
         const total = waivers(d) ? WaffleDRCWaivers.apply(d, result).result.total : result.total;
         if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
         else {
-          owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
-          C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
+          const rest = R().fullyChecked(result) ? "" : ". Not everything was checked; the notes say what";
+          owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms" + rest);
+          C.toast((total || rest ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations") + rest, {kind:total || rest ? "warn" : "ok"});
         }
         globalThis.WaffleMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
         return result;
@@ -1497,17 +1505,17 @@ globalThis.WaffleDRCView = (() => {
     const current = () => host.project() === project && checks.get(d) === state && key === stamp(d) &&
       (opts.doc ? project.documents.includes(d) : host.doc() === d);
     let result, checkedNets, compiled = opts.compiled || null;
+    if (!R() && globalThis.WaffleLazy?.need) {
+      await WaffleLazy.need(hosted() ? ["WaffleRules"] : ["WaffleRules", "WaffleDRC"]);
+      if (!current()) return null;
+    }
     if (hosted()) {
       // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
       const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
       if (!checked || !current()) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
-      if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
+      compiled ||= R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {
-      if (!R() && globalThis.WaffleLazy?.need) {
-        await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
-        if (!current()) return null;
-      }
       const rules = opts.rules || rulesOf(d, project), api = checker(), prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
       if (!current()) return null;
@@ -1521,8 +1529,9 @@ globalThis.WaffleDRCView = (() => {
     });
     if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
     const total = result?.total ?? result?.violations?.length ?? 0, label = nets.length === 1 ? "Net " + nets[0] : nets.length + " nets";
-    host.info?.(label + ": " + (total ? total + " DRC violation" + (total === 1 ? "" : "s") : "no DRC violations"));
-    if (typeof document !== "undefined") C.toast?.(total ? label + " DRC: " + total + " violation" + (total === 1 ? "" : "s") : label + " DRC passed · 0 violations", {kind: total ? "warn" : "ok"});
+    const count = total + " violation" + (total === 1 ? "" : "s"), rest = !result || R().fullyChecked(result) ? "" : ". Not everything was checked";
+    host.info?.(label + ": " + (total ? total + " DRC violation" + (total === 1 ? "" : "s") : "no DRC violations") + rest + (rest && result.unassessed?.length ? ": " + result.unassessed.map(u => Waffle.units.told(u, "text", host.units?.())).join(" ") : ""));
+    if (typeof document !== "undefined") C.toast?.(label + (total || rest ? " DRC: " + count + rest : " DRC passed · 0 violations"), {kind: total || rest ? "warn" : "ok"});
     return {...result, nets, checkedNets, netWide: state.netWide || []};
   }
 

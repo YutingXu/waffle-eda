@@ -675,7 +675,7 @@ globalThis.WaffleGenericParts = (() => {
   // follow pins that moved (matched by number); nets of pads that no longer exist are dropped.
   // report.library: the definitions added (def, when the project did not have it).
   function retarget(project, part, def) {
-    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0, library: []};
+    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0, library: [], bodies: []};
     const oldDef = project.library.find(d => d.id === part.def);
     if (!project.library.some(d => d.id === def.id)) { project.library.push(def); report.library.push(def); }
     const members = family(project, part);
@@ -702,6 +702,7 @@ globalThis.WaffleGenericParts = (() => {
             else droppedPins.push(p.at);
           }
         } else i.def = def.id;
+        if (!sch && Lib.leaveBody(i, {def: oldDef, footprintName: i.footprintName}, def)) report.bodies.push(i.ref);
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
       }

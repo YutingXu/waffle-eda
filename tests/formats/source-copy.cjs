@@ -365,7 +365,8 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const fDirect=WaffleSourceCopy.prepare(flipped.documents[0],flipped.library,bytes,{project:flipped});
     assert.deepEqual(diff(fCopy.bytes,fDirect.bytes).filter(s=>!fillStream.test(s)),[]);
     const fRe=imported(name,fCopy.bytes),fPart=fRe.documents[0].items.find(i=>i.sourceRecord===target.sourceRecord),defsR=new Map(fRe.library.map(d=>[d.id,d]));
-    assert.equal(fPart.layer,"Bottom");assert.ok(close(fPart.angle,target.angle||0));
+    // The board turned the footprint over left to right, the file has it turned over top to bottom: half a turn apart.
+    assert.equal(fPart.layer,"Bottom");assert.ok(close(fPart.angle,docF.items.find(i=>i.id===target.id).angle+180));
     WaffleBoardEdit.applyTransform(fRe.documents[0],fRe,WaffleBoardEdit.transformPlan(fRe.documents[0],defsR,[fPart.id], {mirror: true}),defsR);
     const fBackSaved=persisted(fRe);
     const fBack=WaffleSourceCopy.prepare(fBackSaved.documents[0],fBackSaved.library,Buffer.from(fCopy.bytes),{provenance:retained.get(fBackSaved),project:fBackSaved});

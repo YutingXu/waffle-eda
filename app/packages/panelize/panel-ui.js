@@ -126,7 +126,8 @@ globalThis.WafflePanelUI = (() => {
   function hitAt(G, p, tol) {
     for (const h of handles(G)) if (Math.hypot(p[0] - h.at[0], p[1] - h.at[1]) <= tol * 1.4) return h;
     for (const t of G.tabs) { const r = t.rect; if (p[0] >= r[0] - tol && p[0] <= r[2] + tol && p[1] >= r[1] - tol && p[1] <= r[3] + tol) return {kind: "tab", tab: t}; }
-    for (const i of G.instances) { const b = i.box; if (p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]) return {kind: "cell", inst: i}; }
+    // Empty places first: one of a row or column without boards lies over the boards beside it.
+    for (const i of [...G.empty, ...G.instances]) { const b = i.box; if (p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]) return {kind: "cell", inst: i}; }
     return null;
   }
   const cursorFor = h => !h ? "" : h.kind === "gapx" ? "ew-resize" : h.kind === "gapy" ? "ns-resize" : h.kind === "rail" ? (h.side === "top" || h.side === "bottom" ? "ns-resize" : "ew-resize")
@@ -136,8 +137,10 @@ globalThis.WafflePanelUI = (() => {
     const r = H.canvas().getBoundingClientRect();
     return {p: H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), tol: reach()};
   }
-  const sameHit = (a, b) => (!a && !b) || (a && b && a.kind === b.kind && a.index === b.index && a.side === b.side && a.tab?.key === b.tab?.key && a.tab?.t === b.tab?.t && a.inst?.index === b.inst?.index);
+  const sameHit = (a, b) => (!a && !b) || (a && b && a.kind === b.kind && a.index === b.index && a.side === b.side && a.tab?.key === b.tab?.key && a.tab?.t === b.tab?.t && a.inst?.row === b.inst?.row && a.inst?.col === b.inst?.col);
   const snap = (v, step, e) => e.altKey ? r4(v) : Math.round(v / step) * step;
+
+  const cellAt = (G, key) => [...G.instances, ...G.empty].find(i => i.row + "," + i.col === key);
 
   function pick(hit) {
     if(hit.kind==="cell"){state.sel=hit.inst.row+","+hit.inst.col;state.tab=null;}
@@ -150,24 +153,24 @@ globalThis.WafflePanelUI = (() => {
     let hit;
     if(point)hit=hitAt(G,point,Math.max(.3,6/scale));
     else if(state.sel){
-      const inst=G.instances.find(i=>i.row+","+i.col===state.sel);
+      const inst=cellAt(G,state.sel);
       if(inst)hit={kind:"cell",inst};
     }else if(state.tab){
       const tab=G.tabs.find(t=>t.key===state.tab.key&&t.t===state.tab.t);
       if(tab)hit={kind:"tab",tab};
     }
     if(!hit)return null;
-    const key=hit.inst?.index??(hit.tab?hit.tab.key+"/"+hit.tab.t:hit.side??hit.index);
+    const key=hit.inst?hit.inst.index??hit.inst.row+","+hit.inst.col:(hit.tab?hit.tab.key+"/"+hit.tab.t:hit.side??hit.index);
     const box=hit.inst?.box||hit.tab?.rect||[...hit.at,...hit.at];
-    const label={cell:"Board cell",tab:"Board tab",gapx:"Column spacing",gapy:"Row spacing",rail:"Panel rail"}[hit.kind];
+    const label={cell:hit.inst?.empty?"Empty cell":"Board cell",tab:"Board tab",gapx:"Column spacing",gapy:"Row spacing",rail:"Panel rail"}[hit.kind];
     // Spacing and rail handles are always-on grips: a finger drags them like a grip of a selection.
     return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab"&&!e?.ctrlKey&&!e?.metaKey,pick:()=>pick(hit)};
   }
 
-  // Tab fractions along one edge: the dragged set, or the even spacing perEdge gives.
-  function fractions(P, key) {
-    if (P.tabs.manual?.[key]) return P.tabs.manual[key].slice();
-    const n = P.tabs.perEdge; return Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
+  // The tabs of one edge as fractions along it, by their number `t`, to set by hand: the dragged ones, or the automatic
+  // ones where they stand (panel-geometry.js placeTabs).
+  function fractions(G, P, key) {
+    return P.tabs.manual?.[key]?.slice() || G.tabs.filter(x => x.key === key).sort((a, b) => a.t - b.t).map(x => r4(x.frac));
   }
 
   function press(p, e) {
@@ -188,10 +191,10 @@ globalThis.WafflePanelUI = (() => {
     const P = JSON.parse(JSON.stringify(g.base)), h = g.hit, G0 = g.G0;
     if (h.kind === "tab") {
       const t = h.tab, horiz = t.side === "top" || t.side === "bottom", inst = G0.instances.find(i => i.index === t.instance);
-      const start = horiz ? inst.box[0] : inst.box[1], len = t.len, along = (horiz ? p[0] : p[1]) - start;
-      const tw = P.tabs.width, mm = Math.min(len - tw / 2, Math.max(tw / 2, snap(along, .5, e)));
-      const list = fractions(P, t.key);
-      list[t.t] = r4(mm / len);
+      const start = horiz ? inst.box[0] : inst.box[1], along = (horiz ? p[0] : p[1]) - start;
+      const tw = P.tabs.width, mm = Math.min(t.len - tw / 2, Math.max(tw / 2, snap(along, .5, e)));
+      const list = g.list = fractions(G0, P, t.key);
+      list[t.t] = r4(mm / t.len);
       P.tabs.manual = {...(P.tabs.manual || {}), [t.key]: list};
       g.readout = "Tab at " + len(mm) + " along the edge";
     } else if (h.kind === "gapx" || h.kind === "gapy") {
@@ -220,7 +223,12 @@ globalThis.WafflePanelUI = (() => {
     }
     const draft = state.draft;
     state.draft = null;
-    if (doc && draft) commit(doc.id, next => { Object.keys(next).forEach(k => delete next[k]); Object.assign(next, draft); }, g.readout ? g.readout + "." : null);
+    if (doc && draft && commit(doc.id, next => { Object.keys(next).forEach(k => delete next[k]); Object.assign(next, draft); }, g.readout ? g.readout + "." : null)
+        && g.list && state.tab?.key === g.hit.tab.key) {
+      // A tab dragged past another changes their numbers; the picked one stays picked.
+      state.tab.t = draft.tabs.manual[state.tab.key].indexOf(g.list[state.tab.t]);
+      refreshInspector();
+    }
     // The dropped handle settles with a short ring (motion system; nothing at Animations: Off).
     const M = globalThis.WaffleMotion, at = g.pointer;
     if (M?.enabled?.() && at) {
@@ -253,9 +261,12 @@ globalThis.WafflePanelUI = (() => {
     return true;
   }
   function removeTab(doc, tab) {
-    const P = PN().normalize(doc.panel), list = fractions(P, tab.key);
-    list.splice(tab.t, 1);
-    commit(doc.id, next => { next.tabs.manual = {...(next.tabs.manual || {}), [tab.key]: list}; }, "Tab removed (double-click the edge's tabs, or Reset dragged tabs, to bring them back).");
+    const list = fractions(layoutOf(doc), PN().normalize(doc.panel), tab.key);
+    // The picked tab may have gone with a change of the panel.
+    if (tab.t in list) {
+      list.splice(tab.t, 1);
+      commit(doc.id, next => { next.tabs.manual = {...(next.tabs.manual || {}), [tab.key]: list}; }, "Tab removed (double-click the edge's tabs, or Reset dragged tabs, to bring them back).");
+    }
     state.tab = null; refreshInspector(); syncDialog();
   }
   function schedule() {
@@ -271,9 +282,12 @@ globalThis.WafflePanelUI = (() => {
     const s = env.scale || 1, px = v => v / s, accent = css("--accent") || "#f0a32e", ink = css("--ink") || "#e2e2e2", warn = css("--warning") || "#f0c46a";
     c.save();
     c.lineWidth = px(1.25);
-    // The picked cell and tab.
+    // Places without a board, then the picked cell and tab.
+    c.strokeStyle = ink; c.globalAlpha = .45; c.setLineDash([px(3), px(4)]);
+    for (const {box: b} of G.empty) c.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+    c.setLineDash([]); c.globalAlpha = 1;
     if (state.sel) {
-      const i = G.instances.find(x => x.row + "," + x.col === state.sel);
+      const i = cellAt(G, state.sel);
       if (i) { c.strokeStyle = accent; c.lineWidth = px(2); c.setLineDash([px(6), px(4)]); c.strokeRect(i.box[0], i.box[1], i.box[2] - i.box[0], i.box[3] - i.box[1]); c.setLineDash([]); }
     }
     const tabSel = state.tab && G.tabs.find(t => t.key === state.tab.key && t.t === state.tab.t);
@@ -341,12 +355,12 @@ globalThis.WafflePanelUI = (() => {
     if (G.thieving.hatch.length) { const g = svg("g", {class: "pv-thief-hatch", "stroke-width": G.thieving.size}, doc); for (const h of G.thieving.hatch.slice(0, 1500)) g.append(svg("line", {x1: h[0][0], y1: h[0][1], x2: h[1][0], y2: h[1][1]}, doc)); s.append(g); }
     for (const t of G.tabs) s.append(svg("rect", {x: t.rect[0], y: t.rect[1], width: r4(t.rect[2] - t.rect[0]), height: r4(t.rect[3] - t.rect[1]), class: "pv-tab" + (t.manual ? " is-manual" : "")}, doc));
     const fs = Math.max(1.6, Math.min(G.W, G.H) * .05);
-    for (const i of G.instances) {
-      const g = svg("g", {class: "pv-board" + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
-        "aria-label": "Board " + i.index + ", " + i.board.name + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" : "")}, doc);
-      g.append(svg("path", {d: path([i.poly])}, doc));
-      const t = svg("text", {x: r4((i.box[0] + i.box[2]) / 2), y: r4((i.box[1] + i.box[3]) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index);
-      g.append(t);
+    for (const i of [...G.instances, ...G.empty]) {
+      const g = svg("g", {class: "pv-board" + (i.empty ? " is-empty" : "") + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
+        "aria-label": (i.empty ? "Empty cell" : "Board " + i.index + ", " + i.board.name) + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" + (i.rotation % 180 ? " clockwise" : "") : "") + (i.mirror ? ", flipped" : "")}, doc);
+      const [x0, y0, x1, y1] = i.box;
+      g.append(svg("path", {d: path([i.poly || [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]])}, doc));
+      if (!i.empty) { const t = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index); g.append(t); }
       if (onPick) { g.addEventListener("click", () => onPick(i)); g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }); }
       s.append(g);
     }
@@ -483,7 +497,7 @@ globalThis.WafflePanelUI = (() => {
 
         // Separation: mouse-bite tabs or V-score, and the tabs' rows.
         const seg = K.segmented([["mousebite", "Mouse-bite tabs"], ["vscore", "V-score"]], {value: p0.separation, label: "Separation", onChange: v => set(p => {
-          p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2;
+          p.separation = v; delete p.cuts; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2;
         })});
         const [twBox, tw] = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), [tnBox, tn] = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", true);
         const [thBox, th] = pNum(p0.tabs.hole, .05, 0, 3, "Hole diameter"), [tpBox, tp] = pNum(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), [toBox, to] = pNum(p0.tabs.offset, .05, -2, 2, "Hole offset");
@@ -553,10 +567,11 @@ globalThis.WafflePanelUI = (() => {
           {label: "3D model (STEP)…", run: exporting(async () => {
             const PS = WaffleProjectSession, target = cur(), unchanged = PS.capture(host, {revision:true});
             const check = PS.exportCheck(() => unchanged() && docById(pid) === target, {signal: {get aborted() { return closed; }}});
-            if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
+            const client = await WaffleLazy.need("WaffleTranslatorClient");
             check();
-            const r = PN().step(host.project(), target, {format:"step"});
-            return [r.name, r.data];
+            const {files: [file], details} = await client.export("step", host.project(), {panelId: pid});
+            check();
+            return [file.name, file.text, details.notes.length ? " " + details.notes.join(" ") : ""];
           })}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");

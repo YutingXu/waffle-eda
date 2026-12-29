@@ -37,6 +37,7 @@ const codes = c => c.items.map(i => i.code);
   const G = r.model.panel, words = layer("Rigid-flex regions").filter(f => f.text), below = words.filter(f => f.points.every(q => q[1] > G.H));
   assert.ok(below.length > 500 && words.length > below.length); assert.ok(words.every(f => f.points.every(q => q[1] > G.H || G.instances.some(i => q[0] >= i.box[0] && q[0] <= i.box[2] && q[1] >= i.box[1] && q[1] <= i.box[3]))), "every label is on its board and the notes are clear of the panel");
   assert.match(P.orderNotes(p, d, {date}).text, /- .* \(_2\)/, "the order notes carry the panel's notes");
+  assert.match(P.orderNotes(p, d, {date}).text, /Flipped boards: +_2 \(bottom side up\)/);
   // No board has a solder mask: asked for, the mask film shows the openings of the side that faces it.
   assert.ok(!r.files.some(f => /\.G[TB]S$/.test(f.name)));
   assert.deepEqual(["Top", "Bottom"].map(s => r.model.flex.coverOpenings[s].filter(f => f.instance).map(f => f.instance)), [[1], [2]]);
@@ -104,6 +105,15 @@ const codes = c => c.items.map(i => i.code);
   const r = P.build(p, d, {date}); gerbersClean(r); assert.ok(!file(r, ".GBL")); assert.equal(r.model.layers.get("Top").filter(f => f.instance).length, 4);
   d.panel.cells = {"0,1": {mirror: true}};
   assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Turn mirroring off/);
+  // The boards and the frame between them are one sheet, whichever way the boards lie and with uneven films.
+  const four = S.preset(4); four.layers.find(l => l.type === "Solder Mask").thickness = .05;
+  const own = S.flexLayers(["Top", "Inner 1"], four.layers); own[0].thickness = .05;
+  b.stackup = S.normalize({...four, substacks: [{id: "one", name: "FPC 2L", flex: true, layers: own}], regions: b.stackup.regions});
+  for (const cells of [{}, {"0,0": {mirror: true}}, {"0,0": {mirror: true}, "0,1": {mirror: true}}]) {
+    d.panel.cells = cells;
+    const flat = P.flatten(p, d).doc, copper = WaffleRigidFlex.regionsResolved(flat, new Map()).regions.map(r => r.layers.filter(S.isCopper).map(l => l.z0.toFixed(4)).join());
+    assert.equal(new Set(copper).size, 1, JSON.stringify(cells) + ": " + copper);
+  }
 }
 
 // ---- boards of different build-up: the panel is made, with a warning ----
@@ -328,6 +338,19 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   const r = P.headless(p, {op: "report", date: date.toISOString()});
   assert.equal(r.exists, true); assert.equal(r.board, b.name); assert.ok(Array.isArray(r.check));
   assert.throws(() => P.headless(p, {op: "setup", preset: "nope"}), /Unknown panel preset/);
+  // Cells go out as they come in, and one that is not on the panel is refused with the project left as it was.
+  const flipped = P.headless(p, {op: "setup", params: {rows: 2, cols: 3, cells: {"1,2": {mirror: true}}}});
+  assert.deepEqual(flipped.cells, {"1,2": {mirror: true}});
+  assert.deepEqual(P.headless(p, {op: "setup", params: {cells: flipped.cells}}).cells, flipped.cells);
+  const kept = JSON.stringify(p);
+  for (const cells of [{"9,9": {skip: true}}, {"0,0": {skip: true}}]) assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4, cells}}), /cell/i);
+  for (const key of ["9,0:top", "0,3:left", "0,0:middle"]) assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4, tabs: {manual: {[key]: [.5]}}}}), /tabs\.manual: .* is not on this array/);
+  assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4}, fill: [5, 5]}), /Not even one board/);
+  assert.equal(JSON.stringify(p), kept, "a refused setup changes nothing");
+  assert.equal(P.normalize({board: b.id, rows: null, tabs: {width: null}}).tabs.width, P.DEFAULTS.tabs.width, "null is not zero");
+  // A preset sets the separation of every gap.
+  const mixed = {...P.normalize({board: b.id, rows: 2, cols: 2, cuts: {"y:0": "vscore"}})};
+  assert.ok(mixed.cuts["y:0"]); assert.deepEqual(P.applyPreset(mixed, "frame-mousebite").cuts || {}, {});
   A.validate(JSON.parse(JSON.stringify(p)));
 }
 // The two lazy loads must keep their initiating document, including when the next project is a copy.
@@ -364,5 +387,27 @@ require("../support/async-suite.cjs")(async () => {
   const after = hit();
   assert.notDeepEqual(after,before);
   assert.deepEqual(after,P.layout(project,host.doc()).instances[0].box);
+  // The tabs of an edge by hand, through the tool: Delete takes the tab that was picked, also after a drag gave the tabs
+  // of its edge other numbers. The teeth of this edge leave no room for the first of three automatic tabs.
+  {
+    const teeth = [0, 2, 4, 6, 8, 10, 12, 14, 24.5, 34, 36, 38].flatMap(x => [[x, 3], [x, 0], [x + 1, 0], [x + 1, 3]]);
+    const own = A.project("Teeth"), b = A.sheet("pcb", "Teeth"); own.documents = [b]; b.outline = [...teeth, [40, 3], [40, 30], [0, 30]];
+    const d = P.create(own, {board: b.id, rows: 1, cols: 1, tabs: {perEdge: 3, width: 3}}); own.documents.push(d); project = own; active = d.id;
+    Object.assign(host, {view: () => ({scale: () => 10}), redraw() {}});
+    const key = "0,0:top", top = () => P.layout(project, d).tabs.filter(t => t.key === key), at = () => top().map(t => t.frac).sort(), automatic = JSON.stringify(d.panel);
+    const middle = t => [(t.rect[0] + t.rect[2]) / 2, (t.rect[1] + t.rect[3]) / 2], find = frac => middle(top().find(t => t.frac === frac));
+    const pick = frac => { tool.press(find(frac), {}); tool.drop(); }, drag = (frac, mm) => { const from = find(frac); tool.press(from, {}); tool.move([from[0] + mm, from[1]], {}); tool.drop(); };
+    assert.deepEqual(at(), [.5, .75]);
+    pick(.5); drag(.5, 1); assert.deepEqual(at(), [.525, .75]);
+    tool.commands.delete(); assert.deepEqual(at(), [.75], "the dragged tab goes");
+    d.panel = JSON.parse(automatic);
+    pick(.75); drag(.5, 1); tool.commands.delete(); assert.deepEqual(at(), [.525], "the picked tab goes when the other was dragged");
+    d.panel = JSON.parse(automatic);
+    pick(.5); drag(.5, 12.5); assert.deepEqual(at(), [.75, .8125]);
+    tool.commands.delete(); assert.deepEqual(at(), [.75], "past its neighbour as well");
+    d.panel = JSON.parse(automatic);
+    pick(.75); d.panel.tabs.perEdge = 1; const one = JSON.stringify(d.panel);
+    tool.commands.delete(); assert.equal(JSON.stringify(d.panel), one, "a picked tab that is no longer there takes no other with it");
+  }
   console.log("PASS panel-v2: layout, headless, lazy panel opening and hit testing across projects");
 });

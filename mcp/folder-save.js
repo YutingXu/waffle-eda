@@ -102,7 +102,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     return keys;
   }
 
-  function deltaDocument(file, before, after, changes, itemPositions) {
+  function deltaDocument(file, before, after, changes, itemPositions, held) {
     const itemOps = changes.filter(op => op.target === "item");
     const put = new Set(itemOps.filter(op => op.op !== "remove").map(op => op.id ?? op.value.id));
     const remove = itemOps.filter(op => op.op === "remove").map(op => op.id);
@@ -121,7 +121,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       }
     }
     const settings = changes.some(op => op.target === "document" && op.path?.[0] !== "name");
-    const edit = M.documentEdits(file, after, {put: items, remove, settings, ...(settings && {settingsBefore:before})});
+    const edit = M.documentEdits(file, after, {put: items, remove, settings, ...(settings && {settingsBefore:before}), ...held});
     return F.applyDelta(file, edit);
   }
 
@@ -148,7 +148,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     if (refused) throw new F.FormatError("read-only-revision", refused);
     const originalRefs = new Map(saved.manifest.members.map(ref => [ref.id, root.get(ref.id)]));
     const refs = new Map(originalRefs), plan = [], touched = new Map();
-    const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
+    const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false}, held = {state: encoded, blobs: after.blobs};
     const oldDocs = owners(before.documents), oldLibrary = owners(before.library);
     const docs = owners(after.documents), library = owners(after.library);
     const metadataFields = new Set();
@@ -205,9 +205,9 @@ globalThis.WaffleMCPFolderSave = (() => {
       }
       let delta, file;
       if (old) {
-        if (isDoc) delta = deltaDocument(old, prior, next, changes, itemPositions);
+        if (isDoc) delta = deltaDocument(old, prior, next, changes, itemPositions, held);
         else if (changes.some(op => op.path?.includes("model3d") || op.path?.includes("bodyModels"))) {
-          const edits = M.libraryEdits(old,next,{state:encoded,blobs:after.blobs});
+          const edits = M.libraryEdits(old, next, held);
           delta = F.applyDelta(old,edits);
         } else {
           const desired = M.createLibrary(next);
@@ -215,7 +215,7 @@ globalThis.WaffleMCPFolderSave = (() => {
             header: {...old.header, name: desired.header.name}});
         }
         file = delta.file;
-      } else file = isDoc ? M.createDocument(next) : M.createLibrary(next, {state: encoded, blobs: after.blobs});
+      } else file = isDoc ? M.createDocument(next, held) : M.createLibrary(next, held);
       if (isDoc && F.tableFeature) {
         const reference = refs.get(id), nextReference = F.tableReference(reference,file);
         if (nextReference !== reference) {
@@ -264,7 +264,7 @@ globalThis.WaffleMCPFolderSave = (() => {
           refs.set(id, {kind: "layoutBlock", id, path});
           membershipChanged = true;
         }
-        const file = M.createBlock(blk, id, {state: encoded, blobs: after.blobs});
+        const file = M.createBlock(blk, id, held);
         if (!old || F.serialize(old) !== F.serialize(file)) {
           plan.push(own(file, path));
         }
@@ -283,7 +283,6 @@ globalThis.WaffleMCPFolderSave = (() => {
     // revision_pack); without them no revision's chunks can have changed, and the writer refuses a revision with no
     // saved packs (format-2-model.js revisionRows).
     let revisionPacks;
-    const packWrites = [];
     if (revisionsChanged) {
       const index = saved.packIndex ?? (saved.manifest.revisionPacks.length ? null : []);
       if (after.revisionStore && index) {
@@ -293,7 +292,6 @@ globalThis.WaffleMCPFolderSave = (() => {
         revisionPacks = M.revisionPacksOf(plan, fresh);
         // Also what a new snapshot names that the design held only in memory.
         M.stageHeld(encoded, after.revisionAssets);
-        for (const {path, bytes} of encoded.payloads.values()) packWrites.push({path, data: globalThis.WaffleBase64.encode(bytes)});
       }
     }
     if (metadataFields.size || membershipChanged || revisionPacks) {
@@ -338,7 +336,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       }
       if (delta.changedRows || delta.headerChanged) plan.push(changed(manifestPath, delta));
     }
-    plan.unshift(...packWrites);
+    plan.unshift(...Array.from(encoded.payloads.values(), ({path, bytes}) => ({path, data: globalThis.WaffleBase64.encode(bytes)})));
     if (encoded.models.size) {
       const modelWrites = [...encoded.models.values()].map(model => {
         const bytes = globalThis.WaffleFormat2Models.encode(model.raw);

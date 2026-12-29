@@ -996,7 +996,7 @@ globalThis.Waffle = (() => {
     return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameGeometry(a[k], b[k], depth + 1));
   }
   function definitionArtwork(def) {
-    const {id, mirrorOf, mirrorSig, modelTurned, ...value} = definitionGeometry(def);
+    const {id, mirrorOf, mirrorSig, modelTurned, turnedOver, ...value} = definitionGeometry(def);
     return value;
   }
   // A native reopen can change field order and terminal row IDs. Prove the retained definition is exactly
@@ -1364,8 +1364,8 @@ globalThis.Waffle = (() => {
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
     // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (board-edit.js).
-    const halfTurn=m=>{
-      if(m.flip==="y")return m;
+    const halfTurn=m=>m.flip==="y"?m:turnedPose(m);
+    const turnedPose=m=>{
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
       return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180]};
     };
@@ -1382,8 +1382,8 @@ globalThis.Waffle = (() => {
       (!!m.offset?.[0]||!!m.offset?.[1]||(m.rotation||[]).some(v=>v%360));
     const ownModel=(part,base)=>{
       const own=part?.model3d;
-      return !!own&&(!base||!!(own.stepText||own.sha256||own.model)||!!own.file&&
-        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.sha256));
+      return !!own&&(!base||!!(own.stepText||own.zlib||own.sha256||own.model)||!!own.file&&
+        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.zlib&&!base.sha256));
     };
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
@@ -1392,7 +1392,7 @@ globalThis.Waffle = (() => {
     function modelPlaced(part,base){
       const own=part?.model3d;
       if(!own)return false;
-      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
+      return !base||own.placed===true||["file","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
         poseDiffers(own,base)&&!holdsTurn(own,base);
     }
     const poseDiffers=(own,base)=>{
@@ -1414,12 +1414,140 @@ globalThis.Waffle = (() => {
     // Cuts a copy of a definition loose from the one it mirrors.
     function standalone(def,defs){
       const turn=m=>m&&turnedAtRead(def,m,defs)?halfTurn(m):m;
-      const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,...out}=def;
+      const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,turnedOver,...out}=def;
+      if(turned(def,defs))out.turnedOver=true;else if(turnedOver!=null)out.turnedOver=false;
       if(out.model3d)out.model3d=turn(out.model3d);
       if(out.footprint)out.footprint=fp(out.footprint);
       if(Array.isArray(out.footprints))out.footprints=out.footprints.map(fp);
       return out;
     }
+    // ---- How a part stands: its rotation, as every other program counts it ----
+    // The rotation of a part is counter-clockwise, seen from the top, from its footprint as drawn. A footprint on the bottom
+    // is drawn turned over in one of two ways, half a turn apart: top to bottom, as Altium, KiCad and EasyEDA Pro have it
+    // (and Waffle's importers of them), or left to right, as a flip here, EAGLE and EasyEDA Standard have it. The angle of
+    // a part goes with the drawing its definition holds, so it is a rotation only together with that: ask rotation(), and
+    // angleAt() for the way back. A definition that is no mirror of another says when it is drawn left to right (turnedOver).
+    // These take the part (or its layer) too, as a footprint may also be drawn with its pads on the bottom for the top.
+    const facing=def=>{
+      const pads=def?.footprint?.pads||[],marks=(pads.some(p=>/^(Top|Bottom)$/.test(p.layer||""))?pads:def?.footprint?.shapes||[]).map(p=>p.layer||"");
+      return marks.some(l=>/^Bottom/.test(l))&&!marks.some(l=>/^(Top|Silk)/.test(l))?"Bottom":"Top";
+    };
+    const sideOf=part=>part?.layer==="Bottom"?"Bottom":"Top";
+    // Waffle up to 0.8.9 read the bottom footprints of an EAGLE board without the mark: the part's side tells them, or
+    // without one the side they face. (Those of EasyEDA Standard too, but nothing in them tells them from those of Pro.)
+    const eagle=def=>def?.category==="Eagle footprints";
+    function turnedOn(def,defs,side,depth=0){
+      const from=def?.mirrorOf&&depth<=8?definitionOf(defs,def.mirrorOf):null;
+      if(from)return !turnedOn(from,defs,side&&opposite[side],depth+1);
+      const over=!!def?.mirrorOf&&def.modelTurned!==false; // a mirror whose original is not here
+      return !!def&&over!==(def.turnedOver??(eagle(def)&&(side||facing(def))===(over?"Top":"Bottom")));
+    }
+    const turned=(def,defs,part)=>turnedOn(def,defs,part&&sideOf(part));
+    const angleAt=(def,defs,rotation,part)=>angle((turned(def,defs,part)?180:0)-(rotation||0));
+    const rotation=(part,defs,def=definitionOf(defs,part.def))=>angleAt(def,defs,part.angle,part);
+    // The same drawing half a turn round. Lands, paste windows and slots go with their pad, whose angle turns.
+    const spin=p=>[0-p[0],0-p[1]],spun=a=>angle((a||0)+180),HALF={at:spin,vector:spin,turn:180,mirror:false,layer:keep,angle:spun,inner:0};
+    const spunContour=c=>c.map(g=>g.kind==="arc"?transformArc(g,spin,180):{kind:"line",a:spin(g.a),b:spin(g.b)});
+    const spunBody=body=>({...body,...(body.rings&&{rings:body.rings.map(r=>r.map(spin))}),...(body.contour&&{contour:spunContour(body.contour)}),at:spin(body.at||[0,0]),angle:spun(body.angle)});
+    const spunPad=land=>({...land,x:0-(land.x||0),y:0-(land.y||0),angle:spun(land.angle),...(land.padStack&&{padStack:Object.fromEntries(Object.entries(land.padStack).map(([k,face])=>[k,face?{...face,
+      ...(Number.isFinite(face.x)&&{x:0-face.x}),...(Number.isFinite(face.y)&&{y:0-face.y}),...(Number.isFinite(face.angle)&&{angle:spun(face.angle)})}:face]))})});
+    const spunShape=s=>{const {angle:a,...out}=transformItem(s,HALF);return s.kind==="text"||s.angle!=null?{...out,angle:a}:out;};
+    const spins=new WeakMap();
+    function halfTurned(fp){
+      if(!spins.has(fp))spins.set(fp,{...fp,pads:(fp.pads||[]).map(spunPad),shapes:(fp.shapes||[]).map(spunShape),
+        ...(fp.bodies3d&&{bodies3d:fp.bodies3d.map(spunBody)}),...(fp.model3d&&{model3d:turnedPose(fp.model3d)})});
+      return spins.get(fp);
+    }
+    const spunRows=rows=>rows.map(anchor=>({...anchor,at:spin(anchor.at),angle:spun(anchor.angle)}));
+    // A part that stands as it did once its footprint is half a turn round. base: the model of its definition.
+    function halfTurnedPart(part,base){
+      const out={...globalThis.WafflePackedBoard.plain(part),angle:spun(part.angle)};
+      for(const k of ["refAt","valueAt"])if(Array.isArray(part[k]))out[k]=spin(part[k]);
+      for(const k of ["boardLabels","hiddenBoardLabels"])if(Array.isArray(part[k]))out[k]=spunRows(part[k]);
+      if(Number.isFinite(part.designator?.x))out.designator={...part.designator,x:0-part.designator.x,y:0-part.designator.y,angle:spun(part.designator.angle)};
+      if(part.bodies3d)out.bodies3d=part.bodies3d.map(spunBody);
+      if(modelPlaced(part,base))out.model3d=turnedPose(part.model3d);
+      return out;
+    }
+    // A placed part with its footprint in the drawing a format counts from: turned over left to right (over) or not.
+    // {item, footprint, spun}: the part and footprint themselves when they are in that drawing already.
+    function framed(part,fp,def,defs,over=false){
+      return fp&&turned(def,defs,part)!==over ? {item:halfTurnedPart(part,def?.model3d||fp.model3d),footprint:halfTurned(fp),spun:true} : {item:part,footprint:fp,spun:false};
+    }
+    // The drawing in the library: seen from the top and lying there. bottom: the side fp is on now.
+    function drawing(fp,def,defs,bottom,inner=0){
+      const as=framed({layer:bottom?"Bottom":"Top"},fp,def,defs,bottom).footprint;
+      return bottom?{...footprint(as,inner),...bodiesDrawn(fp,def,defs,true)}:as;
+    }
+    // 3D bodies and a model as shown on the definition (its own, or a part's that was given a pose), on that drawing.
+    /** @param {any} own */
+    function bodiesDrawn(own,def,defs,bottom){
+      const {bodies3d,model3d}=own;
+      const spin=turned(def,defs,{layer:bottom?"Bottom":"Top"})!==bottom,model=m=>{const at=spin?turnedPose(m):m;return bottom?halfTurn(at):at;};
+      return {...(bodies3d&&{bodies3d:bodies3d.map(b=>bodyOn(null,spin?spunBody(b):b))}),...(model3d&&{model3d:model(model3d)})};
+    }
+    // Whether a footprint is drawn as it lies on the bottom. The footprints of another program's board are drawn as its parts
+    // lie, on either side; any other is drawn for the top, also one with its pads on the bottom (a contact, a socket).
+    // placed: the side its parts are on, "Top" when some are.
+    function drawnBelow(def,placed){
+      if(def?.turnedOver===true||placed==="Top")return !!def?.turnedOver;
+      // A component that came from a library has a state.
+      const read=!def?.state&&(def?.source?.kind==="pcb-import"||!!def?.sourceRecord||/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||"")),faces=facing(def)==="Bottom";
+      return placed?read||faces:faces&&(!!def.mirrorOf||read&&def.turnedOver!==false);
+    }
+    // Where the parts of a project have its definitions: the side and board of each that is no mirror, and the way to it.
+    function placements(project){
+      const defs=new Map((project?.library||[]).map(d=>[d.id,d])),uses=new Map();
+      const root=def=>{let over=false;for(let k=0,from;k<9&&def?.mirrorOf&&(from=defs.get(def.mirrorOf));k++){def=from;over=!over;}return {def,over};};
+      for(const board of project?.documents||[])if(board.kind==="pcb")for(const i of board.items||[]){
+        if(i.kind!=="part")continue;
+        const {def,over}=root(defs.get(i.def)),side=over?opposite[sideOf(i)]:sideOf(i);
+        if(def&&uses.get(def.id)?.side!=="Top")uses.set(def.id,{side,board});
+      }
+      return {defs,uses,root};
+    }
+    // def => the side of the board it lies on as it is drawn. A library, which has no board, holds what is drawn for the top.
+    function lying(project,{uses,root}=placements(project)){
+      const unplaced=project?.documents?.some(d=>d.kind==="pcb")?undefined:"Top";
+      return of=>{const {def,over}=root(of);return drawnBelow(def,uses.get(def?.id)?.side??unplaced)!==over?"Bottom":"Top";};
+    }
+    // The mechanical layer of the same drawing on the other side. A flip here leaves these layers as they are. KiCad, EAGLE
+    // and EasyEDA have them in fixed places; an Altium board pairs any two, and its import keeps only their names.
+    const DRAWN={"Mechanical 13":"Mechanical 14","Mechanical 15":"Mechanical 16","Mechanical 17":"Mechanical 18"};
+    for(const [a,b] of Object.entries(DRAWN))DRAWN[b]=a;
+    function mechanicalTwin(def,names){
+      const word=/bottom|bot(?![a-z])|top/i,sided=Object.entries(names||{}).filter(([,name])=>word.test(name));
+      if(def.category!=="PCB footprints"&&!sided.length)return name=>DRAWN[name]||name;
+      const plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
+      const at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
+      const twins=new Map(sided.map(([k,name])=>[k,at.get(plain(name,true))||k]));
+      return name=>twins.get(name)||(def.category==="PCB footprints"?name:DRAWN[name]||name);
+    }
+    // def => the definition as a library holds it, drawn for the top. A board of another program has the footprints of its
+    // bottom parts as they lie there.
+    function libraryDrawings(project){
+      const at=placements(project),{defs,uses}=at,lies=lying(project,at);
+      return def=>{
+        if(!def?.footprint||def.mirrorOf||lies(def)!=="Bottom")return def;
+        const {turnedOver,...out}=def,twin=mechanicalTwin(def,uses.get(def.id)?.board.layerNames);
+        const moved=rows=>rows.map(drawn=>drawn.layer==null?drawn:{...drawn,layer:twin(drawn.layer)});
+        const draw=fp=>{const own=drawing(fp,def,defs,true);return {...own,shapes:moved(own.shapes),...(own.bodies3d&&{bodies3d:moved(own.bodies3d)})};};
+        return {...out,...bodiesDrawn({model3d:def.model3d},def,defs,true),footprint:draw(def.footprint),...(def.footprints&&{footprints:def.footprints.map(draw)})};
+      };
+    }
+    // def turned over to the other side. modelTurned says that the model's half turn is added when it is read (modelOn).
+    const mirrored=(def,inner=0)=>({...def,mirrorOf:def.id,modelTurned:!def.mirrorOf||def.modelTurned===false,footprint:footprint(def.footprint,inner),
+      ...(Array.isArray(def.footprints)&&{footprints:def.footprints.map(fp=>footprint(fp,inner))})});
+    // other as it lies in the place of a part of def: on the part's side, and in the drawing the part's angle counts from.
+    function inPlaceOf(other,def,defs,bottom){
+      if(!other?.footprint)return other;
+      const at={layer:bottom?"Bottom":"Top"},on=drawnBelow(other)===bottom?other:mirrored(other),over=turned(def,defs,at);
+      if(turned(on,defs,at)===over)return on;
+      const out=standalone(on,defs),model=out.model3d&&{model3d:turnedPose(out.model3d)};
+      return {...out,...model,turnedOver:over,footprint:halfTurned(out.footprint),...(out.footprints&&{footprints:out.footprints.map(halfTurned)})};
+    }
+    // The definition others are mirrors of: a part and its flipped twin have one drawing.
+    const original=(def,defs,depth=0)=>{const from=def?.mirrorOf&&depth<=8?definitionOf(defs,def.mirrorOf):null;return from?.footprint?original(from,defs,depth+1):def;};
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
     // layer (pcb-appearance.js padTurn, drillCore). Writers that place footprint-local geometry
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
@@ -1427,7 +1555,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
@@ -2567,6 +2695,8 @@ globalThis.Waffle = (() => {
     function keepout(v){
       if(v.keepoutRestrictions!=null&&(!Number.isInteger(v.keepoutRestrictions)||v.keepoutRestrictions<0||v.keepoutRestrictions>31))invalid();
       if(v.planeVoid!=null&&typeof v.planeVoid!=="boolean")invalid();
+      if(v.mcadZ!=null&&(!Array.isArray(v.mcadZ)||v.mcadZ.length!==2||!xy(v.mcadZ[0])||(v.mcadZ[1]!=null&&!xy(v.mcadZ[1]))))invalid();
+      if(v.mcadVolume!=null&&typeof v.mcadVolume!=="boolean")invalid();
     }
     function sourceText(v){
       const box=v.sourceTextBox,group=box?.letterSet;
@@ -2633,6 +2763,7 @@ globalThis.Waffle = (() => {
           !Array.isArray(b.rings)||b.rings.length>257)invalid();
         if(b.color!=null&&(!Number.isInteger(b.color)||b.color<0||b.color>0xffffff))invalid();
         if(b.opacity!=null&&(!xy(b.opacity)||b.opacity<0||b.opacity>1))invalid();
+        if(b.footprintModel!=null&&typeof b.footprintModel!=="boolean")invalid();
         for(const ring of b.rings){
           if(!Array.isArray(ring)||ring.length<3||ring.length>20000)invalid();
           points(ring);
@@ -2805,6 +2936,8 @@ globalThis.Waffle = (() => {
     }
     function validPartChoices(list){if(!Array.isArray(list)||list.length>50||list.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();}
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+      if(d.turnedOver!=null&&typeof d.turnedOver!=="boolean")invalid();
+      if(d.modelTurned!=null&&typeof d.modelTurned!=="boolean")invalid();
       if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
@@ -3320,7 +3453,7 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  const api = {locks,editOrThrow,registerValidator,provideRegionShape,provideSheetInstances,sheetInstances,sheetSubtree,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  const api = {locks,editOrThrow,isCoordinate:xy,registerValidator,provideRegionShape,provideSheetInstances,sheetInstances,sheetSubtree,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
   Host.provide("model", api);
   return api;
 })();

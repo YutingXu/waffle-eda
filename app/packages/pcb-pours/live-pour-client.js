@@ -309,7 +309,23 @@ globalThis.WaffleLivePourClient = (() => {
         }
         request.receive = Math.max(request.receive, performance.now() - t);
       };
-      return {close:end, run:(...request) => gone ? Promise.reject(gone) : send(...request)};
+      // models (optional) reads the STEP files of parts that a rule measures (part-models.js): this worker keeps the shape of
+      // each for as long as it runs. One that could not be read is asked for again by the next check.
+      const known = new Set();
+      let reading = Promise.resolve();
+      function learn(models) {
+        const next = async () => {
+          const rows = gone ? [] : await models(known);
+          if (gone) throw gone;
+          for (const {key, bytes} of rows) if (bytes) known.add(key);
+          if (rows.length) opened.postMessage({type:"models", rows});
+        };
+        return reading = reading.then(next, next); // one after the other: the next finds what this one sent
+      }
+      return {close:end, run(...request) {
+        const models = request[7];
+        return gone ? Promise.reject(gone) : models ? learn(models).then(() => send(...request)) : send(...request);
+      }};
     }
 
     function* batches(type, values, index, stats, ids) {
@@ -538,8 +554,8 @@ globalThis.WaffleLivePourClient = (() => {
       call(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
     // (tables: the reply's findings come as finding tables, which this thread reads)
     // progress(value) hears how far a check is, from one that tells it.
-    const check = (doc, defs, project, journal, still, {progress, ...options}) =>
-      call(doc,defs,project,journal,still,{type:"drc",tables:true,...options},progress);
+    const check = (doc, defs, project, journal, still, {progress, models, ...options}) =>
+      call(doc,defs,project,journal,still,{type:"drc",tables:true,...options},progress,models);
     // A command of the user is a reason to try again what was given up.
     const again = () => lasting.retry();
     return {refill, check, accept, cancel, release, close, again, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
@@ -595,7 +611,12 @@ globalThis.WaffleLivePourClient = (() => {
   // drag (optional): {on(), over()}, whether objects are dragged now, and a promise of the end of it. A drag moves them in the
   // document itself and no journal says so: a board copied then would hold them where they were never left. So it is
   // copied with nothing in the hand, and from the start when a drag began meanwhile.
-  async function check(doc, defs, project, still, {copy,needed,retried,drag,...options}, session) {
+  // folder (optional): the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js). Only
+  // a check of the whole board measures them: the online one goes by the heights that it found.
+  async function check(doc, defs, project, still, {copy,needed,retried,drag,folder,...options}, session) {
+    const M = folder && ["batch", "report"].includes(options.operation) && (globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels"));
+    if (!still()) throw moved();
+    const models = M && M.measured(project,doc) ? known => M.read(project,[doc],folder,{known}) : undefined;
     const client = session?.worker ?? create(() => WaffleWorkerPool.packaged("WaffleDRCWorkerSource", engineText), copy, needed, {...DRC,retried});
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
@@ -604,7 +625,7 @@ globalThis.WaffleLivePourClient = (() => {
       for (;;) {
         let began = false;
         const copying = () => still() && !(began = !!drag?.on());
-        try {return await client.check(doc,defs,project,globalThis.WaffleJournal,copying,{...options,preferences});}
+        try {return await client.check(doc,defs,project,globalThis.WaffleJournal,copying,{...options,preferences,models});}
         catch (error) {if (!began || !error.cancelled) throw error;}   // silent: asked again
         await drag.over();
         if (!still()) throw moved();

@@ -108,11 +108,13 @@ function makeFourLayerEvalKit() {
   const u1Id = A.id(), swTrackId = A.id();
   pcb.items.push(
     {id: u1Id, kind: "part", def: icDef.id, ref: "U1", value: "LM53603", x: 20, y: 20, angle: 0, link: linkU1, unionId: "union:eval-buck", pinNets: {"1": "VIN", "2": "PGND", "3": "SW", "4": "RF_CLK"}},
-    {id: A.id(), kind: "part", def: lDef.id, ref: "L1", value: "4.7uH", x: 28, y: 20, angle: 0, link: linkL1, unionId: "union:eval-buck", pinNets: {"1": "SW", "2": "VOUT"}},
+    {id: A.id(), kind: "part", def: lDef.id, ref: "L1", value: "4.7uH", x: 28, y: 20, angle: 0, link: linkL1, unionId: "union:eval-buck", pinNets: {"1": "SW", "2": "VOUT"},
+      bodies3d: [{type: "step", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "1", identifier: "coil", modelId: "coil", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 3, rotation: [0, 0, 0], rings: []}]},
     {id: A.id(), kind: "part", def: cDef.id, ref: "C1", value: "22uF", x: 14, y: 20, angle: 0, link: linkC1, pinNets: {"1": "VIN", "2": "PGND"}},
     {id: A.id(), kind: "part", def: cDef.id, ref: "J1", value: "UNRELATED", x: 70, y: 50, angle: 0, pinNets: {"1": "OTHER1", "2": "OTHER2"}},
   );
 
+  pcb.bodyModels = [{id: "coil", file: "coil.step", stepText: "ISO-10303-21;COIL"}, {id: "another", file: "a.step", stepText: "ISO-10303-21;OTHER"}];
   // Critical switching copper, RF 50-ohm trace, circular arc, thermal/stitching vias, teardrop, local pour on Inner 1 + keepout
   const arcSpec = {kind: "arc", c: [24, 23], r: 2, start: 180, end: 90, ccw: false};
   pcb.items.push(
@@ -207,6 +209,7 @@ assert.ok(block.layersUsed.includes("Inner 1"));
 assert.ok(block.schematic && block.schematic.items.some(i => i.kind === "part" && i.ref === "U1"));
 assert.equal(block.rules.impedanceSpecs.length, 1, "RF_CLK 50-ohm signal spec extracted");
 assert.equal(block.rules.rules.length, 3, "component-scoped and query-scoped rules extracted");
+assert.deepEqual(block.bodyModels, [{id: "coil", file: "coil.step", stepText: "ISO-10303-21;COIL"}], "the model of a part's own body comes along, and no other");
 assert.equal(block.blobs?.[STEP_SHA], "ISO-10303-21;STEP-IC-BUCK", "3D STEP blob extracted with block");
 
 // 1b. Copper selection takes only the selected parts' nets plus, when asked, vias on pour or plane nets,
@@ -395,6 +398,10 @@ const reportFromSaved = LT.transplant(targetFromSaved, savedAtriumBlock, {
   layer_map: {"Inner 1": "Bottom"},
   verify: true,
 });
+{
+  const board = targetFromSaved.documents.find(d => d.kind === "pcb"), [body] = board.items.find(i => i.bodies3d).bodies3d;
+  assert.equal(board.bodyModels.find(m => m.id === body.modelId).stepText, "ISO-10303-21;COIL", "a saved block still has the STEP model of its part's own body");
+}
 A.validate(targetFromSaved);
 assert.equal(reportFromSaved.counts.parts_created, 3, "transplanting directly from waffle-block v2 creates all 3 parts");
 assert.equal(reportFromSaved.counts.tracks, 4);
@@ -847,6 +854,19 @@ assert.equal(store.layoutBlocks.length, 3);
     assert.equal(part.layer, "Bottom"); assert.deepEqual(part.padFabTestpoints, {1: "Bottom"});
     assert.ok(def.mirrorOf && def.mirrorSig, "linked to the library's definition");
     WaffleBoardEdit.flip(b.d, b.p, [part.id]); assert.equal(part.def, def.mirrorOf);
+  }
+  // Onto a part the board has: of an imported board, whose bottom footprint is turned over top to bottom, or of this one.
+  for (const from of ["flipped", "imported"]) for (const to of ["flipped", "imported"]) for (const side of ["Top", "Bottom"]) {
+    const make = (name, how) => {
+      const b = board(name, [{id: "x" + name, kind: "part", def: "d", ref: "U1", value: "", x: 20, y: 20, angle: 15, pinNets: {}}]), i = b.d.items[0], d = b.p.library[0], f = A.pcbMirror.footprint(d.footprint);
+      if (how === "flipped") WaffleBoardEdit.flip(b.d, b.p, [i.id]);
+      else { d.footprint = {...f, pads: f.pads.map(q => ({...q, x: 0 - q.x, y: 0 - q.y, angle: ((q.angle || 0) + 180) % 360}))}; Object.assign(i, {layer: "Bottom", angle: 140}); }
+      return b;
+    };
+    const a = make("A", from), b = make("B", to), was = a.pads(a.d.items[0]);
+    LT.transplant(b.p, LT.extract(a.p, {document_id: a.d.id, region: [0, 0, 60, 60], include_rules: false}), {document_id: b.d.id, component_map: {U1: "U1"}, side, rotation: 30, at: [30, 30], repour: false, import_rules: false, verify: false, lock: false});
+    const part = b.d.items.find(i => i.kind === "part"), T = A.boardTransform([20, 20], [part.x, part.y], 30, side === "Bottom", 2);
+    for (const [k, q] of b.pads(part).entries()) { const want = T.at(was[k].at); assert.ok(Math.hypot(q.at[0] - want[0], q.at[1] - want[1]) < 1e-3, from + " onto " + to + ", " + side + ": pad " + q.number + " at " + q.at + " for " + want); }
   }
 }
 

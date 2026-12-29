@@ -138,8 +138,10 @@ globalThis.WaffleKiCadFootprint = (() => {
   // The 3D models of a definition's footprint as KiCad places them (y up, angles the other way round from
   // step-export.js eulerPlacement): its STEP bodies, or the model it names. Each file and placement once,
   // with its asset where the project holds the file itself, and the bodies KiCad has no record for counted.
-  function footprintModels(def, fp, isPrimary = true) {
-    const models = [], seen = new Set(), assets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
+  function footprintModels(def, fp, isPrimary = true, docBodyModels = null) {
+    const models = [], seen = new Set();
+    const fpAssets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
+    const docAssets = docBodyModels?.length ? new Map(docBodyModels.filter(a => a?.id != null).map(a => [a.id, a])) : null;
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
     const add = (m, asset) => {
       const model = {file: String(m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
@@ -147,22 +149,40 @@ globalThis.WaffleKiCadFootprint = (() => {
       if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
     };
     // A body's model can be the copy of another one (assetId), which then holds the file.
-    const assetOf = id => {
-      let asset = assets.get(id);
+    const resolveFrom = (assets, id) => {
+      let asset = assets?.get(id);
+      if (!asset) return null;
+      const first = asset;
       for (const visited = new Set(); assets.has(asset?.assetId) && !visited.has(asset); ) { visited.add(asset); asset = assets.get(asset.assetId); }
-      return asset && {...asset, file: asset.file || assets.get(id).file};
+      return {...asset, file: asset.file || first.file};
     };
+    const assetOf = b => b.footprintModel ? resolveFrom(fpAssets, b.modelId) : (resolveFrom(docAssets, b.modelId) || resolveFrom(fpAssets, b.modelId));
     const named = fp.model3d || (isPrimary ? def?.model3d : null), bodies = (fp.bodies3d || []).filter(Boolean), steps = bodies.filter(b => b.type === "step");
     let nameless = 0, below = 0;
     steps.forEach((b, i) => {
       // The first body of a footprint can stand for the model it names (footprint-editor.js).
-      const asset = assetOf(b.modelId) || (i ? null : named), file = b.file || asset?.file;
+      const asset = assetOf(b) || (i ? null : named), file = b.file || asset?.file;
       if (!file) nameless++;
       else if (b.side === "Bottom") below++;
       else add({...b, file, offset: [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: [b.rotation?.[0], b.rotation?.[1], (b.rotation?.[2] || 0) + (b.angle || 0)]}, asset);
     });
     if (named?.file && !models.length) add(named, named);
     return {models, extruded: bodies.length - steps.length, nameless, below};
+  }
+
+  // The 3D models of a placed part (step-export.js model): its own bodies or its footprint's, else the model it names.
+  // KiCad turns the models of a footprint on the bottom about X, and has no side of its own for one of them.
+  function placedModels(item, def, fp, doc, defs) {
+    const M = A.pcbMirror, bottom = item.layer === "Bottom", up = bottom ? -1 : 1, own = !!item.bodies3d?.length, bodies = own ? item.bodies3d : fp.bodies3d || [];
+    const named = bodies.length ? null : M.modelOn(item, def, def?.model3d || fp.model3d, defs);
+    return footprintModels(null, {
+      bodyModels: fp.bodyModels || [],
+      model3d: bottom && named?.flip === "y" ? M.halfTurn({...named, flip: undefined}) : named,
+      bodies3d: bodies.map(raw => {
+        const b = M.bodyOn(item, raw), [x, y] = b.at || [0, 0];
+        return {...b, side: (b.side === "Bottom") === bottom ? "Top" : "Bottom", at: [item.mirror ? -x : x, y * up], angle: (b.angle || 0) * up};
+      })
+    }, true, own ? doc?.bodyModels : null);
   }
 
   // A region's outline and then its holes, as rings of points. The points of one that has holes already join them by a cut.
@@ -487,6 +507,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionRings, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, placedModels, regionRings, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

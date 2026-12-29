@@ -9,7 +9,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   const textOf = file => new TextDecoder().decode(file.bytes);
   // A mechanical tool's file in its own encoding, as the MCP server reads it (mcp/mcad.py).
   const exchangeText = file => G.WaffleZip.decodeText(file.bytes);
-  const notes = (sink, values) => { for (const text of values || []) sink.note(text); };
+  const notes = (sink, values) => { for (const text of values || []) sink.note(G.Waffle.units.sentence(text)); };
   function reference(files, mechanical) {
     const model = G.Waffle.project(files[0].name);
     model.documents = [];
@@ -278,12 +278,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     }
     const holes = [];
     o.holeResult = (item, owner, hit, reason) => holes.push({item, owner, hit, reason});
-    let mesh;
-    o.meshResult = result => { mesh = result; };
     const scene = G.WaffleSTEP.model(project, doc, o);
     const r = G.WaffleSTEP.buildModel(scene, o);
     if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.WaffleFabOutputs.baseName(doc.name));
-    notes(sink, r.notes);
+    notes(sink, id === "step" ? [G.WaffleGeometryMaterial.frame(G.WaffleGeometryMaterial.datum(doc, new Map(project.library.map(d => [d.id, d]))), "step"), ...r.notes] : r.notes);
     const approximate = id === "glb" || !(doc.outline?.length >= 3) || !!scene.board.folded;
     sink.add("Board body", approximate ? "approximated" : "kept", ref(doc.name, doc.id + "/outline"),
       approximate ? (id === "glb" ? "The board body is tessellated to triangles." : scene.board.folded ?
@@ -298,18 +296,12 @@ globalThis.WaffleTranslatorManufacturing = (() => {
         h.reason || "The hole failed the selected size or solid-boundary checks." :
         scene.board.folded ? "Holes crossing a bend cut may be omitted." : id === "glb" ? "The hole wall was tessellated." : undefined);
     }
-    const meshes = new Map((mesh?.parts || []).filter(p => p.kind === "component").map(p => [p.id + "/" + (p.bodyRecord || ""), p]));
-    const represented = new Set();
-    for (const p of scene.parts) {
-      represented.add(p.id);
-      const key = p.id + "/" + (p.bodyRecord || ""), rendered = meshes.get(key), missing = id === "glb" && !rendered;
-      const generated = p.source === "generated" || p.source === "envelope";
-      sink.add("Component body", missing ? "dropped" : generated || id === "glb" ? "approximated" : "kept", ref(doc.name, p.bodyRecord ? key : p.id),
-        missing ? "No readable body triangles were available." : rendered?.boundsOnly ? "The mesh uses the component model's bounding box." :
-        generated ? "A footprint-derived body represents the component." : id === "glb" ? "The component body was tessellated to triangles." : undefined);
-    }
-    for (const item of doc.items) if (item.kind === "part" && !represented.has(item.id))
-      sink.add("Component body", "dropped", ref(doc.name, item.id), "No component body was included by the active options, variant and available geometry.");
+    // One row for each part, from the record the notes are written from.
+    const rows = new Map(scene.components);
+    for (const item of doc.items) if (item.kind === "part" && !rows.has(item.id)) rows.set(item.id, {id: item.id, ref: item.ref, state: "missing", reason: "the options or the variant leave the part out."});
+    for (const {id: partId, ref: name, state, reason} of rows.values())
+      sink.add("Component body", state === "missing" ? "dropped" : state === "real" && id !== "glb" ? "kept" : "approximated", ref(doc.name, (name ? name + " " : "") + partId),
+        reason ? reason[0].toUpperCase() + reason.slice(1) : id === "glb" ? "The component body was tessellated to triangles." : undefined);
     for (const l of scene.layers) sink.add("Artwork layer", "approximated", ref(doc.name, l.name), "Copper or legend artwork is represented by thin component solids.");
     return {files:[typeof r.data === "string" ? {name:r.name, text:r.data} : {name:r.name, bytes:r.data}],
       details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.Waffle.variants.forOutput(project, opt.variant))}};
@@ -346,6 +338,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});
   }
+  const BODY_SOURCE = {body:"the component's 3D bodies.", model:"the component's 3D model.", unread:"the outline and height the board file stores: the component's 3D model is not loaded, and its height was never measured.", generated:"a body made from the footprint: the component has no readable 3D model on its side of the board."};
   function exchangeExport(id, model, opt, sink) {
     const {project, doc} = designFor(model, opt), o = {...opt, record:false}, MC = G.WaffleMCAD;
     const mode = opt.mode || "baseline";
@@ -367,12 +360,14 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       sink.add("Mechanical board profile", "kept", ref(doc.name, doc.id + "/outline"));
       for (const part of snap.parts) {
         sink.add("Component placement", "kept", ref(doc.name, part.key));
-        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent the component body.");
+        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent " + BODY_SOURCE[part.body.unread ? "unread" : part.body.source]);
       }
       for (const item of snap.keepouts) {
-        const limited = id === "idf" && (item.z0 !== 0 || item.kind === "other" || !["Top","Bottom","Keepout","All"].includes(item.layer));
-        sink.add("Mechanical keep-out", limited ? "approximated" : "kept", ref(doc.name, item.key),
-          limited ? "The IDF section uses a top, bottom or through-board keep-out with a single height." : undefined);
+        const limited = id === "idf" && (item.kind === "keepin" ? item.z0 !== 0 : item.z1 != null || item.kind === "other") || id === "idf" && !["Top","Bottom","Keepout","All"].includes(item.layer);
+        const dropped = id === "idf" && item.type;
+        sink.add("Mechanical keep-out", dropped ? "dropped" : limited ? "approximated" : "kept", ref(doc.name, item.key),
+          dropped ? "IDF has no section for an area of type " + item.type + "." :
+          limited ? "The IDF section uses a top, bottom or through-board keep-out with a single height: a keep-out bars what is taller, a keep-in what does not fit under it." : undefined);
       }
       for (const bend of snap.bends) sink.add("Bend", id === "idf" ? "dropped" : "kept", ref(doc.name, bend.key),
         id === "idf" ? "The IDF writer omits bend zones." : undefined);
@@ -383,6 +378,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       for (const key of ["added","changed","removed"]) for (const item of change[key]) sink.add("IDX " + key, "kept", ref(doc.name, item));
     } else for (const p of MC.peek(doc)?.inbox || []) if (p.batch === result.stats.batch && p.ident?.number && ["accepted","rejected"].includes(p.status))
       sink.add("Proposal response", "kept", ref(doc.name, p.id));
+    if (snap) {
+      notes(sink, [snap.frame]);
+      for (const part of snap.omitted) sink.add("Component placement", "dropped", ref(doc.name, part.key), part.reason);
+    }
     notes(sink, id === "idf" && snap.unreadable ? [snap.unreadable + " The file uses a stack derived from the board."] : (result.problems || []).map(p => p.message));
     const baseline = id === "idx" && snap && opt.captureBaseline ? MC.recordSent(doc, snap, {at:opt.date, reset:mode === "baseline"}) : null;
     return {files, details:{stats:result.stats, problems:result.problems || [], ...(baseline ? {baseline} : {})}};

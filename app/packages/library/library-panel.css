@@ -34,7 +34,6 @@
 .fe-field input[type=checkbox] {justify-self:start}
 .fe-pair {display:grid;grid-template-columns:1fr 1fr;gap:0 var(--s-8)}
 .fe-pair .fe-field {grid-template-columns:auto minmax(0,1fr)}
-.fe-triple {grid-template-columns:1fr 1fr 1fr}
 .fe-stack-name {font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);align-self:center}
 .fe-stack-list {display:flex;flex-direction:column;gap:var(--s-6);margin-top:var(--s-4)}
 .fe-stack-item {padding-top:var(--s-6);border-top:1px solid var(--line)}
@@ -43,7 +42,7 @@
 .fe-paste-list {display:flex;flex-direction:column;gap:var(--s-2);margin-top:var(--s-4);max-height:140px;overflow:auto}
 .fe-paste-row {display:flex;align-items:center;justify-content:space-between;gap:var(--s-4)}
 .fe-body-list {max-height:140px;overflow:auto;margin:var(--s-4) 0}
-.fe-note {font-size:var(--fs-11);color:var(--muted);line-height:1.45;margin:var(--s-4) 0}
+.fe-note {font-size:var(--fs-11);color:var(--muted);line-height:1.45;margin:var(--s-4) 0;overflow-wrap:anywhere}
 /* Symbol editor */
 .se-gates {display:flex;flex-wrap:wrap;gap:var(--s-4)}
 .se-flags {display:grid;grid-template-columns:1fr 1fr;gap:0 var(--s-6)}

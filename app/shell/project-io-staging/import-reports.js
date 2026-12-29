@@ -50,8 +50,10 @@ globalThis.WaffleImportReports = (() => {
     for (const [i, f] of (result.provenance?.files || []).entries()) {
       if (originalFiles[i]?.name === f.name) fileGrants.set(f, originalFiles[i]);
     }
+    // The decoded drawing or design has been used by now. The record keeps the files it came from.
+    const {mechanical, ...provenance} = result.provenance || {};
     const entry = {id: "import-report-" + ++next, scopeId:globalThis.WaffleUUID.next(), documents: [...new Set(documents)], names,
-      report: result.report, provenance: result.provenance, adopted:options.adopt !== false};
+      report: result.report, provenance: result.provenance && provenance, adopted:options.adopt !== false};
     indexDocuments(byDocument,entry);
     sessions.set(session, {...old, all:[...old.all, entry], byDocument});
     if(entry.adopted && entry.provenance?.files?.length)session.folder?.markSidecarsDirty?.();

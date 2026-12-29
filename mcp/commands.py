@@ -774,8 +774,8 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "thieving": {"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "pattern": {"enum": ["dots", "hatch"]}, "size": _PANEL_MM(0.2, 5),
                                                                                 "pitch": _PANEL_MM(0.5, 20), "clearance": _PANEL_MM(0, 10)}},
     "mill": {"type": "object", "additionalProperties": False, "properties": {"radius": _PANEL_MM(0, 5)}},
-    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
-              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
+    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based, as the reports' cells): {board, rotation, mirror, skip}}",
+              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "mirror": BOOL, "skip": BOOL}}},
     "cuts": {"type": "object", "maxProperties": 64, "description": "Separation of single gaps, merged over the panel's: {\"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or "
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},

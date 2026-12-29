@@ -64,7 +64,8 @@ interface WaffleHostAPI {
   gitHistory(): Promise<unknown>;
   gitRevision(revision: string): Promise<unknown>;
   gitRefs?(): Promise<unknown>;
-  pickFile(extensions: string[]): Promise<HostFile | null>;
+  pickFile(extensions: string[], options?: {multiple?: false}): Promise<HostFile | null>;
+  pickFile(extensions: string[], options: {multiple: boolean}): Promise<HostFile[] | HostFile | null>;
   /** Text exports travel as UTF-8; binary ones (zip, xlsx) as bytes. */
   exportFile(name: string, data: string | Uint8Array, options?: {diagnostics?: boolean}): Promise<unknown>;
   printPDF(name: string, bytes: Uint8Array): Promise<unknown>;
@@ -232,6 +233,34 @@ interface WaffleModelAPI {
     modelOn(part: any, def: any, base: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     /** The definition cut loose from the one it mirrors, its model turned as it was shown. */
     standalone(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
+    /** def => the side of the board its footprint lies on as it is drawn, told by the project's parts. */
+    lying(project: any): (def: any) => "Top" | "Bottom";
+    /** Whether a definition's footprint is drawn half a turn round from the drawing part rotations count from: a bottom one turned over left to right. part: the part that has it, or its layer. */
+    turned(def: any, defs?: Map<string, Definition> | Record<string, Definition>, part?: any): boolean;
+    /** A part's rotation as Altium and KiCad count it: degrees counter-clockwise, seen from the top, for both sides. */
+    rotation(part: any, defs?: Map<string, Definition> | Record<string, Definition>, def?: any): number;
+    /** The angle a part of this definition has for a rotation, and the rotation for its angle. */
+    angleAt(def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, rotation: number | null | undefined, part?: any): number;
+    /** A part's source label rows once its footprint's drawing is half a turn round. */
+    labelsTurned<R extends object>(rows: readonly R[]): R[];
+    /** The part standing as it did, once its footprint's drawing is half a turn round. base: the model of its definition. */
+    halfTurnedPart(part: any, base?: any): any;
+    /** The part and its footprint in the drawing a format counts from: turned over left to right (over) or top to bottom. */
+    framed(part: any, footprint: any, def: any, defs?: Map<string, Definition> | Record<string, Definition>, over?: boolean): {item: any; footprint: any; spun: boolean};
+    /** The footprint as the library draws it: on the top, seen from there. bottom: whether it is on the bottom now. */
+    drawing(footprint: any, def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, bottom: boolean, inner?: number): any;
+    /** 3D bodies and a model, as shown on the definition, on that drawing. */
+    bodiesDrawn(own: {bodies3d?: any[]; model3d?: any}, def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, bottom: boolean): {bodies3d?: any[]; model3d?: any};
+    /** layer => the mechanical layer that has the same drawing on the other side. names: the layerNames of the definition's board. */
+    mechanicalTwin(def: any, names?: Record<string, string>): (layer: string) => string;
+    /** def => the definition as a library holds it, whichever side of an imported board its parts lie on. */
+    libraryDrawings(project: any): (def: any) => any;
+    /** The definition turned over to the other side. */
+    mirrored(def: any, inner?: number): any;
+    /** other as it lies in the place of a part of def: on its side, and in the drawing the part's angle counts from. */
+    inPlaceOf(other: any, def: any, defs: Map<string, Definition> | Record<string, Definition>, bottom: boolean): any;
+    /** The definition a mirrored one was made from. */
+    original(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
@@ -348,6 +377,7 @@ interface WaffleModelAPI {
   /** Parsed JSON; throws "This is not a valid <what>." when the text is damaged. */
   readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
+  isCoordinate(value: unknown): boolean;
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;
@@ -610,7 +640,8 @@ interface WaffleIOAPI {
     IterableIterator<{asset: {id: string; file: string; stepText?: string; zlib?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
-  pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
+  pickFile(exts: string[], options?: {doc?: Document; multiple?: false}): Promise<File | null>;
+  pickFile(exts: string[], options: {doc?: Document; multiple: boolean}): Promise<File[] | File | null>;
   exportFile(name: string, text: string | Uint8Array, options?: {diagnostics?: boolean; manufacturing?: boolean}): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }
@@ -732,6 +763,7 @@ declare var WaffleLinksUI: WaffleGen<"WaffleLinksUI">; // app/packages/slides-vi
 declare var WaffleLivePourClient: WaffleGen<"WaffleLivePourClient">; // app/packages/pcb-pours/live-pour-client.js
 declare var WaffleLiveSchematic: WaffleGen<"WaffleLiveSchematic">; // app/packages/schematic-authoring/live-schematic.js
 declare var WaffleMacrosUI: WaffleGen<"WaffleMacrosUI">; // app/packages/macros/macros-ui.js
+declare var WaffleMeshDistance: WaffleGen<"WaffleMeshDistance">; // app/packages/view3d/mesh-distance.js
 declare var WaffleMoreRules: WaffleGen<"WaffleMoreRules">; // app/packages/drc/more-rules.js
 declare var WaffleMultichannelUI: WaffleGen<"WaffleMultichannelUI">; // app/packages/schematic-authoring/multichannel-ui.js
 declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
@@ -743,6 +775,7 @@ declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/mod
 declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
+declare var WafflePartBody: WaffleGen<"WafflePartBody">; // app/packages/mcad-dxf/part-body.js
 declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/bom/part-choices.js
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
 declare var WafflePCBDrawUI: WaffleGen<"WafflePCBDrawUI">; // app/packages/pcb-editing/pcb-draw-ui.js
@@ -858,7 +891,7 @@ declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // 
 declare var WaffleCollabPair: WaffleGen<"WaffleCollabPair">; // app/collab-pair.js
 declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/collab-presence.js
 declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
-declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/collision-3d.js
+declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/packages/view3d/collision-3d.js
 declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
 declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
 declare var WaffleComponentClasses: WaffleGen<"WaffleComponentClasses">; // app/component-classes.js
@@ -1084,6 +1117,7 @@ declare var WaffleMathFont: WaffleGen<"WaffleMathFont">; // app/math-font.js
 declare var WaffleMathPDF: WaffleGen<"WaffleMathPDF">; // app/math-pdf.js
 declare var WaffleMathTex: WaffleGen<"WaffleMathTex">; // app/math-tex.js
 declare var WaffleMCAD: WaffleGen<"WaffleMCAD">; // app/mcad.js
+declare var WaffleMCADEnclosure: WaffleGen<"WaffleMCADEnclosure">; // app/packages/mcad-dxf/mcad-enclosure.js
 declare var WaffleMCADPanel: WaffleGen<"WaffleMCADPanel">; // app/mcad-panel.js
 declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
 declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js
@@ -1127,6 +1161,7 @@ declare var WaffleNetlistText: WaffleGen<"WaffleNetlistText">;
 declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
 declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
 declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
+declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/kernel/model/body-models.js
 declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
 declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js
 declare var WaffleNotebookCompat: WaffleGen<"WaffleNotebookCompat">; // app/notebook-compat.js
@@ -1148,6 +1183,7 @@ declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/pa
 declare var WafflePaletteView: WaffleGen<"WafflePaletteView">; // app/palette-view.js
 declare var WafflePaletteWords: WaffleGen<"WafflePaletteWords">; // app/palette-words.js
 declare var WafflePanel: WaffleGen<"WafflePanel">; // app/panel.js
+declare var WafflePanelGeometry: WaffleGen<"WafflePanelGeometry">; // app/packages/panelize/panel-geometry.js
 declare var WafflePanelUI: WaffleGen<"WafflePanelUI">; // app/panel-ui.js
 declare var WaffleParallelSegment: WaffleGen<"WaffleParallelSegment">; // app/parallel-segment.js
 declare var WafflePartInspector: WaffleGen<"WafflePartInspector">; // app/part-inspector.js
@@ -1324,6 +1360,9 @@ declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
 declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
 declare var WaffleSTEPJobs: WaffleGen<"WaffleSTEPJobs">; // app/step-jobs.js
+declare var WafflePartModels: WaffleGen<"WafflePartModels">; // app/packages/mcad-dxf/part-models.js
+declare var WaffleSTEPSolids: WaffleGen<"WaffleSTEPSolids">; // app/packages/mcad-dxf/step-solids.js
+declare var WaffleSTEPCurves: WaffleGen<"WaffleSTEPCurves">; // app/packages/mcad-dxf/step-curves.js
 declare var WaffleSTEPTriangulation: WaffleGen<"WaffleSTEPTriangulation">; // app/packages/mcad-dxf/step-triangulation.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js

@@ -478,12 +478,14 @@ globalThis.WaffleFormat2Model = (() => {
   }
   const itemEnvelope = new Set([...SOURCE_ITEM, "id", "kind", "order"]); // What an item record keeps outside its value, or not at all.
   const placedEnvelope = new Set([...itemEnvelope, "x", "y"]); // One with a point keeps it as at.
-  function itemRecord(item, owner, order, state, prior) {
+  const hasModelPayload = m => object(m) && (typeof m.stepText === "string" || typeof m.zlib === "string" || typeof m.sha256 === "string" || object(m.model));
+  function itemRecord(item, owner, order, state, prior, blobs) {
     if (tableItem(item) && Array.isArray(item.widget.state.rows)) fail("A full table needs its guarded native schematic records.");
     if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
     const hasPoint = !["image", "imageMarkup"].includes(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
     const out = fields(item, hasPoint ? placedEnvelope : itemEnvelope);
     let kind = item.kind;
+    if (kind === "part" && state && hasModelPayload(out.model3d)) out.model3d = modelLink(out.model3d, state, blobs);
     if (kind === "offsheet" && out.io === "unspecified") delete out.io;
     if (kind === "imageMarkup") {
       // The markup editor already supplies oriented UV integer coordinates and widths.
@@ -568,6 +570,7 @@ globalThis.WaffleFormat2Model = (() => {
       return {...body, kind: "textframe", text: tex, math: true, ...(em === undefined ? {} : {size: U.mm(em)})};
     }
     if (["richtext", "widget", "calculation"].includes(record.kind)) return {...value, kind: "textframe", text: value.text ?? ""};
+    if (record.kind === "part" && object(value.model3d)) restoreModel(value.model3d, options);
     if (record.kind === "image") {
       value.asset = imageRef(record.asset);
       const src = options.renderAsset?.(value.asset, value.id);
@@ -753,7 +756,7 @@ globalThis.WaffleFormat2Model = (() => {
           yield {...itemRecord(packed.item,doc.id,rank,state),kind:"notebookTable"};
           yield* packed.parts;
         } else {
-          const row = itemRecord(item,doc.id,rank,state);
+          const row = itemRecord(item,doc.id,rank,state,undefined,blobs);
           if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
           yield row;
         }
@@ -834,7 +837,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
   }
   const emptyShell = value => Array.isArray(value) ? !value.length : object(value) && Object.values(value).every(emptyShell);
-  function metadataEdits(base, doc, before) {
+  function metadataEdits(base, doc, before, state, blobs) {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
     const earlier = new Map();
@@ -890,7 +893,7 @@ globalThis.WaffleFormat2Model = (() => {
       return sameEncodedMember(kind, decodedEarlier.get(id), item) ? {raw, old} : null;
     };
     unchanged.kept = new WeakMap();
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior, unchanged);
+    const rows = memberRecords(values, subdocuments, doc.id, allocate, state, blobs, prior, unchanged);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
       const hit = unchanged.kept.get(row);
@@ -922,7 +925,7 @@ globalThis.WaffleFormat2Model = (() => {
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
   // does not load this model (the folder session retries with whole records).
   const staleTable=()=>new F.FormatError("table-edit-stale","The saved table changed before the cell edit could be applied.");
-  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state} = {}) {
+  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state, blobs} = {}) {
     if (doc && doc.id !== base.header.id || settingsBefore && settingsBefore.id !== base.header.id)
       fail("The edit belongs to a different document.");
     let tail = base.tailOrder;
@@ -974,8 +977,8 @@ globalThis.WaffleFormat2Model = (() => {
         }
         for (const id of previous?.keys() ?? []) removed.add(id);
       }
-      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "");
-      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior);
+      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "") || item.kind === "part" && hasModelPayload(item.model3d);
+      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior, blobs);
       let row = edited;
       if (prior && !previousTable && !base.isOpaque(item.id)) {
         const source = projectedRecord(base, item.id, prior);
@@ -1007,7 +1010,7 @@ globalThis.WaffleFormat2Model = (() => {
         const changed = retainedValue(prior ?? absent, baseline ?? absent, sheet ?? absent);
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
-      const metadata = metadataEdits(base, doc, settingsBefore);
+      const metadata = metadataEdits(base, doc, settingsBefore, state, blobs);
       if (unverified.size) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {
@@ -1264,7 +1267,7 @@ globalThis.WaffleFormat2Model = (() => {
     const metadata = V.encode(extra);
     const settings = {kind: "blockSettings", id: allocate(), value: metadata, size: V.encode(block.size, "points")};
     const items = block.items.map((item, index) => itemRecord(item.id ? item : {...item, id: allocate()},
-      id, order[index], state));
+      id, order[index], state, undefined, blobs));
     const libraryRows = block.library.map(definition => {
       const file = createLibrary(definition, {state, blobs});
       return {kind: "blockLibrary", id: allocate(),
@@ -2188,8 +2191,8 @@ globalThis.WaffleFormat2Model = (() => {
       if (artwork) board.pcbDrawing.importedPourSignature = artwork;
     }
   }
-  function quantizeItemFallback(doc, item, state, board, spellings) {
-    const row = itemRecord(Layers.itemAsWritten(doc, item), doc.id, "a", state);
+  function quantizeItemFallback(doc, item, state, board, spellings, blobs) {
+    const row = itemRecord(Layers.itemAsWritten(doc, item), doc.id, "a", state, undefined, blobs);
     const projected = itemProjection(F.written(row), {nativeAssets: true});
     const back = board ? Layers.read(projected, row.id, spellings) : projected;
     return asRead(item, back);
@@ -2352,19 +2355,19 @@ globalThis.WaffleFormat2Model = (() => {
         const item = live[i];
         if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
         const hasPoint = DIRECT_ITEM_KINDS.has(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
-        if (!DIRECT_ITEM_KINDS.has(item.kind) || Object.hasOwn(item, "at") || F.repaired(item.id) !== item.id) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+        if (!DIRECT_ITEM_KINDS.has(item.kind) || hasModelPayload(item.model3d) || Object.hasOwn(item, "at") || F.repaired(item.id) !== item.id) {
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
           continue;
         }
         const onRes = residual(state, doc.id, item.id, item.kind);
         if (hasPoint && V.quantizePoint(item, onRes) === V.FALLBACK) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
           continue;
         }
         pathBuf.length = 0;
         const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope);
         if (r === V.FALLBACK) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
           continue;
         }
         if (board) {

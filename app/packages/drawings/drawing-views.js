@@ -211,6 +211,8 @@ globalThis.WaffleDrawingViews = (() => {
     return ordered;
   }
 
+  // The parts whose own STEP model is not what is drawn (step-export.js components), for the drawing's notes.
+  const withoutModel = m => m.notes.filter(note => /: the 3D model /.test(note));
   function isometric(project, board, options = {}) {
     const S = globalThis.WaffleSTEP;
     if (!S?.model || !S?.mesh) return null;
@@ -235,7 +237,7 @@ globalThis.WaffleDrawingViews = (() => {
     const tris = paintOrder(faces).map(({p, c}) => ({p: p.map(q => [dot(q, ISO.r), -dot(q, ISO.u)]), c}));
     let box = null;
     for (const t of tris) for (const p of t.p) box = box ? [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])] : [p[0], p[1], p[0], p[1]];
-    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length};
+    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length, notes: withoutModel(m)};
   }
   // Component heights for section views (mm above the board surface), by part ID: generated bodies
   // from the 3D export carry their height; parts with a 3D model use its bounding box.

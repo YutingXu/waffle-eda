@@ -585,6 +585,11 @@ async function test(browser) {
     assert.ok(zip.members.length > 0, "the ZIP has members");
     assert.deepEqual(zip.members, zip.files, "the ZIP holds the build's files");
     assert.match(await tool.locator(".ui-status-text").textContent(), /^Exported /, "the status says it exported");
+    // The separation is that of every gap: one set for a single gap goes.
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { d.panel = {...d.panel, cuts: {"y:0": "vscore"}}; }, undefined, [{doc: d, items: [], fields: ["panel"]}]); });
+    await tool.getByText("V-score", {exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.separation === "vscore");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().panel.cuts), undefined);
   });
 }
 

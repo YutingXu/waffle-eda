@@ -277,9 +277,10 @@ globalThis.WaffleDropUI = (() => {
     if (signal?.aborted) return false;
     const [verb] = VERBS[p.route] ?? ["Continue"], file = p.files?.[0];
     const doc = host()?.doc(), part = p.target.id && doc?.items.find(i => i.id === p.target.id);
-    const shared = part && doc.items.filter(i => i.def === part.def).length;
+    const users = part ? doc.items.filter(i => i.def === part.def) : [], shared = users.length;
+    const replaces = [host()?.defs().get(part?.def)?.footprint, ...users].some(o => o?.bodies3d?.length);
     const body = (p.files ?? []).map(f => K.propRow(p.files.length > 1 ? "" : "File", [f.name, f.kind.toUpperCase(), size(f.size)].filter(Boolean).join(" · ")));
-    body.push(K.propRow("Destination", targetName(p) + (shared > 1 ? " · footprint shared by " + plural(shared, "part") : "")));
+    body.push(K.propRow("Destination", targetName(p) + (shared > 1 ? " · footprint shared by " + plural(shared, "part") : "") + (replaces ? " · replaces its imported 3D bodies" : "")));
     body.push(K.statusLine("Waffle reads the file after you choose " + verb + "."));
     const dialog = G.WaffleShell.dialog({title:verb + " " + (file ? file.kind === "step" ? "STEP model" : "file" : "item") + "?",
       label:"Approve drop", className:"drop-consent", labelWidth:120, body,

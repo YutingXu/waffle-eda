@@ -571,7 +571,7 @@ class FolderTests(unittest.TestCase):
                 self.assertFalse(verified.called)
                 idle_steps = [{"tool": "list_rules"}]
                 service.automation.call("pipeline", {"steps": idle_steps})
-                choose["args"]["text"] = "kicad"
+                choose["args"]["text"] = "eagle"
                 service.automation.call("pipeline", {"steps": [choose, computed]})
                 missing_def = {"id": "check", "tool": "validate_library_def", "args": {"def": {}}}
                 without_models = {"tool": "export_design", "args": {"translator": "step", "options": {
@@ -599,6 +599,138 @@ class FolderTests(unittest.TestCase):
             finally:
                 service.close()
         self.assertEqual(self.authored(root), before)
+
+    def test_jobs_and_checks_read_saved_models(self):
+        root, _, _, _ = self.encoded_step_folder()
+        manifest = root / "Instrument.waffle"
+        outputs = self.temp / "job outputs"
+        outputs.mkdir()
+        step = Path(self.cli(manifest, "export_step", output_root=outputs)["path"]).read_bytes()
+        job = self.cli(manifest, "run_output_job", {"definition": {"name": "3D", "outputs": [{"kind": "step"}]}}, "--allow-write", output_root=outputs)
+        made = Path(next(row["path"] for row in job["files"] if row["path"].endswith(".step"))).read_bytes()
+        self.assertEqual(made.count(b"PRODUCT('Tray'"), step.count(b"PRODUCT('Tray'"))
+        self.assertNotIn("not read from the project", json.dumps(job))
+        from server import Server
+        with patch.dict(os.environ, self.env):
+            service = Server(manifest, output_root=outputs, allow_write=True)
+            try:
+                call = service.automation.call
+                reads = []
+                shapes = service.folder.shapes
+                service.folder.shapes = lambda refs: (reads.extend(refs), shapes(refs))[1]
+                call("run_drc", {})
+                self.assertEqual(reads, [], "no rule measures the parts")
+                rule = {"tool": "propose_rule_change", "args": {"changes": [{"action": "add", "type": "componentHeight", "name": "Low", "set": {"max": 0.5}}]}}
+                # The rule stands in the working copy only, and the check of it reads the files of the board and of U1.
+                found = call("pipeline", {"steps": [rule, {"tool": "run_drc", "args": {"rules": ["componentHeight"]}}]})["steps"][1]["result"]
+                self.assertEqual([(row["type"], row["actual"]) for row in found["items"]], [("componentHeight", 11)])
+                self.assertNotIn("unassessed", found)
+                self.assertEqual(len(reads), 2)
+                # A component keep-out of the saved board bounds the parts too, without a rule. No file is read again, and
+                # the design holds no text of it.
+                board = root / "Instrument.wpcb"
+                area = {"kind": "graphic", "id": "area", "closed": True, "fill": True, "keepout": True, "layer": "Top", "mcadKind": "component",
+                        "mcadZ": [5, None], "order": "k", "points": [[0, 0], [9000000, 0], [9000000, 9000000], [0, 9000000]], "width": 0}
+                board.write_bytes(board.read_bytes() + json.dumps(area, separators=(",", ":")).encode() + b"\n")
+                found = call("run_drc", {})
+                self.assertEqual([row["title"] for row in found["items"] if row["type"] == "componentArea"], ["U1 is in a component keep-out that starts 5 mm above the board"])
+                self.assertEqual(len(reads), 2)
+                # A release checks each board. A second one has a model of its own, and the plan waits for both.
+                other = [json.loads(line) for line in board.read_bytes().splitlines()]
+                first, tray = other[0]["id"], (ROOT / "tests/fixtures/mcad/tray.step").read_bytes()
+                own = {"byteLength": len(tray), "mediaType": "model/step", "sha256": digest(tray)}
+                for row in other:
+                    row["id"] = row["id"].replace(first, "second") if first in row["id"] else "second-" + row["id"]
+                    if row["kind"] == "modelAlias" and "model" in row["value"]:
+                        row["value"]["model"] = own
+                other[1:] = sorted(other[1:], key=lambda row: row["id"])
+                (root / "Second.wpcb").write_bytes(b"".join(json.dumps(row, separators=(",", ":")).encode() + b"\n" for row in other))
+                with manifest.open("ab") as file:
+                    file.write(json.dumps({"kind": "document", "id": "second", "docKind": "pcb", "name": "Second", "order": "x", "path": "Second.wpcb"},
+                                          separators=(",", ":")).encode() + b"\n")
+                self.assertFalse(service.automation.loaded_models)
+            finally:
+                service.close()
+        plan = self.cli(manifest, "release", {"definition": {"name": "Notes", "outputs": [{"kind": "bom"}]}, "date": "2026-01-02T00:00:00Z"},
+                        "--allow-write", output_root=outputs)
+        self.assertIn("checks", plan)
+        self.assertNotIn("modelsWanted", plan)
+
+    def test_transplant_brings_saved_models_along(self):
+        root, vendor, utf8, _ = self.encoded_step_folder()
+        source = {"source_project": str(root / "Instrument.waffle"), "components": ["U1"]}
+        place = {"at": [20, 20], "verify": False, "mode": "write"}
+
+        def target(name):
+            return shutil.copytree(ROOT / "tests/fixtures/mcad/native", self.temp / name) / "Board.waffle"
+
+        def models(manifest):  # what the saved project holds, read back in full
+            self.cli(manifest, "project_summary", access="--read-only")
+            return sorted(gzip.decompress(p.read_bytes()) for p in (manifest.parent / "models").glob("*"))
+
+        def session(manifest):
+            return MCP(manifest, self.env, "--allow-write", ("--workspace-root", str(self.temp)))
+
+        # From another saved project, by the block's id, from its file, or in one call.
+        with session(target("by id")) as client:
+            taken = client.tool("extract_layout_block", {**source, "save_file": True, "inline": True})
+            made = client.tool("transplant_layout_block", {"block_id": taken["block_id"], **place})
+            self.assertNotIn("models_left_behind", made["untrusted_design_text"])
+            self.assertNotIn("stepText", json.dumps(taken["block"]))
+        self.assertEqual(models(self.temp / "by id/Board.waffle"), sorted([vendor, utf8]))
+        with session(target("in one call")) as client:
+            client.tool("transplant_layout_block", {"source": source, **place})
+        self.assertEqual(models(self.temp / "in one call/Board.waffle"), sorted([vendor, utf8]))
+        # A file that is gone from there is named, and the project that takes the part does not refer to it.
+        gone = next(p for p in (root / "models").glob("*") if gzip.decompress(p.read_bytes()) == utf8)
+        with session(target("one gone")) as client:
+            block = client.tool("extract_layout_block", source)["block_id"]
+            gone.unlink()
+            made = client.tool("transplant_layout_block", {"block_id": block, **place})
+            self.assertRegex(made["untrusted_design_text"]["models_left_behind"], "^3D models left behind in the folder")
+            self.assertTrue(any("models_left_behind" in text for text in made["warnings"]))
+        self.assertEqual(models(self.temp / "one gone/Board.waffle"), [vendor])
+        with session(target("by file")) as client:
+            client.tool("transplant_layout_block", {"block_file": taken["saved_file"]["path"], **place})
+        self.assertEqual(models(self.temp / "by file/Board.waffle"), sorted([vendor, utf8]))
+        # In its own project the part keeps the reference, and no file is read.
+        own = shutil.copytree(self.temp / "by id", self.temp / "own") / "Board.waffle"
+        with session(own) as client:
+            block = client.tool("extract_layout_block", {"components": ["U2"]})["block_id"]
+            client.tool("transplant_layout_block", {"block_id": block, **place, "at": [30, 20]})
+        self.assertEqual(models(own), sorted([vendor, utf8]))
+
+    def test_part_level_model3d_extracted_to_models_and_enumerated(self):
+        """Part-level item.model3d extracts to models/<sha256>.step.gz on save and is found by _model_slots."""
+        import sys
+        sys.path.insert(0, str(ROOT / "mcp"))
+        from folder_design import _model_slots
+        step = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+        out = subprocess.run(
+            ["node", "-e", """
+            const P = require('./tests/support/app-source-paths.cjs');
+            for (const name of ['model','source-file','sexpr','revisions','translator-provenance','format-2-codec','format-2-units','format-2-values','format-2-model','zip','shared/encoding-crypto/vendor/zipjs-deflate','format-2-models']) require(P.appFile(name + '.js'));
+            const p = Waffle.project('PartModel'), d = p.documents.find(x => x.kind === 'pcb');
+            p.library.push({id: 'd1', name: 'D1', prefix: 'U', footprint: {name: 'F', pads: [], shapes: []}});
+            d.items.push({id: 'p1', kind: 'part', def: 'd1', ref: 'U1', value: '', x: 5, y: 5, angle: 0, layer: 'Top', model3d: {file: 'custom.step', stepText: process.argv[1]}});
+            const saved = WaffleFormat2Model.fromEditor(p);
+            const pcbFile = saved.files.find(x => x.file.header.kind === 'pcb').file;
+            const partRec = Array.from(pcbFile.records()).find(r => r.kind === 'part');
+            const back = WaffleFormat2Model.document(pcbFile, {modelText: ref => new TextDecoder().decode(WaffleFormat2Models.decode(saved.models.find(m => m.ref.sha256 === ref.sha256).bytes, ref))});
+            const backPart = back.items.find(i => i.id === 'p1');
+            console.log(JSON.stringify({hasRef: !!partRec.model3d?.model?.sha256, hasInline: 'stepText' in (partRec.model3d || {}), modelCount: saved.models.length, restored: backPart.model3d?.stepText === process.argv[1], slotRef: partRec.model3d}));
+            """, step],
+            cwd=str(ROOT), capture_output=True, text=True, check=True,
+        )
+        info = json.loads(out.stdout)
+        self.assertTrue(info["hasRef"], info)
+        self.assertFalse(info["hasInline"], info)
+        self.assertEqual(info["modelCount"], 1, info)
+        self.assertTrue(info["restored"], info)
+        proj = {"documents": [{"items": [{"kind": "part", "model3d": info["slotRef"]}]}], "library": []}
+        slots = list(_model_slots(proj))
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0][0][0], info["slotRef"]["model"]["sha256"])
 
     def test_malformed_current_sibling_of_additive_manifest(self):
         fixture = ROOT / "tests/fixtures/format-2/future"
