@@ -4,7 +4,10 @@
 //   (b) boxDrag at rest reuses the exact WebGL base frame and invalidates on view/board/layer/theme/pour/selection/wire change;
 //   (c) props-5k selection: states() has no <= 64 cliff, overlayKey() is O(1) without joining 5,000 IDs,
 //       overlayWorld() batches selection boxes into one stroke with viewport culling, and track edit handles
-//       skip per-segment draw splits past PCB.trackHandleLimit (64) on both GPU and 2D.
+//       skip per-segment draw splits past PCB.trackHandleLimit (64) on both GPU and 2D;
+//   (d) fitZoom pour LOD stability: camera gestures reuse already-uploaded pour fans within chordal tolerance
+//       without repeatedly rebuilding/re-uploading across zoom scales, settle restores exact LOD, deep continuous
+//       zoom-in upgrades cleanly, and pour edits/repours/patches invalidate immediately.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -14,6 +17,11 @@ const {appFile} = require("../support/app-source-paths.cjs");
 require(appFile("model.js"));
 require(appFile("pcb-appearance.js"));
 require(appFile("resolved-geometry-curves.js"));
+require(appFile("shared/encoding-crypto/base64.js"));
+require(appFile("shared/geometry-graphics/geometry.js"));
+require(appFile("shared/geometry-graphics/path-record.js"));
+require(appFile("kernel/geometry/pcb-pours.js"));
+require(appFile("shell/canvas-host/pour-paint.js"));
 
 const gpuCode = fs.readFileSync(process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
 const sceneExport = "{render, damage, stats,";
@@ -92,7 +100,7 @@ function makeCanvas2D(w = 400, h = 300, {isConnected = true, parentNode = {}} = 
   return {canvas, ctx, ctxCalls};
 }
 
-function makeGPUContext() {
+function makeGPUContext({pours = false} = {}) {
   const glCounters = {clears: 0, drawArrays: 0, drawElements: 0, drawInstanced: 0, readPixels: 0};
   const gl = makeMockGL(glCounters);
   const createdCanvases = [];
@@ -111,6 +119,7 @@ function makeGPUContext() {
     },
   };
   let clock = 100, nextTimer = 1;
+  const timers = new Map();
   const world = {
     Waffle, WaffleLayers, WafflePCBAppearance, WaffleGeometryCurves,
     performance: {now: () => (clock += 1)},
@@ -124,12 +133,16 @@ function makeGPUContext() {
     WafflePower: {visible: () => true, efficient: () => true, onChange() {}},
     WebGL2RenderingContext() {},
     document: docObj,
-    setTimeout: () => nextTimer++,
-    clearTimeout() {},
+    setTimeout(fn, ms) { const id = nextTimer++; timers.set(id, {fn, ms}); return id; },
+    clearTimeout(id) { timers.delete(id); },
   };
+  if (pours) {
+    world.WafflePCBPours = WafflePCBPours;
+    world.WafflePourPaint = WafflePourPaint;
+  }
   const sandbox = vm.createContext(world);
   vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, states, overlayKey, overlayWorld, draw, buffer, push,"), sandbox);
-  return {GPU: sandbox.WaffleCanvasGPU, gl, glCounters, docObj, createdCanvases, world};
+  return {GPU: sandbox.WaffleCanvasGPU, gl, glCounters, docObj, createdCanvases, world, timers};
 }
 
 function makeView(doc, defs, docObj, {isConnected = true, parentNode = {}, wires = null} = {}) {
@@ -391,4 +404,129 @@ function makeView(doc, defs, docObj, {isConnected = true, parentNode = {}, wires
   const drawsLarge = glCounters.drawInstanced;
   assert.ok(drawsLarge <= 5, `> 64 selected tracks skip per-segment handle splits (${drawsLarge} instanced draws)`);
   console.log("ok - props-5k states(), overlayKey(), overlayWorld() and track handles scale cleanly");
+}
+
+// ------------------------------------------------------------------ (d) fitZoom pour LOD stability & settle/edit refinement
+{
+  // Build 4 dense curved pour regions (>= 1500 verts each so display LOD applies across levels 7, 6, 5, 4, -1).
+  const makeCurvedPour = (cx, cy, layer, net, phase = 0) => {
+    const outer = Array.from({length: 2000}, (_, i) => {
+      const a = i * Math.PI / 1000, r = 20 + .25 * Math.sin(a * 11 + phase);
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    });
+    const hole = [[cx - 5, cy - 5], [cx + 5, cy - 5], [cx + 5, cy + 5], [cx - 5, cy + 5]];
+    return WafflePCBPours.region([outer, hole], layer, net);
+  };
+  const regions = [
+    makeCurvedPour(40, 40, "Top", "GND"),
+    makeCurvedPour(60, 40, "Top", "VCC"),
+    makeCurvedPour(40, 60, "Bottom", "GND"),
+    makeCurvedPour(60, 60, "Bottom", "VCC"),
+  ];
+  // Pre-build display LOD levels 7, 6, 5, 4 synchronously through WafflePourPaint's real idle queue.
+  const idleJobs = [];
+  const prevIdle = globalThis.WaffleIdle;
+  globalThis.WaffleIdle = {idle(fn) { idleJobs.push(fn); return idleJobs.length; }, cancel() {}};
+  try {
+    for (const scale of [1.946, 2.857, 4.195, 9.041]) {
+      for (const r of regions) WafflePourPaint.lodRingsAt(r, scale);
+    }
+    let guard = 0;
+    while (idleJobs.length && guard++ < 500) {
+      const fn = idleJobs.shift();
+      fn({didTimeout: false, timeRemaining: () => 50});
+    }
+    assert.deepEqual(
+      [1.946, 2.857, 4.195, 9.041, 20].map(s => WafflePourPaint.lodRingsAt(regions[0], s)?.level ?? -1),
+      [7, 6, 5, 4, -1],
+      "real display LOD levels 7, 6, 5, 4 and stored (-1) must be built"
+    );
+
+    const {GPU, docObj, timers} = makeGPUContext({pours: true});
+    const doc = {
+      id: "b5", kind: "pcb", outline: [[0, 0], [100, 0], [100, 100], [0, 100]],
+      items: [{id: "v1", kind: "via", layer: "Multi", x: 50, y: 50, diameter: .8, drill: .4}],
+      pcbDrawing: {pours: regions},
+    };
+    const defs = new Map();
+    const I = makeView(doc, defs, docObj);
+    I.pours = regions;
+    const opts = {layer: "Top", layerMode: "all", grid: false, origin: false, showUnrouted: false, reuseBase: true, noReuse: false};
+
+    // 1. Initial exact render at fit scale (1.946 -> level 7): uploads each pour once (4 total).
+    I.setCam([50, 50, 1.946, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, {...opts, noReuse: true}, false), true);
+    const st = GPU.views.get(I);
+    assert.equal(GPU.stats(I).pourUploads, 4, "cold fit render uploads 4 pours once");
+    assert.equal(st.pours.get(regions[0]).level, 7, "fit render uses display level 7");
+    const initialPourBytes = GPU.stats(I).pourBytes;
+
+    // 2. Simulate fitZoom: 8 cycles of zooming in across 4 LOD scales (7 -> 6 -> 5 -> 4) and back out (64 gesture frames).
+    const cycle = [2.857, 4.195, 6.158, 9.041, 6.158, 4.195, 2.857, 1.946];
+    for (let rep = 0; rep < 8; rep++) {
+      for (const scale of cycle) {
+        I.setCam([50, 50, scale, false, 400, 300, 1]);
+        assert.equal(GPU.render(I, doc, defs, opts, true), true);
+      }
+    }
+    const afterFitZoom = GPU.stats(I);
+    assert.equal(afterFitZoom.pourUploads, 4, "oscillating zoom gestures must NOT re-upload unchanged pours (0 extra uploads across 64 frames)");
+    assert.equal(afterFitZoom.pourCacheBytes, 0, "zoom gesture must not bloat pour alternate VRAM");
+    assert.equal(afterFitZoom.pourBytes, initialPourBytes, "pour GPU memory stays flat during zoom gesture");
+
+    // 3. Zooming in and settling at scale = 9.041 (level 4) restores exact LOD once the gesture settles.
+    I.setCam([50, 50, 9.041, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, opts, true), true);
+    assert.equal(GPU.stats(I).pourUploads, 4, "still 0 uploads while gesture is active at 9.041");
+    assert.equal(st.pours.get(regions[0]).level, 7, "keeps level 7 during active gesture");
+    // Exact settle render (gesture = false, as triggered after settleSlices finishes):
+    st.idle = 0; st.settling = false;
+    assert.equal(GPU.render(I, doc, defs, opts, false), true);
+    assert.equal(st.pours.get(regions[0]).level, 4, "settled rest frame upgrades to exact level 4");
+    assert.equal(GPU.stats(I).pourUploads, 8, "settling at level 4 uploads each pour once");
+
+    // 4. Deep continuous zoom-in past gesture chordal error (> 4 px from level 4 -> scale > 125) upgrades mid-gesture
+    //    to stored rings (-1), and subsequent zoom-in and zoom-out gestures perform 0 further uploads.
+    I.setCam([50, 50, 140, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, opts, true), true);
+    assert.equal(st.pours.get(regions[0]).level, -1, "deep continuous zoom-in upgrades to exact stored rings mid-gesture");
+    assert.equal(GPU.stats(I).pourUploads, 12, "deep zoom-in uploads stored rings once");
+    for (const scale of [250, 140, 40, 10, 4, 1.946]) {
+      I.setCam([50, 50, scale, false, 400, 300, 1]);
+      assert.equal(GPU.render(I, doc, defs, opts, true), true);
+    }
+    assert.equal(GPU.stats(I).pourUploads, 12, "zooming further in or back out from stored rings incurs 0 uploads");
+
+    // 5. Editing/repouring a pour invalidates immediately even during an active gesture.
+    const beforeEdit = GPU.stats(I).pourUploads;
+    Object.assign(regions[0], makeCurvedPour(40, 40, "Top", "GND", 1.5));
+    I.cache.rev++;
+    I.setCam([50, 50, 9.041, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, opts, true), true);
+    assert.equal(GPU.stats(I).pourUploads, beforeEdit + 1, "edited pour re-uploads immediately even during a gesture");
+
+    // 6. Full-path zoom gesture on a board with no airwires still defers pour LOD and schedules settle.
+    I.setCam([50, 50, 1.946, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, {...opts, noReuse: true}, false), true);
+    // Force full path on gesture by clearing st.exact (simulating overlayWorld not covering a wide zoom-out).
+    st.exact = null;
+    timers.clear();
+    const beforeFull = GPU.stats(I).pourUploads;
+    I.setCam([50, 50, 9.041, false, 400, 300, 1]);
+    assert.equal(GPU.render(I, doc, defs, opts, true), true);
+    assert.equal(GPU.stats(I).pourUploads, beforeFull, "full-path zoom gesture also defers pour LOD re-upload");
+    assert.equal(st.exact.pourPreview, true, "full-path deferred pour marks exact.pourPreview");
+    assert.equal(GPU.resourceCounters(I).exactCamera, false, "exactCamera stays false while pour LOD is deferred");
+    assert.ok(timers.size > 0, "full-path deferred pour arms the idle settle timer");
+    // Fire settle timer -> settling frame -> finishes preview at exact level 4.
+    for (const {fn} of [...timers.values()]) fn();
+    assert.equal(GPU.render(I, doc, defs, opts, false), true);
+    assert.equal(st.exact.pourPreview, false, "settle clears pourPreview");
+    assert.equal(st.pours.get(regions[1]).level, 4, "settle upgrades full-path deferred pour to exact level 4");
+
+    console.log("ok - fitZoom gesture defers pour LOD churn, upgrades deep zoom/edits, and settles exact");
+  } finally {
+    globalThis.WaffleIdle = prevIdle;
+    WafflePCBPours.release(regions, []);
+  }
 }
