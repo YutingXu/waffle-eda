@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
@@ -631,10 +632,15 @@ globalThis.WaffleInsightsPCB = (() => {
         if ((e.length || 0) > (g.best.length || 0)) g.best = e;
       }
       // The gap of a split is the split itself: a short void next to a crossing of the same track is not reported twice.
-      const crossings = [...groups.values()].filter(g => g.e.kind === "split-crossing");
+      const crossingsByKey = new Map();
+      for (const g of groups.values()) if (g.e.kind === "split-crossing") {
+        const ck = g.e.id + "\0" + g.e.ref;
+        let list = crossingsByKey.get(ck); if (!list) crossingsByKey.set(ck, list = []); list.push(g);
+      }
       for (const g of groups.values()) {
         const e = g.best, kind = e.kind, length = g.length;
-        if ((kind === "void" || kind === "partial") && crossings.some(c => c.e.id === e.id && c.e.ref === e.ref && I().geometry.dist(c.e.at, e.at) <= length / 2 + 1)) continue;
+        const nearCrossings = (kind === "void" || kind === "partial") ? crossingsByKey.get(e.id + "\0" + e.ref) : null;
+        if (nearCrossings && nearCrossings.some(c => I().geometry.dist(c.e.at, e.at) <= length / 2 + 1)) continue;
         if ((kind === "void") && length < s.minVoid) continue;
         if (kind === "partial" && length < s.minPartial) continue;
         const message = kind === "void" ? say("insights.return.void", {net, length: mm(length), ref: layerName(e.ref)})
@@ -697,11 +703,11 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- stubs on high-speed nets
-  // The track of `tracks` that q lies on the interior of a segment of (a T), not at its ends, on b's
-  // layer. Nearly every segment is nowhere near q, and its box says so: only the few that pass are
-  // measured. A plain function with indexed loops, so a net of thousands of segments makes no garbage.
+  // The first track of `tracks` (in document order) that q lies on the interior of a segment of (a T),
+  // not at its ends, on b's layer. Larger nets use a per-layer spatial index (WaffleSpatial preserves
+  // insertion order, so the first matching track is identical to a linear scan).
   const TOUCH = .01;
-  function teeHost(ctx, tracks, b, q) {
+  function teeHostLinear(ctx, tracks, b, q) {
     const x = q[0], y = q[1];
     for (let i = 0; i < tracks.length; i++) {
       const a = tracks[i];
@@ -716,6 +722,16 @@ globalThis.WaffleInsightsPCB = (() => {
     }
     return null;
   }
+  function teeHostIndexed(ctx, layerGrids, b, q) {
+    const g = layerGrids.get(b.layer);
+    if (!g) return null;
+    for (const seg of g.query([q[0] - TOUCH, q[1] - TOUCH, q[0] + TOUCH, q[1] + TOUCH])) {
+      if (seg.track === b) continue;
+      const r = ctx.segDist(q, seg.u, seg.v);
+      if (r.d < TOUCH && r.t > .001 && r.t < .999) return seg.track;
+    }
+    return null;
+  }
   function* stubCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const net of trackNets(ctx, scope?.nets)) {
@@ -725,12 +741,30 @@ globalThis.WaffleInsightsPCB = (() => {
       if (tracks.length < 2) continue;
       const stops = ctx.netItemsOf(net).filter(i => i.kind === "via" || i.kind === "pad").map(i => [i.x, i.y]);
       for (const p of ctx.netPads(net)) stops.push(p.at);
-      const atStop = q => stops.some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05);
+      const stopGrid = stops.length > 16 ? WaffleSpatial.create(stops, p => [p[0], p[1], p[0], p[1]], 1) : null;
+      const atStop = stopGrid
+        ? q => stopGrid.query([q[0] - .05, q[1] - .05, q[0] + .05, q[1] + .05]).some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05)
+        : q => stops.some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05);
+      let layerGrids = null;
+      if (tracks.length > 8) {
+        const byLayer = new Map();
+        for (const tr of tracks) {
+          let list = byLayer.get(tr.layer);
+          if (!list) byLayer.set(tr.layer, list = []);
+          const pts = tr.points;
+          for (let k = 1; k < pts.length; k++) {
+            const u = pts[k - 1], v = pts[k];
+            list.push({track: tr, u, v, box: [Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])]});
+          }
+        }
+        layerGrids = new Map();
+        for (const [layer, segs] of byLayer) if (segs.length) layerGrids.set(layer, WaffleSpatial.create(segs, e => e.box, 2));
+      }
       const len = tr => tr.points.reduce((L, p, k) => k ? L + Math.hypot(p[0] - tr.points[k - 1][0], p[1] - tr.points[k - 1][1]) : 0, 0);
       for (const b of tracks) for (const end of [0, b.points.length - 1]) {
         const q = b.points[end];
         if (atStop(q)) continue;
-        const host = teeHost(ctx, tracks, b, q);
+        const host = layerGrids ? teeHostIndexed(ctx, layerGrids, b, q) : teeHostLinear(ctx, tracks, b, q);
         if (!host) continue;
         const L = len(b);
         if (L < s.length) continue;
@@ -816,6 +850,39 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- decoupling
+  // Exact 2D KD-tree for nearest decoupling capacitor (ties break by original index, matching linear scan).
+  function kdSelect(pts, lo, hi, k, axis) {
+    while (lo < hi) {
+      const p = pts[(lo + hi) >> 1][axis];
+      let i = lo, j = hi;
+      while (i <= j) {
+        while (pts[i][axis] < p) i++;
+        while (pts[j][axis] > p) j--;
+        if (i <= j) { const t = pts[i]; pts[i] = pts[j]; pts[j] = t; i++; j--; }
+      }
+      if (j < k) lo = i;
+      if (k < i) hi = j;
+    }
+  }
+  function kdBuild(pts, lo, hi, depth) {
+    if (lo > hi) return null;
+    const axis = depth & 1, mid = (lo + hi) >> 1;
+    if (lo < hi) kdSelect(pts, lo, hi, mid, axis);
+    return {p: pts[mid], axis, left: kdBuild(pts, lo, mid - 1, depth + 1), right: kdBuild(pts, mid + 1, hi, depth + 1)};
+  }
+  function kdNearest(root, q, dist) {
+    let bestD = Infinity, bestIdx = Infinity, bestC = null;
+    const visit = node => {
+      if (!node) return;
+      const p = node.p, d = dist(q, p.c.pad.at);
+      if (d < bestD || (d === bestD && p.idx < bestIdx)) { bestD = d; bestIdx = p.idx; bestC = p.c; }
+      const diff = q[node.axis] - p[node.axis];
+      visit(diff <= 0 ? node.left : node.right);
+      if (Math.abs(diff) <= bestD) visit(diff <= 0 ? node.right : node.left);
+    };
+    visit(root);
+    return bestC ? {d: bestD, c: bestC} : null;
+  }
   // Per supply net: each IC (U…, IC…, three pads or more) with pins on it, and the capacitors (C…, two
   // pads) between it and a ground. An edit of a part or pad concerns the nets of its pins, as they
   // were and as they are; only those nets' pads are placed.
@@ -837,12 +904,15 @@ globalThis.WaffleInsightsPCB = (() => {
         const [a, b] = all;
         for (const [x, y] of [[a, b], [b, a]]) if (x.net === net && ctx.isGround(y.net)) caps.push({part, pad: x});
       }
-      if (!caps.length) continue;
+      if (!caps.length || !ics.length) continue;
+      const tree = caps.length > 16 && caps.every(c => Number.isFinite(c.pad.at[0]) && Number.isFinite(c.pad.at[1]))
+        ? kdBuild(caps.map((c, idx) => ({0: c.pad.at[0], 1: c.pad.at[1], idx, c})), 0, caps.length - 1, 0) : null;
       for (const {part, pins} of ics) {
         let worst = null;
         for (const pin of pins) {
           let best = null;
-          for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
+          if (tree && Number.isFinite(pin.at[0]) && Number.isFinite(pin.at[1])) best = kdNearest(tree, pin.at, ctx.dist);
+          else for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
           if (best && (!worst || best.d > worst.d)) worst = {...best, pin};
         }
         if (!worst || worst.d <= s.distance) continue;
@@ -899,11 +969,13 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const x of scope?.kept || []) if (x.netPair) seen.add(x.netPair.join("\u0001"));
     for (const n of trackNets(ctx, scope?.nets)) { if (ctx.highSpeed(n)) nets.push(n); if (ctx.due()) yield; }
     if (!nets.length || !(yield* siContext(ctx))) return out;
+    const pairKeys = new Set();
+    for (const p of ctx.pairs) if (p.positive && p.negative) { pairKeys.add(p.positive + "\0" + p.negative); pairKeys.add(p.negative + "\0" + p.positive); }
     for (const net of nets) {
       const r = yield* siNet(ctx, net);
       yield;
       for (const x of r?.crosstalk || []) {
-        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.WaffleRules && ctx.pairs.some(p => (p.positive === net && p.negative === x.aggressor) || (p.negative === net && p.positive === x.aggressor))) continue;
+        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.WaffleRules && pairKeys.has(net + "\0" + x.aggressor)) continue;
         if (x.length < s.length) continue;
         const k = [net, x.aggressor].sort().join("\u0001");
         if (seen.has(k)) continue;

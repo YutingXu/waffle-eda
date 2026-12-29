@@ -256,6 +256,15 @@ globalThis.WaffleInsights = (() => {
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   }
   const LANDS = ["part", "pad"];
+  function invertNetClasses(map) {
+    const by = new Map();
+    for (const [k, v] of Object.entries(map || {})) if (Array.isArray(v)) for (const n of v) {
+      let l = by.get(n);
+      if (!l) by.set(n, l = [k]);
+      else if (l[l.length - 1] !== k) l.push(k);
+    }
+    return by;
+  }
   function context(project, doc, defs, opts = {}) {
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
@@ -385,7 +394,7 @@ globalThis.WaffleInsights = (() => {
     // (opts.ruleFacts: what an earlier pass read of them, kept where they cannot have moved since; see update)
     const ruleFact = (name, f) => lazyProp(ctx, name, () => { const R = opts.ruleFacts; if (R && Object.hasOwn(R, name)) return R[name]; const v = f(); if (R) R[name] = v; return v; });
     ruleFact("netClassMap", () => { try { return G.WaffleRules?.netClasses ? G.WaffleRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
-    ctx.netClassesOf = net => { const out = []; for (const [k, v] of Object.entries(ctx.netClassMap || {})) if (Array.isArray(v) && v.includes(net)) out.push(k); return out; };
+    ruleFact("netClassesByNet", () => invertNetClasses(ctx.netClassMap)); ctx.netClassesOf = net => (ctx.netClassesByNet.get(net) || []).slice();
     ruleFact("pairs", () => { try { return G.WaffleRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
     ruleFact("pairNets", () => { const s = new Set(); for (const p of ctx.pairs) { if (p.positive) s.add(p.positive); if (p.negative) s.add(p.negative); } return s; });
     // A net routed as high speed: a differential pair member, a high-speed net class, an impedance

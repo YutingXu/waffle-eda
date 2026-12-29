@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -77,25 +78,14 @@ globalThis.WaffleDFM = (() => {
     for (const [p, q] of a.edges) for (const [r, s] of b.edges) { d = Math.min(d, segSeg(p, q, r, s)); if (d <= a.r + b.r) return 0; }
     return Math.max(0, d - a.r - b.r);
   }
-  // Build the uniform grid only when a pair check requests its first neighbourhood.
+  // Build a multi-level spatial index only when a pair check requests its first neighbourhood.
   function grid(features, cell) {
-    const key = (x, y) => x + "," + y;
-    let map = null;
-    function build() {
-      map = new Map();
-      for (const f of features) {
-        const x0 = Math.floor(f.box[0] / cell), y0 = Math.floor(f.box[1] / cell), x1 = Math.floor(f.box[2] / cell), y1 = Math.floor(f.box[3] / cell);
-        if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) { (map.get("big") || map.set("big", []).get("big")).push(f); continue; }
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = key(x, y); (map.get(k) || map.set(k, []).get(k)).push(f); }
-      }
-    }
+    let index = null;
     return {
       near(box, reach) {
-        if (!map) build();
-        const out = new Set(map.get("big") || []);
-        const x0 = Math.floor((box[0] - reach) / cell), y0 = Math.floor((box[1] - reach) / cell), x1 = Math.floor((box[2] + reach) / cell), y1 = Math.floor((box[3] + reach) / cell);
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) for (const f of map.get(key(x, y)) || []) out.add(f);
-        return out;
+        if (!box || !Number.isFinite(reach) || !box.every(Number.isFinite)) return [];
+        if (!index) index = WaffleSpatial.create(features, f => f.box, cell);
+        return index.query([box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]);
       }
     };
   }
@@ -352,9 +342,9 @@ globalThis.WaffleDFM = (() => {
     if (want.has("acid")) { acidTraps(F, L, add); yield; }
     if (want.has("sliver")) { slivers(doc, L, add, notes); yield; }
     if (want.has("ring")) ringChecks(F, L, add);
-    const copperGrid = grid(F.copper, 2);
+    const copperGrid = grid(F.copper, 2), edgeGrid = edges.length > 16 ? grid(edges, 4) : null;
     yield* next("Holes");
-    if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, want);
+    if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, edgeGrid, want);
     yield* next("Solder mask and silkscreen");
     const plotted = !MASK_CHECKS.some(c => want.has(c)) || !F.openings.length ? null : o.maskPolicies ? {policies: o.maskPolicies, notes: []} : o.inputs?.mask ?? maskInputs(o.project, doc);
     if (plotted) notes.push(...plotted.notes);
@@ -365,7 +355,7 @@ globalThis.WaffleDFM = (() => {
         const openings = maskFeatures(candidates, policy, rules?.defaultExpansion);
         const openGrid = grid(openings, 2);
         const report = policy.outputs ? (check, level, text, id, at, extra) => add(check, level, text, id, at, {...extra, outputs: policy.outputs}) : add;
-        if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, edges, want);
+        if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, edges, edgeGrid, want);
         yield;
         if (want.has("silkPad")) silkOverPads(F.silk, L, report, openGrid, policy.silk);
       }
@@ -520,7 +510,7 @@ globalThis.WaffleDFM = (() => {
     const d = h.r - extent - c.r;
     return d > 0 ? d : null;
   }
-  function drills(F, L, add, copperGrid, edges, want) {
+  function drills(F, L, add, copperGrid, edges, edgeGrid, want) {
     const reach = Math.max(L.viaToTrack || 0, L.pthToTrack || 0, L.npthToTrack || 0, L.innerViaToCopper || 0, L.innerPthToCopper || 0);
     const holeF = h => feat(h, h.core || [h.at], h.d / 2);
     for (const h of F.holes) {
@@ -540,7 +530,7 @@ globalThis.WaffleDFM = (() => {
       }
       if (want.has("drillEdge") && edges.length && L.holeToEdge > 0) {
         let g = Infinity;
-        for (const e of edges) if (boxGap(hf.box, e.box) < L.holeToEdge) g = Math.min(g, gap(hf, e));
+        for (const e of edgeGrid ? edgeGrid.near(hf.box, L.holeToEdge) : edges) if (boxGap(hf.box, e.box) < L.holeToEdge) g = Math.min(g, gap(hf, e));
         if (g + EPS < L.holeToEdge) add("drillEdge", "warning", [h.label + ": hole edge ", g, " from the board edge (minimum ", L.holeToEdge, ")."], h.id, h.at, A().about(h));
       }
     }
@@ -553,7 +543,7 @@ globalThis.WaffleDFM = (() => {
       }
     }
   }
-  function mask(openings, L, add, openGrid, copperGrid, edges, want) {
+  function mask(openings, L, add, openGrid, copperGrid, edges, edgeGrid, want) {
     if (want.has("maskWeb") && L.maskWeb > 0) {
       const done = new Set(), own = o => o.own + A().inFootprint(o); // (pads of one number are apart)
       for (const o of openings) {
@@ -569,7 +559,7 @@ globalThis.WaffleDFM = (() => {
     }
     if (want.has("maskSliver") && L.maskWeb > 0 && edges.length) for (const o of openings) {
       let d = Infinity;
-      for (const e of edges) if (boxGap(o.box, e.box) < L.maskWeb) d = Math.min(d, gap(o, e));
+      for (const e of edgeGrid ? edgeGrid.near(o.box, L.maskWeb) : edges) if (boxGap(o.box, e.box) < L.maskWeb) d = Math.min(d, gap(o, e));
       if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", ["Mask sliver ", d, " between " + o.label + " and the board edge on the " + o.side + " (minimum ", L.maskWeb, ")." + openedBy(o)], o.id, o.at, {...A().about(o), maskSide: o.side, actual: d, required: L.maskWeb});
     }
     if (want.has("maskTrace") && L.maskToTrace > 0) for (const o of openings) {
@@ -600,16 +590,34 @@ globalThis.WaffleDFM = (() => {
   // Routed cutouts narrower than the minimum non-plated slot.
   function slots(cutouts, L, add) {
     if (!(L.npthSlotMin > 0)) return;
+    const limit = L.npthSlotMin;
     for (const ring of cutouts) {
       let w = Infinity;
       const n = ring.length;
-      for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
-        if (i === 0 && j === n - 1) continue;
-        const d = segSeg(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n]);
-        if (d < w) w = d;
+      if (n <= 32) {
+        for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const d = segSeg(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n]);
+          if (d < w) w = d;
+        }
+      } else {
+        const ringEdges = new Array(n);
+        for (let i = 0; i < n; i++) {
+          const a = ring[i], b = ring[(i + 1) % n];
+          ringEdges[i] = {i, a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]};
+        }
+        const index = WaffleSpatial.create(ringEdges, e => e.box, Math.max(limit, 1));
+        for (let i = 0; i < n; i++) {
+          const e = ringEdges[i], r = Math.min(w, limit);
+          for (const o of index.query([e.box[0] - r, e.box[1] - r, e.box[2] + r, e.box[3] + r])) {
+            if (o.i <= i + 1 || (i === 0 && o.i === n - 1)) continue;
+            const d = segSeg(e.a, e.b, o.a, o.b);
+            if (d < w) w = d;
+          }
+        }
       }
       if (n === 4) { const a = dist(ring[0], ring[1]), b = dist(ring[1], ring[2]); w = Math.min(w, a, b); }
-      if (w + EPS < L.npthSlotMin) add("slot", "error", ["Board cutout ", w, " wide is below the ", L.npthSlotMin, " minimum unplated slot."], null, ring[0]);
+      if (w + EPS < limit) add("slot", "error", ["Board cutout ", w, " wide is below the ", limit, " minimum unplated slot."], null, ring[0]);
     }
   }
   function thermals(doc, defs, L, add, notes, errors, o) {

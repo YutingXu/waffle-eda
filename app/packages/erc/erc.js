@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Compile Project / Electrical Rules Check. Checks every schematic sheet in the
 // project; erc-ui.js (WaffleERCUI) shows the result in Messages and edits the options. Its settings are the ERC rules of the project rule book
 // (project-rules.js, project.rules): the unscoped erc<Check> rules set each check's report mode,
@@ -211,6 +212,71 @@ globalThis.WaffleERC = (() => {
   }
   const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
   const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
+  const WIRE_TOL = 0.00011;
+  // Find every coordinate in `coords` lying within WIRE_TOL of a wire segment, joining it to the wire
+  // and recording `touches`. Horizontal and vertical segments binary-search sorted row/column buckets;
+  // diagonal segments query a lazy WaffleSpatial index over `coords`.
+  function joinWireSegments(wires, coords, join, touches) {
+    const rows = new Map(), cols = new Map(), sortedRows = new Set(), sortedCols = new Set();
+    for (const [k, p] of coords) { pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]); }
+    let coordGrid = null;
+    const lower = (arr, axis, target) => {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid][1][axis] < target) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const touch = (k, j, wid) => { join(k, j); let s = touches.get(j); if (!s) touches.set(j, s = new Set()); s.add(wid); };
+    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
+      const a = w.points[n - 1], b = w.points[n];
+      if (a[1] === b[1]) {
+        const key = Math.round(a[1] * 10000), arr = rows.get(key);
+        if (!arr) continue;
+        const lo = Math.min(a[0], b[0]) - WIRE_TOL, hi = Math.max(a[0], b[0]) + WIRE_TOL;
+        if (arr.length > 16) {
+          if (!sortedRows.has(key)) { arr.sort((u, v) => u[1][0] - v[1][0]); sortedRows.add(key); }
+          for (let i = lower(arr, 0, lo); i < arr.length && arr[i][1][0] <= hi; i++) {
+            const [j, p] = arr[i];
+            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+          }
+        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      } else if (a[0] === b[0]) {
+        const key = Math.round(a[0] * 10000), arr = cols.get(key);
+        if (!arr) continue;
+        const lo = Math.min(a[1], b[1]) - WIRE_TOL, hi = Math.max(a[1], b[1]) + WIRE_TOL;
+        if (arr.length > 16) {
+          if (!sortedCols.has(key)) { arr.sort((u, v) => u[1][1] - v[1][1]); sortedCols.add(key); }
+          for (let i = lower(arr, 1, lo); i < arr.length && arr[i][1][1] <= hi; i++) {
+            const [j, p] = arr[i];
+            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+          }
+        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      } else {
+        coordGrid ??= WaffleSpatial.create([...coords], ([, p]) => [p[0], p[1], p[0], p[1]], 4);
+        const x0 = Math.min(a[0], b[0]) - WIRE_TOL, y0 = Math.min(a[1], b[1]) - WIRE_TOL;
+        const x1 = Math.max(a[0], b[0]) + WIRE_TOL, y1 = Math.max(a[1], b[1]) + WIRE_TOL;
+        for (const [j, p] of coordGrid.query([x0, y0, x1, y1])) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      }
+    }
+  }
+  function busMatcher(busList) {
+    if (busList.length <= 8) return pt => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
+    const segs = [];
+    for (const b of busList) for (let n = 1; n < b.points.length; n++) {
+      const u = b.points[n - 1], v = b.points[n];
+      segs.push({u, v, box: [Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])]});
+    }
+    const g = WaffleSpatial.create(segs, s => s.box, 4);
+    return pt => g.query([pt[0] - 1e-4, pt[1] - 1e-4, pt[0] + 1e-4, pt[1] + 1e-4]).some(s => A.nearSegment(pt, s.u, s.v) < 1e-4);
+  }
+  function busEntriesNear(busEntries, entryGrid, buses) {
+    if (!entryGrid) return busEntries;
+    const near = new Set();
+    for (const b of buses) for (let n = 1; n < b.points.length; n++) {
+      const u = b.points[n - 1], v = b.points[n];
+      for (const be of entryGrid.query([Math.min(u[0], v[0]) - 1e-4, Math.min(u[1], v[1]) - 1e-4, Math.max(u[0], v[0]) + 1e-4, Math.max(u[1], v[1]) + 1e-4])) near.add(be);
+    }
+    return near;
+  }
   function graph(doc, defs) {
     const parent = new Map(), coords = new Map(), contacts = [], names = [], wires = [], labels = [], junctions = new Map(), noErc = new Set();
     const noErcRules = new Map();
@@ -276,17 +342,7 @@ globalThis.WaffleERC = (() => {
         if (list === null) noErc.add(k);
       }
     }
-    const rows = new Map(), cols = new Map();
-    for (const [k, p] of coords) {pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]);}
-    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
-      const a = w.points[n - 1], b = w.points[n];
-      const candidates = a[1] === b[1] ? rows.get(Math.round(a[1] * 10000)) : a[0] === b[0] ? cols.get(Math.round(a[0] * 10000)) : coords;
-      for (const [j, p] of candidates || []) if (A.nearSegment(p, a, b) < 0.00011) {
-        join(k, j);
-        if (!touches.has(j)) touches.set(j, new Set());
-        touches.get(j).add(w.id);
-      }
-    }
+    joinWireSegments(wires, coords, join, touches);
     // Signal harness local connections and implicit hidden power pins match Waffle.connectivity.
     const harnessNets = globalThis.WaffleSchHarness?.harnessNetworks?.(doc, {masked});
     const harnessBind = globalThis.WaffleSchHarness?.bindLocal?.(harnessNets, {node, parent, join});
@@ -674,7 +730,6 @@ globalThis.WaffleERC = (() => {
     yield "hierarchy";
     // Buses: widths, malformed syntax, out-of-range slices, and invalid bus-entry taps.
     const S = SO(), busBase = n => String(n || "").trim().replace(/[[{].*$/, "");
-    const onBusSeg = (pt, busList) => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
     if (S?.busNetworks) for (const doc of sheets) {
       const g = graphByDoc.get(doc.id), masked = g.masked;
       const badBus = (name, item, at, msg) => !g.suppresses(A.pointKey(at), "busSlice") && report("busSlice", doc, msg, item, at, {sig:"malformed:" + name});
@@ -686,6 +741,7 @@ globalThis.WaffleERC = (() => {
       }
       const labelsByPhys = g.busEntries.length ? new Map() : null;
       if (labelsByPhys) for (const l of g.labels) if (l.type === "label") { const phys = g.physicalOf(l.key); if (phys) pushMap(labelsByPhys, phys, l); }
+      const entryGrid = g.busEntries.length > 8 ? WaffleSpatial.create(g.busEntries, be => [Math.min(be.a[0], be.b[0]), Math.min(be.a[1], be.b[1]), Math.max(be.a[0], be.b[0]), Math.max(be.a[1], be.b[1])], 4) : null;
       for (const net of S.busNetworks(doc)) {
         const names = [...new Map(net.names.filter(n => !masked?.has(n.item?.id) && !S.repeatEntry(n.name)).map(n => [n.name, n])).values()];
         const ranges = names.map(n => ({n, r:S.busRange?.(n.name) || null}));
@@ -711,9 +767,10 @@ globalThis.WaffleERC = (() => {
         // Bus-entry wire tap validation: a wire tapped off a named bus must carry a member of that bus.
         if (names.length && labelsByPhys?.size) {
           const allowed = new Set(names.flatMap(n => S.busMembers(n.name))), busListText = list(names.map(n => n.name), 4), reportedTaps = new Set();
-          for (const be of g.busEntries) {
-            const aOn = onBusSeg(be.a, net.buses);
-            if (aOn === onBusSeg(be.b, net.buses)) continue;
+          const onNetBus = busMatcher(net.buses);
+          for (const be of busEntriesNear(g.busEntries, entryGrid, net.buses)) {
+            const aOn = onNetBus(be.a);
+            if (aOn === onNetBus(be.b)) continue;
             const tapPhys = g.physicalOf(A.pointKey(aOn ? be.b : be.a));
             for (const l of tapPhys && labelsByPhys.get(tapPhys) || []) {
               const lname = String(l.item.text || "").trim(), rk = l.item.id + "|" + lname;
@@ -729,9 +786,11 @@ globalThis.WaffleERC = (() => {
         if (!child) continue;
         const childMasked = maskedByDoc.get(child.id);
         const ports = child.items.filter(i => !childMasked?.has(i.id) && isPortItem(i) && S.isBus(i.text));
+        const portExact = new Set(ports.map(p => p.text.trim())), portByBase = new Map();
+        for (const p of ports) { const b = busBase(p.text); if (!portByBase.has(b)) portByBase.set(b, p); }
         for (const e of sym.entries || []) {
-          if (!S.isBus(e.name) || ports.some(p => p.text.trim() === e.name.trim())) continue;
-          const port = ports.find(p => busBase(p.text) === busBase(e.name));
+          if (!S.isBus(e.name) || portExact.has(e.name.trim())) continue;
+          const port = portByBase.get(busBase(e.name));
           if (!port) continue;
           const at = S.entryPoint(sym, e);
           if (S.busWidth(port.text) !== S.busWidth(e.name))
@@ -814,10 +873,11 @@ globalThis.WaffleERC = (() => {
         report("multipleNames", doc, "Net has multiple names: " + list([...net.names], 6), second?.item || net.sources[0]?.item, undefined, {sig:"names:" + [...net.names].sort().join(","), net:net.name});
       }
       // Unconnected parent sheet entries.
+      const onSheetBus = g.entryContacts.length ? busMatcher(g.buses) : null;
       for (const ec of g.entryContacts) {
         const k = ec.key;
         if (g.suppresses(k, "unconnectedSheetEntry")) continue;
-        const attached = g.pinsAt.get(k) || g.labelsAt.get(k) || g.vertexAt.get(k) || (g.touches.get(k)?.size > 0) || g.busEnds.has(k) || onBusSeg(ec.at, g.buses) || g.attachedHarnessEntries?.has(ec.entry);
+        const attached = g.pinsAt.get(k) || g.labelsAt.get(k) || g.vertexAt.get(k) || (g.touches.get(k)?.size > 0) || g.busEnds.has(k) || onSheetBus(ec.at) || g.attachedHarnessEntries?.has(ec.entry);
         if (!attached) report("unconnectedSheetEntry", doc, "Sheet entry " + ec.name + " on " + (ec.i.name || "sheet symbol") + " is not connected on " + doc.name, ec.i, ec.at, {sig:"unconnEntry:" + (ec.entry.id || ec.name)});
       }
       // Off-grid electrical objects.
