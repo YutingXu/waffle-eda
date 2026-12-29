@@ -10,7 +10,7 @@ const definitions=p=>new Map(p.library.map(d=>[d.id,d]));
 let defs=definitions(project);
 const host={project:()=>project,doc:()=>active,defs:()=>defs,drag:()=>dragged,revision:()=>revision,
   registerAction(){},on(){},addRenderer(){}};
-globalThis.WaffleNavHost=host; X.attach(host);
+globalThis.WaffleNavHost=host; WaffleKernelHost.provide("editor", host); X.attach(host);
 const ids=project.documents.filter(d=>d.kind==="schematic").map(d=>d.id);
 const sheet=id=>project.documents.find(d=>d.id===id);
 function edit(fn,hint) {const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); J.record(project,hint); revision++; defs=definitions(project);}

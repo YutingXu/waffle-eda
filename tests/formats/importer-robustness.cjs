@@ -15,17 +15,26 @@ async function regressions() {
   assert.deepEqual(drill.warnings, ["T1 has no defined diameter"]);
   assert.equal(drill.slots.length, 0);
   assert.deepEqual(drill.hits.map(h => [h.x, h.y, h.d]), [[3, 4, 0.8]]);
-  const text = sample("mcad/tray.step"), {cached} = WaffleSTEPImport, {load} = WaffleSTEPJobs;
+  const text = sample("mcad/tray.step"), {cached, cachedAsset} = WaffleSTEPImport, {load, loadAsset} = WaffleSTEPJobs;
   const first = load(text);
   assert.strictEqual(load(text), first);
   assert.ok((await first).parts.length);
   const empty = "ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;", old = await load(empty);
   assert.strictEqual(cached(empty), old);
+  // More than 64 results stay while they are small; beyond 128 MB the oldest go.
   for (let i = 1; i <= 64; i++) await load(empty + " ".repeat(i));
+  assert.strictEqual(cached(empty), old);
+  for (let i = 1; i <= 64; i++) await load(empty + " ".repeat(2200000 + i));
   assert.equal(cached(empty), null);
   assert.notEqual(await load(empty), old, "a model that left the cache is read again");
   assert.match((await load(null)).error, /not text/);
   assert.equal(cached(null), null);
+  // Bodies stored with a project are kept the same way, by size. One that is read twice at once counts once.
+  const body = n => ({stepText: empty + " ".repeat(30000000 + n)}), twice = body(0), once = body(1), loadAll = assets => Promise.all(assets.map(a => loadAsset(a)));
+  await loadAll([twice, twice, twice, twice]); await loadAll([once]);
+  assert.ok(cachedAsset(twice) && cachedAsset(once), "60 MB are kept");
+  for (let n = 2; n < 5; n++) await loadAll([body(n)]);
+  assert.equal(cachedAsset(twice), null, "150 MB are not"); assert.ok(cachedAsset(once));
   assert.equal(background.started.length, 1, "one worker, kept from model to model");
   const {ensure} = WaffleSTEPImport, lost = text + "\n", a = load(lost);
   for (const n of [1, 2]) { while (!background.started[n - 1]?.asked.length) await null; background.started[n - 1].onerror({}); }

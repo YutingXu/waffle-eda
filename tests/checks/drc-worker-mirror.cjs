@@ -39,7 +39,7 @@ async function queue() {
     forget(doc) { encCache.delete(doc); }
   };
   try {
-    for (const file of ["kernel/journal/fixed-journal.js", "kernel/model/packed-board.js", "kernel/model/layers.js", "packages/pcb-pours/live-pour-worker.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
+    for (const file of ["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", "kernel/model/packed-board.js", "kernel/model/layers.js", "packages/pcb-pours/live-pour-worker.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
     const send = data => G.onmessage({data});
     const row = (id, width = 1) => ({id, kind:"track", width});
     const version = {seq:0, floor:1, outer:7, meanders:2, project:3, parameters:4, library:5, pours:6, others:"0,0"};
@@ -338,9 +338,109 @@ async function enclosureCancelEndToEnd() {
   } finally { Object.assign(G, saved); }
 }
 
+// Issue #727: real client + real worker bundle part-nudge Net Antennae parity when part pads omit pinNets or inherit footprint pad.net.
+async function antennaePartNudgeWorker() {
+  const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs"));
+  const {thread} = require("../support/packed-mirror.cjs");
+  const G = globalThis, savedDoc = G.document, savedJournal = G.WaffleJournal;
+  delete G.WaffleJournal;
+  new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
+  for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "journal.js", "undo-store.js", "finding-table.js", "live-pour-client.js"])
+    require(appFileFrom(app, file));
+  require(resolve(app, "drc-worker-source.js"));
+  const U = WaffleUndoStore, J = WaffleJournal;
+  G.document = {baseURI: "https://waffle.test/app/index.html"};
+  const workers = [], sent = [];
+  const port = () => {
+    const worker = thread(`
+      const {parentPort,workerData} = require("node:worker_threads");
+      globalThis.postMessage = msg => parentPort.postMessage(msg);
+      new Function("require","module",workerData)();
+      parentPort.on("message",data => globalThis.onmessage({data}));
+    `, {later: true, workerData: WaffleDRCWorkerSource});
+    workers.push(worker);
+    const p = {postMessage(data) { sent.push(data.type); worker.postMessage(data); }, terminate: () => worker.terminate()};
+    worker.on("message", data => p.onmessage?.({data}));
+    worker.on("error", error => p.onerror?.(error));
+    return p;
+  };
+  const ant = r => (r.violations || []).filter(v => v.type === "netAntennae").map(v => JSON.stringify([v.id, v.end, v.at, v.title])).sort();
+  const ask = (client, doc, defs, project) => {
+    const version = J.documentVersions(doc, project, true);
+    const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
+    return client.check(doc, defs, project, J, () => true, {operation: "online", version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30});
+  };
+  try {
+    const conn = {
+      id: "conn4-w", name: "CONN4", pins: [],
+      footprint: {
+        name: "CONN4", courtyard: [-1, -1, 9, 1], shapes: [],
+        pads: [
+          {number: "1", x: 0, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+          {number: "2", x: 2.54, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+          {number: "3", x: 5.08, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+          {number: "4", x: 7.62, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top", net: "SHIELD"}
+        ]
+      }
+    };
+    for (const large of [false, true]) {
+      const project = Waffle.project("Ant727Worker"), doc = project.documents.find(d => d.kind === "pcb");
+      doc.outline = [[0, 0], [80, 0], [80, 60], [0, 60]];
+      project.library.push(conn);
+      const defs = new Map(project.library.map(d => [d.id, d]));
+      if (large) {
+        for (let k = 0; k < 70; k++) {
+          doc.items.push(
+            {id: "vg" + k, kind: "via", x: 5 + k * .9, y: 50, diameter: .5, drill: .25, layer: "Multi", net: "GND"},
+            {id: "vu" + k, kind: "via", x: 5 + k * .9, y: 52, diameter: .5, drill: .25, layer: "Multi", net: ""},
+            {id: "vs" + k, kind: "via", x: 5 + k * .9, y: 54, diameter: .5, drill: .25, layer: "Multi", net: "SHIELD"}
+          );
+        }
+      }
+      const part = {id: "j1", kind: "part", def: "conn4-w", ref: "J1", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "VCC"}};
+      doc.items.push(
+        part,
+        {id: "pu", kind: "pad", layer: "Top", number: "1", net: "", x: 26.08, y: 30, w: 1, h: 1, shape: "rect"},
+        {id: "ps", kind: "pad", layer: "Top", number: "1", net: "SHIELD", x: 28.62, y: 30, w: 1, h: 1, shape: "rect"},
+        {id: "tu", kind: "track", layer: "Top", width: .25, net: "", points: [[26.08, 20], [26.08, 30]]},
+        {id: "ts", kind: "track", layer: "Top", width: .25, net: "SHIELD", points: [[28.62, 20], [28.62, 30]]}
+      );
+      WaffleSignals.attach(project);
+      const H = [], F = [];
+      U.reset(); U.mark(project); J.touch(project); J.sync(project);
+      const persistent = WaffleLivePourClient.create(port);
+      const freshAnt = async () => { const c = WaffleLivePourClient.create(port); try { return ant(await ask(c, doc, defs, project)); } finally { c.close(); } };
+      try {
+        const init = await ask(persistent, doc, defs, project);
+        assert.equal(ant(init).length, 2, "large=" + large + ": two stubs initially");
+        assert.deepEqual(ant(init), await freshAnt(), "large=" + large + ": initial parity");
+        sent.length = 0;
+        U.checkpoint(H, F, U.mark(project)); part.x += 1; J.record(project);
+        const nudged = await ask(persistent, doc, defs, project);
+        assert.ok(!sent.includes("reset"), "large=" + large + ": nudge used delta transport");
+        assert.equal(nudged.mode, "incremental", "large=" + large + ": online DRC stayed incremental");
+        assert.deepEqual(ant(nudged), [], "large=" + large + ": both Net Antennae cleared after nudge");
+        assert.deepEqual(ant(nudged), await freshAnt(), "large=" + large + ": parity after nudge");
+        sent.length = 0;
+        assert.ok(U.jump(H, F, U.mark(project), -1));
+        const undone = await ask(persistent, doc, defs, project);
+        assert.ok(!sent.includes("reset"), "large=" + large + ": undo used delta transport");
+        assert.equal(ant(undone).length, 2, "large=" + large + ": both Net Antennae restored after undo");
+        assert.deepEqual(ant(undone), await freshAnt(), "large=" + large + ": parity after undo");
+      } finally { persistent.close(); U.reset(); }
+    }
+    console.log("antennae part-nudge worker (#727): omitted pinNets and footprint pad.net stay in parity across nudge and undo (small and >64 nets)");
+  } finally {
+    if (savedDoc === undefined) delete G.document; else G.document = savedDoc;
+    if (savedJournal === undefined) delete G.WaffleJournal; else G.WaffleJournal = savedJournal;
+    for (const w of workers) w.terminate();
+  }
+}
+
 require("../support/async-suite.cjs")(async () => {
   await queue();
   await client();
   await enclosureCancelEndToEnd();
+  await antennaePartNudgeWorker();
   differential();
 });

@@ -371,9 +371,11 @@ function churn() {
   assert.equal(store.delta(first), null, "the log's floor moved past the first revision");
   assert.equal(since(store, store.revision - 1).changed.length, 1, "the last revision is still in the log");
   const host = globalThis.WaffleNavHost;
-  globalThis.WaffleNavHost = {project: () => project, drag: () => ({before: {}})};
+  const dragHost = {project: () => project, drag: () => ({before: {}})};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try { assert.equal(S.read(project, doc), null, "a drag in progress reads nothing"); }
-  finally { globalThis.WaffleNavHost = host; }
+  finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
   track.points = long;
   const held = store.bytes, fresh = afresh(project, doc);
   assert.ok(held <= 3 * fresh, "the store holds within a few times the bytes of one built afresh with the long track (" + held + " for " + fresh + ")");

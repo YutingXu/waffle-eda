@@ -10,7 +10,7 @@ const path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
+for (const name of ["i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
   require(paths.appFileFrom(app, name + ".js"));
 const {nextFiles, sha} = require("../support/folder-host-rules.cjs");
 const {shelf} = require("./folder-drafts.cjs");
@@ -26,7 +26,7 @@ let live = 0, started = 0, deadly = null;
 const script = WaffleWorkerPool.script;
 WaffleWorkerPool.script = name => {
   const inner = script(name), last = new Map(), ops = new Map();
-  if (name !== "kernel/format2/folder-project-worker.js") return inner;
+  if (name !== "shell/loader-workers/folder-project-worker.js") return inner;
   let ended = false;
   live++; started++;
   const end = () => { if (!ended) { ended = true; live--; return inner.terminate(); } };

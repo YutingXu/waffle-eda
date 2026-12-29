@@ -970,5 +970,39 @@ require("../support/async-suite.cjs")(async () => {
     await Promise.resolve();
     assert.deepEqual(calls, ["derive", "edit"], "a current tuning request edits the routed board");
   }
+  {
+    // Direct channel-group refusal in bus-route finish(): when Master's destination swap cannot propagate
+    // to a locked linked channel footprint, finish() refuses before mutating the board.
+    require(require("../support/app-source-paths.cjs").appFile("channels.js"));
+    const {board: bCh, defs: dCh, BYTE: byteCh} = makeAtriumDDRBoard();
+    const u2 = bCh.items.find(i => i.kind === "part" && i.ref === "U2");
+    u2.link = "link-u2-ch1"; u2.channelGroup = "cg1"; u2.channel = "ch1";
+    const u2ch2 = {...clone(u2), id: "u2-ch2", ref: "U2_CH2", x: u2.x, y: u2.y + 30, link: "link-u2-ch2", channel: "ch2", locked: true,
+      pinNets: Object.fromEntries(Object.entries(u2.pinNets).map(([k, v]) => [k, v + "_CH2"]))};
+    bCh.items.push(u2ch2);
+    const sCh = {
+      id: "sch-ch", kind: "schematic", name: "Sheet",
+      items: [
+        {id: "su1", kind: "part", def: u2.def, ref: "U2", x: 10, y: 10, link: "link-u2-ch1", channelGroup: "cg1", channel: "ch1"},
+        {id: "su2", kind: "part", def: u2.def, ref: "U2_CH2", x: 10, y: 40, link: "link-u2-ch2", channelGroup: "cg1", channel: "ch2"}
+      ],
+      channelGroups: [{
+        id: "cg1", name: "Group", prefix: "CH",
+        channels: [
+          {id: "ch1", label: "CH1", role: "master", dx: 0, dy: 0, members: {su1: "su1"}},
+          {id: "ch2", label: "CH2", role: "linked", dx: 0, dy: 30, members: {su1: "su2"}, overrides: {}}
+        ]
+      }]
+    };
+    const pCh = {documents: [bCh, sCh], library: [...dCh.values()]};
+    { const set = bCh.rules; delete bCh.rules; WaffleRules.store(bCh, pCh, set); }
+    const pinNetsBefore = JSON.stringify(u2.pinNets);
+    const s = B.begin(bCh, dCh, {nets: byteCh, near: [18, 25], layer: "Top", project: pCh});
+    s.move([26, 24.6]); s.click(); s.move([40, 24.6]); s.click();
+    const res = s.complete([43, 25]);
+    assert.equal(res.ok, false, "bus finish refuses when linked channel footprint is locked");
+    assert.match(res.message, /U2_CH2.*locked/i);
+    assert.equal(JSON.stringify(u2.pinNets), pinNetsBefore, "board footprint was not mutated on refusal");
+  }
   console.log("ok - pin swaps back-annotate in the route's undo step");
 });

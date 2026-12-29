@@ -38,9 +38,9 @@ MODULES.update({
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "assembly-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
-    "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
+    "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
     "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "wire-edit", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
@@ -48,8 +48,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
-    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -141,6 +139,16 @@ def cmd(description, kind, modules, props, required=(), actions=(), *, group=Non
         raise ValueError("An edit command takes one of GROUPS, and a read command none.")
     return {"description": description, "kind": kind, "group": group, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
             "required": list(required), "actions": list(actions)}
+
+
+# One contact of an interface (WaffleAssembly.named), also an argument of edit_assembly.
+CONTACTS = {"type": "array", "minItems": 1, "maxItems": 2000, "items": {"type": "object", "additionalProperties": False, "required": ["object"], "properties": {
+    "object": S(256, minLength=1, description="Component ID or designator, or the ID of a free pad."),
+    "pad": S(64, description="Pad number. Omitted: every pad of the component, each named by its number."),
+    "name": S(160, minLength=1, description="Contact name (default: the pad number)."),
+    "role": S(160, description="What the contact carries, such as signal, return or identification. Both ends of a connection must agree."),
+    "required": dict(BOOL, description="Report it when nothing connects to it (default true)."),
+    "land": dict(BOOL, description="The bare copper under a part, which stays when the part is not fitted.")}}}
 
 
 COMMANDS = {
@@ -309,6 +317,25 @@ COMMANDS = {
                                  revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
+    "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
+                             "One of the same name is changed; its contacts keep their identity by name. Optional connector records a board-side ribbon, ffc or joint statement (opens, at, play). Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
+                                  contacts=dict(CONTACTS, minItems=0, description="Contacts of the interface; empty [] is allowed for non-contact parts (e.g. magnet or coil) with a joint statement."),
+                                  connector={"type": "object", "additionalProperties": False, "required": ["object"], "description": "Optional board-side connector or joint statement frozen with the board.", "properties": {
+                                      "object": S(256, minLength=1, description="Component ID or designator."),
+                                      "kind": {"enum": ["ribbon", "ffc", "joint"]},
+                                      "entry": {"enum": ["up", "left", "right", None]},
+                                      "contact_side": {"enum": ["board", "away", "left", "right", "both", None]},
+                                      "first": {"type": ["string", "null"], "maxLength": 160},
+                                      "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "at": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "dir": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "ref": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}}},
+                                      "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
+                                      "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0},
+                                          "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
+                                      "source": S(1024, minLength=1)}}), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),
@@ -474,6 +501,8 @@ COVERAGE = {
     "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
+    "assembly": (T, "assembly_report"), "assembly-add-board": (T, "edit_assembly"), "assembly-connect": (T, "edit_assembly"), "assembly-copy-pairing": (T, "edit_assembly"),
+    "assembly-review-update": (T, "assembly_report"), "assembly-locate": (T, "edit_assembly"), "assembly-release": (T, "release_assembly"), "publish-interface": (C, "publish_interface"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),
@@ -586,7 +615,7 @@ COVERAGE = {
     "timing-vision-live": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "return-path-live": I(VIEW + " Return-path voids, splits and layer changes are reported by si_analysis and run_drc."),
     "return-path-stitch": I("interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items."),
-    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
+    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "peec-parasitics": (T, "extract_parasitics"), "emc-screen": (T, "emc_screen"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
     "fence-selected": (C, "via_fence"), "fence-edge": (C, "via_fence"), "fence-area": (C, "via_fence"), "fence-return": (C, "via_fence"),
     "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
     "sch-hierarchy-up": I(NAV), "sch-hierarchy-down": I(NAV), "sch-sync-entries": (C, "sync_sheet_entries"),
@@ -631,6 +660,7 @@ COVERAGE = {
     # Workspace layouts and docking (app/shell/workbench/dock.js): window chrome only; layouts are user preferences.
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
+    "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
     "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
     "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
@@ -773,8 +803,8 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "thieving": {"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "pattern": {"enum": ["dots", "hatch"]}, "size": _PANEL_MM(0.2, 5),
                                                                                 "pitch": _PANEL_MM(0.5, 20), "clearance": _PANEL_MM(0, 10)}},
     "mill": {"type": "object", "additionalProperties": False, "properties": {"radius": _PANEL_MM(0, 5)}},
-    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
-              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
+    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based, as the reports' cells): {board, rotation, mirror, skip}}",
+              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "mirror": BOOL, "skip": BOOL}}},
     "cuts": {"type": "object", "maxProperties": 64, "description": "Separation of single gaps, merged over the panel's: {\"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or "
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},

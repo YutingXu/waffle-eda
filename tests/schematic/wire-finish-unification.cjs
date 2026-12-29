@@ -13,7 +13,7 @@ load([
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
   "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "commit", "headless-keeper", "atrium-api", "proposal", "ai",
-  "paste-plan", "sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "collab-crdt"
+  "paste-plan", "sha256", "source-file", "zip", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "collab-crdt"
 ]);
 
 const A = Waffle, WE = WaffleWireEdit, SA = WaffleSchAuthor, PE = WafflePCBEdit, PL = WafflePCBList;

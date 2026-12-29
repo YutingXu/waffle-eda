@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let watched = null, given = null, moved = false;
+    let watched = null, handsBack = null;
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -124,14 +124,9 @@ globalThis.WaffleInspectorHost = (() => {
       watched = panel;
       // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
       panel.addEventListener("focusin", () => G.WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
-      // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
-      panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
-      panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
-      panel.addEventListener("change", e => { given = e.target.form ? null : e.target; }, true); // (A form gives at its button.)
+      handsBack = G.WaffleEditorKeys.handsBack(panel);
     }
-    // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
-    // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
-    const keepsKeyboard = (from, alike) => (moved = alike && from !== given) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
+    const keepsKeyboard = (from, alike) => handsBack(from, alike) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
 
     function revealInspector(launch = false) {
       if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspect(false, launch); }
@@ -466,14 +461,7 @@ globalThis.WaffleInspectorHost = (() => {
             const footprint = parent => {
               const fp = activeFp(), fps = A.footprintsOf(def);
               if (fps.length > 1) {
-                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
-                  if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
-                  editItem(() => {
-                    const isDef = def.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(v).trim().toUpperCase();
-                    if (isDef) delete item.footprintName; else item.footprintName = v;
-                    if (item.pinNets) { const next = A.resolveFootprint(def, item); const keep = new Set((next?.pads || []).map(p => String(p.number))); item.pinNets = Object.fromEntries(Object.entries(item.pinNets).filter(([k]) => keep.has(k))); }
-                  });
-                }, {values: fps.map(f => f.name)});
+                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => set("footprintName", v), {values: fps.map(f => f.name)});
                 fpSel.dataset.partFootprint = "1";
               } else row(parent, "Footprint", fp?.name || def.name);
               return parent.lastChild;
@@ -539,7 +527,7 @@ globalThis.WaffleInspectorHost = (() => {
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (item.kind === "track") inspectMeander(panel, d, [item]);
         if (item.kind === "part") {
-          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
+          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, set, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
           else { if (formBuilding) formBuilding.ok = false; G.WaffleLazy?.appendOnLoad("WafflePartInspector", s, extend, h.info); }
           if (board) last = () => bound(() => G.WaffleSupportPlaceUI?.inspect?.(panel, item));
@@ -578,7 +566,20 @@ globalThis.WaffleInspectorHost = (() => {
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));
       }
       if (!item && pcb && G.WaffleBoardShape && d.outline.length) {
-        disclosure(panel, "Board shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, lastInfo: navHost.lastInfo, pickPoint: h.pickPoint}, {compact: true}); });
+        disclosure(panel, "Board shape", s => {
+          s.classList.add("bsh-section");
+          const ctx = {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, lastInfo: navHost.lastInfo, pickPoint: h.pickPoint};
+          const ui = WaffleLazy.pending("WaffleBoardShapeUI") ? null : G.WaffleBoardShapeUI;
+          if (ui) ui.properties(s, ctx, {compact: true});
+          else {
+            s.replaceChildren();
+            const current = WaffleProjectSession.capture(navHost, {document: true});
+            WaffleLazy.need("WaffleBoardShapeUI").then(
+              U => { if (s.isConnected !== false && current()) U.properties(s, ctx, {compact: true}); },
+              e => { if (s.isConnected !== false && current()) h.info?.(e.message); }
+            );
+          }
+        });
       }
       if (pcb) {
         documentControls(panel, "Layers", (ui, s) => ui.layers(s, {d, defs, view: h.view(), hidden: h.hidden(), availableCopper, btn, el, toggle(k, prune) {

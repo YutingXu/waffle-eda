@@ -65,32 +65,60 @@ globalThis.WaffleMergeUI = (() => {
   }
 
   // ------------------------------------------------------------------ live checks
-  async function checks(project) {
-    const L = G.WaffleLazy, out = {drc: null, erc: null};
+  // A page checks merged boards in the board worker and never on the editor thread; headless callers run in-process.
+  const hosted = () => typeof window !== "undefined" && !!window.document;
+  async function checks(project, {still = () => true, session, skipDrc = false} = {}) {
+    const L = G.WaffleLazy, out = {drc: null, erc: null, drcError: null};
     const boards = project.documents.filter(d => d.kind === "pcb");
+    const page = hosted(), runDrc = boards.length > 0 && !skipDrc;
     const needed = ["WaffleRules", "WaffleERC"];
-    if (boards.length) needed.push("WaffleConnectivity");
+    if (runDrc && !page) needed.push("WaffleConnectivity");
     try {
       if (L) await L.need(needed);
+      if (L && page && runDrc && !G.WaffleLivePourClient) await L.need("WaffleLivePourClient");
+      if (!still()) return null;
       // The optional modules the boards' rules are checked with (WaffleRules.modulesFor).
-      const rules = boards.flatMap(doc => G.WaffleRules?.modulesFor?.(G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults()) || []);
-      if (L && rules.length) await L.need([...new Set(rules)]);
-    } catch { return out; }
+      if (runDrc && !page) {
+        const rules = boards.flatMap(doc => G.WaffleRules?.modulesFor?.(G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults()) || []);
+        if (L && rules.length) await L.need([...new Set(rules)]);
+      }
+    } catch (e) { if (runDrc) out.drcError = e?.message || String(e); return out; }
+    if (!still()) return null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     try {
-      if (G.WaffleRules?.drc) {
+      if (skipDrc) {
+        out.drc = null;
+      } else if (page && boards.length) {
+        let n = 0;
+        for (const doc of boards) {
+          const checked = await G.WaffleLivePourClient.check(doc, defs, project, still, {operation: "report", limit: 1000}, session);
+          if (!still()) return null;
+          if (!checked?.result) throw Error("The design rule check was cancelled.");
+          n += (checked.result.violations || []).length;
+        }
+        out.drc = n;
+      } else if (!boards.length) {
+        out.drc = 0;
+      } else if (G.WaffleRules?.drc) {
         let n = 0;
         for (const doc of boards) {
           const rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
           n += (G.WaffleRules.checkBoard(doc, defs, rules, {limit: 1000, project}).violations || []).length;
           await new Promise(r => setTimeout(r, 0));
+          if (!still()) return null;
         }
         out.drc = n;
       }
-    } catch { out.drc = null; }
+    } catch (e) {
+      if (e?.cancelled || !still()) return null;
+      out.drc = null;
+      out.drcError = e?.message || String(e);
+    }
+    if (!still()) return null;
     try {
       if (G.WaffleERC && project.documents.some(d => d.kind === "schematic")) {
         const r = await G.WaffleERC.runAsync(project);
+        if (!still()) return null;
         out.erc = r.counts.Error + r.counts.Fatal;
       }
     } catch { out.erc = null; }
@@ -137,6 +165,7 @@ globalThis.WaffleMergeUI = (() => {
     const split = el("div", null, "ui-split-manager");
     split.append(side, detail);
     let selected = conflictCount ? 0 : -1, checkTimer = 0, checkTicket = 0, baseline = null;
+    const drcSession = {};
     const copyIds = new Map();
     const resolved = () => M().resolve(result, choices, copyIds);
     const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
@@ -148,7 +177,7 @@ globalThis.WaffleMergeUI = (() => {
       size: "large", height: 560, className: "mg-dialog", meta: conflictCount + (conflictCount === 1 ? " conflict" : " conflicts") + " · " + result.stats.changes + " merged by themselves",
       body: [split], actions: [{label: "Compare result with ours", role: "utility", run: compareResult}, {label: "Cancel", role: "dismiss"}, apply],
       initialFocus: d => conflictCount ? conflictList : d.querySelector(".ui-split-foot-end button")});
-    d.addEventListener("close", () => { clearTimeout(checkTimer); checkTicket++; }, {once: true});
+    d.addEventListener("close", () => { clearTimeout(checkTimer); checkTicket++; drcSession.worker?.close(); }, {once: true});
     const status = text => d.update({status: text});
     const badge = c => { const v = choices[c.id]; return K.badge(v ? ({ours: "Ours", theirs: "Theirs", both: "Both"})[v] : "Unresolved", MG_TONES[v || "open"]); };
     function paintList() {
@@ -225,17 +254,29 @@ globalThis.WaffleMergeUI = (() => {
     }
     function scheduleChecks() {
       clearTimeout(checkTimer);
+      drcSession.worker?.cancel();
       const id = ++checkTicket;
+      const still = () => id === checkTicket && ready();
       checkTimer = setTimeout(async () => {
-        if (!ready()) return;
+        if (!still()) return;
         status("Checking the merged design…");
-        if (!baseline) baseline = await checks(o.ours);
-        if (id !== checkTicket || !ready()) return;
-        const now = await checks(resolved());
-        if (id !== checkTicket || !ready()) return;
+        drcSession.worker?.again?.();
+        let baseError = null;
+        if (!baseline) {
+          const base = await checks(o.ours, {still, session: drcSession});
+          if (!still() || !base) return;
+          if (base.drcError) baseError = base.drcError;
+          else baseline = base;
+        }
+        if (!still()) return;
+        const now = await checks(resolved(), {still, session: drcSession, skipDrc: !!baseError});
+        if (!still() || !now) return;
+        const drcError = baseError || now.drcError;
         const part = (name, n, b) => n == null ? "" : name + " " + n + (b != null && b !== n ? " (" + (n > b ? "+" : "") + (n - b) + " vs ours)" : "");
+        const drcText = drcError ? "DRC unavailable" : part("DRC", now.drc, baseline?.drc);
+        if (drcError) host.info?.("Design Rule Check unavailable: " + drcError);
         const open_ = result.conflicts.filter(x => !choices[x.id]).length;
-        status([open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", part("DRC", now.drc, baseline.drc), part("ERC errors", now.erc, baseline.erc)].filter(Boolean).join(" · "));
+        status([open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", drcText, part("ERC errors", now.erc, baseline?.erc)].filter(Boolean).join(" · "));
       }, 250);
     }
     function repaint() { paintList(); paintDetail(); scheduleChecks(); }
@@ -288,7 +329,10 @@ globalThis.WaffleMergeUI = (() => {
         return;
       }
       d.close();
-      if (await host.replaceProject(project, {dirty: true, current})) host.info("The merged design is in the editor. Check it, then save.");
+      if (await host.replaceProject(project, {dirty: true, current})) {
+        const drift = G.WaffleSchChannels?.driftNotes?.(project) || [];
+        host.info("The merged design is in the editor. Check it, then save." + (drift.length ? " " + drift.join(" ") : ""));
+      }
     }
     repaint();
     return {dialog: d, result, choices, take: (id, which) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(which); } }, resolved};

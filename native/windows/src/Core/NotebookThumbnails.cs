@@ -143,6 +143,7 @@ namespace Waffle.Windows
         internal Map PasteNotebook(string owner, NotebookClipboardItem item)
         {
             CheckOpen();
+            RequireWritable();
             var bytes = item.Bytes();
             if (bytes == null || bytes.Length == 0 || bytes.Length > NotebookInput.MaxBytes) throw FolderFormat.Invalid("clipboard image size");
             using (var input = new MemoryStream(bytes, false))
@@ -182,6 +183,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 string owner = FolderFormat.Id(FolderFormat.Text(r, "ownerId"));
                 if (!(FolderFormat.Get(r, "assetRef") is Map reference)) throw FolderFormat.Invalid("thumbnail source");
                 string hash = FolderFormat.Text(reference, "sha256"), type = FolderFormat.Text(reference, "mediaType"), op = FolderFormat.Text(r, "op");

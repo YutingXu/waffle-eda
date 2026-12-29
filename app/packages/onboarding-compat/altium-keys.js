@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Altium muscle memory that needs more than a key binding (lazy: lazy.js loads it on first use).
 //
 //   Net highlight mask    Ctrl/⌘+click (boards), Alt+click (sheets) or Highlight Net dims everything

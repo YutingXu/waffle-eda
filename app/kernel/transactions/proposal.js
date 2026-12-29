@@ -577,11 +577,11 @@ globalThis.WaffleProposal = (() => {
     return after ? after.R.releasesAdded(p.revisions, after.copy.revisions) : [];
   }
   // Whether an edit changes a released design, judged by what it leaves. While the same release stays open, only what
-  // stands beside its design may change: the revision history and the variant shown.
+  // stands beside its design may change: the revision history, the records of the packages made of it and the variant shown.
   function editsRelease(before, after, ops) {
     const {working, locked, snapshotData} = globalThis.WaffleRevisionRecord, key = p => working(p).id ?? working(p).letter;
     return locked(before) && locked(after) && key(before) === key(after) &&
-      !(ops ?? diff(before, after)).every(o => revisionEdit(o) || o.target === "project" && (o.path[0] === "activeVariant" || snapshotData.includes(o.path[0])));
+      !(ops ?? diff(before, after)).every(o => revisionEdit(o) || o.target === "project" && ["activeVariant", "releases", ...snapshotData].includes(o.path[0]));
   }
   // Revision rows are one change with the rest of their proposal: a frozen design, its record and the open design agree
   // only when all of it is applied. An automated one also gives each revision a label of its own and records the checks

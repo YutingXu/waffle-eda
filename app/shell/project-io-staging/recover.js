@@ -28,7 +28,7 @@
 // Recovery dialogs for WaffleAutosave (autosave.js), loaded on first use through WaffleLazy:
 //   WaffleRecover.prompt(autosave, host, plan)  startup prompt: Restore / Open as copy / Discard
 //   WaffleRecover.browser(autosave, host)       File › Recover…: every snapshot, by project
-//   WaffleRecover.warning(autosave, host, text) a persistent storage warning; hideWarning()
+//   WaffleRecover.warning(autosave, host, text, owner) a persistent storage warning; hideWarning(owner)
 // `autosave` is a WaffleAutosave instance, `host` the editor's WaffleNavHost.
 globalThis.WaffleRecover = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
@@ -395,22 +395,36 @@ globalThis.WaffleRecover = (() => {
     return d;
   }
 
-  let bar = null;
-  function warning(A, host, text) {
+  let bar = null, barAutosave = null, barHost = null;
+  const activeWarnings = new Map();
+  function renderWarning() {
+    const top = [...activeWarnings.values()].at(-1);
+    if (!top) { bar?.remove(); bar = barAutosave = barHost = null; return null; }
+    barAutosave = top.autosave; barHost = top.host;
     if (!bar?.isConnected) {
       // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       bar = el("div", null, "ui-notice recover-warning"); bar.setAttribute("role", "alert");
       bar.dataset.floating = ""; bar.dataset.tone = "warning";
       const dot = el("span", null, "ui-dot"), actions = el("div", null, "ui-notice-actions");
       dot.setAttribute("aria-hidden", "true"); dot.dataset.tone = "warning";
-      actions.append(button("Save project", () => host?.act?.("save"), "ui-button"),
-        button("Recover…", () => browser(A, host), "ui-button"), button("Dismiss", hideWarning, "ui-button"));
+      actions.append(button("Save project", () => barHost?.act?.("save"), "ui-button"),
+        button("Recover…", () => globalThis.WaffleProjectWindowClient && globalThis.WaffleProjectWindowClient.isMirror() ? barHost?.act?.("recover") : browser(barAutosave, barHost), "ui-button"),
+        button("Dismiss", () => hideWarning(), "ui-button"));
       bar.append(dot, el("span", "", "ui-notice-text recover-warning-text"), actions);
       document.body.append(bar);
     }
-    bar.querySelector(".recover-warning-text").textContent = text;
+    bar.querySelector(".recover-warning-text").textContent = top.text;
     return bar;
   }
-  function hideWarning() { bar?.remove(); bar = null; }
+  function warning(A, host, text, owner = null) {
+    activeWarnings.delete(owner);
+    activeWarnings.set(owner, {autosave: A, host, text});
+    return renderWarning();
+  }
+  function hideWarning(owner) {
+    if (owner === undefined) activeWarnings.clear();
+    else if (!activeWarnings.delete(owner)) return;
+    renderWarning();
+  }
   return Object.freeze({prompt, browser, diagnostics, warning, hideWarning, report});
 })();

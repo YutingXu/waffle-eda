@@ -197,9 +197,9 @@ globalThis.WaffleLibraryImportDbLib = (() => {
   }
 
   function parseXlsx(bytes, opts = {}) {
-    const unzip = globalThis.WaffleImportFormats?.unzip;
+    const unzip = globalThis.WaffleZip?.unzip;
     const XML = globalThis.WaffleXML;
-    if (!unzip || !XML) throw Error("XLSX parsing requires WaffleImportFormats and WaffleXML.");
+    if (!unzip || !XML) throw Error("XLSX parsing requires WaffleZip and WaffleXML.");
     const entries = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
     const entryMap = new Map();
     for (const [k, v] of entries) entryMap.set(resolveZipTarget("", k), v);
@@ -462,7 +462,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       };
       if (fpDef?.footprint?.height && def.footprint && !def.footprint.height) def.footprint.height = fpDef.footprint.height;
       const model3d = fpDef?.model3d || fpDef?.footprint?.model3d;
-      if (model3d && !def.model3d) def.model3d = clone(model3d);
+      if (model3d && !def.model3d) { def.model3d = clone(model3d); globalThis.WafflePartBody?.cloneModels?.(fpDef, def); }
 
       if (def.symbol && def.footprint) {
         const P = globalThis.WaffleLibraryPairing;

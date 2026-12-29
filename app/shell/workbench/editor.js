@@ -143,7 +143,7 @@
   let activeEntry=null, restoringSession=false;
   function makeProjectEntry(p,docId,o={}){return PS.create(p,docId,o);}
   function ensureUndo(entry){
-    const store=(UNDO||=globalThis.WaffleUndoStore);
+    const store=undoStore();
     if(!store||!entry)return null;
     if(!entry.undo||entry.undo.isDisposed?.()){
       const cur=store.currentInstance?.();
@@ -436,7 +436,7 @@
     ...(!pcb()&&globalThis.WaffleChannelTabs?WaffleChannelTabs.canvasOptions(navHost,doc()):{})});
   const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
   const touchFree=()=>globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
-  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true});
+  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true,dynamicEdge:!["place","label","sch-place","junction","split-wire"].includes(tool)});
   function nets(d=doc()){return A.sheetNets(project,d,defs,globalThis.WaffleNavHost);}
   function schematicHighlight(d){
     if(!schematicNetHighlight||d.kind!=="schematic")return;
@@ -656,7 +656,7 @@
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     WaffleFollow.edit(source==="pours");
     if(!undoRecorded){
-      UNDO||=globalThis.WaffleUndoStore;const store=journal();
+      undoStore();const store=journal();
       folderDerived=!!folder()&&!(persistDerived??source!=="pours");
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
@@ -690,18 +690,21 @@
   // "reread": what is shown is read anew with no edit (SHOWN, a file read from disk, a module that loaded).
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);if(detail?.shown)navEmit("reread");}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;const journal=()=>UNDO&&globalThis.WaffleJournal;
+  let UNDO=null;
+  const undoStore=()=>{if(!UNDO&&globalThis.WaffleUndoStore){UNDO=globalThis.WaffleUndoStore;if(UNDO.scheduler&&!UNDO.scheduler())UNDO.scheduler(globalThis.WaffleIdle);}return UNDO;};
+  undoStore();
+  const journal=()=>UNDO&&globalThis.WaffleJournal;
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
   // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
   const revive=(s,hint,way="rollback")=>{
     if(UNDO&&s.project==null)return UNDO[way](s,hint);
     const was=JSON.parse(s.project);
     if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
-    PS.putBack(project,was);UNDO||=globalThis.WaffleUndoStore;journal()?.touch(project);
+    PS.putBack(project,was);undoStore();journal()?.touch(project);
     return project;
   };
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
-    if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
+    if(!undoStore())return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
     if(defsOuter!==journal().outer())syncDefinitionIndex(journal());
@@ -805,8 +808,8 @@
     if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
     const restored=UNDO?journal().root():JSON.parse(saved.project);
-    // The display units stay as they were: a change the restore did not make, declared as such.
-    const unitsKept=restored.units!==units0;
+    // The display units and what MCAD was sent stay as they were: changes the restore did not make, declared as such.
+    const kept=restored.units!==units0?[{fields:["units"]}]:[];
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
     if(newSession){if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
@@ -817,7 +820,7 @@
     if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;endModes();navEmit("replace");}
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools(switching?undefined:branch);
     const needsFit=switching && !restoreDocumentView(false);
-    change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
+    kept.push(...globalThis.WaffleMCADPanel?.keepSent(project)??[]);change({source:"undo",touched:kept.length?kept:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
     if(needsFit)fit();if(switching)announceDocument();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
@@ -940,7 +943,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):pending&&pointer?ghostAt(snapAt(pointer)):null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&pending?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:picking?.from&&pointer?boxOf(picking.from,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&pending?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:picking?.from&&pointer?boxOf(picking.from,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint||tool==="route"&&!pcb())&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -2044,8 +2047,13 @@
   function netAt(p) {
     const board=pcb(),opts=lineOpts();
     for(const i of view.query?.(doc(),defs,[p[0]-.001,p[1]-.001,p[0]+.001,p[1]+.001])||doc().items){
-      if(i.kind==="part")for(const pin of A.pins(i,defs.get(i.def),doc().kind)){
-        if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts,doc()))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+      if(opts.hide?.has(i))continue;
+      if(i.kind==="part"){
+        const def=defs.get(i.def);
+        for(const pin of A.pins(i,def,doc().kind)){
+          if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts,doc()))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+        }
+        if(!board&&globalThis.WaffleDynamicSymbol?.onEdge?.(i,def,p))return {hit:true,net:""};
       }
       if(board&&!WaffleCanvas.canContact(i,null,opts,doc()))continue;
       if(["pad","via","junction","netlabel"].includes(i.kind)&&A.same([i.x,i.y],p))return {hit:true,net:i.net||i.text||""};
@@ -2096,7 +2104,7 @@
       if(!edit(()=>{ids=placed.commit(p);const d=doc();turned=held?pcbEdit.commitHeld(ids,p):[];if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>[...globalThis.WafflePastePlan?.touched(doc(),ids,placed,wired)||[],...turned])){placed.items.length=0;for(const i of fresh)placed.items.push(i);hold(placed);return;}
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){hold(again);info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
-      info(count+" placed");return;
+      info(count+" placed"+(placed.left?". "+placed.left:""));return;
     }
     if(tool==="split-wire"||tool==="junction"){
       const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);
@@ -2557,7 +2565,7 @@
   const escapeLoading=()=>takeBack()&&!!info("The command that was loading was cancelled.");
   // A handler can also discover a missing dependency after the initial dispatch.
   function lazyRetry(a,name,run){
-    const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
+    const L=globalThis.WaffleLazy;if(!name||!L||L.has(name)||!L.modules?.().includes(name))return false;
     return waitForAction(a,name,run);
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
@@ -2726,7 +2734,7 @@
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterDocumentGesture(()=>dispatchAction(a));
     if(handOver(a))return;
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
-    if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
+    if(acting||!undoStore())return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1],wasDirty=dirty;
     acting=1;
     try{return act0(a);}
@@ -2738,7 +2746,7 @@
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);const own=/^(?:rotate|select-all)/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);undoStore()?.action(a);const own=/^(?:rotate|select-all)/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc"||a==="erc")globalThis.WaffleAdaptiveSensors?.noteAction?.(a);
@@ -3219,7 +3227,7 @@
   }
   function pointerArtwork(){
     return drag||paste||measureStart||keyboardPoint||pending||laid()||
-      useRouter()||picking?.from||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
+      useRouter()||tool==="route"&&!pcb()||picking?.from||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
   function dragHint(routed,follow,d=drag){
@@ -3967,8 +3975,16 @@
     boardGeometry(root=doc(),defaults){return globalThis.WaffleResolvedGeometry?.readEditor(project,root,defaults)??null;},
     async prepareBoardGeometry(root=doc(),defaults){
       if((root?.kind!=="pcb"&&root?.kind!=="panel")||!project.documents.includes(root))return null;
-      const owner=project;
+      const owner=project,session=PS.capture(navHost);
+      const current=()=>session()&&owner.documents.includes(root);
       const geometry=await WaffleLazy.need("WaffleResolvedGeometry");
+      if(!current())return null;
+      await WaffleLazy.need(root.kind==="panel"?["WaffleJournal","WafflePanel"]:"WaffleJournal");
+      if(!current())return null;
+      if(WaffleGeometryReceipts.requiresRuleQuery(owner,root)){
+        await WaffleLazy.need(["WaffleDesignQuery","WaffleQueryExchange"]);
+        if(!current())return null;
+      }
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
@@ -4119,7 +4135,7 @@
     derive(fn,{source,touched,persistDerived}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
       const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
-      if(folder()){UNDO||=globalThis.WaffleUndoStore;journal()?.sync(project);}
+      if(folder()){undoStore();journal()?.sync(project);}
       try{
         fn();
         const followed=pours?[]:WaffleCommit.arrived(project,touched);
@@ -4213,7 +4229,7 @@
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
-  globalThis.WaffleNavHost=navHost;WaffleFollowHost.attach(navHost);
+  globalThis.WaffleNavHost=navHost;WaffleKernelHost.provide("editor",navHost);WaffleFollowHost.attach(navHost);
   globalThis.__waffleCopyNativeDocuments=rows=>{
     const owner=PS.capture(navHost);
     const current=()=>{if(!owner())throw new DOMException("The project changed.","AbortError");};

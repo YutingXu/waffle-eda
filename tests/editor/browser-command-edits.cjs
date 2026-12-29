@@ -83,7 +83,7 @@ module.exports = async function commandEdits(browser) {
   const load = async () => {
     await page?.close();
     page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false}})));
+    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "pcb.livePours":"manual"}})));
     await page.addInitScript(bareMm); await page.addInitScript(faultyBoard);
     page.on("dialog", d => d.dismiss().catch(() => {}));
     page.on("popup", p => p.close().catch(() => {}));

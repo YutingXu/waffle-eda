@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Import reports and source bytes belong to the open file session. Undo can return to a
 // previous session with the same document IDs. Closing a report tab only closes its view.
@@ -49,8 +50,10 @@ globalThis.WaffleImportReports = (() => {
     for (const [i, f] of (result.provenance?.files || []).entries()) {
       if (originalFiles[i]?.name === f.name) fileGrants.set(f, originalFiles[i]);
     }
+    // The decoded drawing or design has been used by now. The record keeps the files it came from.
+    const {mechanical, ...provenance} = result.provenance || {};
     const entry = {id: "import-report-" + ++next, scopeId:globalThis.WaffleUUID.next(), documents: [...new Set(documents)], names,
-      report: result.report, provenance: result.provenance, adopted:options.adopt !== false};
+      report: result.report, provenance: result.provenance && provenance, adopted:options.adopt !== false};
     indexDocuments(byDocument,entry);
     sessions.set(session, {...old, all:[...old.all, entry], byDocument});
     if(entry.adopted && entry.provenance?.files?.length)session.folder?.markSidecarsDirty?.();
@@ -315,7 +318,7 @@ globalThis.WaffleImportReports = (() => {
     for (const doc of model.documents) {
       const version = journal?.documentVersions(doc, model), old = previous?.documents.get(doc);
       libraryVersion ||= version;
-      if (version && old?.version && ["floor","items","outer","pours"].every(k => version[k] === old.version[k])) {
+      if (version && old?.version && ["floor","items","outer","pours","project"].every(k => version[k] === old.version[k])) {
         documents.set(doc, old);
       } else {
         changed.push(doc);
@@ -537,5 +540,7 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  const exported = Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  WaffleKernelHost.provide("importReports", exported);
+  return exported;
 })();

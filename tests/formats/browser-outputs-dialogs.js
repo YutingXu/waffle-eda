@@ -57,8 +57,9 @@ module.exports = async function outputDialogs(browser) {
       assert.deepEqual((await written()).exports, ["Sensor-interface-Fabrication.zip"]);
       return page.evaluate(async () => {
         const {parseGerber, parseExcellon} = await WaffleLazy.need("WaffleGerberParser");
-        const files = WaffleImportFormats.unzip(window.__fabZip);
-        const read = suffix => WaffleImportFormats.utf8(files.get("Sensor-interface" + suffix));
+        const files = WaffleZip.unzip(window.__fabZip);
+        const dec = new TextDecoder("utf-8");
+        const read = suffix => dec.decode(files.get("Sensor-interface" + suffix)).replace(/^\uFEFF/, "");
         const mask = parseGerber(read(".GBS")).flashes.find(f => f.ap.type === "R");
         return {opening: mask.ap.params, traces: parseGerber(read(".GTL")).drawCount, drills: parseExcellon(read("-Plated.TXT")).hits.length};
       });
@@ -107,6 +108,33 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual((await written()).exports, [name], "a file's Export writes that file");
     const original = await exportFabZip();
     console.log("PASS Fabrication outputs: Export fab ZIP and a file's Export write their files; Enter writes nothing");
+
+    // Component files (Gerber X3): off until ticked, then in the list of files and in the ZIP, which the background writer makes.
+    await run("fab");
+    const x3 = d.getByRole("checkbox", {name: "Component files (Gerber X3)"});
+    await x3.waitFor();
+    assert.equal(await x3.isChecked(), false);
+    assert.deepEqual(await page.evaluate(() => [...WaffleZip.unzip(window.__fabZip).keys()].filter(n => /\.gbr/.test(n))), []);
+    await x3.focus();
+    await page.keyboard.press("Space");
+    await d.getByRole("tab", {name: "Files"}).click();
+    for (const title of ["Sensor-interface-Components-Top.gbr", "Sensor-interface.gbrjob"]) await d.getByRole("list", {name: "Files"}).getByText(title, {exact: true}).waitFor();
+    await exportFabZip();
+    const placed = await page.evaluate(() => {
+      const files = WaffleZip.unzip(window.__fabZip), read = n => new TextDecoder().decode(files.get("Sensor-interface" + n));
+      const W = WafflePickAndPlace, fitted = W.fittedPlacements(WaffleFabOutputs.analyse(WaffleNavHost.project(), WaffleNavHost.doc()));
+      return {parts: [...read("-Components-Top.gbr").matchAll(/^%TO\.C,(\w+)\*%\n%TO\.CRot,/gm)].map(m => m[1]).sort(), want: fitted.map(p => p.item.ref).sort(),
+        named: JSON.parse(read(".gbrjob")).FilesAttributes.every(f => files.has(f.Path))};
+    });
+    assert.ok(placed.parts.length);
+    assert.deepEqual([placed.parts, placed.named], [placed.want, true]);
+    await run("fab");
+    await x3.waitFor();
+    assert.ok(await x3.isChecked(), "the choice is kept for the board");
+    await x3.uncheck();
+    await page.keyboard.press("Escape");
+    await closed();
+    console.log("PASS Fabrication outputs: component files are off until ticked, then listed and written with their job file");
 
     // Export 3D model: Enter in the Format select exports nothing; Export… writes the chosen format; Cancel writes nothing.
     await run("step");
@@ -442,7 +470,7 @@ module.exports = async function outputDialogs(browser) {
     // A remembered Gerber choice must not pin inherited pick-and-place settings.
     await openDemo();
     await page.evaluate(async () => {
-      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleFabOutputs", "WaffleImportFormats"]);
+      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleFabOutputs"]);
       const h = WaffleNavHost;
       window.setAssembly = (assembler, centroidMode) => h.edit(() => {
         WafflePickAndPlace.setProjectSettings(h.project(), {assembler, centroidMode});
@@ -454,7 +482,7 @@ module.exports = async function outputDialogs(browser) {
     });
     const readme = async () => {
       await exportFabZip();
-      return page.evaluate(() => WaffleImportFormats.utf8(WaffleImportFormats.unzip(window.__fabZip).get("Sensor-interface-Fabrication-Readme.txt")));
+      return page.evaluate(() => new TextDecoder("utf-8").decode(WaffleZip.unzip(window.__fabZip).get("Sensor-interface-Fabrication-Readme.txt")).replace(/^\uFEFF/, ""));
     };
     const units = top().getByRole("combobox", {name:"Gerber units"});
     await run("fab");

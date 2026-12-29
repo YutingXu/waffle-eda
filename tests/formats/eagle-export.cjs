@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals",
-  "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr",
+  "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr", "import-formats",
   "import-eagle","import-link","io","altium-rule-conversion","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters",
   "translators","messages","net-ties","erc","export-eagle","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const A = Waffle, T = WaffleTranslators, E = WaffleEagleExport, S = WaffleBoardShape, encoder = new TextEncoder();
@@ -374,7 +374,11 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const rtSilk = rtU1Def.footprint.shapes.find(s=>s.kind==="text");
   assert.equal(rtSilk.mirrored,false);assert.equal(rtSilk.angle,30);
   const rtU2 = rtBrd.items.find(i=>i.ref==="U2");
-  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && l.angle===0));
+  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && (l.angle+rtU2.angle)%360===90));
+  // EAGLE counts a bottom element from its package turned over left to right, a file's own drawing from the other half turn.
+  assert.equal(u2Elem.attrs.rot,"MR270");
+  const pins = (doc,library,ref) => { const i = doc.items.find(i=>i.kind==="part"&&i.ref===ref), f = library.find(d=>d.id===i.def).footprint; return f.pads.map(q=>[q.number,...A.world([q.x,q.y],i).map(v=>+v.toFixed(4))]); };
+  assert.deepEqual(pins(rtBrd,rt.library,"U2"),pins(bDoc,p.library,"U2"));
   const powerGate = allOf(dualSet,"gate").find(g=>g.attrs.name==="P");
   assert.equal(powerGate.attrs.addlevel,"request");
   assert.deepEqual(symByName(powerGate.attrs.symbol).children.map(c=>[c.name,c.attrs.name,c.attrs.direction]),[["pin","VCC","pas"],["pin","GND","pas"]],"power gate symbol holds only the shared pins (unwired, so written passive)");

@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") (0, require)("../../kernel/geometry/board-shape-core.js");
 
@@ -479,6 +481,20 @@ globalThis.WaffleStackup = (() => {
     }
     return out;
   }
+  // The stack of the board lying on its other side, as every reader takes it: layer(key) names the copper there (model.js
+  // boardTransform). Regions and bend lines stay where they are drawn.
+  function turnedOver(stack, layer) {
+    const other = {Top:"Bottom", Bottom:"Top"}, swap = name => name.replace(/^(Top|Bottom)\b/, side => other[side]);
+    const out = {...stack, ...remapExtras(stack, layer)}, over = rows => rows.map(l => ({...l, name:swap(l.name)})).reverse();
+    out.layers = over(stack.layers.map(l => isCopper(l) ? {...l, key:layer(l.key)} : l));
+    for (const s of out.substacks || []) s.layers = over(s.layers);
+    out.drillPairs = (stack.drillPairs || []).map(p => ({...p, from:layer(p.to), to:layer(p.from)}));
+    if (stack.backdrillPairs) out.backdrillPairs = stack.backdrillPairs.map(p => ({...p, side:p.side === "bottom" ? "top" : "bottom", toLayer:layer(p.toLayer)}));
+    for (const b of out.bends || []) b.angle = -b.angle;
+    for (const s of out.stiffeners || []) s.side = other[s.side];
+    for (const p of out.impedanceProfiles || []) for (const e of Object.values(p.layers)) e.reference?.reverse();
+    return out;
+  }
   // Every substack, the main (master) stack first, as {id, name, flex, layers}.
   function substacks(stackOrDoc, defs) {
     const stack = stackOrDoc?.layers ? stackOrDoc : get(stackOrDoc, defs);
@@ -640,6 +656,8 @@ globalThis.WaffleStackup = (() => {
     try {return normalize(doc.stackup);} catch {return null;}
   }
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
+  // The colour of the board's solder mask as "#rrggbb", or null where its stack states none. Both sides count as the top one.
+  const maskColor = doc => stored(doc)?.layers.find(l => l.type === "Solder Mask" && l.color)?.color || null;
   const copperOf = stack => stack.layers.filter(isCopper);
   // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
   const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
@@ -1409,8 +1427,24 @@ globalThis.WaffleStackup = (() => {
     return {copper:copperTable, stackup:["(stackup", ...lines.map(s => "  " + s), ")"], thickness:total(stack)};
   }
 
+  function copperStack(doc, defs) {
+    const out = layerDepths(get(doc, defs)).filter(({row}) => isCopper(row) && row.key)
+      .map(({row, z}) => {
+        const t = +row.thickness || .035;
+        return {key: row.key, t, zMid: z + t / 2, type: row.type};
+      });
+    if (out.length) return out;
+    return [{key: "Top", t: .035, zMid: 0, type: "Signal"}, {key: "Bottom", t: .035, zMid: 1.6, type: "Signal"}];
+  }
+
+  WaffleKernelHost.when("journal", J => {
+    J.onPathReplay?.("stackup", (doc, path, key) => {
+      if (path === "stackup" || path.startsWith("stackup.") || path === "" && key === "stackup") touch(doc);
+    });
+  }, "stackup-touch");
+
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
@@ -1418,3 +1452,4 @@ globalThis.WaffleStackup = (() => {
     policyLimits, profileGeom, profileGeomOpts, compareKey,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});
 })();
+WaffleKernelHost.provide("stackup", globalThis.WaffleStackup);

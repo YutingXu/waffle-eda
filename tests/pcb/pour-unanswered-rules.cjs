@@ -112,7 +112,9 @@ async function answerable() {
   const held = board(), gone = board([rule("clearance", "Wide gap", 1, "object near U9 within 3 mm", {gap: .9}), GAPS[1]]);
   refill(held); follow(held);
   const film = films(held);
-  globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
+  const dragHost = {drag: () => ({kind: "pan"})};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try {
     J.touch(held.project); asked("a pan over an unrecorded edit", held);
     assert.equal(films(held), film, "a pan over an unrecorded edit: the film");
@@ -121,7 +123,7 @@ async function answerable() {
     follow(gone); J.touch(gone.project);
     const none = PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false});
     assert.deepEqual(none.failed, []); assert.equal(area(none.regions), WRONG);
-  } finally { globalThis.WaffleNavHost = host; }
+  } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
   // At rest the journal's answer that it is gone stands: the rules are compiled once.
   follow(gone);
   const rules = globalThis.WaffleRules, stores = [];
@@ -216,11 +218,13 @@ async function unanswerable() {
     // The same before the journal has the edit, with a drag held over it.
     second.ref = "U1"; J.touch(c.project);
     const host = globalThis.WaffleNavHost, all = () => PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).failed.map(f => f.reason);
-    globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
+    const dragHost = {drag: () => ({kind: "pan"})};
+    globalThis.WaffleNavHost = dragHost;
+    const prevEditor = WaffleKernelHost.provide("editor", dragHost);
     try {
       assert.match(all()[0], reason, type + ", unrecorded");
       second.ref = "U2"; J.touch(c.project); assert.deepEqual(all(), [], type + ", unrecorded");
-    } finally { globalThis.WaffleNavHost = host; }
+    } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
   }
   // The command says why.
   const c = board(), said = []; strip(c); follow(c);

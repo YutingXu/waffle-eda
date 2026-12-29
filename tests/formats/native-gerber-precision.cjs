@@ -1,7 +1,7 @@
 "use strict";
 // Exercise a new folder open and the same export worker as the fabrication dialog.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const name of ["model","source-file","sexpr","format-2-codec","format-2-units","format-2-values","format-2-model",
+for (const name of ["model","source-file","zip","format-2-codec","format-2-units","format-2-values","format-2-model",
   "translator-precision","import-sidecars","import-reports","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/translator-worker-modules.js");
 for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(file));

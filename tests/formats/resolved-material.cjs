@@ -234,7 +234,9 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     visitPad(...args) { plotHits++; return material.visitPad(...args); }
   };
   globalThis.WaffleMaskOpenings = {...mask, collect(ctx) { if (ctx.item) itemArtwork++; return mask.collect(ctx); }};
-  globalThis.WafflePCBText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
+  const wrappedText = {...text, collect(ctx) { if (ctx.item) itemArtwork++; return text.collect(ctx); }};
+  globalThis.WafflePCBText = wrappedText;
+  WaffleKernelHost.provide("pcbText", wrappedText);
   try {
     const body = Waffle3D.meshFor(design, board, 0, false), initialWalks = walks;
     assert.equal(itemArtwork, 0, "a cold body build does not materialize item artwork");
@@ -259,6 +261,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     globalThis.WaffleGeometryMaterial = material;
     globalThis.WaffleMaskOpenings = mask;
     globalThis.WafflePCBText = text;
+    WaffleKernelHost.provide("pcbText", text);
   }
 }
 {
@@ -416,8 +419,82 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   checkFresh(afterReset);
   U.reset();
 }
+// Contours cut from an area: what meets nothing stays as given, and what is merged keeps its arcs. The ground left is that
+// of one boolean over everything, whether the contours overlap, hold each other, cross an edge or split the area.
 {
-  const M = WaffleGeometryCurves, B = WaffleBoardShape;
+  const M = WaffleGeometryMaterial, C = WaffleGeometryCurves, B = WaffleBoardShape;
+  const circle = (x, y, r) => [0, 180].map(start => ({kind: "arc", center: [x, y], radius: r, start, sweep: 180}));
+  const box = (x, y, w, h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map((a, i, all) => ({kind: "line", a, b: all[(i + 1) % 4]}));
+  const points = loop => C.project(loop, 1e-5, {closed: true}).slice(0, -1), size = p => Math.abs(B.polyArea(p));
+  const ground = area => area.reduce((sum, i) => sum + size(points(i.outer)) - i.holes.reduce((n, h) => n + size(points(h)), 0), 0);
+  const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), back = p => directed(p).slice().reverse();
+  const whole = (area, cuts) => WafflePolygonPour.boolean([area.flatMap(i => [directed(points(i.outer)), ...i.holes.map(h => back(points(h)))]), cuts.map(c => directed(points(c)))],
+    w => w[0] !== 0 && w[1] === 0, 1e7).reduce((sum, r) => sum + size(r.outline) - r.holes.reduce((n, h) => n + size(h), 0), 0);
+  const board = [{outer: box(0, 0, 40, 20), holes: [circle(5, 5, 2)]}], far = [circle(20, 5, 1.6), circle(30, 5, .2)], arcs = loop => loop.filter(e => e.kind === "arc").length;
+  // A slot over a round hole, a hole over the edge, one inside an opening and one beside it by less than a micrometre.
+  const cuts = [...far, circle(10, 12, 1), box(10, 11.5, 4, 1), circle(0, 15, .5), circle(5, 5, .5), circle(20, 15, 1), circle(22.0005, 15, 1)];
+  const [only, ...rest] = M.carve(board, cuts);
+  assert.equal(rest.length, 0);
+  for (const loop of [...far, board[0].holes[0]]) assert(only.holes.includes(loop), "a contour that meets nothing is untouched");
+  assert.equal(only.holes.length, 6);
+  assert.deepEqual(only.holes.map(arcs).sort(), [1, 2, 2, 2, 2, 2], "the merged holes keep their arcs");
+  assert.equal(only.outer.length, 6);
+  assert(Math.abs(Math.abs(only.outer.find(e => e.kind === "arc").sweep) - 180) < 1e-3);
+  let seed = 7;
+  const random = (a, b) => a + (b - a) * ((seed = seed * 16807 % 2147483647) / 2147483647);
+  for (let n = 0; n < 60; n++) {
+    const area = [{outer: n % 3 ? box(0, 0, 40, 20) : circle(20, 10, 14), holes: [circle(12, 9, 2.5), box(24, 6, 6, 6)]}, {outer: box(25, 7, 4, 4), holes: []}];
+    const cuts = Array.from({length: 14}, (_, i) => i % 3 ? circle(random(0, 40), random(0, 20), random(.2, 3)) : box(random(-2, 36), random(-2, 18), random(.3, 9), random(.3, 9)));
+    assert(Math.abs(ground(M.carve(area, cuts)) - whole(area, cuts)) < .08, "case " + n + ": " + ground(M.carve(area, cuts)) + " for " + whole(area, cuts));
+  }
+  // Of a land no wider than its hole nothing is left, not a ring as thin as the clearing of a cut that touches a side.
+  const land = (r, hole) => M.carve([{outer: circle(3, 4, r), holes: []}], [[{kind: "arc", center: [3, 4], radius: hole, start: 0, sweep: 360}]]).map(i => i.holes.length);
+  assert.deepEqual([land(.7874, .7874), land(.7, .7874), land(.8, .7874)], [[], [], [1]]);
+  // What a hole leaves of a land's rim may be thinner than the chords' error. Every shape that stays can be drawn, by its arcs or by chords.
+  for (const [r, hole, at] of [[.385, .494, [2.8933, 4.0275]], [.406, .447, [3.0232, 4.0357]], [.546, .618, [2.9298, 3.9791]]]) {
+    const left = M.carve([{outer: circle(3, 4, r), holes: []}], [circle(...at, hole)]);
+    assert(left.length);
+    for (const {outer} of left) for (const tol of [.0005, .0001]) {
+      const p = WaffleGeometryCurves.project(outer, tol, {closed: true}).slice(0, -1);
+      assert(p.length > 2 && WaffleBoardShape.polyArea(p) > 1e-6 && !(WaffleGeometry.selfCrossing(p) > 1e-7), "a rim of " + r + " with a hole of " + hole);
+    }
+  }
+  // Arcs closer together than the chords' error turn the other way (the first) or cross each other, some only as fine chords
+  // and some only as those of a mesh: such a contour keeps its chords.
+  for (const [land, ...holes] of [[circle(3, 4, .7919), [2.9865, 3.9258, .8657]], [box(0, 0, 4, 4), [2, 2, .2149], [1.7826, 1.0171, .7932]],
+    [box(0, 0, 4, 4), [2, 2, .1783], [1.925, 3.0294, .8547]], [circle(3, 4, .72), [2.9284, 4.0682, .8174], [2.9949, 4.001, .7235]]])
+    for (const {outer, holes: openings} of M.carve([{outer: land, holes: []}], holes.map(h => circle(...h)))) for (const loop of [outer, ...openings]) for (const tol of [.0005, .0001]) {
+      const p = C.project(loop, tol, {closed: true}).slice(0, -1);
+      assert((loop !== outer || B.polyArea(p) > 0) && !(WaffleGeometry.selfCrossing(p) > 1e-7), "chords of " + tol + " beside " + holes);
+    }
+  // Two circles that nearly touch have no crossing for the arcs to meet at: every contour that stays is closed all the same.
+  const end = (e, last) => e.kind === "line" ? last ? e.b : e.a : WaffleBoardShape.pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
+  for (const [r, ...holes] of [[.124, [3.1983, 3.8575, .367], [3.0001, 3.9956, .125]], [.208, [2.8885, 4.0286, .32], [3.0177, 3.9864, .187]]]) {
+    const left = M.carve([{outer: circle(3, 4, r), holes: []}], holes.map(h => circle(...h)));
+    assert(left.length);
+    for (const loop of left.flatMap(i => [i.outer, ...i.holes])) loop.forEach((e, i) =>
+      assert(Math.hypot(...end(loop.at(i - 1), true).map((v, k) => v - end(e)[k])) < 2e-6, "the contour is closed"));
+  }
+  // A round cut that touches a side, give or take the chords' error, stays a whole circle that keeps clear of it.
+  for (const slip of [0, .5e-3, -.5e-3, 2e-3, -2e-3]) {
+    const [island, ...others] = M.carve([{outer: box(0, 0, 40, 20), holes: []}], [circle(1.6 + slip, 10, 1.6)]), hole = island.holes[0];
+    assert.equal(others.length, 0); assert.equal(island.outer.length, 4); assert.equal(arcs(hole), 2);
+    assert(hole[0].center[0] - hole[0].radius > 0 && hole[0].radius > 1.59, "a hole " + slip + " from the edge: " + hole[0].radius);
+  }
+  // A notch leaves the board's round corners round.
+  const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
+  const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];
+  for (const s of outline) if (s.kind === "arc" && s.c[1]) [s.start, s.end, s.ccw] = [s.end, s.start, false];
+  const [notched] = M.profile(outline, [[[18,-1],[22,-1],[22,4],[18,4]]]);
+  assert.equal(notched.outer.filter(e => e.kind === "arc" && e.radius === 3).length, 4);
+  // Regression: a circular cut with radius <= CLEAR (0.002 mm) near an edge must never produce negative/zero-radius arcs.
+  const tinyCarved = M.carve([{outer: box(0, 0, 10, 10), holes: []}], [circle(0.001, 5, 0.001)]);
+  for (const island of tinyCarved) for (const loop of [island.outer, ...island.holes]) for (const seg of loop) {
+    if (seg.kind === "arc") assert.ok(seg.radius > 0, "carve must not emit non-positive arc radius: " + seg.radius);
+  }
+}
+{
+  const M = WaffleGeometryMaterial, B = WaffleBoardShape;
   const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]];
   const circle = (cx, cy, r, phase = 0) => [B.arc([cx, cy], r, phase, phase + 180, true), B.arc([cx, cy], r, phase + 180, phase + 360, true)];
   const outer = rect(0, 0, 20, 12);

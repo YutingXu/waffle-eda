@@ -6,17 +6,24 @@
 globalThis.WaffleFixedJournal = (() => {
   // What a journal answers. (A name that is not here cannot be given, and journal.js does not load with one that is not.)
   const NAMES = new Set(["stats", "touch", "record", "recordLater", "settleLater", "sync", "wrote", "dragging", "unrecorded", "duringEdit",
-    "root", "outer", "find", "hash", "boardHash", "elementText", "isCleanFolder", "reconciledVersion", "recordedVersion", "settledVersion",
+    "root", "outer", "outerOf", "find", "hash", "boardHash", "elementText", "isCleanFolder", "reconciledVersion", "recordedVersion", "settledVersion",
     "changed", "recordedChanges", "recordedSides", "recordedItems", "documentItems", "placedItems", "declaredItems", "itemEdits",
     "onlyRecordedItemUpdates", "orderedItemChanges", "placeOf", "partsOf", "trackOverview", "lockedChanges", "peerPatch", "tableCellEdit", "tableItemSnapshot",
     "documentVersions", "projectDocumentVersions", "documentKeyVersions", "verifiedDocumentVersion", "verifiedDocumentVersions", "sheetEntry",
     "hierarchyVersion", "definitionVersion", "definitionsChanged", "familyVersion", "libraryVersion", "libraryChanges",
     "documentIndex", "itemPositions"]);   // (these two: where a mirror has a document and its objects)
-  return members => {
+  // Board fields outside the items, less the counts of records a caller ignores: stored
+  // length-tuning meanders (read by length tuning alone), and optionally the imported-copper
+  // flag (pcbDrawing.sourceFill, when a caller counts it with copper).
+  const outerOf = (v, {sourceFill = true} = {}) =>
+    v ? v.outer - (v.meanders || 0) - (sourceFill ? 0 : v.sourceFill || 0) : null;
+  const make = members => {
     for (const k of Object.keys(members)) if (!NAMES.has(k)) throw Error("A journal has no " + k);
-    const journal = Object.freeze({...members});
+    const journal = Object.freeze({outerOf, ...members});
     if (!globalThis.WaffleJournal?.use) globalThis.WaffleJournal = journal;
     return journal;
   };
+  make.outerOf = outerOf;
+  return make;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleFixedJournal;

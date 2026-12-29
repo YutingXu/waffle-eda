@@ -693,7 +693,7 @@ globalThis.WaffleSearchIndex = (() => {
         kw:[item.ref,number,name,net].join(" "),detail:(pcb ? "Pad" : "Pin") + " · " + (net || "no net") + " · " + doc.name,
         pinRef:ref,pinNumber:norm(number),pinName:norm(name),docId:doc.id,target:{type,docId:doc.id,id:item.id,pad:number}});
       keys.add(key);
-      if (keys.size % 72 === 0) yield;
+      if (keys.size % 16 === 0) yield;
     }
     ds.pinRows.get(partKey).signature = signature;
   }
@@ -774,9 +774,10 @@ globalThis.WaffleSearchIndex = (() => {
       }
       if (!(same && unchanged(d))) {
         const seen = new Set(), nets = new Set(), items = d.items || [];
+        let work = 0;
         for (let n = 0; n < items.length; n++) {
           const i = items[n];
-          if (n % 1000 === 999) {stats.scanned += 1000; yield;}
+          if (++work >= 128) {work = 0; yield;}
           if (i.net) nets.add(i.net);
           let key = null, fp = null;
           if (i.kind === "part") {
@@ -788,12 +789,13 @@ globalThis.WaffleSearchIndex = (() => {
             yield* syncPins(ix,ds,d,i,def,key,geoCache);
             fp = i.ref + SEP + (i.value ?? "") + SEP + (i.comment ?? "") + SEP + (i.def ?? "") + SEP + foot + SEP + (def?.name ?? "");
             seen.add(key);
-            if (ds.fp.get(key) === fp) continue;
+            if (ds.fp.get(key) === fp) {work += 2; continue;}
             const value = i.value ?? "", comment = i.comment && i.comment !== i.value ? i.comment : "";
             ix.put({key, kind: "component", label: i.ref, byLabel: true, compact: value,
               kw: [value, comment, foot, def?.name, i.def].filter(Boolean).join(" "),
               detail: [value, comment, foot, kindName + " · " + d.name].filter(Boolean).join(" · "),
               target: {type: "part", docId: d.id, id: i.id}, docId: d.id});
+            work += 8;
           } else if (o.notebook !== false && ((i.kind === "textframe" && !isPlainTextFrame(i)) || i.kind === "calculation" || (i.kind !== "textframe" && globalThis.WaffleNotebook?.isNote?.(i)))) {
             const content=notebookText(i);
             if (!content) continue;
@@ -802,6 +804,7 @@ globalThis.WaffleSearchIndex = (() => {
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
             ix.put({key,kind:"notebook",label,kw,detail:"Notebook · " + d.name,docId:d.id,target:{type:"item",docId:d.id,id:i.id}});
+            work += 8;
           } else if (LABEL_KINDS[i.kind] && (i.kind !== "label" || (d.kind === "schematic" && !i.hidden)) && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
             const net = globalThis.Waffle.netTagName(i);
@@ -811,10 +814,11 @@ globalThis.WaffleSearchIndex = (() => {
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
             ix.put({key, kind: "port", label: text, kw: lblKind, detail: (lblKind === "note" ? "Note" : LABEL_KINDS[i.kind]) + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
+            work += 8;
           } else continue;
           ds.fp.set(key, fp); stats.added++;
         }
-        stats.scanned += items.length % 1000;
+        stats.scanned += items.length;
         for (const key of ds.fp.keys()) if (!seen.has(key)) {ds.fp.delete(key); ix.remove(key); stats.removed++;}
         for (const [key,pins] of ds.pinRows) if (!seen.has(key)) {
           for (const pk of pins.keys) ix.remove(pk);
@@ -925,6 +929,10 @@ globalThis.WaffleSearchIndex = (() => {
     let stopped = false, handle;
     const step = (deadline, finishing = false) => {
       if (stopped && !finishing) return;
+      if (deadline && !deadline.didTimeout && deadline.timeRemaining && deadline.timeRemaining() < 2) {
+        handle = ric(step, {timeout: 1000});
+        return;
+      }
       timing?.start();
       const t0 = deadline && now();
       try {

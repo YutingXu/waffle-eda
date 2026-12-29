@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Board revisions in the editor (Project › Revisions…, the status-bar chip, the read-only banner).
 // The model lives in revisions.js (WaffleRevisions); this module is the UI and loads with it.
 //

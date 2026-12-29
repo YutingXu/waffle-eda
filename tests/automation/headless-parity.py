@@ -374,6 +374,7 @@ class Smoke(unittest.TestCase):
             ("list_revisions", {}, None, True), ("variant_bom", {"variant": None}, None, True),
             ("compare_revisions", {"before": "A"}, None, False),  # the sample has no frozen revision
             ("new_revision", {}, "plan", True), ("set_revision_status", {"revision": "A", "status": "obsolete"}, "plan", False),
+            ("publish_interface", {"document_id": P, "name": "Input", "contacts": [{"object": "R1", "pad": "1", "role": "signal"}]}, "plan", True),
             # This sample has no parked draft to open or delete.
             ("switch_revision", {"revision": "A"}, "plan", False), ("delete_revision", {"revision": "A"}, "plan", False),
             ("release_revision", {"notes": "smoke", "overrides": [{"check": c, "reason": "smoke test"} for c in ("drc", "erc", "bom", "variants", "outputs")]}, "plan", True),

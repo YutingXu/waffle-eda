@@ -421,5 +421,50 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(checked > 10, "the lists were read: " + checked);
   }
 
+  // Live drag and unrecorded edits must never read from or write into a cross-edit retained context (#779).
+  {
+    const def = {id:"drag-def", footprint:{pads:[basePad], courtyard:[-1,-1,1,1]}};
+    const anchor = part("u","U1",def.id,0,0), probe = pad("p",10,0,.4,.4), other = pad("o",30,0,.4,.4);
+    const ddoc = {id:"drag-board", kind:"pcb", items:[anchor, probe, other]};
+    const dproj = {id:"drag-proj", documents:[ddoc], library:[def]}, ddefs = new Map([[def.id, def]]);
+    const savedHost = globalThis.WaffleNavHost;
+    let drag = null;
+    U.reset(dproj); U.mark(dproj);
+    globalThis.WaffleNavHost = {doc: () => ddoc, project: () => dproj, drag: () => drag};
+    try {
+      const retained = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      const plan = retained.prepareNear({anchor:{id:"u"}, mode:"body", radius:1});
+      assert.equal(plan.matches({id:"p"}), false);
+
+      // Drag moves probe close to anchor: context() returns a fresh uncached geometry that sees the drag,
+      // while the retained geometry returns unknown (null) and is not poisoned across Escape + later edit.
+      const before = U.mark(dproj);
+      drag = {kind:"move", before};
+      probe.x = 1.5;
+      const live = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      assert.notEqual(live, retained, "dragging context must not reuse retained geometry");
+      assert.equal(live.prepareNear({anchor:{id:"u"}, mode:"body", radius:1}).matches({id:"p"}), true);
+      assert.equal(plan.matches({id:"p"}), null, "retained geometry refuses to read/write while dragging");
+      probe.x = 10; drag = null;
+      U.rollback(before, {doc:ddoc, items:[probe]});
+      other.x = 31; J.record(dproj, {doc:ddoc, items:[other]});
+      assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
+      assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after drag cancel");
+
+      // Unrecorded edit: context() also bypasses the retained cache without poisoning it.
+      probe.x = 1.5; J.touch(dproj);
+      const transient = G.context(dproj, ddoc, {defs:ddefs, store:J});
+      assert.notEqual(transient, retained, "unrecorded context must not reuse retained geometry");
+      assert.equal(transient.distanceMm({id:"p"}, {id:"u"}), null);
+      probe.x = 10; J.record(dproj);
+      assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
+      assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after unrecorded edit");
+    } finally {
+      if (savedHost === undefined) delete globalThis.WaffleNavHost;
+      else globalThis.WaffleNavHost = savedHost;
+      U.reset();
+    }
+  }
+
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
 });

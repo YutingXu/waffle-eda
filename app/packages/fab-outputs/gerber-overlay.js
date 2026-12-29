@@ -90,7 +90,7 @@ globalThis.WaffleGerberOverlay = (() => {
         }
         cache = { key: baseKey + ":ref", model: pkg.model, byPcb, byLayer, refByLayer: true };
       } else {
-        const model = fab.analyse(project, doc);
+        const model = fab.analyse(project, doc, {pourCheck: false});
         cache = { key: baseKey, model, byPcb: null, byLayer: null, refByLayer: false };
       }
       return cache;
@@ -517,9 +517,8 @@ globalThis.WaffleGerberOverlay = (() => {
     for (const layer of state.layers) {
       const sw = kit.el("span", "gv-swatch");
       sw.style.setProperty("--swatch", layer.color);
-      const vis = kit.checkbox("", { checked: layer.visible });
+      const vis = kit.checkbox("Toggle " + layer.name, { checked: layer.visible, hideLabel: true });
       const visInput = vis.querySelector("input");
-      visInput.setAttribute("aria-label", "Toggle " + layer.name);
       visInput.addEventListener("change", () => {
         layer.visible = visInput.checked;
         invalidateOverlay(false);

@@ -120,6 +120,76 @@ async function main() {
     checkSaved(afterSettings,one,.28,packed(one.pcbDrawing.pours),stale);
     const drawing = M.document(M.parse(afterSettings)).pcbDrawing;
     assert.deepEqual(WaffleCopper.unverified(drawing),stale,"a settings Save retains recorded stale copper");
+
+    // #247 & #717: captureSavedCopper snapshots settings without JSON-stringifying pcbDrawing.pours,
+    // keeps full mutation isolation during an in-flight save, and skips unchanged copperRegion rows
+    // even when live bounds differ by sub-nanometer rounding noise.
+    one.items.push({id:"First-via-arc",kind:"via",net:"SIG",layer:"Multi",x:20.25,y:15.75,diameter:1.6,drill:0.8});
+    session.record([{id:one.id,kind:"pcb",put:[JSON.stringify(one.items.at(-1))]}]);
+    P.apply(one,defs,{project:session.project,derived:true,reuse:false});
+    assert.ok(one.pcbDrawing.pours.some(r => r.arcs?.length >= 5),"repoured board carries true arcs");
+    const snapExpected = packed(one.pcbDrawing.pours).map(row => row.map(x => Array.isArray(x) ? x.slice() : x));
+    const pourDataStrings = new Set(one.pcbDrawing.pours.map(r => r.data));
+    const origStringify = JSON.stringify;
+    let stringifiedPours = false;
+    JSON.stringify = function(value, ...rest) {
+      if (value === one.pcbDrawing?.pours || (value && typeof value === "object" && (value.pours === one.pcbDrawing?.pours || pourDataStrings.has(value.data))))
+        stringifiedPours = true;
+      return origStringify.call(this, value, ...rest);
+    };
+    let isoEnter, isoRelease;
+    const isoEntered = new Promise(resolve => { isoEnter = resolve; });
+    barrier = {enter: isoEnter, release: new Promise(resolve => { isoRelease = resolve; })};
+    let isoSaving;
+    try {
+      isoSaving = session.save({documentId:one.id});
+      await Promise.race([isoEntered, isoSaving.then(() => { throw Error("Expected an active PCB write."); })]);
+    } finally { JSON.stringify = origStringify; }
+    assert.equal(stringifiedPours, false, "captureSavedCopper must not JSON.stringify pcbDrawing.pours (#247)");
+    // Mutate every mutable field on live one.pcbDrawing while the save is in flight, then verify the saved
+    // file matches the pre-mutation snapshot byte for byte.
+    const savedRegions = one.pcbDrawing.pours, savedNet = savedRegions[0].net;
+    const savedBound0 = savedRegions[0].bounds?.[0], savedArc0 = savedRegions.find(r => r.arcs?.length)?.arcs?.[0];
+    const arcRegion = savedRegions.find(r => r.arcs?.length);
+    try {
+      savedRegions[0].net = "MUTATED_IN_FLIGHT";
+      if (savedRegions[0].bounds) savedRegions[0].bounds[0] = -9999;
+      if (arcRegion?.arcs) arcRegion.arcs[0] = 99999;
+      savedRegions.push({...savedRegions[0], net: "EXTRA_IN_FLIGHT"});
+      one.pcbDrawing.annotations = {...one.pcbDrawing.annotations, inFlight: "mutated"};
+      one.grid = 9.99;
+    } finally { isoRelease(); barrier = null; }
+    assert.equal((await isoSaving).saved, true);
+    const isoSaved = M.document(M.parse(await bytes(one.id)), {name: one.name});
+    assert.deepEqual(packed(isoSaved.pcbDrawing.pours), snapExpected, "in-flight mutations to pours/arcs/net do not leak into saved copper");
+    assert.equal(isoSaved.grid, 0.4, "in-flight mutation to grid does not leak into saved settings");
+    assert.equal(isoSaved.pcbDrawing.annotations?.inFlight, undefined, "in-flight mutation to annotations does not leak");
+    // Restore live mutations, inject sub-nanometer noise into bounds, save a settings-only edit,
+    // and verify unchanged copperRegion rows are not rewritten.
+    savedRegions.pop();
+    savedRegions[0].net = savedNet;
+    if (savedRegions[0].bounds) savedRegions[0].bounds[0] = savedBound0 + 1e-10;
+    if (arcRegion?.arcs) arcRegion.arcs[0] = savedArc0;
+    delete one.pcbDrawing.annotations.inFlight;
+    one.grid = 0.5;
+    const {items: _items2, ...settings2} = one; void _items2;
+    session.record([{id:one.id,kind:"pcb",settings:settings2}]);
+    const beforeGridBytes = await bytes(one.id);
+    assert.equal((await session.save({documentId:one.id})).saved, true);
+    const afterGridBytes = await bytes(one.id);
+    const beforeLines = new TextDecoder().decode(beforeGridBytes).trimEnd().split("\n");
+    const afterLines = new TextDecoder().decode(afterGridBytes).trimEnd().split("\n");
+    const changedLines = afterLines.filter((line, idx) => line !== beforeLines[idx]);
+    assert.equal(changedLines.length, 1, "settings save with sub-nm bounds noise rewrites only documentSettings, not copperRegion rows");
+    assert.equal(JSON.parse(changedLines[0]).kind, "documentSettings");
+    // Non-array pcbDrawing.pours (e.g. null) is preserved verbatim by snapshotBoardSettings, matching JSON clone.
+    one.pcbDrawing = {...one.pcbDrawing, pours: null, unverified: ["First-early"]};
+    one.grid = 0.6;
+    const {items: _items3, ...settings3} = one; void _items3;
+    session.record([{id:one.id,kind:"pcb",settings:settings3}]);
+    assert.equal((await session.save({documentId:one.id})).saved, true);
+    const nullPoursSaved = M.document(M.parse(await bytes(one.id)), {name: one.name});
+    assert.equal(nullPoursSaved.pcbDrawing.pours, null, "pours: null is preserved through captureSavedCopper");
     console.log("Native pour Save retains a coherent revision, writes only selected boards, and keeps quiet saves byte-identical.");
   } finally {await session.close();}
 }

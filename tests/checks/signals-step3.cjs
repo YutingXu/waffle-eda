@@ -81,7 +81,9 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
   const saved = globalThis.document;
   globalThis.document = {getElementById: id => byId.get(id) || null, createElement: () => node(""), documentElement: {getAttribute: () => null}};
   const said = [];
-  globalThis.WaffleNavHost = {project: () => p, doc: () => b, edit: fn => fn(), info: m => said.push(m)};
+  const stepHost = {project: () => p, doc: () => b, edit: fn => fn(), info: m => said.push(m)};
+  globalThis.WaffleNavHost = stepHost;
+  const prevEditor = WaffleKernelHost.provide("editor", stepHost);
   try {
     RF.pairOffer({pair: {name: "USB", positive: "USB_P", negative: "USB_N", source: "rules"}});
     assert.equal(byId.get("route-pair-offer"), undefined, "a declared pair needs no offer");
@@ -97,8 +99,8 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
       RF.pairOffer({pair});
       assert.ok(el.hidden, "and does not come back in this session");
       RF.pairOffer(null);
-    }).finally(() => { globalThis.document = saved; }).then(chokes);
-  } catch (e) { globalThis.document = saved; throw e; }
+    }).finally(() => { globalThis.document = saved; WaffleKernelHost.provide("editor", prevEditor); }).then(chokes);
+  } catch (e) { globalThis.document = saved; WaffleKernelHost.provide("editor", prevEditor); throw e; }
 }
 
 // ---------------------------------------------------------------- common-mode choke pin map

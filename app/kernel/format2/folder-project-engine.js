@@ -1,8 +1,10 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // A folder window's saved canonical owners live here, in the worker. Rendering receives only a
 // projection. A save stages an immutable next cursor and installs it only at native durable ack.
 globalThis.WaffleFolderProjectEngine = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const utf8 = new TextEncoder();
   const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib"};
   const KINDS = Object.keys(DIR);
@@ -219,7 +221,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map()};
+        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = staging();
         const previous = held ?? item;
         // (Nor who took out what only the disk has: it stays.)
         const patch = editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);
@@ -243,6 +245,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       stageRead(readToken, id, next.item);
       return true;
     }
+    // What an edit writes beside its own file: pictures and 3D models.
+    const staging = () => ({payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false});
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
@@ -323,7 +327,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         "This project requires a newer Waffle version and is read-only.");
       const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map();
       const requirements = new Map();
-      const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
+      const encoded = staging();
       let rowsEncoded = 0, stagedBytes = 0;
       // The frozen revisions (message.revisions, the editor's revision-store.js packPlan): one new pack of the chunks no kept
       // pack holds, written in this save's transaction before the manifest that lists it. A pack it drops leaves the list
@@ -575,9 +579,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         isDoc(ref?.kind) ? "documents" : null;
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
-      if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
-        importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js","../../shared/encoding-crypto/zip.js","../../shell/project-io-staging/project-archive.js");
-      const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
+      const archive = Host.get("projectArchive"), side = Host.get("importSidecars");
+      if (!archive || !side) throw Error("Project archive support is not loaded.");
       const {path:manifestPath} = record;
       let refs;
       const checked = await archive.verifyClosure({manifestPath,
@@ -600,10 +603,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
         return ignore == null ? side.ignoreText : bytesOf(ignore);
       }});
     }
-    // The import records a project opens without (import-sidecars.js probe), off the editor's thread.
+    // The import records a project opens without (probe), off the editor's thread.
     function probeRecords({records}) {
-      if (!globalThis.WaffleImportSidecars && typeof importScripts === "function") importScripts("../../packages/translator-worker/import-sidecars.js");
-      return records.map(({ref,file}) => globalThis.WaffleImportSidecars.probe(bytesOf(file),ref)).filter(Boolean);
+      const side = Host.get("importSidecars");
+      if (!side) throw Error("Import provenance support is not loaded.");
+      return records.map(({ref,file}) => side.probe(bytesOf(file),ref)).filter(Boolean);
     }
     async function readClosure({record,full,read,readBatch,verifyOnly,proveModels}) {
       const root = applyManifest(record), refs = new Map(root.members.map(r => [r.path,r]));
@@ -611,7 +615,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (full) {
         const owners = new Map();
         if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
-          importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js");
+          importScripts("../../kernel/format2/format-2-closure.js");
         const verify = globalThis.WaffleFormat2Closure.verify;
         const checked = await verify(manifest.file,async (path,ref) => { const value = await read(path,ref); return value == null && ref.guessed ? null : bytesOf(value); },{
           accelerateDigests:true,
@@ -916,7 +920,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "matchesSaved": {
           const change = m.change, base = saved.get(change.id), ref = members.get(change.id);
           if (!base || !ref || !isDoc(ref.kind) || change.owner || change.deleted || change.name && change.name !== ref.name) return false;
-          return codec.applyDelta(base.file, editDocument(base, change)).file === base.file;
+          return codec.applyDelta(base.file, editDocument(base, change, staging())).file === base.file;
         }
         case "accepted": {
           if (!accepted(m.token, m.hashes || {})) throw outdate();
@@ -935,7 +939,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "copy": return copyPlan(m);
         case "convert": {
-          if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           const repairedBefore = codec.textRepairs();
           conversion = model.fromEditor(source,{
@@ -973,7 +976,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   function loadModelCodec(encode = true) {
     if (typeof importScripts === "function") {
-      if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../kernel/format2/format-2-models.js");
+      if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js");
       if (encode && !globalThis.WaffleZipDeflate) importScripts("../../shared/encoding-crypto/vendor/zipjs-deflate.js");
     }
     if (!globalThis.WaffleFormat2Models) throw Error("The native 3D model codec is unavailable.");

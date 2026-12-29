@@ -13,7 +13,7 @@ const vm = require("node:vm");
 
 const app = path.join(__dirname, "../../app");
 const read = name => String(fs.readFileSync(path.join(app, name), "utf8"));
-const PAGE = ["kernel/records/rule-scope-demand.js", "lazy.js", "shared/encoding-crypto/base64.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/model.js", "kernel/transactions/commit.js"];
+const PAGE = ["kernel/trace/kernel-host.js", "kernel/records/rule-scope-demand.js", "lazy.js", "shared/encoding-crypto/base64.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/sch-semantics.js", "kernel/model/model.js", "kernel/transactions/commit.js"];
 const page = extra => {
   const context = vm.createContext({console, TextEncoder, TextDecoder, __waffleUUIDSeed: "dafedcafba0123456789"});
   for (const name of [...PAGE, ...extra]) vm.runInContext(read(name), context, {filename: name});
@@ -36,7 +36,7 @@ const page = extra => {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  const {run, load} = page(["shell/workbench/edit-selection.js"]);
+  const {run, load} = page(["kernel/model/body-models.js", "shell/workbench/edit-selection.js"]);
   run(`globalThis.asked = [];
     globalThis.WaffleLazy = {...WaffleLazy, need: names => { asked.push(...[].concat(names)); return Promise.resolve(); }};
     globalThis.project = Waffle.project("Target");

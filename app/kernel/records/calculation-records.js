@@ -1,8 +1,10 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 
 // A 1.x text frame keeps the expression readable in earlier releases. All callers see the
 // canonical calculation shape through read(). Derived quantities never enter the sheet.
 globalThis.WaffleCalculationRecords = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const text = (s, max) => typeof s === "string" && s.length <= max;
   const id = s => text(s, 512) && s.length > 0;
@@ -101,7 +103,7 @@ globalThis.WaffleCalculationRecords = (() => {
   }
   function frozen(project, doc, revision, instanceId) {
     if (!doc?.items?.some(isBlock)) return new Map();
-    const snapshot = globalThis.WaffleCalculations?.evaluateSnapshot?.(project, {documentId:doc.id, revision, instanceId});
+    const snapshot = Host.get("calculationEvaluator")?.evaluateSnapshot?.(project, {documentId:doc.id, revision, instanceId});
     return indexEvaluations(snapshot,instanceId);
   }
   const scopeKey = (documentId, instanceId) => JSON.stringify([documentId,instanceId ?? null]);
@@ -117,7 +119,7 @@ globalThis.WaffleCalculationRecords = (() => {
       if (!record) {
         const key = JSON.stringify([documentId,blockId]);
         if (!references.has(key)) {
-          const snapshot = globalThis.WaffleCalculations?.evaluateSnapshot?.(project,{documentId,blockId,revision});
+          const snapshot = Host.get("calculationEvaluator")?.evaluateSnapshot?.(project,{documentId,blockId,revision});
           references.set(key,indexEvaluations(snapshot).get(blockId));
         }
         record = references.get(key);
@@ -129,7 +131,7 @@ globalThis.WaffleCalculationRecords = (() => {
   }
   function frozenProject(project, revision, instanceId) {
     if (!project?.documents?.some(d => d.kind === "schematic" && d.items?.some(isBlock))) return new Map();
-    return indexEvaluations(globalThis.WaffleCalculations?.evaluateSnapshot?.(project,{revision,instanceId}),instanceId);
+    return indexEvaluations(Host.get("calculationEvaluator")?.evaluateSnapshot?.(project,{revision,instanceId}),instanceId);
   }
   function staticOutput(record, evaluated, format) {
     evaluated ||= {result:{ok:false,diagnostic:{code:"unavailable",message:"Calculation unavailable"}}};

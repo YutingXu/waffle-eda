@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 if (!globalThis.WafflePCBText && typeof require === "function") require("./pcb-text.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
@@ -949,5 +951,6 @@ globalThis.WafflePCBDraw = (() => {
     // shared with the drawing tools (pcb-draw-ui.js)
     D2R, EPS, r6, P, dist, mid, mod, unit, newId, isCopper, KEEPOUT, KEEPOUT_ALL, SHAPES, nativeArc, keepoutBit, normalOf, displayUnits, segPoint, padFeatures, layersMeet, area
   };
+  WaffleKernelHost.provide("pcbDraw", api);
   return api;
 })();

@@ -7,9 +7,9 @@ const assert = require("node:assert/strict"), fs = require("node:fs");
 const WaffleCommandsHeadless = require("../support/command-host.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
-  "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
+  "board-shape", "rigid-flex", "zip", "sexpr", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "legacy-command-contract", "commands-headless", "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
+  "legacy-command-contract", "commands-headless", "source-file", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
   "format-2-values", "format-2-model", "revisions", "proposal", "commit", "headless-keeper", "atrium-api", "scripting"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
 const example = () => WaffleParts.example();
@@ -241,6 +241,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(bill.lines.filter(l => l.mpn === "Shared-123").map(l => [l.manufacturer, l.quantity]),
       [["Alpha", 2], ["Beta", 1]]);
     assert.deepEqual(combined([...placements].reverse()), bill);
+  }
+
+  // A placement of a project with several boards counts the parts of its own board only.
+  {
+    const parent = A.project("Instrument"), pair = example(), main = pair.documents[1];
+    const panel = {...A.clone(main), id: "front-panel", name: "Front panel", items: [{...A.clone(part(main, "R1")), id: "panel-r", ref: "R90", link: undefined}]};
+    pair.documents = [main, panel];
+    const revision = RV.freeze(pair, {date}).id, place = (id, board) => ({id, project: pair, revision, variant: null, board});
+    const refs = links => RV.bom(parent, {release: true, children: s => s.owner === parent ? links : []}).lines
+      .flatMap(l => l.occurrences.map(o => o.path[0] + " " + o.ref)).sort();
+    const own = main.items.filter(i => i.kind === "part").map(i => i.ref);
+    assert.deepEqual(refs([place("front", panel.id)]), ["front R90"]);
+    assert.deepEqual(refs([place("a", main.id), place("front", panel.id), place("b", main.id)]),
+      [...own.map(r => "a " + r), ...own.map(r => "b " + r), "front R90"].sort());
+    assert.throws(() => refs([place("a", "gone")]), /no board gone/);
   }
 
   // ------------------------------------------------------------ hashing and letters

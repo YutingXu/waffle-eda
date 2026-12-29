@@ -2,7 +2,8 @@
    DRC status and marker tooltip, Nets panel, PCB List and the one-row-per-
    command keyboard shortcuts editor. Tokens only; sizes scale with --fs-scale. */
 
-/* Shared list footer */
+/* Shared list footer and partial-check notice */
+.msg-notice {margin:var(--s-4) var(--s-8);flex:none}
 .msg-foot {display:flex;justify-content:space-between;gap:12px;flex:none;height:20px;align-items:center;padding:0 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden}
 .msg-foot > .ui-status-line {min-block-size:0;color:inherit;font-size:inherit}
 .msg-foot:has(> .ui-foot-job) {height:auto;padding-block:var(--s-2)}

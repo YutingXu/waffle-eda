@@ -3578,5 +3578,1165 @@
    "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
    "Sensor/power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
   }
+ },
+ {
+  "id": "open-child-reads-and-leaves-clean",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5, final.md §8: folderOpenChild opens a child below the parent grant, returns the chooseProjectFolder selection shape, allows read-only lease/read/release/close, leaves the parent grant intact and writes nothing to the child.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/Main.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"VCC\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1",
+     "readPaths": [
+      "Card.waffle",
+      "Main.wsch"
+     ],
+     "checkParent": true
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ],
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "name": "Card",
+      "parentReadable": true,
+      "files": [
+       {
+        "path": "Card.waffle",
+        "data": "eyJraW5kIjoicHJvamVjdCIsImZvcm1hdFZlcnNpb24iOiIyLjAiLCJpZCI6ImMxIiwibmFtZSI6IkNhcmQifQp7ImtpbmQiOiJkb2N1bWVudCIsImlkIjoiczEiLCJkb2NLaW5kIjoic2NoZW1hdGljIiwibmFtZSI6Ik1haW4iLCJwYXRoIjoiTWFpbi53c2NoIn0K"
+       },
+       {
+        "path": "Main.wsch",
+        "data": "eyJraW5kIjoic2NoZW1hdGljIiwiZm9ybWF0VmVyc2lvbiI6IjIuMCIsImlkIjoiczEifQp7ImtpbmQiOiJuZXRsYWJlbCIsImlkIjoibjEiLCJ0ZXh0IjoiVkNDIn0K"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "after": {
+   "Product/Card": [
+    "Card.waffle",
+    "Main.wsch"
+   ],
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/Main.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"VCC\"}\n"
+  }
+ },
+ {
+  "id": "open-child-nested-and-unicode-nfc",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "assembly-brief.md Hard Condition 3: nested child folders with spaces and NFC Unicode names open and read cleanly without leaving files in the child.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Modules/Café Board/Café Board.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c2\",\"name\":\"Café Board\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Modules/Café Board/Café Board.waffle",
+     "projectId": "c2",
+     "readPaths": [
+      "Café Board.waffle"
+     ]
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ],
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Café Board.waffle",
+      "name": "Café Board"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Product/Modules/Café Board": [
+    "Café Board.waffle"
+   ]
+  }
+ },
+ {
+  "id": "open-child-by-folder-path",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "folderOpenChild accepts a child directory path when that folder holds a single valid .waffle manifest.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/Main.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"VCC\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card",
+     "projectId": "c1"
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ],
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "name": "Card"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Product/Card": [
+    "Card.waffle",
+    "Main.wsch"
+   ]
+  }
+ },
+ {
+  "id": "open-child-format-2-1",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A format 2.1 child manifest is readable through folderOpenChild.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"c21\",\"name\":\"Card21\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c21"
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ],
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "name": "Card"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-enforces-read-only-grant",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5: a child grant only permits folderReadLease, folderRead, folderRelease and folderClose; every mutating, adopt, local state, asset, Git and nested folderOpenChild call is refused.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/Main.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"VCC\"}\n",
+   "Product/Card/Grandchild/Grandchild.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"gc1\",\"name\":\"Grandchild\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1",
+     "probeRefused": true,
+     "checkParent": true
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "refusedAll": true,
+      "parentReadable": true
+     }
+    }
+   }
+  ],
+  "after": {
+   "Product/Card": [
+    "Card.waffle",
+    "Grandchild",
+    "Main.wsch"
+   ],
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  }
+ },
+ {
+  "id": "open-child-enforces-grant-cap",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "final.md §8: the host open-grant cap (8 total open folder grants) is enforced across child grants, and closing a child frees a slot.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1",
+     "openMany": 8,
+     "closeOneThenOpen": true
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "opened": 7,
+      "capCode": "no-access",
+      "reopenedAfterClose": true
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-not-found-missing-dir",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A missing subdirectory returns structured code not-found.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Missing/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "not-found"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-not-found-missing-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A missing manifest inside an existing subdirectory returns structured code not-found.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Other.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "not-found"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-not-found-empty-dir",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "An empty subfolder has no manifest and returns structured code not-found.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Empty/": ""
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Empty",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "not-found"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-not-found-file-as-dir",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A regular file in an intermediate directory component returns not-found.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Notes.txt": "hello\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Notes.txt/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "not-found"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-wrong-case",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Exact on-disk spelling is required on every component so case-insensitive filesystems match case-sensitive volumes.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "card/card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "not-found"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-wrong-project",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5: a manifest whose header id differs from projectId is refused with wrong-project.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c-other"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "wrong-project"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-own-project-copy",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "final.md §1 rule 7: a child whose header id matches the parent project (such as a Save As copy) is refused with own-project.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Copy/Copy.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Copy\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Copy/Copy.waffle",
+     "projectId": "p1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "own-project"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-own-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Passing the parent's own root-level manifest is refused with own-project.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Product.waffle",
+     "projectId": "p1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "own-project"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-root-level-sibling-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A child project must live strictly below the parent folder, never as a sibling file in the parent's own directory.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Other.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Other.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-damaged-corrupt-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A corrupt child manifest returns structured code damaged.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{not json\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-damaged-non-project-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A .waffle file whose header kind is not project returns damaged.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"VCC\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "s1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-damaged-active-journal",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "final.md §12: an interrupted save in a child is never recovered (never writes to a child) and is refused with damaged.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/.waffle/journal/active": "WAFFLE-TXN 1\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Product/Card/.waffle/journal/active": "WAFFLE-TXN 1\n"
+  }
+ },
+ {
+  "id": "open-child-refuses-damaged-ambiguous-manifests",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Opening a child directory containing more than one valid .waffle manifest is refused with damaged.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/A.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/Card/B.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c2\",\"name\":\"Café Board\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-newer-format",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "A child manifest declaring a newer major format version (3.0) is refused with newer-format.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"3.0\",\"id\":\"c30\",\"name\":\"Card30\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c30"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "newer-format"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-absolute-path",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5: absolute paths are refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "/Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-parent-traversal",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5: leading .. path traversal outside the parent grant is refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Outside/Outside.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"out1\",\"name\":\"Outside\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "../Outside/Outside.waffle",
+     "projectId": "out1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-nested-parent-traversal",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "editor-contract.md §5: internal .. segments are refused with no-access even when a child folder exists.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Outside/Outside.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"out1\",\"name\":\"Outside\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/../../Outside/Outside.waffle",
+     "projectId": "out1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-dot-and-hidden-paths",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Dot segments and dot-prefixed directories (such as .waffle) are refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Product/.waffle/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "./Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   },
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": ".waffle/Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-backslash-and-colon",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Windows separators, drive prefixes and alternate data streams are refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card\\Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   },
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "C:Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-nfd-path",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Paths must be NFC UTF-8; NFD-decomposed child paths are refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Café/Café.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c2\",\"name\":\"Café Board\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Café/Café.waffle",
+     "projectId": "c2"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-device-name",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "why": "Windows reserved device names (including with trailing space before extension) are refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "CON/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   },
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/con .waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-symlink-dir-escape",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "requires": [
+   "symlinks"
+  ],
+  "why": "editor-contract.md §5: a symbolic link directory escaping outside the parent folder is refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Outside/Outside.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"out1\",\"name\":\"Outside\"}\n"
+  },
+  "symlinks": {
+   "Product/Escape": "../Outside"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Escape/Outside.waffle",
+     "projectId": "out1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-symlink-dir-inside",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "requires": [
+   "symlinks"
+  ],
+  "why": "editor-contract.md §5: any symbolic link along the child path is refused with no-access, even when it points inside the parent folder.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n"
+  },
+  "symlinks": {
+   "Product/Alias": "Card"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Alias/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-symlink-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "requires": [
+   "symlinks"
+  ],
+  "why": "editor-contract.md §5: a symbolic link at the manifest leaf is refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/": "",
+   "Outside/Outside.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"out1\",\"name\":\"Outside\"}\n"
+  },
+  "symlinks": {
+   "Product/Card/Link.waffle": "../../Outside/Outside.waffle"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Link.waffle",
+     "projectId": "out1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-symlink-waffle-dir",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "requires": [
+   "symlinks"
+  ],
+  "why": "A symlinked .waffle bookkeeping directory inside the child is refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Main\",\"path\":\"Main.wsch\"}\n",
+   "Outside/": ""
+  },
+  "symlinks": {
+   "Product/Card/.waffle": "../../Outside"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-refuses-hardlinked-manifest",
+  "message": "folderOpenChild",
+  "baseline": false,
+  "requires": [
+   "hardlinks"
+  ],
+  "why": "A multiply-linked (hard-linked) child manifest is refused with no-access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/": "",
+   "Outside/Outside.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"out1\",\"name\":\"Outside\"}\n"
+  },
+  "hardlinks": {
+   "Product/Card/Hard.waffle": "Outside/Outside.waffle"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Hard.waffle",
+     "projectId": "out1"
+    },
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "no-access"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-child-reads-import-source-enclosure",
+  "message": "folderOpenChild, folderReadImportSource",
+  "baseline": false,
+  "why": "Read-only child grants must permit reading retained STEP enclosure import sources without requiring write access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"importIndex\",\"id\":\"imp1\",\"path\":\".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json\"}\n",
+   "Product/Card/.waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json": "{\"kind\":\"importBindings\",\"formatVersion\":\"2.0\",\"id\":\"imp1\"}\n{\"kind\":\"input\",\"id\":\"input-000001\",\"name\":\"lid.step\",\"sha256\":\"25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313\",\"byteLength\":32}\n",
+   "Product/Card/.waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/source": "ISO-10303-21;\nEND-ISO-10303-21;\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1",
+     "readPaths": [
+      "Card.waffle",
+      ".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/source"
+     ],
+     "readImportSource": {
+      "bindingPath": ".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json",
+      "inputId": "input-000001"
+     }
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "importSource": {
+       "sha256": "25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313",
+       "length": 32,
+       "data": "SVNPLTEwMzAzLTIxOwpFTkQtSVNPLTEwMzAzLTIxOwo="
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-readonly-enforces-read-only-root",
+  "message": "chooseProjectFolder {mode:\"open\", readOnly:true}",
+  "baseline": false,
+  "why": "Opening a project folder read-only must construct a read-only root that refuses recover, commit, and localState.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  },
+  "steps": [
+   {
+    "command": "open-readonly",
+    "selection": "Sensor",
+    "request": {
+     "probeRefused": true
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "name": "Sensor",
+      "refusedAll": true
+     }
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "open-readonly-refuses-active-journal",
+  "message": "chooseProjectFolder {mode:\"open\", readOnly:true}",
+  "baseline": false,
+  "why": "Read-only open must never recover an unfinished journal and must refuse with code damaged without modifying the folder.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "open-readonly",
+    "selection": "Sensor",
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+  }
  }
 ]

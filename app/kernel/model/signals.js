@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Signals (docs/design/signal-model.md): one model for nets, differential pairs, xSignals and classes.
 //
 //   Net     physical connectivity, derived (pad pinNets and copper). Never declared here.
@@ -28,7 +29,7 @@
 // DOM-free. Lazy (app/lazy.js "WaffleSignals").
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleSignals = (() => {
-  const G = globalThis, VERSION = 1;
+  const G = globalThis, Host = G.WaffleKernelHost, VERSION = 1;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -43,7 +44,7 @@ globalThis.WaffleSignals = (() => {
   // Two-pin series parts (SERIES2) and resistor networks (NETWORK).
   const SERIES2 = /^(R|C|L|FB|JP|NT|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
   const POWER = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const supply = net => { const I = G.WaffleNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
+  const supply = net => { const I = Host.get("netIntent"); if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
 
   // ------------------------------------------------------------------ hashing
   // The canonical JSON in two lanes, FNV-1a and a length-seeded multiplicative lane: ids and memo keys.
@@ -149,7 +150,7 @@ globalThis.WaffleSignals = (() => {
     if (!board) return null;
     const p = owners.get(board);
     if (p && p.documents?.includes(board)) return p;
-    try { const h = G.WaffleNavHost?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
+    try { const h = Host.activeEditor()?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
     return null;
   }
   const boardsOf = project => (project?.documents || []).filter(d => d?.kind === "pcb");
@@ -523,11 +524,11 @@ globalThis.WaffleSignals = (() => {
   }
   const sourceCache = new WeakMap();
   function sourceClasses(board) {
-    const lines = board?.sourceClasses;
-    if (!Array.isArray(lines) || !lines.length || !G.WaffleAltiumRules?.classes) return null;
-    const hit = sourceCache.get(lines); if (hit) return hit;
-    let c = null; try { c = G.WaffleAltiumRules.classes(lines); } catch { c = null; }
-    if (c) sourceCache.set(lines, c);
+    const lines = board?.sourceClasses, AR = Host.get("altiumRules"), arVer = Host.version("altiumRules");
+    if (!Array.isArray(lines) || !lines.length || !AR?.classes) return null;
+    const hit = sourceCache.get(lines); if (hit && hit.arVer === arVer) return hit.c;
+    let c = null; try { c = AR.classes(lines); } catch { c = null; }
+    if (c) sourceCache.set(lines, {arVer, c});
     return c;
   }
   // m[k], made when it is missing: a design may name a net or a class "constructor".
@@ -615,7 +616,7 @@ globalThis.WaffleSignals = (() => {
   const legacyMemo = new WeakMap();
   function fromLegacy(project) {
     // (An index the journal keeps says by its generation when a part changed; without a journal the list's identity does.)
-    const ids = boardsOf(project).flatMap(b => { const I = index(b, project); return [...legacyIdentity({...project, documents: [b]}), I.journal ? I : b.items, I.gen]; }), memo = project && legacyMemo.get(project);
+    const ids = [Host.version("altiumRules"), ...boardsOf(project).flatMap(b => { const I = index(b, project); return [...legacyIdentity({...project, documents: [b]}), I.journal ? I : b.items, I.gen]; })], memo = project && legacyMemo.get(project);
     if (memo && sameList(memo.ids, ids)) return memo.store;
     const store = fromLegacyOf(project);
     if (project) legacyMemo.set(project, {ids, store});
@@ -792,11 +793,11 @@ globalThis.WaffleSignals = (() => {
   const EMPTY_DIRECTIVES = Object.freeze({records: Object.freeze([]), issues: Object.freeze([]), stamp: null});
   const directiveResults = new WeakMap();
   function blanketNetsOf(sheet, defs, blanket, g, masked) {
-    try { return [...new Set([...(G.WaffleSchObjects?.blanketNets?.(sheet, defs, blanket, g, masked)?.nets || [])].filter(n => validName(n)))].sort(natural); }
+    try { return [...new Set([...(Host.get("schObjects")?.blanketNets?.(sheet, defs, blanket, g, masked)?.nets || [])].filter(n => validName(n)))].sort(natural); }
     catch { return []; }
   }
   function inferDiffLeg(net) {
-    const NI = G.WaffleNetIntent;
+    const NI = Host.get("netIntent");
     if (NI?.polarity) {
       try {
         const p = NI.polarity(net);
@@ -810,7 +811,7 @@ globalThis.WaffleSignals = (() => {
     const records = [], issues = [];
     if (!project?.documents) return EMPTY_DIRECTIVES;
     let defs = null, hier;
-    const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = G.WaffleSchObjects;
+    const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = Host.get("schObjects");
     // A wire's or placed directive's net can come from another sheet. Share the hierarchy's
     // certified electrical graph only when a directive needs its connectivity map.
     function wireGraph(version) {
@@ -820,10 +821,12 @@ globalThis.WaffleSignals = (() => {
       catch { hier = null; }
       return hier;
     }
+    const soVer = Host.version("schObjects"), niVer = Host.version("netIntent");
     for (const sheet of project.documents) {
       if (sheet?.kind !== "schematic" || !Array.isArray(sheet.items)) continue;
       const vk = versionKey(sheet, project, o), hit = directiveCache.get(sheet);
       if (hit && vk.key && hit.key === vk.key && hit.items === sheet.items && hit.name === sheet.name &&
+          hit.soVer === soVer && hit.niVer === niVer &&
           (!hit.needsGraph || hit.graph && hit.graph === wireGraph(vk.library))) {
         records.push(...hit.records); issues.push(...hit.issues); continue;
       }
@@ -954,7 +957,7 @@ globalThis.WaffleSignals = (() => {
           mine.push(r);
         }
       }
-      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, needsGraph, graph, records: mine, issues: bad});
+      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, soVer, niVer, needsGraph, graph, records: mine, issues: bad});
       records.push(...mine); issues.push(...bad);
     }
     if (!records.length && !issues.length) return EMPTY_DIRECTIVES;
@@ -977,18 +980,18 @@ globalThis.WaffleSignals = (() => {
     const activeRecords = board ? records.filter(r => !r.placed) : records;
     if (!activeRecords.length && !issues.length) return store;
     base ??= JSON.stringify(store);
-    const mode = board ? "pcb" : "sch";
+    const mode = board ? "pcb" : "sch", niVer = Host.version("netIntent");
     const memo = derivedStores.get(store);
-    if (memo && memo.dirs === dirs.stamp && memo.base === base && memo.mode === mode) return memo.out;
+    if (memo && memo.dirs === dirs.stamp && memo.base === base && memo.mode === mode && memo.niVer === niVer) return memo.out;
     const out = derive(store, activeRecords, issues);
-    derivedStores.set(store, {dirs: dirs.stamp, base, mode, out});
+    derivedStores.set(store, {dirs: dirs.stamp, base, mode, niVer, out});
     return out;
   }
   function orientPair(nets, polOf, cmpFn = natural) {
     const pol = typeof polOf === "function" ? nets.map(polOf) : nets.map(n => polOf?.get?.(n) ?? null);
     if (pol[0] === 1 || pol[1] === -1) return {positive: nets[0], negative: nets[1], assumed: false};
     if (pol[0] === -1 || pol[1] === 1) return {positive: nets[1], negative: nets[0], assumed: false};
-    try { const o = G.WaffleNetIntent?.orient?.(nets); if (o) return {positive: o.positive, negative: o.negative, assumed: o.known === false}; } catch {}
+    try { const o = Host.get("netIntent")?.orient?.(nets); if (o) return {positive: o.positive, negative: o.negative, assumed: o.known === false}; } catch {}
     const [positive, negative] = [...nets].sort(cmpFn);
     return {positive, negative, assumed: true};
   }
@@ -1052,12 +1055,12 @@ globalThis.WaffleSignals = (() => {
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;
     const dirs = directives(project, o), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
-    const cache = board ? models : projectModels, cacheKey = board || project;
+    const cache = board ? models : projectModels, cacheKey = board || project, niVer = Host.version("netIntent");
     const per = cache.get(cacheKey);
     if (per && per.undo === undo && per.base === base && per.input === input && per.dirs === dirs.stamp && per.gen === I.gen &&
-        per.I === I && per.defs === defs && per.libraryVersion === libraryVersion) return per.M;
+        per.I === I && per.defs === defs && per.libraryVersion === libraryVersion && per.niVer === niVer) return per.M;
     const M = build(project, board || null, withDirectives(project, base, board || null, dirs, input), I, defs, !!project?.signals);
-    cache.set(cacheKey, {undo, base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
+    cache.set(cacheKey, {undo, base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, niVer, M});
     return M;
   }
   function build(project, board, store, I, defs, adopted) {
@@ -1303,6 +1306,18 @@ globalThis.WaffleSignals = (() => {
     if (store.nets && own(store.nets, from)) { const v = store.nets[from]; delete store.nets[from]; if (store.nets[to]) { const a = [].concat(store.nets[to], v); store.nets[to] = a.length === 1 ? a[0] : a; } else store.nets[to] = v; n++; }
     return n;
   }
+
+  const registerWithModel = W => {
+    W.registerValidator?.("signals", {
+      project(p, {invalid, lenient}) {
+        if (p.signals != null) validate(p.signals, invalid, lenient);
+      },
+      afterProject(p, {normalize}) {
+        if (normalize) attach(p);
+      }
+    });
+  };
+  Host.when("model", registerWithModel, "validator:signals");
 
   return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, channelPairs, seriesAcross, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, hasDirective, directives, orientPair,

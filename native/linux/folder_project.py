@@ -63,10 +63,11 @@ CHANGED = "The working folder changed on disk."
 
 
 class FolderError(ValueError):
-    def __init__(self, message, state="recoveryPending", paths=()):
+    def __init__(self, message, state="recoveryPending", paths=(), code=None):
         super().__init__(message)
         self.state = state
         self.paths = tuple(paths)
+        self.code = code
 
 
 def digest(value):
@@ -97,6 +98,58 @@ def relative(value):
         if index < len(parts) - 1 and name.lower().endswith((".wsch", ".wpcb", ".wdraw", ".wpanel", ".wlib")):
             raise FolderError("A native document path cannot be used as a directory.", paths=[value])
     return parts
+
+
+def child_relative(value):
+    """Strict NFC relative path strictly below a parent project folder."""
+    if not isinstance(value, str) or not value or value.startswith("/") or "\\" in value or ":" in value:
+        raise FolderError("The child project path is not allowed.", code="no-access")
+    if unicodedata.normalize("NFC", value) != value:
+        raise FolderError("The child project path must be NFC UTF-8.", code="no-access")
+    try:
+        if not 0 < len(value.encode("utf-8")) <= 4096:
+            raise FolderError("The child project path has an invalid length.", code="no-access")
+    except UnicodeEncodeError:
+        raise FolderError("The child project path is not UTF-8.", code="no-access") from None
+    parts = value.split("/")
+    if len(parts) > 64:
+        raise FolderError("The child project path is too deep.", code="no-access")
+    for index, name in enumerate(parts):
+        if (not name or name.startswith(".") or name.endswith((".", " "))
+                or DEVICE.fullmatch(name.split(".", 1)[0].rstrip(" "))
+                or any(c in UNSAFE_NAME or ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) <= 0x9f for c in name)
+                or len(name.encode("utf-8")) > 255):
+            raise FolderError("The child project path is not allowed.", code="no-access")
+        if index < len(parts) - 1 and name.lower().endswith((".wsch", ".wpcb", ".wdraw", ".wpanel", ".wlib", ".waffle")):
+            raise FolderError("A native document path cannot be used as a directory.", paths=[value], code="no-access")
+    return parts
+
+
+def child_project_id(value):
+    if isinstance(value, str) and value and not any(ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) <= 0x9f for c in value):
+        try:
+            if len(value.encode("utf-8")) <= 1024:
+                return value
+        except UnicodeEncodeError:
+            pass
+    raise FolderError("The child project identifier is invalid.", code="no-access")
+
+
+def format_child_header(raw):
+    """Inspect a child manifest header, distinguishing newer major formats from damaged manifests."""
+    try:
+        header = format_header(raw)
+    except FolderError:
+        header = None
+    if header is None:
+        raise FolderError("The child project manifest is damaged.", code="damaged")
+    version = header.get("formatVersion", "")
+    major = int(version.split(".", 1)[0])
+    if major >= 3:
+        raise FolderError("The child project was saved by a newer Waffle.", code="newer-format")
+    if major != 2:
+        raise FolderError("The child project manifest is damaged.", code="damaged")
+    return header
 
 
 def member_path(value, manifest):
@@ -707,24 +760,65 @@ def create_selected(path):
         os.close(fd)
 
 
-def open_selected(path):
+def open_selected(path, *, read_only=False):
     """The project chosen in the Open dialog, with any committed save finished first, as macOS and Windows
     do. A save that cannot finish stays in its journal and reaches the page as the selection's status, so
-    the page can offer conflict review before it reads."""
-    root = RootFolder.selected(path)
+    the page can offer conflict review before it reads. When read_only is True, recovery is never run and
+    an unfinished active journal is rejected as damaged without writing to the folder."""
+    ro = bool(read_only)
+    root = RootFolder.selected(path, read_only=ro)
     try:
-        root.recover()
-    except (OSError, ValueError):
-        if root._active() is None:
-            root.close()
-            raise
-    return root
+        if ro:
+            if root._active() is not None:
+                raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+            return root
+        try:
+            root.recover()
+        except (OSError, ValueError):
+            if root._active() is None:
+                raise
+        return root
+    except BaseException:
+        root.close()
+        raise
 
 
-def chosen(path, creating):
+def open_located(path, expected_project_id):
+    """Reopen a previously user-chosen folder strictly read-only and verify its manifest identity."""
+    expected_id = child_project_id(expected_project_id)
+    root = RootFolder.selected(path, read_only=True)
+    try:
+        if root._active() is not None:
+            raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+        try:
+            mfd = os.open(root.manifest, FILE_FLAGS, dir_fd=root.fd)
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.EMLINK):
+                raise FolderError("Symbolic links are not allowed in a child project path.", code="no-access") from None
+            if error.errno in (errno.EACCES, errno.EPERM):
+                raise FolderError("Permission denied opening the child project manifest.", code="no-access") from None
+            if error.errno in (errno.ENOENT, errno.ENOTDIR):
+                raise FolderError("The child project manifest was not found.", code="not-found") from None
+            raise FolderError("The child project manifest could not be opened.", code="no-access") from None
+        with root._closing(mfd):
+            minfo = os.fstat(mfd)
+            if not stat.S_ISREG(minfo.st_mode) or minfo.st_nlink != 1:
+                raise FolderError("The child project manifest is linked or is not a regular file.", code="no-access")
+            header = format_child_header(os.read(mfd, HEADER_CAP + 1))
+            child_id = header["id"]
+            if child_id != expected_id:
+                raise FolderError("The child project has a different identifier than expected.", code="wrong-project")
+            root.project_identity = child_id
+        return root
+    except BaseException:
+        root.close()
+        raise
+
+
+def chosen(path, creating, *, read_only=False):
     """The project folder the user chose in chooseProjectFolder's dialog. Creating makes that folder and names the
     manifest after it: the page's suggested name only fills the dialog, so it is not a parameter."""
-    return create_selected(path) if creating else open_selected(path)
+    return create_selected(path) if creating else open_selected(path, read_only=read_only)
 
 
 def read_stream(fd, limit, collect=False):
@@ -838,37 +932,244 @@ class RootFolder:
 
     journal = JOURNAL
 
-    def __init__(self, directory, manifest, *, create=False, checkpoint=None):
-        self.directory = Path(directory)
-        if len(relative(manifest)) != 1 or manifest.startswith(".") or not self._valid_bound_name(manifest):
-            raise FolderError("Choose a .waffle manifest in its project folder.")
-        self.manifest = manifest
-        self.checkpoint = checkpoint or (lambda _name: None)
-        self.fd = open_root(self.directory)
-        self.root_id = inode(os.fstat(self.fd))
+    def __init__(self, directory, manifest, *, create=False, checkpoint=None, read_only=False, root_fd=None, project_identity=None):
+        self.fd = None
+        try:
+            self.directory = Path(directory)
+            if len(relative(manifest)) != 1 or manifest.startswith(".") or not self._valid_bound_name(manifest):
+                raise FolderError("Choose a .waffle manifest in its project folder.")
+            self.manifest = manifest
+            self.checkpoint = checkpoint or (lambda _name: None)
+            self.fd = root_fd if root_fd is not None else open_root(self.directory)
+            root_fd = None
+            self.root_id = inode(os.fstat(self.fd))
+        except BaseException:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+            elif root_fd is not None:
+                os.close(root_fd)
+            raise
         self.create = create
+        self.read_only = bool(read_only)
         self.leases = {}
         self.asset_leases = {}
         self.staged = {}
         self.members = {manifest}
         self.membership_cache = None
         self.manifest_version = None
-        self.project_identity = None
+        self.project_identity = project_identity
         self.installed = {}
         self.state = "settled"
         self.paths = ()
         self.error = None
 
+    def _require_writable_grant(self):
+        if self.read_only:
+            raise FolderError("This folder grant is read-only.", code="no-access")
+
+    def open_child(self, path, expected_project_id):
+        """Open a strictly read-only child project strictly below this granted folder."""
+        if self.read_only:
+            raise FolderError("A child folder grant cannot open another child project.", code="no-access")
+        expected_id = child_project_id(expected_project_id)
+        parts = child_relative(path)
+        try:
+            self._root_current()
+        except (OSError, FolderError) as error:
+            raise FolderError(str(error), code="no-access") from None
+        parent_id = self.project_identity
+        if parent_id is None:
+            try:
+                parent_header = self.header()
+                if parent_header is not None:
+                    parent_id = parent_header["id"]
+            except (OSError, FolderError):
+                parent_id = None
+        if len(parts) == 1 and parts[0].endswith(".waffle"):
+            if parts[0] == self.manifest or (parent_id is not None and expected_id == parent_id):
+                raise FolderError("A project cannot open itself as a child.", code="own-project")
+            raise FolderError("A child project must live in a subfolder below the parent project.", code="no-access")
+        if parent_id is not None and expected_id == parent_id:
+            raise FolderError("A project cannot open itself as a child.", code="own-project")
+        if parts[-1].endswith(".waffle"):
+            if parts[-1] == ".waffle":
+                raise FolderError("The child project path is not allowed.", code="no-access")
+            dir_parts, manifest_name = parts[:-1], parts[-1]
+        else:
+            dir_parts, manifest_name = parts, None
+        chain = [(self.fd, None)]
+        transferred = None
+        try:
+            for part in dir_parts:
+                prev = chain[-1][0]
+                try:
+                    child_fd = os.open(part, DIR_FLAGS, dir_fd=prev)
+                except OSError as error:
+                    if error.errno in (errno.ELOOP, errno.EMLINK):
+                        raise FolderError("Symbolic links are not allowed in a child project path.", code="no-access") from None
+                    if error.errno in (errno.EACCES, errno.EPERM):
+                        raise FolderError("Permission denied opening the child project folder.", code="no-access") from None
+                    if error.errno == errno.ENOENT:
+                        raise FolderError("The child project folder was not found.", code="not-found") from None
+                    if error.errno == errno.ENOTDIR:
+                        try:
+                            info = os.stat(part, dir_fd=prev, follow_symlinks=False)
+                        except OSError:
+                            raise FolderError("The child project folder was not found.", code="not-found") from None
+                        if stat.S_ISLNK(info.st_mode):
+                            raise FolderError("Symbolic links are not allowed in a child project path.", code="no-access") from None
+                        raise FolderError("The child project folder was not found.", code="not-found") from None
+                    raise FolderError("The child project folder could not be opened.", code="no-access") from None
+                chain.append((child_fd, part))
+                cinfo = os.fstat(child_fd)
+                if cinfo.st_dev != self.root_id[0]:
+                    raise FolderError("The child project must stay on the same volume as the parent project.", code="no-access")
+                if not self._exact(prev, part):
+                    raise FolderError("The child project folder was not found.", code="not-found")
+                try:
+                    einfo = os.stat(part, dir_fd=prev, follow_symlinks=False)
+                except OSError:
+                    raise FolderError("The child project folder changed while opening.", code="no-access") from None
+                if not stat.S_ISDIR(einfo.st_mode) or inode(einfo) != inode(cinfo):
+                    raise FolderError("The child project folder changed while opening.", code="no-access")
+            child_dir_fd = chain[-1][0]
+            if inode(os.fstat(child_dir_fd)) == self.root_id:
+                raise FolderError("A project cannot open itself as a child.", code="own-project")
+            try:
+                self._check_chain(chain)
+            except (OSError, FolderError):
+                raise FolderError("The child project folder changed while opening.", code="no-access") from None
+            # An interrupted save in a child is never recovered (never write to a child); it is damaged.
+            def open_child_sub(parent_fd, sub_name):
+                try:
+                    return os.open(sub_name, DIR_FLAGS, dir_fd=parent_fd)
+                except OSError as error:
+                    if error.errno in (errno.ELOOP, errno.EMLINK):
+                        raise FolderError("Symbolic links are not allowed in a child project.", code="no-access") from None
+                    if error.errno in (errno.EACCES, errno.EPERM):
+                        raise FolderError("Permission denied inspecting the child project.", code="no-access") from None
+                    if error.errno == errno.ENOTDIR:
+                        try:
+                            if stat.S_ISLNK(os.stat(sub_name, dir_fd=parent_fd, follow_symlinks=False).st_mode):
+                                raise FolderError("Symbolic links are not allowed in a child project.", code="no-access") from None
+                        except OSError:
+                            pass
+                    return None
+
+            waffle_fd = open_child_sub(child_dir_fd, ".waffle")
+            if waffle_fd is not None:
+                with self._closing(waffle_fd):
+                    if os.fstat(waffle_fd).st_dev != self.root_id[0]:
+                        raise FolderError("The child project crosses a volume.", code="no-access")
+                    journal_fd = open_child_sub(waffle_fd, "journal")
+                    if journal_fd is not None:
+                        with self._closing(journal_fd):
+                            try:
+                                os.stat("active", dir_fd=journal_fd, follow_symlinks=False)
+                                raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+                            except FileNotFoundError:
+                                pass
+            if manifest_name is None:
+                names = []
+                with os.scandir(child_dir_fd) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        if name.startswith(".") or not name.endswith(".waffle"):
+                            continue
+                        if unicodedata.normalize("NFC", name) != name:
+                            continue
+                        names.append(name)
+                        if len(names) > 64:
+                            raise FolderError("The child folder contains too many project manifests.", code="damaged")
+                valid, saw_access, saw_newer, saw_bad = [], False, False, False
+                for name in names:
+                    try:
+                        mfd = os.open(name, FILE_FLAGS, dir_fd=child_dir_fd)
+                    except OSError as error:
+                        if error.errno in (errno.ELOOP, errno.EMLINK, errno.EACCES, errno.EPERM):
+                            saw_access = True
+                        continue
+                    with self._closing(mfd):
+                        minfo = os.fstat(mfd)
+                        if not stat.S_ISREG(minfo.st_mode) or minfo.st_nlink != 1 or minfo.st_dev != self.root_id[0]:
+                            saw_access = True
+                            continue
+                        try:
+                            format_child_header(os.read(mfd, HEADER_CAP + 1))
+                            valid.append(name)
+                        except FolderError as error:
+                            if error.code == "newer-format":
+                                saw_newer = True
+                            else:
+                                saw_bad = True
+                if len(valid) == 1:
+                    manifest_name = valid[0]
+                elif len(valid) > 1:
+                    raise FolderError("The child folder contains more than one Waffle project manifest.", code="damaged")
+                elif saw_access:
+                    raise FolderError("The child project manifest could not be accessed safely.", code="no-access")
+                elif saw_newer:
+                    raise FolderError("The child project was saved by a newer Waffle.", code="newer-format")
+                elif saw_bad:
+                    raise FolderError("The child project manifest is damaged.", code="damaged")
+                else:
+                    raise FolderError("The child folder contains no Waffle project manifest.", code="not-found")
+            try:
+                mfd = os.open(manifest_name, FILE_FLAGS, dir_fd=child_dir_fd)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.EMLINK):
+                    raise FolderError("Symbolic links are not allowed in a child project path.", code="no-access") from None
+                if error.errno in (errno.EACCES, errno.EPERM):
+                    raise FolderError("Permission denied opening the child project manifest.", code="no-access") from None
+                if error.errno in (errno.ENOENT, errno.ENOTDIR):
+                    raise FolderError("The child project manifest was not found.", code="not-found") from None
+                raise FolderError("The child project manifest could not be opened.", code="no-access") from None
+            with self._closing(mfd):
+                if not self._exact(child_dir_fd, manifest_name):
+                    raise FolderError("The child project manifest was not found.", code="not-found")
+                minfo = os.fstat(mfd)
+                if stat.S_ISDIR(minfo.st_mode):
+                    raise FolderError("The child project manifest was not found.", code="not-found")
+                if not stat.S_ISREG(minfo.st_mode) or minfo.st_nlink != 1 or minfo.st_dev != self.root_id[0]:
+                    raise FolderError("The child project manifest is linked or is not a regular file.", code="no-access")
+                try:
+                    entry_info = os.stat(manifest_name, dir_fd=child_dir_fd, follow_symlinks=False)
+                except OSError:
+                    raise FolderError("The child project manifest changed while opening.", code="no-access") from None
+                if stamp(entry_info) != stamp(minfo):
+                    raise FolderError("The child project manifest changed while opening.", code="no-access")
+                prefix = os.read(mfd, HEADER_CAP + 1)
+                if stamp(os.fstat(mfd)) != stamp(minfo):
+                    raise FolderError("The child project manifest changed while opening.", code="no-access")
+                try:
+                    self._check_chain(chain)
+                except (OSError, FolderError):
+                    raise FolderError("The child project folder changed while opening.", code="no-access") from None
+                header = format_child_header(prefix)
+                child_id = header["id"]
+                if parent_id is not None and child_id == parent_id:
+                    raise FolderError("A project cannot open itself as a child.", code="own-project")
+                if child_id != expected_id:
+                    raise FolderError("The child project has a different identifier than expected.", code="wrong-project")
+            child_directory = self.directory.joinpath(*dir_parts)
+            transferred, _ = chain.pop()
+            return RootFolder(child_directory, manifest_name, read_only=True, root_fd=transferred, project_identity=child_id)
+        finally:
+            for fd, _ in reversed(chain[1:]):
+                os.close(fd)
+
     def _valid_bound_name(self, name):
         return name.endswith(".waffle")
 
     @classmethod
-    def selected(cls, path):
+    def selected(cls, path, *, read_only=False):
         """Find the one authored manifest or the committed creation of it."""
+        ro = bool(read_only)
         path = Path(path)
         if not path.is_dir():
-            return cls(path.parent, path.name)
-        probe = cls(path, "Project.waffle")
+            return cls(path.parent, path.name, read_only=ro)
+        probe = cls(path, "Project.waffle", read_only=True)
         try:
             names = [name for name in os.listdir(probe.fd) if not name.startswith(".") and name.endswith(".waffle")]
             if len(names) > 64:
@@ -878,16 +1179,18 @@ class RootFolder:
                 if probe.header(name) is not None:
                     candidates.append(name)
             if len(candidates) == 1:
-                return cls(path, candidates[0])
+                return cls(path, candidates[0], read_only=ro)
             if not candidates:
                 raw = probe._active()
                 if raw is not None:
+                    if ro:
+                        raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
                     try:
                         proposed = json.loads(raw.split(b"\n", 2)[2])
                         final = proposed["plan"][-1]["path"]
                         if (len(relative(final)) == 1 and not final.startswith(".") and final.endswith(".waffle")
                                 and unpack_descriptor(raw, final)):
-                            return cls(path, final)
+                            return cls(path, final, read_only=ro)
                     except (ValueError, TypeError, KeyError, IndexError, RecursionError):
                         raise FolderError("A committed project creation has an unreadable journal.") from None
             raise FolderError("Choose a folder containing exactly one .waffle manifest.")
@@ -1048,6 +1351,8 @@ class RootFolder:
                 raise
 
     def _lock(self, exclusive, *, before_bootstrap=None):
+        if exclusive:
+            self._require_writable_grant()
         self._root_current()
         if exclusive:
             require_local_volume(self.fd)
@@ -1084,6 +1389,8 @@ class RootFolder:
             return None
 
     def acquire(self, *, recover=True):
+        if self.read_only:
+            recover = False
         if len(self.leases) >= 16:
             raise FolderError("Close a saved snapshot before opening another.")
         fd = self._lock(False)
@@ -1362,6 +1669,7 @@ class RootFolder:
 
     def local_state(self, state=None):
         """Read or atomically replace the ignored view layout for this workspace."""
+        self._require_writable_grant()
         path = ".waffle/local/workspace-v1.json"
         cap = 1024 * 1024
         if state is None:
@@ -1826,6 +2134,7 @@ class RootFolder:
 
     def commit(self, project, manifest, entries, acknowledge, *, read_set=None, native_copy_hashes=None):
         """Publish the descriptor, acknowledge, then apply on this worker under the lock."""
+        self._require_writable_grant()
         if entries == [] and not native_copy_hashes and manifest == self.manifest and project_id(project):
             context = self._future_input(project, entries)
             if read_set is not None:
@@ -2132,6 +2441,7 @@ class RootFolder:
         self.error = None
 
     def recover(self):
+        self._require_writable_grant()
         with self._closing(self._lock(False)) as lease:
             # A pristine workspace uses the directory lock and has nothing to recover.
             if stat.S_ISDIR(os.fstat(lease).st_mode) and self._active() is None:
@@ -2165,6 +2475,7 @@ class RootFolder:
                 and (current[0] if current else None) != entry["expected"])
 
     def conflict(self):
+        self._require_writable_grant()
         with self._closing(self._lock(False)):
             _, descriptor = self._review()
             paths, rows = [], []
@@ -2176,6 +2487,7 @@ class RootFolder:
                     "transaction": descriptor["transaction"], "plan": rows}
 
     def conflict_read(self, request):
+        self._require_writable_grant()
         transaction, path, side = request.get("transaction"), request.get("path"), request.get("side")
         offset, count = request.get("offset"), request.get("length")
         if not isinstance(transaction, str) or type(offset) is not int or type(count) is not int or not 1 <= count <= 1 << 20:
@@ -2268,6 +2580,7 @@ class RootFolder:
 
     def resolve(self, request, acknowledge):
         """Keep both reviewed versions, then atomically supersede the committed plan."""
+        self._require_writable_grant()
         transaction, choices = request.get("transaction"), request.get("choices")
         if not isinstance(transaction, str) or not isinstance(choices, list) or not 1 <= len(choices) <= PLAN_CAP:
             raise FolderError("Choose how to resolve each listed conflict.")
@@ -2391,6 +2704,7 @@ class RootFolder:
 
     def stage_asset(self, owner, media, *, source=None, data=None):
         """Capture a user-selected native handle or a bounded clipboard result privately."""
+        self._require_writable_grant()
         if not isinstance(owner, str) or not 1 <= len(owner.encode("utf-8")) <= 1024 or len(self.staged) >= 64:
             raise FolderError("Choose an editable attachment owner.")
         used = sum(holder["assetRef"]["byteLength"] for holder in self.staged.values())
@@ -2446,7 +2760,7 @@ class RootFolder:
 
     def selection(self, grant):
         """The page's selection for this granted folder. A recovery that has not settled travels as status."""
-        selected = {"grant": grant, "manifest": self.manifest, "name": self.directory.name, "draftScope": self.draft_scope}
+        selected = {"grant": grant, "manifest": self.manifest, "name": unicodedata.normalize("NFC", self.directory.name), "draftScope": self.draft_scope}
         try:
             status = self.status()
             if status["state"] != "settled":
@@ -2457,6 +2771,7 @@ class RootFolder:
 
     def draft_asset(self, request, profile, restore=False):
         """A receipt permits only the same private original, root and owner after restart."""
+        self._require_writable_grant()
         self._root_current()
         owner, ref = request.get("ownerId"), request.get("assetRef")
         if not isinstance(owner, str) or not 0 < len(owner.encode()) <= 1024 or not isinstance(ref, dict):
@@ -2511,6 +2826,7 @@ class RootFolder:
         return staged
 
     def drop_asset(self, token):
+        self._require_writable_grant()
         holder = self.staged.pop(token, None) if isinstance(token, str) else None
         if holder is not None:
             holder["stream"].close()
@@ -2546,6 +2862,7 @@ class RootFolder:
         return snapshots
 
     def read_asset(self, request):
+        self._require_writable_grant()
         owner, ref, purpose = request.get("ownerId"), request.get("assetRef"), request.get("purpose")
         if (not isinstance(owner, str) or not owner or not isinstance(ref, dict) or not digest(ref.get("sha256"))
                 or type(ref.get("byteLength")) is not int or not 0 <= ref["byteLength"] <= FILE_CAP

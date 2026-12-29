@@ -486,4 +486,30 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
     assert.deepEqual(results("AD5941"),[]);
   } finally {globalThis.WaffleLibrarySources=original;U.reset();}
 }
+// Incremental sync yields within small work budgets on dense multi-part boards so idle slices stay short,
+// and runIdle defers when an idle deadline has under 2 ms left without timing out.
+{
+  const ix = S.create();
+  const def = {id: "p-qfn", name: "QFN", footprint: {name: "QFN16", pads: Array.from({length: 8}, (_, i) => ({number: String(i + 1), x: i, y: 0}))}};
+  const items = Array.from({length: 200}, (_, i) => ({id: "u" + i, kind: "part", def: def.id, ref: "U" + (i + 1), value: "IC", x: i, y: 0, pinNets: {"1": "GND", "2": "VCC"}}));
+  const proj = {library: [def], documents: [{id: "b-yield", kind: "pcb", name: "Dense", items}]};
+  const gen = ix.sync(proj, new Map([[def.id, def]]), {library: []});
+  let yields = 0, r;
+  do { r = gen.next(); if (!r.done) yields++; } while (!r.done);
+  assert.ok(yields >= 10, "dense 200-part board yields across small work slices (" + yields + ")");
+  assert.equal(r.value.scanned, 200, "scanned count matches total items");
+
+  const origIdle = globalThis.WaffleIdle;
+  let queued = null, steps = 0, completed = false;
+  globalThis.WaffleIdle = {idle(fn) { queued = fn; return 1; }, cancel() { queued = null; }};
+  try {
+    function* tiny() { steps++; yield; steps++; return {ok: true}; }
+    S.runIdle(tiny(), () => { completed = true; });
+    queued({didTimeout: false, timeRemaining: () => 1});
+    assert.equal(steps, 0, "tight idle slice (< 2 ms) defers without stepping the generator");
+    assert.equal(completed, false);
+    queued({didTimeout: false, timeRemaining: () => 8});
+    assert.ok(steps >= 1, "generous idle slice advances the generator");
+  } finally { globalThis.WaffleIdle = origIdle; }
+}
 console.log("PASS search-index");

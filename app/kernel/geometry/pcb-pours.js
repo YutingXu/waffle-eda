@@ -209,6 +209,15 @@ globalThis.WafflePCBPours=(()=>{
   function setProjectProvider(fn){projectProvider=typeof fn==="function"?fn:null;}
   function setSourceScopeProvider(provider){sourceScopeProvider=provider||null;}
   const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),projectProvider?.(doc)].find(x=>x?.documents?.includes(doc));
+  function boardRules(doc,project,ruleBook){
+    const p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules;
+    return {p,rules:ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null};
+  }
+  function hasCustomSourceScope(rules){
+    const sp=sourceScopeProvider;
+    return !!(sp?.needsScopeTrace?sp.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
+      (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s))));
+  }
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -217,40 +226,57 @@ globalThis.WafflePCBPours=(()=>{
     let n=0;
     let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
-    // The words hashed on over a text, or over character codes from `at` on. (The running words are in locals for the
-    // loop: as this closure's variables each character would make heap numbers of them.)
-    function mix(words,s,at=0){
-      const chars=typeof s==="string";let a=words[0],b=words[1];
-      for(let i=at;i<s.length;i++){const c=chars?s.charCodeAt(i):s[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+    // Monomorphic mixers for strings and byte buffers avoid polymorphic character reads in the hot walk.
+    const FNV_PRIME=16777619;
+    function mixStr(words,s){
+      let a=words[0],b=words[1];
+      for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,FNV_PRIME);b=Math.imul(b,33)^c;}
       words[0]=a;words[1]=b;
+    }
+    function mixBuf(words,buf,at){
+      let a=words[0],b=words[1];
+      for(let i=at,n=buf.length;i<n;i++){const c=buf[i];a=Math.imul(a^c,FNV_PRIME);b=Math.imul(b,33)^c;}
+      words[0]=a;words[1]=b;
+    }
+    function mixChar(c){
+      H[0]=Math.imul(H[0]^c,FNV_PRIME);H[1]=Math.imul(H[1],33)^c;
+      if(published){published[0]=Math.imul(published[0]^c,FNV_PRIME);published[1]=Math.imul(published[1],33)^c;}
     }
     function text(s){
       if(sink){sink.push(s);return;}
-      mix(H,s);if(published)mix(published,s);
+      mixStr(H,s);if(published)mixStr(published,s);
     }
+    const projectNumber=globalThis.Waffle?.projectNumber||null;
     // A number's text, hashed from its digits where they are few: an import stamps its board several times, and
     // the texts of a large board's coordinates are far larger than the board.
     function digits(x){
       const n=numberDigits(x);
-      if(n){mix(H,DIGITS,DIGITS.length-n);if(published)mix(published,DIGITS,DIGITS.length-n);}
+      if(n){const at=DIGITS.length-n;mixBuf(H,DIGITS,at);if(published)mixBuf(published,DIGITS,at);}
       return n>0;
     }
     function value(v){
-      if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
-      else if(v!==null&&typeof v==="object"){
-        text("{");for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}text("}");
-      }else if(typeof v==="number"){
-        if(!sink&&digits(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v))return;
+      if(typeof v==="number"){
+        const q=projectNumber?projectNumber(v):v;
+        if(!sink&&digits(q))return;
         let token=numberText.get(v);
-        if(token===undefined){token=String(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v)+",";numberText.set(v,token);}
+        if(token===undefined){token=String(q)+",";numberText.set(v,token);}
         text(token);
+      }else if(typeof v==="string"){text("s"+v.length+":");text(v);}
+      else if(Array.isArray(v)){
+        if(!sink)mixChar(91);else sink.push("[");
+        for(let k=0;k<v.length;k++)value(v[k]);
+        if(!sink)mixChar(93);else sink.push("]");
+      }else if(v!==null&&typeof v==="object"){
+        if(!sink)mixChar(123);else sink.push("{");
+        const keys=Object.keys(v);if(keys.length>1)keys.sort();
+        for(let k=0;k<keys.length;k++){const key=keys[k];if(key!=="sourceDrillTool"){value(key);value(v[key]);}}
+        if(!sink)mixChar(125);else sink.push("}");
       }
-      else if(typeof v==="string"){text("s"+v.length+":");text(v);}
       else text(String(v)+",");
     }
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    const G=globalThis,{p,rules}=boardRules(doc,project,ruleBook);
     value(doc.outline);value(rules);signScopeLayers(value,rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
@@ -264,9 +290,7 @@ globalThis.WafflePCBPours=(()=>{
       doc.items.some(i=>i.kind==="polygon"))text("measured copper scopes");
     if(doc.pcbDrawing?.sourceFill===true){
       const sp=sourceScopeProvider;
-      const custom=sp?.needsScopeTrace?sp.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
-        (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!G.WaffleDesignQueryRecord?.toSelector(s)));
-      if(custom){
+      if(hasCustomSourceScope(rules)){
         if(verify&&!sp?.canVerify?.())return null;
         // Only the source's authored inputs can establish the first contour basis.
         // The input-only pass excludes all stored regions, including the artwork being verified.
@@ -363,13 +387,19 @@ globalThis.WafflePCBPours=(()=>{
   // signed again after it, once for a work within another. A board just read from KiCad holds and has no signature
   // yet: its stamp is all zeros (import-kicad.js).
   let resigning=false;
-  function keepSigned(boards,library,work,project){
+  function keepSigned(boards,library,work,project,options){
     if(resigning)return work();
     const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||matchesSignature(d,now,project)));
     resigning=true;
     let result;
     try{result=work();}finally{resigning=false;}
-    if(held.length){const after=defs();for(const d of held)storeSignature(d,after,project);}
+    if(held.length){
+      const after=defs(),deferred=options?.deferred;
+      for(const d of held){
+        if(deferred&&/^0+$/.test(d.sourcePourSignature)&&!d.sourceRules?.length&&d.pcbDrawing?.sourceFill===true)deferred.add(d);
+        else storeSignature(d,after,project);
+      }
+    }
     return result;
   }
   // ---- runs
@@ -610,15 +640,46 @@ globalThis.WafflePCBPours=(()=>{
     at[n]=b;
     return {data:c,ringCount:c.count,n,h1,h2,at,runs,bytes:b};
   }
+  function stripArcs(c){
+    return copperFor(c.runs.map(r=>r.arcs?intern(made({key:r.key.split("~")[0],bytes:r.bytes,frame:r.frame,n:r.n,h1:r.h1,h2:r.h2,at:r.at,arcs:null})):r),c.count,false);
+  }
   // o (an ordinary region object, its other fields in place) now holds c; its data reads as c's text,
   // and its arcs (when c holds them) as c's arcs. Writing either makes it an ordinary field again.
   // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the journal's
   // shared fields: heldFields named k for c) gets each held field when it reaches it.
   function withCopper(o,c,k){
+    const prev=copperOfRegion.get(o);
+    if(prev&&prev!==c){
+      if(prev.arcs&&k!=="arcs"&&!(k===undefined&&c.arcs)&&Object.getOwnPropertyDescriptor(o,"arcs")?.get)
+        Object.defineProperty(o,"arcs",{value:arcsOf(prev).slice(),writable:true,enumerable:true,configurable:true});
+      if(k==="arcs"&&Object.getOwnPropertyDescriptor(o,"data")?.get)
+        Object.defineProperty(o,"data",{value:textOf(prev),writable:true,enumerable:true,configurable:true});
+    }
     const field=(k,read)=>{
       if(!(k in o))o[k]=null;
-      Object.defineProperty(o,k,{enumerable:true,configurable:true,get(){return copperOfRegion.get(this)===c?read(c):undefined;},
-        set(v){if(k==="data")copperOfRegion.delete(this);Object.defineProperty(this,k,{value:v,writable:true,enumerable:true,configurable:true});}});
+      Object.defineProperty(o,k,{enumerable:true,configurable:true,
+        get(){
+          if(copperOfRegion.get(this)!==c)return undefined;
+          if(k==="arcs"&&!Object.getOwnPropertyDescriptor(this,"data")?.get){
+            const a=arcsOf(c).slice();
+            Object.defineProperty(this,"arcs",{value:a,writable:true,enumerable:true,configurable:true});
+            copperOfRegion.delete(this);
+            return a;
+          }
+          return read(c);
+        },
+        set(v){
+          const live=copperOfRegion.get(this)===c;
+          Object.defineProperty(this,k,{value:v,writable:true,enumerable:true,configurable:true});
+          if(!live)return;
+          if(k==="data"){
+            if(c.arcs&&Object.getOwnPropertyDescriptor(this,"arcs")?.get)
+              Object.defineProperty(this,"arcs",{value:arcsOf(c).slice(),writable:true,enumerable:true,configurable:true});
+            copperOfRegion.delete(this);
+          }else if(k==="arcs"&&c.arcs&&Object.getOwnPropertyDescriptor(this,"data")?.get){
+            withCopper(this,stripArcs(c),"data");
+          }
+        }});
     };
     if(k===undefined){field("data",textOf);if(c.arcs&&"arcs" in o)field("arcs",arcsOf);}
     else if(k==="data")field("data",textOf);
@@ -649,7 +710,13 @@ globalThis.WafflePCBPours=(()=>{
   const heldField=(region,k)=>heldFields(region)?.[k]?copperOf(region):null;
   function copperOf(region){
     const c=region&&typeof region==="object"?copperOfRegion.get(region):null;
-    return c&&Object.getOwnPropertyDescriptor(region,"data")?.get?c:null;
+    if(!c||!Object.getOwnPropertyDescriptor(region,"data")?.get)return null;
+    if(c.arcs&&!Object.getOwnPropertyDescriptor(region,"arcs")?.get){
+      const plain=stripArcs(c);
+      withCopper(region,plain,"data");
+      return plain;
+    }
+    return c;
   }
   // What a cache of a region's data keys on: its copper, or its data text.
   const dataKey=region=>copperOf(region)||region?.data;
@@ -657,7 +724,7 @@ globalThis.WafflePCBPours=(()=>{
   function sameData(a,b){
     const ca=copperOf(a),cb=copperOf(b);
     if(!ca&&!cb)return a.data===b.data;
-    if(ca&&cb)return ca===cb||ca.count===cb.count&&ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>r===cb.runs[i]);
+    if(ca&&cb)return ca===cb||ca.bytes===cb.bytes&&ca.count===cb.count&&ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>r===cb.runs[i]||r.key.split("~")[0]===cb.runs[i].key.split("~")[0]&&sameRings(r,cb.runs[i]));
     let ta,tb;try{ta=table(a);tb=table(b);}catch{return false;} // silent: probe: unreadable regions are not equal
     return ta.bytes===tb.bytes&&ta.n===tb.n&&ta.runs.length===tb.runs.length&&ta.runs.every((r,i)=>r.key.split("~")[0]===tb.runs[i].key.split("~")[0])&&a.data===b.data;
   }
@@ -699,8 +766,8 @@ globalThis.WafflePCBPours=(()=>{
   // A region's own fields with the ones its copper holds left empty in place (no text joined), for a
   // message to or from the worker: {fields, runs: ids} and fromRuns rebuild it.
   function fieldsOf(region){
-    const c=copperOf(region),o={};
-    for(const k of Object.keys(region))o[k]=k==="data"||c?.arcs&&k==="arcs"?null:region[k];
+    const heldArcs=!!heldField(region,"arcs"),o={};
+    for(const k of Object.keys(region))o[k]=k==="data"||heldArcs&&k==="arcs"?null:region[k];
     return o;
   }
   // Runs by id from regions an editor already holds (their copper, or slices of their text), for
@@ -751,7 +818,8 @@ globalThis.WafflePCBPours=(()=>{
       list.push(run);
     }
     const o={};for(const k of Object.keys(fields))o[k]=fields[k];
-    return withCopper(o,copperFor(list,fields.count,arcs||fields.arcs===null));
+    const heldArcs=arcs&&fields.arcs===null,c=copperFor(list,fields.count,arcs);
+    return heldArcs?withCopper(o,c):withCopper(o,c,"data");
   }
   // A run as a message carries it (structured clone): as it is held, for fromRuns.
   const runMessage=run=>({id:run.id,key:run.key,bytes:run.bytes,frame:run.frame,n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});
@@ -1092,9 +1160,9 @@ globalThis.WafflePCBPours=(()=>{
       try{
         const runs=new Map();
         for(const [list,side] of [[g.old,0],[g.now,1]])for(const r of list){
-          const t=table(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
+          const t=table(r),heldArcs=!!heldField(r,"arcs"),plainArcs=!heldArcs&&r.arcs?.length?r.arcs:null;
           t.runs.forEach((run,j)=>{
-            const rk=!plainArcs&&run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
+            const rk=heldArcs&&run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
             let l=runs.get(rk);if(!l)runs.set(rk,l=[]);
             const twin=l.findIndex(x=>x.side!==side);
             if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,j});

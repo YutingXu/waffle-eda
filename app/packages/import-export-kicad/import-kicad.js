@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
+if (!globalThis.WaffleKiCadCopper) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-copper.js"); else if (typeof require === "function") require("./kicad-copper.js"); }
 if (!globalThis.WaffleSchCurves) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/schematic-authoring/sch-curves.js"); else if (typeof require === "function") require("../schematic-authoring/sch-curves.js"); }
 if (!globalThis.WaffleFlexTransfer) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/pcb-stackup/flex-transfer.js"); else if (typeof require === "function") require("../pcb-stackup/flex-transfer.js"); }
 // KiCad 6 to 10 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
@@ -14,7 +15,11 @@ globalThis.WaffleKiCadImport = (() => {
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
-  const axis = v => typeof v === "string" && v.trim() ? Number(v) : NaN;
+  const axis = v => {
+    if (typeof v !== "string" || !v.length) return NaN;
+    const c = v.charCodeAt(0);
+    return (c > 32 && c < 127 || v.trim().length > 0) ? Number(v) : NaN;
+  };
   function requiredPoint(tuple) {
     const x = axis(tuple?.[1]), y = axis(tuple?.[2]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("A KiCad point needs two numeric coordinates.");
@@ -34,7 +39,7 @@ globalThis.WaffleKiCadImport = (() => {
   const unescape = KR.unescapeString, plain = KR.plain;
   // The names and texts a record begins with: a word there that reads "locked" or "unlocked" is no mark.
   const NAMES = {__proto__: null, footprint: 1, module: 1, pad: 1, gr_text: 1, gr_text_box: 1, fp_text_box: 1, fp_text: 2, property: 2};
-  const marksFrom = node => 1 + (NAMES[node[0]] ?? 0), marked = (node, word) => node.includes(word, marksFrom(node)) || val(node, word) === "yes";
+  const marksFrom = node => 1 + (NAMES[node[0]] ?? 0), marked = (node, word) => node.includes(word, marksFrom(node)) || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(node, word));
   // A source lock, in each way KiCad writes one: bare word (KiCad 6-7), "(locked)" or "(locked yes)" (KiCad 8+).
   const lockedOf = node => KR.lockedOf(node, marksFrom(node)), lockFields = node => lockedOf(node) ? {locked: true} : {};
   // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
@@ -148,11 +153,12 @@ globalThis.WaffleKiCadImport = (() => {
   const curved = n => /(?:^|_)(?:bezier|curve|arc)$/.test(n[0]) || !!one(one(n, "pts"), "arc");
   const PAD_FIELDS = new Set(["at", "size", "drill", "layers", "net", "uuid", "tstamp", "roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta", "options", "primitives",
     "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio", "zone_connect", "clearance", "padstack", "backdrill", "tertiary_drill",
-    // The symbol's pin name and type, which KiCad copies to the pad, and the settings of pads that keep every land.
+    "remove_unused_layers", "keep_end_layers", "zone_layer_connections",
+    // The symbol's pin name and type, which KiCad copies to the pad.
     "pinfunction", "pintype"]);
   const UNUSED_LANDS = new Set(["remove_unused_layers", "keep_end_layers", "zone_layer_connections"]);
-  // What a placed pad or footprint sets for its board: a library footprint has no zones or rules to hold it.
-  const PLACED_ONLY = new Set(["zone_connect", "clearance"]);
+  // What a placed pad or footprint sets for its board: a library footprint has no zones, tracks or rules to hold it.
+  const PLACED_ONLY = new Set(["zone_connect", "clearance", ...UNUSED_LANDS]);
   const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && PLACED_ONLY.has(n[0])) && !(UNUSED_LANDS.has(n[0]) && !marked(k, "remove_unused_layers")));
   function padReason(k, pad, issues, library) {
     if (issues?.length) return issues.join(". ");
@@ -661,157 +667,16 @@ globalThis.WaffleKiCadImport = (() => {
     const {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);
     // The pads of each net, as joinPads reads them, and the clearances of each part's pads (padClearanceRules).
     const padsOf = new Map(), clearances = new Map(), zoneConnect = node => { const v = val(node, "zone_connect"); return v == null ? undefined : num(v); };
-    function edge(prim, map = p => p) {
-      if (!prim) return;
-      if (prim.circle) edges.push({kind: "circle", c: map(prim.circle.c), r: prim.circle.r});
-      else if (prim.arc) edges.push({kind: "arc", a: map(prim.arc.a), m: map(prim.arc.m), b: map(prim.arc.b)});
-      else if (prim.edges) edges.push(...prim.edges.map(e => ({...e, a: map(e.a), b: map(e.b), ...(e.m ? {m: map(e.m)} : {})})));
-      else if (prim.closed) { const p = prim.points.map(map); edges.push({kind: "path", points: [...p, p[0]]}); }
-      else edges.push({kind: "path", points: prim.points.map(map)});
-    }
-
-    // Footprints (KiCad 6+ "footprint"; "module" in older files written by KiCad 6 converters).
-    for (const fp of [...all(t, "footprint"), ...all(t, "module")]) {
-      audit?.children(fp, audit.address(fp));
-      const children = audit && [];
-      const at = one(fp, "at"), position = at ? F().guard(notes, () => requiredPoint(at)) : [0, 0];
-      if (!position) {
-        if (!libraryFootprint) audit?.record("part", "dropped", fp, null, malformed);
-        continue;
-      }
-      const [x, y] = position, ka = num(at?.[3]);
-      // KiCad's -90 and 270 are one turn: read in [-180, 180) as KiCad writes it, a board written back
-      // reads the same (a turn added or taken off is rounded back to the source's digits).
-      const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
-      const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
-      const pathV = val(fp, "path"), identity = sourceIdentity(fp, pathV);
-      /** @type {Record<string, any> & {x: number, y: number}} */
-      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
-      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
-      const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
-      item.link = pathV ? linkOf(String(pathV).split("/").filter(Boolean).pop()) : identity.kicadSourceId ? "kicad-footprint-" + identity.kicadSourceId : A.id();
-      if (pathV) item.kicadPath = String(pathV);
-      const fields = F().dict();
-      for (const p of all(fp, "property")) fields[p[1]] = p;
-      for (const p of all(fp, "fp_text")) if (FP_FIELDS[p[1]]) fields[FP_FIELDS[p[1]]] = ["property", ...p.slice(1)];
-      const refN = fields.Reference, valN = fields.Value;
-      item.ref = String(refN?.[2] ?? "");
-      item.value = String(valN?.[2] ?? "");
-      const sourceFields = [["ref",refN],["value",valN]], fieldLabels = new Map();
-      for (const [field,node] of sourceFields) {
-        if (!node) continue;
-        const isHidden=hidden(node);
-        if (isHidden) item[field==="ref"?"showRef":"showValue"]=false;
-        const at=xy(node,"at");
-        if (at) item[field==="ref"?"refAt":"valueAt"]=P(at);
-        const label=boardField(node,field,L,angle);
-        if (!label) continue;
-        fieldLabels.set(field,label);
-        item.boardLabels ||= [];
-        if (isHidden) (item.hiddenBoardLabels ||= []).push(label);
-        else item.boardLabels.push(label);
-      }
-      const params = {};
-      for (const [k, p] of Object.entries(fields)) if (!["Reference", "Value", "Footprint", "Datasheet", "Description"].includes(k) && typeof p[2] === "string" && p[2]) F().put(params, k, p[2]);
-      // Footprint attributes the model holds: do not populate, out of the BOM, and "Board only" (not in
-      // the schematic) as the KiCad footprint library import keeps it (library-import-kicad.js).
-      const attrs = (one(fp, "attr") || []).slice(1).map(String);
-      if (attrs.includes("dnp")) item.dnp = true;
-      if (attrs.includes("exclude_from_bom") || attrs.includes("virtual")) item.excludeFromBOM = true; // KiCad 5's "virtual"
-      if (attrs.includes("board_only") && !Object.hasOwn(params, "Board only")) F().put(params, "Board only", "yes");
-      if (Object.keys(params).length) item.parameters = params;
-      function readFootprintItem(k, padNotes) {
-        const head = k[0];
-        if (head === "pad") {
-          const read = readPad(k, ka, padNotes, netOf, fpMargins, margins, version, L), [{number, net} = {}] = read, connect = zoneConnect(k);
-          for (const [i, pad] of read.entries()) if (pad.net) {
-            listAt(padsOf, pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: connect !== undefined, connect: connect ?? fpConnect});
-          }
-          const clearance = localMargins(k, version).clearance ?? fpMargins.clearance ?? 0;
-          for (const pad of read) if (pad.layer === "Multi" || isCopper(pad.layer)) ownClearances[pad.number] = (ownClearances[pad.number] ?? clearance) === clearance ? clearance : NaN;
-          pads.push(...read);
-          // A placed pad's net is its number's.
-          if (number && net && (item.pinNets[number] ?? net) !== net) padNotes.add("Pads of one number on different nets take the last pad's net (" + (item.ref || fpName) + " pad " + number + ")");
-          if (number && net) F().put(item.pinNets, number, net);
-        } else if (FOOTPRINT_GRAPHIC.test(head)) {
-          const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
-          if (!prim) return;
-          if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
-          if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
-          const width = strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
-          const layer = style === "package" ? {} : {layer: l};
-          shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
-            {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
-            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening, () => roughOpenings.add(k)));
-        } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1])) {
-          const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
-          if (!l || !p || hidden(k)) return;
-          // KiCad 5 wrote a footprint's own fields as %R and %V; KiCad reads them as ${REFERENCE} and ${VALUE}.
-          const original = ({"%R": "${REFERENCE}", "%V": "${VALUE}"})[k[2]] || String(k[2] || "");
-          // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
-          // the part's values as they change (Waffle.partText). textVariables fills in the others.
-          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : L.text(original, ln);
-          if (!txt) return;
-          shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
-            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
-        } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
-        else if (head === "model") notes.add("3D model references were not imported");
-        else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
-      }
-      for (const k of fp) {
-        if (!isL(k)) continue;
-        const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
-        let padIssues;
-        F().guard(notes, () => readFootprintItem(k, audit && k[0] === "pad" ? {add: message => {
-          (padIssues ||= []).push(message);
-          notes.add(message);
-        }} : notes));
-        // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
-        // becomes a board item and keeps its own.
-        const fieldNode = k[0] === "fp_text" || k[0] === "property";
-        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k)) notes.add(CHILD_LOCK);
-        if (audit) {
-          if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
-          else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
-          else if (shapes.length > shapeIndex) children.push({k, shapeIndex});
-          else if (k[0] === "zone") {
-            // A library footprint keeps its rule areas as its own keep-outs (library-import-kicad.js), not its copper zones.
-            observeZone(audit, k, doc, first, storedFills, !libraryFootprint, libraryFootprint && !one(k, "keepout"));
-          } else if (k[0] === "model") {
-            if (!libraryFootprint) audit.record("model3d", "dropped", k, null, "Board placements omit KiCad 3D model references.");
-          } else if (FOOTPRINT_GRAPHIC.test(k[0]) || k[0] === "fp_text_box" || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
-            audit.record(k[0] === "dimension" ? "dimension" : k[0].includes("text") ? "label" : "graphic", "dropped", k, null, "The footprint drawing has no supported geometry, text or layer.");
-          } else if (k[0] === "fp_text" || k[0] === "property") {
-            const field = k[0] === "property" ? k[1] : FP_FIELDS[k[1]];
-            if (field === "Reference" || field === "Value") {
-              const label=fieldLabels.get(field==="Reference"?"ref":"value");
-              const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
-                one(k,"render_cache")?"Field placement and font settings are retained. The source glyph cache is not imported.":
-                label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
-                !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
-                  "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
-              outcome(audit, "component-field", k, null, reasons(reason, lockedOf(k) && childLock));
-            } else if (field && Object.hasOwn(params, field)) {
-              outcome(audit, "component-field", k, null, reasons(hidden(k) && one(k, "at") && "The value is kept as a parameter; a hidden field's placement and font are not kept.", lockedOf(k) && childLock));
-            }
-            else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
-          } else if ((Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect") && !(libraryFootprint && PLACED_ONLY.has(k[0]))) audit.record("footprint-setting", "kept", k, null);
-          else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
-        }
-      }
-      // The footprint's library identity ("Library:Name"), description and keywords, held as the KiCad
-      // footprint library import holds them (library-import-kicad.js): source.entry, description, Keywords.
-      const fpId = String(fp[1] ?? ""), descr = val(fp, "descr"), tags = val(fp, "tags");
-      const about = libraryFootprint ? {} : {...(typeof descr === "string" && descr ? {description: descr} : {}),
-        ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
-        ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
-      // Pad nets live on the placement; identical footprints share one definition.
-      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp)};
+    // Vias and placed footprints that request remove_unused_layers wait until board copper and zones are read.
+    const unusedVias = [], deferredFootprints = [], pendingFootprints = new Map();
+    const zoneLayersOf = node => {
+      const zlc = one(node, "zone_layer_connections");
+      return zlc ? new Set(zlc.slice(1).flatMap(l => KR.expandLayerWildcard(String(l), L.copperNames)).map(L.key).filter(isCopper)) : null;
+    };
+    function commitFootprint({fp, item, fpName, fpId, about, footprint, attrs, children, pads}) {
       const shared = defs.add({id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
         value: fpName, footprint, sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
       item.def = shared.id;
-      doc.items.push(item);
-      if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
       if (audit) {
         if (!libraryFootprint) {
           // What a placed footprint says that the model does not hold, named on its own record.
@@ -852,6 +717,161 @@ globalThis.WaffleKiCadImport = (() => {
       }
       if (!libraryFootprint) fp.length = 1; // Read: most of a large board's tree.
     }
+    function edge(prim, map = p => p) {
+      if (!prim) return;
+      if (prim.circle) edges.push({kind: "circle", c: map(prim.circle.c), r: prim.circle.r});
+      else if (prim.arc) edges.push({kind: "arc", a: map(prim.arc.a), m: map(prim.arc.m), b: map(prim.arc.b)});
+      else if (prim.edges) edges.push(...prim.edges.map(e => ({...e, a: map(e.a), b: map(e.b), ...(e.m ? {m: map(e.m)} : {})})));
+      else if (prim.closed) { const p = prim.points.map(map); edges.push({kind: "path", points: [...p, p[0]]}); }
+      else edges.push({kind: "path", points: prim.points.map(map)});
+    }
+
+    // Footprints (KiCad 6+ "footprint"; "module" in older files written by KiCad 6 converters).
+    for (const fp of [...all(t, "footprint"), ...all(t, "module")]) {
+      audit?.children(fp, audit.address(fp));
+      const children = audit && [];
+      const at = one(fp, "at"), position = at ? F().guard(notes, () => requiredPoint(at)) : [0, 0];
+      if (!position) {
+        if (!libraryFootprint) audit?.record("part", "dropped", fp, null, malformed);
+        continue;
+      }
+      const [x, y] = position, ka = num(at?.[3]);
+      // KiCad's -90 and 270 are one turn: read in [-180, 180) as KiCad writes it, a board written back
+      // reads the same (a turn added or taken off is rounded back to the source's digits).
+      const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
+      const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
+      const pathV = val(fp, "path"), identity = sourceIdentity(fp, pathV);
+      /** @type {Record<string, any> & {x: number, y: number}} */
+      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp), ...identity};
+      const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], unusedPads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
+      const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
+      item.link = pathV ? linkOf(String(pathV).split("/").filter(Boolean).pop()) : identity.kicadSourceId ? "kicad-footprint-" + identity.kicadSourceId : A.id();
+      if (pathV) item.kicadPath = String(pathV);
+      const fields = F().dict();
+      for (const p of all(fp, "property")) fields[p[1]] = p;
+      for (const p of all(fp, "fp_text")) if (FP_FIELDS[p[1]]) fields[FP_FIELDS[p[1]]] = ["property", ...p.slice(1)];
+      const refN = fields.Reference, valN = fields.Value;
+      item.ref = String(refN?.[2] ?? "");
+      item.value = String(valN?.[2] ?? "");
+      const sourceFields = [["ref",refN],["value",valN]], fieldLabels = new Map();
+      for (const [field,node] of sourceFields) {
+        if (!node) continue;
+        const isHidden=hidden(node);
+        if (isHidden) item[field==="ref"?"showRef":"showValue"]=false;
+        const at=xy(node,"at");
+        if (at) item[field==="ref"?"refAt":"valueAt"]=P(at);
+        const label=boardField(node,field,L,angle);
+        if (!label) continue;
+        fieldLabels.set(field,label);
+        item.boardLabels ||= [];
+        if (isHidden) (item.hiddenBoardLabels ||= []).push(label);
+        else item.boardLabels.push(label);
+      }
+      const params = {};
+      for (const [k, p] of Object.entries(fields)) if (!["Reference", "Value", "Footprint", "Datasheet", "Description"].includes(k) && typeof p[2] === "string" && p[2]) F().put(params, k, p[2]);
+      // Footprint attributes the model holds: do not populate, out of the BOM, and "Board only" (not in
+      // the schematic) as the KiCad footprint library import keeps it (library-import-kicad.js).
+      const attrs = (one(fp, "attr") || []).slice(1).map(String);
+      if (attrs.includes("dnp")) item.dnp = true;
+      if (attrs.includes("exclude_from_bom") || attrs.includes("virtual")) item.excludeFromBOM = true; // KiCad 5's "virtual"
+      if (attrs.includes("board_only") && !Object.hasOwn(params, "Board only")) F().put(params, "Board only", "yes");
+      if (Object.keys(params).length) item.parameters = params;
+      function readFootprintItem(k, padNotes) {
+        const head = k[0];
+        if (head === "pad") {
+          const start = pads.length, read = readPad(k, ka, padNotes, netOf, fpMargins, margins, version, L), [{number, net} = {}] = read, connect = zoneConnect(k);
+          if (!libraryFootprint && k[2] === "thru_hole" && read.length && flag(k, "remove_unused_layers")) {
+            unusedPads.push({padIndex: start, keepEnd: flag(k, "keep_end_layers"), zoneLayers: zoneLayersOf(k)});
+          }
+          for (const [i, pad] of read.entries()) if (pad.net) {
+            listAt(padsOf, pad.net).push({part: item, index: pads.length + i, number: pad.number, layer: pad.layer, drilled: k[2] === "thru_hole", own: connect !== undefined, connect: connect ?? fpConnect});
+          }
+          const clearance = localMargins(k, version).clearance ?? fpMargins.clearance ?? 0;
+          for (const pad of read) if (pad.layer === "Multi" || isCopper(pad.layer)) ownClearances[pad.number] = (ownClearances[pad.number] ?? clearance) === clearance ? clearance : NaN;
+          pads.push(...read);
+          // A placed pad's net is its number's.
+          if (number && net && (item.pinNets[number] ?? net) !== net) padNotes.add("Pads of one number on different nets take the last pad's net (" + (item.ref || fpName) + " pad " + number + ")");
+          if (number && net) F().put(item.pinNets, number, net);
+        } else if (FOOTPRINT_GRAPHIC.test(head)) {
+          const {name: ln, layer: l, opening} = drawnOn(k, L, margins), prim = primitive(k);
+          if (!prim) return;
+          if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
+          if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
+          const width = strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+          const layer = style === "package" ? {} : {layer: l};
+          shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
+            {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
+            ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening, () => roughOpenings.add(k)));
+        } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1])) {
+          const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
+          if (!l || !p || hidden(k)) return;
+          // KiCad 5 wrote a footprint's own fields as %R and %V; KiCad reads them as ${REFERENCE} and ${VALUE}.
+          const original = ({"%R": "${REFERENCE}", "%V": "${VALUE}"})[k[2]] || String(k[2] || "");
+          // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
+          // the part's values as they change (Waffle.partText). textVariables fills in the others.
+          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : L.text(original, ln);
+          if (!txt) return;
+          shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
+            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
+        } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
+        else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
+      }
+      const models = KR.readModels(all(fp, "model"));
+      for (const k of fp) {
+        if (!isL(k)) continue;
+        const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
+        let padIssues;
+        F().guard(notes, () => readFootprintItem(k, audit && k[0] === "pad" ? {add: message => {
+          (padIssues ||= []).push(message);
+          notes.add(message);
+        }} : notes));
+        // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
+        // becomes a board item and keeps its own.
+        const fieldNode = k[0] === "fp_text" || k[0] === "property";
+        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k)) notes.add(CHILD_LOCK);
+        if (audit) {
+          if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
+          else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
+          else if (shapes.length > shapeIndex) children.push({k, shapeIndex});
+          else if (k[0] === "zone") {
+            // A library footprint keeps its rule areas as its own keep-outs (library-import-kicad.js), not its copper zones.
+            observeZone(audit, k, doc, first, storedFills, !libraryFootprint, libraryFootprint && !one(k, "keepout"));
+          } else if (k[0] === "model") {
+            for (const {node, model, reason} of models.rows) if (node === k) audit.record("model3d", !model ? "dropped" : reason ? "approximated" : "kept", k, model, reason);
+          } else if (FOOTPRINT_GRAPHIC.test(k[0]) || k[0] === "fp_text_box" || k[0] === "dimension" || k[0] === "fp_text" && k[1] === "user") {
+            audit.record(k[0] === "dimension" ? "dimension" : k[0].includes("text") ? "label" : "graphic", "dropped", k, null, "The footprint drawing has no supported geometry, text or layer.");
+          } else if (k[0] === "fp_text" || k[0] === "property") {
+            const field = k[0] === "property" ? k[1] : FP_FIELDS[k[1]];
+            if (field === "Reference" || field === "Value") {
+              const label=fieldLabels.get(field==="Reference"?"ref":"value");
+              const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
+                one(k,"render_cache")?"Field placement and font settings are retained. The source glyph cache is not imported.":
+                label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
+                !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
+                  "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
+              outcome(audit, "component-field", k, null, reasons(reason, lockedOf(k) && childLock));
+            } else if (field && Object.hasOwn(params, field)) {
+              outcome(audit, "component-field", k, null, reasons(hidden(k) && one(k, "at") && "The value is kept as a parameter; a hidden field's placement and font are not kept.", lockedOf(k) && childLock));
+            }
+            else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
+          } else if ((Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "") || k[0] === "zone_connect") && !(libraryFootprint && PLACED_ONLY.has(k[0]))) audit.record("footprint-setting", "kept", k, null);
+          else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
+        }
+      }
+      // The footprint's library identity ("Library:Name"), description and keywords, held as the KiCad
+      // footprint library import holds them (library-import-kicad.js): source.entry, description, Keywords.
+      const fpId = String(fp[1] ?? ""), descr = val(fp, "descr"), tags = val(fp, "tags");
+      const about = libraryFootprint ? {} : {...(typeof descr === "string" && descr ? {description: descr} : {}),
+        ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
+        ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
+      // Pad nets live on the placement; identical footprints share one definition.
+      const footprint = {name: fpName, pads: pads.map(p => { const {net, ...own} = p; return p.number ? own : p; }), shapes, ...netTieOf(fp), ...models.kept};
+      doc.items.push(item);
+      if (Object.values(ownClearances).some(gap => gap !== 0)) clearances.set(item, ownClearances);
+      const entry = {fp, item, fpName, fpId, about, footprint, attrs, children, pads, unusedPads};
+      if (unusedPads.length) { deferredFootprints.push(entry); pendingFootprints.set(item, footprint); }
+      else commitFootprint(entry);
+    }
 
     // Board-level objects.
     function readBoardItem(k) {
@@ -877,6 +897,7 @@ globalThis.WaffleKiCadImport = (() => {
         }
         const drilled = backdrillOf(k, L);
         if (drilled) v.backdrill = drilled;
+        if (flag(k, "remove_unused_layers")) unusedVias.push({via: v, keepEnd: flag(k, "keep_end_layers"), zoneLayers: zoneLayersOf(k)});
         doc.items.push(v);
         return applyViaProtection(v, k, viaDefaults);
       } else if (BOARD_GRAPHIC.test(head)) {
@@ -949,6 +970,10 @@ globalThis.WaffleKiCadImport = (() => {
     const counted = (n, noun) => n + " " + noun + (n === 1 ? "" : "s"), items = kind => counted(doc.items.filter(i => i.kind === kind).length, kind === "polygon" ? "zone" : kind);
     notes.add("Imported " + counted(partsOf(doc).length, "footprint") + ", " + items("track") + ", " + items("via") + " and " + items("polygon"));
     joinPads(L.pours, padsOf, notes);
+    if (unusedVias.length || deferredFootprints.length) {
+      removeUnusedLayers(doc, L, defs, pendingFootprints, unusedVias, deferredFootprints);
+      for (const entry of deferredFootprints) commitFootprint(entry);
+    }
     padClearances.set(doc, clearances);
     // The project the board joins signs its stored fill, over the rules it gives it (pcb-pours.js keepSigned).
     if (doc.pcbDrawing?.pours?.length) { doc.sourcePourSignature = "0".repeat(16); objectsRead.set(doc, objectCount(doc, defs.list)); }
@@ -961,11 +986,72 @@ globalThis.WaffleKiCadImport = (() => {
   // Via settings without a native via property, named on the via's record.
   function viaReason(k) {
     return reasons(
-      flag(k, "remove_unused_layers") ? "Unused-layer pad removal is not kept: the via has a pad on every layer it spans" + (flag(k, "keep_end_layers") ? ", end layers included." : ".") : "",
-      one(k, "zone_layer_connections") ? "Per-layer zone connections are not kept." : "",
       one(k, "front_post_machining") || one(k, "back_post_machining") ? "Counterbores and countersinks are not kept." : "",
       one(k, "teardrops") ? "The via's teardrop settings are not kept." : "",
       flag(k, "free") ? "KiCad's free-via mark is not kept." : "");
+  }
+  // Remove unused copper lands on vias and through-hole pads that set remove_unused_layers.
+  function removeUnusedLayers(doc, L, defs, pendingFootprints, unusedVias, deferredFootprints) {
+    const copperLayers = L.copperNames.map(L.key), RL = globalThis.WaffleResolvedLand;
+    const defsById = new Map(defs.list.map(d => [d.id, d]));
+    const removable = new Map(), padEnds = new Set([copperLayers[0], copperLayers.at(-1)]);
+    for (const {via, keepEnd, zoneLayers} of unusedVias) {
+      const span = copperLayers.filter(l => WaffleLayers.onLayer("Multi", l, via));
+      if (span.length >= 2) removable.set(via, {keepEnd, zoneLayers, ends: new Set([span[0], span.at(-1)])});
+    }
+    for (const {footprint, unusedPads} of deferredFootprints) for (const {padIndex, keepEnd, zoneLayers} of unusedPads) {
+      if (footprint.pads[padIndex]) removable.set(footprint.pads[padIndex], {keepEnd, zoneLayers, ends: padEnds});
+    }
+    const idx = WaffleKiCadCopper.indexBoard(doc, {
+      copperLayers,
+      regions: doc.pcbDrawing?.pours || [],
+      footprintOf: part => pendingFootprints.get(part) || A.placedFootprint(defsById, part, doc),
+      viaDiameter: (p, layer) => p.padStack?.[layer]?.diameter ?? p.diameter ?? 0,
+      isFixed: (p, layer) => { const rem = removable.get(p); return !rem || rem.keepEnd && rem.ends.has(layer) || !!rem.zoneLayers?.has(layer); }
+    });
+    const viaRow = (via, span, layer) => via.stackMode === "full" ? via.padStack?.[layer] :
+      via.stackMode === "tmb" ? via.padStack?.[layer === span[0] ? "Top" : layer === span.at(-1) ? "Bottom" : "Mid"] : null;
+    for (const {via, keepEnd, zoneLayers} of unusedVias) {
+      const span = copperLayers.filter(l => WaffleLayers.onLayer("Multi", l, via));
+      if (span.length < 2) continue;
+      const ends = new Set([span[0], span.at(-1)]), net = via.net || "", at = [via.x, via.y], kept = new Set();
+      for (const layer of span) {
+        if (keepEnd && ends.has(layer) || zoneLayers?.has(layer)) { kept.add(layer); continue; }
+        const r = Math.max(viaRow(via, span, layer)?.diameter ?? via.diameter ?? 0, via.drill || 0) / 2;
+        if (idx.queryCopper(layer, net, [at], r, via.id, at, null) || zoneLayers === null && idx.queryZone(layer, net, [at], r, z => z.viaConnectStyle !== "none")) kept.add(layer);
+      }
+      if (kept.size === span.length) continue;
+      const rows = Object.fromEntries(span.map(layer => [layer, kept.has(layer) ? {...(viaRow(via, span, layer) || {diameter: via.diameter})} : {diameter: 0}]));
+      via.stackMode = "full";
+      via.padStack = rows;
+      const maxD = Math.max(0, ...Object.values(rows).map(r => r.diameter || 0));
+      if (maxD > 0) via.diameter = maxD;
+    }
+    const padRow = (pad, layer) => pad.stackMode === "full" ? pad.padStack?.[layer] :
+      pad.stackMode === "tmb" ? pad.padStack?.[layer === "Top" ? "Top" : layer === "Bottom" ? "Bottom" : "Mid"] : null;
+    const ends = new Set([copperLayers[0], copperLayers.at(-1)]);
+    for (const {item, footprint, unusedPads} of deferredFootprints) {
+      for (const {padIndex, keepEnd, zoneLayers} of unusedPads) {
+        const pad = footprint.pads[padIndex];
+        if (!pad) continue;
+        const net = (pad.number && Object.hasOwn(item.pinNets, pad.number) ? item.pinNets[pad.number] : pad.net) || "";
+        const padAt = A.world([pad.x, pad.y], item), drillCore = RL.padDrillCore(pad, item), drillR = (pad.drill || 0) / 2, kept = new Set();
+        const allowsZone = z => (z.connectOverrides?.[item.id + ":#" + padIndex] ?? (pad.number ? z.connectOverrides?.[item.id + ":" + pad.number] : undefined) ?? z.connectStyle) !== "none";
+        for (const layer of copperLayers) {
+          if (keepEnd && ends.has(layer) || zoneLayers?.has(layer)) { kept.add(layer); continue; }
+          const land = RL.geometry(pad, layer, copperLayers);
+          const place = land ? RL.place(land, item) : null;
+          const {core, r} = land ? RL.core(land, place.at, place.angle, place.mirror) : {core: drillCore, r: drillR};
+          const offset = !!land && (Math.abs((land.x ?? pad.x) - pad.x) > 1e-6 || Math.abs((land.y ?? pad.y) - pad.y) > 1e-6);
+          if (idx.queryCopper(layer, net, core, r, item.id, padAt, item.id) || offset && drillR > 0 && idx.queryCopper(layer, net, drillCore, drillR, item.id, padAt, item.id) ||
+              zoneLayers === null && (idx.queryZone(layer, net, core, r, allowsZone) || offset && drillR > 0 && idx.queryZone(layer, net, drillCore, drillR, allowsZone))) kept.add(layer);
+        }
+        if (kept.size === copperLayers.length) continue;
+        const rows = Object.fromEntries(copperLayers.map(layer => [layer, kept.has(layer) ? {...(padRow(pad, layer) || {w: pad.w, h: pad.h})} : {w: 0, h: 0}]));
+        pad.stackMode = "full";
+        pad.padStack = rows;
+      }
+    }
   }
   function observeBoardSettings(audit, t, L, doc, marginFields) {
     const nets = boardNets(doc);
@@ -1319,7 +1405,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (own.length && globalThis.WafflePCBPours?.region) {
         const drawing = doc.pcbDrawing ||= {annotations: {}};
         (drawing.pours ||= []).push(...own.map(f => {
-          const region = WafflePCBPours.region([f.ring], l, net, {polygon: item.id, links: []});
+          const region = WafflePCBPours.region([f.ring], l, net, {polygon: item.id, source: "kicad", links: []});
           storedFills?.set(f.source, region);
           return region;
         }));

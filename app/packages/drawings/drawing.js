@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
 if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
@@ -301,10 +302,12 @@ globalThis.WaffleDrawing = (() => {
         const b = shown(view);
         if (!b) return null;
         const s = sig(b), hit = cache.iso.get(b.id);
-        if (hit && hit.sig === s && hit.project === project) return hit.I;
-        let I = null;
-        try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
-        cache.iso.set(b.id, {sig: s, I, project});
+        let I = hit && hit.sig === s && hit.project === project ? hit.I : undefined;
+        if (I === undefined) {
+          try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
+          cache.iso.set(b.id, {sig: s, I, project});
+        }
+        for (const note of I?.notes || []) ctx.problem?.("3D view: " + note);
         return I;
       },
       // Component heights for section views (from the 3D export), per board revision.
@@ -990,7 +993,12 @@ globalThis.WaffleDrawing = (() => {
     return {selection, missingSelection:ids.filter(id => !selected.has(id))};
   }
 
-  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
+  const exported = Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
     contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, shownWith, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
     drawingLists, listOf, selectionEntries, retainSelection, parseAnchor, syncSheet, tile});
+  WaffleKernelHost.provide("drawing", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("drawing", {
+    document(d, {invalid}) { if (d.kind === "drawing") try { validate(d.drawing); } catch { throw invalid(); } }
+  }), "validator:drawing");
+  return exported;
 })();

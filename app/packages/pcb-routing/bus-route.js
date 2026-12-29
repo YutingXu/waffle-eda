@@ -1104,11 +1104,23 @@ globalThis.WaffleBusRoute = (() => {
       for (let k = 0; k < dest.length; k++) {
         const want = wantOrderPads[k], have = cur.get(k);
         if (want === have) continue;
-        if (!PS.peers(def, have).includes(want)) return null;
+        if (!PS.peers(def, have, part).includes(want)) return null;
         const j = [...cur.entries()].find(([, p]) => p === want)?.[0];
         plans.push({kind: "pin", partId: part.id, ref: part.ref, pairs: [[have, want]], label: part.ref + " " + have + " ↔ " + want});
         cur.set(k, want); if (j != null) cur.set(j, have);
         const a = padNet.get(have), b = padNet.get(want); padNet.set(have, b); padNet.set(want, a);
+      }
+      const CH = globalThis.WaffleSchChannels;
+      if (plans.length && o.project && CH?.swapPeers) {
+        for (const p of plans) {
+          const canSwapPeer = peer => {
+            const pd = defs?.get ? defs.get(peer.def) : defs?.[peer.def];
+            const libD = pd?.mirrorOf && !pd.symbol ? (defs?.get ? defs.get(pd.mirrorOf) : defs?.[pd.mirrorOf]) || pd : pd;
+            return p.pairs.every(([a, b]) => PS.peers(libD, a).includes(String(b)));
+          };
+          const check = CH.swapPeers(o.project, board, defs, p, {canSwapPeer, throwOnRefusal: false});
+          if (check?.refused) return {refused: check.refused};
+        }
       }
       return plans;
     }
@@ -1404,6 +1416,7 @@ globalThis.WaffleBusRoute = (() => {
           memByLane.forEach((k, s) => { want[k] = dest[padsByAcross[s]]; });
           const multiLoad = loads().length > 1;
           const plans = opt.swap === false || multiLoad ? null : swapPlans(dest, want.map(d => d.pad));
+          if (plans?.refused) return {ok: false, crossing: true, message: plans.refused};
           if (!plans) return {ok: false, crossing: true, message: multiLoad
             ? "The destination pins on " + (dest[0].ref || "this load") + " are in a different order; intermediate fly-by loads do not swap pins because later loads share the nets. Reorder the bus at its start."
             : "The destination pins are in a different order; the bus would cross. Reorder the bus at its start, or allow pin swaps (Swap group) on " + (dest[0].ref || "the part") + "."};
@@ -2090,10 +2103,11 @@ globalThis.WaffleBusRoute = (() => {
         const swapped = [...byPart].some(([id, pn]) => { const part = d.items.find(i => i.id === id); return part && Object.keys(pn).every(k => part.pinNets?.[k] === pn[k]); });
         if (swapped && PS?.backAnnotate && P.documents.some(x => x.kind === "schematic")) try {
           // Back-annotation says what it wrote (the list it fills): the board's sync record and the sheets.
+          // backAnnotate settles any single-sheet channel groups and keeps linked channel footprints in step.
           const touched = [];
           if (host.derive) host.derive(() => PS.backAnnotate(P, d, null, touched), {touched});
           else host.edit(() => PS.backAnnotate(P, d, null, touched), undefined, () => touched);
-        } catch { /* the board keeps the swap */ }
+        } catch (e) { host.info?.(e.message); }
       };
       return plan;
     };

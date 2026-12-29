@@ -1,5 +1,6 @@
 "use strict";
 
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Library store: content hashes, readable revisions, the project's 3D model blob table, library
@@ -372,7 +373,7 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   // ------------------------------------------------------------------ content hashes
-  const SKIP = new Set(["id", "libraryRef", "mirrorOf", "mirrorSig", "modelTurned", "rev", "sourceName"]);
+  const SKIP = new Set(["id", "libraryRef", "mirrorOf", "mirrorSig", "modelTurned", "turnedOver", "rev", "sourceName"]);
   // The def as compared: provenance left out, each 3D model as its SHA-256.
   function normalised(def) {
     const out = {};
@@ -933,6 +934,7 @@ globalThis.WaffleLibraryStore = (() => {
     return {ok: !errors.length, mapped, total: pins.length, unmappedPins, unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
   }
 
+  WaffleKernelHost.when("apiCalls", C => C.registerPlaceableCheck("obsolete", def => !isPlaceable(def) ? obsoleteMessage(def) : null), "placeable:obsolete");
   return Object.freeze({sha256, canonical, contentHash, sideHash, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
     LIFECYCLE_STATES, LIFECYCLE_LABELS, LIFECYCLE_TONES, lifecycleOf, isPlaceable, obsoleteMessage, canTransition, setLifecycle, validateProject,
     footprintsOf, activeFootprintName, resolveFootprint, addFootprint, removeFootprint, setActiveFootprint, syncActiveFootprint,

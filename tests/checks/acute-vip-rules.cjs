@@ -22,7 +22,7 @@ for (const m of [
   "rules", "altium-rule-conversion", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
   "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
   "length-tuning", "dfa", "creepage", "constraints",
-  "zip", "import-link", "source-file", "sch-import", "pcb-import", "sexpr", "io",
+  "zip", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "schematic-output", "designator-place", "altium-library-export", "altium-export"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");

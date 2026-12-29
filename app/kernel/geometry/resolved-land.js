@@ -84,12 +84,12 @@ globalThis.WaffleResolvedLand = (() => {
     return region && [region.contour, ...region.cutouts].some(c => c.some(g => g.kind === "arc")) ? region : null;
   }
   // The areas a filled shape paints, as board-shape contours, where its points alone do not give them: a region with arcs
-  // or cutouts. null for any other shape. A preview that draws before WaffleGeometryCurves is loaded gets the cutouts as
+  // or cutouts. null for any other shape. A preview that draws before WaffleGeometryMaterial is loaded gets the cutouts as
   // they are stored.
   function regionAreas(shape) {
     const region = shape.regionShape && globalThis.WaffleBoardShape?.regionOf?.(shape);
     if (!region || !region.cutouts?.length && !region.contour.some(g => g.kind === "arc")) return null;
-    return globalThis.WaffleGeometryCurves?.regionAreas(region) ?? [{outer: region.contour, holes: region.cutouts || []}];
+    return region.cutouts?.length && globalThis.WaffleGeometryMaterial?.regionAreas(region) || [{outer: region.contour, holes: region.cutouts || []}];
   }
   // Closed regions without a pen use a hairline unless filled. Overlay and
   // package artwork retain their default pen, with explicit zero-width fills/curves unstroked.

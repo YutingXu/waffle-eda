@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 globalThis.WaffleWireEdit = (() => {
   const A=Waffle;
@@ -776,5 +777,6 @@ globalThis.WaffleWireEdit = (() => {
     const query=invalidate&&host?.view?.()?.query?b=>host.view().query(doc,defs,b):undefined;
     return finish(doc,defs,items,{...opts,query,invalidate});
   }
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("wireEdit", {wireSnapshot, finish}), "tx:wireEdit");
   return {begin,place,endpointAt,splitForPart,loose,inserts,autoJunctions,wireSnapshot,finish,finishForHost};
 })();

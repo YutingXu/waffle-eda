@@ -31,9 +31,8 @@ RESET = re.compile(r'\b(?!globalThis\b)[A-Za-z_]\w*\.(Waffle\w*)\s*=(?!=)')
 EXTEND = re.compile(r'Object\.assign\(\s*(?:globalThis\.)?(\w+)\s*(?:\?\?=\s*\{\s*\}\s*)?,\s*')
 
 
-def scan_globals():
-    """[(name, file, src, start offset of the IIFE body or None)] for every top-level globalThis.WaffleX = ..."""
-    out = []
+def scripts():
+    """(file, src) of every script of the app, in the order of their paths."""
     skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
     paths = []
     for root, dirs, files in os.walk(APP):
@@ -42,8 +41,13 @@ def scan_globals():
             if name.endswith(".js") and not name.endswith("worker-source.js"):   # (generated bundles repeat other modules)
                 paths.append(os.path.join(root, name))
     for path in sorted(paths):
-        base = os.path.relpath(path, APP).replace(os.sep, "/")
-        src = open(path, encoding="utf-8").read()
+        yield os.path.relpath(path, APP).replace(os.sep, "/"), open(path, encoding="utf-8").read()
+
+
+def scan_globals():
+    """[(name, file, src, start offset of the IIFE body or None)] for every top-level globalThis.WaffleX = ..."""
+    out = []
+    for base, src in scripts():
         for m in ASSIGN.finditer(src):
             made = m.group(3) and (m.group(3)[-1] == ";" or not m.group(1))
             out.append((m.group(2), base, src, m.end() if made else None))
@@ -227,7 +231,7 @@ def generate():
     seen, shapes, lines = set(), [], []
     found = scan_globals()
     added = {}
-    for name, names in extensions({base: src for _, base, src, _ in found}.values()):
+    for name, names in extensions(src for _, src in scripts()):
         added[name] = None if names is None or added.get(name, []) is None else added.get(name, []) + names
     for name, base, src, body in found:
         if name in seen:

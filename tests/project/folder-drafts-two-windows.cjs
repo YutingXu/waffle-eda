@@ -39,7 +39,7 @@ const live = require("../support/live-editors.cjs");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of [...WaffleTranslatorWorkerModules["polygon-pour"].map(file => file.replace(/\.js$/, "")), "i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "pcb-draw", "board-edit", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"])
+for (const name of [...WaffleTranslatorWorkerModules["polygon-pour"].map(file => file.replace(/\.js$/, "")), "i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "pcb-draw", "board-edit", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"])
   require(paths.appFileFrom(app, name + ".js"));
 const {shelf, captureRestore} = require("./folder-drafts.cjs");
 // (A private draft is written when a run says so, not by a timer.)

@@ -93,8 +93,9 @@ function pathRows(rows, layer, item, place, net, ref) {
   const pts = item.points || [];
   for (let i = 0; i + 1 < pts.length; i++) rows.tracks.push(segRow(layer, place(pts[i]), place(pts[i + 1]), item.width || 0, net, ref));
 }
-// Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
-function waffleCopper(model) {
+// Placed copper from the Waffle model, in the Waffle frame (mm, Y down). A part's angle is its rotation as KiCad and Altium
+// count it. EAGLE (eagle) counts that of a part on the bottom half a turn apart, as Waffle stores it (model.js pcbMirror).
+function waffleCopper(model, {eagle = false} = {}) {
   const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
   const path = (layer, item, place, net, ref) => pathRows(rows, layer, item, place, net, ref);
@@ -129,7 +130,7 @@ function waffleCopper(model) {
     else if (item.kind === "pad") pad(item, [item.x, item.y], item.angle || 0, neutralLayer(item.layer || "Multi"), "free pad " + (item.number || ""));
     else if (item.kind === "part") {
       const def = defs.get(item.def);
-      parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
+      parts.push({ref:item.ref, x:item.x, y:item.y, angle:eagle ? item.angle || 0 : -A.pcbMirror.rotation(item, defs), side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
         const l = neutralLayer(WaffleLayers.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
@@ -347,7 +348,7 @@ function oracleBoard(file) {
 // The Waffle model against a board read by its oracle: primitives, placement, netlist, outline, pours.
 // Rows are pushed to `out` as they are made, so the ones before a throw are kept.
 function sourceChecks(source, model, label, out = []) {
-  out.push(...primitiveChecks(source.copper, waffleCopper(model), label));
+  out.push(...primitiveChecks(source.copper, waffleCopper(model, source), label));
   const nets = compareNets(source.nets, waffleBoardNets(model));
   out.push(check("model.netlist", !nets.missing.length && !nets.extra.length && !nets.renamed.length,
     {groups:nets.groups, missing:nets.missing.length, extra:nets.extra.length, renamed:nets.renamed.length}, [...nets.diff, ...nets.renamed]));

@@ -17,7 +17,7 @@ function vertices(points) {
   points.forEach(([x,y],i)=>{b.writeDoubleLE(tick(x),4+16*i);b.writeDoubleLE(tick(y),12+16*i);});
   return b;
 }
-function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none,teardrop=false}={}) {
+function raw(outer,holes=[],{shape=false,arc,layer=1,v7=layer,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none,teardrop=false}={}) {
   const h=Buffer.alloc(18);h[0]=layer;h[1]=teardrop?16:0;h[2]=keep?2:0;h.writeUInt16LE(net,3);h.writeUInt16LE(polygon,5);h.writeUInt16LE(owner,7);h.writeUInt16LE(holes.length,14);
   let edge=vertices(outer);
   if(shape){
@@ -28,7 +28,7 @@ function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false
         edge.writeInt32LE(tick(arc.r),k+17);edge.writeDoubleLE(arc.sa,k+21);edge.writeDoubleLE(arc.ea,k+29);}
     });
   }
-  const p=["V7_LAYER="+layer,"KIND="+kind,"ISSHAPEBASED="+(arc?"TRUE":"FALSE"),"SUBPOLYINDEX="+(polygon===none?-1:0)];
+  const p=["V7_LAYER="+v7,"KIND="+kind,"ISSHAPEBASED="+(arc?"TRUE":"FALSE"),"SUBPOLYINDEX="+(polygon===none?-1:0)];
   if(cut)p.push("ISBOARDCUTOUT=TRUE");if(scope!=null)p.push("KEEPOUTRESTRICTIONS="+scope);
   if(resolution!=null)p.push("ARCRESOLUTION="+resolution);
   if(cavity!=null)p.push("CAVITYHEIGHT="+cavity);
@@ -100,7 +100,7 @@ function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);re
     assert.equal(area(board(family, 0, 56)).keepoutRestrictions, undefined, family + " on the dedicated Keep-Out layer");
     assert.equal(area(board(family, 0x10, 1, true, false)), undefined, family + " ordinary copper");
   }
-  for (const m of ["sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
+  for (const m of ["sha256", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const C = WaffleFormat2, M = WaffleFormat2Model, R = WaffleRules;
   function restore(input) {
@@ -189,6 +189,70 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   const openings=WaffleFabOutputs.analyse(project(masked),md.id).layers;
   assert.equal(openings.get("Top mask").filter(f=>f.t==="region")[0].holes.length,1,"the mask opening keeps its hole");
   assert.equal(openings.get("Top paste").filter(f=>f.t==="region").length,1);
+  // Solid polygons on mechanical layers (Mechanical 1, Mechanical 2..16 and high mechanical >16)
+  // import their stored fills as artwork on the exact mapped mechanical layer; hatched/shelved/keepout stay dropped.
+  const mech=(extra)=>props("POLYGONTYPE=Polygon|HATCHSTYLE=Solid|SHELVED=FALSE|"+extra+"|"+boardFields);
+  const mechBoard=read([
+    raw(outline,[opening],{polygon:0,layer:57}),
+    raw(outline,[],{polygon:1,layer:69}),
+    raw(outline,[],{polygon:2,layer:72,v7:"MECHANICAL20"}),
+    raw(outline,[],{polygon:3,layer:58})
+  ],[],[["polygons6/data",Buffer.concat([
+    mech("LAYER=MECHANICAL1"),
+    mech("LAYER=MECHANICAL13"),
+    mech("LAYER=MECHANICAL16|LAYER_V7=MECHANICAL20"),
+    props("POLYGONTYPE=Polygon|LAYER=MECHANICAL2|HATCHSTYLE=90Degree|SHELVED=FALSE|"+boardFields)
+  ])]]);
+  const mechDoc=project(mechBoard).documents[0], mechFaces=mechDoc.items.filter(item=>item.kind==="graphic"&&item.fill);
+  assert.deepEqual(mechFaces.map(f=>f.layer),["Mechanical","Mechanical 13","MECHANICAL20"]);
+  assert.equal(mechFaces[0].regionShape.cutouts.length,1,"mechanical artwork polygon keeps its hole");
+  assert.equal(mechDoc.items.filter(item=>item.kind==="polygon").length,0,"no electrical pour on a mechanical layer");
+  assert(mechBoard.notes.includes("3 stored polygon regions on non-copper layers imported as artwork (Mechanical 1, Mechanical 13 1, MECHANICAL20 1)."),mechBoard.notes.join(" | "));
+  assert(!mechBoard.notes.some(n=>/Omitted polygons6/i.test(n)),"polygons6 marked mapped when artwork regions are imported: "+mechBoard.notes.join(" | "));
+}
+{
+  // ASCII PcbDoc non-copper solid polygons (silkscreen, solder mask, paste and mechanical layers)
+  // share the same artwork import path as binary PcbDoc, including regions appearing before their owner.
+  const outer=[[1000000,1000000],[2000000,1000000],[2000000,2000000],[1000000,2000000]];
+  const hole=[[1200000,1200000],[1500000,1200000],[1200000,1500000]];
+  const coords=(p,v)=>v.map(([x,y],j)=>p+"VX"+j+"="+x+"|"+p+"VY"+j+"="+y).join("|");
+  const poly=(id,layerField,extra="")=>"RECORD=Polygon|ID="+id+"|POLYGONTYPE=Polygon|HATCHSTYLE=Solid|SHELVED=FALSE|"+layerField+(extra?"|"+extra:"")+"|"+boardFields;
+  const reg=(id,layerField,sub,withHole=false)=>"RECORD=Region|KIND=0|"+layerField+"|POLYGON="+id+"|SUBPOLYINDEX="+sub+
+    "|MAINCONTOURVERTEXCOUNT=4|"+coords("M",outer)+(withHole?"|HOLECOUNT=1|HOLE0VERTEXCOUNT=3|"+coords("H0",hole):"");
+  const rows=[
+    "RECORD=Board|"+boardFields,
+    reg(10,"LAYER=TOPOVERLAY",0,true),
+    poly(10,"LAYER=TOPOVERLAY"),
+    poly(11,"LAYER=TOPSOLDER"),
+    reg(11,"LAYER=TOPSOLDER|NET=-1|COMPONENT=-1",0),
+    poly(12,"LAYER=BOTTOMPASTE"),
+    reg(12,"LAYER=BOTTOMPASTE",0),
+    poly(13,"LAYER=MECHANICAL1"),
+    reg(13,"LAYER=MECHANICAL1",0,true),
+    poly(14,"LAYER=MECHANICAL13"),
+    reg(14,"LAYER=MECHANICAL13",0),
+    poly(15,"LAYER=MECHANICAL16|LAYER_V7=MECHANICAL20"),
+    reg(15,"LAYER=MECHANICAL16|V7_LAYER=MECHANICAL20",0),
+    poly(16,"LAYER=TOPOVERLAY","SHELVED=TRUE"),
+    reg(16,"LAYER=TOPOVERLAY",0),
+    poly(17,"LAYER=MECHANICAL2","KEEPOUT=TRUE"),
+    poly(18,"LAYER=MECHANICAL3") // valid solid artwork polygon with no stored fill region
+  ];
+  const entries=[], record=(kind,status,src,reason)=>entries.push({kind,status,src,reason});
+  const res=WafflePCB.read("AsciiArtwork.PcbDoc",null,rows.join("\r\n"),{fidelity:{add:record,track:(kind,status,src,target,reason)=>record(kind,status,src,reason)}});
+  const d=project(res).documents[0], faces=d.items.filter(i=>i.kind==="graphic"&&i.fill);
+  assert.deepEqual(faces.map(f=>f.layer),["Silk","Top mask","Bottom paste","Mechanical","Mechanical 13","MECHANICAL20"]);
+  assert.equal(faces[0].regionShape.cutouts.length,1,"ASCII silkscreen artwork polygon keeps its hole");
+  assert.equal(faces[3].regionShape.cutouts.length,1,"ASCII mechanical artwork polygon keeps its hole");
+  assert.equal(d.items.filter(i=>i.kind==="polygon").length,0,"no electrical pours created for non-copper ASCII polygons");
+  assert(res.notes.includes("6 stored polygon regions on non-copper layers imported as artwork (Silk 1, Top mask 1, Bottom paste 1, Mechanical 1, Mechanical 13 1, MECHANICAL20 1)."),res.notes.join(" | "));
+  assert.equal(entries.filter(e=>e.kind==="Artwork polygon"&&e.status==="approximated").length,6);
+  assert.equal(entries.filter(e=>e.kind==="Artwork polygon"&&e.status==="dropped"&&e.reason==="No compatible stored fill was present.").length,1);
+  assert.equal(entries.filter(e=>e.kind==="Artwork polygon region"&&e.status==="kept").length,6);
+  assert.equal(entries.filter(e=>e.kind==="Polygon pour"&&e.status==="dropped").length,2,"shelved and keepout non-copper polygons stay dropped");
+  // Duplicate ASCII polygon ID invalidates artwork ownership too.
+  const dup=WafflePCB.read("DupArtwork.PcbDoc",null,["RECORD=Board|"+boardFields,poly(5,"LAYER=TOPOVERLAY"),poly(5,"LAYER=MECHANICAL1"),reg(5,"LAYER=TOPOVERLAY",0)].join("\r\n"));
+  assert.equal(dup.documents[0].items.filter(i=>i.kind==="graphic"&&i.fill).length,0,"duplicate ASCII polygon ID cannot attach artwork regions");
 }
 {
   // Native ASCII uses explicit owner IDs and different coordinate fields for

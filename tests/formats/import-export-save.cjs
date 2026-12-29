@@ -143,6 +143,19 @@ async function test() {
     assert.equal(reviewed.at(-1).formatLabel,'EasyEDA '+edition);
     assert.equal(reviewed.at(-1).converted.find(r=>r.label==='EasyEDA document edition').count,converted);
   }
+  // An imported binary board goes back as a copy of its original. What the copy lacks is in the review, by part and pad.
+  const source={name:'PiDP11IOExpander.PcbDoc',bytes:new Uint8Array(fs.readFileSync(path.join(root,'../altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc')))};
+  const native=await C.import([source]), connector=native.model.documents[0].items.find(i=>i.ref==='J4');
+  const nativeSession={sourceKey:'binary',sourceFile:source,sourceFiles:[source],entry:native,translator:native.report.translator};
+  const lostPads=async()=>{
+    assert.equal((await E.exportImported({session:nativeSession,project:native.model,choice:'export'})).status,'exported');
+    return reviewed.at(-1).lost.filter(row=>row.label==='Pad shape');
+  };
+  assert.deepEqual(await lostPads(),[]);
+  native.model.library.find(def=>def.id===connector.def).footprint.pads[0].w=3;
+  const [lostPad,...others]=await lostPads();
+  assert.equal(lostPad.count,1);assert.match(lostPad.detail,/^Component J4 .* pad 1: its own size or shape is not in the copy/);
+  assert.deepEqual(others,[]);
   globalThis.WaffleHost=originalHost;
 
   // The writers may emit required target defaults even when none were chosen. Source-explicit

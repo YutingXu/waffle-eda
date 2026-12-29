@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleTrace && typeof require === "function") require("../../kernel/trace/trace.js");
 globalThis.WafflePerformanceDiagnostics = (() => {
   const G = globalThis;
@@ -213,6 +214,7 @@ globalThis.WafflePerformanceDiagnostics = (() => {
     })};
   }
 
+  WaffleKernelHost.provide("performance", () => (session?.leases ? session.recorder : null));
   return Object.freeze({
     get performance() { return session?.leases ? session.recorder : null; },
     startPerformance,

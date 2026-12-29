@@ -214,4 +214,215 @@ require(require("../support/app-source-paths.cjs").appFile("edit-selection.js"))
   assert.equal(q.library.length,2);
 }
 
+// 9. Dynamic connector body edges as schematic wire snap targets (issue #379, Option A):
+// Works on every grid (1.0 mm, 0.5 mm, 1.27 mm, 2.54 mm / 100 mil, and snap OFF), across
+// rotations (0/90/180/270), mirroring (flipX & flipY), multi-gate, locked, hidden channels,
+// grown body bounds, wire endpoint drag, and headless/MCP addWire.
+{
+  const {load, mockCanvas} = require("./support/helpers.cjs");
+  load(["pcb-appearance", "spatial", "canvas", "wire-edit", "sch-author"]);
+  const {view} = mockCanvas();
+  const makeSheet = (name, props) => {
+    const q = A.project(name, []), s = q.documents[0];
+    Object.assign(s, {electricalGrid: 1.016, electricalGridOn: true}, props);
+    return {q, s};
+  };
+
+  // 9a. 1.0 mm grid: left edge at 27.92 mm is off the 1.0 mm grid, yet wire snapping lands on it
+  // with Y aligned to the 1.0 mm grid, and settle() adds a pin there.
+  {
+    const {q, s} = makeSheet("Snap1mm", {grid: 1.0});
+    const {def, part} = DS.place(q, s, [33.4, 36.8]);
+    assert.deepEqual([part.x, part.y], [33, 37]);
+    const leftX = part.x + def.dynamic.body[0]; // 27.92
+    const topY = part.y + def.dynamic.body[1];  // 29.38
+    const defs = defsOf(q);
+    view.fit(s, defs);
+
+    const p1 = view.snapPoint(s, defs, [leftX - 0.35, 34.2]);
+    assert.ok(near(p1, [leftX, 34]), "1.0 mm grid snaps to left body edge with Y on 1 mm grid");
+    assert.equal(DS.onEdge(part, def, p1), true);
+    s.items.push({id: A.id(), kind: "wire", points: [[15, 34], p1]});
+    assert.equal(DS.settle(q, s) > 0, true);
+    assert.equal(def.dynamic.pins.length, 1);
+    assert.equal(def.dynamic.pins[0].orientation, "left");
+    assert.ok(near(A.pins(part, def, "schematic")[0].at, [leftX, 34]));
+    assert.equal(A.connectivity(s, defsOf(q)).byPin.get(part.id + "/1"), A.connectivity(s, defsOf(q)).byWire.get(s.items.at(-1).id));
+
+    // Existing pin retains higher priority than body edge when cursor is within capture range of pin 1.
+    const nearPin = view.snapPoint(s, defs, [leftX - 0.2, 34.4]);
+    assert.ok(near(nearPin, [leftX, 34]), "existing pin wins over body edge");
+
+    // Corner and outside-corner positions do not snap onto corners.
+    const onCorner = view.snapPoint(s, defs, [leftX, topY]);
+    assert.equal(DS.onEdge(part, def, onCorner), false, "exact corner is not snapped as a body edge");
+    const outCorner = view.snapPoint(s, defs, [leftX - 0.4, topY - 0.4]);
+    assert.deepEqual(outCorner, [28, 29], "outside corner falls back to grid");
+
+    // Electrical grid OFF disables body-edge magnetic snap (falls back to grid).
+    s.electricalGridOn = false;
+    assert.deepEqual(view.snapPoint(s, defs, [leftX - 0.35, 36.2]), [28, 36], "electricalGridOn=false disables edge snap");
+    s.electricalGridOn = true;
+
+    // dynamicEdge: false disables body-edge snap (used for non-wire placement tools).
+    assert.deepEqual(view.snapPoint(s, defs, [leftX - 0.35, 36.2], {dynamicEdge: false}), [28, 36]);
+
+    // Hidden channel item (opts.hide) is skipped.
+    assert.deepEqual(view.snapPoint(s, defs, [leftX - 0.35, 36.2], {hide: new Set([part])}), [28, 36]);
+
+    // Locked dynamic connector still accepts wire edge snap and settles cleanly.
+    part.locked = true;
+    const pLocked = view.snapPoint(s, defs, [leftX - 0.3, 36.1]);
+    assert.ok(near(pLocked, [leftX, 36]), "locked dynamic connector edge still snaps");
+    s.items.push({id: A.id(), kind: "wire", points: [[15, 36], pLocked]});
+    assert.equal(DS.settle(q, s) > 0, true);
+    assert.equal(def.dynamic.pins.length, 2);
+
+    // Body growth: wiring near bottom grows the body; the newly grown edge immediately snaps.
+    const oldBottom = part.y + def.dynamic.body[3]; // 44.62
+    const pNearBot = view.snapPoint(s, defs, [leftX - 0.2, 43.1]);
+    assert.ok(near(pNearBot, [leftX, 43]));
+    s.items.push({id: A.id(), kind: "wire", points: [[15, 43], pNearBot]});
+    DS.settle(q, s);
+    assert.ok(part.y + def.dynamic.body[3] > oldBottom + 2, "body grew downward");
+    view.invalidate(s, [part]);
+    const pGrown = view.snapPoint(s, defsOf(q), [leftX - 0.2, 46.1]);
+    assert.ok(near(pGrown, [leftX, 46]), "newly grown edge region snaps immediately");
+
+    // Wire endpoint drag (WaffleWireEdit.begin) onto body edge on 1.0 mm grid.
+    const dragWire = {id: A.id(), kind: "wire", points: [[15, 38], [22, 38]]};
+    s.items.push(dragWire);
+    const snapFn = at => view.snapPoint(s, defsOf(q), at, {grid: true, exclude: dragWire.id});
+    const seg = WaffleWireEdit.begin(s, dragWire, defsOf(q), [22, 38], null, {tolerance: 1, snap: snapFn});
+    dragWire.points = seg.pointsAt([leftX - 0.3, 38.2], A.snapStep(s));
+    assert.ok(near(dragWire.points.at(-1), [leftX, 38]), "wire endpoint drag snaps onto body edge");
+    assert.equal(DS.settle(q, s) > 0, true);
+    assert.ok(def.dynamic.pins.some(pin => near(A.world([pin.x, pin.y], part), [leftX, 38])));
+
+    // Headless / MCP WaffleSchAuthor.addWire onto body edge on 1.0 mm grid.
+    const wExact = WaffleSchAuthor.addWire(q, {sheet: s.id, points: [[15, 40], [leftX, 40]]});
+    assert.ok(near(wExact.points.at(-1), [leftX, 40]), "addWire preserves exact dynamic edge point on 1 mm grid");
+    const wGrid = WaffleSchAuthor.addWire(q, {sheet: s.id, from: {x: 15, y: 41}, to: {x: 28, y: 41}});
+    assert.ok(near(wGrid.points.at(-1), [leftX, 41]), "addWire snaps nearest 1 mm grid endpoint onto dynamic edge");
+    const wAway = WaffleSchAuthor.addWire(q, {sheet: s.id, points: [[15, 42], [26, 42]]});
+    assert.deepEqual(wAway.points.at(-1), [26, 42], "addWire does not pull endpoints a full grid step away");
+    DS.settle(q, s);
+    assert.ok(def.dynamic.pins.some(pin => near(A.world([pin.x, pin.y], part), [leftX, 40])));
+    assert.ok(def.dynamic.pins.some(pin => near(A.world([pin.x, pin.y], part), [leftX, 41])));
+
+    // Existing wire endpoints and wire segments take priority over nearby dynamic connector edges in addWire.
+    {
+      const {q: qw, s: sw} = makeSheet("AddWirePriority", {grid: 1.0});
+      const {def: dw, part: pw} = DS.place(qw, sw, [33, 37]);
+      const lx = pw.x + dw.dynamic.body[0]; // 27.92
+      // Existing wire ending at [28, 34] (0.08 mm from left edge) and vertical segment passing through [28, 36].
+      sw.items.push(
+        {id: A.id(), kind: "wire", points: [[28, 30], [28, 34]]},
+        {id: A.id(), kind: "wire", points: [[28, 35], [28, 39]]}
+      );
+      const joinEnd = WaffleSchAuthor.addWire(qw, {sheet: sw.id, points: [[15, 34], [28, 34]]});
+      assert.deepEqual(joinEnd.points.at(-1), [28, 34], "addWire keeps wire-to-wire endpoint join over nearby dynamic edge");
+      const joinSeg = WaffleSchAuthor.addWire(qw, {sheet: sw.id, points: [[15, 36], [28, 36]]});
+      assert.deepEqual(joinSeg.points.at(-1), [28, 36], "addWire keeps wire-to-wire T-junction over nearby dynamic edge");
+      assert.equal(joinSeg.junctions.length, 1, "T-junction created on existing vertical wire");
+      assert.equal(DS.settle(qw, sw), 0, "no stray dynamic pin created when joining existing wires");
+      assert.equal(dw.dynamic.pins.length, 0);
+      // Explicit exact dynamic-edge coordinate still lands on the dynamic connector even beside an existing wire.
+      const exactEdge = WaffleSchAuthor.addWire(qw, {sheet: sw.id, points: [[15, 37], [lx, 37]]});
+      assert.ok(near(exactEdge.points.at(-1), [lx, 37]), "explicit exact edge point still connects to dynamic connector");
+      assert.equal(DS.settle(qw, sw) > 0, true);
+      assert.equal(dw.dynamic.pins.length, 1);
+    }
+
+    // ERC: connected wires to dynamic pins have zero unconnectedPins on J1.
+    const erc = WaffleERC.run(q);
+    assert.equal(erc.messages.filter(m => m.check === "unconnectedPins" && m.ref === part.ref).length, 0);
+  }
+
+  // 9b. 0.5 mm grid and snap OFF (snapGridOn: false).
+  {
+    const {q, s} = makeSheet("Snap05mm", {grid: 0.5});
+    const {def, part} = DS.place(q, s, [30.2, 40.3]);
+    assert.deepEqual([part.x, part.y], [30, 40.5]);
+    const leftX = part.x + def.dynamic.body[0]; // 24.92
+    const defs = defsOf(q);
+    view.fit(s, defs);
+
+    const p05 = view.snapPoint(s, defs, [leftX - 0.25, 38.4]);
+    assert.ok(near(p05, [leftX, 38.5]), "0.5 mm grid snaps along edge to 0.5 mm");
+    s.items.push({id: A.id(), kind: "wire", points: [[15, 38.5], p05]});
+    DS.settle(q, s);
+    assert.equal(def.dynamic.pins.length, 1);
+
+    // Snap OFF: cursor coordinate along edge is preserved, snapped perpendicularly onto edge.
+    s.snapGridOn = false;
+    const pFree = view.snapPoint(s, defsOf(q), [leftX - 0.25, 42.37]);
+    assert.ok(near(pFree, [leftX, 42.37]), "snap OFF snaps perpendicularly onto edge at cursor Y");
+    s.items.push({id: A.id(), kind: "wire", points: [[15, 42.37], pFree]});
+    DS.settle(q, s);
+    assert.equal(def.dynamic.pins.length, 2);
+    assert.ok(near(A.pins(part, def, "schematic")[1].at, [leftX, 42.37]));
+  }
+
+  // 9c. 2.54 mm (100 mil Altium) and 1.27 mm grids: edge snap works mid-way between 2.54 mm grid
+  // lines even when electricalGrid (1.016 mm) < half grid step (1.27 mm), and ERC offGrid stays clean.
+  for (const grid of [2.54, 1.27]) {
+    const {q, s} = makeSheet("Snap" + grid, {grid});
+    const {def, part} = DS.place(q, s, [20.32, 20.32]);
+    const leftX = part.x + def.dynamic.body[0]; // 15.24
+    const defs = defsOf(q);
+    view.fit(s, defs);
+    // Probe 1.20 mm below y=20.32 (20.32 - 1.20 = 19.12): perpendicular dist 0.1 mm <= 1.016 mm.
+    const probeY = grid === 2.54 ? 20.32 - 1.20 : 20.32 - 0.55;
+    const expectedY = A.snap(probeY, grid);
+    const snapped = view.snapPoint(s, defs, [leftX - 0.1, probeY]);
+    assert.ok(near(snapped, [leftX, expectedY]), grid + " mm grid snaps edge mid-span");
+    s.items.push({id: A.id(), kind: "wire", points: [[leftX - 5.08, expectedY], snapped]});
+    DS.settle(q, s);
+    assert.equal(def.dynamic.pins.length, 1);
+    assert.deepEqual(WaffleERC.offGrid(s, s.items, defsOf(q)), [], grid + " mm grid stays 0 off-grid in ERC");
+  }
+
+  // 9d. All 4 rotations (0/90/180/270) × mirroring (unmirrored & mirrored, covering flipX and flipY) on 1.0 mm grid.
+  for (const angle of [0, 90, 180, 270]) {
+    for (const mirror of [false, true]) {
+      const {q, s} = makeSheet(`Orient_${angle}_${mirror}`, {grid: 1.0});
+      const {def, part} = DS.place(q, s, [33, 37]);
+      part.angle = angle;
+      if (mirror) part.mirror = true;
+      const defs = defsOf(q);
+      view.fit(s, defs);
+      // Probe near the transformed local "left" edge midpoint (perturbed perpendicularly outward by 0.25 mm).
+      const mid = A.world([def.dynamic.body[0], 0], part);
+      const out = A.world([def.dynamic.body[0] - 0.25, 0.3], part);
+      const snapped = view.snapPoint(s, defs, out);
+      assert.equal(DS.onEdge(part, def, snapped), true, `angle=${angle} mirror=${mirror} snaps onto edge`);
+      s.items.push({id: A.id(), kind: "wire", points: [[mid[0] - 10, mid[1] - 10], snapped]});
+      DS.settle(q, s);
+      assert.equal(def.dynamic.pins.length, 1, `angle=${angle} mirror=${mirror} adds pin`);
+      assert.equal(def.dynamic.pins[0].orientation, "left", `angle=${angle} mirror=${mirror} keeps local left orientation`);
+      assert.ok(near(A.pins(part, def, "schematic")[0].at, snapped));
+    }
+  }
+
+  // 9e. Multi-gate dynamic connector: second gate on Sheet 2 snaps independently on its own sheet grid.
+  {
+    const {q, s} = makeSheet("MultiGateSnap", {grid: 1.0});
+    const s2 = Object.assign(A.sheet("schematic", "Sheet 2"), {grid: 0.5, electricalGrid: 1.016, electricalGridOn: true});
+    q.documents.splice(1, 0, s2);
+    const {def} = DS.place(q, s, [20, 20]);
+    const gate2 = DS.addPart(q, def.id, s2, [40, 40]);
+    const rightX = gate2.x + def.dynamic.body[2]; // 45.08
+    const defs = defsOf(q);
+    view.fit(s2, defs);
+    const snapped = view.snapPoint(s2, defs, [rightX + 0.2, 41.4]);
+    assert.ok(near(snapped, [rightX, 41.5]), "multi-gate part on Sheet 2 snaps on Sheet 2's 0.5 mm grid");
+    s2.items.push({id: A.id(), kind: "wire", points: [snapped, [55, 41.5]]});
+    DS.settle(q, s2);
+    assert.equal(def.dynamic.pins.length, 1);
+    assert.equal(def.dynamic.pins[0].part, 2);
+    assert.equal(def.dynamic.pins[0].orientation, "right");
+  }
+}
+
 console.log("dynamic symbols ok");

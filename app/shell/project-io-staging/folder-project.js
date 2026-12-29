@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleFormat2Units && typeof require === "function") require("../../kernel/format2/format-2-units.js");
@@ -123,7 +124,7 @@ globalThis.WaffleFolderProject = (() => {
   // gone(error), if it is given, hears that the worker is lost, and closes this; else its requests fail with that error.
   function workerIO(gone, copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
-    const worker = source ? globalThis.WaffleWorkerPool.blobWorker(copperSource + source) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
+    const worker = source ? globalThis.WaffleWorkerPool.blobWorker(copperSource + source) : globalThis.WaffleWorkerPool.script("shell/loader-workers/folder-project-worker.js");
     if (!worker) throw Error("The project worker could not start.");
     const requests = new Map();
     let seq = 0, failed;
@@ -256,6 +257,10 @@ globalThis.WaffleFolderProject = (() => {
     const byPath = path => typeof path === "string" && [...membership.values()].find(row => row.path === path);
     const member = id => membership.get(id);
     const isListed = id => membership.has(id) && !member(id).unlisted;
+    const hashOf = id => saved.get(id)?.sha256 || acknowledgedHashes.get(id) || null;
+    // A manifest member this window has never read or saved (no saved cursor here).
+    const unreadListed = id => isListed(id) && !hashOf(id);
+    const unreadListedDoc = id => unreadListed(id) && docs.has(member(id).kind);
     const document = id => owners.get(id) || project.documents.find(d => d.id === id) || member(id);
     function documentWindow(limit = Infinity, include = activeDoc) {
       const rows = [];
@@ -305,7 +310,7 @@ globalThis.WaffleFolderProject = (() => {
       const rows = [...dirty.values()], unlisted = project.library.filter(d => !dirty.has(d.id) && !isListed(d.id));
       if (!unlisted.length && !rows.some(removesDefinition)) return rows;
       const used = definitionsOf(project);
-      return [...rows.filter(row => !removesDefinition(row) || !isListed(row.id) || hashOf(row.id) && !used.has(row.id)),
+      return [...rows.filter(row => !removesDefinition(row) || !unreadListed(row.id) && (!isListed(row.id) || !used.has(row.id))),
         ...unlisted.filter(d => used.has(d.id)).map(d => newOwner(d))];
     }
     // Another program can leave a board's dimensions behind their objects. They follow as its saved copy comes in, which
@@ -549,10 +554,17 @@ globalThis.WaffleFolderProject = (() => {
       if (baseless.size) oweRead();
       return baseless;
     }
+    // A member the project worker has no saved cursor for: never read here, or changed on disk while the worker restarted.
+    const lacksCursor = id => baseless.has(id) || !hashOf(id);
     const whole = row => baseless.has(row.id) && !row.deleted && !row.owner && owners.has(row.id) ?
       {...row,...newOwner(owners.get(row.id),row.kind),seq:row.seq,tableCells:undefined} : row;
-    // (And one deleted here is left out by its ID.)
-    const omitted = rows => rows.filter(row => row.deleted && baseless.has(row.id)).map(row => row.id);
+    // Deleted rows with no saved cursor in the worker are left out by ID. For a full design snapshot (designFiles),
+    // includeDirtyDefs also omits dirty-deleted unread-listed library definitions that unsavedRows() excluded from rows.
+    function omittedFor(rows, includeDirtyDefs = false) {
+      const ids = new Set(rows.filter(row => row.deleted && lacksCursor(row.id)).map(row => row.id));
+      if (includeDirtyDefs) for (const row of dirty.values()) if (removesDefinition(row) && unreadListed(row.id)) ids.add(row.id);
+      return [...ids];
+    }
     // Watched files and explicit choices share a reversible worker commit.
     // Publish synchronously after the reply, or restore the old cursors. The
     // outer lease still guards saves and refreshes, but owns no read token.
@@ -756,6 +768,11 @@ globalThis.WaffleFolderProject = (() => {
         }
         return owners.get(id);
       }
+      // A live document already waiting for outside-change review keeps its conflict until resolved.
+      if (!reader.incoming && conflicts.has(id)) {
+        const live = project.documents.find(d => d.id === id);
+        if (live) return live;
+      }
       if (seen.has(id)) return null;
       const ref = (reader.members || membership).get(id);
       if (!ref) throw Error("The project has no member with ID " + id + ".");
@@ -918,12 +935,17 @@ globalThis.WaffleFolderProject = (() => {
       }
       background?.abort(); background = null;
     }
-    let parked = false, pendingJournalConflict = null, pendingSeal = false;
+    let parked = false, parkedDraftError = false, pendingJournalConflict = null, pendingSeal = false;
     function setParked(on) {
       const next = !!on;
       if (parked === next) return;
       parked = next;
-      if (parked) { cancelBackground(); foreground?.abort(); return; }
+      if (parked) {
+        cancelBackground(); foreground?.abort();
+        parkedDraftError = !!drafts?.metrics().error;
+        if (parkedDraftError) notify("draft-error",{message:null,parked:true});
+        return;
+      }
       if (pendingJournalConflict) {
         const st = pendingJournalConflict; pendingJournalConflict = null;
         notify("diagnostic",{message:"Saved, external conflict. The durable changes were retained for recovery."});
@@ -939,6 +961,9 @@ globalThis.WaffleFolderProject = (() => {
       const read = pendingSeal;
       pendingSeal = false;
       notify("outside",{notice:"",edited:[],conflicts:[...conflicts.values()],...(read ? {read:true} : {})});
+      const draftError = drafts?.metrics().error || null;
+      if (draftError || parkedDraftError) notify("draft-error",{message:draftError,unparked:true});
+      parkedDraftError = false;
       schedule();
     }
     function schedule() {
@@ -1228,6 +1253,48 @@ globalThis.WaffleFolderProject = (() => {
       });
     }
     const savedCopper = new WeakMap();
+    let cachedLibrary, cachedDefs;
+    function libraryDefs() {
+      const lib = project.library;
+      if (cachedDefs && cachedLibrary && cachedLibrary.length === lib.length && cachedLibrary.every((d, i) => d === lib[i])) return cachedDefs;
+      cachedLibrary = lib.slice();
+      cachedDefs = new Map(lib.map(def => [def.id, def]));
+      return cachedDefs;
+    }
+    // Snapshot a poured region without JSON-stringifying its Base64 contour data or arc numbers (#247):
+    // string data is immutable, numeric arcs copy by slice(), and only small wrapper/metadata fields clone.
+    function snapshotRegion(region) {
+      if (!region || typeof region !== "object") return region;
+      const P = globalThis.WafflePCBPours, copper = P?.copperOf?.(region) || null;
+      const held = copper && P.heldFields?.(region);
+      const out = {};
+      for (const key of Object.keys(region)) {
+        if (held?.[key]) continue;
+        const value = region[key];
+        if (value === undefined || typeof value === "function" || typeof value === "symbol") continue;
+        if (key === "data" && typeof value === "string") out.data = value;
+        else if (key === "arcs" && Array.isArray(value)) out.arcs = value.every(x => typeof x === "number" && Number.isFinite(x)) ? value.slice() : clone(value);
+        else if (value !== null && typeof value === "object") out[key] = clone(value);
+        else out[key] = value;
+      }
+      if (copper) {
+        if (held?.data) out.data = region.data;
+        if (held?.arcs) out.arcs = P.copperArcs(copper).slice();
+      }
+      return out;
+    }
+    function snapshotBoardSettings(doc) {
+      const {items, pcbDrawing, ...rest} = doc; void items;
+      const snapshot = clone(rest);
+      if (pcbDrawing) {
+        const {pours, pourSignatureVersion, pourSignatures, pourBoardSignatures, ...drawingRest} = pcbDrawing;
+        void pourSignatureVersion; void pourSignatures; void pourBoardSignatures;
+        snapshot.pcbDrawing = clone(drawingRest);
+        if (Array.isArray(pours)) snapshot.pcbDrawing.pours = pours.map(snapshotRegion);
+        else if (pours !== undefined) snapshot.pcbDrawing.pours = clone(pours);
+      }
+      return snapshot;
+    }
     function captureSavedCopper(changes) {
       const captured = new Map(), engine = globalThis.WafflePolygonPour;
       if (!engine) return captured;
@@ -1240,14 +1307,13 @@ globalThis.WaffleFolderProject = (() => {
         if (!row.settings && savedCopper.get(doc)?.every((value,i)=>value===stamp[i])) continue;
         const ids = Object.keys(drawing?.pourSignatures || {});
         if (!ids.length && !unverified?.length) continue;
-        if (ids.length) defs ??= new Map(project.library.map(def => [def.id,def]));
+        if (ids.length) defs ??= libraryDefs();
         const report = ids.length ? engine.inspectCopper(doc,defs,{project}) : null;
         const stale = new Set(report?.stale), verified = new Set(report?.verified);
         const current = ids.filter(id => verified.has(id));
         if (!current.length && !unverified?.length) continue;
-        const {items, ...settings} = doc; void items;
         // Tie the accepted fill to this authored save before another edit can land.
-        const snapshot = JSON.parse(JSON.stringify(settings));
+        const snapshot = snapshotBoardSettings(doc);
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
         if (pending.size) WaffleCopper.setUnverified(snapshot.pcbDrawing,[...pending]);
         const copperBases = current.length ? [...engine.savedBases(doc,drawing.pourSignatures,current,drawing.pourBoardSignatures)] : [];
@@ -1288,7 +1354,10 @@ globalThis.WaffleFolderProject = (() => {
         if (hashes.get(manifestPath) !== base) throw changed(manifestPath);
         for (const ref of membership.values()) {
           const hash = hashOf(ref.id);
-          if (hash && hashes.get(ref.path) !== hash) throw changed(ref.path);
+          if (hash ? hashes.get(ref.path) !== hash : unreadListedDoc(ref.id) && dirty.has(ref.id) && hashes.has(ref.path)) {
+            if (!hash && !conflicts.has(ref.id)) queueMicrotask(() => { synchronizeUnattended([ref.path], false); });
+            throw changed(ref.path);
+          }
         }
       };
       const {copy,copiedHashes} = await withLease({signal,purpose:"save as"},async reader => {
@@ -1338,7 +1407,6 @@ globalThis.WaffleFolderProject = (() => {
       return copy;
     }
     const originalKey = (id,asset) => JSON.stringify([id,asset.sha256]);
-    const hashOf = id => saved.get(id)?.sha256 || acknowledgedHashes.get(id) || null;
     function draftCursor() {
       // (What followed goes with a draft opened, started or released here: a released design does not follow again.)
       const here = sharedEdit && unsavedHere();
@@ -1370,7 +1438,7 @@ globalThis.WaffleFolderProject = (() => {
       await writeQueue;
       const snapshot = changes.length ? await throughRestart(async () => {
         if (o.afterMove) await o.afterMove();
-        return worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes),
+        return worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omittedFor(changes),
           bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash + "/0"))});
       }) :
         {rows:[],held:[],bases:[]};
@@ -1654,7 +1722,7 @@ globalThis.WaffleFolderProject = (() => {
     // comes back to the library: returns the IDs of these. One placed here that another window saved meanwhile is read, as
     // the save writes over its file.
     async function definitionsFirst(reader, rows, removed, written) {
-      const placed = rows.filter(row => row.kind === "library" && isListed(row.id) && !hashOf(row.id));
+      const placed = rows.filter(row => row.kind === "library" && unreadListed(row.id));
       const named = removed.length ? await usedInFolder(reader,removed.map(row => row.id),written) : new Set();
       const used = new Set(removed.filter(row => named.has(row.id) || !rows.includes(row)).map(row => row.id));
       if (!used.size && !placed.length) return used;
@@ -1671,10 +1739,11 @@ globalThis.WaffleFolderProject = (() => {
     // what to say then. (The written files' own bases are checked by the host as always.)
     const readsNow = " This window reads it now: save again.", NOT_SAVED = "The project was not saved. ";
     async function movedOn(reader, written) {
-      const away = [...written].filter(id => baseless.has(id));
+      const away = [...written].filter(id => baseless.has(id) || unreadListedDoc(id));
       const skipped = away.map(id => unreadable.get(id)).filter(Boolean);
       if (skipped.length) return NOT_SAVED + unread(skipped);
-      if (away.length) return someOf(away.map(id => member(id)?.name ?? id)) + " changed on disk, or could not be read, while the project worker restarted." + readsNow;
+      if (away.length) return someOf(away.map(id => member(id)?.name ?? id)) + (away.some(id => baseless.has(id)) ?
+        " changed on disk, or could not be read, while the project worker restarted." : " changed on disk since this window read it.") + readsNow;
       const same = (await reader.read([manifestPath]))[0]?.sha256 === manifestHash && !(unsavedHere() && await documentsMoved(reader, new Set(), true));
       return same ? "" : "The project changed on disk since this window read it." + readsNow;
     }
@@ -2441,6 +2510,8 @@ globalThis.WaffleFolderProject = (() => {
             else if (ref.path !== prior.path || ref.name !== prior.name || prior.unlisted) wanted.add(ref.path);
           }
           membership = refs; manifestHash = record.sha256; manifestFile = [record]; newer = next.newer; readOnly ||= next.readOnly;
+          // A document added or restored here that is listed on disk without a saved cursor enters outside-change review.
+          for (const ref of refs.values()) if (unreadListedDoc(ref.id) && dirty.has(ref.id)) wanted.add(ref.path);
           commits.push(unlist(leaving, refs, outcome, switched));
           formatDiagnostic = next.formatDiagnostic;
           if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
@@ -2521,7 +2592,7 @@ globalThis.WaffleFolderProject = (() => {
           const base = saved.get(ref.id), prior = conflicts.get(ref.id);
           if (closed) return;
           if (unsavedHere() && (!prior || prior.disk)) continue;
-          if (!owners.has(ref.id)) { delete ref.missing; continue; }
+          if (!owners.has(ref.id) && !(unreadListedDoc(ref.id) && (dirty.has(ref.id) || conflicts.has(ref.id)))) { delete ref.missing; continue; }
           let record;
           try { record = await readMember(reader,ref.path); }
           catch (error) {
@@ -2783,7 +2854,7 @@ globalThis.WaffleFolderProject = (() => {
       const use = rows.map(whole), copper = captureSavedCopper(own.map(whole));
       const capture = compact => use.map(row => captureWith(copper,row,compact));
       const attachments = [...staged.values()];
-      let message = {changes:capture(true),attachments,omit:omitted(use),manifest:{...projectSettings(project),...override}}, result;
+      let message = {changes:capture(true),attachments,omit:omittedFor(use,true),manifest:{...projectSettings(project),...override}}, result;
       try { result = await worker.run("designFiles",message); }
       catch (error) {
         if (!message.changes.some(change => change.tableCells?.length) || !staleTableEdit(error)) throw error;
@@ -2898,7 +2969,9 @@ globalThis.WaffleFolderProject = (() => {
       const service = globalThis.WaffleFolderDrafts;
       if (!readOnly && service && folder.draftScope) {
         drafts = service.bind({scope:folder.draftScope,projectId:project.id,name:() => project.name,cursor:draftCursor,snapshot:draftSnapshot,
-          classify:classifyDraft,restore:restoreDraft,store:o.draftStore,atRest:o.afterMove,diagnose:message => notify("diagnostic",{message})});
+          classify:classifyDraft,restore:restoreDraft,store:o.draftStore,atRest:o.afterMove,
+          diagnose:message => notify("diagnostic",{message}),
+          onFailure:message => notify("draft-error",{message})});
       } else if (!readOnly && service && !folder.draftScope) {
         let warned = false;
         api.on(event => { if (event === "dirty" && api.dirty && !warned) { warned=true; notify("diagnostic",{message:"This host cannot keep private drafts of this folder. Save to preserve your changes."}); } });

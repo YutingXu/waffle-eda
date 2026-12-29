@@ -32,7 +32,7 @@ def ensure_native_host():
 
 def evaluate(script):
     global _engine
-    modules = ("format-2-model", "format-2-models", "revisions", "parts", "polygon-pour")
+    modules = ("format-2-model", "format-2-models", "import-sidecars", "revisions", "parts", "polygon-pour")
     library = load_jsc()
     if library:
         if _engine is None:

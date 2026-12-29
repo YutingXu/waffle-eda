@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // A source set retains the translator's file order, report, object bindings and exact bytes.
 // Only verified original payloads have a content-addressed name. Each independent import has
@@ -609,5 +610,7 @@ globalThis.WaffleImportSidecars = (() => {
     const concerns = ids => !documents || !ids?.length || ids.some(id => documents.has(id));
     return groups.filter(g => g?.exactNote && concerns(g.exactDocuments)).map(g => g.exactNote);
   }
-  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,unreadableGroup,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
+  const exported = Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,unreadableGroup,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
+  WaffleKernelHost.provide("importSidecars", exported);
+  return exported;
 })();

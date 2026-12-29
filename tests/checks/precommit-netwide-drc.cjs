@@ -17,7 +17,7 @@ for (const m of [
   "connectivity", "connectivity-live", "length-tuning", "timing-vision", "xsignals",
   "more-rules", "drc-fixes", "drc-pours", "drc", "undo-store", "edit-summary", "waivers",
   "drc-waivers", "checks", "drc-live", "pcb-edit", "problem-marks", "drc-online", "drc-markers",
-  "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
+  "drc-view", "drc-worker", "adaptive", "adaptive-sensors", "finding-table"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const page = require("../support/follow.cjs").page({runs: true});
@@ -694,6 +694,16 @@ test("pending DRC worker and short checks ignore a replacement board with matchi
       assert.ok(replacement.state.infos.includes("short check failed"), "a current failure is reported");
     } finally { Object.assign(globalThis, saved); }
   });
+}));
+
+test("a net check that could not measure all copper does not say passed", async () => withClean(async () => {
+  const {project, doc, defs} = makeBoardProject("NetNotFull", [], {items: [track("t1", "A", [[0, 0], [5, 0]]), {id: "x", kind: "graphic", layer: "Top", net: "B", points: [[0, 9], [5, 9]], width: 0}]}, R.create()), host = makeHost({project, doc, defs});
+  startOnline(host, doc);
+  await V.checkNet("A");
+  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations. Not everything was checked: Clearance: 1 copper object with an unsupported shape was not checked.");
+  doc.items.pop(); rec(project, doc, []);
+  await V.checkNet("A");
+  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations");
 }));
 
 test("WaffleDRCView.checkNet netWideOnly, partial opts.types, unchecked board, and short preservation", async () => withClean(async () => {

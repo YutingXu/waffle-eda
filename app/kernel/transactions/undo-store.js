@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 if (!globalThis.WaffleJournal && typeof require === "function") require("../journal/journal.js");
 // WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
@@ -36,18 +37,28 @@ globalThis.WaffleUndoStore = (() => {
   // A preference read once the preferences have loaded, then followed by their change event (a read per
   // edit would cost the edit more than the rest of the journal's bookkeeping).
   function followed(key, fallback) {
-    let known = false, value;
-    return () => {
-      if (known) return value;
-      const P = G.WafflePrefs, v = G.WafflePref?.get?.(key, fallback);
-      if (typeof P?.on === "function") { known = true; value = v; P.on(key, e => { if (e?.key === key) value = e.value ?? fallback; }); }
-      return v;
-    };
+    let known = false, value, seenVer = -1;
+    WaffleKernelHost.when("prefs", P => {
+      seenVer = WaffleKernelHost.version("prefs");
+      if (typeof P?.on !== "function") { known = false; return; }
+      known = true;
+      value = WaffleKernelHost.pref(key, fallback);
+    }, "undo-pref-" + key);
+    WaffleKernelHost.onPref(key, e => {
+      if (e?.key === key) { known = true; value = e.value ?? fallback; seenVer = WaffleKernelHost.version("prefs"); }
+    }, "undo-pref-on-" + key);
+    return () => (known && seenVer === WaffleKernelHost.version("prefs") ? value : WaffleKernelHost.pref(key, fallback));
   }
   const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
   const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? verifyHints();
   const listeners = new Set(), authoredListeners = new Set();
+  let sched = null;
+  function scheduler(next) {
+    const prev = sched;
+    if (arguments.length) sched = next && typeof next.idle === "function" && typeof next.cancel === "function" ? next : null;
+    return prev;
+  }
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
 
   // What one instance holds. S.J is its journal (the owner's side of it, WaffleJournal.create).
@@ -56,7 +67,7 @@ globalThis.WaffleUndoStore = (() => {
     // liveFrom: the log position the last Undo or Redo left; what comes after it was derived since.
     liveAct: null, action: null, liveFrom: -1, liveState: null, motionSince: null, motionEnd: 0,
     logBytes: 0, logCopper: null, lastDropped: undefined, trimOwed: null, rejecting: 0,
-    timer: 0, touchIdle: 0, warm: false, warming: 0, warmIdle: false, owedHash: null, framed: false, verified: 0, mismatch: 0,
+    timer: 0, touchIdle: null, touchSched: null, warm: false, warming: null, warmSched: null, owedHash: null, framed: false, verified: 0, mismatch: 0,
     lifted: new WeakSet(), legacyMade: false
   });
 
@@ -133,37 +144,56 @@ globalThis.WaffleUndoStore = (() => {
   const historyBytes = S => recordBytes(S) + copperHeld(S).bytes;
 
   // ---- turns: recording when idle, and hashes ahead of the marks -------------------------------------
-  // A change waits to be recorded (the journal's touch): when idle (idle.js: requestIdleCallback, or in WebKit after
-  // input and frames have stopped), at most 400 ms later.
+  // A change waits to be recorded (the journal's touch): when idle (via the injected idle scheduler, or
+  // setTimeout when none is registered), at most 400 ms later.
+  function clearTouchIdle(S) {
+    if (S.touchIdle == null) return;
+    const id = S.touchIdle, s = S.touchSched;
+    S.touchIdle = null; S.touchSched = null;
+    s?.cancel(id);
+  }
   function recordSoon(S) {
     if (S.timer || typeof setTimeout !== "function") return;
-    const run = () => { G.clearTimeout?.(S.timer); S.timer = 0; if (S.touchIdle) { G.WaffleIdle?.cancel?.(S.touchIdle); S.touchIdle = 0; } S.J.syncWaiting(); };
-    const I = G.WaffleIdle;
-    if (!I) { S.timer = setTimeout(run, 30); return; }
-    S.touchIdle = I.idle(run, {timeout: 400}); S.timer = setTimeout(() => { if (S.touchIdle) { I.cancel(S.touchIdle); S.touchIdle = 0; } run(); }, 400);
+    let ran = false;
+    const finish = fromIdle => {
+      ran = true;
+      G.clearTimeout?.(S.timer); S.timer = 0;
+      if (fromIdle) { S.touchIdle = null; S.touchSched = null; }
+      else clearTouchIdle(S);
+      S.J.syncWaiting();
+    };
+    const I = sched;
+    if (!I) { S.timer = setTimeout(() => finish(false), 30); return; }
+    const handle = I.idle(() => finish(true), {timeout: 400});
+    if (ran) return;
+    if (handle != null) { S.touchIdle = handle; S.touchSched = I; }
+    S.timer = setTimeout(() => finish(false), 400);
   }
   // Warm-up: the locked objects and every element's hash, in idle slices; marks store root hashes from then on.
   function prime(S, deadline) { const done = S.J.prime(deadline); if (done) S.warm = true; return done; }
   function warmLater(S) {
     S.warm = false;
-    if (S.warming || typeof setTimeout !== "function") return;
+    if (S.warming != null || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
     // A callback that timed out (no idle period came) hashes for 4 ms instead of the deadline's none.
-    const I = G.WaffleIdle, step = d => {
-      S.warming = 0; S.warmIdle = false;
+    let ran = false;
+    const I = sched, step = d => {
+      ran = true;
+      S.warming = null; S.warmSched = null;
       if (d?.didTimeout) { const clock = () => G.performance?.now?.() ?? Date.now(), end = clock() + 4; d = {timeRemaining: () => end - clock()}; }
       if (S.J.node() && !S.warm && !prime(S, d)) warmLater(S);
     };
-    S.warmIdle = !!I;
-    S.warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+    const handle = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+    if (!ran && handle != null) { S.warming = handle; S.warmSched = I; }
   }
   function cancelTimers(S) {
     G.clearTimeout?.(S.timer); S.timer = 0;
-    if (S.touchIdle) { G.WaffleIdle?.cancel?.(S.touchIdle); S.touchIdle = 0; }
-    if (S.warming) {
-      if (S.warmIdle) G.WaffleIdle?.cancel?.(S.warming);
-      else G.clearTimeout?.(S.warming);
-      S.warming = 0; S.warmIdle = false;
+    clearTouchIdle(S);
+    if (S.warming != null) {
+      const id = S.warming, s = S.warmSched;
+      S.warming = null; S.warmSched = null;
+      if (s) s.cancel(id);
+      else G.clearTimeout?.(id);
     }
   }
   const markHash = S => S.warm ? S.J.rootHash() : null;
@@ -756,11 +786,12 @@ globalThis.WaffleUndoStore = (() => {
     const J = S.J = WaffleJournal.create({
       verify: strict,
       isDerived: k => WaffleCopper.isDerived(k),
+      pours: () => G.WafflePCBPours,
       tables: () => G.WaffleTableData,
       wireStretch: item => G.Waffle?.wireStretchState?.(item),
       restoreWireStretch: (item, st) => G.Waffle?.restoreWireStretch?.(item, st),
       waiting: () => recordSoon(S),
-      recording() { G.clearTimeout?.(S.timer); S.timer = 0; },
+      recording() { G.clearTimeout?.(S.timer); S.timer = 0; clearTouchIdle(S); },
       captured(first) { warmLater(S); if (first && S.H) lift(S, S.H, S.F || []); },
       weigh(records) { S.logBytes += recsBytes(S, records); },
       recorded: records => authored(S, records, 1)
@@ -810,6 +841,7 @@ globalThis.WaffleUndoStore = (() => {
   const facade = {
     create: createInstance,
     use,
+    scheduler,
     currentInstance: () => active,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },

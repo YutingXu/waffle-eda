@@ -8,7 +8,7 @@
 // Fixtures: tests/fixtures/kicad (hand-written, no KiCad library files).
 const assert = require("node:assert/strict"), fs = require("node:fs");
 for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
-  "sexpr", "import-kicad", "catalogue", "component-families", "library-store", "library-panel", "library-import-kicad", "library-sources", "zip"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  "sexpr", "import-formats", "import-kicad", "catalogue", "component-families", "library-store", "library-panel", "library-import-kicad", "library-sources", "zip"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, K = WaffleLibraryImportKiCad, S = WaffleLibrarySources, L = WaffleLibrary;
 const {appFile} = require("../support/app-source-paths.cjs");
 const dir = __dirname + "/../fixtures/kicad/";
@@ -184,7 +184,7 @@ const run = async () => {
     const rich = by.get("A/B");
     assert.deepEqual([rich.parameters.Review, rich.parameters.private, rich.parameters.Vendor, rich.bom], ["ask the vendor", undefined, "Lab", true]);
     assert.deepEqual(rich.keepouts.map(s => [s.layer, s.keepout, s.points.length]), [["Top", true, 5]], "a rule area stays in the footprint");
-    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept", "Only the first of several 3D models is kept",
+    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept",
       "3D models embedded in the footprint file are not kept", "The do-not-populate mark is not kept: set it on the placed part"];
     for (const message of lost) assert.equal(direct.report.notes.filter(n => n === message + ": Rich.").length, 1, message);
     assert.ok(direct.report.notes.some(n => /^Footprint filters chose .*Filtered → SO-3 \(1 more fits?\)/.test(n)));

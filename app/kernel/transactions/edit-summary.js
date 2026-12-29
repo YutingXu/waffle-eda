@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // WaffleEditSummary: what the edits between two journal positions of one document changed, worked
 // out once and read by every consumer (online DRC, pour DRC, the pour engine, Design Insights, the
 // DRC fix extras, the query index, signals). Each of them then keeps only what is its own: its
@@ -56,7 +57,7 @@
 //   X = WaffleEditSummary.index({keys, outside})   the objects under each key, kept the same way
 //     (see index below): the objects that carry a link, without reading the list for them.
 globalThis.WaffleEditSummary = (() => {
-  const G = globalThis, A = () => G.Waffle;
+  const G = globalThis, Host = G.WaffleKernelHost, A = () => G.Waffle;
   const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0, indexes: 0, finders: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
@@ -322,13 +323,14 @@ globalThis.WaffleEditSummary = (() => {
       },
       // The rules compiled for the board at this position: one compile for every consumer on the thread.
       compiled(o) {
-        if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
+        const R = Host.get("rulesEngine");
+        if (!R?.compiled || seqOf(store, doc) !== to) return null;
         const key = o?.rules ?? null, plain = !o || Object.keys(o).every(k => k === "rules");
-        const dragging = !!G.WaffleNavHost?.drag?.();
+        const dragging = !!Host.activeEditor()?.drag?.();
         if (plain && !dragging && compiledMemo.has(key)) return compiledMemo.get(key);
         try {
           stats.compiles++;
-          const res = G.WaffleRules.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(store && {store}), ...(o || null)});
+          const res = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(store && {store}), ...(o || null)});
           if (plain && !dragging && res) compiledMemo.set(key, res);
           return res;
         } catch { return null; }
@@ -356,11 +358,11 @@ globalThis.WaffleEditSummary = (() => {
   // S.scope(types, {rules}) reads a rule set the consumer holds in place of the stored one (as
   // WaffleRules.compiled's own option); such a consumer has a table of its own.
   const tables = new WeakMap(), RING = 32;
-  const isGiven = (doc, project, o) => o?.rules ? o.rules !== G.WaffleRules?.stored?.(doc, project) : !!o?.compiled;
+  const isGiven = (doc, project, o) => o?.rules ? o.rules !== Host.get("rulesEngine")?.stored?.(doc, project) : !!o?.compiled;
   const typesKey = (types, doc, project, o) => [...types].sort().join(",") + (isGiven(doc, project, o) ? "|given" : "");
   const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});
   function scopeAnswer(S, store, doc, project, defs, types, before, stamp, o) {
-    const K = G.WaffleRules?.kit;
+    const K = Host.get("rulesEngine")?.kit;
     if (!K?.membership) return everything("rules");
     // The table follows the board as it is: a summary the journal has moved past cannot ask.
     if (seqOf(store, doc) !== S.to || stampOf(store, doc, project)?.text !== stamp?.text) return everything("stale");

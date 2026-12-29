@@ -181,6 +181,10 @@ h1,h2,h3,h4,p {margin:0}
 .appbar-leading #collab-people:not(:has(.collab-person,#collab-more:not([hidden]))) {display:none}
 .appbar-leading #collab-faces {display:flex;align-items:center}
 .appbar-actions {display:flex;align-items:center;justify-self:end;gap:var(--s-8)}
+.appbar-actions > #agent-open {--ui-control-height:var(--app-control-height);
+  display:inline-flex;flex:none;align-items:center;justify-content:center;gap:var(--s-4);
+  block-size:var(--app-control-height);padding:0 var(--s-8);font-weight:var(--fw-medium);white-space:nowrap}
+.appbar-actions > #agent-open > span {flex:none;white-space:nowrap}
 .appbar-actions > #collab-share {--ui-control-height:var(--app-control-height);
   --ui-button-ink:var(--ink);display:inline-flex;flex:none;align-items:center;justify-content:center;
   gap:var(--s-4);inline-size:var(--app-share-width);block-size:var(--app-control-height);padding:0;
@@ -200,7 +204,7 @@ h1,h2,h3,h4,p {margin:0}
 }
 @media (pointer:coarse) {
   .appbar .work-menu > summary {min-inline-size:var(--ctl-h-touch)}
-  .appbar-actions > #collab-share {--ui-button-hover:var(--ui-button-fill);transition:none}
+  .appbar-actions > :is(#agent-open,#collab-share) {--ui-button-hover:var(--ui-button-fill);transition:none}
 }
 @media (max-width:1120px) and (pointer:coarse) {
   .appbar {--appbar-height:var(--ctl-h-touch);--app-control-height:var(--ctl-h-touch);--app-icon-width:var(--ctl-h-touch)}
@@ -394,6 +398,8 @@ body > .statusbar {order:2}
 .statusbar .status-zoom {inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-inline-size:0;flex:none;padding:0}
 .status-zoom .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 .status-snap[aria-pressed=true] {color:var(--accent-text)}
+#status-problems {min-inline-size:0;max-inline-size:min(240px,30vw)}
+#status-problems .status-problems-label {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #status-problems[data-state=ok] {color:var(--ok-ink)}
 #status-problems[data-state=bad] {color:var(--error-ink)}
 @media (hover:hover) and (pointer:fine) {
@@ -419,6 +425,7 @@ body > .statusbar {order:2}
   :where(.statusbar .status-axis > :where(:last-child),
     .statusbar #tool-value,
     .statusbar #status,
+    .statusbar .status-problems-label,
     .statusbar .status-drc-hover,
     .statusbar .hv-status-label,
     .statusbar .sync-text,

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Back-drill and via-stub report (Tools › Via stub report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper

@@ -58,6 +58,9 @@ function structured(source) {
   return root;
 }
 
+// The chord of an arc of a surface. A Gerber region may divide that arc at another place, so read both with this one: it
+// stays under the 50 nm that a comparison allows an edge.
+const CHORD = 2e-5;
 function arcPoints(first, end, center, rotation, chord) {
   check(rotation === "Y" || rotation === "N", "Invalid arc direction");
   const [cx,cy] = center;
@@ -269,7 +272,7 @@ function profileOrFeatures(text, {symbol, chord = .0005, profile = false} = {}) 
       arity(arc ? 5 : 2);
       check(contour, "Contour segment outside polygon");
       const end = pt(...args), start = contour.points.at(-1);
-      if (arc) contour.points.push(...arcPoints(start,end,pt(...args.slice(2)),args[4],chord).slice(1));
+      if (arc) contour.points.push(...arcPoints(start,end,pt(...args.slice(2)),args[4],CHORD).slice(1));
       else contour.points.push(end);
       if (profile) check(!samePoint(start,end), "Zero-length or full-circle profile segment");
       contour.segments++;
@@ -301,13 +304,14 @@ function profileOrFeatures(text, {symbol, chord = .0005, profile = false} = {}) 
   return {unit, features, shapes, bbox:bboxOf(shapes), attributes, strings};
 }
 
-function layerXor(actual, reference, {pixel = .005, phase = .371} = {}) {
+function layerXor(actual, reference, {pixel = .005, phase = .371, collect = 0} = {}) {
   const grid = gridFor([actual.bbox, reference.bbox], pixel, .2, phase);
   check(grid.w * grid.h < 8e9, "Comparison raster exceeds test budget");
   const height = Math.min(grid.h, Math.max(1, Math.floor(8e6 / grid.w)));
-  // This reader flattens ODB++ arcs at the Gerber parser's chord; flatten Gerber arcs the same way.
+  // This reader flattens the arcs of lines at the Gerber parser's chord; flatten Gerber arcs the same way.
   const begin = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([box]) => box);
   const planes = [begin(actual), begin(reference)];
+  const points = collect > 0 ? [] : null;
   let differ = 0, first;
   for (let row = 0; row < grid.h; row += height) {
     const tile = {...grid,y0:grid.y0 + row * pixel,h:Math.min(grid.h-row,height)};
@@ -316,10 +320,14 @@ function layerXor(actual, reference, {pixel = .005, phase = .371} = {}) {
     if (Buffer.compare(x,y) === 0) continue;
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) {
       differ++;
-      first ??= [grid.x0 + ((i % grid.w) + .5) * pixel, grid.y0 + (row + Math.floor(i / grid.w) + .5) * pixel];
+      if (!first || (points && points.length < collect)) {
+        const pt = [grid.x0 + ((i % grid.w) + .5) * pixel, grid.y0 + (row + Math.floor(i / grid.w) + .5) * pixel];
+        first ??= pt;
+        if (points && points.length < collect) points.push(pt);
+      }
     }
   }
-  return {differ, first, pixel, width:grid.w, height:grid.h};
+  return {differ, first, ...(points ? {points} : {}), pixel, width:grid.w, height:grid.h};
 }
 
 function unpack(tgz) {
@@ -745,4 +753,4 @@ function panelLayer(product, name) {
   return {shapes,bbox:bboxOf(shapes)};
 }
 
-module.exports = {read, unpack, matrix, cadnet, edaData, componentData, profileOrFeatures, layerXor, panelLayer, standardFont};
+module.exports = {CHORD, read, unpack, matrix, cadnet, edaData, componentData, profileOrFeatures, layerXor, panelLayer, standardFont};

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 function load(name) { require(require("../support/app-source-paths.cjs").appFile(name + ".js")); }
-for (const name of ["model", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
+for (const name of ["model", "net-ties", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
   "stackup", "variants", "step-export", "mcad", "drawing-views"]) load(name);
 
 const A = Waffle, V = WaffleVariants;
@@ -276,4 +276,10 @@ for (const name of ["Full", "Lean"]) {
   }
 }
 assert.equal(JSON.stringify(project), original);
+// The assembly drawing of a large panel: more pads than a call takes arguments.
+{
+  const pads = 130000, fp = {pads: Array.from({length: pads}, (_, i) => ({number: String(i), x: i % 400, y: Math.floor(i / 400), w: .5, h: .5}))};
+  const item = board.items.find(i => i.ref === "R1"), drawn = F.assembly({doc: board, outline: [], parts: [{item, fp, side: "Top"}]}, "Top", F.settle({date})).content;
+  assert.equal(drawn.split('<g id="pads"')[1].split("</g>")[0].trim().split("\n").length, pads + 1);
+}
 console.log("PASS fitted descriptions, physical footprint, DNP, PCB BOM job reuse and package mismatch warnings");

@@ -1177,7 +1177,9 @@ async function idleSolve() {
     let dragging = true;
     const drag = () => dragging ? {kind: "move", before: {}} : null;
     WaffleFollowHost.attach({on: (ev, f) => { (handlers[ev] ||= []).push(f); }, project: () => null, drag});
-    globalThis.WaffleNavHost = {drag};
+    const dragHost = {drag};
+    globalThis.WaffleNavHost = dragHost;
+    const prevEditor = WaffleKernelHost.provide("editor", dragHost);
     const t = taskOf(board()), want = clean(CORE.solve(t));
     const p = PP.mainSolve(t);
     let done = false; p.then(() => { done = true; });
@@ -1189,7 +1191,7 @@ async function idleSolve() {
     for (const f of handlers["move-end"]) f();
     assert.equal(clean(await p), want);
     assert.ok(S.stats().last["pour-solve"], "it ran as a client");
-    S.reset(); delete globalThis.WaffleNavHost;
+    S.reset(); delete globalThis.WaffleNavHost; WaffleKernelHost.provide("editor", prevEditor);
     console.log("ok - no worker, WaffleFollow: held during the drag, kept across an edit, same answer");
   }
   // ---- 3. cancel

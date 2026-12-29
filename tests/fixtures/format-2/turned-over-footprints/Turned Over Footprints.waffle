@@ -1,0 +1,6 @@
+{"kind":"project","formatVersion":"2.0","id":"turned-over-footprints","name":"Turned Over Footprints"}
+{"kind":"document","id":"board","docKind":"pcb","name":"Board","order":"V","path":"Board.wpcb"}
+{"kind":"library","id":"def-A1","order":"C","path":"libraries/ASYM A1.wlib"}
+{"kind":"library","id":"def-E1","order":"a","path":"libraries/ASYM E1.wlib"}
+{"kind":"library","id":"def-F1","order":"O","path":"libraries/ASYM F1.wlib"}
+{"kind":"library","id":"def-I1","order":"m","path":"libraries/ASYM I1.wlib"}

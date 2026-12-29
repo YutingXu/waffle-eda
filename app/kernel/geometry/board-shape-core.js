@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Board shape: an exact board outline made of lines and arcs, with cutouts.
 //
 // doc.outline stays the flattened outer polygon so every existing consumer
@@ -158,23 +159,33 @@ globalThis.WaffleBoardShape = (() => {
     }
     return b;
   }
-  // Ray casting toward +X; arcs are split into pieces monotone in Y.
+  // The height of an arc at a screen angle, exact at the quarter turns, where sin() leaves a rounding error.
+  function heightAt(g, a) {
+    const q = n360(a) / 90, n = Math.round(q);
+    return Math.abs(q - n) > 1e-11 ? g.c[1] - g.r * Math.sin(a * D2R) : g.c[1] - g.r * [0, 1, 0, -1, 0][n];
+  }
+  // Ray casting toward +X; arcs are split into pieces monotone in Y. Two pieces that meet take the same height there,
+  // so a ray at that very height crosses the contour once, not twice or never.
   function crossings(contour, p) {
-    let odd = false;
-    const [px, py] = p, {crosses} = WaffleGeometry;
-    for (const g of contour) {
-      if (g.kind !== "arc") {
-        if (crosses(px, py, g.a[0], g.a[1], g.b[0], g.b[1])) odd = !odd;
-        continue;
-      }
-      for (const q of splitArc(g, [90, 270])) {
-        const a = at(q.c, q.r, q.start), b = at(q.c, q.r, q.end);
-        if ((a[1] > py) === (b[1] > py)) continue;
-        const dy = py - q.c[1], dx = Math.sqrt(Math.max(0, q.r * q.r - dy * dy));
-        const mid = q.start + sweep(q) / 2, x = q.c[0] + (Math.cos(mid * D2R) >= 0 ? dx : -dx);
-        if (px < x) odd = !odd;
-      }
+    const [px, py] = p;
+    let odd = false, g = null, y0 = 0, y1 = 0, first = 0;
+    // The piece before is judged once the start of the one after it is known.
+    function meet(next) {
+      const end = Math.abs(next - y1) <= CHAIN_TOL ? next : y1;
+      if (y0 > py === end > py) return;
+      let x;
+      if (g.kind === "arc") {
+        const dy = py - g.c[1], dx = Math.sqrt(Math.max(0, g.r * g.r - dy * dy));
+        x = g.c[0] + (Math.cos((g.start + sweep(g) / 2) * D2R) >= 0 ? dx : -dx);
+      } else x = g.a[0] + (y0 === y1 ? 1 : Math.max(0, Math.min(1, (py - y0) / (y1 - y0)))) * (g.b[0] - g.a[0]);
+      if (px < x) odd = !odd;
     }
+    for (const s of contour) for (const piece of s.kind === "arc" ? splitArc(s, [90, 270]) : [s]) {
+      const arc = piece.kind === "arc", start = arc ? heightAt(piece, piece.start) : piece.a[1];
+      if (g) meet(start); else first = start;
+      g = piece; y0 = start; y1 = arc ? heightAt(piece, piece.end) : piece.b[1];
+    }
+    if (g) meet(first);
     return odd;
   }
   const polyContains = (points, p) => WaffleGeometry.inRing(p, points);
@@ -382,28 +393,24 @@ globalThis.WaffleBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // User interface: board-shape-ui.js (WaffleBoardShapeUI) loads on first use through lazy.js.
-  const UI = () => globalThis.WaffleLazy?.pending?.("WaffleBoardShapeUI") ? null : globalThis.WaffleBoardShapeUI;
-  function open(ctx, opts = {}) {
-    const ui = UI();
-    if (ui) return ui.open(ctx, opts);
-    if (!globalThis.WaffleLazy) throw Error("The board shape dialog is unavailable in this build.");
-    return WaffleLazy.need("WaffleBoardShapeUI").then(U => U.open(ctx, opts), e => { ctx.info?.(e.message); });
-  }
-  // The inspector section: drawn once the interface has loaded, unless the panel was rebuilt.
-  function properties(host, ctx, opt = {}) {
-    const ui = UI();
-    if (ui) return ui.properties(host, ctx, opt);
-    host.replaceChildren();
-    globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
-  }
+  const registerWithModel = W => {
+    W.provideRegionShape?.({regionOf, translate, mapCutoutRegions, signature});
+    W.registerValidator?.("boardShape", {
+      document(d, {invalid}) {
+        if (d.boardShape != null) {
+          try { validate(d.boardShape); } catch { throw invalid(); }
+        }
+      }
+    });
+  };
+  WaffleKernelHost.when("model", registerWithModel, "validator:boardShape");
 
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,
     flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, outlineProblem, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
     orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
-    toUser, fromUser, traceContour, open, properties
+    toUser, fromUser, traceContour
   };
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

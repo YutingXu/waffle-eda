@@ -254,7 +254,9 @@ require("../../app/kernel/transactions/undo-store.js");
 {
   const U = WaffleUndoStore, J = WaffleJournal, previous = globalThis.WaffleIdle, jobs = new Map();
   let id = 0;
-  globalThis.WaffleIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  const mockIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  globalThis.WaffleIdle = mockIdle;
+  const prevSched = U.scheduler(mockIdle);
   function canvasView() {
     const artwork = [];
     const ctx = new Proxy({}, {get:(target, key)=>target[key] ?? ((...args)=>artwork.push([key,...args]))});
@@ -327,6 +329,7 @@ require("../../app/kernel/transactions/undo-store.js");
     prepared.view.onRepaint(null);
   } finally {
     U.reset();
+    U.scheduler(prevSched);
     globalThis.WaffleIdle = previous;
   }
 }

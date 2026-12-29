@@ -361,6 +361,121 @@ namespace Waffle.Windows.Tests
                 Check(name == ManifestName && p.Detect() && File.Exists(Path.Combine(root, SheetName)), "choosing a first-save folder can recover before a manifest is installed");
             }
             FolderMcpTests(fs, scratch);
+            FolderOpenChildTests(fs, scratch);
+        }
+        static void FolderOpenChildTests(PortableFs fs, string scratch)
+        {
+            group = "folderOpenChild";
+            var root = Path.Combine(scratch, "open-child-parent");
+            var cardDir = Path.Combine(root, "Card");
+            var copyDir = Path.Combine(root, "Copy");
+            var outsideDir = Path.Combine(scratch, "open-child-outside");
+            Directory.CreateDirectory(cardDir); Directory.CreateDirectory(copyDir); Directory.CreateDirectory(outsideDir);
+            var parentManifest = Path.Combine(root, "Product.waffle");
+            var cardManifest = Path.Combine(cardDir, "Card.waffle");
+            var cardSheet = Path.Combine(cardDir, "Main.wsch");
+            var cardManifestText = Head("project", "c1") + Line(new Map { ["kind"] = "document", ["docKind"] = "schematic", ["id"] = "s1", ["name"] = "Main", ["path"] = "Main.wsch" });
+            var cardSheetText = Head("schematic", "s1");
+            File.WriteAllText(parentManifest, Head("project", "p1"));
+            File.WriteAllText(cardManifest, cardManifestText);
+            File.WriteAllText(cardSheet, cardSheetText);
+            File.WriteAllText(Path.Combine(copyDir, "Copy.waffle"), Head("project", "p1"));
+            File.WriteAllText(Path.Combine(outsideDir, "Outside.waffle"), Head("project", "out1"));
+
+            var ui = new FakeUi(); var git = new FakePickerGit(); var host = new Host(fs, ui, git, scratch, testTranslators);
+            int id = 800;
+            Map SendRaw(string action, Map fields = null)
+            {
+                var r = fields ?? new Map(); r["action"] = action; r["id"] = ++id;
+                host.Receive(Policy.PageUri, Json.Write(r));
+                lock (ui.Posts) return ui.Posts.Last(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            }
+            string ErrorCode(Map reply) => reply["result"] is Map m && m.TryGetValue("code", out var c) ? c as string : null;
+            host.OpenAtStartup(parentManifest);
+            var opened = (Map)((List<object>)SendRaw("open")["result"])[0];
+            var parentGrant = (string)((Map)opened["folderProject"])["grant"];
+            Check(Equals(SendRaw("folderAdopt", new Map { ["grant"] = parentGrant })["result"], true), "parent folder adopted");
+
+            // Happy path: open child, read manifest + sheet, verify child untouched and parent still adopted.
+            var childReply = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(childReply["error"] == null && childReply["result"] is Map, "folderOpenChild opens a direct child");
+            var childInfo = (Map)childReply["result"];
+            var childGrant = (string)childInfo["grant"];
+            Check(Equals(childInfo["manifest"], "Card.waffle") && Equals(childInfo["name"], "Card") && childInfo["draftScope"] is string,
+                "folderOpenChild returns chooseProjectFolder selection shape");
+            var lease = (string)((Map)SendRaw("folderReadLease", new Map { ["grant"] = childGrant })["result"])["lease"];
+            var read = (Map)SendRaw("folderRead", new Map { ["grant"] = childGrant, ["lease"] = lease, ["paths"] = new[] { "Card.waffle", "Main.wsch" } })["result"];
+            Check(((List<object>)read["files"]).Count == 2, "child grant reads manifest and sheet");
+            Check(Equals(SendRaw("folderRelease", new Map { ["grant"] = childGrant, ["lease"] = lease })["result"], true), "child grant releases lease");
+            Check(!Directory.Exists(Path.Combine(cardDir, ".waffle")), "reading a child leaves no .waffle directory");
+
+            // Strict read-only enforcement on child grant.
+            foreach (var forbidden in new[] {
+                new Map { ["action"] = "folderAdopt", ["grant"] = childGrant },
+                new Map { ["action"] = "folderCommit", ["grant"] = childGrant, ["manifest"] = "Card.waffle", ["projectId"] = "c1", ["plan"] = new List<object>() },
+                new Map { ["action"] = "folderResolve", ["grant"] = childGrant },
+                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant },
+                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant, ["localState"] = new Map { ["a"] = 1 } },
+                new Map { ["action"] = "folderStatus", ["grant"] = childGrant },
+                new Map { ["action"] = "folderConflict", ["grant"] = childGrant },
+                new Map { ["action"] = "folderConflictRead", ["grant"] = childGrant },
+                new Map { ["action"] = "folderPickAsset", ["grant"] = childGrant, ["ownerId"] = "s1" },
+                new Map { ["action"] = "folderStageAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderDropAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderReadAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderDraftAssetProof", ["grant"] = childGrant },
+                new Map { ["action"] = "folderRestoreDraftAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "notebookTransfer", ["grant"] = childGrant },
+                new Map { ["action"] = "folderOpenChild", ["grant"] = childGrant, ["path"] = "Sub/Sub.waffle", ["projectId"] = "sub1" },
+                new Map { ["action"] = "gitQuery", ["token"] = childGrant, ["op"] = "refs", ["args"] = new Map() },
+                new Map { ["action"] = "collabLocks", ["grant"] = childGrant }
+            })
+            {
+                string act = (string)forbidden["action"];
+                forbidden.Remove("action");
+                var reply = SendRaw(act, forbidden);
+                Check(reply["error"] != null, "child grant refuses " + act);
+            }
+            Check(host.DesignPath == parentManifest, "parent grant remains adopted after child refusals");
+            Check(Equals(SendRaw("folderClose", new Map { ["grant"] = childGrant })["result"], true), "child grant closes cleanly");
+            Check(host.DesignPath == parentManifest, "closing a child leaves parent adopted");
+
+            // Structured error codes.
+            var wrong = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "other" });
+            Check(wrong["error"] != null && ErrorCode(wrong) == "wrong-project", "mismatched projectId returns wrong-project");
+            var own = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Copy/Copy.waffle", ["projectId"] = "p1" });
+            Check(own["error"] != null && ErrorCode(own) == "own-project", "Save-As copy of parent returns own-project");
+            var missing = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Missing/Card.waffle", ["projectId"] = "c1" });
+            Check(missing["error"] != null && ErrorCode(missing) == "not-found", "missing child returns not-found");
+            var escape = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "../open-child-outside/Outside.waffle", ["projectId"] = "out1" });
+            Check(escape["error"] != null && ErrorCode(escape) == "no-access", "parent traversal returns no-access");
+
+            // Open-grant cap (1 parent + 7 children = 8; 8th child refused; closing one frees slot).
+            var held = new List<string>();
+            for (int i = 0; i < 7; i++)
+            {
+                var r = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+                Check(r["error"] == null, "child grant " + (i + 1) + " opens within cap");
+                held.Add((string)((Map)r["result"])["grant"]);
+            }
+            var capped = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(capped["error"] != null && ErrorCode(capped) == "no-access", "8th child grant hits open-grant cap");
+            SendRaw("folderClose", new Map { ["grant"] = held[0] }); held.RemoveAt(0);
+            var reopened = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(reopened["error"] == null, "closing a child frees a grant slot");
+            held.Add((string)((Map)reopened["result"])["grant"]);
+            // A child goes with its parent: the ones that are open, and one that is still opening, which is answered.
+            foreach (var g in held.Skip(1)) SendRaw("folderClose", new Map { ["grant"] = g });
+            var opening = new Queue<Action>();
+            ui.ScheduleBackground = opening.Enqueue;
+            host.Receive(Policy.PageUri, Msg("id", ++id, "action", "folderOpenChild", "grant", parentGrant, "path", "Card/Card.waffle", "projectId", "c1"));
+            host.Receive(Policy.PageUri, Msg("action", "clearGitProject"));
+            while (opening.Count > 0) opening.Dequeue()();
+            ui.ScheduleBackground = null;
+            var late = ui.Posts.SingleOrDefault(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            Check(late?["error"] != null && ErrorCode(late) == "no-access", "a child whose parent closed while it was opening is refused");
+            Check(SendRaw("folderReadLease", new Map { ["grant"] = held[0] })["error"] != null, "leaving the project closes its children");
+            host.Closing();
         }
         sealed class BrokenWriter : TextWriter
         {

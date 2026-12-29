@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict"), {isDeepStrictEqual} = require("node:util"), {appFile} = require("../support/app-source-paths.cjs");
 require("../support/pour-oracle.cjs");
 const scoped = require("../checks/support/scope-board.cjs");
-for (const name of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "worker-pool", "job-host", "live-pour-client", "stackup", "rigid-flex", "sch-appearance", "drc-worker-source"]) require(appFile(name + ".js"));
+for (const name of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "worker-pool", "job-host", "live-pour-client", "stackup", "rigid-flex", "sch-appearance", "part-models", "part-files", "drc-worker-source"]) require(appFile(name + ".js"));
 const DRC_SOURCE = WaffleDRCWorkerSource, limits = {}, threads = require("../support/worker-loss.cjs").install({limits}), {lose} = threads;
 const {warn} = console, C = WaffleLivePourClient, F = WaffleFaults, U = WaffleUndoStore, J = WaffleJournal;
 let told = 0, sources = 0;

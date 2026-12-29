@@ -102,6 +102,7 @@ function lazily(n, seed, later) {
   delete require.cache[STORE]; delete require.cache[JOURNAL]; require(JOURNAL); require(STORE);
   const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
   [globalThis.WaffleJournal, globalThis.WaffleUndoStore] = kept;
+  WaffleKernelHost.provide("journal", kept[0]);
   let p = project(n);
   const r = rng(seed), history = [], future = [], board = () => p.documents[0], seen = [];
   J.record(p); U.prime();

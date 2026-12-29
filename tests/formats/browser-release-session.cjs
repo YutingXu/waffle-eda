@@ -258,11 +258,11 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
         await WaffleLazy.need("WaffleRules"); const lazy = new Set(WaffleLazy.modules()); for (const name of WaffleRules.readModules) if (lazy.has(name)) await WaffleLazy.need(name); });   // one that loads after the checks makes them old
       await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.pendingSave(WaffleNavHost.doc()) === null, null, {timeout: 30000});
-      await page.evaluate(async () => { // the page's side: an enclosure whose lid touches one part, a track, and fills that take their time
+      await page.evaluate(async () => { // the page's side: an enclosure whose lid touches one part and not the board, a track, and fills that take their time
         for (const name of ["WaffleMCADStep", "WaffleSTEP"]) await WaffleLazy.need(name);
         const H = WaffleNavHost, b = H.doc(), S = WaffleSTEP, T = globalThis.D = {b, slow: 0, poured: () => !!b.pcbDrawing?.pours?.length}, post = Worker.prototype.postMessage, own = new WeakSet();
         const lid = part => { const m = S.model({name: "Lid", documents: [{id: "s", kind: "pcb", name: "Lid", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}], library: []}, "s", {components: false});
-          const q = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]].map(([x, y]) => [part.x + x, -part.y + y]); m.board.bodies = [{name: "Lid", prism: {loops: [q.map((a, i) => ({a, b: q[(i + 1) % 4]}))], z0: .2, z1: 9}}]; m.parts = []; m.layers = [];
+          const q = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]].map(([x, y]) => [part.x + x, -part.y + y]); m.board.bodies = [{name: "Lid", prism: {loops: [q.map((a, i) => ({a, b: q[(i + 1) % 4]}))], z0: 1.7, z1: 9}}]; m.parts = []; m.layers = [];
           return WaffleMCADStep.enclosure(S.step(m, {deterministic: true}), {name: "lid.step"}); };
         const parts = b.items.filter(i => i.kind === "part"), lids = [lid(parts[0]), lid(parts[1])]; lids[1].digest = lids[0].digest;   // one name and digest, so that only the findings differ
         T.lid = i => WaffleMCADStep.attach(b, lids[i]);

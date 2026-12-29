@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/connectivity/connectivity.js");
 require("../../app/kernel/model/spatial.js");
+require("../../app/kernel/geometry/geometry-material.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/shell/canvas-host/canvas.js");
 const ctx = new Proxy({}, {get(o, k) { return o[k] ?? (() => ({width: 0})); }, set(o, k, v) { o[k] = v; return true; }});

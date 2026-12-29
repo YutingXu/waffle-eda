@@ -22,6 +22,7 @@ require("../support/async-suite.cjs")(async () => {
     WeakMap
   });
   ctx.globalThis = ctx;
+  loadScript(ctx, "app/kernel/trace/kernel-host.js");
   loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
   loadScript(ctx, "app/kernel/records/revision-record.js");
   loadScript(ctx, "app/kernel/runtime/project-session.js");
