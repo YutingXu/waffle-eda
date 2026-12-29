@@ -107,9 +107,19 @@ globalThis.WaffleAssemblyOverview = (() => {
     if (Array.isArray(links) && links.length) {
       for (const link of links) {
         if (link.loose) {
-          const aEnd = link.ends?.[0], a = resolveVis(aEnd?.[0]);
-          if (a) edges.push({kind: link.kind, id: link.id, name: link.name, a, b: null, aFace: aEnd?.[0] === a.path ? aEnd?.[1] : null, bFace: null,
-            style: link.style, via: "", pins: 0, ways: link.ways || 0, state: "open", fault: true, internal: !!link.internal, loose: true, because: link.because || ""});
+          const resolved = (link.ends || []).map(end => ({end, node: resolveVis(end?.[0])})).filter(x => x.node);
+          const aEntry = resolved.find(x => x.node.installed) || resolved[0];
+          const bEntry = resolved.find(x => x.node !== aEntry?.node && !x.node.installed) || resolved.find(x => x.node !== aEntry?.node) || null;
+          if (aEntry) {
+            const a = aEntry.node, b = bEntry ? bEntry.node : null;
+            edges.push({
+              kind: link.kind, id: link.id, name: link.name, a, b,
+              aFace: aEntry.end?.[0] === a.path ? aEntry.end?.[1] : null,
+              bFace: b && bEntry.end?.[0] === b.path ? bEntry.end?.[1] : null,
+              style: link.style, via: "", pins: 0, ways: link.ways || 0, state: "open", fault: true,
+              internal: !!link.internal, loose: true, because: link.because || ""
+            });
+          }
           continue;
         }
         for (let i = 1; i < (link.ends?.length || 0); i++) pushLink(link, link.ends[i - 1], link.ends[i]);
@@ -166,7 +176,7 @@ globalThis.WaffleAssemblyOverview = (() => {
     } else {
       const deg = new Map(topNodes.map(n => [n.path, 0]));
       for (const e of edges) {
-        if (!e.a || !e.b || e.internal) continue;
+        if (!e.a || !e.b || e.internal || e.loose) continue;
         const aTop = e.a.path.split("/")[0], bTop = e.b.path.split("/")[0];
         if (deg.has(aTop)) deg.set(aTop, deg.get(aTop) + 1);
         if (deg.has(bTop)) deg.set(bTop, deg.get(bTop) + 1);
@@ -231,8 +241,42 @@ globalThis.WaffleAssemblyOverview = (() => {
     return [cx + dx * k, cy + dy * k];
   }
 
-  function edgeEndpoints(e) {
-    if (e.loose || !e.b) {
+  function looseStubDir(node, allEdges) {
+    const ac = [node.x + node.w / 2, node.y + node.h / 2], usedAngles = [];
+    for (const o of allEdges || []) {
+      if (o.loose || !o.b || (o.a !== node && o.b !== node)) continue;
+      const other = o.a === node ? o.b : o.a;
+      usedAngles.push(Math.atan2(other.y + other.h / 2 - ac[1], other.x + other.w / 2 - ac[0]));
+    }
+    const dirs = [[0, -1], [1, 0], [-1, 0], [0, 1]];
+    if (!usedAngles.length) return dirs[0];
+    let best = dirs[0], bestSep = -1;
+    for (const d of dirs) {
+      const ang = Math.atan2(d[1], d[0]);
+      let minSep = Infinity;
+      for (const u of usedAngles) {
+        const diff = Math.abs(Math.atan2(Math.sin(ang - u), Math.cos(ang - u)));
+        if (diff < minSep) minSep = diff;
+      }
+      if (minSep > bestSep) { bestSep = minSep; best = d; }
+    }
+    return best;
+  }
+
+  function edgeEndpoints(e, allEdges) {
+    if (e.loose) {
+      const ac = [e.a.x + e.a.w / 2, e.a.y + e.a.h / 2];
+      if (e.b) {
+        const bc = [e.b.x + e.b.w / 2, e.b.y + e.b.h / 2];
+        const aEdge = anchorPoint(e.a, null, bc), bPt = anchorPoint(e.b, e.bFace, ac);
+        const frac = 0.58;
+        return [aEdge[0], aEdge[1], aEdge[0] + (bPt[0] - aEdge[0]) * frac, aEdge[1] + (bPt[1] - aEdge[1]) * frac];
+      }
+      const [dx, dy] = looseStubDir(e.a, allEdges);
+      const aEdge = anchorPoint(e.a, null, [ac[0] + dx * 48, ac[1] + dy * 48]);
+      return [aEdge[0], aEdge[1], aEdge[0] + dx * 38, aEdge[1] + dy * 38];
+    }
+    if (!e.b) {
       const aPt = anchorPoint(e.a, e.aFace, [e.a.x + e.a.w / 2, e.a.y + e.a.h + 44]);
       return [aPt[0], aPt[1], aPt[0], aPt[1] + 34];
     }
@@ -241,8 +285,8 @@ globalThis.WaffleAssemblyOverview = (() => {
     return [aPt[0], aPt[1], bPt[0], bPt[1]];
   }
 
-  function drawEdge(ctx, e, pal, chosen, scale, labelT = 0.5) {
-    const [ax, ay, bx, by] = edgeEndpoints(e);
+  function drawEdgeStroke(ctx, e, pal, chosen, allEdges) {
+    const [ax, ay, bx, by] = edgeEndpoints(e, allEdges);
     const isChosen = chosen && chosen.kind === e.kind && chosen.id === e.id;
     const isCable = e.style === "ribbon" || e.style === "ffc" || e.style === "table";
     ctx.save();
@@ -264,15 +308,66 @@ globalThis.WaffleAssemblyOverview = (() => {
       ctx.beginPath(); ctx.arc(bx, by, 5, 0, Math.PI * 2);
       ctx.fillStyle = pal.surface; ctx.fill(); ctx.strokeStyle = pal.error; ctx.lineWidth = 1.8; ctx.stroke();
     }
-    const baseName = e.internal ? String(e.name || "").split(" › ").at(-1) : e.name;
-    const labelText = e.via ? `${baseName} · ${e.via}` : baseName;
-    if (labelText && scale > 0.42) {
-      const mx = ax + (bx - ax) * labelT, my = ay + (by - ay) * labelT;
-      const short = labelText.length > 18 ? labelText.slice(0, 17) + "…" : labelText;
-      ctx.font = "500 10px " + pal.font;
-      const tw = ctx.measureText(short).width + 10;
+    ctx.restore();
+  }
+
+  function clipSegmentOutside(ax, ay, bx, by, nodeA, nodeB) {
+    const inside = (x, y, n) => n && x > n.x + 1 && x < n.x + n.w - 1 && y > n.y + 1 && y < n.y + n.h - 1;
+    const exitT = (x0, y0, dx, dy, n) => {
+      if (!inside(x0, y0, n)) return 0;
+      const ts = [];
+      if (dx > 1e-4) ts.push((n.x + n.w - x0) / dx); else if (dx < -1e-4) ts.push((n.x - x0) / dx);
+      if (dy > 1e-4) ts.push((n.y + n.h - y0) / dy); else if (dy < -1e-4) ts.push((n.y - y0) / dy);
+      const pos = ts.filter(v => v >= 0 && v <= 1);
+      return pos.length ? Math.min(...pos) : 0;
+    };
+    const dx = bx - ax, dy = by - ay;
+    const t0 = exitT(ax, ay, dx, dy, nodeA);
+    const t1 = 1 - exitT(bx, by, -dx, -dy, nodeB);
+    if (t1 <= t0 + 0.05) return [ax, ay, bx, by];
+    return [ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1];
+  }
+
+  function rectsOverlap(a, b, pad = 0) {
+    return a[0] - pad < b[0] + b[2] && a[0] + a[2] + pad > b[0] && a[1] - pad < b[1] + b[3] && a[1] + a[3] + pad > b[1];
+  }
+
+  function drawEdgeLabels(ctx, items, nodes, pal) {
+    if (!items.length) return;
+    ctx.save();
+    ctx.font = "500 10px " + pal.font;
+    const nodeRects = nodes.filter(n => !n.openMod).map(n => [n.x, n.y, n.w, n.h]);
+    const tipRects = items.filter(it => it.e.loose).map(it => [it.bx - 7, it.by - 7, 14, 14]);
+    const placedRects = [], placed = [];
+    // Place chosen edge first so it claims its preferred spot, then draw it last so it renders on top.
+    const order = [...items].sort((a, b) => Number(b.isChosen) - Number(a.isChosen));
+    for (const it of order) {
+      const {e, ax, ay, bx, by, tPos, short} = it;
+      const tw = ctx.measureText(short).width + 10, th = 17;
+      const [vx0, vy0, vx1, vy1] = e.loose ? [ax, ay, bx, by] : clipSegmentOutside(ax, ay, bx, by, e.a, e.b);
+      const tList = e.loose ? [0.46, 0.35, 0.6] : [tPos, 0.5, 0.35, 0.65, 0.25, 0.75, 0.82, 0.18];
+      const candidates = [];
+      for (const t of tList) candidates.push([vx0 + (vx1 - vx0) * t, vy0 + (vy1 - vy0) * t]);
+      const baseX = vx0 + (vx1 - vx0) * tPos, baseY = vy0 + (vy1 - vy0) * tPos;
+      for (const dy of [-20, 20, -38, 38]) candidates.push([baseX, baseY + dy]);
+      let chosenPt = candidates[0], bestPenalty = Infinity;
+      for (const [cx, cy] of candidates) {
+        const rect = [cx - tw / 2, cy - th / 2, tw, th];
+        const hitPill = placedRects.some(r => rectsOverlap(rect, r, 3));
+        const hitTip = tipRects.some(r => rectsOverlap(rect, r, 2));
+        const hitNode = nodeRects.some(r => rectsOverlap(rect, r, 2));
+        const penalty = (hitPill ? 10 : 0) + (hitTip ? 3 : 0) + (hitNode ? 2 : 0);
+        if (penalty < bestPenalty) { bestPenalty = penalty; chosenPt = [cx, cy]; if (penalty === 0) break; }
+      }
+      const rect = [chosenPt[0] - tw / 2, chosenPt[1] - th / 2, tw, th];
+      placedRects.push(rect);
+      placed.push({...it, mx: chosenPt[0], my: chosenPt[1], tw, th});
+    }
+    // Draw unselected pills first, selected pill last so it is never obscured.
+    placed.sort((a, b) => Number(a.isChosen) - Number(b.isChosen));
+    for (const {e, isChosen, short, mx, my, tw, th} of placed) {
       ctx.globalAlpha = 0.94; ctx.fillStyle = pal.surface; ctx.strokeStyle = e.fault ? pal.error : isChosen ? pal.focus : pal.line; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - 8.5, tw, 17, 3); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - th / 2, tw, th, 3); ctx.fill(); ctx.stroke();
       ctx.fillStyle = e.fault ? pal.error : isChosen ? pal.focus : pal.ink; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(short, mx, my);
     }
@@ -357,9 +452,9 @@ globalThis.WaffleAssemblyOverview = (() => {
     const vl = -cam.tx / cam.scale - 220, vr = (w - cam.tx) / cam.scale + 220, vt = -cam.ty / cam.scale - 220, vb = (h - cam.ty) / cam.scale + 220;
     const inView = n => !n || (n.x + n.w >= vl && n.x <= vr && n.y + n.h >= vt && n.y <= vb);
 
-    // Draw open sub-product containers first, then edges (staggering labels for fan-out from the same hub), then child/leaf boards.
+    // Draw open sub-product containers first, then edge strokes, then leaf boards, then collision-free edge labels (selected last).
     for (const n of graph.nodes) if (n.openMod && inView(n)) drawNode(ctx, n, pal, chosen, cam.scale);
-    const fanCount = new Map(), fanSeen = new Map();
+    const fanCount = new Map(), fanSeen = new Map(), labelItems = [];
     for (const e of graph.edges) if (!e.internal && !e.loose) fanCount.set(e.a.path, (fanCount.get(e.a.path) || 0) + 1);
     const STAGGER = [0.42, 0.58, 0.34, 0.66];
     for (const e of graph.edges) {
@@ -370,13 +465,22 @@ globalThis.WaffleAssemblyOverview = (() => {
         fanSeen.set(e.a.path, idx + 1);
         tPos = STAGGER[idx % STAGGER.length];
       }
-      drawEdge(ctx, e, pal, chosen, cam.scale, tPos);
+      drawEdgeStroke(ctx, e, pal, chosen, graph.edges);
+      const baseName = e.internal ? String(e.name || "").split(" › ").at(-1) : e.name;
+      const labelText = e.via ? `${baseName} · ${e.via}` : baseName;
+      if (labelText && cam.scale > 0.42) {
+        const [ax, ay, bx, by] = edgeEndpoints(e, graph.edges);
+        const isChosen = !!(chosen && chosen.kind === e.kind && chosen.id === e.id);
+        const short = labelText.length > 18 ? labelText.slice(0, 17) + "…" : labelText;
+        labelItems.push({e, ax, ay, bx, by, tPos, isChosen, short});
+      }
     }
     let callout = null;
     for (const n of graph.nodes) {
       if (!n.openMod && inView(n)) drawNode(ctx, n, pal, chosen, cam.scale);
       if (!callout && n.faults.length && inView(n)) callout = {x: n.x + n.w + 6, y: n.y - 6, text: n.faults[0].text};
     }
+    drawEdgeLabels(ctx, labelItems, graph.nodes, pal);
     if (callout && cam.scale > 0.4) {
       const label = callout.text.length > 44 ? callout.text.slice(0, 43) + "…" : callout.text;
       ctx.save(); ctx.font = "500 11px " + pal.font; const tw = ctx.measureText(label).width + 16;
@@ -425,7 +529,7 @@ globalThis.WaffleAssemblyOverview = (() => {
         const n = graph.nodes[i]; if (!n.openMod && wx >= n.x && wx <= n.x + n.w && wy >= n.y && wy <= n.y + n.h) return {type: "node", node: n};
       }
       for (const e of graph.edges) {
-        const [ax, ay, bx, by] = edgeEndpoints(e);
+        const [ax, ay, bx, by] = edgeEndpoints(e, graph.edges);
         if (G.WaffleGeometry.pointSegmentDistance([wx, wy], [ax, ay], [bx, by]) <= 10 / cam.scale) return {type: "edge", edge: e};
       }
       for (let i = graph.nodes.length - 1; i >= 0; i--) {

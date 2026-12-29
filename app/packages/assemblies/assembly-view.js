@@ -684,9 +684,10 @@ globalThis.WaffleAssemblyView = (() => {
       else if (secondary.length > 1) acts.push(K.menuButton(t("assembly.actions"), secondary, {size: "sm"}));
       if (!f.final && !model.readOnly) acts.push(small(t("assembly.waive"), {run: () => tab.waiveFinding(f)}));
       const placesTotal = list.length > 1 ? list.length : placeCount;
+      const hasPlacesInText = /\bAt \d+ places?\b/i.test(String(f.text || ""));
       const r = K.row({
         title: f.text,
-        detail: [owner && t("assembly.detail.in_owner", {name: owner.name}), placesTotal > 1 && t("assembly.detail.at_places", {count: plural(placesTotal, "place")})].filter(Boolean).join(" · ") || null,
+        detail: [owner && t("assembly.detail.in_owner", {name: owner.name}), placesTotal > 1 && !hasPlacesInText && t("assembly.detail.at_places", {count: plural(placesTotal, "place")})].filter(Boolean).join(" · ") || null,
         lead: K.dot(severityTone(f.severity), {label: f.severity}), actions: acts, reveal: false
       });
       r.dataset.key = "prob:" + f.key;
@@ -705,7 +706,7 @@ globalThis.WaffleAssemblyView = (() => {
       diagGroups.set(msg, (diagGroups.get(msg) || 0) + 1);
     }
     for (const [msg, n] of diagGroups) {
-      const r = K.row({title: msg, detail: n > 1 ? t("assembly.detail.at_places", {count: plural(n, "place")}) : null, lead: K.dot("warning", {label: "Note"}), reveal: false});
+      const r = K.row({title: msg, detail: n > 1 && !/\bAt \d+ places?\b/i.test(msg) ? t("assembly.detail.at_places", {count: plural(n, "place")}) : null, lead: K.dot("warning", {label: "Note"}), reveal: false});
       r.dataset.key = "diag:" + msg.slice(0, 32);
       rows.push(r);
     }
@@ -761,7 +762,7 @@ globalThis.WaffleAssemblyView = (() => {
     return [cols];
   }
 
-  function paintInstanceDetail(tab, path, uiState, onToggleMod, loadSourceChoices) {
+  function paintInstanceDetail(tab, path, uiState, onToggleMod, loadSourceChoices, {compact3d = false} = {}) {
     const {model, report, boards, variant} = tab.state, deep = path.includes("/");
     const node = (report?.tree || []).find(n => n.path === path), inst = !deep ? model.instances.get(path) : null;
     const settled = inst ? Rows.settled(inst, variant?.id ?? null) : null;
@@ -777,9 +778,10 @@ globalThis.WaffleAssemblyView = (() => {
     if (!installed && variant) {
       const whyBox = K.el("div"); whyBox.append(K.statusLine(t("assembly.detail.checking_why")));
       void tab.reader.ask("assembly.why", {product: tab.given(), variant: variant.id, path}, {signal: tab.signal}).then(res => {
+        if (tab.signal.aborted || !whyBox.isConnected) return;
         const steps = (res?.steps || []).map((st, idx) => K.row({role: "listitem", title: st.product + (st.variant ? ", " + st.variant : ""), detail: st.says, meta: idx === 0 && st.here ? metaOf(K.badge(t("assembly.detail.decided_here"), "info")) : null}));
         whyBox.replaceChildren(steps.length ? K.list(steps, {role: "list", label: t("assembly.detail.why")}) : K.statusLine(t("assembly.detail.not_in_var", {name: variant.name})));
-      }, () => { /* silent: probe */ });
+      }, () => { /* silent: probe */ if (!tab.signal.aborted && whyBox.isConnected) whyBox.replaceChildren(K.statusLine(t("assembly.detail.not_in_var", {name: variant.name}))); });
       const left = K.section(name, {actions: !model.readOnly ? [small(t("assembly.install_in", {name: variant.name}), {run: () => tab.edit([{op: "choose", id: inst.id, variant: variant.id, values: {installed: true}}])})] : []},
         K.propRow(variant.name, t("assembly.not_installed")), K.propRow(t("assembly.base_design"), inst.installed === false ? t("assembly.not_installed") : t("assembly.installed")));
       const cols = K.el("div", "asm-cols"); cols.append(left, K.section(t("assembly.why_out", {name}), {}, whyBox)); return [cols];
@@ -825,6 +827,7 @@ globalThis.WaffleAssemblyView = (() => {
     }
 
     const left = K.section(variant ? `${name} · ${variant.name}` : name, {actions: acts}, K.propRow(t("assembly.detail.name"), nameField), K.propRow(src?.pcb === null ? t("assembly.detail.product") : t("assembly.detail.board"), (src?.name || "") + " " + revLabel(src?.revision)), K.propRow(t("assembly.variant"), variantCtrl));
+    if (compact3d) return [left];
     let right;
     if (src?.pcb === null) {
       const kids = (report?.tree || []).filter(x => x.up === path), isOpen = uiState.openModules.has(path);
@@ -1098,10 +1101,23 @@ globalThis.WaffleAssemblyView = (() => {
         for (const fn of cleanups) fn(); cleanups = [];
         target.dataset.asmSubj = subjId;
         target.closest(".asm-over")?.toggleAttribute("data-rest", !c);
-        const nodes = !c ? paintProblemsDetail(tab) : c.kind === "source" ? paintSourceDetail(tab, c.id) : c.kind === "instance" ? paintInstanceDetail(tab, c.id, uiState, toggleMod, loadSourceChoices) :
+        const extra = extraFn ? extraFn() : [];
+        const is3dInst = tab.state.view === "3d" && c?.kind === "instance" && extra.length > 0;
+        const nodes = !c ? paintProblemsDetail(tab) : c.kind === "source" ? paintSourceDetail(tab, c.id) : c.kind === "instance" ? paintInstanceDetail(tab, c.id, uiState, toggleMod, loadSourceChoices, {compact3d: is3dInst}) :
           c.kind === "mate" ? paintMateDetail(tab, c.id, c.contact, cleanups) : c.kind === "run" ? paintRunDetail(tab, c.id, cleanups) :
           c.kind === "part" ? paintPartDetail(tab, c.id) : paintProblemsDetail(tab);
-        target.replaceChildren(...nodes, ...(extraFn ? extraFn() : []));
+        if (is3dInst && nodes.length === 1 && !nodes[0].classList.contains("asm-cols")) {
+          const kids3d = extra[0]?.classList?.contains("asm-cols") ? [...extra[0].children] : extra;
+          const posSec = kids3d.length >= 2 ? kids3d[0] : null, fitSec = kids3d.length >= 2 ? kids3d[1] : kids3d[0];
+          const colA = K.el("div"), colB = K.el("div");
+          colA.append(nodes[0], ...(fitSec ? [fitSec] : []));
+          if (posSec) colB.append(posSec);
+          const cols = K.el("div", "asm-cols");
+          cols.append(colA, ...(posSec ? [colB] : []));
+          target.replaceChildren(cols);
+        } else {
+          target.replaceChildren(...nodes, ...extra);
+        }
       }, subject, {keep: detailKeep.get(target)});
     };
     return {paint, dispose() { for (const fn of cleanups) fn(); cleanups = []; }};

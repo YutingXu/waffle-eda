@@ -346,15 +346,31 @@ globalThis.WaffleAssemblyJobs = (() => {
       const next = {...product};
       const made = (edits || []).map(e => S().edit(next, e, children));
       const report = S().report(next, children, {variant: variant ?? null});
-      const targetIds = new Set([
-        ...made.flatMap(m => m.keys || []).map(k => k.replace(/^assembly\./, "")),
-        ...(edits || []).flatMap(e => [e?.id, typeof e?.cable === "string" ? e.cable : null]).filter(Boolean)
-      ]);
-      for (const c of report.cables || []) if (targetIds.has(c.cable)) targetIds.add(c.run);
-      const wires = (report.wires || []).filter(w => targetIds.has(w.run));
-      const rows = (report.rows || []).filter(r => targetIds.has(r.mate));
-      const cables = (report.cables || []).filter(c => targetIds.has(c.run));
-      const findings = (report.findings || []).filter(f => targetIds.has(f.meta?.run) || targetIds.has(f.meta?.mate) || targetIds.has(f.meta?.cable) || (f.ends || []).some(e => targetIds.has(e?.run) || targetIds.has(e?.mate)));
+      const runIds = new Set(), mateIds = new Set(), cableIds = new Set();
+      for (const k of made.flatMap(m => m.keys || [])) {
+        const id = k.replace(/^assembly\./, ""), row = next[k];
+        if (!row) continue;
+        if (row.type === "run") runIds.add(id);
+        else if (row.type === "mate") mateIds.add(id);
+        else if (row.type === "cable") cableIds.add(id);
+      }
+      for (const e of edits || []) {
+        if (e?.op === "connect_cable" && e.id) runIds.add(e.id);
+        else if (e?.op === "connect" && e.id) mateIds.add(e.id);
+        else if (e?.op === "set_cable" && e.id) cableIds.add(e.id);
+        if (e?.op !== "remove" && typeof e?.cable === "string") cableIds.add(e.cable);
+      }
+      if (!runIds.size && cableIds.size) {
+        for (const c of report.cables || []) if (cableIds.has(c.cable)) runIds.add(c.run);
+      }
+      const wires = (report.wires || []).filter(w => runIds.has(w.run));
+      const rows = (report.rows || []).filter(r => mateIds.has(r.mate));
+      const cables = (report.cables || []).filter(c => runIds.has(c.run));
+      const findings = (report.findings || []).filter(f =>
+        runIds.has(f.meta?.run) || mateIds.has(f.meta?.mate) ||
+        (!f.meta?.run && !(f.ends || []).some(e => e?.run) && cableIds.has(f.meta?.cable)) ||
+        (f.ends || []).some(e => runIds.has(e?.run) || mateIds.has(e?.mate))
+      );
       return {wires, rows, cables, findings};
     },
     // {product, all} -> what each variant has of its own (WaffleAssemblyTree.table)

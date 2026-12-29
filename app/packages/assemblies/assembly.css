@@ -16,7 +16,7 @@
 .asm-over {--ui-split-detail:272px;min-block-size:0;overflow:hidden}
 .asm-page[data-view=overview] .asm-over[data-rest] {--ui-split-detail:148px}
 .asm-page[data-view=variants] .asm-over {--ui-split-detail:224px}
-.asm-page[data-view="3d"] .asm-over {--ui-split-detail:228px}
+.asm-page[data-view="3d"] .asm-over {--ui-split-detail:244px}
 .asm-page[data-view="3d"] .asm-stage {display:flex;flex-direction:column}
 .asm-3d > .ui-toolbar {min-block-size:40px;padding:var(--s-6) var(--s-8);gap:var(--s-8);border-block-end:1px solid var(--line);flex-wrap:wrap}
 .asm-3d-unplaced {inline-size:196px;overflow:auto;padding:var(--s-8);border-inline-start:1px solid var(--line);flex:none}
@@ -85,6 +85,7 @@
 .asm-well > svg,.asm-well > canvas {display:block;inline-size:100%;block-size:auto}
 .asm-detail .asm-well > svg {max-block-size:168px;inline-size:auto;max-inline-size:100%;margin-inline:auto}
 .asm-detail .asm-strip-well > svg {max-block-size:176px}
+.asm-page[data-view="3d"] .asm-detail .asm-strip-well > svg {max-block-size:152px}
 .asm-svg text {font:var(--fw-medium) var(--fs-11) var(--font-ui);fill:var(--canvas-ink)}
 .asm-svg text.asm-svg-muted {fill:color-mix(in srgb,var(--canvas-ink) 72%,transparent);font-weight:var(--fw-regular)}
 .asm-svg text.asm-svg-fault {fill:var(--error)}

@@ -350,15 +350,25 @@ require("../support/async-suite.cjs")(async () => {
         && aside && aside.style.display !== "none" && (aside.textContent || "").includes("No position")
         && canvas && canvas.width > 0;
     });
-    const d3Check649 = await page.evaluate(() => ({
-      toolbars: document.querySelectorAll(".asm-page[data-view='3d'] .ui-toolbar").length,
-      hoisted: document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length,
-      hasApart: !!document.querySelector(".asm-page[data-view='3d'] input[aria-label='Apart']"),
-      canvas: !!document.querySelector(".asm-3d canvas"),
-      noPosList: (document.querySelector(".asm-3d aside")?.textContent || "").includes("No position"),
-      hasFitSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Fit"),
-      hasPosSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Position")
-    }));
+    const d3Check649 = await page.evaluate(() => {
+      const det = document.querySelector(".asm-page[data-view='3d'] .asm-detail");
+      const detRect = det?.getBoundingClientRect();
+      const offsetInp = det?.querySelector("input[data-key='at-X']");
+      const offsetRect = offsetInp?.getBoundingClientRect();
+      const fitSec = [...(det?.querySelectorAll("section.ui-section") || [])].find(s => (s.querySelector(".ui-section-title")?.textContent || "").trim() === "Fit");
+      const fitRect = fitSec?.getBoundingClientRect();
+      return {
+        toolbars: document.querySelectorAll(".asm-page[data-view='3d'] .ui-toolbar").length,
+        hoisted: document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length,
+        hasApart: !!document.querySelector(".asm-page[data-view='3d'] input[aria-label='Apart']"),
+        canvas: !!document.querySelector(".asm-3d canvas"),
+        noPosList: (document.querySelector(".asm-3d aside")?.textContent || "").includes("No position"),
+        hasFitSection: (det?.textContent || "").includes("Fit"),
+        hasPosSection: (det?.textContent || "").includes("Position"),
+        offsetVisible: !!(detRect && offsetRect && offsetRect.top >= detRect.top - 1 && offsetRect.bottom <= detRect.bottom + 2),
+        fitVisible: !!(detRect && fitRect && fitRect.top >= detRect.top - 1 && fitRect.bottom <= detRect.bottom + 2)
+      };
+    });
     assert.equal(d3Check649.toolbars, 1, "Single unified 3D toolbar (no duplicate Clearance toolbar)");
     assert.equal(d3Check649.hoisted, 1, "3D toolbar is hoisted into .asm-page[data-view='3d'] top row");
     assert.equal(d3Check649.hasApart, true, "3D toolbar includes Apart exploded-view slider");
@@ -366,6 +376,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(d3Check649.noPosList, true, "Unplaced cards listed under No position");
     assert.equal(d3Check649.hasFitSection, true, "WaffleAssembly3D.sections Fit section mounted");
     assert.equal(d3Check649.hasPosSection, true, "WaffleAssembly3D.sections Position section mounted");
+    assert.equal(d3Check649.offsetVisible, true, "P2-2: 3D detail pane shows Position Offset above the fold without scrolling");
+    assert.equal(d3Check649.fitVisible, true, "P2-2: 3D detail pane shows Fit section above the fold without scrolling");
     await setTheme(page, "light");
     await shot(page, "04-draft649-3d-light");
     await setTheme(page, "dark");
@@ -657,6 +669,31 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(ariaAudit.unlabelledToolbars, 0, "Every toolbar has an accessible name");
     assert.equal(ariaAudit.unlabelledListboxes, 0, "Every listbox has an accessible name");
     assert.ok(ariaAudit.treeFocusStops >= 1, "Sidebar tree has roving tabindex=0 stop");
+
+    // P3-3 Regression: Copy pairing pre-fills unused connectors (Bay 2/3/4 instead of Bay 1) and honors per-target checkboxes
+    const copyPairCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const mates = [...tab.state.model.mates.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const bay1 = mates[0], others = mates.slice(1);
+      await tab.edit(others.map(m => ({op: "remove", id: m.id})));
+      tab.choose({kind: "mate", id: bay1.id});
+      const p = tab.command("assembly-copy-pairing");
+      await new Promise(r => setTimeout(r, 100));
+      const dlg = document.querySelector("dialog[open]");
+      const fromLabels = [...(dlg?.querySelectorAll("select[aria-label='From connector']") || [])].map(s => s.options[s.selectedIndex]?.textContent?.trim());
+      const cbs = [...(dlg?.querySelectorAll("input[type=checkbox]") || [])];
+      // Uncheck the last target so only 2 of 3 are created
+      if (cbs.length >= 3) cbs[2].click();
+      dlg?.querySelector("[data-variant=primary]")?.click();
+      await p;
+      const afterCount = tab.state.model.mates.size;
+      WaffleNavHost.act("undo"); // undo copy_pairing
+      WaffleNavHost.act("undo"); // undo remove others
+      return {fromLabels, cbCount: cbs.length, afterCount};
+    });
+    assert.deepEqual(copyPairCheck.fromLabels, ["Bay 2", "Bay 3", "Bay 4"], "P3-3: Copy pairing pre-fills unused connectors Bay 2, Bay 3, Bay 4 instead of Bay 1");
+    assert.equal(copyPairCheck.cbCount, 3, "P3-3: Copy pairing renders include checkbox per target");
+    assert.equal(copyPairCheck.afterCount, 3, "P3-3: Unchecking 1 of 3 targets creates only 2 new pairings (total 3)");
 
     // Test 1 undo step on an edit (renaming a bay)
     const undoCheck = await page.evaluate(async () => {
@@ -1014,7 +1051,8 @@ require("../support/async-suite.cjs")(async () => {
       const lenVal = dlg?.querySelector("input[aria-label='Length']")?.value || "";
       const endConns = [...(dlg?.querySelectorAll("select[aria-label$='connector']") || [])].map(s => [...s.options].map(o => o.textContent));
       const svgBefore = dlg?.querySelector(".asm-strip-well svg")?.textContent || "";
-      // Blocker 2: flip Pin 1 to "Other edge" and wait for real WaffleAssemblyCable live preview to update pin order & highlight faults!
+      const wireCountBefore = dlg?.querySelectorAll(".asm-strip-well svg line.asm-svg-wire").length || 0;
+      // Blocker 2 + P1-1: flip Pin 1 to "Other edge" and wait for real WaffleAssemblyCable live preview to update pin order & highlight faults without duplicating 5x!
       const otherEdgeBtn = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "Other edge");
       otherEdgeBtn?.click();
       for (let i = 0; i < 40; i++) {
@@ -1022,7 +1060,13 @@ require("../support/async-suite.cjs")(async () => {
         if ((dlg?.querySelector(".asm-strip-well svg")?.textContent || "") !== svgBefore) break;
       }
       const svgAfter = dlg?.querySelector(".asm-strip-well svg")?.textContent || "";
+      const wireCountAfter = dlg?.querySelectorAll(".asm-strip-well svg line.asm-svg-wire").length || 0;
       const faultLinesAfter = dlg?.querySelectorAll(".asm-strip-well svg [data-state='fault']").length || 0;
+      const dlgRect = dlg?.getBoundingClientRect();
+      const footRect = dlg?.querySelector(".ui-dialog-foot, footer")?.getBoundingClientRect();
+      const noticeEl = dlg?.querySelector(".ui-notice");
+      const noticeRect = noticeEl?.getBoundingClientRect();
+      const noticeVisible = !!(noticeRect && dlgRect && noticeRect.height > 0 && noticeRect.bottom <= (footRect ? footRect.top + 2 : dlgRect.bottom + 2));
       // Restore Pin 1 to "Marked edge" before saving rename
       const markedEdgeBtn = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "Marked edge");
       markedEdgeBtn?.click();
@@ -1038,12 +1082,15 @@ require("../support/async-suite.cjs")(async () => {
       const cable = run ? tab.state.model.cables.get(run.cable) : null;
       const endsKept = cable?.ends?.map(e => ({along: e.along, face: e.face, stripe: e.stripe})) || [];
       WaffleNavHost.act("undo");
-      return {wellW, lenVal, endConns, svgBefore, svgAfter, faultLinesAfter, closed, renamed: !!run, endsKept};
+      return {wellW, lenVal, endConns, svgBefore, svgAfter, wireCountBefore, wireCountAfter, faultLinesAfter, noticeVisible, closed, renamed: !!run, endsKept};
     });
     assert.ok(stripAndEditCheck.wellW > 0 && stripAndEditCheck.wellW <= 400, "Cable strip well is compact (width=" + stripAndEditCheck.wellW + ")");
     assert.notEqual(stripAndEditCheck.lenVal, "", "Edit 2-end cable run pre-populated Length value");
+    assert.equal(stripAndEditCheck.wireCountBefore, 10, "P1-1: Edit W1 (shared RC10) preview renders exactly 10 wires, not 50");
+    assert.equal(stripAndEditCheck.wireCountAfter, 10, "P1-1: Flipped W1 preview keeps 10 wires (not 50)");
     assert.notEqual(stripAndEditCheck.svgAfter, stripAndEditCheck.svgBefore, "Blocker 2: flipping Pin 1 immediately updated live cable preview pin order");
     assert.ok(stripAndEditCheck.faultLinesAfter > 0, "Blocker 2: flipped cable highlighted mismatches in red (faultLines=" + stripAndEditCheck.faultLinesAfter + ")");
+    assert.equal(stripAndEditCheck.noticeVisible, true, "P1-1: Flipped cable fault notice stays visible on-screen inside dialog");
     assert.ok(stripAndEditCheck.endConns.every(opts => opts.length > 0), "Sub-product connector selects populated in Edit connection: " + JSON.stringify(stripAndEditCheck.endConns));
     assert.equal(stripAndEditCheck.closed, true, "Editing cable run saved cleanly and closed dialog");
     assert.equal(stripAndEditCheck.renamed, true, "Cable run renamed cleanly via set_cable + connect_cable");
@@ -1063,12 +1110,51 @@ require("../support/async-suite.cjs")(async () => {
     // Switch to 3D view on nested product (placed nested modules + routed ribbon cables + shared meshes)
     await page.evaluate(euId => WaffleAssemblyUI.current().switchVariant(euId), nested.ids.europe);
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.variant?.name === "Europe" && WaffleAssemblyUI.current()?.state?.report != null);
+
+    // P1-2 Regression: Connect dialog FFC on incompatible 2-row IDC headers (Europe: Module 1 & Module 2 installed) clears stale Touching SVG and renders warning notice
+    const ffcRejectCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const p = tab.command("assembly-connect");
+      await new Promise(r => setTimeout(r, 80));
+      const dlg = document.querySelector("dialog[open]");
+      const ffcSeg = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "FFC");
+      ffcSeg?.click();
+      await new Promise(r => setTimeout(r, 80));
+      const otherFace = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "Other face");
+      otherFace?.click();
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 30));
+        if (dlg?.querySelector(".ui-notice[data-tone='warning']")) break;
+      }
+      const warnText = dlg?.querySelector(".ui-notice[data-tone='warning']")?.textContent?.trim() || "";
+      const staleSvgs = dlg?.querySelectorAll(".asm-dlg-two > :last-child svg.asm-svg").length || 0;
+      const cancel = [...(dlg?.querySelectorAll("button") || [])].find(b => b.textContent.trim() === "Cancel");
+      cancel?.click();
+      await p;
+      return {warnText, staleSvgs};
+    });
+    assert.equal(ffcRejectCheck.staleSvgs, 0, "P1-2: Preview rejection cleared stale Touching SVG");
+    assert.match(ffcRejectCheck.warnText, /ways|pitch|connector/i, "P1-2: Preview rejection displays warning notice explaining why FFC preview failed: " + ffcRejectCheck.warnText);
     await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
     await page.waitForSelector(".asm-3d canvas");
     await page.waitForFunction(() => {
       const c = document.querySelector(".asm-3d canvas");
       return c && c.width > 0 && c.height > 0 && WaffleAssemblyUI.current()?.state?.fit != null;
     });
+    // P2-2 Regression: 10-way cable strip (W1) in 3D view does not clip 'This face' at the bottom
+    const strip3dCheck = await page.evaluate(() => {
+      const det = document.querySelector(".asm-page[data-view='3d'] .asm-detail");
+      const svg = det?.querySelector(".asm-strip-well svg");
+      const dr = det?.getBoundingClientRect(), sr = svg?.getBoundingClientRect();
+      return {
+        hasSvg: !!svg,
+        unclipped: !!(dr && sr && sr.bottom <= dr.bottom + 2),
+        detScrollH: det?.scrollHeight || 0,
+        detClientH: det?.clientHeight || 0
+      };
+    });
+    assert.equal(strip3dCheck.hasSvg, true, "W1 cable strip rendered in 3D detail pane");
+    assert.equal(strip3dCheck.unclipped, true, "P2-2: 3D 10-way cable strip 'This face' is not clipped at bottom (" + JSON.stringify(strip3dCheck) + ")");
     await setTheme(page, "light");
     await shot(page, "12-nested-3d-light");
     await setTheme(page, "dark");
@@ -1119,11 +1205,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(staleFitCheck.hasCollision, true, "post-edit collision detected after superseding stale in-flight fit");
     assert.equal(staleFitCheck.staleDiag, false, "no stale 'has no position' diagnostic banner remains");
 
-    // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree + P2.5 (0-product disabled & freeze checkbox label)
+    // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree + P2-3 (actual board orders) + P2.5 (0-product disabled & freeze checkbox label)
     await setTheme(page, "light");
+    // Ensure tab.state.quantities is NOT cached so P2-3 proves Release computes board orders independently
+    await page.evaluate(() => { const tab = WaffleAssemblyUI.current(); tab.state.quantities = null; });
     const relPromise = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
     await page.waitForSelector("dialog[open]");
-    await page.waitForTimeout(450);
+    await page.waitForFunction(() => {
+      const dlg = document.querySelector("dialog[open]");
+      return dlg && !(dlg.textContent || "").includes("Checking…") && /board order/i.test(dlg.textContent || "");
+    });
     await shot(page, "14-nested-release-light");
     await setTheme(page, "dark");
     await shot(page, "15-nested-release-dark");
@@ -1135,7 +1226,16 @@ require("../support/async-suite.cjs")(async () => {
       const firstWarnIdx = checkDots.indexOf("warning"), lastDangerIdx = checkDots.lastIndexOf("danger");
       const hasPassBtn = [...(dlg?.querySelectorAll("button") || [])].some(b => b.textContent.trim() === "Pass with a reason…");
       const hasProjectIcon = !!dlg?.querySelector("use[href='#i-project']");
-      // Step all variant counts down to 0 -> primary Release button must be disabled with "Choose at least one product to build."
+      const buildSummaryInitial = [...(dlg?.querySelectorAll(".asm-dlg-two > :last-child .ui-status-line") || [])].map(s => s.textContent.trim()).find(s => /product/i.test(s)) || "";
+      // P2-3: Step US down to 0 -> board orders should update dynamically from 5 to 4 (2 products, 4 board orders)
+      dlg?.querySelector("button[aria-label='Decrease US products']")?.click();
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 30));
+        const cur = [...(dlg?.querySelectorAll(".asm-dlg-two > :last-child .ui-status-line") || [])].map(s => s.textContent.trim()).find(s => /product/i.test(s)) || "";
+        if (cur.includes("2 products") && cur.includes("4 board orders")) break;
+      }
+      const buildSummaryAfterStep = [...(dlg?.querySelectorAll(".asm-dlg-two > :last-child .ui-status-line") || [])].map(s => s.textContent.trim()).find(s => /product/i.test(s)) || "";
+      // Step all remaining variant counts down to 0 -> primary Release button must be disabled with "Choose at least one product to build."
       for (const dec of dlg?.querySelectorAll("button[aria-label^='Decrease ']") || []) dec.click();
       await new Promise(r => setTimeout(r, 100));
       const priAfterZero = dlg?.querySelector("[data-variant=primary]");
@@ -1150,12 +1250,14 @@ require("../support/async-suite.cjs")(async () => {
       const labelAfter = dlg?.querySelector("[data-variant=primary]")?.textContent?.trim();
       const cancel = [...(dlg?.querySelectorAll("button") || [])].find(b => b.textContent.trim() === "Cancel");
       cancel?.click();
-      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build"), orphanOpts, firstWarnIdx, lastDangerIdx, hasPassBtn, hasProjectIcon, zeroDisabled, zeroStatus, hadFreeze: !!freezeCb, labelBefore, labelAfter};
+      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build"), orphanOpts, firstWarnIdx, lastDangerIdx, hasPassBtn, hasProjectIcon, buildSummaryInitial, buildSummaryAfterStep, zeroDisabled, zeroStatus, hadFreeze: !!freezeCb, labelBefore, labelAfter};
     });
     await relPromise;
     assert.equal(releaseCheck.opened, true, "Release dialog opened on nested product");
     assert.equal(releaseCheck.hasWhole, true, "Release dialog shows Whole product tree");
     assert.equal(releaseCheck.hasBuild, true, "Release dialog shows Build steppers");
+    assert.equal(releaseCheck.buildSummaryInitial, "3 products, 5 board orders", "P2-3: Release Build summary matches Quantities (5 board orders, not 10 installed boards)");
+    assert.equal(releaseCheck.buildSummaryAfterStep, "2 products, 4 board orders", "P2-3: Stepping US to 0 dynamically updates board orders from 5 to 4");
     assert.equal(releaseCheck.orphanOpts, 0, "Release dialog has zero bare role=option outside listbox");
     assert.ok(releaseCheck.lastDangerIdx < 0 || releaseCheck.firstWarnIdx < 0 || releaseCheck.lastDangerIdx < releaseCheck.firstWarnIdx, "Blocker 4: blocking checks sort BEFORE warnings (" + JSON.stringify(releaseCheck) + ")");
     assert.equal(releaseCheck.hasPassBtn, true, "Blocker 4: overridable failures use progressive disclosure Pass with a reason…");
@@ -1198,6 +1300,16 @@ require("../support/async-suite.cjs")(async () => {
       await WaffleAssemblyUI.open(WaffleNavHost);
     }, {product: nested.product, folders: nestedFolders});
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report?.tree?.length >= 10);
+    // P3-2 Regression: grouped child-product findings do not duplicate 'At N places' in both title and detail
+    const dupPlacesCount = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".asm .asm-detail .ui-row")];
+      return rows.filter(r => {
+        const title = r.querySelector(".ui-row-title")?.textContent || "";
+        const detail = r.querySelector(".ui-row-detail")?.textContent || "";
+        return /\bAt \d+ places\b/i.test(title) && /\bAt \d+ places\b/i.test(detail);
+      }).length;
+    });
+    assert.equal(dupPlacesCount, 0, "P3-2: No problem row duplicates 'At N places' in both title and detail");
     await setTheme(page, "light");
     await shot(page, "16-touch-overview-light");
     await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();

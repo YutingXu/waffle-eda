@@ -105,6 +105,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.distance": "Distance",
     "assembly.dlg.add_socket": "Add socket",
     "assembly.dlg.preview_ok": "Wiring matches across all connected pins.",
+    "assembly.dlg.preview_unavailable": "Cable preview is not available for these connectors.",
     "assembly.dlg.search_pads": "Search pads",
     "assembly.dlg.all_components": "All components",
     "assembly.dlg.select_all": "Select all",
@@ -133,6 +134,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.preview_cable": "Cable preview",
     "assembly.dlg.choose_conn_first": "Choose a connection first.",
     "assembly.dlg.target_conns": "Target connections",
+    "assembly.dlg.target_n": "Target {n}",
+    "assembly.dlg.choose_target_err": "Select at least one target connection.",
     "assembly.dlg.add_target": "Add target",
     "assembly.dlg.remove_target": "Remove target",
     "assembly.dlg.copy_pairing_btn": "Copy pairing",
@@ -546,7 +549,11 @@ globalThis.WaffleAssemblyDialogs = (() => {
             : Array.from({length: fallbackWays}, (_, w) => ({wire: w + 1, state: "unknown", ends: draft.plugs.map(pl => { const cs = contactsOf(pl.on), idx = pl.stripe === "last" ? cs.length - 1 - w : w, c = cs[idx]; return {name: c?.name || String(idx + 1), net: c?.net || ""}; })}));
           paintStrip(fallbackWires, fallbackWays, res?.findings || []);
         }
-      }, () => { /* silent: probe */ });
+      }, err => {
+        if (seq !== previewCtl.seq || tab.signal.aborted || err?.name === "AbortError") return;
+        faceRef.current?.close?.(); faceRef.current = null; rightCol.replaceChildren();
+        rightCol.append(K.notice({tone: "warning", text: err?.message || t("assembly.dlg.preview_unavailable")}));
+      });
       return;
     }
     const ways = draft.kind === "table" ? Math.max(1, (draft.tableWires || []).length) : Math.max(2, contactsOf(draft.plugs[0].on).length || 6);
@@ -790,13 +797,24 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const instances = [...model.instances.values()].sort(byName), firstFace = id => boardInterfaces(tab, id)[0]?.id || "";
     const fromInst = model.instances.get(mate.from[0]), toInst = model.instances.get(mate.to[0]);
     const pairedIds = new Set([...model.mates.values()].flatMap(m => [m.from[0], m.to[0]]));
+    const usedEnds = new Set([
+      ...[...model.mates.values()].flatMap(m => [m.from, m.to]),
+      ...[...model.runs.values()].flatMap(r => (r.plugs || []).map(p => p.on))
+    ].map(e => `${e[0]}:${e[1]}`));
+    const unusedFacesOn = (instId, refFaceId) => {
+      const faces = boardInterfaces(tab, instId), refCount = faces.find(f => f.id === refFaceId)?.contacts?.length ?? -1;
+      const unused = faces.filter(f => !usedEnds.has(`${instId}:${f.id}`));
+      const sameCount = refCount >= 0 ? unused.filter(f => (f.contacts?.length ?? -1) === refCount) : [];
+      return (sameCount.length ? sameCount : unused).slice().sort(byName);
+    };
     const sameTo = toInst ? instances.filter(i => i.id !== toInst.id && i.id !== fromInst?.id && i.source === toInst.source && !pairedIds.has(i.id)) : [];
     const sameFrom = fromInst ? instances.filter(i => i.id !== fromInst.id && i.id !== toInst?.id && i.source === fromInst.source && !pairedIds.has(i.id)) : [];
+    const freeFrom = unusedFacesOn(mate.from[0], mate.from[1]), freeTo = unusedFacesOn(mate.to[0], mate.to[1]);
     const targets = sameTo.length
-      ? sameTo.map((sib, idx) => ({name: `${mate.name} (${sib.name})`, from: [mate.from[0], mate.from[1]], to: [sib.id, boardInterfaces(tab, sib.id).some(f => f.id === mate.to[1]) ? mate.to[1] : firstFace(sib.id)], enabled: idx < 4}))
+      ? sameTo.map((sib, idx) => ({name: `${mate.name} (${sib.name})`, from: [mate.from[0], freeFrom[idx]?.id || mate.from[1]], to: [sib.id, boardInterfaces(tab, sib.id).some(f => f.id === mate.to[1]) ? mate.to[1] : firstFace(sib.id)], enabled: idx < 4}))
       : sameFrom.length
-        ? sameFrom.map((sib, idx) => ({name: `${mate.name} (${sib.name})`, from: [sib.id, boardInterfaces(tab, sib.id).some(f => f.id === mate.from[1]) ? mate.from[1] : firstFace(sib.id)], to: [mate.to[0], mate.to[1]], enabled: idx < 4}))
-        : [{name: mate.name + " copy", from: [instances[0].id, firstFace(instances[0].id)], to: [instances[Math.min(1, instances.length - 1)].id, firstFace(instances[Math.min(1, instances.length - 1)].id)], enabled: true}];
+        ? sameFrom.map((sib, idx) => ({name: `${mate.name} (${sib.name})`, from: [sib.id, boardInterfaces(tab, sib.id).some(f => f.id === mate.from[1]) ? mate.from[1] : firstFace(sib.id)], to: [mate.to[0], freeTo[idx]?.id || mate.to[1]], enabled: idx < 4}))
+        : [{name: mate.name + " copy", from: [instances[0].id, freeFrom[0]?.id || firstFace(instances[0].id)], to: [instances[Math.min(1, instances.length - 1)].id, firstFace(instances[Math.min(1, instances.length - 1)].id)], enabled: true}];
     const listBox = K.el("div", "asm-dlg-col");
     function paint() {
       K.keepFocus(listBox, () => {
@@ -804,12 +822,14 @@ globalThis.WaffleAssemblyDialogs = (() => {
         listBox.replaceChildren(...targets.map((tg, idx) => {
           const row = K.el("div", "asm-dlg-col");
           row.dataset.key = "cp:" + idx;
+          const incCb = K.checkbox(t("assembly.dlg.col_include"), {checked: tg.enabled !== false, onChange: c => { tg.enabled = c; }});
+          const headCtrl = targets.length > 1 ? K.fieldWith(incCb, K.iconButton("close", t("assembly.dlg.remove_target"), {size: "sm", run: () => { targets.splice(idx, 1); paint(); }})) : incCb;
           row.append(
+            K.propRow(t("assembly.dlg.target_n", {n: idx + 1}), headCtrl),
             K.propRow(t("assembly.dlg.name"), K.field({value: tg.name, label: t("assembly.dlg.name"), onInput: v => { tg.name = v; }})),
             K.propRow(t("assembly.dlg.from"), K.fieldWith(K.select(instOpts, {value: tg.from[0], label: t("assembly.dlg.from_board"), onChange: id => { tg.from = [id, firstFace(id)]; paint(); }}), K.select(faceOpts(tg.from[0]), {value: tg.from[1], label: t("assembly.dlg.from_conn"), onChange: id => { tg.from[1] = id; }}))),
             K.propRow(t("assembly.dlg.to"), K.fieldWith(K.select(instOpts, {value: tg.to[0], label: t("assembly.dlg.to_board"), onChange: id => { tg.to = [id, firstFace(id)]; paint(); }}), K.select(faceOpts(tg.to[0]), {value: tg.to[1], label: t("assembly.dlg.to_conn"), onChange: id => { tg.to[1] = id; }})))
           );
-          if (targets.length > 1) row.append(small(t("assembly.dlg.remove_target"), {run: () => { targets.splice(idx, 1); paint(); }}));
           return row;
         }));
       });
@@ -818,8 +838,18 @@ globalThis.WaffleAssemblyDialogs = (() => {
     let changed = false;
     const dlg = G.WaffleShell.dialog({
       title: t("assembly.dlg.copy_pairing") + " · " + mate.name, size: "medium", labelWidth: 96,
-      body: [K.section(t("assembly.dlg.target_conns"), {actions: [small(t("assembly.dlg.add_target"), {run: () => { targets.push({name: mate.name + " " + (targets.length + 2), from: [...targets[0].from], to: [...targets[0].to]}); paint(); }})]}, listBox)],
-      actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.copy_pairing_btn"), role: "primary", run: d => runChecked(d, async () => { changed = await tab.edit([{op: "copy_pairing", mate: mate.id, to: targets.map(({name, from, to}) => ({name, from, to}))}]); return changed; })}]
+      body: [K.section(t("assembly.dlg.target_conns"), {actions: [small(t("assembly.dlg.add_target"), {run: () => {
+        const pickedFrom = new Set(targets.map(tg => `${tg.from[0]}:${tg.from[1]}`));
+        const nextFrom = freeFrom.find(f => !pickedFrom.has(`${mate.from[0]}:${f.id}`));
+        targets.push({name: mate.name + " " + (targets.length + 2), from: nextFrom ? [mate.from[0], nextFrom.id] : [...targets[0].from], to: [...targets[0].to], enabled: true});
+        paint();
+      }})]}, listBox)],
+      actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.copy_pairing_btn"), role: "primary", run: d => runChecked(d, async () => {
+        const chosen = targets.filter(tg => tg.enabled !== false);
+        if (!chosen.length) throw Error(t("assembly.dlg.choose_target_err"));
+        changed = await tab.edit([{op: "copy_pairing", mate: mate.id, to: chosen.map(({name, from, to}) => ({name, from, to}))}]);
+        return changed;
+      })}]
     });
     await dlg.done;
     return changed;

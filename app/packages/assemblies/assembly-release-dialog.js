@@ -177,7 +177,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     if (tree.length) {
       const grouped = new Map();
       for (const n of tree) {
-        const key = `${n.depth}|${n.up || ""}|${n.project || n.source}|${n.product ? "P" : "B"}`;
+        const revKey = !n.revision || n.revision === "working" ? "working" : (n.revision.id || n.revision.root || n.revision.letter || "");
+        const key = `${n.depth}|${n.up || ""}|${n.project || ""}|${n.source || ""}|${revKey}|${n.product ? "P" : "B"}`;
         if (!grouped.has(key)) grouped.set(key, {node: n, count: 0});
         grouped.get(key).count++;
       }
@@ -219,7 +220,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
   }
 
   function paintReleaseColumns(leftCol, rightCol, tab, ctx) {
-    const {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, emptyBuild, getIncludeBase, setIncludeBase, isDraft, freezeOpt, loadGate, updateFooter, closeDlg, onBuildChanged} = ctx;
+    const {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, emptyBuild, boardOrderCount, getIncludeBase, setIncludeBase, isDraft, freezeOpt, loadGate, updateFooter, closeDlg, onBuildChanged} = ctx;
     K.keepFocus(leftCol, () => {
       leftCol.replaceChildren();
       const blockedSteps = ladder.steps || [];
@@ -306,8 +307,10 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
         if (st.input) st.input.dataset.key = "build:base";
         buildGrid.append(K.el("span", null, t("assembly.rel.products")), st);
       }
-      const boardOrderCount = tab.state.quantities?.boards?.length || tab.state.boards?.length || tab.state.model.sources.size;
-      const summaryLine = K.statusLine(t("assembly.rel.build_total", {products: plural(totalProducts, "product"), orders: plural(boardOrderCount, "board order")}));
+      const summaryText = boardOrderCount != null
+        ? t("assembly.rel.build_total", {products: plural(totalProducts, "product"), orders: plural(boardOrderCount, "board order")})
+        : plural(totalProducts, "product");
+      const summaryLine = K.statusLine(summaryText);
       const buildKids = [buildGrid];
       if (hasVs) buildKids.push(K.checkbox(t("assembly.rel.also_base"), {checked: getIncludeBase(), onChange: c => { setIncludeBase(c); if (c && !(counts.get(null) > 0)) counts.set(null, 1); onBuildChanged(); void loadGate(); }}));
       buildKids.push(summaryLine);
@@ -393,7 +396,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     const ladder = await tab.ensure("before", {force: true}) || {steps: [], used: [], takes: [], ready: false};
 
     let includeBase = hasVs && (counts.get(null) || 0) > 0, gateRows = [], fitData = {fit: undefined, baseFit: undefined};
-    let dlg = null, released = false, checking = true, gateSeq = 0, gateErr = null;
+    let dlg = null, released = false, checking = true, gateSeq = 0, gateErr = null, boardOrderCount = tab.state.quantities?.boards?.length ?? null;
     const reasons = new Map(), openReasons = new Set(), isDraft = !G.WaffleRevisionRecord.locked(product0);
     const freezeOpt = {on: !!isDraft, letter: product0.revision?.letter || "A", notes: ""};
     const currentBuildArg = () => buildFromCounts(vs, hasVs, counts, includeBase);
@@ -420,16 +423,19 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     }
     async function loadGate() {
       const seq = ++gateSeq, bArg = currentBuildArg();
-      if (Array.isArray(bArg) && !bArg.length) { checking = false; gateErr = null; gateRows = []; paint(); return; }
+      if (Array.isArray(bArg) && !bArg.length) { checking = false; gateErr = null; gateRows = []; boardOrderCount = 0; paint(); return; }
       checking = true; gateErr = null; updateFooter();
       try {
         if (typeof tab.reader.models === "function") await tab.reader.models(tab.given(), {use: "release", options: {build: bArg}, signal: tab.signal});
         if (seq !== gateSeq || tab.signal.aborted) return;
         const nextFit = await collectFitBuilds(tab, bArg);
         if (seq !== gateSeq || tab.signal.aborted) return;
-        const nextRows = await tab.reader.ask("assembly.gate", {product: tab.given(), options: {build: bArg, ...(nextFit.fit && {fit: nextFit.fit}), ...(nextFit.baseFit && {baseFit: nextFit.baseFit})}}, {signal: tab.signal});
+        const [nextRows, nextQty] = await Promise.all([
+          tab.reader.ask("assembly.gate", {product: tab.given(), options: {build: bArg, ...(nextFit.fit && {fit: nextFit.fit}), ...(nextFit.baseFit && {baseFit: nextFit.baseFit})}}, {signal: tab.signal}),
+          tab.reader.ask("assembly.quantities", {product: tab.given(), build: bArg}, {signal: tab.signal})
+        ]);
         if (seq !== gateSeq || tab.signal.aborted) return;
-        fitData = nextFit; gateRows = nextRows; checking = false;
+        fitData = nextFit; gateRows = nextRows; boardOrderCount = nextQty?.boards?.length ?? 0; checking = false;
       } catch (e) {
         if (seq !== gateSeq || tab.signal.aborted) return;
         checking = false;
@@ -438,7 +444,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       paint();
     }
     const paint = () => {
-      paintReleaseColumns(leftCol, rightCol, tab, {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, emptyBuild: isEmptyBuild(), getIncludeBase: () => includeBase, setIncludeBase: v => { includeBase = v; }, isDraft, freezeOpt, loadGate, updateFooter, closeDlg: () => dlg?.close?.(), onBuildChanged});
+      paintReleaseColumns(leftCol, rightCol, tab, {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, emptyBuild: isEmptyBuild(), boardOrderCount, getIncludeBase: () => includeBase, setIncludeBase: v => { includeBase = v; }, isDraft, freezeOpt, loadGate, updateFooter, closeDlg: () => dlg?.close?.(), onBuildChanged});
       updateFooter();
     };
     dlg = G.WaffleShell.dialog({title: `${t("assembly.rel.release")} · ${product0.name || "Product"}`, size: "large", labelWidth: 96, body: [wrap], status: K.statusLine(t("assembly.rel.checking")), actions: [{label: t("assembly.rel.cancel"), role: "dismiss"}]});
