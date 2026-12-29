@@ -33,8 +33,7 @@ globalThis.WaffleFanout = (() => {
   // First index in sorted unique `vals` with |vals[i] - v| < 0.01 (O(log n), exact parity with findIndex).
   function axisIndex(vals, v) {
     let lo = 0, hi = vals.length;
-    const target = v - 0.01;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (vals[mid] <= target) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (v - vals[mid] >= 0.01) lo = mid + 1; else hi = mid; }
     return lo < vals.length && Math.abs(vals[lo] - v) < 0.01 ? lo : -1;
   }
   function bgaRings(smd, cl) {
@@ -365,7 +364,7 @@ globalThis.WaffleFanout = (() => {
     const holeIndex = ctx.G.bucketIndex(ctx.bounds[0] - 10, ctx.bounds[1] - 10, ctx.bounds[2] + 10, ctx.bounds[3] + 10, 2);
     const addHole = (x, y, hr) => holeIndex.add({k: 0, c: [x, y], r: hr, bb: [x - hr, y - hr, x + hr, y + hr]});
     for (const i of doc.items) {
-      if (i.kind === "via" && i.drill > 0) addHole(i.x, i.y, i.drill / 2);
+      if ((i.kind === "via" || i.kind === "pad") && i.drill > 0) addHole(i.x, i.y, i.drill / 2);
       else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); addHole(c[0], c[1], p.drill / 2); }
     }
     const holeOK = (x, y, drill, gap = h2h) => !gap || !holeIndex.query([x, y, x, y], drill / 2 + gap, h => Math.hypot(h.c[0] - x, h.c[1] - y) < h.r + drill / 2 + gap - EPS);

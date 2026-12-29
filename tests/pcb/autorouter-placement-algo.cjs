@@ -11,8 +11,9 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "spatial", "geometry", "resolved-geometry-curves", "pcb-appearance", "pcb-draw",
   "stackup", "board-edit", "connectivity", "parts", "net-ties", "sch-objects", "altium-rules",
-  "rules", "region-limits", "hierarchy", "rooms", "placement", "blocks",
-  "arrange", "support-placement", "autorouter", "autorouter-v2", "fanout", "layout-transplant",
+  "rules", "dfa", "region-limits", "hierarchy", "rooms", "placement", "blocks",
+  "arrange", "support-placement", "autoplace", "designator-place", "designator-plan",
+  "autorouter", "autorouter-v2", "fanout", "layout-transplant",
 ]) require(appFile(m + ".js"));
 
 const A = globalThis.Waffle;
@@ -457,6 +458,231 @@ test("WaffleLayoutTransplant spatial pathWires peels multi-hop stubs and keeps e
   assert.equal(res.counts.parts_created, 2);
   assert.equal(res.counts.schematic_wires, 4);
   assert.ok(Array.isArray(res.placement.bounds) && res.placement.bounds.length === 4);
+});
+
+// ============================================================================
+// 6. Round 2 bug regressions & remaining algorithmic upgrades
+// ============================================================================
+test("WaffleFanout axisIndex float64 0.01 boundary parity & standalone mounting-hole pad hole-to-hole", () => {
+  // 0.11 - 0.10 = 0.009999999999999995 < 0.01 in IEEE 754, while (0.11 - 0.01) === 0.10.
+  // A ball at lx=0.11 with column x=0.10 MUST map to that column (ring >= 0), matching findIndex!
+  const b = A.sheet("pcb", "BGAFloat");
+  b.outline = [[-20, -20], [20, -20], [20, 20], [-20, 20]];
+  const xs = [0.10, 1.60, 3.10, 4.60], ys = [0.10, 1.60, 3.10, 4.60];
+  const pads = [], pinNets = {};
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    const num = r * 4 + c + 1;
+    // Slightly perturb one ball to 0.11 (still within 0.01 of 0.10 in IEEE 754)
+    const lx = r === 1 && c === 0 ? 0.11 : xs[c];
+    pads.push({number: String(num), x: lx, y: ys[r], w: 0.45, h: 0.45, shape: "round", layer: "Top"});
+    pinNets[num] = "N_" + num;
+  }
+  const defs = new Map([["bga4", {id: "bga4", footprint: {name: "BGA16", pads, shapes: []}}]]);
+  b.items.push({id: "u1", kind: "part", def: "bga4", ref: "U1", x: 0, y: 0, angle: 0, pinNets});
+  // Standalone drilled mounting-hole pad sitting near an interior ball's dog-bone site
+  const mh = {id: "mh1", kind: "pad", x: 2.35, y: 2.35, w: 0.8, h: 0.8, drill: 0.5, shape: "round", layer: "Multi", net: ""};
+  b.items.push(mh);
+  const res = WaffleFanout.planV2(b, defs, {components: ["u1"], layers: ["Top", "Inner 1", "Inner 2", "Bottom"], connectedOnly: false, escapeOuter: false});
+  const rings = res.report.components[0].escape.rings.map(r => r.balls);
+  assert.deepEqual(rings, [12, 4], "ball at 0.11 maps to column 0.10 (outer ring has all 12 balls)");
+  // Every placed via must clear the standalone mounting-hole drill by hole-to-hole clearance (0.254 mm).
+  for (const v of res.add.filter(i => i.kind === "via")) {
+    const d = Math.hypot(v.x - mh.x, v.y - mh.y);
+    assert.ok(d >= v.drill / 2 + mh.drill / 2 + 0.254 - 1e-6, "via clears standalone drilled pad: " + d);
+  }
+});
+
+test("WaffleArrange.worldBox guards missing/undefined fixed-part coordinates against NaN", () => {
+  const defs = new Map([["r", {id: "r", footprint: {pads: [{number: "1", x: -0.5, y: 0, w: 0.5, h: 0.5}, {number: "2", x: 0.5, y: 0, w: 0.5, h: 0.5}], shapes: [], courtyard: [[-1, -0.5], [1, -0.5], [1, 0.5], [-1, 0.5]]}}]]);
+  const d = A.sheet("pcb", "NaNGuard");
+  d.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  d.items.push(
+    {id: "fix", kind: "part", def: "r", ref: "R1", locked: true, pinNets: {1: "SIG"}}, // missing x/y
+    {id: "mov", kind: "part", def: "r", ref: "R2", x: 50, y: 50, angle: 0, pinNets: {1: "SIG"}},
+  );
+  const res = WaffleArrange.plan(d, defs, {region: "board"});
+  assert.equal(res.moves.length, 1);
+  assert.ok(Number.isFinite(res.moves[0].to[0]) && Number.isFinite(res.moves[0].to[1]));
+});
+
+test("WaffleAutorouterV2 shoveCompletion drops removed proposal tracks from checker before validation", () => {
+  // Exercise shoveCompletion via routeBoard with a mock WaffleRouter that returns plan.remove
+  // pointing to an existing proposal track whose space is reused by plan.add.
+  const b = A.sheet("pcb", "ShoveRem");
+  b.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const padDef = {id: "p1", footprint: {pads: [{number: "1", x: 0, y: 0, w: 0.6, h: 0.6, drill: 0.3, shape: "round", layer: "Multi"}], shapes: []}};
+  const defs = new Map([["p1", padDef]]);
+  b.items.push(
+    {id: "a1", kind: "part", def: "p1", ref: "J1", x: 3, y: 4, angle: 0, pinNets: {1: "N1"}},
+    {id: "a2", kind: "part", def: "p1", ref: "J2", x: 17, y: 4, angle: 0, pinNets: {1: "N1"}},
+    {id: "b1", kind: "part", def: "p1", ref: "J3", x: 3, y: 12, angle: 0, pinNets: {1: "N2"}},
+    {id: "b2", kind: "part", def: "p1", ref: "J4", x: 17, y: 12, angle: 0, pinNets: {1: "N2"}},
+    // Block N2 from grid router with a keepout on the direct path so N2 fails and hits shoveCompletion
+    {id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[1, 10], [19, 10], [19, 14], [1, 14]]},
+  );
+  const savedRouter = globalThis.WaffleRouter;
+  try {
+    let removedId = null;
+    globalThis.WaffleRouter = {
+      begin(board, _defs, o) {
+        const existingN1 = board.items.find(i => i.kind === "track" && i.net === "N1");
+        return {
+          move(to) { return {status: "pushed", end: to}; },
+          click() {},
+          cancel() {},
+          commit({makeId}) {
+            removedId = existingN1?.id || null;
+            // Place new N2 track directly across where existingN1 sat (legal ONLY if existingN1 is dropped from chk!)
+            const ptA = existingN1 ? existingN1.points[0] : o.start;
+            const ptB = existingN1 ? existingN1.points[existingN1.points.length - 1] : [o.start[0] + 1, o.start[1]];
+            return {
+              add: [{id: makeId(), kind: "track", layer: "Top", width: 0.2, points: [[(ptA[0] + ptB[0]) / 2, ptA[1]], [(ptA[0] + ptB[0]) / 2, ptA[1] + 2]]}],
+              modify: [],
+              remove: removedId ? [removedId] : [],
+            };
+          },
+        };
+      },
+    };
+    const out = WaffleAutorouterV2.routeBoard(b, defs, {alternates: false, gloss: false, tune: false, fanout: false});
+    assert.ok(removedId, "existing proposal track existed to be removed");
+    assert.equal(out.report.shove.routed, 1, "shove accepted replacement track after dropping removed track from chk");
+    assert.ok(!out.add.some(i => i.id === removedId), "removed track is absent from final proposal");
+  } finally {
+    if (savedRouter === undefined) delete globalThis.WaffleRouter;
+    else globalThis.WaffleRouter = savedRouter;
+  }
+});
+
+test("WaffleAutoplace preserves initial angles on identical-footprint swap when rotate is false, and spatial routedIndex scales", () => {
+  const pad = (number, x, y, w, h) => ({number: String(number), x, y, w, h, drill: 0, shape: "rect", angle: 0});
+  const rDef = {id: "r", name: "R0603", prefix: "R", value: "10k", footprint: {name: "0603", shapes: [], pads: [pad(1, -0.8, 0, 0.8, 0.8), pad(2, 0.8, 0, 0.8, 0.8)], courtyard: [-1.4, -0.7, 1.4, 0.7]}};
+  const pDef = {id: "p", name: "P1", prefix: "J", value: "P", footprint: {name: "P1", shapes: [], pads: [pad(1, 0, 0, 0.8, 0.8)], courtyard: [-0.6, -0.6, 0.6, 0.6]}};
+  const defs = new Map([["r", rDef], ["p", pDef]]);
+  const doc = A.sheet("pcb", "NoRotSwap");
+  doc.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
+  // Two identical resistors starting at different angles (0 and 90) with crossed nets to locked anchors so swapping would shorten airwires
+  doc.items.push(
+    {id: "l1", kind: "part", def: "p", ref: "J1", x: 5, y: 10, angle: 0, locked: true, pinNets: {1: "NA"}},
+    {id: "l2", kind: "part", def: "p", ref: "J2", x: 35, y: 10, angle: 0, locked: true, pinNets: {1: "NB"}},
+    {id: "r1", kind: "part", def: "r", ref: "R1", x: 30, y: 10, angle: 0, pinNets: {1: "NA", 2: "GND"}},
+    {id: "r2", kind: "part", def: "r", ref: "R2", x: 10, y: 10, angle: 90, pinNets: {1: "NB", 2: "GND"}},
+  );
+  const project = {format: "atrium", version: 1, name: "NoRot", library: [rDef, pDef], documents: [doc]};
+  const res = WaffleAutoplace.propose(project, doc, defs, {scope: "all", seed: 1, alternatives: 1, constraints: {rotate: false, iterations: 10, passes: 4}});
+  for (const m of res.alternatives[0].moves) {
+    assert.equal(m.angle, m.from_angle, m.ref + " must keep initial angle when rotate:false");
+  }
+
+  // Routed-pad boundary & scaling proof: 200 GND parts + 4000 GND track vertices
+  const doc2 = A.sheet("pcb", "RoutedScale");
+  doc2.outline = [[0, 0], [200, 0], [200, 200], [0, 200]];
+  for (let i = 0; i < 200; i++) {
+    const x = 10 + (i % 20) * 8, y = 10 + Math.floor(i / 20) * 16;
+    doc2.items.push({id: "rp" + i, kind: "part", def: "r", ref: "R" + (i + 1), x, y, angle: 0, pinNets: {1: "GND", 2: "S" + i}});
+  }
+  // Touch part 0 pad 1 at (9.2, 10) within 0.59 mm -> routed; miss part 1 pad 1 at (17.2, 10) at 0.62 mm -> movable
+  doc2.items.push({id: "tr_hit", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[9.79, 10], [9.79, 12]]});
+  doc2.items.push({id: "tr_miss", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[17.82, 10], [17.82, 12]]});
+  for (let k = 0; k < 2000; k++) {
+    doc2.items.push({id: "gnd_t" + k, kind: "track", layer: "Bottom", net: "GND", width: 0.2, points: [[190, 1 + (k % 190)], [191, 1 + (k % 190)]]});
+  }
+  const proj2 = {format: "atrium", version: 1, name: "RoutedScale", library: [rDef, pDef], documents: [doc2]};
+  const t0 = performance.now();
+  const M = WaffleAutoplace._internal.prepare(proj2, doc2, defs, {scope: "all"});
+  const dt = performance.now() - t0;
+  assert.equal(M.routed, 1, "exact 1 routed part detected (hit at 0.59 mm, miss at 0.62 mm)");
+  assert.equal(M.parts.find(p => p.id === "rp0").movable, false);
+  assert.equal(M.parts.find(p => p.id === "rp1").movable, true);
+  assert.ok(dt < 250, "spatial routedIndex prepare completed fast: " + dt.toFixed(1) + " ms");
+});
+
+test("WaffleDesignators spatial relayout + scanline outline parity vs naive oracle", () => {
+  // 48-edge circular outline + top, bottom, and through-hole parts; move a batch of parts onto others' labels.
+  const R = 40;
+  const outline = Array.from({length: 48}, (_, i) => {
+    const a = (2 * Math.PI * i) / 48;
+    return [Math.round(R * Math.cos(a) * 1e4) / 1e4, Math.round(R * Math.sin(a) * 1e4) / 1e4];
+  });
+  const smdDef = {id: "c", footprint: {pads: [{number: "1", x: -0.7, y: 0, w: 0.8, h: 0.9}, {number: "2", x: 0.7, y: 0, w: 0.8, h: 0.9}], shapes: []}};
+  const thtDef = {id: "j", footprint: {pads: [{number: "1", x: 0, y: 0, w: 1.5, h: 1.5, drill: 0.8, layer: "Multi"}], shapes: []}};
+  const defs = new Map([["c", smdDef], ["j", thtDef]]);
+  const items = [];
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const id = "p" + (r * 8 + c);
+    items.push({id, kind: "part", def: (r + c) % 5 === 0 ? "j" : "c", ref: "C" + (r * 8 + c + 1), x: -21 + c * 6, y: -21 + r * 6, angle: (c % 2) * 90, layer: r % 3 === 0 ? "Bottom" : "Top", pinNets: {}});
+  }
+  const doc = {kind: "pcb", grid: 0.25, items, outline};
+  WaffleDesignators.apply(doc, WaffleDesignators.plan(doc, defs));
+  // Move a through-hole part directly onto a Bottom-side part's label, and a Top part onto a Top part's label.
+  const tht = items.find(i => i.def === "j");
+  const bot = items.find(i => i.layer === "Bottom" && i !== tht);
+  const botLbl = WaffleDesignators.label(bot, defs.get(bot.def));
+  tht.x = botLbl.center[0]; tht.y = botLbl.center[1];
+  const rel = WaffleDesignators.relayout(doc, defs, [tht.id]);
+  assert.ok(rel.moves.some(m => m.id === bot.id), "through-hole moved part triggers relayout of covered bottom-side designator");
+  WaffleDesignators.apply(doc, rel);
+  // Scaling check: relayout 400 moved parts out of 1200 parts
+  const bigItems = [];
+  for (let i = 0; i < 1200; i++) {
+    bigItems.push({id: "b" + i, kind: "part", def: "c", ref: "R" + (i + 1), x: -120 + (i % 40) * 6, y: -90 + Math.floor(i / 40) * 6, angle: 0, layer: "Top", pinNets: {}});
+  }
+  const bigDoc = {kind: "pcb", grid: 0.25, items: bigItems, outline: [[-130, -100], [130, -100], [130, 100], [-130, 100]]};
+  WaffleDesignators.apply(bigDoc, WaffleDesignators.plan(bigDoc, defs));
+  const movedIds = bigItems.slice(0, 400).map(i => i.id);
+  for (let i = 0; i < 400; i++) bigItems[i].x += 0.5;
+  const t0 = performance.now();
+  const rr = WaffleDesignators.relayout(bigDoc, defs, movedIds);
+  const dt = performance.now() - t0;
+  assert.ok(rr.stats.parts === 1200 && dt < 250, "spatial relayout of 400/1200 parts fast: " + dt.toFixed(1) + " ms");
+});
+
+test("WaffleLayoutTransplant.compareFootprints O(P) Procrustes certificate matches naive O(P^2) oracle", () => {
+  function naiveSwap(sp, tp) {
+    const sBy = new Map(sp.map(p => [String(p.number), p])), tBy = new Map(tp.map(p => [String(p.number), p]));
+    const nums = [...sBy.keys()];
+    for (let i = 0; i < nums.length; i++) for (let j = i + 1; j < nums.length; j++) {
+      const a1 = sBy.get(nums[i]), b1 = sBy.get(nums[j]), a2 = tBy.get(nums[i]), b2 = tBy.get(nums[j]);
+      if (Math.abs(Math.hypot(a1.x - b1.x, a1.y - b1.y) - Math.hypot(a2.x - b2.x, a2.y - b2.y)) > 0.35) return true;
+    }
+    return false;
+  }
+  const mkBga = (side, fn) => {
+    const pads = [];
+    for (let r = 0; r < side; r++) for (let c = 0; c < side; c++) {
+      const [x, y] = fn(c, r, side);
+      pads.push({number: String(r * side + c + 1), x, y, w: 0.4, h: 0.4, shape: "round", layer: "Top"});
+    }
+    return {id: "bga", footprint: {name: "BGA", pads, shapes: []}};
+  };
+  const base = mkBga(10, (c, r) => [c * 1.0, r * 1.0]);
+  // 1) Rotated 90 + translated -> exact match
+  const rot90 = mkBga(10, (c, r) => [-r * 1.0 + 5, c * 1.0 - 3]);
+  // 2) Mirrored across X -> exact match (rigid improper isometry)
+  const mirrored = mkBga(10, (c, r) => [-c * 1.0 + 2, r * 1.0 + 4]);
+  // 3) Subtle opposite jitter of 0.17 mm (max pairwise delta 0.34 <= 0.35) -> match
+  const jitterOk = mkBga(10, (c, r) => [c * 1.0 + (c === 0 && r === 0 ? -0.17 : c === 9 && r === 0 ? 0.17 : 0), r * 1.0]);
+  // 4) Opposite jitter of 0.19 mm (max pairwise delta 0.38 > 0.35) -> pinout_positions mismatch
+  const jitterBad = mkBga(10, (c, r) => [c * 1.0 + (c === 0 && r === 0 ? -0.19 : c === 9 && r === 0 ? 0.19 : 0), r * 1.0]);
+  // 5) Two adjacent pins swapped -> pinout_positions mismatch
+  const swapped = mkBga(10, (c, r) => {
+    if (r === 4 && c === 4) return [5.0, 4.0];
+    if (r === 4 && c === 5) return [4.0, 4.0];
+    return [c * 1.0, r * 1.0];
+  });
+  for (const [label, cand] of [["rot90", rot90], ["mirrored", mirrored], ["jitterOk", jitterOk], ["jitterBad", jitterBad], ["swapped", swapped]]) {
+    const expectedSwap = naiveSwap(base.footprint.pads, cand.footprint.pads);
+    const res = WaffleLayoutTransplant.compareFootprints(base, cand);
+    assert.equal(res.reasons.includes("pinout_positions"), expectedSwap, "compareFootprints parity for " + label);
+  }
+  // Scaling proof on 32x32 = 1024-ball BGA (matching & swapped)
+  const bigBase = mkBga(32, (c, r) => [c * 0.8, r * 0.8]);
+  const bigRot = mkBga(32, (c, r) => [-r * 0.8 + 10, c * 0.8 - 5]);
+  const t0 = performance.now();
+  const bigRes = WaffleLayoutTransplant.compareFootprints(bigBase, bigRot);
+  const dt = performance.now() - t0;
+  assert.equal(bigRes.match, true);
+  assert.ok(dt < 50, "1024-ball BGA compareFootprints O(P) fast: " + dt.toFixed(1) + " ms");
 });
 
 console.log(passed + " autorouter/placement algorithmic parity tests passed");

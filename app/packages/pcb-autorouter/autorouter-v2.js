@@ -324,19 +324,23 @@ globalThis.WaffleAutorouterV2 = (() => {
           if (Math.hypot(r.end[0] - f.to[0], r.end[1] - f.to[1]) < 1e-6) {
             s.click();
             const plan = s.commit({makeId: () => globalThis.Waffle.id()});
-            const mods = plan.modify || [], adds = plan.add || [];
-            if (mods.every(m => addById.has(m.id)) && !(plan.remove || []).some(id => !addById.has(id))) {
+            const mods = plan.modify || [], adds = plan.add || [], rems = plan.remove || [];
+            if (mods.every(m => addById.has(m.id)) && rems.every(id => addById.has(id))) {
               const modItems = mods.map(m => addById.get(m.id));
+              const remItems = rems.map(id => addById.get(id));
+              const addItems = adds.map(a => ({...a, net: f.net}));
               const saved = modItems.map(it => [it, it.points, it.x, it.y]);
+              for (const it of remItems) chk.drop(it.id);
               for (let i = 0; i < mods.length; i++) { const m = mods[i], it = modItems[i]; chk.drop(it.id); if (m.points) it.points = m.points; else { it.x = m.x; it.y = m.y; } chk.put(it); }
-              for (const a of adds) chk.put(a);
-              if (adds.every(it => chk.ok(it)) && modItems.every(it => chk.ok(it))) {
-                for (const a of adds) { const item = {...a, net: f.net}; out.add.push(item); addById.set(item.id, item); }
-                if (plan.remove?.length) { const gone = new Set(plan.remove); out.add = out.add.filter(i => !gone.has(i.id)); for (const id of gone) addById.delete(id); }
+              for (const it of addItems) chk.put(it);
+              if (addItems.every(it => chk.ok(it)) && modItems.every(it => chk.ok(it))) {
+                for (const it of addItems) { out.add.push(it); addById.set(it.id, it); }
+                if (rems.length) { const gone = new Set(rems); out.add = out.add.filter(i => !gone.has(i.id)); for (const id of gone) addById.delete(id); }
                 ok = true; done++;
               } else {
-                for (const a of adds) chk.drop(a.id);
+                for (const it of addItems) chk.drop(it.id);
                 for (const [it, pts, x, y] of saved) { chk.drop(it.id); if (pts) it.points = pts; else { it.x = x; it.y = y; } chk.put(it); }
+                for (const it of remItems) chk.put(it);
               }
             }
           }

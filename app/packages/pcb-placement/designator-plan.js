@@ -135,7 +135,6 @@ globalThis.WaffleDesignatorPlan = (() => {
     // Static obstacles.
     const T = [], S = [], OWN = [], BX = [], W = [];
     const add = (type, side, owner, b, weight = 0) => {
-      if (type === PAD && owner >= 0) (parts[owner].pads ||= []).push(b, side);
       T.push(type); S.push(side); OWN.push(owner); BX.push(b[0], b[1], b[2], b[3]); W.push(weight);
     };
     let maxPadMargin = 0;
@@ -191,14 +190,16 @@ globalThis.WaffleDesignatorPlan = (() => {
     const bounds = [extent[0] - pad, extent[1] - pad, extent[2] + pad, extent[3] + pad];
     const G = grid(bounds, cell, n);
     for (let k = 0; k < n; k++) G.insert(k, [B[4 * k], B[4 * k + 1], B[4 * k + 2], B[4 * k + 3]]);
-    // Inside/outside per grid cell without an outline edge: one point-in-polygon per cell.
+    // Inside/outside per grid cell without an outline edge: adjacent edge-free cells share one connected
+    // region of R^2 \ outline, so propagating from left/top reduces inRingAt calls from O(nx * ny) to O(runs).
     let cellState = null;
     if (outline) {
       cellState = new Uint8Array(G.nx * G.ny);
       for (let j = 0; j < G.ny; j++) for (let i = 0; i < G.nx; i++) {
-        const c = G.cells[j * G.nx + i];
+        const idx = j * G.nx + i, c = G.cells[idx];
         if (c && c.some(k => type[k] === EDGE)) continue;
-        cellState[j * G.nx + i] = insidePolygon(G.x0 + (i + .5) * cell, G.y0 + (j + .5) * cell, outline) ? 1 : 2;
+        cellState[idx] = (i > 0 && cellState[idx - 1]) || (j > 0 && cellState[idx - G.nx]) ||
+          (insidePolygon(G.x0 + (i + .5) * cell, G.y0 + (j + .5) * cell, outline) ? 1 : 2);
       }
     }
     const labelGrid = grid(bounds, Math.max(1, cell), parts.length);
@@ -424,18 +425,18 @@ globalThis.WaffleDesignatorPlan = (() => {
     }
     let kept = 0;
     if (relayoutIds) {
-      // Labels of other parts that the moved parts now cover are re-placed too.
-      const moved = E.parts.filter(r => r.target);
+      // Labels of other parts that the moved parts now cover are re-placed too, queried via the static grid E.G.
+      const moved = new Uint8Array(E.parts.length);
+      for (const r of E.parts) if (r.target) moved[r.index] = 1;
+      const {B, type, side, owner, G} = E;
       for (const [r, cur] of fixedBox) {
         if (!eligible(r)) continue;
-        const b = cur.box;
-        const hit = (q, side) => side & r.side && b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1];
-        for (const m of moved) {
-          if (hit(m.body, m.side)) { r.target = true; break; }
-          // Through-hole pads reach the other side too.
-          const pads = m.pads || [];
-          for (let k = 0; k < pads.length && !r.target; k += 2) if (hit(pads[k], pads[k + 1])) r.target = true;
-          if (r.target) break;
+        const b = cur.box, n = G.query(b[0], b[1], b[2], b[3]), out = G.out;
+        for (let q = 0; q < n; q++) {
+          const k = out[q], t = type[k], oIdx = owner[k];
+          if ((t !== BODY && t !== PAD) || oIdx < 0 || !moved[oIdx] || !(side[k] & r.side)) continue;
+          const j = 4 * k;
+          if (b[0] < B[j + 2] && b[2] > B[j] && b[1] < B[j + 3] && b[3] > B[j + 1]) { r.target = true; break; }
         }
         if (r.target) fixedBox.delete(r);
       }
@@ -505,9 +506,9 @@ globalThis.WaffleDesignatorPlan = (() => {
         const {best} = bestFor(E, u);
         if (best >= 0) { placeCand(E, u, best); shrunk.push(u.item.ref); } else again.push(u);
       }
-      const still = eject(again);
-      left = [...left.filter(u => !shrinking.includes(u)), ...still];
-      for (const u of again) if (!still.includes(u)) shrunk.push(u.item.ref);
+      const still = eject(again), shrinkSet = new Set(shrinking), stillSet = new Set(still);
+      left = [...left.filter(u => !shrinkSet.has(u)), ...still];
+      for (const u of again) if (!stillSet.has(u)) shrunk.push(u.item.ref);
     }
     // Plan.
     const moves = [], round = v => Math.round(v * 1e4) / 1e4 + 0;

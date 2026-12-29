@@ -60,7 +60,7 @@ globalThis.WaffleArrange = (() => {
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => A().world(p, origin));
     return bbox(pts);
   }
-  const worldBox = (item, fp) => { const b = partBox(item, fp); return [b[0] + item.x, b[1] + item.y, b[2] + item.x, b[3] + item.y]; };
+  const worldBox = (item, fp) => { const b = partBox(item, fp), x = +item.x || 0, y = +item.y || 0; return [b[0] + x, b[1] + y, b[2] + x, b[3] + y]; };
 
   function outlineOf(doc) { return Array.isArray(doc?.outline) && doc.outline.length >= 3 ? doc.outline.map(p => [+p[0], +p[1]]) : null; }
   function cutoutsOf(doc) {
@@ -92,8 +92,8 @@ globalThis.WaffleArrange = (() => {
     return out;
   }
 
-  // Exact cluster growth order via a binary max-heap on (quantized weight, area, -insertionOrder).
-  // Signal net weights are sums of 1/d for d in 1..11 (LCM = 27720), so distinct sums differ by >= 3.6e-5 >> 1e-12.
+  // Exact cluster growth order via a binary max-heap on (exact LCM-scaled weight, area, -insertionOrder).
+  // Signal net weights are sums of 1/d for d in 1..11 (LCM = 27720), so nw * 27720 is an exact integer.
   function orderClusters(rec, link, area) {
     const seen = new Set(), order = [];
     const byArea = [...rec].sort((a, b) => area(b) - area(a) || String(a.item.ref || "").localeCompare(String(b.item.ref || ""), "en", {numeric: true}) || a.n - b.n);
@@ -131,7 +131,7 @@ globalThis.WaffleArrange = (() => {
           if (!seq.has(m)) seq.set(m, nextSeq++);
           const nw = (gain.get(m) || 0) + w;
           gain.set(m, nw);
-          push({m, w: nw, q: Math.round(nw * 1e9), a: areas[m], s: seq.get(m)});
+          push({m, w: nw, q: Math.round(nw * 27720), a: areas[m], s: seq.get(m)});
         }
       };
       add(seed);
@@ -164,6 +164,7 @@ globalThis.WaffleArrange = (() => {
     }
     const tx = target[0] - r.w / 2, ty = target[1] - r.h / 2;
     const fi = (tx - region[0]) / step, fj = (ty - region[1]) / step;
+    if (!Number.isFinite(fi) || !Number.isFinite(fj)) return null;
     const ci = Math.max(0, Math.min(maxI, Math.round(fi))), cj = Math.max(0, Math.min(maxJ, Math.round(fj)));
     let ub = Infinity;
     const maxRad = Math.max(ci, maxI - ci, cj, maxJ - cj);

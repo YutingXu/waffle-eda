@@ -703,8 +703,8 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
     order.sort((a, b) => b.priority - a.priority || a.span - b.span || a.n - b.n);
     if (partner.size) {
       // pairs first, the follower right after its lead
-      const lead = order.filter(r => partner.get(r.n)?.follower !== undefined), followers = new Set(order.filter(r => partner.get(r.n)?.lead !== undefined));
-      const rest = order.filter(r => !followers.has(r) && !lead.includes(r));
+      const lead = order.filter(r => partner.get(r.n)?.follower !== undefined), leadSet = new Set(lead), followers = new Set(order.filter(r => partner.get(r.n)?.lead !== undefined));
+      const rest = order.filter(r => !followers.has(r) && !leadSet.has(r));
       order.length = 0;
       for (const r of lead) { order.push(r); const f = recs[partner.get(r.n).follower]; if (f) { order.push(f); followers.delete(f); } }
       order.push(...followers, ...rest);

@@ -110,12 +110,12 @@ globalThis.WaffleSupportPlace = (() => {
       const s = sch.get(baseLink(it.link)) || null, sdef = s ? defs.get(s.item.def) : (def.symbol ? def : defs.get(def.mirrorOf));
       const names = new Map();
       for (const p of sdef?.symbol?.pins || []) names.set(String(p.number), {name: String(p.name ?? ""), electrical: p.electrical});
-      const pads = [];
+      const pads = [], seenPad = new Set();
       for (const pad of fp.pads || []) {
         const n = String(pad.number ?? "");
-        if (!n || pad.thermalVia) continue;
+        if (!n || pad.thermalVia || seenPad.has(n)) continue;
+        seenPad.add(n);
         const net = it.pinNets && Object.prototype.hasOwnProperty.call(it.pinNets, n) ? it.pinNets[n] : (pad.net || "");
-        if (pads.some(q => q.number === n)) continue;
         pads.push({number: n, net, local: [pad.x, pad.y], w: pad.w, h: pad.h, at: A().world([pad.x, pad.y], it), name: names.get(n)?.name || n, electrical: names.get(n)?.electrical});
       }
       const ref = String(it.ref || ""), prefix = (ref.match(/^[A-Za-z_]+/) || [""])[0].toUpperCase();
@@ -176,8 +176,8 @@ globalThis.WaffleSupportPlace = (() => {
     const crystals = [];
     for (const r of M.parts.filter(r => r.type === "crystal" && !taken.has(r.id))) {
       const sig = r.pads.filter(p => p.net && !isGround(p.net) && !isPowerName(p.net));
-      const hitsIC = sig.map(p => (M.nets.get(p.net) || []).filter(e => e.part.type === "ic"));
-      const common = ics.filter(ic => hitsIC.every(l => l.some(e => e.part === ic)));
+      const hitsIC = sig.map(p => new Set((M.nets.get(p.net) || []).filter(e => e.part.type === "ic").map(e => e.part)));
+      const common = ics.filter(ic => hitsIC.every(s => s.has(ic)));
       if (sig.length < 2 || !common.length) continue;
       const ic = common.sort((a, b) => schDist(r, a) - schDist(r, b) || natural(a.ref, b.ref))[0];
       const pins = sig.map(p => (M.nets.get(p.net) || []).find(e => e.part === ic).pad);
@@ -368,14 +368,14 @@ globalThis.WaffleSupportPlace = (() => {
       }
     }
     // Keep-outs that stay put: the board's and those in the footprints that do not move (WafflePCBDraw.boardKeepouts,
-    // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodies.
+    // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodyIndex.
     const SP = globalThis.WaffleSpatial;
     const obsIndex = {Top: SP.create(obstacles.Top, b => b, 4), Bottom: SP.create(obstacles.Bottom, b => b, 4)};
     const obsRank = {Top: obstacles.Top.length, Bottom: obstacles.Bottom.length};
-    M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item));
-    M.bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
-    M.keepoutIndex = SP.create(M.keepouts, k => k.box, 4); M.keepoutRank = M.keepouts.length;
-    M.bodyIndex = SP.create(M.bodies, b => b.box, 4); M.bodyRank = M.bodies.length;
+    const keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item));
+    const bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
+    M.keepoutIndex = SP.create(keepouts, k => k.box, 4); M.keepoutRank = keepouts.length;
+    M.bodyIndex = SP.create(bodies, b => b.box, 4); M.bodyRank = bodies.length;
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
     roles.sort((a, b) => order[a.kind] - order[b.kind] || natural(a.target?.ref || "", b.target?.ref || "") || natural(a.target?.pin || "", b.target?.pin || "") ||
@@ -388,9 +388,8 @@ globalThis.WaffleSupportPlace = (() => {
       m.kind = r.kind; m.role = r; m.text = explain(r);
       m.far = m.distance != null && m.distance > P.maxDistance + 1e-6;
       moves.push(m); obsIndex[m.to.layer].insert(m.box, obsRank[m.to.layer]++); placed.set(r.id, m);
-      const body = {part, side: m.to.layer, box: m.box};
-      M.bodies.push(body); M.bodyIndex.insert(body, M.bodyRank++);
-      for (const k of carried(M, part, m.to.layer, m.to)) { M.keepouts.push(k); M.keepoutIndex.insert(k, M.keepoutRank++); }
+      M.bodyIndex.insert({part, side: m.to.layer, box: m.box}, M.bodyRank++);
+      for (const k of carried(M, part, m.to.layer, m.to)) M.keepoutIndex.insert(k, M.keepoutRank++);
     }
     const far = moves.filter(m => m.far);
     if (far.length) notes.push([far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than ", P.maxDistance, " from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + "."]);
@@ -406,6 +405,8 @@ globalThis.WaffleSupportPlace = (() => {
     const pads = localPads(part, side).map(p => ({...p, at: A().world(p.local, it)}));
     return {...part, item: it, side, pads, box: m.box};
   }
+  const OFFSETS = [0];
+  for (let s = 0.25; s <= 8.0001; s += 0.25) OFFSETS.push(r4(s), r4(-s));
   function place(M, part, r, obstacles, P, placed, outline) {
     const t = posed(M.byId.get(r.target.id), placed.get(r.target.id));
     if (!t) return null;
@@ -435,10 +436,8 @@ globalThis.WaffleSupportPlace = (() => {
     const pinsFor = r.kind === "crystal" ? (r.pins || []).map(n => t.pads.find(p => p.number === n)).filter(Boolean) : null;
     for (const angle of angles) {
       const lb = rotBox(box0, angle), np = A().rotate(nearPad.local, angle);
-      const offsets = [0];
-      for (let s = 0.25; s <= 8.0001; s += 0.25) offsets.push(r4(s), r4(-s));
       for (let row = 0; row < 6; row++) {
-        for (const t2 of offsets) {
+        for (const t2 of OFFSETS) {
           let x, y;
           if (side !== t.side) {
             // Under the pin: the near pad right below the target pad, the part extending inward.
@@ -469,7 +468,7 @@ globalThis.WaffleSupportPlace = (() => {
       if (obs.query([box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap]).some(o => hits(box, o, gap))) continue;
       if (inOutline && !boxInside(outline, box)) continue;
       if (keptOut(M, part, side, box, c)) continue;
-      const it = part.item, angle = side === part.side ? c.angle : c.angle;
+      const it = part.item, angle = c.angle;
       let via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
       if (via && viaKeptOut(M, via)) via = null;
       return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: c.x, y: c.y, angle, layer: side},

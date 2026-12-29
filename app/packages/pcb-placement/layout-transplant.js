@@ -794,8 +794,9 @@ globalThis.WaffleLayoutTransplant = (() => {
     const localRules = extractLocalRules(project, doc, blockNets, blockRefs, stackup);
     const schematic = o.include_schematic ? extractSchematicSubcircuit(project, doc, pickedParts, defs) : null;
 
+    const libById = new Map(libOut.map(d => [d.id, d]));
     const componentsSummary = itemsOut.filter(i => i.kind === "part").map(p => {
-      const d = libOut.find(x => x.id === p.def), fp = Waffle.resolveFootprint(d, p);
+      const d = libById.get(p.def), fp = Waffle.placedFootprint(libById, p);
       return {
         ref: p.ref,
         value: p.value || "",
@@ -1125,8 +1126,14 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const IP = globalThis.WaffleImpedancePlan;
     if (targetStack && specList.length) {
+      const tracksByNet = new Map();
+      for (const t of plan.transplantedTracks) {
+        let l = tracksByNet.get(t.net);
+        if (!l) tracksByNet.set(t.net, l = []);
+        l.push(t);
+      }
       for (const entry of specList) {
-        const netTracks = plan.transplantedTracks.filter(t => t.net === entry.net);
+        const netTracks = tracksByNet.get(entry.net) || [];
         const byLayer = new Map();
         for (const t of netTracks) {
           if (!byLayer.has(t.targetLayer)) byLayer.set(t.targetLayer, t);
@@ -1417,6 +1424,51 @@ globalThis.WaffleLayoutTransplant = (() => {
     return normalizeBlock(raw);
   }
 
+  // Exact O(P) rigid-alignment certificate for pairwise inter-pin distance parity (tolerance 0.35 mm):
+  // by the triangle inequality, |d(a_i,a_j) - d(b_i,b_j)| <= err[i] + err[j], so 2*maxErr <= 0.35 certifies
+  // zero swaps without an O(P^2) scan; otherwise only pairs with err[i] + err[j] > 0.35 need exact checking.
+  function hasPinoutSwap(sByNum, tByNum, nums) {
+    const n = nums.length, a = new Array(n), b = new Array(n);
+    let cx1 = 0, cy1 = 0, cx2 = 0, cy2 = 0;
+    for (let i = 0; i < n; i++) {
+      a[i] = sByNum.get(nums[i]); b[i] = tByNum.get(nums[i]);
+      cx1 += a[i].x; cy1 += a[i].y; cx2 += b[i].x; cy2 += b[i].y;
+    }
+    cx1 /= n; cy1 /= n; cx2 /= n; cy2 /= n;
+    let bestMax = Infinity, bestErr = null, worstIdx = 0;
+    for (const mirror of [1, -1]) {
+      let cc = 0, ss = 0;
+      for (let i = 0; i < n; i++) {
+        const dx1 = a[i].x - cx1, dy1 = mirror * (a[i].y - cy1), dx2 = b[i].x - cx2, dy2 = b[i].y - cy2;
+        cc += dx1 * dx2 + dy1 * dy2; ss += dx1 * dy2 - dy1 * dx2;
+      }
+      const norm = Math.hypot(cc, ss), c = norm > 1e-12 ? cc / norm : 1, s = norm > 1e-12 ? ss / norm : 0;
+      const err = new Float64Array(n);
+      let maxE = 0, wIdx = 0;
+      for (let i = 0; i < n; i++) {
+        const dx1 = a[i].x - cx1, dy1 = mirror * (a[i].y - cy1);
+        const e = Math.hypot(c * dx1 - s * dy1 - (b[i].x - cx2), s * dx1 + c * dy1 - (b[i].y - cy2));
+        err[i] = e;
+        if (e > maxE) { maxE = e; wIdx = i; }
+      }
+      if (maxE < bestMax) { bestMax = maxE; bestErr = err; worstIdx = wIdx; }
+    }
+    const tol = 0.35, guard = tol - 1e-9;
+    if (2 * bestMax <= guard) return false;
+    const differs = (i, j) => Math.abs(Math.hypot(a[i].x - a[j].x, a[i].y - a[j].y) - Math.hypot(b[i].x - b[j].x, b[i].y - b[j].y)) > tol;
+    for (let j = 0; j < n; j++) if (j !== worstIdx && bestErr[worstIdx] + bestErr[j] > guard && differs(worstIdx, j)) return true;
+    const cand = [];
+    for (let i = 0; i < n; i++) if (i !== worstIdx && bestErr[i] + bestMax > guard) cand.push(i);
+    for (let p = 0; p < cand.length; p++) {
+      const i = cand[p], ei = bestErr[i];
+      for (let q = p + 1; q < cand.length; q++) {
+        const j = cand[q];
+        if (ei + bestErr[j] > guard && differs(i, j)) return true;
+      }
+    }
+    return false;
+  }
+
   function compareFootprints(srcDef, targetDef, srcPart = null, targetPart = null) {
     // Either definition may come from a block outside the library: ask the owner with that one definition.
     const cleanPads = (def, part) => (A().placedFootprint({[def?.id]: def}, {...part, def: def?.id})?.pads || []).filter(p => !p.thermalVia);
@@ -1455,18 +1507,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       // Check pairwise inter-pin distances for matching pin numbers (invariant to rigid rotation/translation/flip) to catch swapped pinouts!
       const sByNum = new Map(sp.map(p => [String(p.number), p]));
       const tByNum = new Map(tp.map(p => [String(p.number), p]));
-      const nums = [...sNums];
-      let pinoutSwap = false;
-      for (let i = 0; i < nums.length && !pinoutSwap; i++) {
-        for (let j = i + 1; j < nums.length; j++) {
-          const a1 = sByNum.get(nums[i]), b1 = sByNum.get(nums[j]);
-          const a2 = tByNum.get(nums[i]), b2 = tByNum.get(nums[j]);
-          const d1 = Math.hypot(a1.x - b1.x, a1.y - b1.y);
-          const d2 = Math.hypot(a2.x - b2.x, a2.y - b2.y);
-          if (Math.abs(d1 - d2) > 0.35) { pinoutSwap = true; break; }
-        }
-      }
-      if (pinoutSwap) reasons.push("pinout_positions");
+      if (hasPinoutSwap(sByNum, tByNum, [...sNums])) reasons.push("pinout_positions");
     }
     return {
       match: reasons.length === 0,
@@ -1824,12 +1865,14 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
       const usedPairNames = new Set((book.diffPairs || []).map(x => String(x?.name || "").toLowerCase()));
       const usedPairNets = new Set((book.diffPairs || []).flatMap(x => [x?.positive, x?.negative]).filter(Boolean));
+      const existingPairByKey = new Map((book.diffPairs || []).map(x => [x.positive + "\u0000" + x.negative, x]));
       const pairNameMap = new Map();
       for (const dp of block.rules.diffPairs || []) {
         const pos = resolveNet(dp.positive), neg = resolveNet(dp.negative);
         if (!pos || !neg || pos === neg) continue;
         book.diffPairs ||= [];
-        const existingPair = book.diffPairs.find(x => x.positive === pos && x.negative === neg);
+        const pairKey = pos + "\u0000" + neg;
+        const existingPair = existingPairByKey.get(pairKey);
         if (existingPair) {
           if (dp.name) pairNameMap.set(dp.name, existingPair.name);
           continue;
@@ -1841,7 +1884,9 @@ globalThis.WaffleLayoutTransplant = (() => {
         usedPairNames.add(name.toLowerCase());
         usedPairNets.add(pos);
         usedPairNets.add(neg);
-        book.diffPairs.push({name, positive: pos, negative: neg});
+        const createdPair = {name, positive: pos, negative: neg};
+        book.diffPairs.push(createdPair);
+        existingPairByKey.set(pairKey, createdPair);
         if (dp.name) pairNameMap.set(dp.name, name);
         added++;
       }
