@@ -751,7 +751,7 @@ globalThis.WaffleODB = (() => {
           const fromOuterLayer=back==="top" ? firstRemoved===0 && stop===lastRemoved+1 :
             lastRemoved===outerBottom && stop===firstRemoved-1;
           if (stop<0 || !fromOuterLayer || slots || !Number.isFinite(hit.stub) || hit.stub<0)
-            throw Error("ODB++ cannot resolve the "+back+" backdrill to "+hit.stop+" on "+fm.doc.name+".");
+            throw Error("ODB++ cannot resolve the "+back+" back-drill to "+hit.stop+" on "+fm.doc.name+".");
           [start,end]=back==="top" ? [start,stop] : [stop,end];
         }
         if (start<0 || end>outerBottom || start>end || (start===end && !group.region && outerBottom>0))

@@ -8,7 +8,6 @@
 .submenu.open > .menu-items {display:block}
 .submenu.open > .submenu-trigger {background:var(--selection);color:var(--selection-ink)}
 .appbar .work-menu:nth-last-child(-n+3) .submenu > .menu-items,.submenu.flip > .menu-items {left:auto;right:calc(100% - 2px)}
-.menu-items [data-slot] {display:none}
 /* Context menu: a header naming the object, and nested submenus. */
 .nav-menu-portal {display:contents}
 .nav-menu .nav-menu-head {padding:4px 8px 4px;font-size:var(--fs-11);line-height:round(up,calc(var(--fs-11) * var(--lh)),1px);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

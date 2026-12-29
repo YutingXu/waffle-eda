@@ -693,7 +693,7 @@ COVERAGE.update({"escape-done": I(CURSOR), "escape-cancel": I(CURSOR), "command-
                  **{"doc-tab-%d" % n: I(NAV) for n in range(1, 10)}})
 COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts)."),
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
-                 "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
+                 "reopen-document": I(NAV), "focus-projects": I(VIEW),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
 # Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/packages/slides-views/views-panel.js). The panel runs the optional
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
