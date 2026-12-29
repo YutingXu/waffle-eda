@@ -1057,47 +1057,166 @@ globalThis.WafflePCBPours=(()=>{
     }
     return {inside,band,edges,lists};
   }
+  // Arc runs grouped per ring as flat sorted tuples [first, last, cx, cy, ...] (last wins on duplicate first).
+  // Reads directly from held copper runs without materialising region.arcs into a JS array.
+  function arcRunsOf(region, ringCount) {
+    const held = heldField(region, "arcs");
+    if (held && !held.arcs) return null;
+    const plain = held ? null : region.arcs;
+    if (!held && (!plain || plain.length < 5)) return null;
+    let runs = null;
+    const add = (ring, first, last, x, y) => {
+      if (ring < 0 || ring >= ringCount || !Number.isInteger(ring) || !Number.isInteger(first) || !Number.isInteger(last) ||
+          first < 0 || last - first < 2 || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!runs) runs = new Array(ringCount);
+      let m = runs[ring];
+      if (!m) { runs[ring] = [first, last, x, y]; return; }
+      const n = m.length, prev = m[n - 4];
+      if (first > prev) { m.push(first, last, x, y); return; }
+      if (first === prev) { m[n - 3] = last; m[n - 2] = x; m[n - 1] = y; return; }
+      let pos = n - 4;
+      while (pos > 0 && m[pos - 4] > first) pos -= 4;
+      if (pos > 0 && m[pos - 4] === first) { m[pos - 3] = last; m[pos - 2] = x; m[pos - 1] = y; return; }
+      m.splice(pos, 0, first, last, x, y);
+    };
+    if (held) {
+      let base = 0;
+      for (let r = 0; r < held.runs.length; r++) {
+        const run = held.runs[r], a = run.arcs;
+        if (a) for (let j = 0; j + 4 < a.length; j += 5) add(a[j] + base, a[j + 1], a[j + 2], a[j + 3], a[j + 4]);
+        base += run.n;
+      }
+    } else {
+      for (let j = 0; j + 4 < plain.length; j += 5) add(plain[j], plain[j + 1], plain[j + 2], plain[j + 3], plain[j + 4]);
+    }
+    return runs;
+  }
+  const RAD = Math.PI / 180;
   // The solver's accepted arc runs belong to stored copper, independently of its
   // rendering LOD. Read them in model millimetres before any fabrication quantization.
   function contourEdges(region, rings = contours(region)) {
-    const arcs = region.arcs, runs = new Map();
-    for (let j = 0; arcs && j + 4 < arcs.length; j += 5) {
-      const [ring, first, last, x, y] = arcs.slice(j, j + 5);
-      if (!Number.isInteger(ring) || !Number.isInteger(first) || !Number.isInteger(last) ||
-          first < 0 || last - first < 2 || !Number.isFinite(x) || !Number.isFinite(y)) continue;
-      if (!runs.has(ring)) runs.set(ring, new Map());
-      runs.get(ring).set(first, {last, x, y});
-    }
-    return rings.map((ring, ri) => {
-      const length = ring.length / 2, edges = [], at = index => [ring[2 * (index % length)], ring[2 * (index % length) + 1]];
-      const marks = runs.get(ri);
+    const runs = arcRunsOf(region, rings.length);
+    const out = new Array(rings.length);
+    for (let ri = 0; ri < rings.length; ri++) {
+      const ring = rings[ri], length = ring.length >> 1, marks = runs ? runs[ri] : null;
+      if (!marks) {
+        const edges = new Array(length);
+        for (let i = 0; i < length; i++) {
+          const i2 = i << 1, j2 = i + 1 < length ? i2 + 2 : 0;
+          edges[i] = {kind: "line", a: [ring[i2], ring[i2 + 1]], b: [ring[j2], ring[j2 + 1]]};
+        }
+        out[ri] = edges;
+        continue;
+      }
+      const edges = [], mlen = marks.length;
+      let m = 0;
       for (let i = 0; i < length;) {
-        const a = at(i), mark = marks?.get(i);
-        if (mark && mark.last <= length) {
-          const b = at(mark.last), dx = b[0] - a[0], dy = b[1] - a[1], width = Math.hypot(dx, dy);
+        while (m < mlen && marks[m] < i) m += 4;
+        const i2 = i << 1, ax = ring[i2], ay = ring[i2 + 1];
+        if (m < mlen && marks[m] === i) {
+          const last = marks[m + 1];
+          if (last <= length) {
+            const b2 = last === length ? 0 : last << 1, bx = ring[b2], by = ring[b2 + 1];
+            const dx = bx - ax, dy = by - ay, width = Math.hypot(dx, dy);
+            if (width > 0) {
+              // The stored centre is rounded to a nanometre. Its projection onto
+              // the bisector preserves the authored endpoints without loose joins.
+              const mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -dy / width, ny = dx / width;
+              const offset = (marks[m + 2] - mx) * nx + (marks[m + 3] - my) * ny;
+              const cx = mx + offset * nx, cy = my + offset * ny;
+              const radius = Math.hypot(ax - cx, ay - cy);
+              const start = Math.atan2(cy - ay, ax - cx) * 180 / Math.PI;
+              const end = Math.atan2(cy - by, bx - cx) * 180 / Math.PI;
+              const mi2 = ((i + last) >> 1) << 1;
+              const mid = Math.atan2(cy - ring[mi2 + 1], ring[mi2] - cx) * 180 / Math.PI;
+              const forward = (end - start + 360) % 360;
+              const sweep = ((mid - start + 360) % 360) <= forward ? forward : forward - 360;
+              if (sweep && Math.abs(sweep) < 360) {
+                edges.push({kind: "arc", center: [cx, cy], radius, start, sweep});
+                i = last;
+                continue;
+              }
+            }
+          }
+        }
+        const j2 = i + 1 < length ? i2 + 2 : 0;
+        edges.push({kind: "line", a: [ax, ay], b: [ring[j2], ring[j2 + 1]]});
+        i++;
+      }
+      out[ri] = edges;
+    }
+    return out;
+  }
+  // Stored rings with their true arcs sampled to chord tolerance `tol` (mm), straight into Float64Arrays
+  // without materialising edge objects. Rings without valid arcs keep their original Float64Array.
+  function* contourRingsSteps(region, tol, rings = contours(region), due = null) {
+    const runs = arcRunsOf(region, rings.length);
+    if (!runs) return rings;
+    const out = rings.slice();
+    let buf = new Float64Array(64);
+    for (let ri = 0; ri < rings.length; ri++) {
+      if (due && (ri & 127) === 127 && due()) yield;
+      const marks = runs[ri];
+      if (!marks) continue;
+      const ring = rings[ri], length = ring.length >> 1, mlen = marks.length;
+      let m = 0, pts = 0, ac = 0;
+      for (let i = 0; i < length;) {
+        while (m < mlen && marks[m] < i) m += 4;
+        if (m >= mlen) { pts += length - i; break; }
+        if (marks[m] > i) { const next = marks[m] < length ? marks[m] : length; pts += next - i; i = next; continue; }
+        const last = marks[m + 1];
+        if (last <= length) {
+          const i2 = i << 1, ax = ring[i2], ay = ring[i2 + 1];
+          const b2 = last === length ? 0 : last << 1, bx = ring[b2], by = ring[b2 + 1];
+          const dx = bx - ax, dy = by - ay, width = Math.hypot(dx, dy);
           if (width > 0) {
-            // The stored centre is rounded to a nanometre. Its projection onto
-            // the bisector preserves the authored endpoints without loose joins.
-            const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, nx = -dy / width, ny = dx / width;
-            const offset = (mark.x - mx) * nx + (mark.y - my) * ny;
-            const center = [mx + offset * nx, my + offset * ny];
-            const param = p => Math.atan2(center[1] - p[1], p[0] - center[0]) * 180 / Math.PI;
-            const radius = Math.hypot(a[0] - center[0], a[1] - center[1]);
-            const start = param(a), end = param(b), mid = param(at(Math.floor((i + mark.last) / 2)));
-            const rise = v => (v - start + 360) % 360;
-            const forward = rise(end), sweep = rise(mid) <= forward ? forward : forward - 360;
+            const mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -dy / width, ny = dx / width;
+            const offset = (marks[m + 2] - mx) * nx + (marks[m + 3] - my) * ny;
+            const cx = mx + offset * nx, cy = my + offset * ny;
+            const radius = Math.hypot(ax - cx, ay - cy);
+            const start = Math.atan2(cy - ay, ax - cx) * 180 / Math.PI;
+            const end = Math.atan2(cy - by, bx - cx) * 180 / Math.PI;
+            const mi2 = ((i + last) >> 1) << 1;
+            const mid = Math.atan2(cy - ring[mi2 + 1], ring[mi2] - cx) * 180 / Math.PI;
+            const forward = (end - start + 360) % 360;
+            const sweep = ((mid - start + 360) % 360) <= forward ? forward : forward - 360;
             if (sweep && Math.abs(sweep) < 360) {
-              edges.push({kind: "arc", center, radius, start, sweep});
-              i = mark.last;
+              const sw = sweep * RAD;
+              const step = radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / radius)) : Math.PI / 2;
+              const segs = radius > 0 ? Math.max(1, Math.min(256, Math.ceil(Math.abs(sw) / Math.max(step, 1e-3)))) : 1;
+              const o = ac * 8;
+              if (o + 8 > buf.length) { const next = new Float64Array(buf.length * 2); next.set(buf); buf = next; }
+              buf[o] = i; buf[o + 1] = last; buf[o + 2] = cx; buf[o + 3] = cy;
+              buf[o + 4] = radius; buf[o + 5] = start * RAD; buf[o + 6] = sw; buf[o + 7] = segs;
+              ac++; pts += segs; i = last;
               continue;
             }
           }
         }
-        edges.push({kind: "line", a, b: at(i + 1)});
-        i++;
+        pts++; i++;
       }
-      return edges;
-    });
+      if (!ac) continue;
+      const dst = new Float64Array(pts << 1);
+      let k = 0, pos = 0;
+      for (let a = 0; a < ac; a++) {
+        const o = a * 8, ai = buf[o], last = buf[o + 1];
+        if (ai > pos) { dst.set(ring.subarray(pos << 1, ai << 1), k); k += (ai - pos) << 1; }
+        const cx = buf[o + 2], cy = buf[o + 3], r = buf[o + 4], a0 = buf[o + 5], sw = buf[o + 6], segs = buf[o + 7];
+        for (let j = 0; j < segs; j++) {
+          const ang = a0 + sw * (j / segs);
+          dst[k++] = cx + r * Math.cos(ang); dst[k++] = cy - r * Math.sin(ang);
+        }
+        pos = last;
+      }
+      if (pos < length) dst.set(ring.subarray(pos << 1), k);
+      out[ri] = dst;
+    }
+    return out;
+  }
+  function contourRings(region, tol, rings = contours(region)) {
+    const g = contourRingsSteps(region, tol, rings, null);
+    let r = g.next(); while (!r.done) r = g.next();
+    return r.value;
   }
   function contourSegments(region, rings) {
     return contourEdges(region, rings).map(edges => edges.map(g => g.kind === "line" ? g : {
@@ -1232,7 +1351,7 @@ globalThis.WafflePCBPours=(()=>{
   // Where a pour comes in the order they are filled, and every pour of a board in it, shelved ones too.
   const pourIndexOf=p=>Number.isFinite(+p.pourIndex)?+p.pourIndex:Number.isFinite(+p.priority)?+p.priority:0;
   const pourOrder=doc=>globalThis.WafflePackedBoard.ofKind(doc.items||[],"polygon").filter(i=>!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
-  const api={regionFromBytes,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,warm,release,region,regionLike,regionAgain,copperChange,pourIndexOf,pourOrder,
+  const api={regionFromBytes,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,contourRings,contourRingsSteps,nativeContours,warm,release,region,regionLike,regionAgain,copperChange,pourIndexOf,pourOrder,
     table,runsOf,ringBoxes,eachRing,holdsAny,cached,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,
     runEntries,ringsOf,sameGeometry,verticesOf,listCopy,unedited,forEachCachedRun,onRunDrop,onRelease,setWarm,setPainter,painter,setProjectProvider,setSourceScopeProvider,setDisplaySlot,displaySlot,setPaintStats,

@@ -371,13 +371,86 @@ globalThis.Waffle = (() => {
   })();
   const rad = a => a * Math.PI / 180;
   function rotate(p, a) {
-    const c = Math.cos(rad(a)), s = Math.sin(rad(a));
-    return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
+    const x = p[0], y = p[1];
+    if (a === 0) return [x, y];
+    if (a % 90 === 0) {
+      const q = ((a / 90) % 4 + 4) & 3;
+      if (q === 0) return [x, y];
+      if (q === 1) return [-y, x];
+      if (q === 2) return [-x, -y];
+      return [y, -x];
+    }
+    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r);
+    return [x * c - y * s, x * s + y * c];
   }
   function world(p, item) {
     // A mirrored schematic part (part.mirror, sch-place.js) flips its local X before rotating.
-    const q = rotate(item.mirror ? [-p[0], p[1]] : p, item.angle || 0);
-    return [q[0] + item.x, q[1] + item.y];
+    const x = item.mirror ? -p[0] : p[0], y = p[1], ix = item.x, iy = item.y, a = item.angle || 0;
+    if (!a) return [x + ix, y + iy];
+    if (a % 90 === 0) {
+      const q = ((a / 90) % 4 + 4) & 3;
+      if (q === 0) return [x + ix, y + iy];
+      if (q === 1) return [-y + ix, x + iy];
+      if (q === 2) return [-x + ix, -y + iy];
+      return [y + ix, -x + iy];
+    }
+    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r);
+    return [x * c - y * s + ix, x * s + y * c + iy];
+  }
+  function pushPadCorners(pts, px, py, w, h, angle, mirror) {
+    const hw = w / 2, hh = h / 2, mx = mirror ? -hw : hw;
+    if (!angle) {
+      pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]);
+      return pts;
+    }
+    if (angle % 90 === 0) {
+      const q = ((angle / 90) % 4 + 4) & 3;
+      if (q === 0) pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]);
+      else if (q === 1) pts.push([hh + px, -mx + py], [hh + px, mx + py], [-hh + px, mx + py], [-hh + px, -mx + py]);
+      else if (q === 2) pts.push([mx + px, hh + py], [-mx + px, hh + py], [-mx + px, -hh + py], [mx + px, -hh + py]);
+      else pts.push([-hh + px, mx + py], [-hh + px, -mx + py], [hh + px, -mx + py], [hh + px, mx + py]);
+      return pts;
+    }
+    const r = angle * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r);
+    const dx = mx * c, dy = mx * s, ex = hh * s, ey = hh * c;
+    pts.push(
+      [-dx + ex + px, -dy - ey + py],
+      [dx + ex + px, dy - ey + py],
+      [dx - ex + px, dy + ey + py],
+      [-dx - ex + px, -dy + ey + py]
+    );
+    return pts;
+  }
+  function transformPointsInPlace(pts, item) {
+    const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = pts.length;
+    if (!a) {
+      if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, p[1] + iy]; }
+      else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, p[1] + iy]; }
+      return pts;
+    }
+    if (a % 90 === 0) {
+      const q = ((a / 90) % 4 + 4) & 3;
+      if (q === 0) {
+        if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, p[1] + iy]; }
+        else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, p[1] + iy]; }
+      } else if (q === 1) {
+        if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, -p[0] + iy]; }
+        else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, p[0] + iy]; }
+      } else if (q === 2) {
+        if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, -p[1] + iy]; }
+        else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, -p[1] + iy]; }
+      } else {
+        if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, p[0] + iy]; }
+        else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, -p[0] + iy]; }
+      }
+      return pts;
+    }
+    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    for (let k = 0; k < n; k++) {
+      const p = pts[k], x = p[0], y = p[1];
+      pts[k] = [x * mc - y * s + ix, x * ms + y * c + iy];
+    }
+    return pts;
   }
   function placement(item, paint=false) {
     const angle=rad(item.angle||0),c=Math.cos(angle),s=Math.sin(angle);
@@ -1654,7 +1727,27 @@ globalThis.Waffle = (() => {
   }
   function pins(item, def, kind) {
     const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def);
-    return (g?.pins || g?.pads || []).map(p => ({...p,at:world([p.x,p.y],item)}));
+    const list = g?.pins || g?.pads;
+    if (!list?.length) return [];
+    const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = list.length, out = new Array(n);
+    if (!a || (a % 90 === 0 && (((a / 90) % 4 + 4) & 3) === 0)) {
+      for (let k = 0; k < n; k++) { const p = list[k]; out[k] = {...p, at: [(mirror ? -p.x : p.x) + ix, p.y + iy]}; }
+      return out;
+    }
+    if (a % 90 === 0) {
+      const q = ((a / 90) % 4 + 4) & 3;
+      for (let k = 0; k < n; k++) {
+        const p = list[k], x = mirror ? -p.x : p.x, y = p.y;
+        out[k] = {...p, at: q === 1 ? [-y + ix, x + iy] : q === 2 ? [-x + ix, -y + iy] : [y + ix, -x + iy]};
+      }
+      return out;
+    }
+    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    for (let k = 0; k < n; k++) {
+      const p = list[k];
+      out[k] = {...p, at: [p.x * mc - p.y * s + ix, p.x * ms + p.y * c + iy]};
+    }
+    return out;
   }
   function terminalId(owner, pin, number, occurrence) {
     return owner + "/" + (pin.id || number + (occurrence ? "/" + occurrence : ""));
@@ -1669,44 +1762,94 @@ globalThis.Waffle = (() => {
   }
   function symbolPoints(g) {
     const pts = [];
-    for (const s of g?.shapes || []) {
-      if (s.points) pts.push(...s.points);
-      else if (s.kind === "circle") pts.push([s.x-s.r,s.y-s.r],[s.x+s.r,s.y+s.r]);
-      else pts.push([s.x,s.y]);
+    if (!g) return pts;
+    const shapes = g.shapes;
+    if (shapes) {
+      for (let i = 0; i < shapes.length; i++) {
+        const s = shapes[i];
+        if (s.points) {
+          const sp = s.points;
+          for (let j = 0; j < sp.length; j++) pts.push(sp[j]);
+        } else if (s.kind === "circle") pts.push([s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]);
+        else pts.push([s.x, s.y]);
+      }
     }
-    for (const p of g?.pads || []) {
-      for (const corner of [[-1,-1],[1,-1],[1,1],[-1,1]]) pts.push(world([corner[0]*p.w/2,corner[1]*p.h/2],p));
+    const pads = g.pads;
+    if (pads) {
+      for (let i = 0; i < pads.length; i++) {
+        const p = pads[i];
+        pushPadCorners(pts, p.x, p.y, p.w, p.h, p.angle || 0, !!p.mirror);
+      }
     }
-    for (const p of g?.pins || []) pts.push([p.x,p.y]);
+    const gPins = g.pins;
+    if (gPins) {
+      for (let i = 0; i < gPins.length; i++) {
+        const p = gPins[i];
+        pts.push([p.x, p.y]);
+      }
+    }
     return pts;
   }
   function itemPoints(item, def, kind) {
     if (item.dimension) { const pd = Host.get("pcbDraw"); if (pd) return pd.dimensionPoints(item); }
     if (item.points) return item.points;
     if (item.kind === "part") {
-      const pts = symbolPoints(gate(geometries(def,kind,item),item,kind==="pcb"?1:def));
-      if (pts.length) return pts.map(p=>world(p,item));
+      const pts = symbolPoints(gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def));
+      if (pts.length) return transformPointsInPlace(pts, item);
     }
-    if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...globalThis.WafflePackedBoard.plain(item),w:item.w||item.diameter,h:item.h||item.diameter}]});
+    if (item.kind === "pad" || item.kind === "via") {
+      return pushPadCorners([], item.x, item.y, item.w || item.diameter, item.h || item.diameter, item.angle || 0, !!item.mirror);
+    }
     if (Sem.KINDS.has(item.kind)) { const so = Host.get("schObjects"); if (so) { const b=so.box(item); return [[b[0],b[1]],[b[2],b[3]]]; } }
     return [[item.x,item.y]];
   }
   function bounds(points) {
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-    for (const [x,y] of points) {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y);
+    if (Array.isArray(points)) {
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i], x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
+    } else {
+      for (const p of points) {
+        const x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
     }
     return x0===Infinity ? null : [x0,y0,x1,y1];
   }
   function docBounds(doc, definitions) {
-    const extents=[];
-    if (doc.outline?.length) extents.push(...doc.outline);
-    for (const item of doc.items) {
-      const b = bounds(itemPoints(item, definitions.get(item.def), doc.kind));
-      if (b) extents.push([b[0],b[1]],[b[2],b[3]]);
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    const outline = doc.outline;
+    if (outline?.length) {
+      for (let i = 0; i < outline.length; i++) {
+        const p = outline[i], x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
     }
-    return bounds(extents) || [-24,-16,24,16];
+    const items = doc.items;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i], b = bounds(itemPoints(item, definitions.get(item.def), doc.kind));
+      if (b) {
+        if (b[0] < x0) x0 = b[0];
+        if (b[1] < y0) y0 = b[1];
+        if (b[2] > x1) x1 = b[2];
+        if (b[3] > y1) y1 = b[3];
+      }
+    }
+    return x0===Infinity ? [-24,-16,24,16] : [x0,y0,x1,y1];
   }
   const naturalCmp = typeof Intl !== "undefined" && Intl.Collator
     ? new Intl.Collator("en", {numeric:true, sensitivity:"base"}).compare

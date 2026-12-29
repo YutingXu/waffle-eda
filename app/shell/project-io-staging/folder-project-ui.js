@@ -30,6 +30,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     try {return apply();}
     finally {atomicWork.delete(session);}
   }
+  // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
+  // way), so document snapshots hold the board's regions by reference: a JSON copy would keep a second copy of all
+  // poured copper and join every region's copper as text. The message to the worker copies them when sent.
+  const cloneDoc = (doc, omitItems) => fields(doc, (k, v) => omitItems && k === "items" ? undefined :
+    k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
   function ownerChanges(records, dir, project) {
     const out = new Map();
     const get = (id, kind) => {
@@ -44,11 +49,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
-      // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
-      // poured copper and join every region's copper as text. The message to the worker copies them when sent.
-      change.settings = fields(doc, (k, v) => k === "items" ? undefined :
-        k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
+      change.settings = cloneDoc(doc, true);
       change.name = doc.name;
     }
     function step(r) {
@@ -57,7 +58,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (n.t === "l" && r.t === "s") {
         const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
         for (const [, d] of removed) if (d?.id) get(d.id, d.kind).deleted = true;
-        for (const [, d] of inserted) if (d?.id) Object.assign(get(d.id, d.kind), {deleted: false, owner: clone(d), name: d.name});
+        for (const [, d] of inserted) if (d?.id) Object.assign(get(d.id, d.kind), {deleted: false, owner: cloneDoc(d, false), name: d.name});
         return;
       }
       if (doc) {
@@ -315,6 +316,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library}, !external);
       return owner;
     }
+    const preparedOwners = new WeakSet();
     function prepareOwner(owner) {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
@@ -322,6 +324,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const follows = session && WaffleLazy.forContent(session.project,{documents:[owner]});
       if (owner.kind !== "pcb") return follows;
       // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
+      preparedOwners.add(owner);
       const project = {documents:[owner],library:[]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
       return Promise.all([follows, modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
@@ -353,10 +356,14 @@ globalThis.WaffleFolderProjectUI = (() => {
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
-      if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
-      await globalThis.WaffleLazy?.forProject(session.project);
       const editor = ctx.host(), edited = editor.authoredRevision?.();
-      await editor.prepareWorkbench?.(session.project,{starterView:false});
+      // prepareOwner already prepared the workbench for every hydrated PCB document; avoid repeating that walk.
+      const allPrepared = session.project.documents.length > 0 && session.project.documents.every(d => preparedOwners.has(d));
+      await Promise.all([
+        session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord && WaffleLazy.need("WaffleDesignQueryRecord"),
+        globalThis.WaffleLazy?.forProject(session.project),
+        !allPrepared && editor.prepareWorkbench?.(session.project,{starterView:false})
+      ]);
       // A Save's reopen holds only what it saved: an edit made since stops it. Any other open asks again instead.
       if (!leave.current() || fromSave && editor.authoredRevision?.() !== edited || current && !current()) {
         outcome = "cancelled";
@@ -862,8 +869,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (prior && !source) prepared = await prior.copyTo(target.manifest,signal,renamed);
       else {
         const project = current;
+        const archiveLoading = globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
         worker = await globalThis.WaffleFolderProject.conversionWorker(project);
-        const archive = await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
+        const archive = await archiveLoading;
         for (;;) {
           checkAuthored();
           const projection = host.revision();
@@ -878,6 +886,8 @@ globalThis.WaffleFolderProjectUI = (() => {
           // Keep the latest completed derived copper without treating a background fill as an edit.
           if (!firstSave || host.revision() === projection) break;
         }
+        // Release the conversion worker and its serialized files before committing and opening the folder worker.
+        stop(); worker = null;
         const binary = recoveryFiles.get(project);
         if (binary) {
           const paths = new Set(prepared.plan.map(row => row.path));

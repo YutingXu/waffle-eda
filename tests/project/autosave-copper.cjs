@@ -119,5 +119,55 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(!plainDraft.m.runs, "text copper writes text chunks");
   assert.equal((await t.Au.read(plainDraft.m.id)).text, ECO.serialize(plain));
   { const a = ECO.serialize(plain), b = ECO.serialize(p); let i = 0; while (i < a.length && a[i] === b[i]) i++; assert.equal(a, b, "the same copper as text or as runs is the same project text (first difference at " + i + ": " + JSON.stringify(a.slice(i - 80, i + 80)) + " / " + JSON.stringify(b.slice(i - 80, i + 80)) + ")"); }
+  // ArcsText computes exact byte lengths lazily from immutable runs without materialising
+  // copperArcs() during draft()/records(), matches uncached rebuilds and ECO.serialize byte-for-byte,
+  // and handles inline/expanded/edge numeric values identically.
+  {
+    let arcsReads = 0;
+    const realC = globalThis.WafflePCBPours;
+    globalThis.WafflePCBPours = Object.assign(Object.create(realC), {
+      copperArcs(c) { arcsReads++; return realC.copperArcs(c); }
+    });
+    try {
+      const S1 = SC.create(), j = S1.draft(p, null, {});
+      let steps = 0;
+      while (!j.step(0.5)) steps++;
+      const dr = j.result();
+      S1.records(dr, dr, (() => { let k = 0; return () => "arc-" + (++k); })());
+      assert.equal(arcsReads, 0, "draft() + records() computes ArcsText byte lengths without calling copperArcs()");
+      const canonical = ECO.serialize(p);
+      assert.equal(dr.total, SC.utf8(canonical), "draft total equals canonical UTF-8 byte length without materialising arcs");
+      sameText(SC.draftText(dr), canonical, "draftText matches ECO.serialize byte-for-byte");
+      // Compare cached run lengths against a fresh uncached instance after reset().
+      S1.reset();
+      const S2 = SC.create(), st2 = S2.state(p);
+      assert.equal(st2.total, dr.total, "uncached rebuild matches cached draft total");
+      sameText(S2.text(st2), canonical, "uncached rebuild text matches ECO.serialize");
+      // Fallback path when copperRuns is absent (only copperArcs available) + tricky numeric edge cases.
+      const edgeNums = [0, -0, 1, -1, 9, 10, 99, 100, 999999, 1e6, 999999999, 1e9, -1e9, 1e12, 1e21,
+        0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001, -0.000001, 123456.123456, 999999.999999,
+        9.999999e-7, 1e-7, -5e-8, 1 / 3, Math.PI, 0.30000000000000004, NaN, Infinity, -Infinity];
+      // Multi-line (> LINE) and single-line (<= LINE) and empty arrays at depth >= FRONTIER.
+      const cases = [[], [0, 1, 2, 0.5, -0.25], edgeNums, Array.from({length: 300}, (_, i) => edgeNums[i % edgeNums.length])];
+      for (const sampleArcs of cases) {
+        for (const withRuns of [true, false]) {
+          const fakeCopper = {chars: 2048, arcs: true, toString: () => "X".repeat(2048)};
+          const fakeRuns = sampleArcs.length % 5 === 0 ? [{n: 10, arcs: sampleArcs}] : null;
+          const region = {id: "edge", data: "X".repeat(2048), arcs: sampleArcs};
+          globalThis.WafflePCBPours = {
+            copperOf: r => r === region ? fakeCopper : null,
+            heldFields: r => r === region ? {data: "text", arcs: "arcs"} : null,
+            copperArcs: () => sampleArcs,
+            ...(withRuns && fakeRuns ? {copperRuns: () => fakeRuns} : {})
+          };
+          const probe = {documents: [{pcbDrawing: {pours: [region]}}]};
+          const S3 = SC.create(), st3 = S3.state(probe);
+          const got = S3.text(st3), want = ECO.serialize(probe);
+          sameText(got, want, `edge arcs (len=${sampleArcs.length}, runs=${withRuns})`);
+          assert.equal(st3.total, want.length, `edge arcs byte total (len=${sampleArcs.length}, runs=${withRuns})`);
+        }
+      }
+    } finally { globalThis.WafflePCBPours = realC; }
+  }
   console.log(`PASS autosave-copper: first draft ${first.bytes} bytes, after one edit ${second.bytes} bytes (island ${island} characters); drafts read back exactly, runs swept with their drafts, text drafts unchanged`);
 });

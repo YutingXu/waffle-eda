@@ -91,6 +91,31 @@ test("neck: a pour narrowing to 0.3 mm between two wide areas; none in a solid p
   r = again.next(); while (!r.done) r = again.next();
   assert.equal(r.value.insights.length, 1);
   assert.ok(now() - t0 < 50, "memoised re-run is quick");
+  // Oversized curved pour (> cell budget at 0.5 mm): skipped from exact ring bounds without
+  // expanding true arcs, and re-checked when the width threshold grows so it fits in budget.
+  const bigDoc = board([poly("GND", "Bottom", rect(1, 1, 200, 200), {removeDeadCopper: false}), via("SIG", 50, 50), via("SIG", 51.3, 50)]);
+  bigDoc.outline = rect(0, 0, 202, 202);
+  poured(bigDoc);
+  assert.ok(WafflePCBPours.heldField(bigDoc.pcbDrawing.pours[0], "arcs")?.arcs || bigDoc.pcbDrawing.pours[0].arcs?.length, "oversized pour has true arcs");
+  const origSteps = WafflePCBPours.contourRingsSteps, origEdges = WafflePCBPours.contourEdges;
+  let arcCalls = 0;
+  WafflePCBPours.contourRingsSteps = function* (...a) { arcCalls++; return yield* origSteps.apply(this, a); };
+  WafflePCBPours.contourEdges = function (...a) { arcCalls++; return origEdges.apply(this, a); };
+  try {
+    const skipped = I.analyze(project(bigDoc), bigDoc, defs, {checks: ["neck"]});
+    assert.equal(skipped.insights.length, 0);
+    assert.ok(skipped.notes.some(n => /too large to check for necks/i.test(n)), "reports oversized pour as skipped");
+    assert.equal(arcCalls, 0, "oversized curved pour never expands true arcs");
+    // Curved neck inside budget: expands true arcs via contourRingsSteps (not contourEdges) and finds the neck.
+    const curvedNeck = poured(board([poly("GND", "Bottom", rect(2, 2, 46, 22), {removeDeadCopper: false}),
+      via("SIG", 24, 6, {diameter: 11.2, drill: 1}), via("SIG", 24, 18, {diameter: 11.2, drill: 1})]));
+    const foundCurved = run(curvedNeck, "neck");
+    assert.equal(foundCurved.length, 1, "curved antipad neck is found");
+    assert.ok(arcCalls > 0, "in-budget curved pour expands true arcs");
+  } finally {
+    WafflePCBPours.contourRingsSteps = origSteps;
+    WafflePCBPours.contourEdges = origEdges;
+  }
 });
 
 test("returnPlane: a high-speed track over a split, a void, and a layer change without a stitching via (with its fix)", () => {
