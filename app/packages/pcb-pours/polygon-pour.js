@@ -9857,7 +9857,7 @@ globalThis.WafflePolygonPour=(()=>{
     const m=specMode();if(m==="off")return false;
     if(liveMode()==="live")return false;
     if(!editorVisible())return false;
-    if(globalThis.WafflePower?.efficient?.()){SPEC.stats.skippedPower++;return false;}
+    if(globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()){SPEC.stats.skippedPower++;return false;}
     return true;
   }
   // Only clear intent starts work.
@@ -9874,7 +9874,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!doc||SPEC.run||pooled!=null||doc.pcbDrawing?.sourceFill||!specAllowed())return false;
     const defs=H.defs(),rev=revisionOf(H),pool=solvePool();
     const run={doc,rev,reason};SPEC.run=run;
-    const still=()=>!run.stopped&&editorVisible()&&!globalThis.WafflePower?.efficient?.()&&H.doc?.()===doc&&revisionOf(H)===rev&&pooled==null;
+    const still=()=>!run.stopped&&editorVisible()&&!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()&&H.doc?.()===doc&&revisionOf(H)===rev&&pooled==null;
     try{
       await yieldTurn();
       if(!still()){SPEC.stats.stopped++;return false;}
@@ -10982,7 +10982,7 @@ globalThis.WafflePolygonPour=(()=>{
   const workersRun=()=>typeof Worker==="function"&&workerPool()?.canStart?.()!==false;
   const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
-  function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
+  function editorVisible(){return globalThis.WaffleKernelHost?.get?.("power")?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
     const rules=pourRules(doc,{project});
     return fillTypes.flatMap(type=>activeCopperRules(rules,type)).flatMap(r=>[r.scope,r.scope2]).filter(Boolean);
@@ -11131,12 +11131,12 @@ globalThis.WafflePolygonPour=(()=>{
   // sessions and solved components (held as typed arrays). Otherwise it goes by the rule of WaffleHoldings.
   const refillWorkerNeeded=()=>{
     const H=live.host,doc=H?.doc?.();
-    return liveEnabled()&&!globalThis.WafflePower?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
+    return liveEnabled()&&!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
   };
   // Live slices: about SLICE_MS of work each; signatures hash SLICE_CHUNK items between checks.
   const SLICE_MS=8,SLICE_MAX=40,SLICE_CHUNK=1500;
   const slot=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:50}):setTimeout(fn,0);
-  const idle=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
+  const idle=fn=>{const idl=globalThis.WaffleKernelHost?.get?.("idle");return globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):idl?.afterFrame?idl.afterFrame(fn):setTimeout(fn,0);};
   function liveMode(){
     if(live.mode)return live.mode;
     let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePours");}catch{v=null;}
@@ -11312,12 +11312,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(!state||state.recorded)return;
     state.recorded=true;
     specStats.misses++;
-    globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","miss",{wastedMs:Math.max(0,wastedMs||0)});
+    globalThis.WaffleKernelHost?.get?.("adaptive")?.timing?.recordOutcome?.("pour-refill","miss",{wastedMs:Math.max(0,wastedMs||0)});
   }
   function cancelDragSpec(reason="user",countMiss=false){
     const state=specState;
     specState=emptySpecState();
-    globalThis.WaffleAdaptive?.cancelSpeculation?.("pour-refill",countMiss?"user":reason);
+    globalThis.WaffleKernelHost?.get?.("adaptive")?.cancelSpeculation?.("pour-refill",countMiss?"user":reason);
     live.client?.cancelSpeculate?.();
     if(countMiss&&state.handle&&!state.recorded){
       recordDragSpecMiss(state,state.handle.elapsedMs?.()||Math.max(0,now()-state.startedAt));
@@ -11326,10 +11326,10 @@ globalThis.WafflePolygonPour=(()=>{
   function onDragPause(event){
     if(!event)return;
     if(event.type==="reset"||event.type==="cancel"){cancelDragSpec("user",true);return;}
-    const H=live.host,A=globalThis.WaffleAdaptive;
+    const H=live.host,A=globalThis.WaffleKernelHost?.get?.("adaptive");
     if(event.type==="commit"){
       if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
-        !globalThis.WafflePower?.idle?.()){
+        !globalThis.WaffleKernelHost?.get?.("power")?.idle?.()){
         const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf();
         // Too late to work out what follows the drop: what is in the hand says whether it could have been predicted.
         const held=globalThis.WaffleBoardEdit?.inHand(movedDrag(H));
@@ -11343,7 +11343,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(event.type!=="pause")return;
     if(!H||!liveEnabled()||live.running||!A?.enabled?.("timing")||typeof A.speculate!=="function")return;
-    if(globalThis.WafflePower?.idle?.()){specStats.skippedPower++;return;}
+    if(globalThis.WaffleKernelHost?.get?.("power")?.idle?.()){specStats.skippedPower++;return;}
     const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.();
     if(!hasActivePours(doc)||!canMirrorBoard(doc,project))return;
     const journal=journalOf();
@@ -11364,7 +11364,7 @@ globalThis.WafflePolygonPour=(()=>{
       rulesHash:hashSpecValue(pourRules(doc,{project})),failuresHash:hashSpecValue(failures(doc)),
       idSet:new Set([...rows.map(i=>i.id),...removed]),startedAt:now(),recorded:false};
     const still=()=>live.host===H&&liveEnabled()&&H.doc?.()===doc&&H.project?.()===project&&H.defs?.()===defs&&
-      !globalThis.WafflePower?.idle?.();
+      !globalThis.WaffleKernelHost?.get?.("power")?.idle?.();
     const handle=A.speculate({
       channel:"pour-refill",
       signature:sig,
@@ -11539,7 +11539,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(validLiveWorkerResult(candidate)){
         r=candidate;promoted=true;matched.recorded=true;
         specStats.hits++;specStats.promotions++;
-        globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
+        globalThis.WaffleKernelHost?.get?.("adaptive")?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
       }else{
         recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
       }
@@ -11648,7 +11648,7 @@ globalThis.WafflePolygonPour=(()=>{
       // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
+        const limit=()=>globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
@@ -11736,7 +11736,7 @@ globalThis.WafflePolygonPour=(()=>{
     });
     live.offPower?.();
     let wasVisible=editorVisible();
-    live.offPower=globalThis.WafflePower?.onChange?.(state=>{
+    live.offPower=globalThis.WaffleKernelHost?.get?.("power")?.onChange?.(state=>{
       if(!state.visible||state.efficient||state.idle){
         cancelDragSpec("power-idle",false);
         specOnChange();
@@ -12615,7 +12615,7 @@ globalThis.WafflePolygonPour=(()=>{
     let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePourDrag");}catch{v=null;}
     v=v==="drop"||v==="off"||v==="always"?v:"live";
     // Efficiency mode (power.js): pours repaint on the drop, not every drag frame (the same copper after it).
-    try{if(v!=="off"&&globalThis.WafflePower?.efficient?.())return "drop";}catch{/* no power module */}
+    try{if(v!=="off"&&globalThis.WaffleKernelHost?.get?.("power")?.efficient?.())return "drop";}catch{/* no power module */}
     return v;
   }
   // Following a drag repaints the pours every frame. That costs about 5 ms a frame on the 25.6k
@@ -12740,7 +12740,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!item&&keyedItem(item)&&item.kind!=="polygon";
   }
   function mirrorTileBoard(doc,project){
-    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
+    if(tiles.off||globalThis.WaffleKernelHost?.get?.("power")?.efficient?.()||!canMirrorBoard(doc,project)||!tileUse(doc).kept)return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null||r.polygon==null)&&
       !WaffleCopper.unverified(drawing)?.length&&!queryPending(doc,{project});
@@ -12955,7 +12955,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   function releaseHeld(){tiles.release?.();tiles.release=null;}
-  const afterFrame=fn=>globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
+  const afterFrame=fn=>{const idl=globalThis.WaffleKernelHost?.get?.("idle");return idl?.afterFrame?idl.afterFrame(fn):setTimeout(fn,0);};
   // The stored copper is exact for this revision: the patches show the same copper, drop them.
   function tileSettled(doc,rev){
     const H=live.host;if(!H)return;

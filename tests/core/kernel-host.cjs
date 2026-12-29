@@ -295,7 +295,7 @@ const H = globalThis.WaffleKernelHost;
 {
   const prevPrefs = H.provide("prefs", null);
   try {
-    require("../../app/kernel/runtime/power.js");
+    require("../../app/shell/loader-workers/power.js");
     const P = globalThis.WafflePower;
     P.setMode("always");
     assert.equal(P.mode(), "always");

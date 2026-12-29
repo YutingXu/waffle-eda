@@ -132,7 +132,7 @@ globalThis.WaffleTableQuery = (() => {
     const enabled=G.WafflePrefs?.get("butter.query")===true, prior=entries.get(s);
     if(prior?.host===host && prior.enabled===enabled && (prior.revision===revision || prior.current?.()))return prior.result;
     const getRevision=()=>host.revision();
-    const isCurrent=()=>host.project()===project && getRevision()===revision && G.WafflePower?.visible()!==false;
+    const isCurrent=()=>host.project()===project && getRevision()===revision && G.WaffleKernelHost?.get?.("power")?.visible()!==false;
     const checks=[],fields=s.query.fields.map(f=>f.field);
     const onProjection=({doc,plan,context})=>checks.push(
       G.WaffleDesignQueryIndex.localProjectionCurrent?.(project,doc,plan,fields,context) || null);

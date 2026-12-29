@@ -682,7 +682,7 @@ interface WaffleConnectivityAPI {
 // ------------------------------------------------------------------ every global (first draft from gen-globals.py --draft)
 
 declare var Waffle: WaffleModelAPI; // app/model.js (hand-typed above)
-declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/kernel/runtime/adaptive.js
+declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/shell/workbench/adaptive.js
 declare var WaffleAdaptivePrefs: WaffleGen<"WaffleAdaptivePrefs">; // app/shell/prefs-theme-i18n/adaptive-prefs.js
 declare var WaffleAdaptiveSensors: WaffleGen<"WaffleAdaptiveSensors">; // app/shell/workbench/adaptive-sensors.js
 declare var WaffleAdaptiveStats: WaffleGen<"WaffleAdaptiveStats">; // app/shared/adaptive/adaptive-stats.js
@@ -800,7 +800,6 @@ declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
 declare var WaffleOrderKeys: WaffleGen<"WaffleOrderKeys">; // app/shared/encoding-crypto/order-keys.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
 declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
-declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
 declare var WafflePartBody: WaffleGen<"WafflePartBody">; // app/packages/mcad-dxf/part-body.js
@@ -916,7 +915,7 @@ declare var WaffleChecks: WaffleGen<"WaffleChecks">; // app/checks.js
 declare var WaffleChecksCross: WaffleGen<"WaffleChecksCross">; // app/packages/cross-checks/checks-cross.js
 declare var WaffleCrossFindings: WaffleGen<"WaffleCrossFindings">; // app/packages/cross-checks/cross-findings.js
 declare var WaffleClipHistory: WaffleGen<"WaffleClipHistory">; // app/clip-history.js
-declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/collab-crdt.js
+declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/packages/collab-ui/collab-crdt.js
 declare var WaffleCollabCursors: WaffleGen<"WaffleCollabCursors">; // app/collab-cursors.js
 declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.js
 declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // app/collab-object-motion.js
@@ -1005,7 +1004,7 @@ declare var WaffleEditSelection: WaffleGen<"WaffleEditSelection">; // app/edit-s
 declare var WaffleEngine: WaffleGen<"WaffleEngine">; // app/engine-core.js
 declare var WaffleERC: WaffleGen<"WaffleERC">; // app/erc.js
 declare var WaffleExtensionDev: WaffleGen<"WaffleExtensionDev">; // app/extension-dev.js
-declare var WaffleExtensionHostWorker: WaffleGen<"WaffleExtensionHostWorker">; // app/extension-host-worker.js
+declare var WaffleExtensionHostWorker: WaffleGen<"WaffleExtensionHostWorker">; // app/shell/extension-host/extension-host-worker.js
 declare var WaffleExtensionNotebookHost: WaffleGen<"WaffleExtensionNotebookHost">; // app/extension-notebook-host.js
 declare var WaffleExtensionPalette: WaffleGen<"WaffleExtensionPalette">; // app/extension-palette.js
 declare var WaffleExtensionPaletteDeclarations: WaffleGen<"WaffleExtensionPaletteDeclarations">; // app/extension-palette-declarations.js
@@ -1047,7 +1046,6 @@ declare var WaffleFormat2Models: WaffleGen<"WaffleFormat2Models">; // app/format
 declare var WaffleFormat2Units: WaffleGen<"WaffleFormat2Units">; // app/format-2-units.js
 declare var WaffleFormat2Upgrades: WaffleGen<"WaffleFormat2Upgrades">; // app/format-2-upgrades.js
 declare var WaffleFormat2Values: WaffleGen<"WaffleFormat2Values">; // app/format-2-values.js
-declare var WaffleFormat2Worker: WaffleGen<"WaffleFormat2Worker">; // app/format-2-worker.js
 declare var WaffleFrameConversion: WaffleGen<"WaffleFrameConversion">; // app/frame-conversion.js
 declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-parts.js
 declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js

@@ -24,7 +24,7 @@ globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(f
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/format2/format-2-codec.js");
-require("../../app/kernel/collab/collab-crdt.js");
+require("../../app/packages/collab-ui/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a minimal editor host -------------------------------------------------------------------------

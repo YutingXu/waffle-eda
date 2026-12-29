@@ -1,12 +1,12 @@
 "use strict";
-// WaffleIdle (app/kernel/runtime/idle.js), the setTimeout stand-in used in WebKit: callbacks share one slice's
+// WaffleIdle (app/shell/loader-workers/idle.js), the setTimeout stand-in used in WebKit: callbacks share one slice's
 // deadline, and with ATRIUM_DEV (the test shim, the macOS harness) a callback that runs over three
 // slices is reported in WaffleIdle.slow with its caller, so work that ignores timeRemaining() shows up.
 // Node: node tests/core/idle-guard.cjs   JSC: scripts/test-jsc.sh idle-guard
 const assert = require("node:assert/strict");
 globalThis.ATRIUM_DEV = true;
 const ric = globalThis.requestIdleCallback; delete globalThis.requestIdleCallback;
-require("../../app/kernel/runtime/idle.js");
+require("../../app/shell/loader-workers/idle.js");
 if (ric) globalThis.requestIdleCallback = ric;
 const I = globalThis.WaffleIdle, now = () => globalThis.performance?.now?.() ?? Date.now();
 const spin = ms => { const t = now(); while (now() - t < ms); };
@@ -46,7 +46,7 @@ require("../support/async-suite.cjs")(async () => {
     const hostSource = require("node:path").join(__dirname, "../../app/kernel/trace/kernel-host.js");
     vm.runInContext(require("node:fs").readFileSync(hostSource, "utf8"), realm);
     realm.WaffleKernelHost.provide("performance", () => diagnostics.performance);
-    const source = require("node:path").join(__dirname, "../../app/kernel/runtime/idle.js");
+    const source = require("node:path").join(__dirname, "../../app/shell/loader-workers/idle.js");
     vm.runInContext(require("node:fs").readFileSync(source, "utf8"), realm);
     const native = realm.WaffleIdle, sample = diagnostics.startPerformance();
     assert.equal(native.native, true);

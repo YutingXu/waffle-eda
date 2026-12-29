@@ -43,8 +43,8 @@
 // every replica keeps the same ones).
 if (!globalThis.WaffleOrderKeys && typeof require === "function") require("../../shared/encoding-crypto/order-keys.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
-if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
+if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
+if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 globalThis.WaffleCollabCRDT = (() => {
   const Layers = globalThis.WaffleLayers;
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);

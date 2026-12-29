@@ -328,13 +328,13 @@ async function speculate() {
   assert.equal(S.stats.started,started,"a weak intent cancelled by an edit never starts");
 
   // Efficiency pauses speculation even when a saved preference opts in.
-  globalThis.WafflePower={efficient:()=>true};
+  globalThis.WafflePower = {efficient:()=>true}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   const sp=S.stats.skippedPower;S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"no speculation in Efficiency mode");assert.equal(S.stats.skippedPower,sp+1);
   S.setMode("always");S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"Efficiency still pauses opted-in speculation");
   S.setMode("off");S.intent("submenu",true);await idle();assert.equal(S.stats.started,started,"off");
-  S.setMode(null);delete globalThis.WafflePower;
+  S.setMode(null);delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null);
   // Live mode: the live repour does this work already.
   PP.live.setMode("live");const st=S.stats.started;S.intent("submenu",true);await idle();assert.equal(S.stats.started,st,"not in live mode");
   console.log("repour-speculate: "+JSON.stringify(S.stats));
@@ -782,7 +782,7 @@ async function waits() {
   const pool = {size: 1, available: true, run: async task => PP._internal.core.solve(task), stats: () => ({workerMs: 0})};
   let visible = true;
   globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
-  globalThis.WafflePower = {visible: () => visible, efficient: () => false, idle: () => false, onChange: fn => hear.on("change", fn)};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => false, idle: () => false, onChange: fn => hear.on("change", fn)}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   WaffleFollowHost.attach(H); PP.live.attach(H);
   await until(() => settled() && !PP.stale(board, defs).length, "the board is at rest");
   H.edit(() => { via.x += .3; });
@@ -794,7 +794,7 @@ async function waits() {
   visible = true;
   hear.get("change")({visible});
   delete globalThis.WaffleWorkerPool;
-  if (power) globalThis.WafflePower = power; else delete globalThis.WafflePower;
+  if (power) { globalThis.WafflePower = power; globalThis.WaffleKernelHost?.provide?.("power", power); } else { delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null); globalThis.WaffleKernelHost?.provide?.("power", null); }
   await until(settled, "nothing is left over when the window shows");
 }
 
@@ -1060,7 +1060,7 @@ async function pooled() {
 
   let visible = false;
   const power = listeners();
-  globalThis.WafflePower = {visible: () => visible, efficient: () => true, onChange: fn => power.on("change", fn)};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => true, onChange: fn => power.on("change", fn)}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   WaffleFollowHost.attach(H); PP.live.attach(H);
   const hiddenJobs = pool.jobs;
   H.edit(() => { for (const v of vias()) v.y += .01; });

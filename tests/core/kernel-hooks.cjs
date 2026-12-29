@@ -38,7 +38,7 @@ const validProject = () => ({
   for (const [a, b] of [["M", "M"], ["A", "A0"], ["Z", "A"], ["b", "a9"], ["b", "a1"], ["ba", "ab"], ["Z", "A1"], ["!", "1"], ["!", "0"], ["~", null], ["z~", null]]) {
     assert.throws(() => K.between(a, b), RangeError, "invalid bounds (" + JSON.stringify(a) + ", " + JSON.stringify(b) + ") throw RangeError");
   }
-  require("../../app/kernel/collab/collab-crdt.js");
+  require("../../app/packages/collab-ui/collab-crdt.js");
   assert.equal(WaffleCollabCRDT.between, K.between);
   assert.equal(WaffleCollabCRDT.spread, K.spread);
 

@@ -21,11 +21,11 @@ const MAP = {
   ground: ["trace/*", "format2/source-file"],
   journal: ["journal/*"],
   data: ["model/layers", "model/spatial", "model/packed-board", "model/sch-semantics", "model/model", "model/body-models", "records/*"],
-  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "model/packed-store", "transactions/edit-summary", "records/project-rules"],
+  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "transactions/edit-summary", "records/project-rules"],
   format: ["format2/*", "model/revision-store", "model/project-selection", "records/table-format"],
-  commit: ["transactions/*", "model/board-edit", "collab/*"],
-  services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session", "runtime/idle", "runtime/power", "runtime/adaptive"],
-  calls: ["runtime/atrium-api", "runtime/api-calls", "runtime/extension-host-worker"]
+  commit: ["transactions/*", "model/board-edit"],
+  services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session"],
+  calls: ["runtime/atrium-api", "runtime/api-calls"]
 };
 const exact = new Map(), folder = new Map(), dirMax = new Map();
 LEVELS.forEach((name, i) => {

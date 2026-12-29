@@ -254,10 +254,10 @@
 
 <!-- Feature modules (importers, dialogs, routers, outputs, extensions…) are not listed here:
      lazy.js loads each on first use. Its registry (WaffleLazy) names their scripts and CSS. -->
-<script src="kernel/runtime/idle.js"></script>
+<script src="shell/loader-workers/idle.js"></script>
 <script src="kernel/jobs/follow.js"></script>
 <script src="shell/workbench/follow-host.js"></script>
-<script src="kernel/runtime/power.js"></script>
+<script src="shell/loader-workers/power.js"></script>
 <script src="kernel/records/rule-scope-demand.js"></script>
 <script src="lazy.js"></script>
 <script>/* dock */WaffleLazy.register("WaffleDock",{scripts:["shell/workbench/dock.js"],css:["shell/workbench/dock.css"],deps:["WaffleMotionUI"]},["move-panel","zen-mode","layout-save","layout-manage","layout-default","layout-schematic","layout-pcb","layout-review","layout-agent","layout-auto","focus-part-next","focus-part-prev"]);{const b=document.body.classList,go=()=>WaffleLazy.need("WaffleDock").then(()=>b.remove("dock-pending"),()=>b.remove("dock-pending"));if(b.contains("dock-pending")){go();setTimeout(()=>b.remove("dock-pending"),1500);}}</script>

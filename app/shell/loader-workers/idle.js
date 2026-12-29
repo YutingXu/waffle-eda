@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleIdle: background work when the page is idle (undo recording, autosave, indexes, prefetch).
 //   WaffleIdle.idle(fn, {timeout}) → id    fn({didTimeout, timeRemaining()}), like requestIdleCallback
 //   WaffleIdle.cancel(id)
@@ -96,5 +96,7 @@ globalThis.WaffleIdle = (() => {
     }
   }
   const afterFrame = fn => { if (frames.size && typeof raf === "function") raf.call(G, () => later(fn)); else later(fn); };
-  return Object.freeze({idle, cancel, afterFrame, sampleFrame, cancelSample, native: false, slow});
+  const api = Object.freeze({idle, cancel, afterFrame, sampleFrame, cancelSample, native: false, slow});
+  WaffleKernelHost.provide("idle", api);
+  return api;
 })();

@@ -85,7 +85,7 @@ globalThis.WaffleVisualHistory = (() => {
     let savedBinding;
     const onBinding=event=>{if(event.detail?.fromSave)savedBinding=liveBinding();};
     G.addEventListener("atrium-git-binding",onBinding);
-    const visible=()=>shown&&!panel.hidden&&!list.hidden&&!document.hidden&&G.WafflePower?.visible?.()!==false;
+    const visible=()=>shown&&!panel.hidden&&!list.hidden&&!document.hidden&&G.WaffleKernelHost?.get?.("power")?.visible?.()!==false;
     function cancelPreview(){epoch++;worker?.abort();worker=null;if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;}
     function clear(){cancelPreview();chosen=null;pane.hidden=true;place.textContent="Current design";paintSelection();if(state)slider.value=String(commits.length+state.at);syncPager();}
     function syncPager(){pager.set(Number(slider.value),Number(slider.max)+1);}
@@ -282,7 +282,7 @@ globalThis.WaffleVisualHistory = (() => {
     list.addEventListener("keydown",keys);list.addEventListener("scroll",schedule,{passive:true});
     const size=new ResizeObserver(schedule);size.observe(list);
     function resume(){if(!visible()){cancelPreview();}else{schedule();if(chosen&&!chosen.preview)request(chosen);}}
-    document.addEventListener("visibilitychange",resume);const offPower=G.WafflePower?.onChange?.(resume);
+    document.addEventListener("visibilitychange",resume);const offPower=G.WaffleKernelHost?.get?.("power")?.onChange?.(resume);
     function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.thumb);r.node.remove();}rows.clear();schedule();redrawSelected();}}
     G.addEventListener("atrium-theme",appearance);G.addEventListener("atrium-pcb-appearance",appearance);
     function close(){

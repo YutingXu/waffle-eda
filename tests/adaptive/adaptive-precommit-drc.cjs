@@ -18,7 +18,7 @@ for (const m of [
 }
 require("../../app/shared/adaptive/adaptive-stats.js");
 require("../../app/kernel/jobs/follow.js"); // (without a driver nothing runs by itself)
-require("../../app/kernel/runtime/adaptive.js");
+require("../../app/shell/workbench/adaptive.js");
 require("../../app/shell/workbench/adaptive-sensors.js");
 
 const Online = globalThis.WaffleDRCOnline;

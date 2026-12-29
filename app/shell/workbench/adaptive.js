@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleAdaptive: device-local adaptive timing, quiet suppression, tool-transition prewarming,
 // contextual frecency, cross-project naming priors, and bounded speculative scheduling.
 //
@@ -1230,6 +1230,7 @@ globalThis.WaffleAdaptive = (() => {
     _resetMemory
   });
 })();
+WaffleKernelHost.provide("adaptive", globalThis.WaffleAdaptive);
 try {
   if (typeof globalThis.dispatchEvent === "function" && typeof globalThis.Event === "function") {
     globalThis.dispatchEvent(new globalThis.Event("waffle-adaptive-ready"));
