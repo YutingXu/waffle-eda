@@ -684,6 +684,8 @@ globalThis.WaffleDRCView = (() => {
     const options = {checkMode:ctx.checkMode, project};
     // The headless engine needs the rule modules the worker carries.
     const editorModules = () => ["WaffleViaStubs","WaffleDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
+    // The board is as it was asked, but its versions moved while it was read (its history arrived): it is read again.
+    const again = () => (request.retries = (request.retries || 0) + 1) > 2 ? finish() : complete();
     function complete() {
       if (!active()) return finish();
       // Record a just-opened or just-edited board first, as WaffleFollow does: its stamp then
@@ -693,7 +695,7 @@ globalThis.WaffleDRCView = (() => {
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
-          e => finish(e.cancelled ? null : e));
+          e => e.cancelled && active() ? again() : finish(e.cancelled ? null : e));
       }
       const rules = rulesOf(d, project), api = checker(), prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
@@ -712,8 +714,7 @@ globalThis.WaffleDRCView = (() => {
         // The authored board is unchanged, but its journal versions or linked models moved while the check ran
         // (a just-opened project settles its journal floor and library once): that result is stale, so check again.
         if (versionAtStart !== stamp(d) || checked.models != null && checked.models !== modelChanges()) {
-          request.retries = (request.retries || 0) + 1;
-          return request.retries > 2 ? finish() : complete();
+          return again();
         }
         let [list, pours] = !checked.serials ? [checked.list, checked.pours] : replies().adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         over();
