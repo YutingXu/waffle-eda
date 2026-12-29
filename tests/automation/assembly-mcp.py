@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 import zipfile
 
@@ -821,6 +822,24 @@ class Assembly(Client, unittest.TestCase):
                 automation.call("release_assembly", {"build": 1})
             self.assertFalse((self.root / "Product/Instrument-outputs").exists())
         self.assertEqual(authored_files(self.root / "Product"), before, "the product has no record of it")
+        # Once the record is saved the release stands, also when the product cannot be read again after it.
+        automation.js, files = ask, server.folder.files
+        commit, read, refresh = files.commit, server.saved_bytes, server.folder.refresh
+
+        def unread(*_, **__):
+            raise ValueError("The product cannot be read.")
+
+        def committed(*args):
+            receipt = commit(*args)
+            server.saved_bytes = server.folder.refresh = unread
+            return receipt
+        with mock.patch.object(type(files), "commit", lambda _, *args: committed(*args)):
+            made = automation.call("release_assembly", {"build": 1})
+        server.saved_bytes, server.folder.refresh = read, refresh
+        self.assertIn("could not be read again", made["warnings"][0])
+        self.assertTrue(all(Path(f["path"]).is_file() for f in made["files"]))
+        self.assertEqual([r["id"] for r in read_design(self.path)["releases"]], [made["release"]])
+        self.assertTrue(automation.call("assembly_report", {})["complete"], "the next call reads it")
 
     def test_a_product_with_revisions_is_still_saved_after_its_children_were_read(self):
         # The reader of the product must not be the one that last read a child: the next save is planned against it.

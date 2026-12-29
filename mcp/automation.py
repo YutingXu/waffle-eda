@@ -2072,14 +2072,19 @@ class Automation:
                     os.fsync(stream.fileno())
                 except OSError as error:
                     warnings.append("Saved the project. The local audit entry could not be recorded: " + str(error))
-        refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
-        if refresh is None:
-            self.server.saved_bytes(require=True, local_sources=True)
-        else:
-            digest, projected = refresh
-            self.js("commit_butter", {"previous": source, "digest": digest}, projected)
-            self.server.use_saved_digest(digest)
-            self.loaded = (digest, self.runner().generation)
+        # The project is saved. A failure to read it again is told, never as a write that failed, and the next call reads it.
+        try:
+            refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
+            if refresh is None:
+                self.server.saved_bytes(require=True, local_sources=True)
+            else:
+                digest, projected = refresh
+                self.js("commit_butter", {"previous": source, "digest": digest}, projected)
+                self.server.use_saved_digest(digest)
+                self.loaded = (digest, self.runner().generation)
+        except Exception as error:
+            self.loaded = self.server.digest = None
+            warnings.append("Saved the project. It could not be read again: " + (str(error) or type(error).__name__))
         return {"changes": head["ops"], "written": str(path), "backup": str(backup), "source_sha256": source,
                 "file_revision": self.server.digest, "edits": head["summary"], "log": str(folder.path / log),
                 "transaction": receipt["transaction"], "files": receipt["hashes"], **({"warnings": warnings} if warnings else {})}

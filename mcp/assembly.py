@@ -546,7 +546,9 @@ def release_assembly(au, a):
             out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
             saved = au.finish("release_assembly", {"mode": "write"}, result)
         except Exception:
-            shutil.rmtree(created_dir, ignore_errors=True)
+            # The files go only while the product is what it was before: a record that was saved keeps its files.
+            if product.same(product.last["read_set"]):
+                shutil.rmtree(created_dir, ignore_errors=True)
             raise
         return dict(saved, **out, recorded=True, release=result["release"])
     finally:
