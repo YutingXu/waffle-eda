@@ -159,10 +159,10 @@ async function main() {
       [def.footprint, d.items.find(i => i.id === "part"), d].map(o => o.bodies3d[0].layer),
       open.project.rules.list.find(r => r.id === WIDE).layers, open.dirty, (await open.save({all: true})).clean],
       ["Mechanical", {Mechanical: "Board Shape"}, "Mechanical", ["Mechanical", "Mechanical", "Mechanical"], {Top: {widthMin: .3}}, false, true]);
-    const all = {rules: {list: [{id: FREE, excluded: ["Bottom Layer"]}]}}, draft = L.readRules(clone(all));
-    const same = (left, right) => WaffleFolderProjectEngine.create().run({op: "sameSettings", left, right});
-    assert.equal(await same(all, draft), true); draft.rules.list = []; assert.ok(draft.layerSpellings);
-    assert.deepEqual([await same({rules: {list: []}}, draft), await same(all, draft)], [true, false]); held(at, "opened");
+    // A draft whose rule with a name is gone is the file that has no such rule.
+    const all = M.parse(rawFile(store, "Layers.waffle").bytes), draft = clone(M.manifest(all).project), row = all.records().find(r => r.kind === "rule" && r.value.id === FREE);
+    assert.equal(M.sameManifest(all, draft), true); draft.rules.list = draft.rules.list.filter(r => r.id !== FREE); assert.ok(draft.layerSpellings);
+    assert.deepEqual([M.sameManifest(F.edit(all, {remove: [row.id]}), draft), M.sameManifest(all, draft)], [true, false]); held(at, "opened");
     assert.deepEqual([WaffleRelease.designHash(opened(old)), WaffleRelease.rulesHash(opened(old), boardOf(old.p))], [old.hash, old.rulesHash]);
     const note = d.items.find(i => i.id === "note"), w0 = note.width; note.width = .3;
     assert.deepEqual([WaffleDRCWaivers.list(d).map(w => w.current), [...WaffleWaivers.match(at.project, [], {}).states.values()]], [[false], ["stale"]]); note.width = w0;

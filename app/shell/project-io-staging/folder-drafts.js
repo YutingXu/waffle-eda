@@ -126,6 +126,13 @@ globalThis.WaffleFolderDrafts = (() => {
     const firstDue = Math.min(now + quiet, first + (constants.MAX_WAIT || 20000));
     return Math.max(0, (lastWrite === undefined ? firstDue : Math.max(lastWrite + pause(took), firstDue)) - now);
   }
+  // A draft that cannot be compared is offered as one that changed, with the reason (fault): it hides no other, and its
+  // work can still be opened as a separate copy.
+  async function review(head,classify) {
+    if (!reads(head.version)) return {state:"unsupported"};
+    try { return {state:await classify(head)}; }
+    catch (e) { if (e?.name === "AbortError") throw e; return {state:"changed",fault:message(e)}; }
+  }
   function bind(options) {
     const {scope,projectId,snapshot,cursor,classify,restore,diagnose,onFailure} = options;
     const store = options.store || storage, writer = uuid();
@@ -245,8 +252,8 @@ globalThis.WaffleFolderDrafts = (() => {
       const here = inHand(), heads = offered(await store.list(key),refused).filter(h => h.writer !== writer && !here.some(r => same(r,h))), open = heads.length && await writers();
       const result = [];
       for (const h of heads) {
-        const state = reads(h.version) ? await classify(h) : "unsupported";
-        if (state !== "saved") result.push({head:h,state,open:open.has(h.writer)});
+        const reviewed = await review(h,classify);
+        if (reviewed.state !== "saved") result.push({head:h,...reviewed,open:open.has(h.writer)});
       }
       return result;
     }
@@ -258,7 +265,7 @@ globalThis.WaffleFolderDrafts = (() => {
       const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
-        const bundle = await store.read(offer.head), state = await classify(bundle.header);
+        const bundle = await store.read(offer.head), {state} = await review(bundle.header,classify);
         if (disposed || state === "saved" || choice !== "separate" && state !== "matches") {
           outcome = "cancelled";
           throw Error("The saved or working document changed. Review the draft separately.");

@@ -89,8 +89,11 @@ globalThis.WaffleRecover = (() => {
     if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
     try {
       // A copy of the folder has the same project ID, so each candidate is asked which folder it is.
+      let refused;
       for (const recent of await native?.linkRecentProjects?.(projectId) || []) {
-        const folder = (await native.openRecent(recent))[0]?.folderProject;
+        let folder;
+        try { folder = (await native.openRecent(recent))[0]?.folderProject; }
+        catch (e) { refused = e; continue; } // silent: probe (another can be the folder; said below when none is)
         if (folder) await native.folderClose({grant: folder.grant});
         if (folder?.draftScope !== folderId) continue;
         // (Nothing to open here: the folder opens in a window of its own.)
@@ -99,6 +102,7 @@ globalThis.WaffleRecover = (() => {
         if (files.length) review();
         return true;
       }
+      if (refused) throw refused;
     } catch (e) { throw Error("Waffle could not open the folder of " + title + ". The draft is kept. " + e.message); }
     throw Error("Waffle does not know where the folder of " + title + " is. Open it with File › Open to be offered this draft. " +
       "If the folder was deleted, first put it back from the Trash or Recycle Bin. The draft is kept.");
@@ -127,13 +131,15 @@ globalThis.WaffleRecover = (() => {
     async function render() {
       const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = all.length ? [intro] : [];
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
-      const foreign = await A.foreignHeads?.() || [];
+      // (What cannot be listed hides nothing else.)
+      let unlisted;
+      const listed = async (what, read) => {
+        try { return await read?.(); }
+        catch (e) { fail(unlisted = what + " could not be listed. Reopen this window to try again. " + e.message); }
+      };
+      const foreign = await listed("Imported drafts", A.foreignHeads) || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
-      // (The snapshots are listed all the same.)
-      let kept, unlisted;
-      try { kept = await A.folderDrafts?.(); }
-      catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
-      const {drafts = [], ...left} = kept || {}, discard = async head => {
+      const {drafts = [], ...left} = await listed("The drafts of project folders", A.folderDrafts) || {}, discard = async head => {
         if (!await WaffleShell.confirm("Its unsaved changes are lost. The project folder stays as it was last saved.",
           {title: "Discard the draft of “" + (head.name || "this project") + "”?", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);

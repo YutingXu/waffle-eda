@@ -672,7 +672,8 @@ globalThis.WaffleAutosave = (() => {
       const loadingFile = {action: "none", slot: null, unclean: false, snapshots: [], openingFile: true};
       if (explicitOpen()) return loadingFile;
       if (G.document && host?.isStarter?.() !== false) {
-        const heads=await foreignHeads();
+        // (Imported drafts that cannot be listed do not keep this project's snapshots from being offered.)
+        const heads=await foreignHeads().catch(e => { host?.info?.("Imported drafts could not be listed. " + e.message); return []; });
         if (heads.length && !G.__waffleOpeningProject && host?.isStarter?.()!==false) {
           G.WaffleForeignDraftUI.prompt(heads,host);
           return {action:"foreign-drafts",snapshots:[],slot:null};

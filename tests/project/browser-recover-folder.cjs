@@ -109,6 +109,11 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/does not know where the folder/).waitFor();
     assert.equal(host.opened.size, grants, "a folder looked at and not opened is let go");
     assert.equal(await third.evaluate(() => !!WaffleNavHost.folderProject()), false, "a copy of the folder is not opened in its place");
+    // (Nor does a recent project that does not open keep the draft's folder from being found.)
+    await third.evaluate(() => {
+      const {openRecent} = WaffleHost;
+      WaffleHost.openRecent = async (entry, options) => { if (entry.path.includes("/Copy/")) throw Error("The disk is gone."); return openRecent(entry, options); };
+    });
     host.recents.push(manifest);
     await press("Open project");
     await presented(third);
@@ -266,6 +271,11 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/The drafts of project folders could not be listed\. .*No answer\./).waitFor();
     assert.equal(await d.getByText("Project 0").count(), 0, "a draft that another window may be writing is not offered");
     assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "the snapshots are listed all the same");
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await plain.evaluate(() => { WaffleFolderDrafts.storage.list = async () => { throw Error("The store is damaged."); }; });
+    d = await recover(plain);
+    await d.getByText(/could not be listed\. .*The store is damaged\./).waitFor();
+    assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "and when the drafts of imports cannot be listed either");
 
     // A document given up while its draft was made: the store keeps no row and no part that the header does not list.
     assert.deepEqual(await plain.evaluate(async () => {

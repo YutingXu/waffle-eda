@@ -247,7 +247,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
       options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss"});
       const message = unsupported ? "A newer Waffle version created this private draft." :
-        names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
+        names + (changed ? (offer.fault ? " could not be compared with the saved project. " + offer.fault : " changed after this private draft began.") + " Open the recovered documents and their linked sheets and libraries in a separate copy." :
         " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
       const written = offer.head.written && WaffleNavCommon.when(offer.head.written);
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});

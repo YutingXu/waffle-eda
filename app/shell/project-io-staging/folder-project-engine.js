@@ -431,11 +431,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
     dropExternal: (S, m) => S.external.delete(m.id), invalidateAsset: (S, m) => S.grantedAssets.delete(m.sha256), aborted: (S, m) => S.drafts.delete(m.token),
     forget: (S, m) => { for (const id of m.ids) { S.saved.delete(id); S.external.delete(id); } return true; },
     validateNativeCopy: (S, m) => validateNativeCopy(S, m, m.read),
-    sameSettings: (S, m) => { const w = s => S.codec.canonical(globalThis.WaffleLayers.projectAsWritten(s)); return w(m.left) === w(m.right); },
     workspaceReferences: (S, m) => { const ld = new Map(m.documents.map(r => [r.id, r])); return references(m.owner, {get: id => ld.get(id) ?? S.members.get(id)}).documents; },
     savedOwner: (S, m) => { const ref = S.members.get(m.id), item = S.saved.get(m.id); return ref && item ? projected(S, ref, item) : null; },
     accepted(S, m) { if (!accepted(S, m.token, m.hashes || {})) throw outdate(S); return true; },
-    manifest(S, m) { const root = applyManifest(S, m.record, m.install !== false, undefined, m.stage);
+    manifest(S, m) { const item = parsedMember(m.record, S.codec, S.model, {kind: "project"}), root = applyManifest(S, m.record, m.install !== false, item, m.stage);
+      if (m.settings) root.sameSettings = S.model.sameManifest(item.file, m.settings);
       if (m.held) root.removed = m.held.filter(k => S.model.manifestField(k) && !Object.hasOwn(root.project, k));
       if (m.stage && m.local) root.edits = S.model.manifestChanges(S.manifest.file, m.local, root.project);
       return root; },
