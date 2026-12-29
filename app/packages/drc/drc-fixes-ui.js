@@ -179,12 +179,10 @@ globalThis.WaffleDRCFixesUI = (() => {
     globalThis.WaffleNavCommon?.toast?.(still ? "Fix applied; still violating" : "Fixed · " + (v.ruleName || v.type), {kind: still ? "warn" : "ok"});
   }
   // Messages rows: a "Fix" button on DRC rows that have one.
-  let observed = null;
   const NUMBERED = new WeakMap(); // a shown list -> its rows by number; it goes with the list, and so do the list's row elements
   function decorate() {
     const M = globalThis.WaffleMessages, tbody = document.querySelector(".msg-panel .msg-grid tbody");
     if (!M || !tbody) return;
-    if (observed !== tbody) { observed = tbody; new MutationObserver(decorate).observe(tbody, {childList: true}); }
     // A row's number belongs to the view it is in (Problems numbers its own rows, not the Log's): look it up in the shown rows.
     const rows = [...tbody.querySelectorAll("tr[data-no]")].filter(tr => !tr.querySelector(".drc-fix-row"));
     if (!rows.length) return;
@@ -206,9 +204,9 @@ globalThis.WaffleDRCFixesUI = (() => {
     host.addRenderer(d => show && d === show.base ? {overlay} : null);
     host.on?.("document", closePop);
     host.on?.("change", () => { if (pop) closePop(); });
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    new MutationObserver(() => { if (document.querySelector(".msg-panel") && !observed) decorate(); }).observe(document.body, {childList: true});
-    decorate();
+    if (typeof document === "undefined") return;
+    document.addEventListener("waffle-message-rows", decorate); // (messages.js painted rows)
+    globalThis.WaffleMessages?.repaint();
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

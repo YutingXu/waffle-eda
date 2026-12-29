@@ -10,8 +10,13 @@ const {createMiniDOM} = require("../library/support/mini-dom.cjs");
 const dom = createMiniDOM({syncRaf: true});
 const {doc: document, Node} = dom;
 Node.prototype.cloneNode = function () { return document.createElement(this.tagName); };
-// Rows 20 px high in a list 400 px high: the panel paints the rows in view and 16 either side.
-Node.prototype.getBoundingClientRect = function () { return {left: 0, top: 0, width: 600, height: this.tagName === "TR" ? 20 : 400, right: 600, bottom: 400}; };
+// Rows 20 px high in a list 400 px high, each under the ones before it: the panel paints the rows in view and 16 either side.
+const rowHeight = tr => tr.className === "msg-vpad" ? parseFloat(tr.children[0].style.cssText.slice("height:".length)) : 20;
+Node.prototype.getBoundingClientRect = function () {
+  if (this.tagName !== "TR" || !this.parentNode) return {left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400};
+  const rows = this.parentNode.children, top = rows.slice(0, rows.indexOf(this)).reduce((sum, tr) => sum + rowHeight(tr), -(document.querySelector(".msg-grid")?.scrollTop || 0));
+  return {left: 0, top, width: 600, height: rowHeight(this), right: 600, bottom: top + rowHeight(this)};
+};
 document.documentElement.clientWidth = 1280;
 document.documentElement.clientHeight = 720;
 document.dispatchEvent = () => {};

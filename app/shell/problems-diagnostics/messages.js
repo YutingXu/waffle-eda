@@ -560,18 +560,18 @@ globalThis.WaffleMessages = (() => {
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(entries => {
-        let panelSeen = false, grew = false;
+        let panelSeen = false;
         for (const entry of entries) {
           if (entry.target === ui.grid) {
             const h = Math.round(entry.contentRect.height);
-            if (h > 0) {if (h > gridHeight) grew = true; gridHeight = h;}
+            if (h > 0) gridHeight = h;
           } else if (entry.target === panel) {
             const w = Math.round(entry.contentRect.width);
             if (w > 0) {panelWidth = w; panelSeen = true;}
           }
         }
         if (panelSeen) fit();
-        if (grew) paintRows(false);
+        paintRows(false);
       });
       ro.observe(panel); ro.observe(ui.grid);
     }
@@ -780,21 +780,20 @@ globalThis.WaffleMessages = (() => {
     // Problems are rebuilt after every check pass: the selection follows the problem, not its row number.
     state.selectedKey = state.view === "problems" ? row.problem?.key || (row.staleWaiver ? "waiver:" + row.staleWaiver.id : null) : null;
     state.selectedPair = state.view === "problems" ? row.netGroup?.key || null : null;
-    // perf-ui: rows are virtualised; scroll the chosen row into view by index, then paint the window.
-    const height = ui.grid.clientHeight;
-    if (height) {
-      scrolled = true;
-      // (rows painted before their height was measured stand in a list of the wrong length, which the scroll would stop at)
-      const measured = ui.rowH, h = rowHeight();
-      if (ui.rowH !== measured) paintRows(true);
-      const head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
-      if (center) ui.grid.scrollTop = Math.max(0, Math.round(at * h - (view - h) / 2));
-      else if (at * h < top) ui.grid.scrollTop = at * h; else if ((at + 1) * h > top + view) ui.grid.scrollTop = (at + 1) * h - view;
-      paintRows(false);
-    }
     for (const tr of ui.tbody.children) if (tr.dataset.no) {
       const selected = String(Number(tr.dataset.no) === row.no);
       if (tr.getAttribute("aria-selected") !== selected) tr.setAttribute("aria-selected", selected);
+    }
+    // perf-ui: rows are virtualised: paint those around the chosen row, then scroll by where it stands.
+    if (ui.grid.clientHeight) {
+      scrolled = true;
+      // (rows painted before their height was measured stand in a list of the wrong length)
+      const measured = ui.rowH;
+      if (rowHeight() !== measured || !chosenPlace()) paintRows(true, at);
+      const {top, bottom, view} = chosenPlace();
+      ui.grid.scrollTop += center ? Math.round((top + bottom - view.top - view.bottom) / 2) :
+        top < view.top ? Math.floor(top - view.top) : Math.max(0, Math.ceil(Math.min(bottom - view.bottom, top - view.top)));
+      paintRows(false);
     }
     if (rowFocus) focusSelected();
     syncActions(row);
@@ -921,9 +920,27 @@ globalThis.WaffleMessages = (() => {
   }
   // ---- Virtualised rows (perf-ui) ------------------------------------------------
   const OVERSCAN = 16;
+  // The mean height of the painted rows (in the narrow list a message takes the lines it needs). It gives the length of the
+  // list and the rows of a scroll position; where a painted row stands is read from the row itself.
   function rowHeight() {
-    if (!ui.rowH) {const h = ui.tbody.querySelector("tr[data-no]")?.getBoundingClientRect().height; if (h > 4) ui.rowH = h;}
+    const kind = ui.paintedView + panelWidth;
+    if (ui.rowKind !== kind) {ui.rowKind = kind; ui.rowH = null;}
+    if (!ui.rowH) {const {top, bottom, count} = paintedBox() || {}, h = (bottom - top) / count; if (h > 4) ui.rowH = h;}
     return ui.rowH || 21;
+  }
+  function paintedBox() {
+    const rows = ui.tbody.querySelectorAll("tr[data-no]"), count = rows.length;
+    return count ? {count, top:rows[0].getBoundingClientRect().top, bottom:rows[count - 1].getBoundingClientRect().bottom} : null;
+  }
+  // The part of the panel that shows rows: under the table's header.
+  function viewBox() {
+    const top = ui.grid.getBoundingClientRect().top;
+    return {top:top + (ui.grid.querySelector("thead")?.offsetHeight || 0), bottom:top + ui.grid.clientHeight};
+  }
+  // Where the chosen row stands, while it is painted.
+  function chosenPlace() {
+    const row = ui.tbody.querySelector('tr[data-no][aria-selected="true"]')?.getBoundingClientRect();
+    return row && {top:row.top, bottom:row.bottom, view:viewBox()};
   }
   function vpad(px) {
     const tr = el("tr", null, "msg-vpad"), td = el("td"); tr.setAttribute("aria-hidden", "true");
@@ -985,7 +1002,9 @@ globalThis.WaffleMessages = (() => {
     const unchecked = !state.fab && K()?.unchecked?.(state.domain) || null;
     return said.length ? {...unchecked, text:[unchecked?.text, ...said].filter(Boolean).join("\n"), fab:!unchecked} : unchecked;
   }
-  function paintRows(force) {
+  // Paints the rows in view and some on either side: those of the scroll position, or of row `at`. While the chosen row is
+  // in view it keeps its place there.
+  function paintRows(force, at = -1) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;
     const focusedPair = ui.tbody.contains(active) && active?.dataset.pair;
@@ -998,14 +1017,23 @@ globalThis.WaffleMessages = (() => {
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
+    if (!force && ui.win) {
+      const rows = paintedBox(), view = viewBox();
+      if ((!ui.win[0] || rows.top <= view.top) && (ui.win[1] === list.length || rows.bottom >= view.bottom)) return;
+    }
     const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
-    const a = Math.floor(top / h), b = Math.min(list.length, Math.ceil((top + view) / h));
-    if (!force && ui.win && a >= ui.win[0] && b <= ui.win[1]) return;
+    let stood = scrolled && at < 0 ? chosenPlace() : null;
+    if (stood && (stood.bottom <= stood.view.top || stood.top >= stood.view.bottom)) stood = null;
+    if (stood) at = list.findIndex(m => m.no === state.selected);
+    const a = at < 0 ? Math.floor(top / h) : at - Math.ceil(view / h), b = Math.min(list.length, Math.ceil(at < 0 ? (top + view) / h : at + view / h));
     const first = Math.max(0, a - OVERSCAN), last = Math.min(list.length, b + OVERSCAN), frag = document.createDocumentFragment();
     if (first > 0) frag.append(vpad(first * h));
     for (let i = first; i < last; i++) frag.append(rowElement(list[i]));
     if (last < list.length) frag.append(vpad((list.length - last) * h));
-    ui.tbody.replaceChildren(frag); ui.win = [first, last];
+    ui.tbody.replaceChildren(frag); ui.win = [first, last]; ui.paintedView = state.view;
+    // (a package adds its buttons to the rows now, before their heights count: drc-fixes-ui.js)
+    ui.tbody.dispatchEvent(new CustomEvent("waffle-message-rows", {bubbles:true}));
+    if (stood && at >= 0) ui.grid.scrollTop += chosenPlace().top - stood.top;
     if (focusedPair) focusPair(focusedPair);
     // A repaint replaces the rows: the focus stays on the selected row, or on the list once it scrolled away.
     else if (focusedRow && !ui.tbody.contains(document.activeElement)) focusSelected();
@@ -1215,6 +1243,6 @@ globalThis.WaffleMessages = (() => {
   return {CLASSES, LABEL, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
     problems:() => problemRows(), detail:() => state.detail,
     // The rows the list shows, in order: a painted row's data-no numbers this view (Problems or Log).
-    shownRows:() => ui?.rows || [],
+    shownRows:() => ui?.rows || [], repaint:() => paintRows(true),
     drcPending:() => state.detail === "DRC" && state.status === "Checking…", view:() => state.view, setView, groupNetPairs};
 })();

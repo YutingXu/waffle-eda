@@ -119,10 +119,48 @@ async function firstOpening(page) {
   revealed(await shown(page), "the first opening, row " + before.at + " of " + before.count);
 }
 
+// In a narrow dock a message takes as many lines as it needs, and one more beside its Fix button, so the rows have several
+// heights: Show in Messages, the arrow keys and a check's new list still end with the whole chosen row in view.
+async function narrowDocks(page) {
+  await page.evaluate(() => WaffleLazy.need("WaffleDRCFixesUI"));
+  const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
+  for (const [area, width] of [["left", 223], ["right", 260]]) {
+    await page.evaluate(([area, width]) => {
+      const layout = WaffleDock.current(); layout.sizes[area] = width; WaffleDock.apply(layout, {quiet: true});
+      WaffleMessages.open(WaffleNavHost.messageContext(), {view: "problems"});
+      WaffleDock.moveTo("messages", {area, mode: "end"});
+    }, [area, width]);
+    await page.waitForFunction(width => document.querySelector(".msg-panel.msg-list .drc-fix-row") && Math.abs(document.querySelector(".msg-panel").offsetWidth - width) < 2 && !globalThis.WaffleMotion?.active(), width);
+    await settled();
+    const seen = {rows: await page.evaluate(() => WaffleMessages.problems().filter(m => m.drc).length), heights: new Set()}, out = [];
+    assert.ok(seen.rows > 60, "a long list");
+    const check = async label => {
+      const s = await shown(page);
+      if (!s.inView || !s.focused || s.count !== 1) out.push(label + (s.inView ? ": focus" : ": out of view"));
+      return s;
+    };
+    for (const at of [0, 7, 23, 40, 58, seen.rows - 1, 31, 2]) {
+      await page.evaluate(at => { const m = WaffleMessages.problems().filter(m => m.drc)[at]; globalThis.__wanted = m.drc; WaffleMessages.revealProblem(m.drc); }, at);
+      await settled();
+      assert.ok((await check("row " + at)).isWanted, area + ": row " + at + " is the chosen message");
+      for (const height of await page.evaluate(() => [...document.querySelectorAll(".msg-panel tr[data-no]")].map(tr => Math.round(tr.getBoundingClientRect().height)))) seen.heights.add(height);
+    }
+    for (const [key, times] of [["ArrowDown", 30], ["ArrowUp", 30], ["PageDown", 4], ["PageUp", 3], ["End", 1], ["ArrowUp", 12], ["Home", 1]])
+      for (let n = 1; n <= times; n++) { await page.keyboard.press(key); await settled(); await check(key + " " + n); }
+    await page.evaluate(() => WaffleMessages.revealProblem(WaffleMessages.problems().filter(m => m.drc)[45].drc));
+    await settled();
+    await page.evaluate(() => WaffleMessages.update("Synthetic", []));
+    await settled(); await check("the list drawn again");
+    assert.ok(seen.heights.size > 1, area + ": the rows have several heights: " + [...seen.heights]);
+    assert.deepEqual(out, [], "the " + area + " dock at " + width + " px: the chosen row stays in view, with the focus");
+  }
+}
+
 module.exports = async function showInMessages(browser) {
   const first = await open(browser, {copies: 60});
   try {
     await firstOpening(first.page);
+    await narrowDocks(first.page);
     assert.deepEqual(first.errors, []);
   } finally { await first.context.close(); }
   const {context, page, errors} = await open(browser);
