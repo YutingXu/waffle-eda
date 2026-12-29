@@ -937,7 +937,7 @@ async function run(browser, options = {}) {
   // Cut-text leftovers (#528): an exhaustive run fails on an entry that is no longer cut, so the list shrinks.
   if (exhaustive) {
     const stale = G.staleCuts("dialogs", reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
-      ...(report.narrowPreferences || []), ...report.dialogs]));
+      ...(report.narrowPreferences || []), ...report.dialogs]), {smallest:reports.some(report => report.profile === "light")});
     if (stale.length) {
       console.error(`No longer cut; remove them from CUT_LEFTOVERS: ${JSON.stringify(stale)}`);
       failures += stale.length;
