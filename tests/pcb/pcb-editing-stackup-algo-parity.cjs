@@ -1,23 +1,25 @@
 "use strict";
 // Oracle-parity and scaling regression tests for algorithmic upgrades in:
-//   - app/packages/pcb-stackup/via-stubs.js (copperIndex spatial + pourTester)
-//   - app/packages/pcb-stackup/viastack.js (hdi.viasInPads spatial matcher)
+//   - app/packages/pcb-stackup/via-stubs.js (copperIndex spatial + pourTester, per-layer padstack placement)
+//   - app/packages/pcb-stackup/viastack.js (hdi.viasInPads spatial matcher, O(N + V) measureContext in check/hdiDrc)
 //   - app/packages/pcb-editing/pin-swap.js (O(N^3) polishSwaps, O(N log N) transpositions, spatial island, batched applyPlans)
 //   - app/packages/panelize/panel-geometry.js (O(V) trace, spatial routed + ring strips, spatial placeTabs)
-//   - app/packages/pcb-editing/via-fence.js (O(N) chains, O(C log C) sample, spatial returnCandidates)
-//   - app/packages/pcb-editing/teardrops.js (spatial anchors + imported, O(D) rebuild drop matching)
+//   - app/packages/panelize/panel.js (spatial features & partChecks)
+//   - app/packages/pcb-editing/via-fence.js (O(N) chains, O(C log C) sample, spatial returnCandidates, O(E) pourIndexes, spatial ringCloser)
+//   - app/packages/pcb-editing/teardrops.js (spatial anchors + imported, WaffleSpatial rebuild box lookup & O(D) drop matching)
+//   - app/packages/pcb-editing/pcb-draw.js (O(N) selfIntersects without 3000-vertex bailout)
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "geometry", "spatial", "model", "connectivity", "copper", "pcb-pours", "land-contours",
   "pcb-appearance", "stackup-materials", "stackup", "altium-rules", "rules", "viastack",
-  "via-stubs", "board-shape-core", "panel-geometry", "component-match", "pin-swap",
-  "router", "via-fence", "teardrops"
+  "via-stubs", "board-shape-core", "panel-geometry", "panel", "component-match", "pin-swap",
+  "router", "via-fence", "teardrops", "pcb-text", "pcb-draw"
 ]) require(appFile(m + ".js"));
 
 const A = Waffle, G = WaffleGeometry, S = WaffleStackup, V = WaffleViaStack, VS = WaffleViaStubs;
-const PG = WafflePanelGeometry, PS = WafflePinSwap, VF = WaffleViaFence, TD = WaffleTeardrops;
+const PG = WafflePanelGeometry, PN = WafflePanel, PS = WafflePinSwap, VF = WaffleViaFence, TD = WaffleTeardrops, PD = WafflePCBDraw;
 
 const now = () => globalThis.performance?.now?.() ?? (typeof preciseTime === "function" ? preciseTime() * 1000 : Date.now());
 
@@ -662,4 +664,314 @@ function circleRing(cx, cy, r, n) {
   assert.equal(negHits[0].pad.id, "np0");
 
   console.log("PASS adversarial regressions: empty-net swaps, ULP boundaries, undefined/NaN railGap, 100x100mm panel, negative drill");
+}
+
+// ---------------------------------------------------------------------------
+// 8. Round 2 bug regressions, oracle parity, and remaining complexity upgrades
+// ---------------------------------------------------------------------------
+{
+  const savedSpatial = globalThis.WaffleSpatial;
+
+  // (8a) via-stubs: per-layer padstack offset & rotation uses resolved land placement L.place(g, parent)
+  {
+    const doc = {
+      kind: "pcb", name: "PadStackStub", id: "ps-stub", grid: 1, notes: [],
+      outline: [[0, 0], [30, 0], [30, 20], [0, 20]],
+      stackup: {version: 1, layers: S.preset("4").layers},
+      items: [
+        {
+          id: "p-stack", kind: "pad", x: 10, y: 10, w: 4, h: 1, angle: 0, shape: "rect", drill: 0.4, layer: "Multi", net: "SIG",
+          stackMode: "full",
+          padStack: {
+            Top: {w: 4, h: 1, angle: 0, shape: "rect"},
+            "Inner 1": {w: 4, h: 1, angle: 90, shape: "rect", x: 10, y: 10},
+            "Inner 2": {w: 1, h: 1, angle: 0, shape: "round", x: 13.5, y: 10},
+            Bottom: {w: 1, h: 1, angle: 0, shape: "round"}
+          }
+        },
+        // At (10, 11.7): misses Top (4x1 horizontal, y in [9.5, 10.5]), hits Inner 1 (4x1 rotated 90°, y in [8, 12]).
+        {id: "v-rot", kind: "via", x: 10, y: 11.7, diameter: 0.5, drill: 0.25, layer: "Multi", net: "SIG"},
+        // At (13.5, 10): hits offset Inner 2 pad centred at (13.5, 10), misses Top (x in [8, 12]).
+        {id: "v-off", kind: "via", x: 13.5, y: 10, diameter: 0.5, drill: 0.25, layer: "Multi", net: "SIG"}
+      ]
+    };
+    const rep = VS.report(doc, new Map(), {max: 0.25});
+    assert.deepEqual(rep.rows.find(r => r.id === "v-rot").used, ["Inner 1"], "per-layer rotated padstack land detected");
+    assert.deepEqual(rep.rows.find(r => r.id === "v-off").used, ["Inner 2"], "per-layer offset padstack land detected");
+  }
+
+  // (8b) panel-geometry: routed inRects scale-aware ULP slack at large coordinates (1e7)
+  {
+    const base = 1e7, rects = [], polys = [];
+    for (let i = 0; i < 20; i++) {
+      const x0 = base + i * 12, x1 = x0 + 10;
+      rects.push([x0, 0, x1, 2]);
+      if (i < 10) polys.push([[x0 + 1, 1], [x1 - 1, 1], [x1 - 1, 8], [x0 + 1, 8]]);
+    }
+    const rWith = PG.routed(rects, polys);
+    let rWithout;
+    try { globalThis.WaffleSpatial = undefined; rWithout = PG.routed(rects, polys); }
+    finally { globalThis.WaffleSpatial = savedSpatial; }
+    assert.equal(rWith.open, false, "large-coordinate routed closes cleanly");
+    assert.deepEqual(rWith, rWithout, "large-coordinate routed matches unindexed path");
+  }
+
+  // (8c) pin-swap: negative via diameter + multi-pair batched copper update parity
+  {
+    const def = {
+      id: "fp-negv", name: "U",
+      symbol: {pins: [
+        {number: "1", x: 0, y: 0, swapGroup: "G", part: 1}, {number: "2", x: 0, y: 2.54, swapGroup: "G", part: 1},
+        {number: "3", x: 0, y: 0, swapGroup: "G", part: 2}, {number: "4", x: 0, y: 2.54, swapGroup: "G", part: 2}
+      ]},
+      footprint: {pads: [
+        {number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}, {number: "2", x: 0, y: 4, w: 1, h: 1, layer: "Top"},
+        {number: "3", x: 4, y: 0, w: 1, h: 1, layer: "Top"}, {number: "4", x: 4, y: 4, w: 1, h: 1, layer: "Top"}
+      ]}
+    };
+    const defs = new Map([[def.id, def]]);
+    const items = [{id: "u1", kind: "part", def: def.id, ref: "U1", x: 10, y: 10, layer: "Top", pinNets: {"1": "N1", "2": "N2", "3": "N2", "4": "N1"}}];
+    // >16 copper items on N1 including a malformed negative-diameter via touching track end on pad 1
+    for (let i = 0; i < 18; i++) items.push({id: "d" + i, kind: "track", layer: "Top", net: "N1", width: 0.2, points: [[50 + i, 50], [50 + i, 52]]});
+    items.push({id: "v-neg", kind: "via", x: 10, y: 10, diameter: -0.2, drill: 0.2, layer: "Multi", net: "N1"});
+    items.push({id: "t-stub1", kind: "track", layer: "Top", net: "N1", width: 0.2, points: [[10, 10], [8, 10]]});
+    items.push({id: "t-stub2", kind: "track", layer: "Top", net: "N2", width: 0.2, points: [[10, 14], [8, 14]]});
+    const b1 = {kind: "pcb", id: "ps-n1", items: A.clone(items)};
+    const b2 = {kind: "pcb", id: "ps-n2", items: A.clone(items)};
+    const plans = [
+      {kind: "gate", partId: "u1", pairs: [["1", "3"], ["2", "4"]]},
+      {kind: "pin", partId: "u1", pairs: [["1", "2"]]}
+    ];
+    const rBatch = PS.applyPlans({documents: [b1], library: [def]}, b1, defs, plans, {backAnnotate: false});
+    let u = 0, r = 0;
+    try {
+      globalThis.WaffleSpatial = undefined;
+      for (const p of plans) {
+        const x = PS.applyBoard(b2, defs, p);
+        u += x.unrouted; r += x.renetted;
+      }
+    } finally { globalThis.WaffleSpatial = savedSpatial; }
+    assert.equal(rBatch.unrouted, u, "negative-diameter + gate-then-pin batch unrouted parity");
+    assert.equal(rBatch.renetted, r, "negative-diameter + gate-then-pin batch renetted parity");
+    assert.deepEqual(b1.items, b2.items, "negative-diameter + gate-then-pin batch items parity");
+  }
+
+  // (8d) via-fence: empty-points / negative-width tracks in returnPaths, O(E) diagonal pourIndexes, and curved-outline planEdge parity
+  {
+    // returnPaths with empty points[] and negative width track (>16 tracks on net)
+    const items = [];
+    for (let i = 0; i < 20; i++) items.push({id: "dt" + i, kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[40 + i * 2, 10], [41 + i * 2, 10]]});
+    items.push({id: "empty-tr", kind: "track", layer: "Top", net: "SIG", width: 0.2, points: []});
+    items.push({id: "negw-top", kind: "track", layer: "Top", net: "SIG", width: -0.2, points: [[5, 5], [10, 5]]});
+    items.push({id: "negw-bot", kind: "track", layer: "Bottom", net: "SIG", width: 0.2, points: [[10, 5], [10, 9]]});
+    items.push({id: "sig-v", kind: "via", x: 10, y: 5, diameter: 0.6, drill: 0.3, layer: "Multi", net: "SIG"});
+    const rBoard = {kind: "pcb", items, outline: [[0, 0], [100, 0], [100, 20], [0, 20]], stackup: {version: 1, layers: S.preset("4").layers}};
+    const rWith = VF.returnPaths(rBoard, new Map(), {distance: 1, net: "GND"});
+    let rWithout;
+    try { globalThis.WaffleSpatial = undefined; rWithout = VF.returnPaths(rBoard, new Map(), {distance: 1, net: "GND"}); }
+    finally { globalThis.WaffleSpatial = savedSpatial; }
+    assert.equal(rWith.length, 1, "negative-width track still connects to via in spatial returnPaths");
+    assert.deepEqual(rWith, rWithout, "returnPaths negative-width & empty-points parity");
+
+    // Large 250x250mm diagonal pour (pourIndexes O(E) boxGrid + WafflePCBPours.contours fallback + pourMargin <= 0)
+    const diagOuter = [[0, 0], [250, 0], [250, 125], [125, 250], [0, 250]];
+    const diagPour = WafflePCBPours.region([diagOuter], "Inner 1", "GND");
+    const diagBoard = {
+      kind: "pcb", id: "diag-vf", outline: [[0, 0], [260, 0], [260, 260], [0, 260]],
+      stackup: {version: 1, layers: S.preset("4").layers},
+      pcbDrawing: {pours: [diagPour]},
+      // Track crosses the chamfered diagonal edge (x + y = 375 at x = 195, y = 180)
+      items: [{id: "tr1", kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[120, 180], [240, 180]]}]
+    };
+    const tPour = now();
+    const diagNone = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, nudgeMax: 0, pourLayers: "none"}});
+    const diagZero = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, nudgeMax: 0, pourLayers: "auto", pourMargin: 0}});
+    const diagNeg = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, nudgeMax: 0, pourLayers: "auto", pourMargin: -2}});
+    const diagPos = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, nudgeMax: 0, pourLayers: "auto", pourMargin: 2}});
+    const diagNudgeZero = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, pourLayers: "auto", pourMargin: 0}});
+    const diagNudgeNeg = VF.plan(diagBoard, new Map(), {kind: "path", source: {trackIds: ["tr1"]}, params: {net: "GND", pitch: 5, pourLayers: "auto", pourMargin: -2}});
+    assert.ok(now() - tPour < 1000, "250x250mm diagonal pourIndexes completed cleanly without grid explosion");
+    // Naive unindexed point-in-polygon + edge-distance oracle for diagOuter
+    const naivePourOk = (x, y, margin) => {
+      let odd = false, minD2 = Infinity;
+      for (let i = 0, j = diagOuter.length - 1; i < diagOuter.length; j = i++) {
+        const [ax, ay] = diagOuter[j], [bx, by] = diagOuter[i];
+        if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;
+        const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+        const d2 = (x - (ax + t * dx)) ** 2 + (y - (ay + t * dy)) ** 2;
+        if (d2 < minD2) minD2 = d2;
+      }
+      return odd && (!(margin > 0) || minD2 >= margin * margin);
+    };
+    const expectedZero = diagNone.add.filter(v => naivePourOk(v.x, v.y, 0)).map(v => [v.x, v.y]);
+    const expectedPos = diagNone.add.filter(v => naivePourOk(v.x, v.y, 2)).map(v => [v.x, v.y]);
+    assert.ok(diagZero.add.length > 10 && diagZero.stats.reasons.pour > 0, "diagonal 250x250mm pour actually decoded via WafflePCBPours.contours and rejected outside-pour vias");
+    assert.deepEqual(diagZero.add.map(v => [v.x, v.y]), expectedZero, "pourIndexes pourMargin=0 matches naive unindexed oracle");
+    assert.deepEqual(diagNeg.add.map(v => [v.x, v.y]), expectedZero, "pourIndexes negative pourMargin (-2) matches pourMargin=0 without false rejections");
+    assert.deepEqual(diagPos.add.map(v => [v.x, v.y]), expectedPos, "pourIndexes positive pourMargin (+2) matches naive unindexed oracle");
+    assert.ok(diagPos.add.length < diagZero.add.length, "positive pourMargin rejects vias near the diagonal pour boundary");
+    assert.deepEqual(diagNudgeNeg.add.map(v => [v.x, v.y]), diagNudgeZero.add.map(v => [v.x, v.y]), "negative pourMargin with nudging matches pourMargin=0");
+    assert.ok(diagNudgeZero.add.every(v => naivePourOk(v.x, v.y, 0)), "every nudged via satisfies naive pour containment oracle");
+
+    // Curved 240-vertex board outline + cutout: planEdge ringCloser spatial parity
+    const curvedOut = circleRing(40, 40, 35, 240);
+    const curvedCut = circleRing(40, 40, 8, 64).reverse();
+    const edgeBoard = {
+      kind: "pcb", id: "edge-vf", outline: curvedOut,
+      boardShape: {version: 1, contour: curvedOut.map((p, i) => ({kind: "line", a: p, b: curvedOut[(i + 1) % curvedOut.length]})),
+        cutouts: [curvedCut.map((p, i) => ({kind: "line", a: p, b: curvedCut[(i + 1) % curvedCut.length]}))]},
+      stackup: {version: 1, layers: S.preset("2").layers}, items: []
+    };
+    const eWith = VF.plan(edgeBoard, new Map(), {kind: "edge", source: {}, params: {net: "GND", pitch: 4, pourLayers: "none"}});
+    let eWithout;
+    try { globalThis.WaffleSpatial = undefined; eWithout = VF.plan(edgeBoard, new Map(), {kind: "edge", source: {}, params: {net: "GND", pitch: 4, pourLayers: "none"}}); }
+    finally { globalThis.WaffleSpatial = savedSpatial; }
+    assert.equal(eWith.add.length, eWithout.add.length, "planEdge ringCloser via count matches unindexed");
+    assert.deepEqual(eWith.add.map(v => [v.x, v.y]), eWithout.add.map(v => [v.x, v.y]), "planEdge ringCloser coordinates match unindexed");
+  }
+
+  // (8e) teardrops.rebuild: WaffleSpatial boxTree with huge pad + clearance check parity
+  {
+    const items = [{id: "huge", kind: "pad", x: 60, y: 60, w: 40, h: 40, layer: "Top", net: "BIG"}];
+    items.push({id: "tr-huge", kind: "track", layer: "Top", net: "BIG", width: 0.2, points: [[60, 60], [60, 90]]});
+    for (let i = 0; i < 20; i++) {
+      items.push({id: "p" + i, kind: "pad", x: i * 3, y: 5, w: 1.0, h: 1.0, layer: "Top", net: "N" + i});
+      items.push({id: "tr" + i, kind: "track", layer: "Top", net: "N" + i, width: 0.2, points: [[i * 3, 5], [i * 3, 12]]});
+      // Nearby obstacle pad on another net next to every 5th pad to exercise clearance check
+      if (i % 5 === 0) items.push({id: "obs" + i, kind: "pad", x: i * 3 + 0.45, y: 5.7, w: 0.4, h: 0.4, layer: "Top", net: "OTHER"});
+    }
+    const tdDoc = {kind: "pcb", id: "td-r2", items, outline: [[-5, 0], [100, 0], [100, 100], [-5, 100]]};
+    const fullCleared = TD.plan(tdDoc, new Map(), {clearance: true});
+    const unchecked = TD.plan(tdDoc, new Map(), {clearance: false});
+    const drops = unchecked.add.map(x => ({...x, teardropStyle: {style: "curved", length: 100, width: 90}}));
+    const rb = TD.rebuild(tdDoc, new Map(), drops);
+    assert.equal(rb.add.length, fullCleared.add.length, "rebuild with WaffleSpatial boxTree matches full-board clearance plan count");
+    const byTrack = list => list.map(x => [x.teardropTrack, x.teardropAnchor, x.points]).sort((a, b) => (a[0] + a[1]).localeCompare(b[0] + b[1]));
+    assert.deepEqual(byTrack(rb.add), byTrack(fullCleared.add), "rebuild with WaffleSpatial boxTree matches full-board clearance plan geometry");
+    assert.ok(rb.skipped.some(s => s.reason === "clearance"), "rebuild rejects teardrops violating clearance to nearby obstacles");
+  }
+
+  // (8f) viastack: O(N + V) measureContext parity & scaling in check() and hdi.drc() on board without stored stackup
+  {
+    const items = [];
+    // Derived 4-layer stackup (no doc.stackup!) via Inner 2 tracks + 1500 filler tracks + 400 vias
+    for (let i = 0; i < 1500; i++) items.push({id: "tr" + i, kind: "track", layer: i === 0 ? "Inner 2" : "Top", net: "N" + (i % 10), width: 0.2, points: [[i * 0.5, 0], [i * 0.5, 2]]});
+    for (let i = 0; i < 400; i++) {
+      const blind = i % 5 === 0, badAspect = i % 20 === 0;
+      items.push({
+        id: "v" + i, kind: "via", x: (i % 40) * 2, y: 10 + Math.floor(i / 40) * 2,
+        diameter: badAspect ? 0.22 : 0.45, drill: badAspect ? 0.1 : 0.2,
+        layer: "Multi", net: "N" + (i % 10),
+        ...(blind ? {fromLayer: "Top", toLayer: "Inner 1"} : {})
+      });
+    }
+    const derivedBoard = {kind: "pcb", id: "vs-scale", items, hdi: {version: 1, top: 1, bottom: 1}};
+    const t0 = now();
+    const chk = V.check(derivedBoard, new Map());
+    const drcFlags = [];
+    V.hdi.drc(derivedBoard, new Map(), {
+      first: type => type === "hdiVias" ? {maxAspect: 10, microviaAspect: 1, maxStacked: 2, minStagger: 0.25} : {enforce: true},
+      flag: (rule, v) => drcFlags.push({id: v.id, what: v.what, detail: v.detail})
+    });
+    const dt = now() - t0;
+    // Compare against direct per-via validate() oracle on sample vias
+    const expectedIds = [];
+    for (const v of items) {
+      if (v.kind !== "via") continue;
+      const r = V.validate(v, derivedBoard, {board: derivedBoard, defs: new Map()});
+      for (const m of r.messages) if (m.level === "error") expectedIds.push({id: v.id, code: m.code});
+    }
+    assert.deepEqual(chk.map(x => ({id: x.id, code: x.code})), expectedIds, "viastack.check measureContext matches per-via validate");
+    assert.ok(drcFlags.length >= 20, "hdi.drc flagged high-aspect-ratio vias");
+    assert.ok(dt < 1500, "viastack check + hdi.drc on 1500 tracks + 400 vias completed in " + dt.toFixed(1) + " ms");
+
+    // Zero-via board must not eagerly construct measureContext or require WaffleStackup
+    const savedStackup = globalThis.WaffleStackup;
+    let zeroChk;
+    try {
+      globalThis.WaffleStackup = undefined;
+      zeroChk = V.check({kind: "pcb", id: "vs-zero", items: [{id: "t0", kind: "track", layer: "Top", net: "N", width: 0.2, points: [[0, 0], [10, 0]]}]}, new Map());
+    } finally {
+      globalThis.WaffleStackup = savedStackup;
+    }
+    assert.deepEqual(zeroChk, [], "viastack.check on 0-via board skips measureContext and returns [] without WaffleStackup");
+  }
+
+  // (8g) pcb-draw.selfIntersects: O(N) boxGrid parity with naive O(N^2) oracle + >3000 vertex fix
+  {
+    const naiveSelfIntersects = pts => {
+      const n = pts.length; if (n < 4) return false;
+      const on = (a, b, c) => Math.min(a[0], b[0]) - 1e-9 <= c[0] && c[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= c[1] && c[1] <= Math.max(a[1], b[1]) + 1e-9;
+      const sgn = v => Math.abs(v) < 1e-12 ? 0 : Math.sign(v);
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const c = pts[j], d = pts[(j + 1) % n];
+          const o1 = sgn(G.orient(a, b, c)), o2 = sgn(G.orient(a, b, d)), o3 = sgn(G.orient(c, d, a)), o4 = sgn(G.orient(c, d, b));
+          if (o1 !== o2 && o3 !== o4) return true;
+          if (!o1 && on(a, b, c) || !o2 && on(a, b, d) || !o3 && on(c, d, a) || !o4 && on(c, d, b)) return true;
+        }
+      }
+      return false;
+    };
+    const simple200 = circleRing(0, 0, 20, 200);
+    assert.equal(PD.selfIntersects(simple200), naiveSelfIntersects(simple200), "simple 200-vtx circle parity");
+    assert.equal(PD.selfIntersects(simple200), false);
+    // Crossing: swap two non-adjacent vertices
+    const crossed200 = simple200.slice();
+    [crossed200[10], crossed200[110]] = [crossed200[110], crossed200[10]];
+    assert.equal(PD.selfIntersects(crossed200), naiveSelfIntersects(crossed200), "crossed 200-vtx parity");
+    assert.equal(PD.selfIntersects(crossed200), true);
+    // Collinear touching vertex on non-adjacent edge (>64 vertices)
+    const touchPoly = [];
+    for (let i = 0; i < 40; i++) touchPoly.push([i, 0]);
+    for (let i = 0; i < 40; i++) touchPoly.push([40, i + 1]);
+    touchPoly.push([20, 0]); // touches edge (19,0)-(20,0) / (20,0)-(21,0) from inside!
+    for (let i = 0; i < 39; i++) touchPoly.push([39 - i, 40]);
+    assert.equal(PD.selfIntersects(touchPoly), naiveSelfIntersects(touchPoly), "touching 120-vtx parity");
+    assert.equal(PD.selfIntersects(touchPoly), true);
+    // >3000 vertices (previously silently returned false even when self-intersecting!)
+    const simple3500 = circleRing(0, 0, 50, 3500);
+    const crossed3500 = simple3500.slice();
+    [crossed3500[5], crossed3500[1750]] = [crossed3500[1750], crossed3500[5]];
+    const tSelf = now();
+    assert.equal(PD.selfIntersects(simple3500), false, "3500-vtx simple polygon is valid");
+    assert.equal(PD.selfIntersects(crossed3500), true, "3500-vtx self-intersecting polygon is now caught (no silent 3000-vtx bailout)");
+    assert.ok(now() - tSelf < 500, "3500-vtx selfIntersects completed in " + (now() - tSelf).toFixed(1) + " ms");
+  }
+
+  // (8h) panel.js: features & partChecks spatial parity (tabs, V-score, overhangs) on 5x5 panel of 30-part curved board
+  {
+    const rad = 1.5, segs = 16, bw = 20, bh = 16, outline = [];
+    for (const [cx, cy, a0, a1] of [[bw - rad, rad, -Math.PI / 2, 0], [bw - rad, bh - rad, 0, Math.PI / 2], [rad, bh - rad, Math.PI / 2, Math.PI], [rad, rad, Math.PI, 1.5 * Math.PI]]) {
+      for (let k = 0; k < segs; k++) { const a = a0 + (a1 - a0) * k / segs; outline.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a)]); }
+    }
+    const defPart = {id: "p-sm", name: "R", footprint: {pads: [{number: "1", x: -0.5, y: 0, w: 0.6, h: 0.6, layer: "Top"}, {number: "2", x: 0.5, y: 0, w: 0.6, h: 0.6, layer: "Top"}]}};
+    const bItems = [];
+    for (let i = 0; i < 30; i++) {
+      bItems.push({id: "r" + i, kind: "part", def: "p-sm", ref: "R" + (i + 1), x: 2 + (i % 6) * 3, y: 2 + Math.floor(i / 6) * 2.6, layer: "Top", pinNets: {"1": "N1", "2": "N2"}});
+    }
+    // Near-edge part, overhanging part, and edge-connector pad (>16 edge pads too)
+    bItems.push({id: "r-edge", kind: "part", def: "p-sm", ref: "R_EDGE", x: 19.6, y: 8, layer: "Top", pinNets: {"1": "N1", "2": "N2"}});
+    bItems.push({id: "r-over", kind: "part", def: "p-sm", ref: "R_OVER", x: 20.4, y: 4, layer: "Top", pinNets: {"1": "N1", "2": "N2"}});
+    for (let i = 0; i < 20; i++) bItems.push({id: "ep" + i, kind: "pad", x: 0.1, y: 1.5 + i * 0.65, w: 0.4, h: 0.4, layer: "Top", net: "E" + i});
+    const pcb = {id: "b-pan", kind: "pcb", name: "Unit", grid: 1, outline, items: bItems, notes: [], stackup: {version: 1, layers: S.preset("2").layers}};
+    for (const sep of ["mousebite", "vscore"]) {
+      const panelDoc = {
+        id: "pan-" + sep, kind: "panel", name: "Panel", grid: 1, items: [], outline: [], notes: [],
+        panel: {version: 1, board: pcb.id, rows: 5, cols: 5, spacing: sep === "vscore" ? 0 : 2, separation: sep, rails: {top: true, bottom: true, left: true, right: true, width: 5}, tabs: {width: 3, perEdge: 2, hole: 0.5, pitch: 0.8, offset: 0}}
+      };
+      const proj = {documents: [pcb, panelDoc], library: [defPart]};
+      const cWith = PN.check(proj, panelDoc);
+      let cWithout;
+      try { globalThis.WaffleSpatial = undefined; cWithout = PN.check(proj, panelDoc); }
+      finally { globalThis.WaffleSpatial = savedSpatial; }
+      assert.deepEqual(cWith.items, cWithout.items, "panel.check (" + sep + ") spatial features/partChecks matches unindexed oracle");
+      assert.ok(cWith.items.some(x => x.code === "part-overhang"), "panel.check (" + sep + ") detects overhanging part");
+    }
+  }
+
+  console.log("PASS Round 2: bug regressions, oracle parity, and complexity upgrades");
 }

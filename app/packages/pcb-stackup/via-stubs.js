@@ -88,6 +88,7 @@ globalThis.WaffleViaStubs = (() => {
       }
       if (!Number.isFinite(x0 + y0 + x1 + y1) || !(x1 > x0 && y1 > y0)) return {direct: true};
       const ny = Math.min(512, Math.max(1, Math.ceil(Math.sqrt(total)))), rowH = (y1 - y0) / ny;
+      if (!(rowH > 0) || !Number.isFinite(rowH)) return {direct: true};
       const rows = Array.from({length: ny}, () => []);
       const cell = Math.max(0.5, Math.max(x1 - x0, y1 - y0) / Math.min(256, Math.max(1, Math.ceil(Math.sqrt(total)))));
       const grid = globalThis.WaffleGeometry.boxGrid(cell), wide = [];
@@ -163,11 +164,13 @@ globalThis.WaffleViaStubs = (() => {
     };
     // The via land touches the pad's real land on that layer (shape, size, rotation and mirror).
     const pad = (net, layers, p, parent) => {
-      const L = globalThis.WaffleResolvedLand, {at, angle, mirror} = L.place(p, parent), here = WaffleLayers.holeLayers(p, parent, doc, regions);
+      const L = globalThis.WaffleResolvedLand, here = WaffleLayers.holeLayers(p, parent, doc, regions);
       for (const l of layers) {
         if (here && !here.includes(l)) continue;
         const g = L.geometry(p, l, keys);
-        if (g) add(net, l, padBox(g, at, angle, mirror), (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
+        if (!g) continue;
+        const {at, angle, mirror} = L.place(g, parent);
+        add(net, l, padBox(g, at, angle, mirror), (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
       }
     };
     const keys = layerKeys(doc, defs), regions = WaffleLayers.regionsOf(doc);

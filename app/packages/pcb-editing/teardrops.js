@@ -269,28 +269,6 @@ globalThis.WaffleTeardrops = (() => {
       return Number.isFinite(x0) ? [x0 - w, y0 - w, x1 + w, y1 + w] : null;
     } catch { return null; }
   }
-  // Boxes on a grid: an extent is tested only against the boxes in the cells it covers.
-  function boxGrid(boxes) {
-    let size = 1e-3, ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
-    for (const b of boxes) {
-      const s = Math.max(b[2] - b[0], b[3] - b[1]);
-      if (s > size) size = s;
-      if (b[0] < ax0) ax0 = b[0]; if (b[1] < ay0) ay0 = b[1];
-      if (b[2] > ax1) ax1 = b[2]; if (b[3] > ay1) ay1 = b[3];
-    }
-    const cells = new Map(), all = [ax0, ay0, ax1, ay1];
-    const span = b => [Math.floor(b[0] / size), Math.floor(b[1] / size), Math.floor(b[2] / size), Math.floor(b[3] / size)];
-    for (const b of boxes) {
-      const [x0, y0, x1, y1] = span(b);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "," + y; if (!cells.has(k)) cells.set(k, []); cells.get(k).push(b); }
-    }
-    return e => {
-      if (!overlaps(e, all)) return false;
-      const [x0, y0, x1, y1] = span([Math.max(e[0], all[0]), Math.max(e[1], all[1]), Math.min(e[2], all[2]), Math.min(e[3], all[3])]);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (const b of cells.get(x + "," + y) || []) if (overlaps(e, b)) return true;
-      return false;
-    };
-  }
   /**
    * Make stale teardrops again (WaffleBoardEdit.settle, inside the edit's undo step). drops: the stale
    * teardrop items, already taken out of doc. Each one with valid teardropStyle is rebuilt with those
@@ -359,21 +337,29 @@ globalThis.WaffleTeardrops = (() => {
       return [x0 - grow, y0 - grow, x1 + grow, y1 + grow];
     });
     // 3. The objects near the shapes, then the shapes again with the clearance check against them.
-    const hits = boxGrid(boxes), copper = LC?.copperLookup?.(doc, defs), cache = new Map();
+    let ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
+    for (const b of boxes) {
+      if (b[0] < ax0) ax0 = b[0]; if (b[1] < ay0) ay0 = b[1];
+      if (b[2] > ax1) ax1 = b[2]; if (b[3] > ay1) ay1 = b[3];
+    }
+    const all = [ax0, ay0, ax1, ay1];
+    const boxTree = boxes.length > 8 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(boxes, b => b) : null;
+    const hits = e => overlaps(e, all) && (boxTree ? boxTree.query(e).length > 0 : boxes.some(b => overlaps(e, b)));
+    const copper = LC?.copperLookup?.(doc, defs), cache = new Map();
     const near = !copper ? cand.items : doc.items.filter(i => { if (!WORLD.has(i.kind)) return false; const b = copperBox(i, defs, copper, cache); return !b || hits(b); });
     const sub = WaffleCopper.part(doc, near), pairs = [];
     for (const g of groups.values()) {
       const p = plan(sub, defs, {...settings(g), rules, strict: true});
       out.skipped.push(...p.skipped);
-      const dropsByKey = new Map();
-      for (const t of g.drops) for (const end of [0, 1]) {
-        const k = endKey(t.teardropTrack, t.teardropAnchor, end);
-        let l = dropsByKey.get(k); if (!l) dropsByKey.set(k, l = []);
+      const dropsByPair = new Map();
+      for (const t of g.drops) {
+        const k = t.teardropTrack + "|" + anchorKey(t.teardropAnchor);
+        let l = dropsByPair.get(k); if (!l) dropsByPair.set(k, l = []);
         l.push(t);
       }
       p.add.forEach((it, k) => {
-        const key = p.keys[k], slot = it.teardropTrack + key.slice(key.lastIndexOf("|")), at = spot(it);
-        for (const t of dropsByKey.get(key) || []) pairs.push({it, t, slot, d: dist(spot(t), at)});
+        const key = p.keys[k], sep = key.lastIndexOf("|"), slot = it.teardropTrack + key.slice(sep), at = spot(it);
+        for (const t of dropsByPair.get(key.slice(0, sep)) || []) pairs.push({it, t, slot, d: dist(spot(t), at)});
       });
     }
     // Each new shape replaces the nearest drop of its track and anchor (an id stays with its end).

@@ -168,6 +168,7 @@ globalThis.WafflePanelGeometry = (() => {
     if (n < 64 || !(b[3] > b[1])) return WaffleGeometry.inRingAt(x, y, ring);
     if (!entry.rows) {
       const ny = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(n)))), rowH = (b[3] - b[1]) / ny;
+      if (!(rowH > 0) || !Number.isFinite(rowH)) return WaffleGeometry.inRingAt(x, y, ring);
       const rows = Array.from({length: ny}, () => []);
       const rowOf = v => Math.max(0, Math.min(ny - 1, Math.floor((v - b[1]) / rowH)));
       for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -189,18 +190,16 @@ globalThis.WafflePanelGeometry = (() => {
   function routed(rects, polys) {
     const U = trace(rects), {polyArea} = WaffleBoardShape, key = p => p[0] + "," + p[1];
     const inRect = (p, r) => p[0] > r[0] - 1e-9 && p[0] < r[2] + 1e-9 && p[1] > r[1] - 1e-9 && p[1] < r[3] + 1e-9;
+    const ulp = p => Math.max(1e-9, (Math.abs(p[0]) + Math.abs(p[1])) * 1e-12);
     const rectIdx = rects.length > 16 ? boxIndex(rects, r => r, 8) : null;
     const inRects = rectIdx
-      ? p => rectIdx.any(p[0] - 1e-9, p[1] - 1e-9, p[0] + 1e-9, p[1] + 1e-9, i => inRect(p, rects[i]))
+      ? p => { const s = 1e-9 + ulp(p); return rectIdx.any(p[0] - s, p[1] - s, p[0] + s, p[1] + s, i => inRect(p, rects[i])); }
       : p => rects.some(r => inRect(p, r));
     const rings = polys.map(q => { const ring = q.map(p => p.map(r6)); return polyArea(ring) > 0 ? ring.reverse() : ring; });
     const ringEntries = rings.map(ring => ({ring, box: ringBox(ring), rows: null, rowOf: null}));
     const ringIdx = ringEntries.length > 8 ? boxIndex(ringEntries, e => e.box, 12) : null;
     const inPolys = ringIdx
-      ? p => {
-        const s = Math.max(1e-9, (Math.abs(p[0]) + Math.abs(p[1])) * 1e-12);
-        return ringIdx.any(p[0] - s, p[1] - s, p[0] + s, p[1] + s, i => ringContains(p, ringEntries[i]));
-      }
+      ? p => { const s = ulp(p); return ringIdx.any(p[0] - s, p[1] - s, p[0] + s, p[1] + s, i => ringContains(p, ringEntries[i])); }
       : p => ringEntries.some(e => ringContains(p, e));
     const edgesOf = loops => loops.flatMap(l => l.map((a, i) => ({a, b: l[(i + 1) % l.length], cuts: []}))), R = edgesOf([...U.outer, ...U.holes]), Q = edgesOf(rings);
     const box = e => [Math.min(e.a[0], e.b[0]) - TOUCH, Math.min(e.a[1], e.b[1]) - TOUCH, Math.max(e.a[0], e.b[0]) + TOUCH, Math.max(e.a[1], e.b[1]) + TOUCH];

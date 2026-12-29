@@ -163,23 +163,23 @@ globalThis.WafflePinSwap = (() => {
       if (!span) continue;
       const via = item.kind === "via";
       if (!out.has(item.net)) out.set(item.net, []);
-      out.get(item.net).push({item, span, points: via ? [[item.x, item.y]] : item.points || [], reach: via ? (item.diameter || .6) / 2 : 0});
+      out.get(item.net).push({item, span, points: via ? [[item.x, item.y]] : item.points || [], reach: via ? Math.max(0, (item.diameter || .6) / 2) : 0});
     }
     return out;
   }
   const netSpatial = new WeakMap();
+  function buildVertexIndex(copper) {
+    const verts = [];
+    for (let i = 0; i < copper.length; i++) {
+      const e = copper[i], r = e.reach > 0 ? e.reach : 0;
+      for (const p of e.points) verts.push({e, x: p[0], y: p[1], r});
+    }
+    return globalThis.WaffleSpatial.create(verts, v => [v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r]);
+  }
   function vertexIndex(copper) {
     if (copper.length <= 16 || !globalThis.WaffleSpatial?.create) return null;
     let idx = netSpatial.get(copper);
-    if (!idx) {
-      const verts = [];
-      for (let i = 0; i < copper.length; i++) {
-        const e = copper[i], r = e.reach;
-        for (const p of e.points) verts.push({e, x: p[0], y: p[1], r});
-      }
-      idx = globalThis.WaffleSpatial.create(verts, v => [v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r]);
-      netSpatial.set(copper, idx);
-    }
+    if (!idx) netSpatial.set(copper, idx = buildVertexIndex(copper));
     return idx;
   }
   const ulp = (x, y, r = 0) => Math.max(1e-9, (Math.abs(x) + Math.abs(y) + Math.abs(r)) * 1e-12);
@@ -257,7 +257,7 @@ globalThis.WafflePinSwap = (() => {
       let leads = false;
       if (others.length && reached.length) {
         if (others.length * reached.length > 64 && globalThis.WaffleSpatial?.create) {
-          const rIdx = vertexIndex(reached) || globalThis.WaffleSpatial.create(reached.flatMap(e => e.points.map(p => ({e, x: p[0], y: p[1], r: e.reach}))), v => [v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r]);
+          const rIdx = vertexIndex(reached) || buildVertexIndex(reached);
           for (const t of others) {
             if (!t.span) continue;
             const lim = t.r + TOL, q = lim + ulp(t.at[0], t.at[1], lim);
@@ -297,27 +297,35 @@ globalThis.WafflePinSwap = (() => {
     part.pinNets = nets;
     touched?.push(part);
     let unrouted = 0, renetted = 0;
-    const drop = shared?.deferDrop || new Set(), droppedEntries = shared?.copper ? new Map() : null;
+    const drop = shared?.deferDrop || new Set(), moved = shared?.copper ? new Map() : null;
     for (const x of actions) for (const entry of x.copper) {
       const i = entry.item;
+      if (moved && !moved.has(entry)) moved.set(entry, x.from);
       if (x.leads) { drop.add(i.id); unrouted++; }
       else { i.net = x.to; renetted++; }
       touched?.push(i);
-      if (droppedEntries && x.from && (x.leads || x.to !== x.from)) {
-        let s = droppedEntries.get(x.from); if (!s) droppedEntries.set(x.from, s = new Set());
-        s.add(entry);
-        if (!x.leads && x.to) {
-          let dst = copper.get(x.to); if (!dst) copper.set(x.to, dst = []);
+    }
+    if (moved) {
+      const removedByNet = new Map();
+      for (const [entry, fromNet] of moved) {
+        const dropped = drop.has(entry.item.id), nextNet = entry.item.net;
+        if (!dropped && nextNet === fromNet) continue;
+        if (fromNet) {
+          let s = removedByNet.get(fromNet); if (!s) removedByNet.set(fromNet, s = new Set());
+          s.add(entry);
+        }
+        if (!dropped && nextNet) {
+          let dst = copper.get(nextNet); if (!dst) copper.set(nextNet, dst = []);
           dst.push(entry);
           netSpatial.delete(dst);
         }
       }
-    }
-    if (droppedEntries) for (const [fromNet, movedSet] of droppedEntries) {
-      const list = copper.get(fromNet);
-      if (!list) continue;
-      netSpatial.delete(list);
-      copper.set(fromNet, list.filter(e => !movedSet.has(e)));
+      for (const [fromNet, gone] of removedByNet) {
+        const list = copper.get(fromNet);
+        if (!list) continue;
+        netSpatial.delete(list);
+        copper.set(fromNet, list.filter(e => !gone.has(e)));
+      }
     }
     if (!shared?.deferDrop && drop.size) board.items = board.items.filter(i => !drop.has(i.id));
     return {unrouted, renetted};
