@@ -1,6 +1,7 @@
 "use strict";
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Altium chords that need a tool of their own (lazy: lazy.js loads it on first use).
 //
 //   S T                  Select Touching Line: click two points; everything the line crosses is selected.
@@ -103,6 +104,34 @@ globalThis.WaffleAltiumTools = (() => {
     const nets = new Set([...seeds.filter(i => i.kind !== "part").map(i => i.net || ""), ...all.filter(p => seedParts.has(p.part)).map(p => p.net)]);
     const pads = all.filter(p => nets.has(p.net) || !p.net);
     const copper = doc.items.filter(i => copperItem(i) && nets.has(i.net || ""));
+    const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
+    const padBox = p => {
+      const r = Math.max(0, p.r) + 1e-4 + slack(p.at[0], p.at[1]);
+      return [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r];
+    };
+    const copperBox = c => {
+      const r = Math.max(0, reachOf(c)) + 1e-4;
+      if (c.kind === "via") {
+        const m = r + slack(c.x, c.y);
+        return [c.x - m, c.y - m, c.x + m, c.y + m];
+      }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of c.points) {
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+        if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      }
+      const m = r + slack(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
+      return [x0 - m, y0 - m, x1 + m, y1 + m];
+    };
+    const copperEntries = copper.map(item => ({item, box: copperBox(item)}));
+    const boxOf = new Map(copperEntries.map(e => [e.item, e.box]));
+    const copperIndex = copperEntries.length > 8 ? WaffleSpatial.create(copperEntries, e => e.box, 4) : null;
+    const padIndex = pads.length > 8 ? WaffleSpatial.create(pads, padBox, 4) : null;
+    const padsAt = q => {
+      if (!padIndex) return pads;
+      const s = slack(q[0], q[1]);
+      return padIndex.query([q[0] - s, q[1] - s, q[0] + s, q[1] + s]);
+    };
     const seen = new Set(), out = [], todo = [];
     const visit = c => {if (!seen.has(c.id)) {seen.add(c.id); out.push(c.id); todo.push(c);}};
     // A pad seed (or a part's pin under a selected part) starts from the copper on it.
@@ -110,24 +139,37 @@ globalThis.WaffleAltiumTools = (() => {
       if (copperItem(s)) visit(s);
       else if (s.kind === "pad" || s.kind === "part") {
         const mine = pads.filter(p => p.id === s.id || p.part === s.id);
-        for (const c of copper) if (mine.some(p => atPad(c, p))) visit(c);
+        for (const p of mine) {
+          const cands = copperIndex ? copperIndex.query(padBox(p)) : copperEntries;
+          for (const {item: c} of cands) if (!seen.has(c.id) && atPad(c, p)) visit(c);
+        }
       }
     }
     const padSeen = new Set();
     while (todo.length) {
       const a = todo.pop();
-      for (const b of copper) {
+      const nearCopper = copperIndex ? copperIndex.query(boxOf.get(a)) : copperEntries;
+      for (const {item: b} of nearCopper) {
         if (seen.has(b.id)) continue;
         const js = joints(a, b); if (!js.length) continue;
         // Connection: copper that only meets inside a pad belongs to another pad-to-pad connection.
-        if (!o.physical && js.every(q => pads.some(p => onPadLayer(a, p) && onPadLayer(b, p) && Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + 1e-4))) continue;
+        if (!o.physical && js.every(q => padsAt(q)
+          .some(p => onPadLayer(a, p) && onPadLayer(b, p) && Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + 1e-4))) continue;
         visit(b);
       }
-      if (o.physical) for (const p of pads) {
-        const key = p.id || p.part + "@" + p.at.join(",");
-        if (padSeen.has(key) || !atPad(a, p)) continue;
-        padSeen.add(key); if (p.id && !seen.has(p.id)) {seen.add(p.id); out.push(p.id);}
-        for (const b of copper) if (!seen.has(b.id) && atPad(b, p)) visit(b);
+      if (o.physical) {
+        const nearPads = padIndex ? (() => {
+          const hit = new Set();
+          for (const q of ends(a)) for (const p of padsAt(q)) hit.add(p);
+          return hit;
+        })() : pads;
+        for (const p of nearPads) {
+          const key = p.id || p.part + "@" + p.at.join(",");
+          if (padSeen.has(key) || !atPad(a, p)) continue;
+          padSeen.add(key); if (p.id && !seen.has(p.id)) {seen.add(p.id); out.push(p.id);}
+          const padCopper = copperIndex ? copperIndex.query(padBox(p)) : copperEntries;
+          for (const {item: b} of padCopper) if (!seen.has(b.id) && atPad(b, p)) visit(b);
+        }
       }
     }
     return out;

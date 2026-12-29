@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../../kernel/model/sch-semantics.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Schematic place objects beyond parts, wires, junctions and net labels: power ports,
 // ports, off-sheet connectors, sheet symbols with sheet entries, buses and bus entries,
 // No ERC markers, text frames and notes, images, and the line/rectangle/arc/polygon
@@ -189,11 +190,18 @@ globalThis.WaffleSchObjects = (() => {
     const masks = [];
     for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
     if (!masks.length) return cache(EMPTY_MASK);
+    const maskIndex = masks.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(masks, r => r, 25.4) : null;
     const out = new Set();
     for (const i of doc.items) {
       if (i.kind === "compilemask" || i.kind === "blanket") continue;
       const b = itemAuthoredBounds(i, defs);
-      if (b && masks.some(rect => rectContains(b, rect))) out.add(i.id);
+      if (!b) continue;
+      let cands = masks;
+      if (maskIndex) {
+        const m = Math.max(1e-5, (Math.abs(b[0]) + Math.abs(b[2]) + Math.abs(b[1]) + Math.abs(b[3])) * 1e-12);
+        cands = maskIndex.query([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+      }
+      if (cands.some(rect => rectContains(b, rect))) out.add(i.id);
     }
     return cache(out);
   }
@@ -899,17 +907,67 @@ globalThis.WaffleSchObjects = (() => {
         else if (Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) > 1e-6) V.push({w, x:a[0], y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1])});
       }
     }
-    V.sort((p, q) => p.x - q.x);
     const map = new Map(), eps = HOP + 1e-3;
-    for (const h of H) {
-      let lo = 0, hi = V.length;
-      while (lo < hi) {const m = lo + hi >> 1; if (V[m].x < h.x0 + eps) lo = m + 1; else hi = m;}
-      for (let k = lo; k < V.length && V[k].x <= h.x1 - eps; k++) {
-        const v = V[k];
-        if (v.w === h.w || !(h.y > v.y0 + 1e-6 && h.y < v.y1 - 1e-6) || junctions.has(A.pointKey([v.x, h.y]))) continue;
-        const key = h.w.id + "/" + h.n;
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(v.x);
+    if (H.length && V.length) {
+      // Orthogonal sweep-line along Y with a coordinate-compressed segment tree over unique vertical X values:
+      // O((H + V) log(H + V) + K log V) worst-case even when many wide horizontal wires span non-crossing verticals.
+      V.sort((p, q) => p.x - q.x);
+      const xs = [];
+      for (const v of V) {
+        if (!xs.length || xs[xs.length - 1] !== v.x) xs.push(v.x);
+        v.xi = xs.length - 1;
+      }
+      const events = [];
+      for (const v of V) {
+        const y0 = v.y0 + 1e-6, y1 = v.y1 - 1e-6;
+        if (!(y0 < y1)) continue;
+        events.push({y: y1, prio: 0, v});
+        events.push({y: y0, prio: 2, v});
+      }
+      for (const h of H) {
+        if (h.x0 + eps > h.x1 - eps) continue;
+        events.push({y: h.y, prio: 1, h});
+      }
+      events.sort((p, q) => p.y - q.y || p.prio - q.prio);
+      const m = xs.length;
+      let size = 1;
+      while (size < m) size <<= 1;
+      const tree = new Int32Array(size << 1);
+      const active = Array.from({length: m}, () => []);
+      const visit = (node, nl, nr, ql, qr, h) => {
+        if (!tree[node] || nr < ql || nl > qr) return;
+        if (nl === nr) {
+          for (const v of active[nl]) {
+            if (v.w === h.w || junctions.has(A.pointKey([v.x, h.y]))) continue;
+            const key = h.w.id + "/" + h.n;
+            let arr = map.get(key);
+            if (!arr) map.set(key, arr = []);
+            arr.push(v.x);
+          }
+          return;
+        }
+        const mid = (nl + nr) >> 1;
+        visit(node << 1, nl, mid, ql, qr, h);
+        visit((node << 1) | 1, mid + 1, nr, ql, qr, h);
+      };
+      for (const ev of events) {
+        if (ev.prio === 2) {
+          const v = ev.v, bucket = active[v.xi];
+          v.slot = bucket.length;
+          bucket.push(v);
+          for (let p = size + v.xi; p > 0; p >>= 1) tree[p]++;
+        } else if (ev.prio === 0) {
+          const v = ev.v, bucket = active[v.xi], last = bucket.pop();
+          if (last !== v) { bucket[v.slot] = last; last.slot = v.slot; }
+          for (let p = size + v.xi; p > 0; p >>= 1) tree[p]--;
+        } else if (tree[1]) {
+          const h = ev.h, xLo = h.x0 + eps, xHi = h.x1 - eps;
+          let lo = 0, hi = m;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (xs[mid] < xLo) lo = mid + 1; else hi = mid; }
+          let rLo = lo, rHi = m;
+          while (rLo < rHi) { const mid = (rLo + rHi) >> 1; if (xs[mid] <= xHi) rLo = mid + 1; else rHi = mid; }
+          if (lo <= rLo - 1) visit(1, 0, size - 1, lo, rLo - 1, h);
+        }
       }
     }
     const entry = {sig, map};
@@ -1021,14 +1079,14 @@ globalThis.WaffleSchObjects = (() => {
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
   }
   function layoutEntries(ports, existing = []) {
-    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:[], right:[]};
-    for (const e of existing) if (sides[e.side]) sides[e.side].push(e.offset);
+    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:new Set(), right:new Set()};
+    for (const e of existing) if (sides[e.side]) sides[e.side].add(e.offset);
     const out = [];
     for (const p of ports) {
       if (have.has(p.name)) continue;
       const side = p.io === "output" ? "right" : "left", used = sides[side];
-      let offset = GRID * 2; while (used.includes(offset)) offset += GRID * 2;
-      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
+      let offset = GRID * 2; while (used.has(offset)) offset += GRID * 2;
+      used.add(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
     }
     return out;
   }
@@ -1073,16 +1131,16 @@ globalThis.WaffleSchObjects = (() => {
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs, touched) {
     A.locks.automatic("synced");
-    const ports = portsOf(child), names = new Set(ports.map(p => p.name));
+    const ports = portsOf(child), portByName = new Map(ports.map(p => [p.name, p]));
     let added = [];
     const changed = withEntryWires(parent, defs, symbol, () => {
       added = layoutEntries(ports, symbol.entries);
       symbol.entries.push(...added);
-      for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
+      for (const e of symbol.entries) {const p = portByName.get(entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
       fitSymbol(symbol);
     });
     touched?.push(...changed);
-    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !names.has(entryPort(e.name))).map(e => e.name)};
+    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !portByName.has(entryPort(e.name))).map(e => e.name)};
   }
 
   // ------------------------------------------------------------------ editor tools

@@ -2,6 +2,7 @@
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (typeof require === "function") {
   if (!globalThis.Waffle) require("../../kernel/model/model.js");
+  if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
   if (!globalThis.WafflePCBAppearance) require("../pcb-editing/pcb-appearance.js");
   if (!globalThis.WaffleStackup) require("./stackup.js");
 }
@@ -281,13 +282,26 @@ globalThis.WaffleViaStack = (() => {
   }
   // Stop position in bottom-up Z, offset from the near side of the retained copper.
   const backdrillStop = (bd, stop) => bd.side === "top" ? stop[1] + bd.stubMax : stop[0] - bd.stubMax;
+  // Shared per-board physical & region lookup so check() / hdiDrc() measure all vias in O(N + V) instead of O(V * N).
+  function measureContext(source, defs) {
+    const P = physical(source, defs);
+    if (source?.kind !== "pcb") return {P, regions:null, byRows:null};
+    return {P, regions:WaffleLayers.regionsOf(source), byRows:new Map()};
+  }
   // Barrel length, aspect ratio and back-drill depth of a via on a board.
-  function measure(via, source, defs) {
-    const P = physical(source, defs, via), here = source?.kind === "pcb" ? WaffleLayers.holeLayers(via, null, source) : null;
+  function measure(via, source, defs, ctx) {
+    const isBoard = source?.kind === "pcb", regions = ctx ? ctx.regions : isBoard ? WaffleLayers.regionsOf(source) : null;
+    let P;
+    if (ctx) {
+      const rows = via && isBoard ? WaffleLayers.stackHere(via, null, source, regions) : null;
+      if (!rows) P = ctx.P;
+      else { P = ctx.byRows.get(rows); if (!P) ctx.byRows.set(rows, P = physical({layers:rows}, defs)); }
+    } else P = physical(source, defs, via);
+    const here = isBoard ? WaffleLayers.holeLayers(via, null, source, regions) : null;
     const [a, b] = here ? [here[0], here.at(-1)] : spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
     const top = A ? A.z : 0, bottom = B ? B.z + B.t : here ? top : P.total, depth = round(bottom - top);
     // Microvia aspect ratio is dielectric thickness over hole diameter; others use the plated barrel.
-    const keys = here ? physical(source, defs).keys : P.keys, micro = isMicrovia(via, keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
+    const keys = here ? (ctx ? ctx.P.keys : physical(source, defs).keys) : P.keys, micro = isMicrovia(via, keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
     // keys: the board's copper layers. here: those the via meets where its board region has not all of its span, or null.
     const out = {keys, here, depth, top, bottom, dielectric, aspect:via.drill > 0 ? round((micro ? dielectric : depth) / via.drill) : Infinity, physical:P, backdrill:null, backdrills:[], effectiveBarrel:depth};
     const bds = drillSpans(via, keys).filter(s => s.role === "backdrill" && (!here || here.some(k => copperIndex(k) >= copperIndex(s.from) && copperIndex(k) <= copperIndex(s.to))));
@@ -324,7 +338,7 @@ globalThis.WaffleViaStack = (() => {
   function validate(via, source, opt = {}) {
     const board = opt.board || (source?.kind === "pcb" ? source : null), msgs = [];
     const say = (level, code, text, layer) => msgs.push(Waffle.units.record({level, code, text, ...(layer ? {layer} : {})}, "text"));
-    const M = measure(via, source, opt.defs), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
+    const M = measure(via, source, opt.defs, opt._ctx), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
     const profile = opt.profile || board?.fabProfile || null, drill = via.drill || 0;
     if (!(drill > 0)) say("error", "drill", "The via has no drill size.");
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
@@ -418,9 +432,10 @@ globalThis.WaffleViaStack = (() => {
   // or a span the profile constrains. Returns DRC-like rows.
   function check(board, defs, opt = {}) {
     const out = [];
+    let _ctx = opt._ctx || null;
     for (const v of board?.items || []) {
       if (v.kind !== "via") continue;
-      const r = validate(v, board, {...opt, board, defs});
+      const r = validate(v, board, {...opt, board, defs, _ctx: (_ctx ??= measureContext(board, defs))});
       for (const m of r.messages) if (m.level === "error") out.push({id:v.id, at:[v.x, v.y], code:m.code, text:m.text, layer:m.layer, mode:modeOf(v)});
     }
     return out;
@@ -503,7 +518,7 @@ globalThis.WaffleViaStack = (() => {
   //   {ok, from, to, lo, hi, kind:"through"|"blind"|"buried"|"microvia", method:"mechanical"|"laser"|"controlled-depth",
   //    laser, skip?, stage, defined, stored, code?, reason?}
   // defined: the span is the through span or a drill pair of the stored layer stack.
-  function spanStatus(doc, from, to, defs, c = hdiConfig(doc, defs), pairs = definedPairs(doc, defs)) {
+  function spanStatus(doc, from, to, defs, c = hdiConfig(doc, defs), pairs = definedPairs(doc, defs), stageList = null) {
     const keys = c?.keys || keysOf(doc, null, defs), n = keys.length;
     let i = keys.indexOf(from), j = keys.indexOf(to);
     if (i < 0 || j < 0 || i === j) return {ok:false, from, to, code:"layer", reason:(i < 0 ? from : j < 0 ? to : from) + (i === j && i >= 0 ? " is both ends of the span." : " is not a copper layer of the layer stack."), defined:false, stored:pairs.stored};
@@ -512,7 +527,7 @@ globalThis.WaffleViaStack = (() => {
     const base = {from:keys[i], to:keys[j], lo:i, hi:j, kind, laser:false, stage:null, stored:pairs.stored,
       defined:kind === "through" || pairs.set.has(keys[i] + "|" + keys[j])};
     if (!c) return {...base, ok:true, method:"mechanical"};
-    for (const st of stages(doc, defs, c)) {
+    for (const st of stageList || stages(doc, defs, c)) {
       if (i < st.lo || j > st.hi) continue;
       const top = i === st.lo, bottom = j === st.hi;
       if (!top && !bottom) continue;
@@ -710,25 +725,39 @@ globalThis.WaffleViaStack = (() => {
     }
     return out;
   }
-  // The SMD pad a via's hole lands in (the via's span must reach that pad's side), or null.
-  function padUnder(via, pads, keys) {
-    const [a, b] = spanOf(via), r = (via.drill || 0) / 2;
-    for (const p of pads) {
-      if (p.layer === "Top" ? a !== keys[0] : b !== keys.at(-1)) continue;
-      const t = -(p.angle || 0) * Math.PI / 180, dx = via.x - p.at[0], dy = via.y - p.at[1];
-      const x = dx * Math.cos(t) - dy * Math.sin(t), y = dx * Math.sin(t) + dy * Math.cos(t);
-      const round = /^(round|circle|oval|ellipse)$/i.test(p.shape) && Math.abs(p.w - p.h) < EPS;
-      if (round ? Math.hypot(x, y) < p.w / 2 + r - EPS : Math.abs(x) < p.w / 2 + r - EPS && Math.abs(y) < p.h / 2 + r - EPS) return p;
-    }
-    return null;
+  // Spatial lookup for the first SMD pad (in board order) whose land holds a via's drill.
+  function padMatcher(pads) {
+    const recs = pads.map(p => {
+      const t = -(p.angle || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), hw = p.w / 2, hh = p.h / 2;
+      const ex = Math.abs(c) * hw + Math.abs(s) * hh, ey = Math.abs(s) * hw + Math.abs(c) * hh;
+      return {p, top:p.layer === "Top", c, s, hw, hh, round:/^(round|circle|oval|ellipse)$/i.test(p.shape) && Math.abs(p.w - p.h) < EPS,
+        box:[p.at[0] - ex, p.at[1] - ey, p.at[0] + ex, p.at[1] + ey]};
+    });
+    const idx = recs.length > 16 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(recs, r => r.box) : null;
+    return (via, topKey, botKey) => {
+      const [a, b] = spanOf(via), onTop = a === topKey, onBot = b === botKey;
+      if (!onTop && !onBot) return null;
+      const r = (via.drill || 0) / 2, rPos = r > 0 ? r : 0;
+      const reach = rPos * Math.SQRT2 + EPS + Math.max(1e-9, (Math.abs(via.x) + Math.abs(via.y) + rPos) * 1e-12);
+      const cand = idx ? idx.query([via.x - reach, via.y - reach, via.x + reach, via.y + reach]) : recs;
+      for (let k = 0; k < cand.length; k++) {
+        const rec = cand[k];
+        if (rec.top ? !onTop : !onBot) continue;
+        const dx = via.x - rec.p.at[0], dy = via.y - rec.p.at[1];
+        const x = dx * rec.c - dy * rec.s, y = dx * rec.s + dy * rec.c;
+        if (rec.round ? Math.hypot(x, y) < rec.hw + r - EPS : Math.abs(x) < rec.hw + r - EPS && Math.abs(y) < rec.hh + r - EPS) return rec.p;
+      }
+      return null;
+    };
   }
   // Vias in SMD pads: [{via, pad, filled}] (filled: IPC-4761 Type V, VI or VII).
   function viasInPads(doc, defs, keys = keysOf(doc, null, defs)) {
     const pads = smdPads(doc, defs), out = [];
     if (!pads.length) return out;
+    const under = padMatcher(pads), topKey = keys[0], botKey = keys.at(-1);
     for (const v of doc?.items || []) {
       if (v.kind !== "via") continue;
-      const pad = padUnder(v, pads, keys);
+      const pad = under(v, topKey, botKey);
       if (pad) out.push({via:v, pad, filled:HDI_IPC.has(ipcOf(v).id)});
     }
     return out;
@@ -780,10 +809,13 @@ globalThis.WaffleViaStack = (() => {
     const label = (v, a, b) => "Via " + (v.net || "(no net)") + " (" + (a === keys[0] && b === keys[last] ? "through" : L(a) + "–" + L(b) + " " + a + "–" + b) + ")";
     const target = v => {const [a, b] = spanOf(v); return {net:v.net || "", layer:"Multi", kind:"via", span:[copperIndex(a), copperIndex(b)]};};
     const vip = hv ? new Map(viasInPads(doc, defs, keys).map(e => [e.via, e])) : new Map();
+    const stageList = c ? stages(doc, defs, c) : null, spanCache = new Map();
+    let mctx = null;
     for (const v of doc?.items || []) {
       if (v.kind !== "via") continue;
-      const [a, b] = spanOf(v), o = target(v), at = [v.x, v.y], title = label(v, a, b);
-      const st = spanStatus(doc, a, b, defs, c, pairs);
+      const [a, b] = spanOf(v), o = target(v), at = [v.x, v.y], title = label(v, a, b), sk = a + "|" + b;
+      let st = spanCache.get(sk);
+      if (!st) spanCache.set(sk, st = spanStatus(doc, a, b, defs, c, pairs, stageList));
       if (lp) {
         const r = first("layerPairs", o);
         if (r && r.enforce !== false) {
@@ -797,7 +829,7 @@ globalThis.WaffleViaStack = (() => {
       const micro = isLaser(v, keys, st);
       if (v.drill > 0 && st.code !== "layer") {
         let M = null;
-        try {M = measure(v, doc, defs);} catch {M = null;}
+        try { mctx ??= measureContext(doc, defs); M = measure(v, doc, defs, mctx); } catch { M = null; }
         const limit = micro ? Number(r.microviaAspect) || 1 : Number(r.maxAspect) || 10;
         if (M && M.aspect > limit + EPS) flag(r, {id:v.id, title, what:"Aspect ratio", detail:["Aspect ratio " + M.aspect.toFixed(2) + ":1 (", micro ? M.dielectric : M.depth, " / ", v.drill, ") exceeds " + limit + ":1" + (micro ? " for a microvia" : "")], at});
       }

@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Back-drill and via-stub report (Tools › Via stub report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that
@@ -27,19 +28,135 @@ globalThis.WaffleViaStubs = (() => {
   const index = k => { if (k === "Top") return 0; if (k === "Bottom") return 127; const m = /^Inner (\d+)$/.exec(k || ""); return m ? Number(m[1]) : null; };
   const A = () => globalThis.Waffle;
 
-  const inside = globalThis.WaffleGeometry.inRing;
-  // Copper of each net by layer: [{layer, net, test(p, r)}], built once per report.
+  const {inRing: inside, inFlatRing, crosses, pointSegmentDistanceSquared: segDist2, safeCell} = globalThis.WaffleGeometry;
+  function pointsBox(pts, pad) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const x = pts[i][0], y = pts[i][1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+  }
+  function padBox(g, at, angle, mirror) {
+    if (g.shape === "custom" && g.poly) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      const frame = {x: at[0], y: at[1], angle, mirror};
+      for (const q of g.poly) {
+        const w = A().world(q, frame);
+        if (w[0] < x0) x0 = w[0]; if (w[0] > x1) x1 = w[0];
+        if (w[1] < y0) y0 = w[1]; if (w[1] > y1) y1 = w[1];
+      }
+      return [x0, y0, x1, y1];
+    }
+    const rad = (angle || 0) * Math.PI / 180, c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    const ex = c * g.w / 2 + s * g.h / 2, ey = s * g.w / 2 + c * g.h / 2;
+    return [at[0] - ex, at[1] - ey, at[0] + ex, at[1] + ey];
+  }
+  function flatRingHit(rings, box, p, r) {
+    if (box && (p[0] < box[0] - r - EPS || p[0] > box[2] + r + EPS || p[1] < box[1] - r - EPS || p[1] > box[3] + r + EPS)) return false;
+    let odd = false;
+    for (let k = 0; k < rings.length; k++) if (inFlatRing(p[0], p[1], rings[k])) odd = !odd;
+    if (odd) return true;
+    const lim = (r + EPS) * (r + EPS), px = p[0], py = p[1];
+    for (let k = 0; k < rings.length; k++) {
+      const q = rings[k], n = q.length >> 1;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        if (segDist2(px, py, q[2 * j], q[2 * j + 1], q[2 * i], q[2 * i + 1]) <= lim) return true;
+      }
+    }
+    return false;
+  }
+  // Spatial hit tester for poured copper rings: O(1) expected per via instead of O(edges).
+  // Lazily indexes ring edges into Y-strips (for even-odd parity) and a boxGrid (for edge distance).
+  function pourTester(rings, box) {
+    let total = 0;
+    for (let k = 0; k < rings.length; k++) total += rings[k].length >> 1;
+    if (total < 48) return (p, r) => flatRingHit(rings, box, p, r);
+    let built = null;
+    const build = () => {
+      const X1 = new Float64Array(total), Y1 = new Float64Array(total), X2 = new Float64Array(total), Y2 = new Float64Array(total);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, e = 0;
+      for (let k = 0; k < rings.length; k++) {
+        const q = rings[k], n = q.length >> 1;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const ax = q[2 * i], ay = q[2 * i + 1], bx = q[2 * j], by = q[2 * j + 1];
+          X1[e] = ax; Y1[e] = ay; X2[e] = bx; Y2[e] = by; e++;
+          if (ax < x0) x0 = ax; if (ax > x1) x1 = ax;
+          if (ay < y0) y0 = ay; if (ay > y1) y1 = ay;
+        }
+      }
+      if (!Number.isFinite(x0 + y0 + x1 + y1) || !(x1 > x0 && y1 > y0)) return {direct: true};
+      const ny = Math.min(512, Math.max(1, Math.ceil(Math.sqrt(total)))), rowH = (y1 - y0) / ny;
+      if (!(rowH > 0) || !Number.isFinite(rowH)) return {direct: true};
+      const rows = Array.from({length: ny}, () => []);
+      const cell = Math.max(0.5, Math.max(x1 - x0, y1 - y0) / Math.min(256, Math.max(1, Math.ceil(Math.sqrt(total)))));
+      const grid = globalThis.WaffleGeometry.boxGrid(cell), wide = [];
+      const rowOf = y => Math.max(0, Math.min(ny - 1, Math.floor((y - y0) / rowH)));
+      for (let idx = 0; idx < total; idx++) {
+        const ax = X1[idx], ay = Y1[idx], bx = X2[idx], by = Y2[idx];
+        const ex0 = ax < bx ? ax : bx, ey0 = ay < by ? ay : by, ex1 = ax > bx ? ax : bx, ey1 = ay > by ? ay : by;
+        const r0 = rowOf(ey0), r1 = rowOf(ey1);
+        for (let rr = r0; rr <= r1; rr++) rows[rr].push(idx);
+        const c0 = Math.floor(ex0 / cell), c1 = Math.floor(ex1 / cell), g0 = Math.floor(ey0 / cell), g1 = Math.floor(ey1 / cell);
+        if (!safeCell(c0) || !safeCell(c1) || !safeCell(g0) || !safeCell(g1) || (c1 - c0 + 1) * (g1 - g0 + 1) > 64) wide.push(idx);
+        else grid.insert(idx, ex0, ey0, ex1, ey1);
+      }
+      return {direct: false, x0, y0, x1, y1, rowOf, rows, grid, wide, X1, Y1, X2, Y2};
+    };
+    return (p, r) => {
+      const px = p[0], py = p[1], reach = r + EPS;
+      const qReach = Math.max(0, reach) + Math.max(1e-9, (Math.abs(px) + Math.abs(py) + Math.abs(reach)) * 1e-12);
+      if (box && (px < box[0] - qReach || px > box[2] + qReach || py < box[1] - qReach || py > box[3] + qReach)) return false;
+      built ??= build();
+      if (built.direct) return flatRingHit(rings, box, p, r);
+      if (px < built.x0 - qReach || px > built.x1 + qReach || py < built.y0 - qReach || py > built.y1 + qReach) return false;
+      const {X1, Y1, X2, Y2} = built;
+      if (px >= built.x0 && px <= built.x1 && py >= built.y0 && py <= built.y1) {
+        let odd = false;
+        const row = built.rows[built.rowOf(py)];
+        for (let k = 0; k < row.length; k++) {
+          const idx = row[k];
+          if (crosses(px, py, X1[idx], Y1[idx], X2[idx], Y2[idx])) odd = !odd;
+        }
+        if (odd) return true;
+      }
+      const lim = reach * reach;
+      for (let k = 0; k < built.wide.length; k++) {
+        const idx = built.wide[k];
+        if (segDist2(px, py, X2[idx], Y2[idx], X1[idx], Y1[idx]) <= lim) return true;
+      }
+      return !!built.grid.query(px - qReach, py - qReach, px + qReach, py + qReach, idx => segDist2(px, py, X2[idx], Y2[idx], X1[idx], Y1[idx]) <= lim);
+    };
+  }
+  // Copper of each net indexed by layer and spatial bounds, built once per report.
   function copperIndex(doc, defs) {
     const {nearSegment} = A();
-    const byNet = new Map(), add = (net, layer, test) => {
-      if (!net || !COPPER.test(layer || "")) return;
-      if (!byNet.has(net)) byNet.set(net, []);
-      byNet.get(net).push({layer, test});
+    const byNet = new Map();
+    const bucketOf = (net, layer) => {
+      if (!net || !COPPER.test(layer || "")) return null;
+      let layers = byNet.get(net);
+      if (!layers) byNet.set(net, layers = new Map());
+      let b = layers.get(layer);
+      if (!b) layers.set(layer, b = {pours: [], items: [], index: null});
+      return b;
+    };
+    const add = (net, layer, box, test) => {
+      const b = bucketOf(net, layer);
+      if (b) b.items.push({box, test});
     };
     const path = (net, layer, pts, width, fill, closed) => {
       if (!Array.isArray(pts) || pts.length < 2) return;
       const w = Math.max(0, +width || 0) / 2;
-      add(net, layer, (p, r) => {
+      if (!fill && pts.length > 8) {
+        const addSeg = (a, b) => add(net, layer,
+          [Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w],
+          (p, r) => nearSegment(p, a, b) <= r + w + EPS);
+        for (let n = 1; n < pts.length; n++) addSeg(pts[n - 1], pts[n]);
+        if (closed && pts.length > 2) addSeg(pts.at(-1), pts[0]);
+        return;
+      }
+      add(net, layer, pointsBox(pts, w), (p, r) => {
         if (fill && closed !== false && pts.length > 2 && inside(p, pts)) return true;
         for (let n = 1; n < pts.length; n++) if (nearSegment(p, pts[n - 1], pts[n]) <= r + w + EPS) return true;
         return closed && pts.length > 2 && nearSegment(p, pts.at(-1), pts[0]) <= r + w + EPS;
@@ -47,35 +164,24 @@ globalThis.WaffleViaStubs = (() => {
     };
     // The via land touches the pad's real land on that layer (shape, size, rotation and mirror).
     const pad = (net, layers, p, parent) => {
-      const L = globalThis.WaffleResolvedLand, {at, angle, mirror} = L.place(p, parent), here = WaffleLayers.holeLayers(p, parent, doc, regions);
+      const L = globalThis.WaffleResolvedLand, here = WaffleLayers.holeLayers(p, parent, doc, regions);
       for (const l of layers) {
         if (here && !here.includes(l)) continue;
         const g = L.geometry(p, l, keys);
-        if (g) add(net, l, (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
+        if (!g) continue;
+        const {at, angle, mirror} = L.place(g, parent);
+        add(net, l, padBox(g, at, angle, mirror), (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
       }
     };
     const keys = layerKeys(doc, defs), regions = WaffleLayers.regionsOf(doc);
     const evaluated = WaffleCopper.evaluated(doc), P = globalThis.WafflePCBPours;
-    const flatRingHit = (rings, box, p, r) => {
-      if (box && (p[0] < box[0] - r - EPS || p[0] > box[2] + r + EPS || p[1] < box[1] - r - EPS || p[1] > box[3] + r + EPS)) return false;
-      let odd = false;
-      for (let k = 0; k < rings.length; k++) if (globalThis.WaffleGeometry.inFlatRing(p[0], p[1], rings[k])) odd = !odd;
-      if (odd) return true;
-      const lim = (r + EPS) * (r + EPS), px = p[0], py = p[1], d2 = globalThis.WaffleGeometry.pointSegmentDistanceSquared;
-      for (let k = 0; k < rings.length; k++) {
-        const q = rings[k], n = q.length >> 1;
-        for (let i = 0, j = n - 1; i < n; j = i++) {
-          if (d2(px, py, q[2 * j], q[2 * j + 1], q[2 * i], q[2 * i + 1]) <= lim) return true;
-        }
-      }
-      return false;
-    };
     if (P?.contours) {
       for (const reg of WaffleCopper.regions(doc)) {
         if (!reg.net || !reg.layer) continue;
         let rings;
         try { rings = P.contours(reg); } catch { /* silent: probe */ continue; }
-        if (rings?.length) add(reg.net, reg.layer, (p, r) => flatRingHit(rings, reg.bounds, p, r));
+        const b = rings?.length ? bucketOf(reg.net, reg.layer) : null;
+        if (b) b.pours.push(pourTester(rings, reg.bounds));
       }
     }
     for (const i of doc.items || []) {
@@ -94,7 +200,26 @@ globalThis.WaffleViaStubs = (() => {
         for (const s of fp?.shapes || []) if (s.net && s.kind === "path") path(s.net, s.layer, s.points.map(q => A().world(q, i)), s.width, s.fill, s.closed);
       }
     }
-    return byNet;
+    return (net, layer, at, r) => {
+      const b = byNet.get(net)?.get(layer);
+      if (!b) return false;
+      for (let k = 0; k < b.pours.length; k++) if (b.pours[k](at, r)) return true;
+      const items = b.items;
+      if (!items.length) return false;
+      const reach = Math.max(0, r) + EPS + Math.max(1e-9, (Math.abs(at[0]) + Math.abs(at[1]) + Math.abs(r)) * 1e-12);
+      const qx0 = at[0] - reach, qy0 = at[1] - reach, qx1 = at[0] + reach, qy1 = at[1] + reach;
+      if (items.length <= 8 || !globalThis.WaffleSpatial?.create) {
+        for (let k = 0; k < items.length; k++) {
+          const c = items[k], bx = c.box;
+          if (bx[0] <= qx1 && bx[2] >= qx0 && bx[1] <= qy1 && bx[3] >= qy0 && c.test(at, r)) return true;
+        }
+        return false;
+      }
+      b.index ??= globalThis.WaffleSpatial.create(items, x => x.box);
+      const near = b.index.query([qx0, qy0, qx1, qy1]);
+      for (let k = 0; k < near.length; k++) if (near[k].test(at, r)) return true;
+      return false;
+    };
   }
   function layerKeys(doc, defs) {
     try { const k = globalThis.WaffleStackup?.copperLayers?.(doc, defs); if (Array.isArray(k) && k.length >= 2) return k; } catch { /* fall back */ }
@@ -128,7 +253,7 @@ globalThis.WaffleViaStubs = (() => {
   function measureVia(v, P, here, keys, nets, maxFor, defaultMax, most) {
     const ends = spanOf(v), span = here?.length ? [here[0], here.at(-1)] : ends, [a, b] = span, inSpan = here ?? keys.filter(k => index(k) >= index(a) && index(k) <= index(b));
     const at = [v.x, v.y], r = Math.max(0, +v.diameter || 0) / 2;
-    const used = inSpan.filter(k => (nets.get(v.net) || []).some(c => c.layer === k && c.test(at, r)));
+    const used = inSpan.filter(k => nets(v.net, k, at, r));
     const top = P.copper.get(a), bottom = P.copper.get(b);
     const z0 = top ? top.z : 0, z1 = bottom ? bottom.z + bottom.t : here ? z0 : P.total;
     const row = {id: v.id, net: v.net || "", at, span, used, drill: v.drill || 0, depth: round(z1 - z0), stubTop: 0, stubBottom: 0, stub: 0,
