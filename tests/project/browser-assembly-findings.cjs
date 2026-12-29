@@ -287,6 +287,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     const clearDlg = page.getByRole("dialog", {name: "Clearance between boards"});
     await clearDlg.waitFor({state: "visible"});
+    assert.equal(await clearDlg.getByLabel("Clearance between boards").inputValue(), "1", "the unit stands once, beside the number");
     await clearDlg.getByLabel("Clearance between boards").fill("2.5 mm");
     await clearDlg.getByLabel("Severity").selectOption("error");
     await clearDlg.getByRole("button", {name: "Save", exact: true}).click();

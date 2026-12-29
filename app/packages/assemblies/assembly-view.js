@@ -5,7 +5,7 @@
 //   harnessText(mate) -> words for how a mate connection is made (single owner)
 globalThis.WaffleAssemblyView = (() => {
   const G = globalThis, K = G.WaffleUIKit, S = G.WaffleAssembly, Rows = G.WaffleAssemblyRows;
-  const Face = G.WaffleAssemblyFace, {plural, small, byName, metaOf, inlineNumber, named, severityOf, severityDot, oneNotice} = G.WaffleAssemblyForm;
+  const Face = G.WaffleAssemblyFace, {plural, small, byName, metaOf, menuOpen, inlineNumber, named, severityOf, severityDot, oneNotice} = G.WaffleAssemblyForm;
   const t = G.WaffleI18n.define({
     "assembly.empty.title": "This product has no boards yet.",
     "assembly.empty.text": "Add boards or sub-products from other Waffle projects, then connect them.",
@@ -575,16 +575,21 @@ globalThis.WaffleAssemblyView = (() => {
     } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
   }
 
-  function styleQtyTable(tblWrap, numStartIdx, numCount, inlineSizes = []) {
-    const ths = tblWrap.querySelectorAll("th");
-    for (let i = 0; i < numCount; i++) ths[numStartIdx + i]?.classList.add("is-number");
-    inlineSizes.forEach((w, i) => { if (w && ths[i]) ths[i].style.inlineSize = w; });
-    const tbl = tblWrap.querySelector("table");
-    if (tbl && numCount > 4) tbl.style.minInlineSize = (420 + numCount * 64) + "px";
+  // The texts share by weight what the short columns leave: numbers, buttons, and a text without a weight.
+  function styleQtyTable(tblWrap, numCount, texts) {
+    const ths = tblWrap.querySelectorAll("th"), sum = texts.reduce((a, b) => a + b, 0);
+    ths.forEach((th, i) => {
+      th.title = th.textContent;
+      if (texts[i]) th.style.inlineSize = (texts[i] / sum * 100).toFixed(1) + "%";
+      else if (i < texts.length) th.classList.add("asm-short");
+      else if (i < texts.length + numCount) th.classList.add("is-number");
+    });
+    if (numCount > 4) tblWrap.querySelector("table").style.minInlineSize = (420 + numCount * 64) + "px";
   }
   const cell = (text, cls = null) => { const td = K.el("td", cls, text); if (text && text !== "–") td.title = String(text); return td; };
 
   function paintQuantities(page, tab, uiState) {
+    if (tab.signal.aborted || menuOpen(page, () => paintQuantities(page, tab, uiState))) return;
     const {quantities: q, jobs, productVariants, build} = tab.state, hasVs = productVariants.length > 0, oneMode = uiState.qtyMode === "one";
     const exportBtn = K.menuButton(t("assembly.export"), exportMenuItems(tab));
     const barItems = hasVs ? [
@@ -596,11 +601,6 @@ globalThis.WaffleAssemblyView = (() => {
 
     const builds = q.builds || [{id: null, name: t("assembly.base_design"), quantity: typeof build === "number" ? build : 1}], multi = builds.length > 1;
     const numCols = multi ? [...builds.map(b => oneMode ? b.name : `${b.name} × ${b.quantity}`), ...(oneMode ? [] : [t("assembly.col.total")])] : [t("assembly.col.each"), t("assembly.col.total")];
-    // The numbers take what they need, and the texts share the rest by weight. after: per cent for the buttons of a row.
-    const widths = (texts, after = 0) => {
-      const each = multi ? (after ? 34 : 42) / numCols.length : 13, rest = 100 - after - each * numCols.length, sum = texts.reduce((a, b) => a + b, 0);
-      return [...texts.map(w => w / sum * rest), ...numCols.map(() => each), ...(after ? [after] : [])].map(w => w.toFixed(1) + "%");
-    };
     const fillNums = (tr, item) => {
       if (multi) {
         builds.forEach((b, i) => { const val = oneMode ? (b.quantity ? Math.round((item.by?.[i] || 0) / b.quantity) : 0) : (item.by?.[i] || 0); tr.append(K.el("td", "is-number", val ? String(val) : "–")); });
@@ -612,10 +612,10 @@ globalThis.WaffleAssemblyView = (() => {
     const boardsTbl = K.analysisTable([t("assembly.col.board"), t("assembly.col.rev"), t("assembly.col.size_stack"), t("assembly.col.fitted_as"), ...numCols], q.boards, b => {
       const tr = K.el("tr"), facts = jobByKey.get(b.job)?.facts;
       const spec = facts ? [facts.layers ? facts.layers + "L" : "", facts.size ? `${facts.size[0]}×${facts.size[1]} mm` : ""].filter(Boolean).join(", ") : "–";
-      tr.append(cell(b.name), cell(revLabel(b.revision)), cell(spec || "–"), cell(b.variant?.name || t("assembly.base_design")));
+      tr.append(cell(b.name), cell(revLabel(b.revision), "asm-short"), cell(spec || "–"), cell(b.variant?.name || t("assembly.base_design")));
       fillNums(tr, b); return tr;
     }, {tableClass: "ui-table asm-table", empty: t("assembly.qty.no_boards")});
-    styleQtyTable(boardsTbl, 4, numCols.length, widths([18, 10, 20, 15]));
+    styleQtyTable(boardsTbl, numCols.length, [33.2, 0, 36.3, 30.5]);
     body.append(K.section(t("assembly.boards_order"), {count: q.boards.length}, boardsTbl));
     if (q.cables?.length) {
       const supText = {parts: t("assembly.supply.parts"), drawing: t("assembly.supply.drawing"), ready: t("assembly.supply.ready")};
@@ -628,23 +628,23 @@ globalThis.WaffleAssemblyView = (() => {
         if (hasOwnCable) actTd.append(small(t("assembly.cable_page"), {run: () => openCablePage(tab, c.cable, buildOf(tab))}));
         tr.append(cell(c.name), cell(c.text));
         if (hasOwner) tr.append(cell(c.owner?.name || c.usedIn || c.product || tab.host.project().name || "–"));
-        tr.append(cell(supText[c.supply] || c.supply));
+        tr.append(cell(supText[c.supply] || c.supply, "asm-short"));
         fillNums(tr, c); tr.append(actTd); return tr;
       }, {tableClass: "ui-table asm-table"});
-      styleQtyTable(cableTbl, hasOwner ? 4 : 3, numCols.length, widths(hasOwner ? [11, 17, 11, 10] : [13, 21, 11], 18));
+      styleQtyTable(cableTbl, numCols.length, hasOwner ? [11, 10, 8, 0] : [51, 49, 0]);
       body.append(K.section(t("assembly.cables_make"), {count: q.cables.length}, cableTbl));
     }
     if (q.harness?.length) {
       const harTbl = K.analysisTable([t("assembly.col.harness"), t("assembly.col.connection"), t("assembly.col.wires"), ...numCols], q.harness, h => {
         const tr = K.el("tr"); tr.append(cell(h.name), cell(h.installed || ""), K.el("td", "is-number", String(h.wires ?? 0))); fillNums(tr, h); return tr;
       }, {tableClass: "ui-table asm-table"});
-      styleQtyTable(harTbl, 2, numCols.length + 1, widths([24, 26, 10]));
+      styleQtyTable(harTbl, numCols.length + 1, [24, 26]);
       body.append(K.section(t("assembly.harnesses"), {count: q.harness.length}, harTbl));
     }
     const partsTbl = K.analysisTable([t("assembly.col.comment"), t("assembly.col.footprint"), t("assembly.col.mpn"), t("assembly.col.manufacturer"), ...numCols], q.parts, p => {
       const tr = K.el("tr"); tr.append(cell(p.comment || "–"), cell(p.footprint || "–"), cell(p.mpn || "–"), cell(p.manufacturer || "–")); fillNums(tr, p); return tr;
     }, {tableClass: "ui-table asm-table", empty: t("assembly.qty.no_parts")});
-    styleQtyTable(partsTbl, 4, numCols.length, widths([15, 13, 20, 14]));
+    styleQtyTable(partsTbl, numCols.length, [31, 21, 26, 22]);
     body.append(K.section(t("assembly.parts_buy"), {count: q.parts.length}, partsTbl));
     K.keepFocus(page, () => page.replaceChildren(bar, body));
   }
@@ -960,6 +960,7 @@ globalThis.WaffleAssemblyView = (() => {
 
   // ------------------------------------------------------------------ Top Bar, Foot & 3D helpers
   function paintTopBar(topBar, tab) {
+    if (tab.signal.aborted || menuOpen(topBar, () => paintTopBar(topBar, tab))) return;
     const {model, productVariants, variant, build} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
     const hasContent = model.sources.size > 0 || model.instances.size > 0 || model.parts.size > 0;
     const addCtrl = hasContent ? K.menuButton(t("assembly.add_menu"), [
@@ -1065,27 +1066,12 @@ globalThis.WaffleAssemblyView = (() => {
     return c.kind === "source" ? (m.sources.get(c.id)?.name || "") : "";
   }
 
-  function createDetailPainter(tab, uiState, toggleMod, loadSourceChoices, detailKeep, deferredMenu) {
+  function createDetailPainter(tab, uiState, toggleMod, loadSourceChoices, detailKeep) {
     let cleanups = [];
     const paint = (target, extraFn = null) => {
       const c = tab.state.chosen;
       const subjId = JSON.stringify([tab.state.view, c?.kind || "rest", c?.id || "", c?.contact?.contact || "", c?.wire ?? "", tab.state.variant?.id ?? null]);
-      const openMenuBtn = target.querySelector('[aria-expanded="true"]');
-      if (openMenuBtn && target.dataset.asmSubj === subjId) {
-        if (!deferredMenu.has(target)) {
-          const obs = new MutationObserver(() => {
-            if (!openMenuBtn.isConnected || openMenuBtn.getAttribute("aria-expanded") !== "true") {
-              obs.disconnect();
-              const pending = deferredMenu.get(target);
-              deferredMenu.delete(target);
-              if (pending && !tab.signal.aborted && target.isConnected) paint(target, pending.extraFn);
-            }
-          });
-          obs.observe(openMenuBtn, {attributes: true, attributeFilter: ["aria-expanded"]});
-          deferredMenu.set(target, {obs, extraFn});
-        } else deferredMenu.get(target).extraFn = extraFn;
-        return;
-      }
+      if (target.dataset.asmSubj === subjId && menuOpen(target, () => { if (!tab.signal.aborted && target.isConnected) paint(target, extraFn); })) return;
       const subject = () => [subjId, tab.host.project()];
       K.redraw(target, () => {
         for (const fn of cleanups) fn(); cleanups = [];
@@ -1172,7 +1158,6 @@ globalThis.WaffleAssemblyView = (() => {
     view3DPage.append(view3DBar, view3DSplit);
 
     const detailKeep = new Map([ovDetail, connDetail, view3DDetail].map(d => [d, G.WaffleEditorKeys.handsBack(d)]));
-    const deferredMenu = new WeakMap();
 
     async function loadSourceChoices(src, childKey) {
       const cKey = sourceCacheKey(src);
@@ -1187,7 +1172,7 @@ globalThis.WaffleAssemblyView = (() => {
       finally { uiState.choiceInflight.delete(cKey); }
     }
 
-    const detailPainter = createDetailPainter(tab, uiState, toggleMod, loadSourceChoices, detailKeep, deferredMenu);
+    const detailPainter = createDetailPainter(tab, uiState, toggleMod, loadSourceChoices, detailKeep);
     const paintDetailInto = detailPainter.paint;
 
     function paintOverviewToolbar() {
@@ -1256,7 +1241,7 @@ globalThis.WaffleAssemblyView = (() => {
 
     const stop = tab.on(names => paintAll(names));
     paintAll();
-    return {close() { stop(); detailPainter.dispose(); for (const d of [ovDetail, connDetail, view3DDetail]) { deferredMenu.get(d)?.obs?.disconnect(); deferredMenu.delete(d); } overview.close(); connView.close(); variantsMount?.close?.(); view3DRef.current?.close?.(); root.remove(); }};
+    return {close() { stop(); detailPainter.dispose(); overview.close(); connView.close(); variantsMount?.close?.(); view3DRef.current?.close?.(); root.remove(); }};
   }
 
   return Object.freeze({mount, harnessText});

@@ -30,6 +30,18 @@ globalThis.WaffleAssemblyForm = (() => {
     return span;
   };
 
+  const waiting = new WeakMap();
+  /** Whether a menu of the box is open. Drawing the box again would take the menu with its button, so draw() follows when it closes; the last one given counts. */
+  function menuOpen(box, draw) {
+    const button = box.querySelector("[aria-expanded=true]");
+    waiting.get(box)?.disconnect();
+    if (!button) return false;
+    const closed = new MutationObserver(() => { closed.disconnect(); draw(); });
+    closed.observe(button, {attributes: true, attributeFilter: ["aria-expanded"]});
+    waiting.set(box, closed);
+    return true;
+  }
+
   function wanted({label, min, max, integer}) {
     if (min === undefined || max === undefined) return integer ? t("assembly.form.need_whole", {label}) : t("assembly.form.need", {label});
     return integer ? t("assembly.form.range_whole", {label, min, max}) : t("assembly.form.range", {label, min, max});
@@ -91,5 +103,5 @@ globalThis.WaffleAssemblyForm = (() => {
     }
   }
 
-  return Object.freeze({OPTIONAL, named, titled, severityOf, severityWord, severityDot, oneNotice, plural, small, byName, metaOf, numbers, inlineNumber, showError, runChecked});
+  return Object.freeze({OPTIONAL, named, titled, severityOf, severityWord, severityDot, oneNotice, plural, small, byName, metaOf, menuOpen, numbers, inlineNumber, showError, runChecked});
 })();

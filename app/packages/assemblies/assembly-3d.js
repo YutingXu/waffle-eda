@@ -567,7 +567,9 @@ globalThis.WaffleAssembly3D = (() => {
     }
   }
 
-  function renderUnplacedPanel(K, tab, {stage, emptyBox, unplacedBox}, installed, placedIds, hasScene) {
+  function renderUnplacedPanel(K, tab, panes, installed, placedIds, hasScene) {
+    const {stage, emptyBox, unplacedBox} = panes;
+    if (tab.signal.aborted || G.WaffleAssemblyForm.menuOpen(unplacedBox, () => renderUnplacedPanel(K, tab, panes, installed, placedIds, hasScene))) return;
     const unplaced = installed.filter(b => !placedIds.has(b.instance)), readOnly = !!tab.state.model?.readOnly;
     const firstTop = [...(tab.state.model?.instances?.values() || [])][0] || null;
     if (!placedIds.size && !hasScene) {
@@ -604,7 +606,7 @@ globalThis.WaffleAssembly3D = (() => {
       });
       return r;
     });
-    unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows, {label: t("assembly.3d.noPos")})));
+    K.keepFocus(unplacedBox, () => unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows, {label: t("assembly.3d.noPos")}))));
   }
 
   // ------------------------------------------------------------------ interactive viewer

@@ -33,7 +33,7 @@ globalThis.WaffleRulesEditor = (() => {
   const ASM_SEVS=[...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]];
   function assemblyClearanceDialog(ctx,K,P){
     const project=ctx.project,cur=P.betweenBoards(project),unit=initialUnit(ctx);
-    const gap=el("input",null,"ui-field");gap.type="text";gap.value=formatLength(cur.gap,unit);gap.setAttribute("aria-label","Clearance between boards");
+    const gap=el("input",null,"ui-field");gap.type="text";gap.value=String(lengthValue(cur.gap,unit));gap.setAttribute("aria-label","Clearance between boards");
     const sev=K.select(ASM_SEVS,{value:cur.severity,label:"Severity"});
     const body=[el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"),
       K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),
@@ -1108,8 +1108,8 @@ globalThis.WaffleRulesEditor = (() => {
     }
     function assemblyClearanceView(){
       pane.append(el("h3","Clearance between boards"),el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"));
-      const gap=el("input",null,"ui-field");gap.type="text";gap.value=formatLength(asmClear.gap,unit);gap.setAttribute("aria-label","Clearance between boards");
-      gap.onchange=()=>{const v=parseLength(gap.value,unit);if(!Number.isFinite(v)||v<0||v>1e6){gap.value=formatLength(asmClear.gap,unit);return report(Error("Enter a non-negative clearance."));}asmClear={...asmClear,gap:v};gap.value=formatLength(v,unit);feedback.textContent="";};
+      const gap=el("input",null,"ui-field");gap.type="text";gap.value=String(lengthValue(asmClear.gap,unit));gap.setAttribute("aria-label","Clearance between boards");
+      gap.onchange=()=>{const v=parseLength(gap.value,unit);if(!Number.isFinite(v)||v<0||v>1e6){gap.value=String(lengthValue(asmClear.gap,unit));return report(Error("Enter a non-negative clearance."));}asmClear={...asmClear,gap:v};gap.value=String(lengthValue(v,unit));feedback.textContent="";};
       const sev=K.select(ASM_SEVS,{value:asmClear.severity,label:"Severity"});
       sev.onchange=()=>{asmClear={...asmClear,severity:sev.value};};
       pane.append(K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),

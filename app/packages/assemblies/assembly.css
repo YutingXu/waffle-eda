@@ -54,9 +54,12 @@
 .asm-conn-table th:nth-child(3n + 2) {inline-size:17%}
 .asm-conn-table th:nth-child(3n) {inline-size:14%}
 .asm-conn-table th:nth-child(7) {inline-size:16%}
-.asm-quantities .asm-table {table-layout:fixed;inline-size:100%}
+/* a short column is as wide as its longest text, up to 96px, and any other has only the width it is given */
+.asm-quantities .asm-table {table-layout:auto}
+.asm-quantities .asm-table :is(th,td) {max-inline-size:0}
+.asm-quantities .asm-table :is(.is-number,.asm-short) {max-inline-size:96px}
 .asm-quantities .ui-section > div:has(> table) {overflow-x:auto}
-.asm-quantities .asm-table td:last-child:has(button) {text-align:end;overflow:visible}
+.asm-quantities .asm-table td:last-child:has(button) {max-inline-size:none;text-align:end;overflow:visible}
 .asm-quantities {display:grid;align-content:start;gap:var(--s-8);padding:var(--s-8) var(--s-16) var(--s-16);overflow:auto;min-block-size:0}
 .asm-void {flex:1 1 auto;overflow:auto;display:grid;align-content:start;justify-items:center;gap:var(--s-16);padding:var(--s-24)}
 .asm-live {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}

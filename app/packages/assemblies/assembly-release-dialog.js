@@ -71,6 +71,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     "assembly.rel.state_draft": "Draft",
     "assembly.rel.state_unpinned": "Not pinned",
     "assembly.rel.state_unread": "Not read",
+    "assembly.rel.state_bought": "Bought",
+    "assembly.rel.state_none": "Not supplied",
     "assembly.rel.check_failed": "Failed",
     "assembly.rel.check_warning": "Warning",
     "assembly.rel.check_passed": "Passed",
@@ -81,7 +83,8 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
   const STATE = {
     used: t("assembly.rel.state_released"), same: t("assembly.rel.state_released"), obsolete: t("assembly.rel.state_obsolete"), waits: t("assembly.rel.state_waits"),
     never: t("assembly.rel.state_never"), changed: t("assembly.rel.state_changed"), merged: t("assembly.rel.state_changed"), unreleased: t("assembly.rel.state_draft"),
-    unpinned: t("assembly.rel.state_unpinned"), unread: t("assembly.rel.state_unread")
+    unpinned: t("assembly.rel.state_unpinned"), unread: t("assembly.rel.state_unread"),
+    bought: t("assembly.rel.state_bought"), none: t("assembly.rel.state_none")
   };
   const CHECK = {fail: t("assembly.rel.check_failed"), warn: t("assembly.rel.check_warning"), pass: t("assembly.rel.check_passed")};
   const stateWord = s => STATE[s.state] ?? "";

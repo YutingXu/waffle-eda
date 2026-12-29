@@ -212,7 +212,7 @@ globalThis.WaffleAssemblyUI = (() => {
 
     async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
       const seq = ++refreshSeq, p = host.project(), model = modelOf(host, p), srcKey = sourcesStamp(model);
-      const needsLoad = forceLoad || loadedSources !== srcKey;
+      const needsLoad = forceLoad || !!state.reading || loadedSources !== srcKey; // a reading that this one overtakes is not finished
       if (needsLoad) invalidate();
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
         ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""}} : {})});
