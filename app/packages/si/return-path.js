@@ -354,6 +354,7 @@ globalThis.WaffleReturnPath = (() => {
     }
     const holeQ = makeGridQuery(holeGrid, holes.length, h => h._i);
     const holesNear = (p, r, visit) => holeQ(p[0], p[1], p[0], p[1], r, visit);
+    const capsNear = SI.makeCapQuery(caps);
     let obsQuery = null;
     function obstaclesNear(p, r, visit) {
       obsQuery ??= buildObstacles(doc, defs);
@@ -371,7 +372,7 @@ globalThis.WaffleReturnPath = (() => {
       return c;
     }
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, q, cache,
-      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, obstaclesNear, layer, segCache,
+      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, capsNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
     // The references of a net on a layer (SI.nominalRefs), for a run of its track when given (SI.run).
     function nominalFor(net, key, stackId = null, along = null) {

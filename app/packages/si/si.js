@@ -167,8 +167,8 @@ globalThis.WaffleSI = (() => {
   const sameRegions = (stamp, pours) => { pours = pours || []; if (stamp.length !== pours.length) return false; for (let i = 0; i < pours.length; i++) { const x = stamp[i], r = pours[i]; if (x.r !== r || x.c !== r.count || x.n !== r.net || x.a !== pourArcKey(r)) return false; } return true; };
   // The area of one opening of a hatched pour, 0 for solid copper. Return current flows round openings this small, so
   // the copper index reads the hatch as covered; a pad or via clearance joins the openings beside it and stays a void.
-  function hatchOpening(region, fills) {
-    const p = region.polygon != null && !region.hatchSkipped && fills.find(i => i.id === region.polygon);
+  function hatchOpening(region, fillsById) {
+    const p = region.polygon != null && !region.hatchSkipped && fillsById.get(region.polygon);
     return p && p.fillMode === "hatched" ? ((p.hatchPitch || .5) - (p.hatchWidth || .15)) ** 2 * 1.001 : 0;
   }
   const ringArea = q => {
@@ -188,12 +188,15 @@ globalThis.WaffleSI = (() => {
     pours = pours || []; fills = fills || [];
     const evaluated = extra?.evaluated || (extra?.doc ? WaffleCopper.evaluated(extra.doc) : new Set());
     const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
-    if (pours.length && Pours?.contours) for (const r of pours) {
+    if (pours.length && Pours?.contours) {
+      const fillsById = new Map();
+      for (const i of fills) if (i.id != null && !fillsById.has(i.id)) fillsById.set(i.id, i);
+      for (const r of pours) {
       // Copper of no net is never a return reference.
       if (!r.net) continue;
       // (a region's part holds while the region holds the same rings: the same object, count, net and arcs, as sameRegions)
       let part = last?.parts.get(r);
-      const ak = pourArcKey(r), mesh = hatchOpening(r, fills), isHatched = mesh > 0;
+      const ak = pourArcKey(r), mesh = hatchOpening(r, fillsById), isHatched = mesh > 0;
       if (!part || part.c !== r.count || part.n !== r.net || part.a !== ak || part.hatched !== isHatched) {
         // (copper held as runs is read where it is stored, and only the grid over it is kept; the count is the one
         // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
@@ -210,6 +213,7 @@ globalThis.WaffleSI = (() => {
         part = {c, n: r.net, a: ak, net: r.net, hatched: isHatched, index: ringQueries(grid, 1, 0)};
       }
       made.set(r, part); parts.push(part);
+      }
     }
     let assumed = 0;
     for (const i of fills) {
@@ -886,6 +890,7 @@ globalThis.WaffleSI = (() => {
         if (list) for (let j = 0; j < list.length; j++) { const hi = list[j]; if (holeStamp[hi] !== holeTick) { holeStamp[hi] = holeTick; visit(holes[hi]); } }
       }
     }
+    const capsNear = makeCapQuery(caps);
     // Copper indexes, one per layer, built when first asked for. layerSteps builds one in slices.
     if (!given && planeDoc !== doc) {
       for (const i of planeDoc.items || []) {
@@ -896,7 +901,9 @@ globalThis.WaffleSI = (() => {
     }
     const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc);
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    const currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: (id, r) => r ? !!r.net : !!(byId.get(id)?.net || storedRegs.some(x => x.polygon === id && x.net))});
+    const netPourPolys = new Set();
+    for (const x of storedRegs) if (x.polygon != null && x.net) netPourPolys.add(x.polygon);
+    const currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: (id, r) => r ? !!r.net : !!(byId.get(id)?.net || netPourPolys.has(id))});
     if (currency.note) notes.add(currency.note);
     const copper = new Map(), kept = options.copper instanceof Map ? options.copper : null, trust = kept && options.trust instanceof Set ? options.trust : null;
     let pours = options.pours;
@@ -937,7 +944,7 @@ globalThis.WaffleSI = (() => {
     };
     const supply = net => F.hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;
     const ctx = {sig, project: options.project, doc, defs, supply, stack, keys, order, typeOf, zOf, subs, regions, q, pairs, pairOf, segs, byNet, vias, holes, caps, viasByNet, holesByNet, fills, cutouts, pours, facts: F,
-      near, nearNet, holesNear, layer, layerSteps, waits: false, notes, copperUnverified: currency.unverified, cache: new Map(), pure: F.pure, nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0, partials: options.partials || null};
+      near, nearNet, holesNear, capsNear, layer, layerSteps, waits: false, notes, copperUnverified: currency.unverified, cache: new Map(), pure: F.pure, nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0, partials: options.partials || null};
     if (!segs.length) notes.add("The board has no routed tracks on nets.");
     if (sig) contexts.set(doc, ctx);
     return ctx;
@@ -1242,7 +1249,17 @@ globalThis.WaffleSI = (() => {
       // Antipad: a void within the clearance of a via or plated hole of this net at a segment end.
       const voidSide = [p.up, p.down].some(x => x.status === "void" || x.status === "partial");
       let antipad = false;
-      if (voidSide) for (const h of endHoles) { const r = h.r + o.antipad; if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) { antipad = true; break; } }
+      if (voidSide) {
+        if (endHoles.length > 16 && ctx.holesNear) {
+          ctx.holesNear(a, o.antipad + EPS, h => {
+            if (antipad || h.net !== s.net) return;
+            const r = h.r + o.antipad;
+            if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) antipad = true;
+          });
+        } else {
+          for (const h of endHoles) { const r = h.r + o.antipad; if (dist(a, h.at) <= r + EPS && dist(b, h.at) <= r + EPS) { antipad = true; break; } }
+        }
+      }
       const {gap, coupled} = p;
       const hasFallback = p.up.status === "void" || p.down.status === "void";
       const spans = hasFallback ? referencePieces(ctx, p, a, b) : [{t0: 0, t1: 1, refs: [p.up.layer, p.down.layer]}];
@@ -1418,6 +1435,51 @@ globalThis.WaffleSI = (() => {
     return {gv: 0, tracks: tracks.slice(), ...walkPlaces(ex, X, Y, items, ks), len, layer, ex, vx: X, vy: Y, cnt};
   }
   // ------------------------------------------------------------------ return path
+  // Lazy spatial query over stitching capacitors (shared by buildContext and liveContext),
+  // keeping out-of-range / unsafe-cell coordinates in a fallback list so none are dropped.
+  function makeCapQuery(caps) {
+    let grid = null, big = null;
+    const fn = (p, r, visit) => {
+      if (caps.length <= 16) { for (let i = 0; i < caps.length; i++) visit(caps[i], i); return; }
+      if (!grid) {
+        const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+        grid = boxGrid(CAPCELL); big = [];
+        for (let i = 0; i < caps.length; i++) {
+          const at = caps[i].at;
+          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && safeCell(Math.floor(at[0] / CAPCELL)) && safeCell(Math.floor(at[1] / CAPCELL))) {
+            grid.insert(i, at[0], at[1], at[0], at[1]);
+          } else big.push(i);
+        }
+      }
+      grid.query(p[0] - r, p[1] - r, p[0] + r, p[1] + r, i => visit(caps[i], i));
+      for (let j = 0; j < big.length; j++) { const i = big[j]; visit(caps[i], i); }
+    };
+    fn._caps = caps;
+    return fn;
+  }
+  // Spatial index over segment endpoints of one net (for touching-via and escape-stub lookups).
+  function makeSegEndGrid(segs) {
+    const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const grid = boxGrid(GRID), big = [];
+    const safePt = pt => Number.isFinite(pt[0]) && Number.isFinite(pt[1]) && safeCell(Math.floor(pt[0] / GRID)) && safeCell(Math.floor(pt[1] / GRID));
+    let maxHalfW = 0;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i], hw = (s.w || 0) / 2;
+      if (hw > maxHalfW) maxHalfW = hw;
+      if (safePt(s.a) && safePt(s.b)) {
+        grid.insert(i, s.a[0], s.a[1], s.a[0], s.a[1]);
+        grid.insert(i, s.b[0], s.b[1], s.b[0], s.b[1]);
+      } else big.push(i);
+    }
+    return (at, r, out) => {
+      out.length = 0;
+      const pad = r + maxHalfW;
+      grid.query(at[0] - pad, at[1] - pad, at[0] + pad, at[1] + pad, i => { out.push(i); });
+      for (let j = 0; j < big.length; j++) out.push(big[j]);
+      if (out.length > 1) out.sort((a, b) => a - b);
+      return out;
+    };
+  }
   // HDI via chains: blind/buried vias of one net whose spans meet on a layer, either stacked
   // (same place) or staggered (offset, joined by a track of the net on the shared layer). A chain
   // is one layer change from its top to its bottom layer, checked once (viastack.js stacks).
@@ -1427,22 +1489,56 @@ globalThis.WaffleSI = (() => {
     const vs = (opts?.vias || ctx.viasByNet.get(net) || []).filter(v => v.span && !(v.span[0] === 0 && v.span[1] === last));
     // (a context of the objects around some vias reads the net's count of partial vias from the board)
     if (vs.length < 2 || (opts?.vias ? vs.length : ctx.partials?.(net) ?? vs.length) > 400) return out;
+    const segGrid = !opts?.tracksAt && segs && segs.length > 16 ? (opts?._segGrid || makeSegEndGrid(segs)) : null;
+    const segCand = [];
     const tracksAt = opts?.tracksAt || ((v, li) => {
       const ids = new Set();
-      for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+      if (segGrid) {
+        segGrid(v.at, (v.r > 0 ? v.r : 0) + 1e-3, segCand);
+        for (let k = 0; k < segCand.length; k++) {
+          const s = segs[segCand[k]];
+          if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+        }
+      } else {
+        for (const s of segs) if (ctx.order.get(s.layer) === li && Math.min(dist(s.a, v.at), dist(s.b, v.at)) <= v.r + s.w / 2 + 1e-3) ids.add(s.id);
+      }
       return ids;
     });
     const up = vs.map((_, i) => i), find = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, staggered = new Set();
-    for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+    const linkPair = (i, j, li) => {
       const u = vs[i], w = vs[j];
-      if (u.net !== w.net) continue;
-      const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
-      if (li < 0) continue;
+      if (u.net !== w.net) return;
       const d = dist(u.at, w.at);
-      if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); continue; }
-      if (d > STAGGER_REACH) continue;
+      if (d <= Math.max(u.r, w.r) + 1e-3) { up[find(i)] = find(j); return; }
+      if (d > STAGGER_REACH) return;
       const a = tracksAt(u, li), b = tracksAt(w, li);
       if ([...a].some(x => b.has(x))) { up[find(i)] = find(j); staggered.add(i); staggered.add(j); }
+    };
+    if (vs.length > 16) {
+      const {boxGrid, safeCell} = globalThis.WaffleGeometry, byStart = new Map();
+      let maxR = 0;
+      for (let i = 0; i < vs.length; i++) {
+        const v = vs[i];
+        if (v.r > maxR) maxR = v.r;
+        let g = byStart.get(v.span[0]);
+        if (!g) byStart.set(v.span[0], g = {grid: boxGrid(STAGGER_REACH), big: []});
+        if (Number.isFinite(v.at[0]) && Number.isFinite(v.at[1]) && safeCell(Math.floor(v.at[0] / STAGGER_REACH)) && safeCell(Math.floor(v.at[1] / STAGGER_REACH))) {
+          g.grid.insert(i, v.at[0], v.at[1], v.at[0], v.at[1]);
+        } else g.big.push(i);
+      }
+      for (let i = 0; i < vs.length; i++) {
+        const u = vs[i], li = u.span[1], g = byStart.get(li);
+        if (!g) continue;
+        const ur = u.r > 0 ? u.r : 0, reach = Math.max(STAGGER_REACH, Math.max(ur, maxR) + 1e-3);
+        g.grid.query(u.at[0] - reach, u.at[1] - reach, u.at[0] + reach, u.at[1] + reach, j => { if (j !== i) linkPair(i, j, li); });
+        for (let b = 0; b < g.big.length; b++) { const j = g.big[b]; if (j !== i) linkPair(i, j, li); }
+      }
+    } else {
+      for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+        const u = vs[i], w = vs[j];
+        const li = u.span[1] === w.span[0] ? u.span[1] : w.span[1] === u.span[0] ? u.span[0] : -1;
+        if (li >= 0) linkPair(i, j, li);
+      }
     }
     const groups = new Map();
     vs.forEach((v, i) => { const k = find(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
@@ -1510,12 +1606,16 @@ globalThis.WaffleSI = (() => {
     if (sameRefNet) return {status: "fail", kind: "missing-via", refNet: sameRefNet};
     if (!hasRealPair) return {status: "warn", kind: "unassigned-plane"};
     // Different reference nets: a stitching capacitor between them nearby.
-    let cap = null;
-    for (const c of ctx.caps) for (const a of A) for (const b of B) {
-      if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
-      const d = dist(c.at, at);
-      if (d <= capR + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
-    }
+    let cap = null, capIdx = Infinity;
+    const checkCap = (c, ci) => {
+      for (const a of A) for (const b of B) {
+        if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
+        const d = dist(c.at, at);
+        if (d <= capR + EPS && (!cap || d < cap.d || (d === cap.d && ci < capIdx))) { cap = {d, id: c.id, ref: c.ref, at: c.at}; capIdx = ci; }
+      }
+    };
+    if (ctx.capsNear && (!ctx.capsNear._caps || ctx.capsNear._caps === ctx.caps)) ctx.capsNear(at, capR + EPS, checkCap);
+    else for (let ci = 0; ci < ctx.caps.length; ci++) checkCap(ctx.caps[ci], ci);
     if (cap) return {status: "ok", kind: "capacitor", d: cap.d, by: cap.ref, byAt: cap.at};
     return {status: "fail", kind: "net-change"};
   }
@@ -1539,16 +1639,22 @@ globalThis.WaffleSI = (() => {
   // results: each segment's pieces, or their returnRun.
   // only: the ids of the vias (a chain's first) whose layer changes are read (all when left out).
   function returnPaths(ctx, net, results, only = null) {
-    const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], chains = hdiChains(ctx, net, segs);
-    for (const v of ctx.viasByNet.get(net) || []) {
+    const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], netVias = ctx.viasByNet.get(net) || [];
+    const segGrid = segs.length > 16 && netVias.length > 1 ? makeSegEndGrid(segs) : null;
+    const chains = hdiChains(ctx, net, segs, segGrid ? {_segGrid: segGrid} : null), cand = [];
+    for (const v of netVias) {
       const ch = chains.get(v);
       if (ch && ch.head !== v) continue; // a stacked or staggered chain is one layer change, checked at its first via
       if (only && !only.has(v.id)) continue;
       const touching = new Map();
-      for (const m of ch ? ch.vias : [v]) for (const s of segs) {
-        if (ch) { const li = ctx.order.get(s.layer); if (li > ch.lo && li < ch.hi) continue; } // the chain's own jogs
-        const da = dist(s.a, m.at), db = dist(s.b, m.at);
-        if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
+      for (const m of ch ? ch.vias : [v]) {
+        const visitSeg = s => {
+          if (ch) { const li = ctx.order.get(s.layer); if (li > ch.lo && li < ch.hi) return; } // the chain's own jogs
+          const da = dist(s.a, m.at), db = dist(s.b, m.at);
+          if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
+        };
+        if (segGrid) { segGrid(m.at, m.r + 1e-3, cand); for (let ci = 0; ci < cand.length; ci++) visitSeg(segs[cand[ci]]); }
+        else for (let si = 0; si < segs.length; si++) visitSeg(segs[si]);
       }
       if (touching.size < 2) continue;
       // The references of the first piece clear of the antipad, within RETURN_REACH of the via. A segment that
@@ -1566,11 +1672,16 @@ globalThis.WaffleSI = (() => {
           const end = e === 0 ? s.b : s.a, from = s;
           if (dist(end, m.at) > RETURN_REACH) return [];
           // (the end that takes over lies within the reach too: the kept analysis feeds a via those segments)
-          s = segs.find(t => {
+          const matchNext = t => {
             if (walked.has(t) || t.layer !== from.layer) return false;
             const da = dist(t.a, end), db = dist(t.b, end);
             return Math.min(da, db) <= Math.min(t.w, from.w) / 2 + 1e-3 && dist(da <= db ? t.a : t.b, m.at) <= RETURN_REACH;
-          });
+          };
+          if (segGrid) {
+            segGrid(end, from.w / 2 + 1e-3, cand);
+            s = null;
+            for (let ci = 0; ci < cand.length; ci++) if (matchNext(segs[cand[ci]])) { s = segs[cand[ci]]; break; }
+          } else s = segs.find(matchNext);
           if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
         return [];
@@ -2773,7 +2884,7 @@ globalThis.WaffleSI = (() => {
         // (netRun: a net's every segment, for its runs: runOf)
         const runSegs = new Map();
         const netRun = n => { let out = runSegs.get(n); if (out) return out; runSegs.set(n, out = []); for (const i of view.netItems(n)) if (analysed(i, order) && i.net === n) segmentsOf(i, order, 0, out); return out; };
-        return {...bc, segs, byNet, vias, holes, caps, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), netRun, partials: partials && (n => partials.get(n))};
+        return {...bc, segs, byNet, vias, holes, caps, capsNear: null, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), netRun, partials: partials && (n => partials.get(n))};
       }
       const holed = i => i.kind === "via" || i.kind === "part" || i.kind === "pad" && i.drill > 0;
       const track = i => analysed(i, order);
@@ -3484,6 +3595,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, makeCapQuery, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

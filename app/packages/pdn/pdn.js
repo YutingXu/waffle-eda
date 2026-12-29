@@ -184,18 +184,7 @@ function WafflePDNCore(cu) {
       }
     }
     (() => { for (const g of grids) if (g) for (let c = 0; c < g.n; c++) if (g.cov[c] > 1) g.cov[c] = 1; })();
-    // Lumps on a grid-less layer that overlap (a via in a pad) are one node.
-    for (let l = 0; l < nl; l++) {
-      const list = gridless[l];
-      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-        const a = job.pads[list[i]], b = job.pads[list[j]];
-        if (Math.abs(a.x - b.x) > 50 || Math.abs(a.y - b.y) > 50) continue;
-        if (inside(a.x, a.y, b.ring) || inside(b.x, b.y, a.ring)) union(lumpNode[list[i]][l], lumpNode[list[j]][l]);
-      }
-    }
-    // Component leads in plated holes join their layers.
-    for (let k = 0; k < job.pads.length; k++) { const p = job.pads[k]; if (p.lead && p.layers.length > 1) for (let i = 1; i < p.layers.length; i++) union(lumpNode[k][p.layers[0]], lumpNode[k][p.layers[i]]); }
-    // Pad lookup per layer (spatial hash, 2 mm cells) for attaching points.
+    // Pad lookup per layer (spatial hash, 2 mm cells) for overlap merging and attaching points.
     const PH = 2, padHash = L.map(() => new Map());
     for (let k = 0; k < job.pads.length; k++) {
       const p = job.pads[k], b = ringBox(p.ring);
@@ -204,6 +193,25 @@ function WafflePDNCore(cu) {
         let a = m.get(key); if (!a) m.set(key, a = []); a.push(k);
       }
     }
+    // Lumps on a grid-less layer that overlap (a via in a pad) are one node.
+    // Any pad b containing a's centre is in padHash[l] at a's cell; the symmetric case is visited from b.
+    for (let l = 0; l < nl; l++) {
+      const list = gridless[l], m = padHash[l];
+      for (let i = 0; i < list.length; i++) {
+        const k = list[i], a = job.pads[k];
+        const bucket = m.get(Math.floor(a.x / PH) * 65537 + Math.floor(a.y / PH));
+        if (!bucket) continue;
+        for (let j = 0; j < bucket.length; j++) {
+          const q = bucket[j];
+          if (q === k) continue;
+          const b = job.pads[q];
+          if (Math.abs(a.x - b.x) > 50 || Math.abs(a.y - b.y) > 50) continue;
+          if (inside(a.x, a.y, b.ring)) union(lumpNode[k][l], lumpNode[q][l]);
+        }
+      }
+    }
+    // Component leads in plated holes join their layers.
+    for (let k = 0; k < job.pads.length; k++) { const p = job.pads[k]; if (p.lead && p.layers.length > 1) for (let i = 1; i < p.layers.length; i++) union(lumpNode[k][p.layers[0]], lumpNode[k][p.layers[i]]); }
     const padAt = (l, x, y) => {
       const a = padHash[l].get(Math.floor(x / PH) * 65537 + Math.floor(y / PH));
       if (a) for (const k of a) if (inside(x, y, job.pads[k].ring)) return k;
@@ -943,20 +951,33 @@ globalThis.WafflePDN = (() => {
     const variantState = resolveVariants(doc, opts);
     const fitOpts = {...opts, defs, variantState};
     const sigStore = opts.signals ?? opts.project?.signals ?? doc.signals ?? null;
+    // Index candidate series parts by connected net once so BFS visits O(Items + SeriesEdges) instead of O(Nets * Items).
+    const partsByNet = new Map();
+    for (const i of doc.items || []) {
+      if (i.kind !== "part" || !i.pinNets) continue;
+      const ref = i.ref || i.id, ex = explicit.get(ref);
+      if (ex && ex.enabled === false) continue;
+      const kind = seriesPartKind(ref);
+      if (!ex && (!N.autoSeries || !kind)) continue;
+      const seenNets = new Set();
+      for (const pn of Object.values(i.pinNets)) {
+        if (!pn || seenNets.has(pn)) continue;
+        seenNets.add(pn);
+        let list = partsByNet.get(pn);
+        if (!list) partsByNet.set(pn, list = []);
+        list.push(i);
+      }
+    }
     const queue = [{net: root, depth: 0}];
     const MAX_DEPTH = 4;
-    while (queue.length) {
-      const {net, depth} = queue.shift();
+    for (let qh = 0; qh < queue.length; qh++) {
+      const {net, depth} = queue[qh];
       if (depth >= MAX_DEPTH) continue;
-      for (const i of doc.items || []) {
-        if (i.kind !== "part" || !i.pinNets) continue;
+      for (const i of partsByNet.get(net) || []) {
         const ref = i.ref || i.id;
         if (usedRefs.has(ref)) continue;
         const ex = explicit.get(ref);
-        if (ex && ex.enabled === false) continue;
         const kind = seriesPartKind(ref);
-        if (!ex && !N.autoSeries) continue;
-        if (!ex && !kind) continue;
         const baseDef = defs?.get?.(i.def);
         const fit = partVariantState(i, baseDef, fitOpts);
         if (!fit.fitted) continue;
@@ -994,16 +1015,21 @@ globalThis.WafflePDN = (() => {
   }
   // The rail that an upstream link to a net means: its first enabled setup, else its first.
   const feeder = (nets, net) => nets.find(n => n.net === net && n.enabled) || nets.find(n => n.net === net);
+  function buildPartMap(doc) {
+    const m = new Map();
+    for (const i of doc?.items || []) if (i.kind === "part") { const r = i.ref || i.id; if (r != null && !m.has(r)) m.set(r, i); }
+    return m;
+  }
   // Auto-detect upstream regulator links between rails in setup.nets (assumed: not the user's choice). A part that is
   // the source of a setup of the other net too, such as a connector with both supplies, does not make one from the other.
   function detectTree(doc, defs, setup, opts = {}) {
-    const S = normalize(setup);
+    const S = normalize(setup), byRef = opts._partMap || buildPartMap(doc);
     const variantState = resolveVariants(doc, opts), fitOpts = {...opts, defs, variantState};
     return S.nets.map(n => {
       if (n.upstream) return n;
       const srcRef = n.source?.ref;
       if (!srcRef) return n;
-      const part = (doc.items || []).find(i => i.kind === "part" && (i.ref || i.id) === srcRef);
+      const part = byRef.get(srcRef);
       if (!part?.pinNets) return n;
       const fit = partVariantState(part, defs?.get?.(part.def), fitOpts);
       if (!fit.fitted) return n;
@@ -1016,17 +1042,17 @@ globalThis.WafflePDN = (() => {
   }
 
   // Shared load pin matcher and per-pin current calculator across supply, return and AC analysis.
-  function matchedLoadPins(doc, ref, list, allowedNets) {
-    const part = (doc.items || []).find(i => i.kind === "part" && (i.ref || i.id) === ref);
+  function matchedLoadPins(doc, ref, list, allowedNets, byRef) {
+    const part = byRef ? byRef.get(ref) : (doc.items || []).find(i => i.kind === "part" && (i.ref || i.id) === ref);
     if (!part) return {error: "No component " + ref + " on the board.", pins: [], missing: []};
     const on = Object.keys(part.pinNets || {}).filter(k => allowedNets.has(part.pinNets[k]));
     const want = list?.length ? list.filter(p => on.includes(p)) : on;
     return {pins: want, missing: (list || []).filter(p => !on.includes(p))};
   }
-  function loadCurrent(doc, ld, supplyNets) {
+  function loadCurrent(doc, ld, supplyNets, byRef) {
     const cur = +ld?.current || 0;
     if (ld?.mode !== "per-pin") return cur;
-    const mp = matchedLoadPins(doc, ld.ref, ld.pins, supplyNets);
+    const mp = matchedLoadPins(doc, ld.ref, ld.pins, supplyNets, byRef);
     if (mp.error) return cur;
     return cur * mp.pins.length;
   }
@@ -1085,7 +1111,9 @@ globalThis.WafflePDN = (() => {
     const shapes = [], tracks = [], pads = [], ids = {tracks: [], pads: []}, notes = [];
     const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc), corrupt = new Set();
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    const currency = WaffleCopper.currencyNote(doc, defs, {project, filter: (id, r) => r ? netIdx.has(r.net) : netIdx.has(byId.get(id)?.net) || storedRegs.some(x => x.polygon === id && netIdx.has(x.net))});
+    const netPourPolys = new Set();
+    for (const x of storedRegs) if (x.polygon != null && netIdx.has(x.net)) netPourPolys.add(x.polygon);
+    const currency = WaffleCopper.currencyNote(doc, defs, {project, filter: (id, r) => r ? netIdx.has(r.net) : netIdx.has(byId.get(id)?.net) || netPourPolys.has(id)});
     if (currency.note) notes.push(currency.note);
     const {missingReader} = readPourRings(
       doc,
@@ -1181,10 +1209,10 @@ globalThis.WafflePDN = (() => {
       }
     }
     // Terminals: source on rootNet; loads on rootNet or any series-bridged sub-net.
-    const rootSet = new Set([rootNet]), allSet = new Set(netList);
+    const rootSet = new Set([rootNet]), allSet = new Set(netList), byRef = opts._partMap || buildPartMap(doc);
     const src = N.source;
     if (!src.ref) fail("Choose the source component for " + N.net + ".");
-    const sp = matchedLoadPins(doc, src.ref, which === "return" ? [] : src.pins, rootSet);
+    const sp = matchedLoadPins(doc, src.ref, which === "return" ? [] : src.pins, rootSet, byRef);
     if (sp.error) fail(sp.error);
     if (!sp.pins.length) fail(src.ref + " has no pin on " + rootNet + ".");
     if (sp.missing?.length) notes.push(src.ref + " pins " + sp.missing.join(", ") + " are not on " + rootNet + ".");
@@ -1195,10 +1223,10 @@ globalThis.WafflePDN = (() => {
     const loads = opts.loads || N.loads;
     const supplyNets = which === "return" ? new Set(discoverSeries(doc, defs, N, stopNets, opts).nets) : allSet;
     loads.forEach((ld, li) => {
-      const lp = matchedLoadPins(doc, ld.ref, which === "return" ? [] : ld.pins, which === "return" ? rootSet : allSet);
+      const lp = matchedLoadPins(doc, ld.ref, which === "return" ? [] : ld.pins, which === "return" ? rootSet : allSet, byRef);
       if (lp.error) { notes.push(lp.error); return; }
       if (!lp.pins.length) { notes.push(ld.ref + " has no pin on " + (multiNet ? netList.join(" / ") : rootNet) + "."); return; }
-      const totalI = loadCurrent(doc, ld, supplyNets);
+      const totalI = loadCurrent(doc, ld, supplyNets, byRef);
       // A supply load draws its current out of the copper; the return net receives it.
       bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, lp.pins, totalI, which === "return" ? -1 : 1);
     });
@@ -1217,20 +1245,21 @@ globalThis.WafflePDN = (() => {
     if (!returnNet) fail("No shared return net.");
     const S = normalize(setup), baseLayers = copperStack(doc, defs);
     const {layers, shapes, tracks, pads, ids, termOf, notes, copperUnverified} = collectCopper(doc, defs, [returnNet], baseLayers, opts.project);
-    const terms = [], bindTerm = makeTermBinder(pads, terms);
+    const terms = [], bindTerm = makeTermBinder(pads, terms), byRef = opts._partMap || buildPartMap(doc);
     const rootSet = new Set([returnNet]);
     const stopNets = opts.stopNets instanceof Set ? opts.stopNets : new Set(railEntries.map(e => e.setup?.net).filter(Boolean));
+    const nonRootRailIds = new Set(railEntries.filter(e => !e.isRoot).map(e => e.setup.id));
     const loadBindings = []; // [{railId, load, ref, pin, termIdx, i}]
     let hasSource = false;
     for (const entry of railEntries) {
       const N = entry.setup;
       if (entry.isRoot && N.source?.ref) {
-        for (const pin of matchedLoadPins(doc, N.source.ref, [], rootSet).pins) {
+        for (const pin of matchedLoadPins(doc, N.source.ref, [], rootSet, byRef).pins) {
           for (const k of termOf.get(N.source.ref + "\u0001" + pin) || []) { bindTerm(k, "source", 0, {ref: N.source.ref, pin, load: -1, railId: N.id}); hasSource = true; }
         }
       } else if (!entry.isRoot && N.source?.ref && Math.abs(entry.regReturnCurrent || 0) > 1e-9) {
         // Non-isolated intermediate converter KCL on shared GND: draws (I_out - I_in) from GND.
-        const gPins = matchedLoadPins(doc, N.source.ref, [], rootSet).pins;
+        const gPins = matchedLoadPins(doc, N.source.ref, [], rootSet, byRef).pins;
         bindLoadPins(termOf, bindTerm, null, N.id, {ref: N.source.ref}, -1, gPins, entry.regReturnCurrent, 1);
       }
       const railStop = new Set(stopNets);
@@ -1238,10 +1267,10 @@ globalThis.WafflePDN = (() => {
       const supplyNets = entry.supplyNets instanceof Set ? entry.supplyNets : new Set(discoverSeries(doc, defs, N, railStop, opts).nets);
       (entry.loads || []).forEach((ld, li) => {
         // A regulator's input current is in its KCL node above, unless its output returns on another net.
-        if (ld.derivedFrom && railEntries.some(e => !e.isRoot && e.setup.id === ld.rail)) return;
-        const gPins = matchedLoadPins(doc, ld.ref, [], rootSet).pins;
+        if (ld.derivedFrom && nonRootRailIds.has(ld.rail)) return;
+        const gPins = matchedLoadPins(doc, ld.ref, [], rootSet, byRef).pins;
         if (!gPins.length) { notes.push(ld.ref + " has no pin on shared return net " + returnNet + "."); return; }
-        const totalI = loadCurrent(doc, ld, supplyNets);
+        const totalI = loadCurrent(doc, ld, supplyNets, byRef);
         bindLoadPins(termOf, bindTerm, loadBindings, N.id, ld, li, gPins, totalI, -(entry.sign || 1));
       });
     }
@@ -1266,17 +1295,31 @@ globalThis.WafflePDN = (() => {
     const notes = [...(supply.meta?.notes || []), ...(ret?.meta?.notes || []), ...(supply.notes || []), ...(ret?.notes || [])];
     const sj = supply.meta || {}, rj = ret?.meta || {}, copperUnverified = !!(sj.copperUnverified || rj.copperUnverified);
     const loadList = opts.loads || N.loads;
-    const loadTermsFor = (res, li) => {
-      if (!res) return [];
+    const indexLoadTerms = res => {
+      const map = new Map();
+      if (!res) return map;
       const m = res.meta || {};
       if (m.loadBindings) {
-        return m.loadBindings.filter(b => b.load === li && (!m.shared || b.railId === N.id))
-          .map(b => ({b, t: m.terms[b.termIdx], r: res.terms[b.termIdx]}));
+        for (const b of m.loadBindings) {
+          if (m.shared && b.railId !== N.id) continue;
+          let list = map.get(b.load);
+          if (!list) map.set(b.load, list = []);
+          list.push({b, t: m.terms[b.termIdx], r: res.terms[b.termIdx]});
+        }
+      } else {
+        const ts = m.terms || [];
+        for (let k = 0; k < ts.length; k++) {
+          const t = ts[k];
+          let list = map.get(t.load);
+          if (!list) map.set(t.load, list = []);
+          list.push({t, r: res.terms[k]});
+        }
       }
-      return (m.terms || []).map((t, k) => ({t, r: res.terms[k]})).filter(x => x.t.load === li);
+      return map;
     };
+    const supplyByLoad = indexLoadTerms(supply), retByLoad = indexLoadTerms(ret);
     const loads = loadList.map((ld, li) => {
-      const st = loadTermsFor(supply, li), rt = loadTermsFor(ret, li);
+      const st = supplyByLoad.get(li) || [], rt = retByLoad.get(li) || [];
       const vS = st.filter(x => x.r.reached).map(x => V0 - x.r.u), vR = rt.filter(x => x.r.reached).map(x => -x.r.u);
       const vMin = vS.length ? Math.min(...vS) : null, gnd = vR.length ? Math.max(...vR) : null;
       const eff = vMin == null ? null : vMin - (gnd ?? 0), drop = eff == null ? null : V0 - eff;

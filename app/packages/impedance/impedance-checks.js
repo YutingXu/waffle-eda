@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 
 // Impedance checks (docs/design/impedance-directives.md, section 7): standalone, pure check functions
 // over plain inputs, so a unified check registry can run them as they are; drc() is the thin
@@ -49,6 +50,102 @@ globalThis.WaffleImpedanceChecks = (() => {
     return layer ? {layer, h: g.h} : null;
   }
 
+  // ---- spatial helpers (local, zero retained memory) ----
+  const CELL = 2;
+  function makeEndpointGrid(items, endpointsOf, maxPad) {
+    const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const grid = boxGrid(CELL), big = [], pts = [];
+    const safePt = (x, y) => Number.isFinite(x) && Number.isFinite(y) && safeCell(Math.floor(x / CELL)) && safeCell(Math.floor(y / CELL));
+    for (let i = 0; i < items.length; i++) {
+      pts.length = 0;
+      let okAll = true;
+      endpointsOf(items[i], (x, y) => {
+        if (!safePt(x, y)) okAll = false;
+        pts.push(x, y);
+      });
+      if (!okAll) { big.push(i); continue; }
+      for (let j = 0; j < pts.length; j += 2) grid.insert(i, pts[j], pts[j + 1], pts[j], pts[j + 1]);
+    }
+    return (x0, y0, x1, y1, pad, out) => {
+      out.length = 0;
+      const r = pad + maxPad;
+      if (Number.isFinite(r) && Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1)) {
+        grid.query(x0 - r, y0 - r, x1 + r, y1 + r, idx => { out.push(idx); });
+      } else {
+        for (let i = 0; i < items.length; i++) out.push(i);
+        return out;
+      }
+      for (let j = 0; j < big.length; j++) out.push(big[j]);
+      return out;
+    };
+  }
+  function makeKdTree(items) {
+    const pts = [];
+    for (let i = 0; i < items.length; i++) {
+      const at = items[i]?.at;
+      if (at && Number.isFinite(at[0]) && Number.isFinite(at[1])) pts.push(items[i]);
+    }
+    if (!pts.length) return null;
+    const LEAF = 8;
+    const build = (lo, hi, depth) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = lo; i < hi; i++) {
+        const p = pts[i].at;
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+        if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      }
+      if (hi - lo <= LEAF) return {x0, y0, x1, y1, lo, hi, left: null, right: null};
+      const ax = depth & 1, mid = (lo + hi) >> 1;
+      let l = lo, r = hi - 1;
+      while (l < r) {
+        const piv = pts[(l + r) >> 1].at[ax];
+        let i = l, j = r;
+        while (i <= j) {
+          while (pts[i].at[ax] < piv) i++;
+          while (pts[j].at[ax] > piv) j--;
+          if (i <= j) { const t = pts[i]; pts[i] = pts[j]; pts[j] = t; i++; j--; }
+        }
+        if (j < mid) l = i;
+        if (mid < i) r = j;
+      }
+      return {x0, y0, x1, y1, lo: 0, hi: 0, left: build(lo, mid, depth + 1), right: build(mid, hi, depth + 1)};
+    };
+    const root = build(0, pts.length, 0);
+    const boxDist = (node, qx, qy) => {
+      const dx = qx < node.x0 ? node.x0 - qx : qx > node.x1 ? qx - node.x1 : 0;
+      const dy = qy < node.y0 ? node.y0 - qy : qy > node.y1 ? qy - node.y1 : 0;
+      return Math.hypot(dx, dy);
+    };
+    return {
+      nearest(qx, qy, pred, stopAt) {
+        let best = Infinity, stopped = false;
+        const walk = node => {
+          if (stopped) return;
+          if (!node.left) {
+            for (let i = node.lo; i < node.hi; i++) {
+              const s = pts[i], d = Math.hypot(s.at[0] - qx, s.at[1] - qy);
+              if (d < best && pred(s)) {
+                best = d;
+                if (stopAt >= 0 && best <= stopAt) { stopped = true; return; }
+              }
+            }
+            return;
+          }
+          const dl = boxDist(node.left, qx, qy), dr = boxDist(node.right, qx, qy);
+          if (dl <= dr) {
+            if (dl < best) walk(node.left);
+            if (!stopped && dr < best) walk(node.right);
+          } else {
+            if (dr < best) walk(node.right);
+            if (!stopped && dl < best) walk(node.left);
+          }
+        };
+        walk(root);
+        return best < Infinity ? best : null;
+      }
+    };
+  }
+
   // ---- window: flagged outside the tolerance by the DRC, warned outside the window here ----
   function windowCheck({tracks, values, least = v => v, most = v => v}, {skip} = {}) {
     const out = [];
@@ -76,37 +173,62 @@ globalThis.WaffleImpedanceChecks = (() => {
     const byNet = new Map();
     for (const t of tracks) {
       const v = values(t), floor = ok(v) ? (v.warnMinWidth > 0 ? v.warnMinWidth : v.minWidth) : null;
-      if (!(floor > 0) || !(t.width > 0)) continue;
-      const narrow = t.width + EPS < least(floor, EPS);
+      if (!(floor > 0) || !(t.width > 0) || !(t.width + EPS < least(floor, EPS))) continue;
       for (const [a, b] of segsOf(t)) {
         let list = byNet.get(t.net);
         if (!list) byNet.set(t.net, list = []);
-        list.push({t, a, b, len: dist(a, b), narrow, layer: t.layer});
+        list.push({t, a, b, len: dist(a, b), layer: t.layer});
       }
     }
-    const runs = [];
+    const runs = [], netIndex = new Map(), cand = [];
     const key = p => Math.round(p[0] * 1e3) + "," + Math.round(p[1] * 1e3);
+    const indexOf = net => {
+      let info = netIndex.get(net);
+      if (info) return info;
+      const list = byNet.get(net), nodes = new Map();
+      let maxHalfW = 0;
+      for (const s of list) {
+        if (s.t.width / 2 > maxHalfW) maxHalfW = s.t.width / 2;
+        for (const p of [s.a, s.b]) { const k = key(p); if (!nodes.has(k)) nodes.set(k, []); nodes.get(k).push(s); }
+      }
+      const grid = list.length > 16 ? makeEndpointGrid(list, (s, put) => { put(s.a[0], s.a[1]); put(s.b[0], s.b[1]); }, maxHalfW) : null;
+      info = {list, nodes, grid};
+      netIndex.set(net, info);
+      return info;
+    };
     for (const e of ends) {
-      const list = byNet.get(e.net);
-      if (!list) continue;
-      const nodes = new Map();
-      for (const s of list) for (const p of [s.a, s.b]) { const k = key(p); if (!nodes.has(k)) nodes.set(k, []); nodes.get(k).push(s); }
+      if (!byNet.has(e.net)) continue;
+      const {list, nodes, grid} = indexOf(e.net);
       const seen = new Set(), ids = new Set();
       let length = 0;
-      const stack = list.filter(s => s.narrow && (e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= (e.r || 0) + s.t.width / 2 + EPS);
+      const stack = [];
+      const padR = e.r || 0;
+      if (grid) {
+        grid(e.at[0], e.at[1], e.at[0], e.at[1], padR + EPS, cand);
+        if (cand.length > 1) cand.sort((a, b) => a - b);
+        for (let i = 0; i < cand.length; i++) {
+          const s = list[cand[i]];
+          if ((e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= padR + s.t.width / 2 + EPS) stack.push(s);
+        }
+      } else {
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          if ((e.layer == null || e.layer === "Multi" || s.layer === e.layer) && Math.min(dist(s.a, e.at), dist(s.b, e.at)) <= padR + s.t.width / 2 + EPS) stack.push(s);
+        }
+      }
       while (stack.length) {
         const s = stack.pop();
         if (seen.has(s)) continue;
         seen.add(s); length += s.len; ids.add(s.t.id);
-        for (const p of [s.a, s.b]) for (const n of nodes.get(key(p)) || []) if (n.narrow && !seen.has(n) && n.layer === s.layer) stack.push(n);
+        for (const p of [s.a, s.b]) for (const n of nodes.get(key(p)) || []) if (!seen.has(n) && n.layer === s.layer) stack.push(n);
       }
       if (seen.size) runs.push({end: e, length, ids, at: [...seen][0].a});
     }
     return runs;
   }
-  function neckCheck(inputs) {
+  function neckViolations(runs, inputs) {
     const out = [], {most = v => v} = inputs;
-    for (const run of walkNecks(inputs)) {
+    for (const run of runs) {
       const budget = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT;
       if (!(run.length > most(budget, EPS) + EPS)) continue;
       out.push({check: "neckBudget", severity: "error", id: [...run.ids][0], ids: [...run.ids], end: run.end.id, net: run.end.net, at: run.end.at,
@@ -115,7 +237,16 @@ globalThis.WaffleImpedanceChecks = (() => {
     }
     return out;
   }
-  neckCheck.necks = inputs => { const {most = v => v} = inputs, ids = new Set(); for (const run of walkNecks(inputs)) { const b = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT; if (run.length <= most(b, EPS) + EPS) for (const id of run.ids) ids.add(id); } return ids; };
+  function neckIds(runs, inputs) {
+    const {most = v => v} = inputs, ids = new Set();
+    for (const run of runs) {
+      const b = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT;
+      if (run.length <= most(b, EPS) + EPS) for (const id of run.ids) ids.add(id);
+    }
+    return ids;
+  }
+  function neckCheck(inputs) { return neckViolations(walkNecks(inputs), inputs); }
+  neckCheck.necks = inputs => neckIds(walkNecks(inputs), inputs);
 
   // ---- missing reference under a track ----
   // Parameter boundaries along a segment inside the signal's expected antipad.
@@ -136,14 +267,25 @@ globalThis.WaffleImpedanceChecks = (() => {
   function referenceCheck({tracks, values, copperAt, copperCuts, holes = []}, {step = 0.25, minLength = 0.2} = {}) {
     const out = [];
     if (!copperAt) return out;
-    const holesByNet = new Map();
+    const holesByNet = new Map(), holeGridByNet = new Map();
     for (const hole of holes) {
       if (!holesByNet.has(hole.net)) holesByNet.set(hole.net, []);
       holesByNet.get(hole.net).push(hole);
     }
-    const cuts = [], noHoles = [];
+    const holeGridFor = (net, list) => {
+      if (list.length <= 16) return null;
+      let g = holeGridByNet.get(net);
+      if (!g) {
+        let maxR = 0;
+        for (let i = 0; i < list.length; i++) if ((list[i].r || 0) > maxR) maxR = list[i].r || 0;
+        g = makeEndpointGrid(list, (h, put) => put(h.at[0], h.at[1]), maxR);
+        holeGridByNet.set(net, g);
+      }
+      return g;
+    };
+    const cuts = [], noHoles = [], cand = [], segHoles = [];
     for (const t of tracks) {
-      const v = values(t), ownHoles = holesByNet.get(t.net) || noHoles;
+      const v = values(t), ownHoles = holesByNet.get(t.net) || noHoles, hGrid = holeGridFor(t.net, ownHoles);
       for (const ref of refsOf(v)) {
         const h = heightTo(v.geometry, ref), off = t.width / 2 + 3 * h;
         let run = 0, total = 0, first = null, worst = 0, start = null;
@@ -151,12 +293,19 @@ globalThis.WaffleImpedanceChecks = (() => {
         for (const [a, b] of segsOf(t)) {
           const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
           const nx = -dy * off / L, ny = dx * off / L;
+          let activeHoles = ownHoles;
+          if (hGrid) {
+            hGrid(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), 3 * h + EPS, cand);
+            segHoles.length = 0;
+            for (let i = 0; i < cand.length; i++) segHoles.push(ownHoles[cand[i]]);
+            activeHoles = segHoles;
+          }
           if (copperCuts) {
             cuts.length = 0;
             copperCuts(ref, a[0], a[1], b[0], b[1], cuts);
             copperCuts(ref, a[0] + nx, a[1] + ny, b[0] + nx, b[1] + ny, cuts);
             copperCuts(ref, a[0] - nx, a[1] - ny, b[0] - nx, b[1] - ny, cuts);
-            for (const o of ownHoles) holeCuts(a, dx, dy, L * L, o, o.r + 3 * h, cuts);
+            for (const o of activeHoles) holeCuts(a, dx, dy, L * L, o, o.r + 3 * h, cuts);
             if (cuts.length > 1) cuts.sort((x, y) => x - y);
             cuts.push(1);
           }
@@ -166,7 +315,7 @@ globalThis.WaffleImpedanceChecks = (() => {
             t0 = t1;
             if (t1 - lo <= EPS) continue;
             const tm = (lo + t1) / 2, x = a[0] + dx * tm, y = a[1] + dy * tm;
-            if (ownHoles.some(o => Math.hypot(o.at[0] - x, o.at[1] - y) <= o.r + 3 * h)) { close(); continue; }
+            if (activeHoles.some(o => Math.hypot(o.at[0] - x, o.at[1] - y) <= o.r + 3 * h)) { close(); continue; }
             if (copperAt(ref, x, y) && copperAt(ref, x + nx, y + ny) && copperAt(ref, x - nx, y - ny)) close();
             else {
               if (!run) {
@@ -193,10 +342,54 @@ globalThis.WaffleImpedanceChecks = (() => {
   // of the farther reference); capDistance: mm (default 5).
   const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
   function referenceChangeCheck({vias, tracks, values, refNet, stitches = [], caps = []}, {distance = null, capDistance = 5, most = v => v} = {}) {
-    const out = [], byNet = new Map();
+    const out = [], byNet = new Map(), trackGridByNet = new Map();
     for (const t of tracks) { if (!byNet.has(t.net)) byNet.set(t.net, []); byNet.get(t.net).push(t); }
+    const stitchesByNet = new Map(), stitchTreeByNet = new Map();
+    for (const s of stitches) { let l = stitchesByNet.get(s.net); if (!l) stitchesByNet.set(s.net, l = []); l.push(s); }
+    const capsByNet = new Map(), capTreeByNet = new Map();
+    for (const c of caps) if (c.nets) for (const n of c.nets) { let l = capsByNet.get(n); if (!l) capsByNet.set(n, l = []); l.push(c); }
+    const nearestIn = (list, trees, key, at, pred, stopAt) => {
+      if (!list || !list.length) return null;
+      if (list.length <= 16) {
+        let best = Infinity;
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i], d = dist(s.at, at);
+          if (d < best && pred(s)) { best = d; if (best <= stopAt) return best; }
+        }
+        return best < Infinity ? best : null;
+      }
+      let tree = trees.get(key);
+      if (tree === undefined) trees.set(key, tree = makeKdTree(list));
+      return tree ? tree.nearest(at[0], at[1], pred, stopAt) : null;
+    };
+    const trackGridFor = (net, list) => {
+      if (list.length <= 16) return null;
+      let g = trackGridByNet.get(net);
+      if (!g) {
+        let maxHalfW = 0;
+        for (let i = 0; i < list.length; i++) if ((list[i].width || 0) / 2 > maxHalfW) maxHalfW = (list[i].width || 0) / 2;
+        g = makeEndpointGrid(list, (t, put) => { const p = t.points; if (p?.length) { put(p[0][0], p[0][1]); put(p[p.length - 1][0], p[p.length - 1][1]); } }, maxHalfW);
+        trackGridByNet.set(net, g);
+      }
+      return g;
+    };
+    const cand = [];
     for (const via of vias) {
-      const touching = (byNet.get(via.net) || []).filter(t => { const p = t.points || []; return p.length && Math.min(dist(p[0], via.at), dist(p.at(-1), via.at)) <= (via.r || 0) + t.width / 2 + EPS; });
+      const netTracks = byNet.get(via.net) || [], tGrid = trackGridFor(via.net, netTracks);
+      const touching = [], vr = via.r || 0;
+      if (tGrid) {
+        tGrid(via.at[0], via.at[1], via.at[0], via.at[1], vr + EPS, cand);
+        if (cand.length > 1) cand.sort((a, b) => a - b);
+        for (let i = 0; i < cand.length; i++) {
+          const t = netTracks[cand[i]], p = t.points || [];
+          if (p.length && Math.min(dist(p[0], via.at), dist(p[p.length - 1], via.at)) <= vr + t.width / 2 + EPS) touching.push(t);
+        }
+      } else {
+        for (let i = 0; i < netTracks.length; i++) {
+          const t = netTracks[i], p = t.points || [];
+          if (p.length && Math.min(dist(p[0], via.at), dist(p[p.length - 1], via.at)) <= vr + t.width / 2 + EPS) touching.push(t);
+        }
+      }
       const layers = new Map();
       for (const t of touching) if (!layers.has(t.layer)) { const n = nearest(values(t)); if (n) layers.set(t.layer, {t, ...n}); }
       const list = [...layers.values()];
@@ -213,14 +406,21 @@ globalThis.WaffleImpedanceChecks = (() => {
             actual: null, required: null, limit: null,
             message: via.net + " changes " + from + " → " + to + "; reference plane " + missing.join(" and ") + " has no assigned net. Assign a board net to the plane layer or pour a plane polygon to verify return-path stitching."});
         } else if (na === nb) {
-          const near = stitches.filter(s => s.net === na && s.covers(A.layer) && s.covers(B.layer)).map(s => dist(s.at, via.at)).sort((x, y) => x - y)[0];
-          if (near != null && near <= most(d, EPS) + EPS) continue;
+          const limit = most(d, EPS) + EPS;
+          const near = nearestIn(stitchesByNet.get(na), stitchTreeByNet, na, via.at, s => s.covers(A.layer) && s.covers(B.layer), limit);
+          if (near != null && near <= limit) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "via", referenceNet: na, references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: r3(d), limit: "max",
             message: [via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within ", Waffle.units.length(d, 3), "."]});
         } else {
-          const near = caps.filter(c => c.nets.has(na) && c.nets.has(nb)).map(c => dist(c.at, via.at)).sort((x, y) => x - y)[0];
-          if (near != null && near <= most(capDistance, EPS) + EPS) continue;
+          const limit = most(capDistance, EPS) + EPS;
+          const ca = capsByNet.get(na), cb = capsByNet.get(nb);
+          let near = null;
+          if (ca?.length && cb?.length) {
+            const useA = ca.length <= cb.length, pickNet = useA ? na : nb, otherNet = useA ? nb : na;
+            near = nearestIn(useA ? ca : cb, capTreeByNet, pickNet, via.at, c => c.nets.has(otherNet), limit);
+          }
+          if (near != null && near <= limit) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "cap", referenceNets: [na, nb], references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: capDistance, limit: "max",
             message: [via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within ", capDistance, "."]});
@@ -277,13 +477,19 @@ globalThis.WaffleImpedanceChecks = (() => {
     if (hatched) notes?.push?.(hatched);
     const profiledNets = new Set(tracks.map(t => t.net));
     const ends = geo.pads.filter(p => profiledNets.has(p.net)).map(p => ({id: p.id, net: p.net, at: p.at, r: p.radius || 0, layer: p.layer, label: p.label}));
-    const byId = new Map(tracks.map(t => [t.id, t]));
+    const byId = new Map(), trackByNet = new Map(), ruledTrackByNet = new Map();
+    for (const t of tracks) {
+      byId.set(t.id, t);
+      if (!trackByNet.has(t.net)) trackByNet.set(t.net, t);
+      if (t.rule && !ruledTrackByNet.has(t.net)) ruledTrackByNet.set(t.net, t);
+    }
     // The one neck-down length per end (rules.js neckLength: the rule's, else its profile's, else 2.5 mm).
     const NL = globalThis.WaffleRules?.neckLength;
-    const budget = e => { const t = tracks.find(x => x.net === e.net && x.rule) || tracks.find(x => x.net === e.net);
+    const budget = e => { const t = ruledTrackByNet.get(e.net) || trackByNet.get(e.net);
       return NL && t?.rule ? NL(doc, t.rule) : t?.rule?.neckLength ?? t?.neck ?? NECK_DEFAULT; };
-    const {least, most} = R, necks = neckCheck.necks({tracks, ends, values, budget, least, most});
-    const found = [...untargetedLayerCheck({tracks, values}), ...neckCheck({tracks, ends, values, budget, least, most}), ...windowCheck({tracks, values, least, most}, {skip: necks})];
+    const {least, most} = R, neckInputs = {tracks, ends, values, budget, least, most}, neckRuns = walkNecks(neckInputs);
+    const necks = neckIds(neckRuns, neckInputs);
+    const found = [...untargetedLayerCheck({tracks, values}), ...neckViolations(neckRuns, neckInputs), ...windowCheck({tracks, values, least, most}, {skip: necks})];
     // Reference copper: si.js's copper index of each layer (pours, polygons, Plane layers).
     const SI = globalThis.WaffleSI;
     if (SI?.copperIndex) {
@@ -308,7 +514,7 @@ globalThis.WaffleImpedanceChecks = (() => {
     } else notes?.push?.("Reference plane checks for impedance profiles need the signal integrity module (si.js).");
     let count = 0;
     for (const v of found) {
-      const t = byId.get(v.id) || tracks.find(x => x.net === v.net), r = t && ruleOf.get(t.id);
+      const t = byId.get(v.id) || trackByNet.get(v.net), r = t && ruleOf.get(t.id);
       if (!r) continue;
       const {check, severity, message, ...rest} = v;
       flag(r, {...rest, title: [(t.label || t.id) + " · ", message], what: WHAT[check], detail: message, check, ...(severity === "warning" ? {severity} : null), profile: t.profile});
