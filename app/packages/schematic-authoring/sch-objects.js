@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../../kernel/model/sch-semantics.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Schematic place objects beyond parts, wires, junctions and net labels: power ports,
 // ports, off-sheet connectors, sheet symbols with sheet entries, buses and bus entries,
 // No ERC markers, text frames and notes, images, and the line/rectangle/arc/polygon
@@ -189,11 +190,18 @@ globalThis.WaffleSchObjects = (() => {
     const masks = [];
     for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
     if (!masks.length) return cache(EMPTY_MASK);
+    const maskIndex = masks.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(masks, r => r, 25.4) : null;
     const out = new Set();
     for (const i of doc.items) {
       if (i.kind === "compilemask" || i.kind === "blanket") continue;
       const b = itemAuthoredBounds(i, defs);
-      if (b && masks.some(rect => rectContains(b, rect))) out.add(i.id);
+      if (!b) continue;
+      let cands = masks;
+      if (maskIndex) {
+        const m = Math.max(1e-5, (Math.abs(b[0]) + Math.abs(b[2]) + Math.abs(b[1]) + Math.abs(b[3])) * 1e-12);
+        cands = maskIndex.query([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+      }
+      if (cands.some(rect => rectContains(b, rect))) out.add(i.id);
     }
     return cache(out);
   }
@@ -1071,14 +1079,14 @@ globalThis.WaffleSchObjects = (() => {
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
   }
   function layoutEntries(ports, existing = []) {
-    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:[], right:[]};
-    for (const e of existing) if (sides[e.side]) sides[e.side].push(e.offset);
+    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:new Set(), right:new Set()};
+    for (const e of existing) if (sides[e.side]) sides[e.side].add(e.offset);
     const out = [];
     for (const p of ports) {
       if (have.has(p.name)) continue;
       const side = p.io === "output" ? "right" : "left", used = sides[side];
-      let offset = GRID * 2; while (used.includes(offset)) offset += GRID * 2;
-      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
+      let offset = GRID * 2; while (used.has(offset)) offset += GRID * 2;
+      used.add(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
     }
     return out;
   }
@@ -1123,16 +1131,16 @@ globalThis.WaffleSchObjects = (() => {
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs, touched) {
     A.locks.automatic("synced");
-    const ports = portsOf(child), names = new Set(ports.map(p => p.name));
+    const ports = portsOf(child), portByName = new Map(ports.map(p => [p.name, p]));
     let added = [];
     const changed = withEntryWires(parent, defs, symbol, () => {
       added = layoutEntries(ports, symbol.entries);
       symbol.entries.push(...added);
-      for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
+      for (const e of symbol.entries) {const p = portByName.get(entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
       fitSymbol(symbol);
     });
     touched?.push(...changed);
-    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !names.has(entryPort(e.name))).map(e => e.name)};
+    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !portByName.has(entryPort(e.name))).map(e => e.name)};
   }
 
   // ------------------------------------------------------------------ editor tools

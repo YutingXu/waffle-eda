@@ -268,6 +268,29 @@ globalThis.WaffleSchChannels = (() => {
     return counts;
   }
 
+  function refCounter(project, doc) {
+    let counts = null;
+    return {
+      get: () => counts ||= collectUsedRefCounts(project, doc),
+      rename(oldRef, newRef) {
+        if (!counts) return;
+        const oldUp = oldRef ? String(oldRef).toUpperCase() : "";
+        const newUp = newRef ? String(newRef).toUpperCase() : "";
+        if (oldUp === newUp) return;
+        if (oldUp) {
+          const n = (counts.get(oldUp) || 0) - 1;
+          if (n > 0) counts.set(oldUp, n); else counts.delete(oldUp);
+        }
+        if (newUp) counts.set(newUp, (counts.get(newUp) || 0) + 1);
+      }
+    };
+  }
+
+  function docIndex(doc) {
+    const byId = new Map((doc.items || []).map(i => [i.id, i]));
+    return [byId, new Set(byId.keys())];
+  }
+
   function baseIndexParts(srcRef, prefixFallback = "U", stripOrdinal = null) {
     const {pre, num, gate} = refParts(srcRef, prefixFallback);
     let rawNum = num ?? "01";
@@ -953,7 +976,7 @@ globalThis.WaffleSchChannels = (() => {
     groupsBefore.set(doc, groupsText(doc));
     const groups = channelGroupsOf(doc);
     if (!groups.length) return;
-    const itemById = new Map((doc.items || []).map(i => [i.id, i])), itemIds = new Set(itemById.keys());
+    const [itemById, itemIds] = docIndex(doc);
     for (const group of groups) readBaseline(doc, group, itemById, itemIds);
   }
 
@@ -965,7 +988,7 @@ globalThis.WaffleSchChannels = (() => {
     const groups = channelGroupsOf(doc);
     if (!groups.length) return;
     claimOnce(doc);
-    const itemById = new Map((doc.items || []).map(i => [i.id, i])), itemIds = new Set(itemById.keys());
+    const [itemById, itemIds] = docIndex(doc);
     for (const group of groups) captureGroupBaseline(doc, group, itemById, itemIds);
   }
 
@@ -1045,7 +1068,7 @@ globalThis.WaffleSchChannels = (() => {
       const master = group.channels.find(c => c.role === "master");
       if (!master) continue;
       let base = groupBaselines.get(group.id);
-      if (!base) base = captureGroupBaseline(doc, group);
+      if (!base) base = captureGroupBaseline(doc, group, itemById);
 
       // Clean up dangling frameId references if user deleted a frame directly
       for (const ch of group.channels) {
@@ -1209,8 +1232,8 @@ globalThis.WaffleSchChannels = (() => {
 
       // 4. Property/geometry sync & direct-edit auto-override detection
       const usedRefs = collectUsedRefs(project, doc);
-      let refCounts = null;
-      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: () => refCounts ||= collectUsedRefCounts(project, doc)};
+      const refs = refCounter(project, doc);
+      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
       const toSnapshot = new Set(), pendingWrites = [];
       for (const mId of Object.keys(master.members || {})) {
         const mItem = itemById.get(master.members[mId]);
@@ -1246,8 +1269,13 @@ globalThis.WaffleSchChannels = (() => {
               if (f === "ref" && cItem.designatorLocked === true) continue;
               const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs, expectCtx);
               if (!fieldSame(f, cur, exp)) {
-                if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
-                pendingWrites.push([cItem, f, exp]);
+                if (f === "ref") {
+                  writeField(cItem, f, exp);
+                  refs.rename(cur, exp);
+                } else {
+                  if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
+                  pendingWrites.push([cItem, f, exp]);
+                }
                 markTouched(cItem);
               }
             }
@@ -1268,7 +1296,7 @@ globalThis.WaffleSchChannels = (() => {
     const wired = finishWires(doc, defs, wireBefore, [...moved]);
     if (wired.length) {
       wired.forEach(markTouched);
-      const postById = new Map(doc.items.map(i => [i.id, i])), postIds = new Set(postById.keys());
+      const [postById, postIds] = docIndex(doc);
       for (const group of doc.channelGroups) captureGroupBaseline(doc, group, postById, postIds);
     }
     if (emptyGroups.size) {
@@ -1296,12 +1324,11 @@ globalThis.WaffleSchChannels = (() => {
     if (!groups.length) return out;
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
     const dMap = defs || new Map((project?.library || []).map(d => [d.id, d]));
-    let refCounts = null;
-    const getRefCounts = () => refCounts ||= collectUsedRefCounts(project, doc);
+    const refs = refCounter(project, doc);
     for (const group of groups) {
       const master = group.channels.find(c => c.role === "master");
       if (!master) continue;
-      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts};
+      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
       const members = Object.entries(master.members || {});
       for (const ch of group.channels) {
         if (ch.role !== "linked") continue;
@@ -1363,7 +1390,7 @@ globalThis.WaffleSchChannels = (() => {
     if (!schDocs.length) return [];
     if (!touched) {
       for (const doc of schDocs) {
-        const byId = new Map((doc.items || []).map(i => [i.id, i])), ids = new Set(byId.keys());
+        const [byId, ids] = docIndex(doc);
         for (const group of doc.channelGroups) readBaseline(doc, group, byId, ids);
       }
       return [];
@@ -1379,16 +1406,15 @@ globalThis.WaffleSchChannels = (() => {
     for (const doc of targets) {
       const changed = [], changedSet = new Set(), wireBefore = [], moved = new Set();
       const markChanged = it => { if (it && !changedSet.has(it)) { changedSet.add(it); changed.push(it); } };
-      const itemById = new Map((doc.items || []).map(i => [i.id, i])), itemIds = new Set(itemById.keys());
+      const [itemById, itemIds] = docIndex(doc);
       const usedRefs = collectUsedRefs(project, doc);
-      let refCounts = null;
-      const getRefCounts = () => refCounts ||= collectUsedRefCounts(project, doc);
+      const refs = refCounter(project, doc);
       for (const group of doc.channelGroups) {
         const master = group.channels.find(c => c.role === "master");
         if (!master) continue;
         const base = groupBaselines.get(group.id);
         if (!base) { readBaseline(doc, group, itemById, itemIds); continue; }
-        const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts};
+        const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
         const toSnapshot = new Set(), pendingWrites = [];
         for (const mId of Object.keys(master.members || {})) {
           const mItem = itemById.get(master.members[mId]), bMaster = base.masterItems.get(mId);
@@ -1410,8 +1436,13 @@ globalThis.WaffleSchChannels = (() => {
               if (normVal(bCh[f]) !== normVal(wasExp)) continue;
               const exp = deriveExpected(project, doc, dMap, group, ch, mItem, f, cItem, usedRefs, expectCtx);
               if (fieldSame(f, cur, exp)) continue;
-              if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
-              pendingWrites.push([cItem, f, exp]);
+              if (f === "ref") {
+                writeField(cItem, f, exp);
+                refs.rename(cur, exp);
+              } else {
+                if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
+                pendingWrites.push([cItem, f, exp]);
+              }
               markChanged(cItem);
             }
           }
@@ -1423,7 +1454,7 @@ globalThis.WaffleSchChannels = (() => {
       const wired = finishWires(doc, dMap, wireBefore, [...moved]);
       for (const w of wired) markChanged(w);
       if (wired.length) {
-        const postById = new Map((doc.items || []).map(i => [i.id, i])), postIds = new Set(postById.keys());
+        const [postById, postIds] = docIndex(doc);
         for (const group of doc.channelGroups) readBaseline(doc, group, postById, postIds);
       }
       if (changed.length) out.push({doc, items: changed});
@@ -3591,7 +3622,7 @@ globalThis.WaffleSchChannels = (() => {
       groupBaselines.clear();
       for (const d of host.project?.()?.documents || []) {
         if (d?.kind !== "schematic" || !d.channelGroups?.length) continue;
-        const byId = new Map((d.items || []).map(i => [i.id, i])), ids = new Set(byId.keys());
+        const [byId, ids] = docIndex(d);
         for (const g of d.channelGroups) readBaseline(d, g, byId, ids);
       }
     };
