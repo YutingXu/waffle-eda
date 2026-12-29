@@ -13,7 +13,7 @@ globalThis.WaffleProjectSession = (() => {
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
   // English default or the active language's.
-  const translate = WaffleKernelHost.define({"project.untitled": "Untitled"});
+  const translate = G.WaffleKernelHost.define({"project.untitled": "Untitled"});
   function untitledName() {
     return translate("project.untitled");
   }
