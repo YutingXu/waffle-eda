@@ -438,10 +438,9 @@ globalThis.WaffleAssemblyRelease = (() => {
     if (fitDiags.length) rows.push(row("fit-unassessed", "Positions and clearance", "warn", fitDiags[0].text + (fitDiags.length > 1 ? " And " + (fitDiags.length - 1) + " more." : ""), {incomplete: true, items: fitDiags.slice(0, 50).map(d => ({text: d.text, level: "warn", ends: d.ends || []})), more: Math.max(0, fitDiags.length - 50)}));
     else if (builds.some((_, i) => !fits[i]) || zeroPose) rows.push(row("fit", "Positions and clearance", zeroPose ? "warn" : "skip", "Not checked" + (fits.some(Boolean) && !zeroPose ? " in " + builds.filter((_, i) => !fits[i]).map(b => b.name).join(", ") : "") + "."));
     else if (allFits.every(f => !f.findings.length)) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
-    if (options.step !== false && G.WaffleAssemblyStep) for (const b of builds) {
-      const {placed, left} = G.WaffleAssemblyStep.standing(product, children, b.id);
-      if (placed.length && left) rows.push(row("product-step/" + (b.id ?? "base"), "3D model of the product", "warn", left));
-    }
+    const step = options.step !== false && G.WaffleAssemblyStep ? builds.map(b => G.WaffleAssemblyStep.standing(product, children, b.id)) : [];
+    const apart = [...new Set(step.filter(s => s.placed.length && s.left).map(s => s.left))];
+    if (apart.length) rows.push(row("product-step", "3D model of the product", "warn", apart[0] + (apart.length > 1 ? " And " + (apart.length - 1) + " more." : ""), {items: apart.map(text => ({text, level: "warn"}))}));
     if (own) rows.push(row("own-parts", "Parts of the product project", "warn", count(own, "part") + " in this project's own documents " + (own === 1 ? "is" : "are") + " on no installed board and not included."));
     if (unplaced.length) rows.push(row("unplaced-parts", "Parts on no board", "warn", refsOf(unplaced) + "In the schematic but on no board, and not included."));
     if (unlisted.length) rows.push(row("unlisted-parts", "Parts not in the schematic", "warn", refsOf(unlisted) + UNLISTED, {incomplete: true}));
