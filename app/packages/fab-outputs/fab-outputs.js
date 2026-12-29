@@ -1327,7 +1327,7 @@ globalThis.WaffleFabOutputs = (() => {
     const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
     const rings = [ccw(outer), ...holes.filter(h => h.length >= 3).map(cw)];
     const ys = new Set(), seen = new Set();
-    for (const h of rings.slice(1)) { const y = h.map(p => p[1]); ys.add(Math.min(...y)); ys.add(Math.max(...y)); }
+    for (const h of rings.slice(1)) { let lo = Infinity, hi = -Infinity; for (const p of h) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; } ys.add(lo); ys.add(hi); }
     for (const r of rings) for (const p of r) { const kp = key(p); if (seen.has(kp)) ys.add(p[1]); else seen.add(kp); }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }

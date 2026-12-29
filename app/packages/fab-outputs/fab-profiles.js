@@ -344,13 +344,14 @@ globalThis.WaffleFabProfiles = (() => {
       ? WaffleSpatial.create(segs, ([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], Math.max(1, limit * 4))
       : null;
     const segDist = (p, q, reach) => {
-      const list = !index ? segs : q
+      const finiteQ = !q || (Number.isFinite(q[0]) && Number.isFinite(q[1]));
+      const list = !index || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !finiteQ ? segs : q
         ? index.query([Math.min(p[0], q[0]) - reach, Math.min(p[1], q[1]) - reach, Math.max(p[0], q[0]) + reach, Math.max(p[1], q[1]) + reach])
         : index.query([p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach]);
       let best = Infinity;
       for (const [a, b] of list) {
-        best = Math.min(best, A.nearSegment(p, a, b));
-        if (q) best = Math.min(best, A.nearSegment(a, p, q), A.nearSegment(b, p, q));
+        best = Math.min(best, q ? WaffleGeometry.segmentDistance(p, q, a, b) : A.nearSegment(p, a, b));
+        if (best === 0) return 0;
       }
       return best;
     };

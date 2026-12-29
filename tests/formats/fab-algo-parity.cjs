@@ -202,10 +202,7 @@ function naiveEdgeCheck(board, defs, limit, cap = 200) {
   const segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
   const segDist = (p, q) => {
     let best = Infinity;
-    for (const [a, b] of segs) {
-      best = Math.min(best, W.nearSegment(p, a, b));
-      if (q) best = Math.min(best, W.nearSegment(a, p, q), W.nearSegment(b, p, q));
-    }
+    for (const [a, b] of segs) best = Math.min(best, q ? WaffleGeometry.segmentDistance(p, q, a, b) : W.nearSegment(p, a, b));
     return best;
   };
   const flag = (id, at, gap, what) => {
@@ -286,6 +283,28 @@ function naiveEdgeCheck(board, defs, limit, cap = 200) {
   assert.deepEqual(FP.edgeCheck({outline: [[0, 0], [10, 0]], items}, defs, 0.5), []);
   const badBoard = {outline: [...makeCircleOutline(24, 50), [NaN, 0]], items: items.slice(0, 10)};
   assert.deepEqual(FP.edgeCheck(badBoard, defs, 0.5), naiveEdgeCheck(badBoard, defs, 0.5));
+
+  // Round 2 regression: track starting deep inside board whose final endpoint nears or crosses the edge
+  {
+    const rectOutline = [[0, 0], [100, 0], [100, 60], [0, 60]];
+    const endNear = {id: "t-end", kind: "track", layer: "Top", width: 0.2, points: [[50, 30], [99.8, 30]]};
+    const crossEdge = {id: "t-cross", kind: "track", layer: "Top", width: 0.2, points: [[50, 20], [120, 20]]};
+    const safeTrack = {id: "t-safe", kind: "track", layer: "Top", width: 0.2, points: [[20, 30], [80, 30]]};
+    const nanTrack = {id: "t-nan", kind: "track", layer: "Top", width: 0.2, points: [[50, 30], [NaN, 30]]};
+    const rBoard = {outline: rectOutline, items: [endNear, crossEdge, safeTrack, nanTrack]};
+    const got = FP.edgeCheck(rBoard, defs, 0.5);
+    assert.deepEqual(got, naiveEdgeCheck(rBoard, defs, 0.5), "edgeCheck detects near-ending and crossing tracks");
+    assert.deepEqual(got.map(x => [x.id, x.actual]), [["t-end", 0.1], ["t-cross", 0]], "exact gap for near-end and crossing tracks");
+    // Same regression on a >16-edge outline so the WaffleSpatial path is exercised too
+    const cBoard = {outline: makeCircleOutline(64, 50), items: [
+      {id: "c-end", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [49.75, 0]]},
+      {id: "c-cross", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [60, 0]]},
+    ]};
+    const cGot = FP.edgeCheck(cBoard, defs, 0.5);
+    assert.deepEqual(cGot, naiveEdgeCheck(cBoard, defs, 0.5), "spatial edgeCheck detects near-end and crossing tracks");
+    assert.equal(cGot.length, 2);
+    assert.equal(cGot[1].actual, 0);
+  }
 
   // Scaling check: 256-edge curved outline with 3,000 tracks/vias
   const largeItems = [];
@@ -420,6 +439,30 @@ function naiveCompareOutlines(ref, out, step = 0.05) {
   assert.equal(GP.compareOutlines(underflowRef, underflowOut, 1.0).maxDev, 0,
     "compareOutlines finds exact-0 segment even after visiting a 1e-180 segment");
 
+  // Round 2 regression: huge finite coordinates (~1e308) must not overflow BVH centroid/pivot to Infinity
+  const hugeA = {shapes: Array.from({length: 16}, (_, i) => {
+    const v = 1e308 - i * 1e294;
+    return {k: "capsule", x1: v, y1: v, x2: v, y2: v, r: 0.05, dark: true};
+  })};
+  const hugeRes = GP.compareOutlines(hugeA, hugeA, 1);
+  assert.equal(hugeRes.maxDev, 0, "compareOutlines handles ~1e308 coordinates without centroid overflow");
+
+  // Round 2 regression: ULP boundary where boxDist2(dx^2+dy^2) rounds slightly above best^2
+  {
+    const ulpRef = {shapes: [{k: "capsule", x1: 0, y1: 0, x2: 0, y2: 0, r: 0.05, dark: true}]};
+    const eps = 1 - 1e-15;
+    const ulpOut = {
+      shapes: [
+        ...Array.from({length: 12}, (_, i) => ({k: "capsule", x1: 100 + i, y1: 100, x2: 101 + i, y2: 100, r: 0.05, dark: true})),
+        {k: "capsule", x1: 1, y1: 1, x2: 1, y2: 1, r: 0.05, dark: true},
+        {k: "capsule", x1: eps, y1: eps, x2: eps, y2: eps, r: 0.05, dark: true},
+      ],
+    };
+    const got = GP.compareOutlines(ulpRef, ulpOut, 1.0);
+    const exp = naiveCompareOutlines(ulpRef, ulpOut, 1.0);
+    assert.equal(got.maxDev, exp.maxDev, "nearestSegDist does not falsely prune at 1-ULP boundary");
+  }
+
   // Scaling check: 600-segment curved outline comparison
   const bigA = makeOutlineParsed(makeStar(600, 40, 39.5));
   const bigB = makeOutlineParsed(makeStar(600, 40.05, 39.48, 0.02, -0.01));
@@ -428,6 +471,54 @@ function naiveCompareOutlines(ref, out, step = 0.05) {
   const dt = Date.now() - t0;
   assert.ok(res.maxDev > 0 && res.maxDev < 0.2, "big compareOutlines dev in expected range");
   assert.ok(dt < 500, `compareOutlines(600 segs) took ${dt} ms`);
+
+  // Round 2: pathDeviation unified on BVH — oracle parity (with accept & cap) + long diagonal scaling
+  {
+    const naivePathDeviation = (refSegs, outSegs, {step = 0.01, cap = 1, accept} = {}) => {
+      let max = 0, at = null, beyond = 0, samples = 0;
+      for (const s of refSegs) {
+        const [a, b] = s.seg, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+        for (let k = 0; k <= n; k++) {
+          const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
+          let d = Infinity;
+          for (const o of outSegs) {
+            if (accept && !accept(s, o)) continue;
+            const v = naiveSegDist(p, o.seg[0], o.seg[1]);
+            if (v <= cap && v < d) d = v;
+          }
+          samples++;
+          if (d > max) { max = d; at = p; }
+          if (d > 0.001) beyond++;
+        }
+      }
+      return {max, at, samples, beyond1um: beyond};
+    };
+    const rng = makeRng(0xB74D001);
+    const refSegs = [], outSegs = [];
+    for (let i = 0; i < 40; i++) {
+      const x0 = rng() * 50, y0 = rng() * 50, x1 = x0 + (rng() - 0.5) * 6, y1 = y0 + (rng() - 0.5) * 6;
+      const w = i % 2 === 0 ? 0.2 : 0.35;
+      refSegs.push({seg: [[x0, y0], [x1, y1]], w});
+      outSegs.push({seg: [[x0 + (rng() - 0.5) * 0.12, y0 + (rng() - 0.5) * 0.12], [x1 + (rng() - 0.5) * 0.12, y1 + (rng() - 0.5) * 0.12]], w});
+    }
+    const accept = (a, b) => Math.abs(a.w - b.w) <= 0.001;
+    for (const cap of [0.05, 0.5, 2.0]) {
+      const got = GP.pathDeviation(refSegs, outSegs, {step: 0.25, cap, accept});
+      const exp = naivePathDeviation(refSegs, outSegs, {step: 0.25, cap, accept});
+      assert.equal(got.samples, exp.samples, "pathDeviation samples cap=" + cap);
+      assert.equal(got.beyond1um, exp.beyond1um, "pathDeviation beyond1um cap=" + cap);
+      if (!Number.isFinite(exp.max)) assert.equal(got.max, exp.max, "pathDeviation inf cap=" + cap);
+      else assert.ok(Math.abs(got.max - exp.max) <= 1e-12, `pathDeviation max cap=${cap}: ${got.max} vs ${exp.max}`);
+    }
+    // Long 200mm diagonal segments: old segGrid(cell=0.1) would allocate 4,000,000+ Map entries per segment!
+    const diagA = Array.from({length: 20}, (_, i) => ({seg: [[0, i * 0.5], [200, 200 + i * 0.5]], w: 0.2}));
+    const diagB = Array.from({length: 20}, (_, i) => ({seg: [[0.01, i * 0.5], [200.01, 200 + i * 0.5]], w: 0.2}));
+    const td = Date.now();
+    const dRes = GP.pathDeviation(diagA, diagB, {step: 1.0, cap: 1, accept});
+    const dMs = Date.now() - td;
+    assert.ok(dRes.max < 0.015, "diagonal pathDeviation accurate: " + dRes.max);
+    assert.ok(dMs < 500, `diagonal pathDeviation took ${dMs} ms`);
+  }
 }
 
 // ============================================================================

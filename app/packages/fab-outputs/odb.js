@@ -252,7 +252,7 @@ globalThis.WaffleODB = (() => {
     spans.sort((a,b)=>a-b);
     const medianSpan=spans[spans.length>>1]||1;
     const boardSpan=edges.length?Math.max(maxX-minX,maxY-minY):1;
-    const pitch=Math.max(1,Math.round(Math.min(medianSpan*2,boardSpan/Math.sqrt(Math.max(1,edges.length)))));
+    const pitch=Math.max(1,Math.round(Math.max(boardSpan/2048,Math.min(medianSpan*2,boardSpan/Math.sqrt(Math.max(1,edges.length))))));
     boxPairs(boxes,pitch,0,(i,j)=>{
       const e=edges[i], b=edges[j], key=pair(e.ring,b.ring), delta=Math.abs(e.i-b.i);
       if (intersecting.has(key) || (e.ring===b.ring && (delta===1 || delta===e.count-1))) return;
