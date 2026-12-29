@@ -77,7 +77,7 @@ globalThis.WaffleCollabLock = (() => {
       // pours recomputed in a read-only window, never makes a conflict).
       const own = owners?.(id);
       const r = own === "mine" ? {v: M.get(id)} : own === "theirs" ? {v: T.get(id), theirs: canon(T.get(id)) !== canon(M.get(id))} : pick(B.get(id), M.get(id), T.get(id));
-      if (r.conflict) { conflicts.push({region, id, name: label(M.get(id) || T.get(id) || B.get(id))}); result.set(id, M.get(id)); continue; }
+      if (r.conflict) { conflicts.push({region, id, name: label(M.get(id) || T.get(id) || B.get(id))}); if (M.has(id)) result.set(id, M.get(id)); continue; }
       if (r.theirs) taken.push({region, id, name: label(T.get(id) || B.get(id))});
       if (r.v !== undefined) result.set(id, r.v);
     }

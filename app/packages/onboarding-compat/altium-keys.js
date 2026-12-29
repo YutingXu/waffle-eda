@@ -85,7 +85,8 @@ globalThis.WaffleAltiumKeys = (() => {
     for (const [net, list] of byNet) {
       const g = grids.get(net);
       if (!g) { for (const a of list) out.add(a.id); continue; }
-      const todo = list.slice(), seen = new Set(list.map(i => i.id));
+      const seen = new Set(), todo = [];
+      for (const i of list) if (!seen.has(i.id)) { seen.add(i.id); todo.push(i); }
       while (todo.length) {
         const a = todo.pop(), box = boxOf(a); out.add(a.id);
         if (box) for (const b of g.copper.query(around(box, g.reach + 2 * EPS))) if (!seen.has(b.id) && touch(a, b, g.pads)) {seen.add(b.id); todo.push(b);}

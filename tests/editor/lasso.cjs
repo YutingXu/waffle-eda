@@ -107,6 +107,26 @@ assert.deepEqual(L.combine(["a", "b"], ["b"], "remove"), ["a"]);
   assert.deepEqual(L.pick(nanDoc, defs, star32), naivePick(nanDoc, defs, star32), "NaN/Infinity items in pick() parity");
   const polyWithNaN = [...star32.slice(0, 10), [NaN, NaN], ...star32.slice(11)];
   assert.deepEqual(L.pick(nanDoc, defs, polyWithNaN), naivePick(nanDoc, defs, polyWithNaN), "NaN vertex in polygon falls back cleanly");
+  // Regression (Round 2): subnormal-span (invSlab = Infinity) and overflow-span (spanY = Infinity) polygons must never produce NaN slab indices or throw.
+  const tinyPoly = Array.from({length: 20}, (_, i) => {
+    const a = (i / 20) * Math.PI * 2;
+    return [(Math.cos(a) + 1) * 1e-320, (Math.sin(a) + 1) * 1e-320];
+  });
+  const tinyDoc = {kind: "pcb", items: [
+    {id: "t0", kind: "via", x: 1e-320, y: 1e-320, diameter: 0.4, drill: 0.2},
+    {id: "t1", kind: "track", points: [[0.5e-320, 0.5e-320], [1.5e-320, 1.5e-320]], width: 0.2, layer: "Top"}
+  ]};
+  assert.deepEqual(L.pick(tinyDoc, defs, tinyPoly), naivePick(tinyDoc, defs, tinyPoly), "subnormal-span polygon parity");
+  assert.equal(L.inside(tinyPoly, Array.from({length: 8}, () => [1e-320, 1e-320]), true), naiveInside(tinyPoly, Array.from({length: 8}, () => [1e-320, 1e-320]), true), "subnormal-span inside() parity");
+  const hugePoly = Array.from({length: 20}, (_, i) => {
+    const a = (i / 20) * Math.PI * 2;
+    return [Math.cos(a) * 1e308, Math.sin(a) * 1e308];
+  });
+  const hugeDoc = {kind: "pcb", items: [
+    {id: "h0", kind: "via", x: 0, y: 0, diameter: 0.4, drill: 0.2},
+    {id: "h1", kind: "track", points: [[0, 0], [1e10, 1e10]], width: 0.2, layer: "Top"}
+  ]};
+  assert.deepEqual(L.pick(hugeDoc, defs, hugePoly), naivePick(hugeDoc, defs, hugePoly), "overflow-span polygon parity");
   // Standalone inside() with >= 8 points on >= 16-vertex polygon.
   const longPoly = starPoly(64);
   const innerPath = Array.from({length: 12}, (_, i) => [Math.cos(i * 0.5) * 10, Math.sin(i * 0.5) * 10]);

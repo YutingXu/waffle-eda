@@ -32,10 +32,12 @@ globalThis.WaffleLasso = (() => {
     const M = poly.length, [minX, minY, maxX, maxY] = b;
     if (M < 16 || !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
     const spanX = maxX - minX, spanY = maxY - minY;
-    const ax = new Float64Array(M), ay = new Float64Array(M), bx = new Float64Array(M), by = new Float64Array(M);
-    const ex0 = new Float64Array(M), ey0 = new Float64Array(M), ex1 = new Float64Array(M), ey1 = new Float64Array(M);
     const slabCount = spanY > 0 ? Math.min(256, Math.max(8, M >> 1)) : 0;
     const invSlab = slabCount ? slabCount / spanY : 0;
+    if (!Number.isFinite(spanX) || !Number.isFinite(spanY) || !Number.isFinite(invSlab) ||
+        (spanX > 0 && !Number.isFinite(64 / spanX)) || (spanY > 0 && !Number.isFinite(64 / spanY))) return null;
+    const ax = new Float64Array(M), ay = new Float64Array(M), bx = new Float64Array(M), by = new Float64Array(M);
+    const ex0 = new Float64Array(M), ey0 = new Float64Array(M), ex1 = new Float64Array(M), ey1 = new Float64Array(M);
     const slabs = slabCount ? Array.from({length: slabCount}, () => []) : null, tallSlabs = [];
     for (let i = 0, j = M - 1; i < M; j = i++) {
       const a = poly[i], c = poly[j];
@@ -161,21 +163,26 @@ globalThis.WaffleLasso = (() => {
   function pickItems(doc, defs, poly, {selectable = null, query = null, boxes = null} = {}) {
     if (!doc || poly.length < 3) return [];
     const b = bbox(poly), cand = query ? query(b) : doc.items;
-    const idx = polyIndex(poly, b);
+    let idx;
     const out = [];
     for (const i of cand) {
       if (selectable && !selectable(i)) continue;
       const pts = pointsOf(i, doc, defs);
       if (!pts.length) continue;
-      let outside = false;
+      let outside = false, px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
       for (let k = 0; k < pts.length; k++) {
         const x = pts[k][0], y = pts[k][1];
         if (Number.isNaN(x) || Number.isNaN(y) || x < b[0] || x > b[2] || y < b[1] || y > b[3]) { outside = true; break; }
+        if (boxes) {
+          if (x < px0) px0 = x; if (y < py0) py0 = y;
+          if (x > px1) px1 = x; if (y > py1) py1 = y;
+        }
       }
       if (outside) continue;
+      if (idx === undefined) idx = cand.length >= 2 ? polyIndex(poly, b) : null;
       if (insideWithIndex(poly, idx, pts, !!i.points)) {
         out.push(i.id);
-        if (boxes) boxes.push(bbox(pts));
+        if (boxes) boxes.push([px0, py0, px1, py1]);
       }
     }
     return out;

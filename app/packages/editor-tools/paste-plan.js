@@ -113,7 +113,7 @@ globalThis.WafflePastePlan = (() => {
       return i;
     });
     const bounds=batch?.skipBounds ? null : A.docBounds({...doc,outline:[],items},defsForPreview);
-    const media=globalThis.WaffleClipboardMedia;let transfer=media?.binding(clip);
+    const media=globalThis.WaffleClipboardMedia;let transfer=shared ? null : media?.binding(clip);
     // library: the definitions commit adds to the project.
     return {items,defs:defsForPreview,bounds,library:newDefs,left,cancel(){if(transfer)media.cancel(transfer);},commit(at){
       checkImages();

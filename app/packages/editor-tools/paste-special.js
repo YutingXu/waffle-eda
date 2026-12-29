@@ -74,7 +74,7 @@ globalThis.WafflePasteSpecial = (() => {
     }
     // Definitions new to this project: every copy uses the first copy's.
     const first = copies[0], firstNew = new Map();
-    for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
+    if (first.defs !== defs) for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
     const used = new Set(), cursors = new Map();
     for (const d of A.everyDocument(project)) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
     const items = [];

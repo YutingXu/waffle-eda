@@ -133,6 +133,25 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(bigOut.project.library[0].id, "m0");
     assert.equal(bigOut.project.library[N - 1].id, "m" + (N - 1));
     assert.equal(bigOut.project.library[N].id, "t0");
+    // Regression (Round 2): delete-vs-modify conflict must report a conflict without inserting undefined into documents/library/review.
+    const dmBase = {format: "atrium", version: 1, name: "P", library: [{id: "L1", name: "R"}, {id: "L2", name: "C"}],
+      documents: [doc("sch", "Sheet"), doc("pcb", "Board")],
+      review: {version: 1, records: {c1: {type: "thread", text: "old"}, c2: {type: "thread", text: "keep"}}}};
+    const dmMine = clone(dmBase), dmTheirs = clone(dmBase);
+    dmMine.documents = dmMine.documents.filter(d => d.id !== "pcb");
+    dmMine.library = dmMine.library.filter(l => l.id !== "L2");
+    delete dmMine.review.records.c1;
+    dmTheirs.documents[1].name = "Board (edited)";
+    dmTheirs.library[1].name = "C (edited)";
+    dmTheirs.review.records.c1.text = "edited";
+    const dmOut = L.merge(dmBase, dmMine, dmTheirs);
+    assert.equal(dmOut.conflicts.length, 3, "delete-vs-modify reports all 3 conflicts");
+    assert.ok(dmOut.project.documents.every(Boolean), "no undefined document in merged documents");
+    assert.ok(dmOut.project.library.every(Boolean), "no undefined part in merged library");
+    assert.deepEqual(dmOut.project.documents.map(d => d.id), ["sch"]);
+    assert.deepEqual(dmOut.project.library.map(l => l.id), ["L1"]);
+    assert.equal("c1" in dmOut.project.review.records, false, "deleted conflicted comment is not left as undefined");
+    assert.equal(dmOut.project.review.records.c2.text, "keep");
   }
   assert.ok(L.docKey("2b1f-aa_c") === "d-2b1f-aa_c" && /^d-h[a-z0-9]+-/.test(L.docKey("we/ird id")) && L.docKey("x".repeat(200)).length <= 64);
   assert.deepEqual([L.parse("../x", "{}"), L.parse("d-a", "x".repeat(20000))], [null, null]);
