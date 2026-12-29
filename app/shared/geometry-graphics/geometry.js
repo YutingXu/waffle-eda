@@ -869,8 +869,8 @@ globalThis.WaffleGeometry = (() => {
     return {...s, c: place(s.c), start: ang(s.start), end: ang(s.end), ccw: mirrorX ? !s.ccw : s.ccw};
   }
   function pathArc(item) {
-    const s = item.arc, {points} = item;
-    if (!validPathArc(s) || !points || points.length < 2) return null;
+    const s = item.arc; if (!validPathArc(s)) return null;
+    const {points} = item; if (!points || points.length < 2) return null; // read last: a packed row makes its points at each read
     const a = rad(s.start), step = rad(-arcSweep(s) / (points.length - 1));
     const co = Math.cos(step), si = Math.sin(step), tol = 2e-6 + Math.max(Math.abs(s.c[0]), Math.abs(s.c[1]), s.r) * 1e-11;
     let x = s.r * Math.cos(a), y = -s.r * Math.sin(a);

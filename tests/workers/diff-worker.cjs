@@ -115,7 +115,7 @@ require("../support/async-suite.cjs")(async () => {
     // A worker resolves its imports against its own folder.
     const entryDir = path.dirname(require.resolve("../../app/" + entry));
     entry = path.basename(entry);
-    const scope = vm.createContext({TextDecoder, TextEncoder});
+    const scope = vm.createContext({TextDecoder, TextEncoder, setTimeout() {}}); // no warm-up after an answer
     scope.self = scope;
     scope.importScripts = (...names) => {
       for (const name of names) {

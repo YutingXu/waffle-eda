@@ -6,7 +6,7 @@
  },
  "files": {
   "kernel/geometry/board-shape-core.js": {
-   "count": 4,
+   "count": 3,
    "why": "Segments of a contour, the region they bound and the board's outline shape, not rows."
   },
   "kernel/geometry/copper.js": {
@@ -22,7 +22,7 @@
    "why": "An opening's shape as computed, not a row."
   },
   "kernel/geometry/resolved-geometry.js": {
-   "count": 7,
+   "count": 5,
    "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
   "kernel/geometry/resolved-land.js": {
@@ -31,14 +31,14 @@
   },
   "kernel/jobs/jobs.js": {
    "count": 1,
-   "why": "A registered kind of job, not a row."
+   "why": "A job's definition that is registered again, not a row."
   },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 35,
+   "count": 31,
    "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints. The settings of a project under validation are looked through for the rows of a product."
   },
   "kernel/model/net-ties.js": {
@@ -66,12 +66,8 @@
    "why": "A binding of a note, not a row."
   },
   "kernel/records/project-rules.js": {
-   "count": 9,
+   "count": 8,
    "why": "Rule and book records, not rows."
-  },
-  "kernel/records/revision-record.js": {
-   "count": 1,
-   "why": "Draft records, not rows."
   },
   "kernel/transactions/edit-summary.js": {
    "count": 1,
@@ -230,16 +226,8 @@
    "why": "A region's wire form, and a row the page sent for a speculative refill, before it is packed."
   },
   "kernel/geometry/pcb-pours.js": {
-   "count": 11,
+   "count": 10,
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
-  },
-  "kernel/jobs/jobs.js": {
-   "count": 1,
-   "why": "A job's definition that is registered again, not a row."
-  },
-  "kernel/runtime/project-session.js": {
-   "count": 5,
-   "why": "putBack() writes the editor's own project back after a refused edit: no worker calls it."
   },
   "packages/pcb-pours/polygon-pour.js": {
    "count": 32,

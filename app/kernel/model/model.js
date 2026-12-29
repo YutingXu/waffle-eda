@@ -192,45 +192,28 @@ globalThis.Waffle = (() => {
     const presets = (u, kind) => { const fam = kind === "schematic" ? kind : "pcb", disp = normal(u), {min, max} = gridLimits(fam); return lists[fam][disp].map(n => toMm(n, disp)).filter(n => n >= min && n <= max); };
     return {MIL, MIN_GRID: MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, isLength, gridLimits, presets};
   })();
-  // ---- Pure 2D geometry (fast 90° transforms + WaffleGeometry delegates) ----
+  // ---- Pure 2D geometry (transforms + WaffleGeometry delegates) ----
   const rad = a => a * Math.PI / 180;
-  function rotate(p, a) {
-    const x = p[0], y = p[1]; if (a === 0) return [x, y];
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; return q === 0 ? [x, y] : q === 1 ? [-y, x] : q === 2 ? [-x, -y] : [y, -x]; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r); return [x * c - y * s, x * s + y * c];
-  }
+  // The arithmetic of every earlier build, a quarter turn too: an import's retained numbers are addressed, and films are
+  // written, over the last bit. Neighbours ask for the same angle, so the last one's cosine and sine are kept.
+  let turned = 0, turnC = 1, turnS = 0;
+  const turnTo = a => { if (!Object.is(a, turned)) { turnC = Math.cos(rad(a)); turnS = Math.sin(rad(a)); turned = a; } };
+  function rotate(p, a) { turnTo(a); return [p[0] * turnC - p[1] * turnS, p[0] * turnS + p[1] * turnC]; }
   function world(p, item) {
-    const x = item.mirror ? -p[0] : p[0], y = p[1], ix = item.x, iy = item.y, a = item.angle || 0;
-    if (!a) return [x + ix, y + iy];
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; return q === 0 ? [x + ix, y + iy] : q === 1 ? [-y + ix, x + iy] : q === 2 ? [-x + ix, -y + iy] : [y + ix, -x + iy]; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r); return [x * c - y * s + ix, x * s + y * c + iy];
+    const x = item.mirror ? -p[0] : p[0], y = p[1]; turnTo(item.angle || 0);
+    return [x * turnC - y * turnS + item.x, x * turnS + y * turnC + item.y];
   }
   function pushPadCorners(pts, px, py, w, h, angle, mirror) {
     const hw = w / 2, hh = h / 2, mx = mirror ? -hw : hw;
     if (!angle) { pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]); return pts; }
-    if (angle % 90 === 0) {
-      const q = ((angle / 90) % 4 + 4) & 3;
-      if (q === 0) pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]);
-      else if (q === 1) pts.push([hh + px, -mx + py], [hh + px, mx + py], [-hh + px, mx + py], [-hh + px, -mx + py]);
-      else if (q === 2) pts.push([mx + px, hh + py], [-mx + px, hh + py], [-mx + px, -hh + py], [mx + px, -hh + py]);
-      else pts.push([-hh + px, mx + py], [-hh + px, -mx + py], [hh + px, -mx + py], [hh + px, mx + py]);
-      return pts;
-    }
-    const r = angle * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), dx = mx * c, dy = mx * s, ex = hh * s, ey = hh * c;
+    turnTo(angle); const c = turnC, s = turnS, dx = mx * c, dy = mx * s, ex = hh * s, ey = hh * c;
     pts.push([-dx + ex + px, -dy - ey + py], [dx + ex + px, dy - ey + py], [dx - ex + px, dy + ey + py], [-dx - ex + px, -dy + ey + py]);
     return pts;
   }
   function transformPointsInPlace(pts, item) {
     const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = pts.length;
-    if (!a || a % 90 === 0) {
-      const q = a ? ((a / 90) % 4 + 4) & 3 : 0;
-      if (q === 0) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, p[1] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, p[1] + iy]; } }
-      else if (q === 1) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, -p[0] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, p[0] + iy]; } }
-      else if (q === 2) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, -p[1] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, -p[1] + iy]; } }
-      else { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, p[0] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, -p[0] + iy]; } }
-      return pts;
-    }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    if (!a) { for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [(mirror ? -p[0] : p[0]) + ix, p[1] + iy]; } return pts; }
+    turnTo(a); const c = turnC, s = turnS, mc = mirror ? -c : c, ms = mirror ? -s : s;
     for (let k = 0; k < n; k++) { const p = pts[k], x = p[0], y = p[1]; pts[k] = [x * mc - y * s + ix, x * ms + y * c + iy]; }
     return pts;
   }
@@ -696,9 +679,8 @@ globalThis.Waffle = (() => {
     const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def), list = g?.pins || g?.pads;
     if (!list?.length) return [];
     const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = list.length, out = new Array(n);
-    if (!a || (a % 90 === 0 && (((a / 90) % 4 + 4) & 3) === 0)) { for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [(mirror ? -pin.x : pin.x) + ix, pin.y + iy]}; } return out; }
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; for (let k = 0; k < n; k++) { const pin = list[k], x = mirror ? -pin.x : pin.x, y = pin.y; out[k] = {...pin, at: q === 1 ? [-y + ix, x + iy] : q === 2 ? [-x + ix, -y + iy] : [y + ix, -x + iy]}; } return out; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    if (!a) { for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [(mirror ? -pin.x : pin.x) + ix, pin.y + iy]}; } return out; }
+    turnTo(a); const c = turnC, s = turnS, mc = mirror ? -c : c, ms = mirror ? -s : s;
     for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [pin.x * mc - pin.y * s + ix, pin.x * ms + pin.y * c + iy]}; }
     return out;
   }
