@@ -3,6 +3,7 @@ if (!globalThis.WaffleElectricalMaterial && typeof require === "function") requi
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // PEEC Layout Parasitics Extractor (app/packages/peec/peec.js)
 // DOM-free headless partial-element equivalent circuit (filament PEEC) engine for PCB layouts.
 //
@@ -196,43 +197,115 @@ globalThis.WafflePEEC = (() => {
     return MU0_4PI * cosTheta * sum;
   }
 
-  // ------------------------------------------------------------------ positive-definiteness (Cholesky)
-  function choleskyPD(mat, n, minPivot = 1e-8) {
-    if (n <= 1) return true;
-    const R = new Float64Array(n * n);
+  // ------------------------------------------------------------------ positive-definiteness (block Cholesky)
+  // Decompose symmetric coupling matrix into connected components of its non-zero sparsity graph.
+  // Orthogonal filaments (M = 0) and pruned SPICE matrices decompose into independent blocks,
+  // reducing Cholesky from O(N^3) to O(sum |C_b|^3) with bit-identical pivots.
+  function couplingComponents(mat, n, pairs) {
+    const visited = new Uint8Array(n);
+    const comps = [];
+    if (pairs) {
+      const adj = Array.from({length: n}, () => []);
+      for (const p of pairs) {
+        if (p.k === 0 || p.i === p.j) continue;
+        adj[p.i].push(p.j);
+        adj[p.j].push(p.i);
+      }
+      for (let i = 0; i < n; i++) {
+        if (visited[i] || !adj[i].length) continue;
+        const comp = [i];
+        visited[i] = 1;
+        for (let qi = 0; qi < comp.length; qi++) {
+          const u = comp[qi];
+          for (const v of adj[u]) if (!visited[v]) { visited[v] = 1; comp.push(v); }
+        }
+        comp.sort((a, b) => a - b);
+        comps.push(comp);
+      }
+      return comps;
+    }
     for (let i = 0; i < n; i++) {
-      for (let j = 0; j <= i; j++) {
-        let s = mat[i][j];
-        for (let k = 0; k < j; k++) s -= R[i * n + k] * R[j * n + k];
-        if (i === j) {
+      if (visited[i]) continue;
+      let hasEdge = false;
+      const rowI = mat[i];
+      for (let j = i + 1; j < n; j++) if (rowI[j] !== 0 || mat[j][i] !== 0) { hasEdge = true; break; }
+      if (!hasEdge) { visited[i] = 1; continue; }
+      const comp = [i];
+      visited[i] = 1;
+      for (let qi = 0; qi < comp.length; qi++) {
+        const u = comp[qi], row = mat[u];
+        for (let v = 0; v < n; v++) if (!visited[v] && v !== u && (row[v] !== 0 || mat[v][u] !== 0)) { visited[v] = 1; comp.push(v); }
+      }
+      comp.sort((a, b) => a - b);
+      comps.push(comp);
+    }
+    return comps;
+  }
+
+  function choleskyBlock(mat, comp, minPivot, alpha, R, unitDiag = false) {
+    const m = comp.length;
+    for (let a = 0; a < m; a++) {
+      const u = comp[a], rowU = mat[u], aOff = a * m;
+      for (let b = 0; b <= a; b++) {
+        let s = a === b ? (unitDiag ? 1 : rowU[u]) : rowU[comp[b]] * alpha;
+        const bOff = b * m;
+        for (let k = 0; k < b; k++) s -= R[aOff + k] * R[bOff + k];
+        if (a === b) {
           if (!(s > minPivot)) return false;
-          R[i * n + j] = Math.sqrt(s);
+          R[aOff + a] = Math.sqrt(s);
         } else {
-          R[i * n + j] = s / R[j * n + j];
+          R[aOff + b] = s / R[bOff + b];
         }
       }
     }
     return true;
   }
 
+  function choleskyPD(mat, n, minPivot = 1e-8) {
+    if (n <= 1) return true;
+    for (let i = 0; i < n; i++) if (!(mat[i][i] > minPivot)) return false;
+    const comps = couplingComponents(mat, n, null);
+    if (!comps.length) return true;
+    let maxM = 0;
+    for (const c of comps) if (c.length > maxM) maxM = c.length;
+    const R = new Float64Array(maxM * maxM);
+    for (const c of comps) if (!choleskyBlock(mat, c, minPivot, 1, R, false)) return false;
+    return true;
+  }
+
   // Project symmetric unit-diagonal coupling matrix onto the strict positive-definite cone via shrinkage.
-  function projectCouplingPD(K, n) {
-    if (n <= 1 || choleskyPD(K, n, 1e-7)) return {scale: 1, K};
-    const scaled = alpha => {
-      const M = Array.from({length: n}, () => new Float64Array(n));
-      for (let i = 0; i < n; i++) {
-        M[i][i] = 1;
-        for (let j = i + 1; j < n; j++) { const v = K[i][j] * alpha; M[i][j] = v; M[j][i] = v; }
+  function projectCouplingPD(K, n, pairs = null) {
+    if (n <= 1) return {scale: 1, K};
+    let diagOk = true;
+    for (let i = 0; i < n; i++) if (!(K[i][i] > 1e-7)) { diagOk = false; break; }
+    const comps = couplingComponents(K, n, pairs);
+    if (diagOk && !comps.length) return {scale: 1, K};
+    let maxM = 0;
+    for (const c of comps) if (c.length > maxM) maxM = c.length;
+    const R = maxM ? new Float64Array(maxM * maxM) : null;
+    let lastFail = 0;
+    const allPD = (alpha, minPivot, unitDiag) => {
+      if (!comps.length) return true;
+      if (!choleskyBlock(K, comps[lastFail], minPivot, alpha, R, unitDiag)) return false;
+      for (let ci = 0; ci < comps.length; ci++) {
+        if (ci === lastFail) continue;
+        if (!choleskyBlock(K, comps[ci], minPivot, alpha, R, unitDiag)) { lastFail = ci; return false; }
       }
-      return M;
+      return true;
     };
+    if (diagOk && allPD(1, 1e-7, false)) return {scale: 1, K};
     let lo = 0, hi = 1;
     for (let it = 0; it < 26; it++) {
       const mid = 0.5 * (lo + hi);
-      if (choleskyPD(scaled(mid), n, 1e-6)) lo = mid; else hi = mid;
+      if (allPD(mid, 1e-6, true)) lo = mid; else hi = mid;
     }
     const alpha = lo * 0.999;
-    return {scale: alpha, K: scaled(alpha)};
+    const M = Array.from({length: n}, () => new Float64Array(n));
+    for (let i = 0; i < n; i++) {
+      M[i][i] = 1;
+      for (let j = i + 1; j < n; j++) { const v = K[i][j] * alpha; M[i][j] = v; M[j][i] = v; }
+    }
+    return {scale: alpha, K: M};
   }
 
   // ------------------------------------------------------------------ stackup & board geometry extraction
@@ -337,14 +410,28 @@ globalThis.WafflePEEC = (() => {
     const pads = partPadsOf(doc, defs, netSet);
     // Extract plated through-hole pad barrels when tracks connect to the pad on >1 copper layer.
     const hBoard = Math.abs(botL.zMid - topL.zMid);
-    if (hBoard > 1e-4) {
-      for (const pad of pads) {
-        if (!(pad.drill > 0) || pad.plated === false) continue;
+    const pthPads = hBoard > 1e-4 ? pads.filter(p => p.drill > 0 && p.plated !== false) : [];
+    if (pthPads.length) {
+      const ptsByNet = new Map();
+      for (const f of filaments) {
+        if (f.kind !== "track") continue;
+        let list = ptsByNet.get(f.net);
+        if (!list) ptsByNet.set(f.net, list = []);
+        list.push(f.p1, f.p2);
+      }
+      const spByNet = new Map();
+      const SP = globalThis.WaffleSpatial;
+      for (const [net, list] of ptsByNet) {
+        spByNet.set(net, list.length > 8 && SP ? SP.create(list, p => [p[0], p[1], p[0], p[1]], 2) : list);
+      }
+      for (const pad of pthPads) {
+        const entry = spByNet.get(pad.net);
+        if (!entry) continue;
+        const r = Math.max(0.5, pad.w * 0.75);
+        const cand = Array.isArray(entry) ? entry : entry.query([pad.x - r, pad.y - r, pad.x + r, pad.y + r]);
         const touchedZ = new Set();
-        for (const f of filaments) {
-          if (f.net !== pad.net || f.kind !== "track") continue;
-          if (Math.hypot(f.p1[0] - pad.x, f.p1[1] - pad.y) <= Math.max(0.5, pad.w * 0.75)) touchedZ.add(f.p1[2]);
-          if (Math.hypot(f.p2[0] - pad.x, f.p2[1] - pad.y) <= Math.max(0.5, pad.w * 0.75)) touchedZ.add(f.p2[2]);
+        for (const pt of cand) {
+          if (Math.hypot(pt[0] - pad.x, pt[1] - pad.y) <= r) touchedZ.add(pt[2]);
         }
         if (touchedZ.size >= 2) {
           const zs = [...touchedZ].sort((a, b) => a - b), h = zs[zs.length - 1] - zs[0];
@@ -370,6 +457,12 @@ globalThis.WafflePEEC = (() => {
 
   function addZoneBridges(doc, filaments, pads, layerInfo, netSet, temp) {
     const trackedNets = new Set(filaments.filter(f => f.kind === "track").map(f => f.net));
+    const padsByNet = new Map();
+    for (const p of pads) {
+      let list = padsByNet.get(p.net);
+      if (!list) padsByNet.set(p.net, list = []);
+      list.push(p);
+    }
     for (const i of doc.items || []) {
       if ((i.kind !== "polygon" && i.kind !== "pour") || i.cutout || i.keepout || i.shelved) continue;
       if (!i.net || (netSet && !netSet.has(i.net)) || trackedNets.has(i.net)) continue;
@@ -377,47 +470,96 @@ globalThis.WafflePEEC = (() => {
       const li = layerInfo(i.layer);
       const box = i.points.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
       const zoneWidth = Math.max(0.5, Math.min(box[2] - box[0], box[3] - box[1]) * 0.5);
-      const onNet = pads.filter(p => p.net === i.net && (p.layer === "Multi" || p.layer === li.key) && WaffleGeometry.inRing([p.x, p.y], i.points));
-      if (onNet.length < 2) continue;
-      const used = [0], rem = onNet.map((_, k) => k).slice(1);
-      while (rem.length) {
-        let bestU = 0, bestV = 0, bestD = Infinity, bestRi = 0;
-        for (const u of used) for (let ri = 0; ri < rem.length; ri++) {
-          const v = rem[ri], d = Math.hypot(onNet[u].x - onNet[v].x, onNet[u].y - onNet[v].y);
-          if (d < bestD) { bestD = d; bestU = u; bestV = v; bestRi = ri; }
+      const onNet = (padsByNet.get(i.net) || []).filter(p => (p.layer === "Multi" || p.layer === li.key) &&
+        p.x >= box[0] && p.x <= box[2] && p.y >= box[1] && p.y <= box[3] && WaffleGeometry.inRing([p.x, p.y], i.points));
+      const m = onNet.length;
+      if (m < 2) continue;
+      // O(M^2) Prim's MST with exact (dist, tree-insertion-order, vertex-index) tie-breaking.
+      const inTree = new Uint8Array(m);
+      const minDist = new Float64Array(m).fill(Infinity);
+      const minParent = new Int32Array(m);
+      const minOrder = new Int32Array(m);
+      inTree[0] = 1;
+      for (let v = 1; v < m; v++) {
+        minDist[v] = Math.hypot(onNet[0].x - onNet[v].x, onNet[0].y - onNet[v].y);
+        minParent[v] = 0;
+        minOrder[v] = 0;
+      }
+      for (let step = 1; step < m; step++) {
+        let bestV = -1, bestD = Infinity, bestOrd = Infinity;
+        for (let v = 1; v < m; v++) {
+          if (inTree[v]) continue;
+          const d = minDist[v], ord = minOrder[v];
+          if (d < bestD || (d === bestD && ord < bestOrd)) { bestD = d; bestOrd = ord; bestV = v; }
         }
-        used.push(bestV); rem.splice(bestRi, 1);
-        if (!(bestD > 1e-3)) continue;
-        const a = onNet[bestU], b = onNet[bestV], wEff = Math.min(zoneWidth, Math.max(0.5, bestD * 0.6));
-        filaments.push({
-          id: "F" + (filaments.length + 1), kind: "zone", net: i.net, layer: li.key, itemId: i.id || null,
-          p1: [a.x, a.y, li.zMid], p2: [b.x, b.y, li.zMid],
-          lengthMm: bestD, widthMm: wEff, thicknessMm: li.t,
-          rOhm: dcResistanceBar(bestD, wEff, li.t, temp), lH: selfInductanceBar(bestD, wEff, li.t)
-        });
+        const bestU = minParent[bestV];
+        inTree[bestV] = 1;
+        if (bestD > 1e-3) {
+          const a = onNet[bestU], b = onNet[bestV], wEff = Math.min(zoneWidth, Math.max(0.5, bestD * 0.6));
+          filaments.push({
+            id: "F" + (filaments.length + 1), kind: "zone", net: i.net, layer: li.key, itemId: i.id || null,
+            p1: [a.x, a.y, li.zMid], p2: [b.x, b.y, li.zMid],
+            lengthMm: bestD, widthMm: wEff, thicknessMm: li.t,
+            rOhm: dcResistanceBar(bestD, wEff, li.t, temp), lH: selfInductanceBar(bestD, wEff, li.t)
+          });
+        }
+        const bx = onNet[bestV].x, by = onNet[bestV].y;
+        for (let v = 1; v < m; v++) {
+          if (inTree[v]) continue;
+          const d = Math.hypot(bx - onNet[v].x, by - onNet[v].y);
+          if (d < minDist[v]) { minDist[v] = d; minParent[v] = bestV; minOrder[v] = step; }
+        }
       }
     }
   }
 
   function buildGraph(filaments, pads) {
     const snap = 0.05, nodes = [];
+    const cellsByNet = new Map(), nodesByNet = new Map();
+    const cellKey = (cx, cy) => cx >= -16777216 && cx < 16777216 && cy >= -16777216 && cy < 16777216
+      ? (cx + 16777216) * 33554432 + (cy + 16777216) : cx + "," + cy;
     const findOrAdd = (net, p) => {
-      for (let i = 0; i < nodes.length; i++) {
-        const nd = nodes[i];
-        if (nd.net === net && Math.hypot(nd.p[0] - p[0], nd.p[1] - p[1]) <= snap && Math.abs(nd.p[2] - p[2]) <= 0.02) return i;
+      let cells = cellsByNet.get(net);
+      if (!cells) cellsByNet.set(net, cells = new Map());
+      const cx = Math.floor(p[0] / snap), cy = Math.floor(p[1] / snap);
+      let best = Infinity;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const bucket = cells.get(cellKey(cx + dx, cy + dy));
+        if (!bucket) continue;
+        for (const i of bucket) {
+          if (i >= best) continue;
+          const nd = nodes[i];
+          if (Math.hypot(nd.p[0] - p[0], nd.p[1] - p[1]) <= snap && Math.abs(nd.p[2] - p[2]) <= 0.02) best = i;
+        }
       }
+      if (best < Infinity) return best;
       const idx = nodes.length;
-      nodes.push({id: idx, net, p: [p[0], p[1], p[2]], name: "N" + (idx + 1), ports: []});
+      const nd = {id: idx, net, p: [p[0], p[1], p[2]], name: "N" + (idx + 1), ports: []};
+      nodes.push(nd);
+      const ck = cellKey(cx, cy);
+      let bucket = cells.get(ck);
+      if (!bucket) cells.set(ck, bucket = []);
+      bucket.push(idx);
+      let netNodes = nodesByNet.get(net);
+      if (!netNodes) nodesByNet.set(net, netNodes = []);
+      netNodes.push(nd);
       return idx;
     };
     for (const f of filaments) { f.n1 = findOrAdd(f.net, f.p1); f.n2 = findOrAdd(f.net, f.p2); }
+    const spByNet = new Map(), SP = globalThis.WaffleSpatial;
+    for (const [net, list] of nodesByNet) {
+      spByNet.set(net, list.length > 8 && SP ? SP.create(list, nd => [nd.p[0], nd.p[1], nd.p[0], nd.p[1]], 2) : list);
+    }
     const padNodes = [];
     for (const pad of pads) {
-      let best = -1, bestD = Math.max(0.5, (pad.w || 0.8) * 0.75);
-      for (let i = 0; i < nodes.length; i++) {
-        if (nodes[i].net !== pad.net) continue;
-        const d = Math.hypot(nodes[i].p[0] - pad.x, nodes[i].p[1] - pad.y);
-        if (d < bestD) { bestD = d; best = i; }
+      const entry = spByNet.get(pad.net);
+      if (!entry) continue;
+      const r = Math.max(0.5, (pad.w || 0.8) * 0.75);
+      const cand = Array.isArray(entry) ? entry : entry.query([pad.x - r, pad.y - r, pad.x + r, pad.y + r]);
+      let best = -1, bestD = r;
+      for (const nd of cand) {
+        const d = Math.hypot(nd.p[0] - pad.x, nd.p[1] - pad.y);
+        if (d < bestD) { bestD = d; best = nd.id; }
       }
       if (best >= 0) {
         const portName = (pad.ref + "_" + pad.pin).replace(/[^A-Za-z0-9_]/g, "_");
@@ -476,14 +618,43 @@ globalThis.WafflePEEC = (() => {
       adj.get(f.n2).push({to: f.n1, idx, sign: -1, len: f.lengthMm});
     });
     const dMap = new Map([[startNode, 0]]), prev = new Map(), seen = new Set();
-    while (true) {
-      let u = -1, best = Infinity;
-      for (const [nd, d] of dMap) if (!seen.has(nd) && d < best) { best = d; u = nd; }
-      if (u < 0 || u === endNode) break;
+    // Binary min-heap of [dist, node] for O((V + E) log V) shortest path.
+    const heap = [[0, startNode]];
+    const heapPush = item => {
+      heap.push(item);
+      for (let i = heap.length - 1; i > 0;) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        const t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p;
+      }
+    };
+    const heapPop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        for (let i = 0, n = heap.length; ;) {
+          const l = 2 * i + 1, r = l + 1;
+          let m = i;
+          if (l < n && heap[l][0] < heap[m][0]) m = l;
+          if (r < n && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m;
+        }
+      }
+      return top;
+    };
+    while (heap.length) {
+      const [best, u] = heapPop();
+      if (seen.has(u)) continue;
+      if (u === endNode) break;
       seen.add(u);
       for (const e of adj.get(u) || []) {
         const nd = best + e.len;
-        if (nd < (dMap.get(e.to) ?? Infinity)) { dMap.set(e.to, nd); prev.set(e.to, {from: u, idx: e.idx, sign: e.sign}); }
+        if (nd < (dMap.get(e.to) ?? Infinity)) {
+          dMap.set(e.to, nd);
+          prev.set(e.to, {from: u, idx: e.idx, sign: e.sign});
+          heapPush([nd, e.to]);
+        }
       }
     }
     if (!prev.has(endNode)) return null;
@@ -524,8 +695,8 @@ globalThis.WafflePEEC = (() => {
       const walkFrom = startNode => {
         const queue = [startNode];
         const seenNodes = new Set([startNode]);
-        while (queue.length) {
-          const u = queue.shift();
+        for (let qi = 0; qi < queue.length; qi++) {
+          const u = queue[qi];
           for (const e of adj.get(u) || []) {
             if (!inGrp.has(e.idx) || visited.has(e.idx)) continue;
             visited.add(e.idx);
@@ -586,7 +757,7 @@ globalThis.WafflePEEC = (() => {
     const Kp = Array.from({length: n}, () => new Float64Array(n));
     for (let i = 0; i < n; i++) Kp[i][i] = 1;
     for (const p of pairs) { Kp[p.i][p.j] = p.k; Kp[p.j][p.i] = p.k; }
-    const proj = projectCouplingPD(Kp, n);
+    const proj = projectCouplingPD(Kp, n, pairs);
     if (proj.scale < 1) {
       warnings.push("Pruned SPICE K matrix projected onto positive-definite cone (scale " + proj.scale.toFixed(4) + ").");
     }
