@@ -550,25 +550,44 @@ class Runner:
             self.cancel(tid)
 
     @staticmethod
-    def _kill_group(proc):
-        """Ends a program and all that it started: politely, and after two seconds for good. Its group (_set_pdeathsig made it)
-        outlives the first process, so the group itself is asked whether anything is left."""
+    def _below(pids):
+        """These programs and all that stand under them now, also one with a session of its own, out of reach of the group's signal."""
+        try:
+            rows = subprocess.run(["/bin/ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=True).stdout.splitlines()
+        except (OSError, subprocess.SubprocessError) as err:
+            sys.stderr.write(f"Only the group of the agent's program is ended: {err}\n")
+            return set(pids)
+        parents, known = [tuple(map(int, row.split())) for row in rows], set(pids)
+        while more := {pid for pid, parent in parents if parent in known} - known:
+            known |= more
+        return known
+
+    @classmethod
+    def _kill_group(cls, proc):
+        """Ends a program and what it started: politely, and after two seconds for good. Its group (_set_pdeathsig made it)
+        outlives the first process, so the group itself is asked whether anything is left. A program with a group of its own is
+        found where it stands under the first one. One that has cut loose from it before is not."""
         if not proc:
             return
+        known = cls._below({proc.pid})
 
         def tell(sig):
             proc.poll()
-            try:
-                os.killpg(proc.pid, sig)
-                return True
-            except OSError:
-                return False
+            left = False
+            for send, pid in [(os.killpg, proc.pid), *((os.kill, pid) for pid in known if pid != proc.pid)]:
+                try:
+                    send(pid, sig)
+                    left = True
+                except OSError:
+                    pass
+            return left
 
         left, deadline = tell(signal.SIGTERM), time.monotonic() + KILL_GRACE
         while left and time.monotonic() < deadline:
             time.sleep(0.05)
             left = tell(0)
         if left:
+            known |= cls._below(known)
             tell(signal.SIGKILL)
 
     def _pump(self, turn_id, kind, stream, cap, state):
@@ -619,9 +638,9 @@ class Runner:
             reason = "wall" if now - start >= req["wall_sec"] else ("idle" if now - state["last_activity"] >= req["idle_sec"] and not state["mcp"].waiting() else None)
             if reason:
                 state["timed_out"] = reason
-                self._kill_group(proc)
                 break
             time.sleep(0.1)
+        self._kill_group(proc)  # also what a program left behind that ended by itself; until then the turn stands and Quit reaches it
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
         rc = proc.poll()

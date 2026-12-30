@@ -467,10 +467,15 @@ require("../support/async-suite.cjs")(async () => {
 
     assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: 0}, text: ""}).code, "no_answer", "nothing said and nothing done is no answer");
     // Waffle ends a confined agent that used a tool of its own, and that reason stands before the end of the process.
-    const confined = Adapters.get("claude-code"), started = line => Adapters.parseLine("codex", {type: "item.started", item: {id: "1", ...line}})[0];
-    assert.deepEqual(["mcp__waffle__run_drc", "ToolSearch", "Bash", "mcp__other__run_drc"].map(name => Adapters.foreign(confined, name)), [false, false, true, true]);
-    assert.deepEqual([{type: "mcp_tool_call", server: "waffle", tool: "run_drc"}, {type: "mcp_tool_call", server: "other", tool: "run_drc"}, {type: "command_execution"}, {type: "file_change"}].map(started)
-      .map(call => Adapters.foreign(Adapters.get("codex"), call.name)), [false, true, true, true]);
+    const own = (id, ...lines) => { const watch = Adapters.watchCalls(Adapters.get(id)); return lines.flatMap(line => Adapters.parseLine(id, line)).filter(ev => /^tool_/.test(ev.type)).map(watch); };
+    const use = name => ({type: "assistant", message: {content: [{type: "tool_use", id: "1", name, input: {}}]}}), used = is_error => ({type: "user", message: {content: [{type: "tool_result", tool_use_id: "1", content: "", is_error}]}});
+    for (const name of ["mcp__waffle__run_drc", "ToolSearch"]) assert.deepEqual(own("claude-code", use(name), used(false)), [null, null], name);
+    for (const name of ["Bash", "mcp__other__run_drc"]) assert.deepEqual([own("claude-code", use(name), used(false)), own("claude-code", use(name), used(true))], [[null, name], [null, null]], name + " ran, or was refused");
+    const items = (item, ...states) => own("codex", ...states.map(state => ({type: "item." + state, item: {id: "1", ...item}})));
+    assert.deepEqual(items({type: "mcp_tool_call", server: "waffle", tool: "run_drc"}, "started", "completed"), [null, null]);
+    assert.deepEqual(items({type: "mcp_tool_call", server: "other", tool: "run_drc"}, "completed"), ["mcp__other__run_drc"], "also where its start was not reported");
+    for (const type of ["command_execution", "file_change", "web_search", "collab_tool_call", "of_next_year"]) assert.deepEqual([items({type, tool: "run_drc", status: "failed"}, "completed"), items({type}, "started")], [[type], [type]], type);
+    for (const type of ["reasoning", "todo_list", "error"]) assert.deepEqual(items({type}, "started", "completed"), [], type);
     assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {cancelled: true}, streamError: {code: "foreign_tool"}, hasStaged: true}).code, "foreign_tool");
 
     // A login that ran out, in the words of the programs, wherever they say it; not one that is being renewed.

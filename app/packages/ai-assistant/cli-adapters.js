@@ -159,7 +159,7 @@ globalThis.WaffleCLIAdapters = (() => {
     return {type: "error", code: classifyMessage(message) || "provider_failed", message};
   };
   const toolStart = (id, name, input) => ({type: "tool_start", id: id || "", name: String(name || "tool"), input: input || {}});
-  const toolEnd = (id, name, result, isError) => ({type: "tool_end", id: id || "", name: String(name || "tool"), result: extractTextParts(result), isError: !!isError});
+  const toolEnd = (id, name, result, isError) => ({type: "tool_end", id: id || "", name: String(name || ""), result: extractTextParts(result), isError: !!isError});
 
   function extractTextParts(content) {
     if (typeof content === "string") return content;
@@ -191,17 +191,16 @@ globalThis.WaffleCLIAdapters = (() => {
     return [];
   }
 
-  const CODEX_CALLS = new Set(["mcp_tool_call", "command_execution", "file_change", "web_search"]);
-  const codexTool = item => (item.server && item.server !== "waffle" ? "mcp__" + item.server + "__" : "") + (item.tool || item.name || item.type);
+  // What Codex says without doing anything. Every other item is a call of a tool, also a kind that is not known here.
+  const CODEX_NOTES = new Set(["agent_message", "reasoning", "todo_list", "error"]);
+  const codexTool = item => item.type !== "mcp_tool_call" ? String(item.type) : (item.server && item.server !== "waffle" ? "mcp__" + item.server + "__" : "") + item.tool;
   function parseCodexLine(obj) {
-    const item = obj.item;
+    const item = obj.item, call = item && !CODEX_NOTES.has(item.type), ran = item?.type !== "mcp_tool_call";
     if (obj.type === "item.completed" && item) {
       if (item.type === "agent_message" && typeof item.text === "string") return [{type: "message", text: item.text}];
-      if (CODEX_CALLS.has(item.type)) {
-        return [toolEnd(item.id, codexTool(item), item.output ?? item.aggregated_output ?? "", item.status === "failed")];
-      }
-    } else if (obj.type === "item.started" && item && CODEX_CALLS.has(item.type)) {
-      return [{...toolStart(item.id, codexTool(item), item.arguments), ran: item.type !== "mcp_tool_call"}];
+      if (call) return [{...toolEnd(item.id, codexTool(item), item.output ?? item.aggregated_output ?? "", item.status === "failed"), ran}];
+    } else if (obj.type === "item.started" && call) {
+      return [{...toolStart(item.id, codexTool(item), item.arguments), ran}];
     } else if (obj.type === "error" || obj.type === "turn.failed") {
       return [errorEvent(obj.message || obj.error?.message, "Codex turn failed.")];
     }
@@ -274,6 +273,16 @@ globalThis.WaffleCLIAdapters = (() => {
   /** Whether a tool call is one that a confined agent cannot have made with what Waffle gave it. ToolSearch only looks up the tools it has. */
   const foreign = (adapter, name) => adapter.confined && name !== "ToolSearch" && !G.WaffleAgentTools.allowed(G.WaffleAgentTools.current(String(name).replace(/^mcp__waffle__/, "")), "write");
 
+  /** Follows the calls of a turn. Answers the name of a call that a confined agent made with a tool of its own, once it ran:
+   *  one that the program refused did nothing. An end is judged by its own name too, its start may not have been reported. */
+  function watchCalls(adapter) {
+    const own = new Map();
+    return ({type, id, name, ran, isError}) => {
+      if (name && foreign(adapter, name)) own.set(id, name);
+      return (ran || type === "tool_end" && !isError) && own.get(id) || null;
+    };
+  }
+
   /** Notes a tool call in a turn. A local agent reports a call twice, on its own output (from "cli", with an id) and over
    *  MCP (from "mcp"), in either order: the second report joins the first, so a call is stored once. */
   function noteCall(reads, from, {id, name, input}) {
@@ -301,7 +310,8 @@ globalThis.WaffleCLIAdapters = (() => {
 
   /**
    * Pure headless exit-outcome classifier for local CLI turns.
-   * Ensures crashed/timed-out/cancelled turns NEVER produce an "answered" outcome or keep partial staged ops.
+   * A crashed, timed-out or cancelled turn never comes out as "answered". What it had drafted is suggested all the same, and
+   * never applied by itself (settleTurn in ai-ui.js).
    */
   function resolveLocalTurnOutcome({exitEv, streamError, stderrBuf = "", text = "", hasStaged = false, drew = false, acpDone = false, loginCmd = ""}) {
     const stderrIssue = detectStderrIssue(stderrBuf);
@@ -343,6 +353,6 @@ globalThis.WaffleCLIAdapters = (() => {
   return Object.freeze({
     list, get, candidatePaths, composePrompt, buildTurnSpec,
     buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
-    parseLine, foreign, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
+    parseLine, watchCalls, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
   });
 })();

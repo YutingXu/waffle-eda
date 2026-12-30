@@ -391,16 +391,32 @@ final class AgentTools {
         return (pid, inPipe[1], outPipe[0], errPipe[0])
     }
 
-    /// Ends a program and all that it started: politely, and after two seconds for good. Its group outlives the first process,
-    /// so the group itself is asked whether anything is left. Signals the semaphore once nothing is.
+    /// These programs and all that stand under them now, also one with a session of its own, out of reach of the group's signal.
+    private static func below(_ pids: Set<pid_t>) -> Set<pid_t> {
+        var known = pids, next = Array(pids), list = [pid_t](repeating: 0, count: 1024)
+        while let parent = next.popLast() {
+            let bytes = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(parent), &list, Int32(list.count * MemoryLayout<pid_t>.size))
+            for pid in list.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size) where pid > 0 && known.insert(pid).inserted { next.append(pid) }
+        }
+        return known
+    }
+
+    /// Ends a program and what it started: politely, and after two seconds for good. Its group outlives the first process, so the
+    /// group itself is asked whether anything is left. A program with a group of its own is found where it stands under the first
+    /// one; one that has cut loose from it before is not. Signals the semaphore once nothing is left.
     @discardableResult
     private static func killGroup(_ pid: pid_t) -> DispatchSemaphore {
         let gone = DispatchSemaphore(value: 0)
-        guard pid > 0, Darwin.kill(-pid, SIGTERM) == 0 else { gone.signal(); return gone }
+        guard pid > 0 else { gone.signal(); return gone }
+        let found = below([pid])
+        func tell(_ sig: Int32, _ pids: Set<pid_t>) -> Bool {
+            pids.reduce(Darwin.kill(-pid, sig) == 0) { left, one in (one != pid && Darwin.kill(one, sig) == 0) || left }
+        }
+        guard tell(SIGTERM, found) else { gone.signal(); return gone }
         DispatchQueue.global(qos: .userInitiated).async {
             let limit = ProcessInfo.processInfo.systemUptime + 2.0
-            while Darwin.kill(-pid, 0) == 0 {
-                if ProcessInfo.processInfo.systemUptime >= limit { _ = Darwin.kill(-pid, SIGKILL); break }
+            while tell(0, found) {
+                if ProcessInfo.processInfo.systemUptime >= limit { _ = tell(SIGKILL, below(found)); break }
                 usleep(50_000)
             }
             gone.signal()
@@ -463,19 +479,21 @@ final class AgentTools {
             }
         }
         let start = ProcessInfo.processInfo.systemUptime
-        var status: Int32 = 0
+        var status: Int32 = 0, ending: DispatchSemaphore?
         while true {
             let w = waitpid(state.pid, &status, WNOHANG)
             if w == state.pid || w < 0 { break }
             let now = ProcessInfo.processInfo.systemUptime
             if let reason = (now - start >= wallSec ? "wall" : (now - state.lastActivity >= idleSec && state.mcpServer?.waiting != true ? "idle" : nil)) {
                 state.setTimedOut(reason)
-                Self.killGroup(state.pid)
+                ending = Self.killGroup(state.pid)
                 _ = waitpid(state.pid, &status, 0)
                 break
             }
             usleep(100_000)
         }
+        // Also what a program left behind that ended by itself. Until then the turn stands and Quit reaches it.
+        _ = (ending ?? Self.killGroup(state.pid)).wait(timeout: .now() + 2.5)
         _ = group.wait(timeout: .now() + 2.0)
         let exited = (status & 0x7f) == 0
         cleanupTurn(state)

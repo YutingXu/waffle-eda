@@ -36,18 +36,21 @@ def make_script(path: Path, body: str) -> Path:
 
 
 def make_sleeper(folder: Path, pid_file: Path) -> Path:
-    """A CLI as npm installs one: its first line names an interpreter that lies beside it. It starts a child that ignores SIGTERM."""
+    """A CLI as npm installs one: its first line names an interpreter that lies beside it. It starts two children
+    that ignore SIGTERM, one in a session of its own. With "leave" it starts only the first and ends by itself."""
     folder.mkdir()
     (folder / "node-beside").symlink_to(sys.executable)
     cli = make_script(folder / "sleeper-cli", f"""
 import subprocess, sys, time
 child = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(30)"
-p = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-p.stdout.readline()
+leave = "leave" in sys.argv
+children = [subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=own) for own in ([False] if leave else [False, True])]
+for p in children:
+    p.stdout.readline()
 with open({str(pid_file)!r}, "w", encoding="utf-8") as f:
-    f.write(str(p.pid))
+    f.write(" ".join(str(p.pid) for p in children))
 print("READY", flush=True)
-time.sleep(30)
+time.sleep(0 if leave else 30)
 """)
     cli.write_text(cli.read_text(encoding="utf-8").replace("env python3", "env node-beside", 1), encoding="utf-8")
     return cli
@@ -315,7 +318,7 @@ def test_python_stdin_cancel_and_timeout(tmp: Path):
     assert echo_events.wait_exit(timeout=5.0)["code"] == 0
     assert "GOT:hello-acp" in echo_events.text("stdout")
 
-    # 2. Process-group cancellation ends the child, and the grandchild that ignores SIGTERM and outlives it
+    # 2. Stop ends the child, and the grandchildren that ignore SIGTERM and outlive it, also the one with a session of its own
     pid_file = tmp / "grandchild.pid"
     sleeper = make_sleeper(tmp / "beside", pid_file)
     store.choose("codex", "Codex", str(sleeper))
@@ -323,11 +326,16 @@ def test_python_stdin_cancel_and_timeout(tmp: Path):
     runner = agent_tools.Runner(store, events, host_mcp_cmd=[sys.executable, str(ROOT / "native/agent_tools.py"), "--mcp-stdio"])
     runner.start({"turnId": "turn-cancel", "agentId": "codex", "args": []})
     assert wait_for(lambda: pid_file.exists() and "READY" in events.text("stdout"), timeout=5.0), f"sleeper failed: {events.snapshot()}"
-    gc_pid = int(pid_file.read_text().strip())
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+    assert len(pids) == 2
     assert runner.cancel("turn-cancel") is True
     assert events.wait_exit(timeout=5.0)["cancelled"] is True
 
-    assert wait_for(lambda: ended(gc_pid), timeout=4.0), f"grandchild pid {gc_pid} survived process-group cancel"
+    assert wait_for(lambda: all(map(ended, pids)), timeout=4.0), f"a grandchild of {pids} survived Stop"
+    left = EventCollector()
+    agent_tools.Runner(store, left, host_mcp_cmd=[sys.executable, str(ROOT / "native/agent_tools.py"), "--mcp-stdio"]).start({"turnId": "turn-leave", "agentId": "codex", "args": ["leave"]})
+    assert left.wait_exit(timeout=6.0)["code"] == 0
+    assert wait_for(lambda: ended(int(pid_file.read_text())), timeout=0.5), "what a program left behind ends with its turn"
 
     # 3. Idle timeout enforcement
     idle_cli = make_script(tmp / "idle-cli", "import time; time.sleep(10)\n")
@@ -447,8 +455,8 @@ print("SWIFT_AGENT_TOOLS_OK")
         run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli), str(sleeper)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, f"Swift test failed:\nstdout={run.stdout}\nstderr={run.stderr}"
     assert "SWIFT_AGENT_TOOLS_OK" in run.stdout, run.stdout
-    pid = int(pid_file.read_text().strip())
-    assert wait_for(lambda: ended(pid), timeout=0.5), f"grandchild pid {pid} survived Quit"
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+    assert len(pids) == 2 and wait_for(lambda: all(map(ended, pids)), timeout=0.5), f"a grandchild of {pids} survived Quit"
 
 
 def main():

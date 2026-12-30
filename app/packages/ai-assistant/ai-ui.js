@@ -857,13 +857,11 @@ globalThis.WaffleAskUI = (() => {
     if (parsed.text) addText(entry, parsed);
     else if (parsed.type === "tool_start") {
       if (entry.open) addText(entry, {type: "message", text: entry.open});
-      if (Adapters.foreign(entry.adapter, parsed.name)) { entry.foreign.set(parsed.id, parsed.name); if (parsed.ran) endForeign(entry, parsed.name); }
       Adapters.noteCall(entry.turn.reads, "cli", parsed);
       scheduleStreamRender();
     } else if (parsed.type === "tool_end") {
       const hit = entry.turn.reads.find(r => parsed.id && r.id === parsed.id) || entry.turn.reads.find(r => r.tool === parsed.name && r.state === "running");
       if (hit) Adapters.endCall(hit, parsed.isError, parsed.result);
-      if (!parsed.isError && entry.foreign.has(parsed.id)) endForeign(entry, entry.foreign.get(parsed.id)); // one that the program refused did nothing
       scheduleStreamRender();
     } else if (parsed.type === "acp_permission") {
       const verdict = Adapters.evaluateAcpPermission(parsed.params, {trustMode: trust});
@@ -883,6 +881,8 @@ globalThis.WaffleAskUI = (() => {
     } else if (parsed.type === "error") {
       entry.streamError = parsed;
     }
+    const own = /^tool_/.test(parsed.type) && entry.foreign(parsed);
+    if (own) endForeign(entry, own);
   }
 
   function finishLocalTurn(entry, exitEv) {
@@ -915,7 +915,7 @@ globalThis.WaffleAskUI = (() => {
     ensureAgentEventListener();
     const spec = Adapters.buildTurnSpec({agentId: provider.agentId, turnId, prompt: promptToSend});
     const entry = {
-      turnId, turn, adapter: provider.adapter, owner, blocks: [], open: "", stderrBuf: "", streamError: null, foreign: new Map(),
+      turnId, turn, adapter: provider.adapter, owner, blocks: [], open: "", stderrBuf: "", streamError: null, foreign: Adapters.watchCalls(provider.adapter),
       acpPhase: provider.adapter.protocol === "acp" ? "init" : null, acpDone: false,
       fullPrompt: Adapters.composePrompt(provider.agentId, promptToSend), parser: null
     };
