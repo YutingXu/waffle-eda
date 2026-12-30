@@ -387,7 +387,7 @@ globalThis.WaffleAgentView = (() => {
   const KIND = {netlabel: "label", polygon: "pour", item: "object", library: "library part", document: "setting", project: "setting"};
   /** How far operations take the one part that they move, or "". */
   function distance(ops) {
-    const by = field => { const op = ops.find(op => op.path[0] === field); return op ? op.after - op.before : 0; }, far = Math.round(Math.hypot(by("x"), by("y")) * 1e4) / 1e4;
+    const by = field => { const op = ops.find(op => op.path[0] === field); return op ? op.after - op.before : 0; }, way = Math.hypot(by("x"), by("y")), far = +way.toFixed(way < .1 ? 4 : 2);
     return far ? t("agentView.by", {distance: Waffle.units.sentence([far], G.WaffleNavHost.units())}) : "";
   }
   /** A step of several operations as one row: how many objects of which kind, and what happened to them. */
@@ -492,23 +492,23 @@ globalThis.WaffleAgentView = (() => {
     if (found.why) { line.replaceChildren(K.statusLine(t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
     // By the objects that meet: several problems of the same two are one place to look at, and its tooltip says what is wrong.
     const {introduced: {total, items}, resolved, complete} = found, say = K.el("p", "agent-change-doc"), places = new Map();
-    for (const v of items) { const name = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ") || v.title; if (!places.has(name)) places.set(name, v); }
+    for (const v of items) { const name = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ") || v.title; places.set(name, [...places.get(name) || [], v]); }
     say.append(t("agentView.newProblems", {count: total}) + (total ? ": " : resolved ? ", " + t("agentView.solved", {count: resolved}) + "." : "."));
     const shown = [...places].slice(0, all ? places.size : 3);
-    shown.forEach(([name, v], i) => {
+    shown.forEach(([name, [v]], i) => {
       const target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
       const b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-mention", name));
       b.type = "button"; b.dataset.quiet = ""; b.title = v.title;
       b.addEventListener("click", () => go(target));
       say.append(i ? ", " : "", pointing(b, target, point));
     });
-    const rest = places.size - shown.length;
-    if (rest) {
+    const rest = total - shown.reduce((n, [, here]) => n + here.length, 0);
+    if (places.size > shown.length) {
       const more = K.el("button", "ui-mention", t("agentView.more", {count: rest}));
       more.type = "button"; more.dataset.quiet = "";
       more.addEventListener("click", () => { problemLine(line, found, {point, go}, true); line.querySelectorAll("button")[shown.length].focus(); });
       say.append(" ", more);
-    } else if (total > items.length) say.append(" " + t("agentView.more", {count: total - items.length}));
+    } else if (rest) say.append(" " + t("agentView.more", {count: rest}));
     if (total) say.append(".");
     if (!complete) say.append(" " + t("agentView.partly"));
     line.replaceChildren(say);

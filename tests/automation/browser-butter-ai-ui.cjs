@@ -936,9 +936,9 @@ async function stepsWalk(browser, profile, shots) {
     // Its views go to what a row changes, on the sheet and on the board beside it, once the user rests on it. After it they are back.
     await page.evaluate(() => WaffleNavHost.act("split-counterpart"));
     await page.waitForFunction(() => WaffleNavHost.panes().length === 2);
-    // The hint about the split keeps off the composer, and with nothing selected the split shows a document of the suggestion.
-    const [hint, field] = await page.evaluate(() => { WaffleToast.show("Click a part to find it in the schematic. Follow: on (toggle on the pane strip)", {ms: 200}); return [".ui-toast", ".ui-composer"].map(q => document.querySelector(q).getBoundingClientRect().toJSON()); });
-    assert.ok(hint.width && hint.left < field.right && hint.bottom <= field.top, "it stands above it: " + JSON.stringify([hint, field]));
+    // The hint about the split keeps off the view, and with nothing selected the split shows a document of the suggestion.
+    const [hint, field] = await page.evaluate(() => { WaffleToast.show("Click a part to find it in the schematic. Follow: on (toggle on the pane strip)", {ms: 200}); return [".ui-toast", "[data-tool-surface=agent]"].map(q => document.querySelector(q).getBoundingClientRect().toJSON()); });
+    assert.ok(hint.width && hint.left > 0 && hint.right <= field.left, "it stands beside it: " + JSON.stringify([hint, field]));
     assert.deepEqual(await page.evaluate(() => WaffleAgentOverlay.changed().map(id => WaffleNavHost.docById(id).kind).sort()), ["pcb", "schematic"]);
     const afar = () => page.evaluate(() => { for (const {view} of WaffleNavHost.panes()) { const c = view.camera(); WaffleSplitFollow.stay(); view.restoreCamera({...c, cx:c.cx + 4000}); } });
     const sees = refs => page.evaluate(refs => { const h = WaffleNavHost; return new Promise(done => setTimeout(done, 700)).then(() => h.panes().map(p => { const d = h.docById(p.docId), item = d.items.find(i => i.ref === refs[d.kind]);
