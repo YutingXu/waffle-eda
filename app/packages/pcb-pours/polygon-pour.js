@@ -104,45 +104,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   // -------------------------------------------------------------- settings
-  const DEFAULTS=Object.freeze({
-    name:"",layer:"Top",net:"",clearance:null,pourOverSameNet:true,removeDeadCopper:true,
-    connectStyle:"relief",viaConnectStyle:"direct",reliefConductorWidth:.254,reliefEntries:4,
-    reliefAirGap:.254,reliefAngle:90,minPrimLength:.0762,arcApproximation:.0127,
-    islandAreaThreshold:0,boardClearance:0,pourIndex:0,cutout:false,shelved:false,
-    fillMode:"solid",hatchPitch:.5,hatchWidth:.15,hatchAngle:45
-  });
-  const SETTINGS=Object.keys(DEFAULTS);
-  const STYLES=["relief","direct","none","auto"],FIXED=["relief","direct","none"];
-  const outlineOf=p=>{const points=p?.points;return Array.isArray(points)?points:Array.isArray(p?.outline)?p.outline:[];};
-  const {pourIndexOf,pourOrder}=globalThis.WafflePCBPours;
-  function settings(p){
-    const s={id:p.id,kind:"polygon"};
-    for(const k of SETTINGS)s[k]=p[k]??DEFAULTS[k];
-    s.pourIndex=pourIndexOf(p);
-    s.net=typeof s.net==="string"?s.net:"";
-    s.connectStyle=STYLES.includes(s.connectStyle)?s.connectStyle:"relief";
-    s.viaConnectStyle=STYLES.includes(s.viaConnectStyle)?s.viaConnectStyle:"direct";
-    s.connectOverrides={};
-    if(p.connectOverrides&&typeof p.connectOverrides==="object")for(const [k,v] of Object.entries(p.connectOverrides))if(FIXED.includes(v))s.connectOverrides[k]=v;
-    s.reliefEntries=+s.reliefEntries===2?2:4;
-    s.reliefAngle=+s.reliefAngle===45?45:90;
-    s.fillMode=s.fillMode==="hatched"||s.fillMode==="outline"?s.fillMode:"solid";
-    // Remove Necks When Copper Width Less Than (Altium): mm, absent when off. Only set values enter
-    // the settings (and so the pour signature), so pours without it keep their signatures.
-    if(finite(+p.neckWidth)&&+p.neckWidth>0)s.neckWidth=Math.min(5,+p.neckWidth);
-    s.hatchPitch=finite(+s.hatchPitch)&&+s.hatchPitch>0?+s.hatchPitch:DEFAULTS.hatchPitch;
-    s.hatchWidth=finite(+s.hatchWidth)&&+s.hatchWidth>0&&+s.hatchWidth<s.hatchPitch?+s.hatchWidth:Math.min(DEFAULTS.hatchWidth,s.hatchPitch/2);
-    s.hatchAngle=+s.hatchAngle===0?0:+s.hatchAngle===90?90:45;
-    for(const k of ["reliefConductorWidth","reliefAirGap","minPrimLength","islandAreaThreshold","boardClearance"])
-      s[k]=finite(+s[k])&&+s[k]>=0?+s[k]:DEFAULTS[k];
-    s.arcApproximation=finite(+s.arcApproximation)&&+s.arcApproximation>0?Math.max(.0005,+s.arcApproximation):DEFAULTS.arcApproximation;
-    s.clearance=s.clearance!=null&&finite(+s.clearance)&&+s.clearance>=0?+s.clearance:null;
-    // (as neckWidth: only a set value enters the pour signature)
-    if(s.clearance!=null&&p.clearanceMode==="minimum")s.clearanceMode="minimum";
-    if(p.powerPlane)s.powerPlane=p.powerPlane;
-    s.outline=outlineOf(p);
-    return s;
-  }
+  const {settings,DEFAULTS,SETTINGS,STYLES,FIXED,outlineOf,pourIndexOf,pourOrder}=globalThis.WafflePCBPours;
   // The clearance of a pour that replaces the rules' gaps, or null: none of its own, or one that is only
   // the least it keeps (clearanceMode "minimum", a KiCad zone's), so that each neighbour's rule counts too.
   const replacingClearance=s=>s.clearanceMode==="minimum"?null:s.clearance??null;
@@ -3762,7 +3724,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(!rGrid)return (x,y)=>{for(let k=0;k<regs.length;k++)if(testOne(k,x,y))return true;return false;};
     return (x,y)=>{let hit=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;areaVisit(rGrid,pt,k=>{if(testOne(k,x,y)){hit=true;return true;}});return hit;};
   }
-  // Relief spokes that reach the stored pour, per relief pad (starved thermals).
+  // Relief spokes that reach the stored pour, per relief pad (starved thermals, gloss): `spokes`, each from the land's
+  // middle to just past the air gap.
   function thermals(doc,defs,options={}){
     const byPolygon=new Map(),out=[];
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
@@ -3790,16 +3753,16 @@ globalThis.WafflePolygonPour=(()=>{
       const items=byNet?byNet.get(P.net)||AREA_NONE:null,inside=thermalRegionTester(regs);
       connectTargets(doc,defs,P,o=>{
         const d=cx.decide(o);if(d.style!=="relief")return;
-        const pc=o.pc,base=pc.angle+(d.angle===45?45:0);let connected=0;
+        const pc=o.pc,base=pc.angle+(d.angle===45?45:0),spokes=[];
         for(let k=0;k<4;k+=d.entries===2?2:1){
           const a=(base+k*90)*Math.PI/180,u=[Math.cos(a),Math.sin(a)];
           const origin=spokeOrigin(pc,u);
           let e=0;for(const q of pc.core)e=Math.max(e,(q[0]-origin[0])*u[0]+(q[1]-origin[1])*u[1]);e+=pc.radius;
           const at=t=>[origin[0]+u[0]*t,origin[1]+u[1]*t];
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
-          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))connected++;
+          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))spokes.push([origin,beyond]);
         }
-        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
+        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected:spokes.length,spokes,minEntries:d.minEntries,at:pc.center});
       },items,memo);
     }
     return out;
