@@ -142,16 +142,17 @@ function aliasProject() {
 }
 
 // 6. Altium: COMPONENTKIND, No ERC, buses, bus entries, sheet entries and harness notes.
-//    Graphical and mechanical parts leave ERC and the BOM; net ties are ties; jumpers kept.
+//    Graphical and mechanical parts leave ERC and the BOM; net ties are ties; jumpers kept. Altium writes the types
+//    from 5 on in fields of their own.
 function altiumAscii() {
   const rows = [{RECORD: 31, FONTIDCOUNT: 1, SIZE1: 10, FONTNAME1: "Arial", SHEETSTYLE: 0}];
   const comp = (lib, kind, ref, x, pins) => {
     const at = rows.length;
-    rows.push({RECORD: 1, LIBREFERENCE: lib, ...(kind != null ? {COMPONENTKIND: kind} : {}), "LOCATION.X": x, "LOCATION.Y": 500, CURRENTPARTID: 1, DISPLAYMODE: 0},
+    rows.push({RECORD: 1, LIBREFERENCE: lib, ...(kind > 4 ? {COMPONENTKIND: 0, ["COMPONENTKINDVERSION" + (kind - 3)]: kind} : kind != null ? {COMPONENTKIND: kind} : {}), "LOCATION.X": x, "LOCATION.Y": 500, CURRENTPARTID: 1, DISPLAYMODE: 0},
       ...pins.map((n, k) => ({RECORD: 2, OWNERINDEX: at, OWNERPARTID: 1, DESIGNATOR: n, NAME: "P" + n, "LOCATION.X": x + k * 30, "LOCATION.Y": 500, PINLENGTH: 10, ELECTRICAL: 4, PINCONGLOMERATE: 0})),
       {RECORD: 34, OWNERINDEX: at, NAME: "Designator", TEXT: ref, "LOCATION.X": x, "LOCATION.Y": 520});
   };
-  [["Logo", 2, "LOGO1", 100, ["1"]], ["Heatsink", 1, "HS1", 200, ["1", "2"]], ["Res", null, "R1", 300, ["1", "2"]], ["NetTie", 4, "NT1", 400, ["1", "2"]], ["Jumper", 6, "W1", 500, ["1", "2"]]].forEach(a => comp(...a));
+  [["Logo", 2, "LOGO1", 100, ["1"]], ["Heatsink", 1, "HS1", 200, ["1", "2"]], ["Res", null, "R1", 300, ["1", "2"]], ["NetTie", 4, "NT1", 400, ["1", "2"]], ["Jumper", 6, "W1", 500, ["1", "2"]], ["TestPoint", 5, "TP1", 700, ["1"]]].forEach(a => comp(...a));
   rows.push(
     {RECORD: 18, NAME: "UART", HARNESSTYPE: "UART", "LOCATION.X": 100, "LOCATION.Y": 300, WIDTH: 40, STYLE: 0, IOTYPE: 3},
     {RECORD: 22, "LOCATION.X": 310, "LOCATION.Y": 500},
@@ -171,7 +172,7 @@ function altiumAscii() {
   const res = WaffleSCH.read("Kinds.SchDoc", null, altiumAscii());
   const doc = res.documents[0], defs = defsOf(res);
   const byRef = ref => doc.items.find(i => i.kind === "part" && i.ref === ref), kind = ref => defs.get(byRef(ref).def).componentKind || "standard";
-  assert.deepEqual(["LOGO1", "HS1", "R1", "NT1", "W1"].map(kind), ["graphical", "mechanical", "standard", "netTieNoBom", "jumper"]);
+  assert.deepEqual(["LOGO1", "HS1", "R1", "NT1", "W1", "TP1"].map(kind), ["graphical", "mechanical", "standard", "netTieNoBom", "jumper", "standardNoBom"]);
   assert.equal(defs.get(byRef("NT1").def).symbol.netTie, true, "net tie kinds are net ties");
   assert.equal(S.componentKind(byRef("HS1"), defs.get(byRef("HS1").def)), "mechanical");
   assert.equal(S.componentKind({componentKind:"Net Tie (No BOM)"}), "netTieNoBom");
@@ -183,7 +184,7 @@ function altiumAscii() {
   assert.equal(sym.entries.find(e => e.name === "BUSH").harnessType, "SPI");
   assert.equal(doc.items.find(i => i.kind === "netlabel" && i.text === "UART")?.harnessType, "UART");
   const notes = res.notes.join(" ");
-  assert.match(notes, /Component types kept for ERC and BOM: 1 × graphical, 1 × mechanical, 1 × net tie \(no BOM\), 1 × jumper/);
+  assert.match(notes, /Component types kept for ERC and BOM: 1 × graphical, 1 × mechanical, 1 × net tie \(no BOM\), 1 × jumper, 1 × standard \(no BOM\)/);
   // ERC: no pin messages for graphical or mechanical parts; R1 pin 1 has a No ERC marker.
   const p = A.project("Kinds"); p.documents = [doc]; p.library = res.library; A.validate(p);
   const msgs = E.run(p).messages;
@@ -191,9 +192,9 @@ function altiumAscii() {
   assert.ok(!pins.some(t => /^(LOGO1|HS1)-/.test(t)), pins.join(","));
   assert.ok(pins.includes("R1-2") && !pins.includes("R1-1"), "R1-2 reported, R1-1 has a No ERC marker: " + pins.join(","));
   assert.ok(!msgs.some(m => /LOGO1/.test(m.text)), "graphical parts are not annotated, footprinted or netlisted");
-  // BOM: graphical, mechanical and net tie (no BOM) parts are left out.
+  // BOM: graphical, mechanical and (no BOM) parts are left out.
   const c = WaffleBOM.collect(p, {source:"schematic"}), why = Object.fromEntries(c.excluded.map(e => [e.ref, e.reason]));
-  assert.deepEqual(["LOGO1", "HS1", "NT1", "R1", "W1"].map(r => why[r] === "Not in BOM"), [true, true, true, false, false], JSON.stringify(why));
+  assert.deepEqual(["LOGO1", "HS1", "NT1", "TP1", "R1", "W1"].map(r => why[r] === "Not in BOM"), [true, true, true, true, false, false], JSON.stringify(why));
 }
 
 // 7. Eagle: normally closed solder jumpers (package copper joining pads) are net ties on the

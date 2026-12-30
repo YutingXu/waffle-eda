@@ -1142,8 +1142,8 @@ globalThis.WafflePDN = (() => {
     if (hatched) notes.push("Hatched polygons are treated as solid copper.");
     const regions = WaffleLayers.regionsOf(doc), unmarked = new Set(), termOf = new Map();   // "ref\u0001pin\u0001net" & "ref\u0001pin" -> [pad indices]
     const fitOpts = {...opts, defs, variantState: resolveVariants(doc, opts)};
-    // key: the id of the object, or of a part and its pad.
-    const addPad = (p, parent, ref, pin, id, padNet, via, key = id) => {
+    // key: the id of the object, or of a part and its pad. own: all pads of the part.
+    const addPad = (p, parent, ref, pin, id, padNet, via, key = id, own = []) => {
       const L0 = padLayer(parent, p), side = parent?.layer === "Bottom" ? "Bottom" : "Top", plated = p.drill > 0 && p.plated !== false && !WaffleResolvedLand.geometry(p)?.holeOnly;
       let ls;
       if (L0 === "Multi") ls = p.kind === "via" ? spanFor(padNet, p.fromLayer, p.toLayer) : spanFor(padNet, null, null);
@@ -1156,7 +1156,7 @@ globalThis.WafflePDN = (() => {
       const ring = padRing(p, parent), c = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
       const k = pads.length, lead = ls.length > 1 && !!parent && !via && partVariantState(parent, defs?.get?.(parent.def), fitOpts).fitted;
       pads.push({layers: ls, ring, x: c[0], y: c[1], lead, barrel: plated && ls.length > 1 && !lead, drill: +p.drill || 0, term: -1, via, ...heights});
-      ids.pads.push({id, key, ref: ref || null, pin: pin ?? null, net: padNet, via, soldered: !via && (L0 === "Multi" || L0 === side), at: c});
+      ids.pads.push({id, key, ref: ref || null, pin: pin ?? null, net: padNet, via, soldered: !via && (L0 === "Multi" || L0 === side || ["Top", "Bottom"].includes(L0) && !WaffleResolvedLand.viaLand(p, own, parent)), at: c});
       if (ref != null) {
         const k1 = ref + "\u0001" + pin, k2 = k1 + "\u0001" + padNet;
         if (!termOf.has(k1)) termOf.set(k1, []); termOf.get(k1).push(k);
@@ -1172,13 +1172,13 @@ globalThis.WafflePDN = (() => {
           const pn = WaffleResolvedLand.padNet(p, i);
           if (!netIdx.has(pn) || !(+(p.w ?? p.diameter) > 0)) return;
           const via = WaffleResolvedLand.partVia(p, all);
-          if (via && p.kind !== "via" && !p.thermalVia) unmarked.add(i.ref || i.id);
-          addPad(p, i, i.ref || i.id, String(p.number), i.id, pn, via, partViaKey(i, n));
+          if (via === "inLand") unmarked.add(i.ref || i.id);
+          addPad(p, i, i.ref || i.id, String(p.number), i.id, pn, !!via, partViaKey(i, n), all);
         });
       }
     }
     if (unmarked.size) notes.push("Plated holes inside a surface land of their own pin are read as vias, without a soldered lead: " + [...unmarked].slice(0, 8).join(", ") + (unmarked.size > 8 ? " and " + (unmarked.size - 8) + " more" : "") + ".");
-    // The current of a pin enters where the part is soldered, not in a via or a land on the other side.
+    // The current of a pin enters where the part is soldered, not in a via or a land that vias of the part join on the other side.
     for (const [key, list] of termOf) { const soldered = list.filter(k => ids.pads[k].soldered); if (soldered.length) termOf.set(key, soldered); }
     return {layers, shapes, tracks, pads, ids, termOf, notes, multiNet, copperUnverified: currency.unverified};
   }

@@ -128,10 +128,13 @@ globalThis.WaffleResolvedLand = (() => {
     return past(w, h) || rows.some(r => past(r.w ?? r.diameter ?? w, r.h ?? r.diameter ?? h, r.shape, r.x, r.y)) ? "part" : "";
   }
   const padNet = (p, parent) => parent?.pinNets && Object.hasOwn(parent.pinNets, p.number) ? parent.pinNets[p.number] : p.net;
-  // Whether a hole of a part is a via, with no lead soldered in it: it is marked as one or, as KiCad marks none, it is a
-  // plated hole inside a surface land of its own pin (pads: all of the footprint). A lead there is read as a via too.
-  const partVia = (p, pads) => p.kind === "via" || p.thermalVia === true || p.drill > 0 && p.plated !== false && String(p.number ?? "") !== "" &&
-    pads.some(s => !(s.drill > 0) && s.number === p.number && !/paste|mask/i.test(s.layer || "") && [geometry(s, s)].some(g => g && landDistance(g, [p.x, p.y], [s.x, s.y]) <= 1e-6));
+  // Whether a hole of a part is a via, with no lead soldered in it: it is "marked" as one or, as KiCad marks none, it is a
+  // plated hole "inLand", inside a surface land of its own pin (pads: all of the footprint). A lead there is read as a via too.
+  const holeInLand = (p, s) => p.drill > 0 && !(s.drill > 0) && !/paste|mask/i.test(s.layer || "") && [geometry(s, s)].some(g => g && landDistance(g, [p.x, p.y], [s.x, s.y]) <= 1e-6);
+  const partVia = (p, pads) => p.kind === "via" || p.thermalVia === true ? "marked" : p.plated !== false && String(p.number ?? "") !== "" && pads.some(s => s.number === p.number && holeInLand(p, s)) ? "inLand" : "";
+  // Whether a surface land of a part only spreads the copper of a via of the part, as below a thermal pad. A land without
+  // such a via is soldered on either side of the board: an edge connector has them on both.
+  const viaLand = (s, pads, parent) => pads.some(p => holeInLand(p, s) && padNet(p, parent) === padNet(s, parent) && partVia(p, pads));
   const padPlated = (p, parent, layer = padLayer(parent, p)) => !(p.plated === false || layer === "Mechanical" || p.drill > 0 && p.drill >= Math.min(p.w || 0, p.h || 0) - 1e-6 && p.plated !== true && !p.number && !padNet(p, parent));
   function wallRing({core, r}, axis, radius) {
     const {inRing, segmentDistance} = WaffleGeometry, a = axis[0], b = axis.at(-1), sides = core.map((q, i) => [core.at(i - 1), q]);
@@ -175,7 +178,7 @@ globalThis.WaffleResolvedLand = (() => {
   return Object.freeze({row: padStackRow, effective: effectivePad, geometry: landGeometry, film: filmLand, taken: holeTakes,
     mayBeBare, wallRing, bare: bareOn, bareLayers, mayBore, bores, viaOn, shape: padShape, profile: padProfile, place: padPlacement,
     ellipse, core: landCore, spine: landSpine, distance: landDistance, radius: landRadius, fromSource: geometry, setViaLandProvider, setFlatten,
-    hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, partVia, padPlated,
+    hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, partVia, viaLand, padPlated,
     readDefinition, sourceLabelRows, sourceLabels, traceOpenings, curvedRegion, shapeStrokeWidth, boardStrokeWidth});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleResolvedLand;

@@ -288,12 +288,11 @@ globalThis.WaffleAltiumExport = (() => {
         const onBoard = boardName && names(defs.get(footprint.def), Atr.placedFootprint(defs, footprint));
         const model = !onBoard ? schFp && names(def, String(schResolved?.name || "").trim() === schFp ? schResolved : {name: schFp}) :
           onBoard.name.toLowerCase() === AR.plainName(schFp).toLowerCase() ? {name: AR.plainName(schFp), fullName: schFp} : onBoard;
-        const kindCode = AR.COMPONENT_KIND_TO_CODE[Waffle.componentKind(def)] || (sym.netTie ? 3 : 0);
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", partCount],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
           ...(i.mirror ? [["ISMIRRORED", "T"]] : []), ["LIBRARYPATH", "*"], ["SOURCELIBRARYNAME", "Atrium.SchLib"], ["SHEETPARTFILENAME", "*"], ["TARGETFILENAME", "*"],
           ["UNIQUEID", linkId(i.link || i.id)], ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", text(def.name || "Symbol")],
-          ...(kindCode ? [["COMPONENTKIND", kindCode]] : [])]);
+          ...AR.componentKindFields(Waffle.componentKind(i, def), sym.netTie)]);
         counts.components++;
         // Pins: a two-point lead ending on a shown pin becomes the pin's length (Altium draws the
         // lead); other pins get length 0 at their connection point. A hidden pin draws nothing, so

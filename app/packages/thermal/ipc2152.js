@@ -492,8 +492,8 @@ globalThis.WaffleIPC2152 = (() => {
           current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
       });
     }
-    // Vias, of the board and of a part: the barrel. key: how the PDN's currents name it.
-    const barrel = (it, part, net, at, key) => {
+    // Vias, of the board and of a part: the barrel. key: how the PDN's currents name it. read: what makes a part's hole a via.
+    const barrel = (it, part, net, at, key, read) => {
       const id = (part || it).id, o = {id, item:it, ...(part && {part, definition:defs?.get(part.def), component:part.ref}), kind:"via", net, layer:"Multi",
         span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it, part, "via") ?? [0,127], it, part, doc, regions) ?? [0,127], at};
       const r = ruleFor(o);
@@ -501,7 +501,7 @@ globalThis.WaffleIPC2152 = (() => {
       const drill = +it.drill || .3, plating = (+r.plating || 25) / 1000, label = "Via " + (part ? "of " + (part.ref || part.id) + " " : "") + net;
       add(r, net, "via", key, c => {
         const v = via({drill, plating, rise: r.maxRise, current: c.current, method: r.method === "ipc2221" ? "ipc2221" : "ipc2152"});
-        return {kind: "via", id, net, layer: "Multi", label, drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: v.current, rise: v.rise,
+        return {kind: "via", id, net, layer: "Multi", label, inLand: read === "inLand", drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: v.current, rise: v.rise,
           maxRise: r.maxRise, method: v.method, at, rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
       });
     };
@@ -514,7 +514,8 @@ globalThis.WaffleIPC2152 = (() => {
       for (const {p, parent, net, n} of list) {
         if (!net) continue;
         const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
-        if (parent && WaffleResolvedLand.partVia(p, pads)) { barrel(p, parent, net, at, globalThis.WafflePDN?.partViaKey(parent, n)); continue; }
+        const via = parent && WaffleResolvedLand.partVia(p, pads);
+        if (via) { barrel(p, parent, net, at, globalThis.WafflePDN?.partViaKey(parent, n), via); continue; }
         const w = Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0);
         if (!(w > 0)) continue;
         const here = WaffleLayers.holeLayers(p, parent, doc, regions), bottom = parent?.layer === "Bottom";
@@ -543,7 +544,7 @@ globalThis.WaffleIPC2152 = (() => {
     return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal, project}) : null);
   }
   const pdnTag = x => x.partial ? " (PDN, some rails off" + (x.rails?.length ? ": " + x.rails.join(", ") : "") + ")" : x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "";
-  const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")"];
+  const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")" + (x.inLand ? ". The hole lies in a surface land of its pin and is read as a via, without a soldered lead." : "")];
 
   // ---------------------------------------------------------------- DRC hook (rules.js currentCapacity)
   let capture = null;   // check() takes what a DRC run collects, and finishes it

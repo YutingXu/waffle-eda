@@ -12,7 +12,6 @@ globalThis.WaffleSCH = (() => {
   const xy = (/** @type {readonly number[]} */ [x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
-  const KINDS = R.COMPONENT_KIND_FROM_CODE;
   const NOERC_SYMBOLS={"thick cross":"cross","thin cross":"thinCross","small cross":"thinCross",checkbox:"checkbox",triangle:"triangle"};
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
@@ -434,7 +433,7 @@ globalThis.WaffleSCH = (() => {
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
-            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
+            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
           if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
@@ -903,8 +902,8 @@ globalThis.WaffleSCH = (() => {
             ...(Object.keys(m.params).length?{parameters:{...m.params}}:{})}));
         }
         // Component Type: 1 mechanical, 2 graphical, 3/4 net tie (in BOM / no BOM), 5 standard (no BOM), 6 jumper.
-        const kind=KINDS[c.kind];
-        if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
+        const kind=c.kind;
+        if(kind){def.componentKind=kind;if(kind==="netTie"||kind==="netTieNoBom")c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
         const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);

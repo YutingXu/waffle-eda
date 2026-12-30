@@ -166,7 +166,8 @@ globalThis.WaffleSourceCopy = (() => {
     if (blockers?.length) return {doc:target,library,blockers};
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle project.");
     const original = {...alignedBase,id:target.id,items};
-    const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
+    // A kind that an earlier import did not read can make two definitions of a saved one. assertDefinition compares each.
+    const defs = [...new Map([...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>[definitions.get(def.id),{...def,id:definitions.get(def.id)}])).values()];
     const source = {...Waffle.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
     const provenance = {version:1}, separated = P.separate(Waffle.clone(source),provenance);
     const native = M.fromEditor({model:separated,provenance},{encodeModel:raw=>raw});
@@ -315,6 +316,9 @@ globalThis.WaffleSourceCopy = (() => {
     return same?{...pad,w:edited.w,h:edited.h,shape:edited.shape,roundrectRadiusRatio:edited.roundrectRadiusRatio}:pad;
   }
   const readPads=(def,edited)=>def?.pads&&def.pads.length===edited?.pads?.length?{...def,pads:def.pads.map((pad,i)=>readPad(pad,edited.pads[i]))}:def;
+  // Earlier imports did not read the kind of a board's part, nor of a sheet's one from Standard (No BOM) on. One that was
+  // taken away since is stated as "standard" (pcb-edit.js).
+  const readKind=(source,saved)=>source.componentKind&&!Object.hasOwn(saved,"componentKind")?without(source,new Set(["componentKind"])):source;
   function sourceItemProjection(original,saved) {
     if(original.kind==="pad")return sourcePadProjection(original,saved);
     if(saved?.schSource?.spelling)original=WaffleSchPatch.respelled(original,saved);
@@ -323,8 +327,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(out.layer==="Top"&&!Object.hasOwn(saved,"layer"))out=without(out,new Set(["layer"]));
       if(!out.mirror&&saved?.mirror===false)out={...out,mirror:false};
       else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
-      // Earlier imports did not read the kind. One that was taken away since is stated as "standard" (pcb-edit.js).
-      return out.componentKind&&!Object.hasOwn(saved,"componentKind")?without(out,new Set(["componentKind"])):out;
+      return readKind(out,saved);
     }
     // Earlier imports left a pour's own tracks without the pour's net.
     if(original.kind==="track"&&original.sourcePour!=null&&saved?.sourcePour===original.sourcePour&&saved.net===""&&original.net)return {...original,net:""};
@@ -750,7 +753,7 @@ globalThis.WaffleSourceCopy = (() => {
   function assertDefinition(source,target,label) {
     const footprint=sourceFootprint(source?.footprint,target?.footprint);
     const projected=source?.footprint===footprint?source:{...source,footprint},own=d=>({...without(d,definitionFields),symbol:WaffleSchPatch.sourceSymbol(d.symbol)});
-    if(!projected || !target || !equal(own(projected),own(target)))
+    if(!projected || !target || !equal(own(readKind(projected,target)),own(target)))
       throw Error("The library definition for "+label+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
   }
   function projectBody(b, flipped, renamed) {

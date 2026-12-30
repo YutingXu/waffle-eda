@@ -489,13 +489,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         ["OWNERPARTID", part], ...(mode ? [["OWNERPARTDISPLAYMODE", mode]] : []), ...fields.slice(1)
       ]);
 
-      const kindCode = AR.COMPONENT_KIND_TO_CODE[Waffle.componentKind(def)] || (sym.netTie ? 3 : 0);
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
         ...(def.description ? [["COMPONENTDESCRIPTION", String(def.description)]] : []),
         ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", modeCount],
         ["OWNERPARTID", -1], ["CURRENTPARTID", 1], ["SHOWHIDDENFIELDS", "F"], ["SHOWHIDDENPINS", "F"],
-        ...(kindCode ? [["COMPONENTKIND", kindCode]] : []),
+        ...AR.componentKindFields(Waffle.componentKind(def), sym.netTie),
         ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", ref]
       ]);
       counts.components++;

@@ -335,7 +335,6 @@ globalThis.WaffleSchPatch = (() => {
       const modeCount=Math.max(modes.length,activeMode+1,1);
       const hasAlt=modeCount>1,allModes=Array.from({length:modeCount},(_,m)=>m);
       const modeOf=x=>Waffle.itemDisplayMode?Waffle.itemDisplayMode(x):(Number.isInteger(x?.displayMode)&&x.displayMode>=0?x.displayMode:(x?.alt===true?1:x?.alt===false?0:null));
-      const kindCode=R.COMPONENT_KIND_TO_CODE[Waffle.componentKind(def)]||(sym.netTie?3:0);
       const orient=mirror?q:(4-q)%4;
       const ownerIdx=pushRec([
         ["RECORD",1],["LibReference",def.name||"Symbol"],
@@ -345,7 +344,7 @@ globalThis.WaffleSchPatch = (() => {
         ["IndexInSheet",++highestIndex],["OwnerPartId",-1],
         ...at("Location",[item.x,item.y]),["CurrentPartId",gate],["Orientation",orient],
         ...(mirror?[["IsMirrored","T"]]:[]),
-        ...(kindCode?[["ComponentKind",kindCode]]:[]),
+        ...R.componentKindFields(Waffle.componentKind(def),sym.netTie),
         ["LibraryPath","*"],["SourceLibraryName","*"],["SheetPartFileName","*"],["TargetFileName","*"],
         ["UniqueID",uniqueID(item.id+"/comp")],["AreaColor",11599871],["Color",128],["PartIDLocked","F"],
         ["DesignItemId",def.name||"Symbol"]
