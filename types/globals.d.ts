@@ -459,6 +459,10 @@ interface WaffleModelAPI {
   unitOf(item?: {unit?: unknown; part?: unknown} | null): number | null;
   unitCount(def?: {unitCount?: unknown; symbol?: {parts?: number} | null} | null): number | null;
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
+  /** A pad that takes the net of a pin: numbered, and not one of the footprint's own vias. */
+  isPinPad(p: {number?: unknown; thermalVia?: unknown; kind?: unknown}): boolean;
+  /** The nets of a new part from this footprint: none of its pins has one yet. */
+  newPinNets(fp: FootprintDef | null | undefined): Record<string, string>;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
   parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
   /** A document as a detached window holds it when it is not the window's own: its parts' names and its ports. */

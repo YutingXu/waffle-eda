@@ -216,7 +216,7 @@ globalThis.WaffleECO = (() => {
     return m;
   }
   // Footprint-owned vias and thermal vias are excluded while ECO matches numbered pins/pads.
-  function padTable(fp){const m=new Map();for(const p of fp?.pads||[])if(p.number!==""&&p.number!=null&&!p.thermalVia&&p.kind!=="via")groupInto(m,String(p.number),p);return m;}
+  function padTable(fp){const m=new Map();for(const p of fp?.pads||[])if(A.isPinPad(p))groupInto(m,String(p.number),p);return m;}
 
   // ------------------------------------------------------------------ comparison context
   const assignmentCache=new WeakMap();
@@ -1147,9 +1147,7 @@ globalThis.WaffleECO = (() => {
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
       const d=libDef(env,c.def);const fp=A.placedFootprint(envDefs(env),{def:c.def,footprintName:c.footprintName});expect(fp,"Footprint "+c.after+" is not in the library.");
-      // An imported footprint can name the nets of the part that it was read from. The pads that are compared have none yet.
-      const compared=padTable(fp),pinNets=Object.fromEntries((fp.pads||[]).filter(p=>p.net&&compared.has(String(p.number))).map(p=>[p.number,""]));
-      const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets,...(c.footprintName?{footprintName:c.footprintName}:{})});
+      const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:A.newPinNets(fp),...(c.footprintName?{footprintName:c.footprintName}:{})});
       if(c.channel)item.channel=c.channel;
       if(c.channelGroup)item.channelGroup=c.channelGroup;
       if(c.parameters){item.parameters={...c.parameters};env.ownParams.add(item);}
