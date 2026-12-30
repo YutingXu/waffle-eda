@@ -255,7 +255,7 @@ globalThis.WaffleStress = (() => {
           basis: V ? V.source : "no net voltage", resistance: R, tolerance: tol, ratedPower: rated, ratingBasis: basis});
         if (!(R > 0)) r.detail = "Resistance not readable from the value “" + e.value + "”.";
         else if (!V) r.detail = "Voltage across it unknown.";
-        else r.detail = "V = " + r4(V.v) + " V across " + nets.join(" – ") + ", R min " + r4(Rmin) + " Ω (" + r4(tol * 100) + " %), rating " + (rated ?? "—") + " W " + basis + (o.ambient > o.knee ? ", derated at " + o.ambient + " °C" : "");
+        else r.detail = "V = " + r4(V.v) + " V across " + nets.join(" – ") + ", R min " + r4(Rmin) + " Ω (" + r4(tol * 100) + " %), rating " + (rated ?? "—") + " W" + (basis === "rating" ? "" : " " + basis) + (o.ambient > o.knee ? ", derated at " + o.ambient + " °C" : "");
         grade(r, V && !V.exact);
         const vText = param(e.params, "voltage");
         if (vText != null && V) { const vr = parseValue(vText, "V") ?? findUnit(vText, "V"); grade(row(e, kind, "voltage", {unit: "V", applied: r4(V.v), rating: vr, limit: vr, basis: V.source, detail: "Working voltage"}), !V.exact); }
@@ -348,7 +348,8 @@ globalThis.WaffleStress = (() => {
     const page = host.page || (x => ({items: x}));
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
-    return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
+    const counts = a.refs?.length ? Object.fromEntries(Object.keys(rep.counts).map(k => [k, rows.filter(r => r.status === k).length])) : rep.counts;
+    return {variant: rep.variant, counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
       spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
   }
 
