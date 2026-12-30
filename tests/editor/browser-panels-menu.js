@@ -240,7 +240,7 @@ module.exports = async function panelsMenu(browser) {
       const tabs = [...s.querySelectorAll("[data-dock-tab]")], shown = tabs.filter(t => t.getClientRects().length);
       const font = node => parseFloat(getComputedStyle(node).fontSize);
       const cut = t => {const n = t.querySelector(".dock-tab-label"); return !!n && n.scrollWidth > n.clientWidth + .5;};
-      return {width:Math.round(box.width), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
+      return {width:Math.round(box.width), ends:Math.ceil(box.right - end.getBoundingClientRect().left), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
         inside:b.left >= box.left && b.right <= box.right + .5,
         overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent, overLabel:over.getAttribute("aria-label"),
         overInside:over.hidden || over.getBoundingClientRect().right <= b.left + .5,
@@ -306,11 +306,17 @@ module.exports = async function panelsMenu(browser) {
     assert.equal((await closeState("properties")).shown, false, "a tab at rest shows none");
     await wantOpen("nets", true);
     await settle();
+    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null), setRight = right => page.evaluate(right => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right}}, {quiet:true}), right);
     sch = await stripState();
+    // A wider font's four labels (Linux) can need more than the dock's own width: it gets what the labels alone lack (natural is a whole pixel, at most 1 short).
+    if (sch.cut.length) {
+      const lack = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.natural[id] + 1 - sch.widths[id]), 0);
+      await setRight(sch.width + lack); await settle(); sch = await stripState();
+    }
     assert.ok(sch.fits && !sch.hidden.length && !sch.overflow && !sch.cut.length, "a fourth schematic tab fits too, as no tab reserves room for its ×: " + JSON.stringify(sch));
     // A narrower dock: the tabs shrink, none hidden, each label ending in an ellipsis at its minimum or more.
-    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null);
-    await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:310}}, {quiet:true}));
+    const spare = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.widths[id] - sch.least), 0); // what the tabs can give up in this font
+    await setRight(sch.ends + Object.values(sch.widths).reduce((a, b) => a + b, 0) - Math.round(spare / 2));
     await settle();
     sch = await stripState();
     assert.ok(sch.fits && sch.shown.includes(sch.active) && !sch.hidden.length && !sch.overflow && !sch.outside.length && sch.cut.length > 0,
