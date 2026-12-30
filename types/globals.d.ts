@@ -382,6 +382,8 @@ interface WaffleModelAPI {
   readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   isCoordinate(value: unknown): boolean;
+  /** Throws reason, with a hint for a caller of the MCP server. The Error keeps reason and help for the agent in the app. */
+  refuse(reason: string, hint?: string, help?: "documents" | "objects" | "rules" | "lock"): never;
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;

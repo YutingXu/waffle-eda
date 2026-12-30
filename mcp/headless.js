@@ -227,9 +227,9 @@ globalThis.WaffleHeadless = (() => {
       if (id == null) d = kind === "pcb" ? Waffle.boardSelection(p, {}).board : p.documents.find(x => x.kind === kind) || p.documents[0];
       else d = Waffle.findDocument(p, id, kind) || (kind && Waffle.findDocument(p, id));
     } catch (e) { fail(arg + ": " + e.message); }
-    if (!d) fail(id != null ? arg + ": The project has no document " + id + ". list_documents lists the documents with their IDs." :
-      "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
-    if (kind && d.kind !== kind) fail((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
+    if (!d && id != null) Waffle.refuse(arg + ": The project has no document " + id + ".", "list_documents lists the documents with their IDs.", "documents");
+    if (!d) fail("The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
+    if (kind && d.kind !== kind) Waffle.refuse((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ".", "list_documents lists the documents with their kinds.", "documents");
     return d;
   }
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
@@ -266,7 +266,8 @@ globalThis.WaffleHeadless = (() => {
   // Ends an operation whose edit was refused. Code that is still to load is asked for: board_runner.py loads it and sends the
   // same operation again.
   function refuse({code, reason, items, needs}) {
-    throw Object.assign(Error(code === "locked" ? Waffle.locks.headlessMessage(items) : reason), needs && {followModules: followModules(needs)},
+    if (code === "locked") throw Object.assign(Error(Waffle.locks.headlessMessage(items)), {reason: Waffle.locks.named(items) + ".", help: "lock"}); // as Waffle.refuse
+    throw Object.assign(Error(reason), needs && {followModules: followModules(needs)},
       code === "revision" && {released: edit.was || edit.start || S.base});
   }
   function mutable() {
@@ -346,8 +347,8 @@ globalThis.WaffleHeadless = (() => {
     return {name: p.name, documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
   }
-  // The refusal of an edit to a released design. automation.py raises it, whichever operation returns it.
-  const readOnly = p => ({read_only_revision: WaffleRevisionRecord.message(p) + " Use run_command new_revision."});
+  // The refusal of an edit to a released design (reason: as Waffle.refuse). automation.py raises it, whichever operation returns it.
+  const readOnly = (p, reason = WaffleRevisionRecord.message(p)) => ({read_only_revision: reason + " Use run_command new_revision.", reason});
   function info() {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
@@ -485,7 +486,7 @@ globalThis.WaffleHeadless = (() => {
       const known = new Set([...Object.keys(WaffleRules.types), ...WaffleRules.ALL_CHECK_TYPES, "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
         ...(rules.list || []).flatMap(r => [r.id, r.name])].map(s => String(s).toLowerCase()));
       const bad = filter.filter(s => !isAntennaRule(s) && !known.has(String(s).toLowerCase()));
-      if (bad.length) fail("rules has no rule type, rule name or rule ID " + bad.join(", ") + ". list_rules lists the board's rules with their names, IDs and types.");
+      if (bad.length) Waffle.refuse("rules has no rule type, rule name or rule ID " + bad.join(", ") + ".", "list_rules lists the board's rules with their names, IDs and types.", "rules");
     }
     const {doc, out, rows, diagnostics, unassessed, waived, open} = drcFindings(a, p), byCheck = {};
     for (const v of open) byCheck[v.type] = (byCheck[v.type] || 0) + 1;
@@ -1177,6 +1178,8 @@ globalThis.WaffleHeadless = (() => {
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
+    const on = a.nets && need("WaffleStackup", "packages/pcb-stackup/stackup.js").boardNets(doc), missing = (a.nets || []).filter(n => !on.has(n)), said = "nets: " + doc.name + " has no net " + missing.join(", ") + ".";
+    if (missing.length && missing.length === a.nets.length) Waffle.refuse(said, "list_nets lists the nets.", "objects");
     if (a.components) scope.components = a.components.map(c => Waffle.findPart(doc, c).id);
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
@@ -1190,7 +1193,7 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, strategy: strategy.id, engine, quality: r.quality ? {bends_per_connection: round(r.quality.bendsPerConnection), oct45: round(r.quality.oct45), acute: r.quality.acute} : undefined,
       routed: r.routed, connections: r.total, length: round(r.length), ...counts,
       failures: (r.failures || []).slice(0, 50).map(f => ({net: f.net, from: f.fromLabel, to: f.toLabel, reason: f.reason})),
-      unrouted: (r.failures || []).length, passes: r.passes, notes: r.notes || [], ms: Math.round(r.ms || 0)};
+      unrouted: (r.failures || []).length, passes: r.passes, notes: [...(missing.length ? [said] : []), ...(r.notes || [])], ms: Math.round(r.ms || 0)};
   }
   function fanout(a) {
     const F = need("WaffleFanout", "packages/pcb-autorouter/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);

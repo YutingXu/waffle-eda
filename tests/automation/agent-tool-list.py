@@ -4,7 +4,8 @@
 1. The generated file is current, has the agreed names and modes, and names no tool or argument the agent lacks.
 2. Both check arguments alike, and the app's refusal says what is accepted.
 3. Every tool with an engine call runs through it on a real project, as the server's own tool does.
-4. A renamed tool answers to its old name in every way in.
+4. A refusal of the engine names only what the agent has.
+5. A renamed tool answers to its old name in every way in.
 
 Run: python3 -B tests/automation/agent-tool-list.py
 """
@@ -21,7 +22,7 @@ sys.path[:0] = [str(ROOT / "mcp"), str(ROOT / "tests/support")]
 sys.dont_write_bytecode = True
 from agent_tool_list import OLD_COMMANDS, OLD_NAMES, SERVER_ONLY, agent_tools, engine_modules  # noqa: E402
 from automation import ToolError, validate  # noqa: E402
-from board_runner import MODULES, safe_which  # noqa: E402
+from board_runner import MODULES, resolve, safe_which  # noqa: E402
 from commands import COMMANDS  # noqa: E402
 from native_sample import make_sample  # noqa: E402
 from server import Server  # noqa: E402
@@ -31,6 +32,13 @@ READS = {"get_context", "find_objects", "inspect_part", "inspect_net", "find_par
          "datasheet_read_text", "datasheet_read_table", "datasheet_snip_image", "render_artifact"}
 CHANGES = {"move_parts", "set_values", "delete_objects", "route_connection", "autoroute_nets", "place_part", "connect_pins", "update_board",
            "pour_copper", "stitch_vias", "undo_step"}
+OLD = {"query": "find_objects", "inspect_component": "inspect_part", "render": "show_picture", "move_component": "move_parts", "delete_items": "delete_objects",
+       "autoroute": "autoroute_nets", "connect": "connect_pins", "update_pcb": "update_board", "pour_polygons": "pour_copper", "thermal_map": "thermal_analyze"}
+OLD_IN_RUN_COMMAND = {"edit_components": "set_values", "via_fence": "stitch_vias"}
+
+
+def node(script):
+    return json.loads(subprocess.run([safe_which("node"), "-"], input=script, encoding="utf-8", check=True, capture_output=True, timeout=60).stdout)
 
 
 def app(calls):
@@ -40,10 +48,29 @@ def app(calls):
         process.stdout.write(JSON.stringify({lists: Object.fromEntries(["read", "review", "write"].map(m => [m, A.list(m)])),
           answers: calls.map(([name, args, mode]) => { const refusal = A.check(name, args, mode); return [refusal, refusal ? null : A.request(name, args, "revision")]; }),
           step: A.changed({id: "s1", title: "Move R2", documents: ["b"], ops: [{}, {}]}, {problems: {introduced: [], resolved: [], open: 0}}),
-          empty: A.changed({id: "s1", title: "", documents: [], ops: []}), large: A.changed({id: "s1", title: "", documents: [], ops: Array(A.MAX_OPS + 1)}),
-          reasons: [A.refused("locked_object", "R2"), A.refused(Object.assign(Error("R2 is locked."), {code: "tool_failed"})), A.refused("Rev A is released.")]}));
+          empty: A.changed({id: "s1", title: "", documents: [], ops: []}), large: A.changed({id: "s1", title: "", documents: [], ops: [{}]}, {before: A.MAX_OPS}),
+          looks: [["update_board", {dry_run: true}], ["update_board", {dry_run: false}], ["stitch_vias", {action: "status"}], ["stitch_vias", {action: "remove"}], ["move_parts", {}]].map(c => A.looks(...c)),
+          reasons: [A.refused("locked_object", "R2"), A.refused(Object.assign(Error("R2 is locked."), {code: "tool_failed"})), A.refused({read_only_revision: "Rev A is released. Use run_command new_revision.", reason: "Rev A is released"})]}));
     """ % (json.dumps(str(ROOT / "app/packages/ai-assistant/agent-tools.js")), json.dumps(calls))
-    return json.loads(subprocess.run([safe_which("node"), "-"], input=script, encoding="utf-8", check=True, capture_output=True, timeout=30).stdout)
+    return node(script)
+
+
+def engine_refusals(calls, project):
+    """What the app tells the agent when the engine refuses calls [name, args] on a project: [reason or None]."""
+    files = [str(path) for _, path in resolve(("headless", "core", *engine_modules())) if path.suffix == ".js"]
+    return node("""
+        for (const file of %s) require(file);
+        require(%s);
+        const A = globalThis.WaffleAgentTools, H = (op, args, body) => globalThis.WaffleHeadless(JSON.stringify({op, args}), body);
+        H("load", {digest: "saved"}, %s);
+        process.stdout.write(JSON.stringify(%s.map(([name, args]) => {
+          const {op, args: given} = A.request(name, args, "revision");
+          try {
+            const head = JSON.parse(H(op, given).split("\\n")[0]);
+            return head.read_only_revision ? A.refused(head).reason : null;
+          } catch (error) { return A.refused(error).reason; }
+        })));
+    """ % (json.dumps(files), json.dumps(str(ROOT / "app/packages/ai-assistant/agent-tools.js")), json.dumps(project), json.dumps(calls)))
 
 
 def wrong(schema, args):
@@ -90,6 +117,11 @@ class AgentToolList(unittest.TestCase):
             "stitch_vias": {"document_id": b, "action": "status"}, "inspect_part": {"component_id": cls.part["ref"], "document_id": b}, "inspect_net": {"net": "GND"},
         }
 
+    def not_the_agents(self, text):
+        """The words of a text that name a tool the agent lacks, an old name or something of the server's files."""
+        names = {*(t["name"] for t in self.server.tool_list()), *COMMANDS, *OLD, *OLD_IN_RUN_COMMAND} - set(self.tools)
+        return set(re.findall(r"[\w-]+", text)) & ({n for n in names if "_" in n} | {"run_command", "include_locked", "allow-write", "proposal"})
+
     def test_the_generated_list_is_the_servers(self):
         run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/agent-tool-list.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -98,12 +130,9 @@ class AgentToolList(unittest.TestCase):
         for mode in ("review", "write"):
             self.assertEqual({t["name"] for t in lists[mode]}, READS | CHANGES)
         self.assertEqual(set(engine_modules()) - set(MODULES) - {"butter", "butter-query"}, set())  # those two are the server's name for a feature's files
-        # The words of the list name no tool the agent lacks, no old name and nothing of the server's files.
         served = {t["name"] for t in self.server.tool_list()}
-        hidden = {name for name in {*served, *COMMANDS, *OLD_NAMES, *OLD_COMMANDS} - set(self.tools) if "_" in name} | {"include_locked", "allow-write", "proposal"}
         for tool in lists["write"]:
-            words = set(re.findall(r"[\w-]+", json.dumps(tool, ensure_ascii=False)))
-            self.assertEqual(words & hidden, set(), tool["name"])
+            self.assertEqual(self.not_the_agents(json.dumps(tool, ensure_ascii=False)), set(), tool["name"])
             self.assertEqual(set(tool["inputSchema"]["properties"]) & SERVER_ONLY, set(), tool["name"])
             if tool["name"] in served:
                 shown = next(t for t in self.server.tool_list() if t["name"] == tool["name"])
@@ -147,15 +176,53 @@ class AgentToolList(unittest.TestCase):
         self.assertEqual(said["step"], {"step": {"id": "s1", "title": "Move R2", "documents": ["b"], "ops": 2}, "problems": {"introduced": [], "resolved": [], "open": 0}})
         self.assertTrue(said["empty"]["refused"] and said["large"]["refused"])
         self.assertIn("5000", said["large"]["reason"])
+        self.assertEqual(said["looks"], [True, False, True, False, False])
         self.assertEqual([set(r) for r in said["reasons"]], [{"refused", "reason"}] * 3)
-        self.assertEqual([r["reason"].split(".")[0] for r in said["reasons"]], ["R2 is locked", "R2 is locked", "Rev A is released"])
+        self.assertEqual([r["reason"] for r in said["reasons"]], ["R2 is locked. Only the user can unlock it.", "R2 is locked.", "Rev A is released"])
+
+    def test_a_refusal_of_the_engine_names_only_what_the_agent_has(self):
+        design = json.loads(self.server.saved_bytes(require=True))
+        items = {i["id"]: i for d in design["documents"] for i in d["items"]}
+        items[self.part["id"]]["locked"] = True
+        ref, b = self.part["ref"], self.board
+        wrong_id = {"document_id": "nowhere"}
+        calls = [  # (call, what the reason says)
+            (("move_parts", {"document_id": b, "component": ref, "dx": 1}), "Only the user can unlock"), (("delete_objects", {"document_id": b, "designators": [ref]}), "Only the user can unlock"),
+            (("set_values", {"document_id": b, "changes": [{"designator": ref, "layer": "Bottom"}]}), "Only the user can unlock"),
+            (("run_drc", wrong_id), "get_context"), (("autoroute_nets", wrong_id), "get_context"), (("stitch_vias", {**wrong_id, "action": "status"}), "get_context"),
+            (("run_drc", {"document_id": self.sheet}), "get_context"), (("run_drc", {"document_id": b, "rules": ["nothing"]}), "Without rules"),
+            (("set_values", {"document_id": b, "changes": [{"component_id": "nothing", "value": "1"}]}), "find_objects"),
+            (("stitch_vias", {"document_id": b, "action": "place", "kind": "path", "ids": ["nothing"]}), "find_objects"),
+            (("stress_check", {"refs": ["R999"]}), "find_objects"), (("autoroute_nets", {"document_id": b, "nets": ["NOWHERE"]}), "NOWHERE"),
+            (("place_part", {"match": {"mpn": "NOTHING-1"}, "x": 10, "y": 10}), "NOTHING-1"),
+            (("move_parts", {"document_id": b, "moves": [{"component": self.other["ref"], "dx": 1}], "dx": 5, "rotation": 90}), "dx, rotation"),
+        ]
+        answers = app([[*call, "write"] for call, _ in calls])["answers"]
+        for (call, says), (refusal, _), reason in zip(calls, answers, engine_refusals([call for call, _ in calls], json.dumps(design))):
+            with self.subTest(call=call):
+                self.assertIsNone(refusal)
+                self.assertIn(says, reason or "")
+                self.assertEqual(self.not_the_agents(reason), set(), reason)
 
     def operations(self, result):
         return json.loads(Path(result["proposal_file"]).read_text(encoding="utf-8"))["ops"]
 
     def test_an_old_name_reaches_the_same_tool(self):
         call = self.server.call
-        self.assertEqual(set(OLD_NAMES) & {t["name"] for t in self.server.tool_list()}, set())
+        self.assertEqual((OLD_NAMES, OLD_COMMANDS), (OLD, OLD_IN_RUN_COMMAND))
+        served = {t["name"] for t in self.server.tool_list()}
+        self.assertEqual((set(OLD) & served, set(OLD.values()) - served, set(OLD_IN_RUN_COMMAND.values()) - set(COMMANDS)), (set(), set(), set()))
+        for old in OLD:
+            with self.assertRaises(ToolError) as refusal:
+                call(old, {"no_such_argument": 1})
+            self.assertEqual(refusal.exception.code, "invalid_arguments", old)
+        for old, new in OLD_IN_RUN_COMMAND.items():
+            with self.assertRaisesRegex(ToolError, "^args requires "):
+                call("run_command", {"command": old, "args": {"no_such_argument": 1}})
+            with self.assertRaisesRegex(ValueError, 'is a command, not a tool: .*"command": "%s"' % new):
+                call("pipeline", {"steps": [{"tool": old, "args": {}}]})
+        with self.assertRaisesRegex(ValueError, "move_parts is a tool, not a command"):
+            call("run_command", {"command": "move_component"})
         for old, new, args in (("inspect_component", "inspect_part", self.calls["inspect_part"]), ("query", "find_objects", self.calls["find_objects"]),
                                ("update_pcb", "update_board", self.calls["update_board"])):
             said = [{k: v for k, v in call(name, args).items() if k != "visited"} for name in (old, new)]  # a second search reads less

@@ -129,6 +129,8 @@ READS = {"find_objects": ("action", "saved_query_id", "context", "count_only", "
 CHANGES = {"move_parts": (), "set_values": ("include_locked", "split_wire"), "delete_objects": ("expect_count",), "route_connection": (),
            "autoroute_nets": ("strategy", "engine"), "place_part": ("link", "ref_at", "value_at"), "connect_pins": ("power_style",),
            "update_board": ("rooms", "failed_only"), "pour_copper": (), "stitch_vias": ("expect_count", "stale_only")}
+# Where a changing tool only looks: the arguments that say so.
+LOOKS = {"update_board": {"dry_run": True}, "stitch_vias": {"action": "status"}}
 # Inside set_values.changes: place and turn are move_parts, and the text places need the canvas.
 UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "refAt", "valueAt")
 
@@ -238,7 +240,7 @@ def _agent_schema(name, props, required, hidden):
 
 
 def agent_tools():
-    """The agent's tools: [{name, mode, description, schema, needs?, engine?}]. engine is the call of headless.js: its op, its
+    """The agent's tools: [{name, mode, description, schema, needs?, looks?, engine?}]. engine is the call of headless.js: its op, its
     modules (names of board_runner.MODULES), and how the arguments go in: set (fixed fields), under (the field that takes
     the arguments) and names (an argument by the name the engine has for it)."""
     import butter_commands
@@ -280,7 +282,7 @@ def agent_tools():
 def _row(name, mode, about, schema, published, engine):
     description, shown = published(about, schema)
     needs = {k: v for k, v in schema.items() if k not in shown}
-    return {"name": name, "mode": mode, "description": description, "schema": shown, **({"needs": needs} if needs else {}), **({"engine": engine} if engine else {})}
+    return {"name": name, "mode": mode, "description": description, "schema": shown, **({"needs": needs} if needs else {}), **({"looks": LOOKS[name]} if name in LOOKS else {}), **({"engine": engine} if engine else {})}
 
 
 def engine_modules():

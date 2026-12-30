@@ -8,7 +8,7 @@ if (typeof require === "function") {
   if (!globalThis.WaffleAgentToolList) require("./agent-tool-list.js");
 }
 globalThis.WaffleAgentTools = (() => {
-  const G = globalThis, MAX_OPS = 5000; // changes in one draft
+  const G = globalThis, MAX_OPS = 5000; // changes in one draft, all its steps together
   const tools = new Map(G.WaffleAgentToolList.map(tool => [tool.name, tool]));
   // One sentence for each reason a tool is refused. {name} is what it is about: an object, a tool or a step.
   const t = G.WaffleI18n.define({
@@ -27,12 +27,18 @@ globalThis.WaffleAgentTools = (() => {
     "agentTools.unknownTool": "There is no tool {name}.",
     "agentTools.noStep": "The draft has no step {name}.",
     "agentTools.nothing": "This changes nothing.",
-    "agentTools.tooMany": "This makes more than {count} changes. Do it in smaller parts.",
+    "agentTools.tooMany": "With this, your draft has more than {count} changes. Change less, or take back a step.",
     "agentTools.tooLarge": "The answer is too large. Ask for less, such as a smaller region.",
     "agentTools.tooOften": "This was asked for too often in one answer.",
     "agentTools.stopped": "The user stopped this.",
-    "agentTools.failed": "The tool failed and changed nothing."
+    "agentTools.failed": "The tool failed and changed nothing.",
+    "agentTools.findDocuments": "get_context lists the boards and sheets with their IDs.",
+    "agentTools.findObjects": "find_objects finds objects by name and gives their IDs.",
+    "agentTools.allRules": "Without rules, run_drc checks them all and names them.",
+    "agentTools.unlock": "Only the user can unlock an object."
   });
+  // What helps after a refusal of the engine, by the help it names (Waffle.refuse). Its own hint is for the tools of the MCP server.
+  const HELP = {documents: () => t("agentTools.findDocuments"), objects: () => t("agentTools.findObjects"), rules: () => t("agentTools.allRules"), lock: () => t("agentTools.unlock")};
   // By the code that the bridge, the draft and the engine give.
   const REASONS = {
     read_mode: () => t("agentTools.readMode"), mirror: () => t("agentTools.mirror"), folder: () => t("agentTools.folder"), imported: () => t("agentTools.imported"),
@@ -47,10 +53,12 @@ globalThis.WaffleAgentTools = (() => {
   const list = mode => [...tools.values()].filter(tool => allowed(tool.name, mode)).map(({name, description, schema}) => ({name, description, inputSchema: schema}));
   const allowed = (name, mode) => tools.get(name)?.mode === "read" || tools.has(name) && (mode === "review" || mode === "write");
 
-  /** A refusal. why is a code of REASONS (name: what it is about), or the sentence of another owner, as text or as an error. */
+  /** A refusal. why is a code of REASONS (name: what it is about), or the refusal of another owner: a sentence, an error, or
+   *  the engine's answer to a change of a released design. An error that crossed a worker keeps its message, reason and help. */
   function refused(why, name = "") {
-    const known = typeof why === "string" && Object.hasOwn(REASONS, why);
-    return {refused: true, reason: known ? REASONS[why](name) : String(why?.message ?? why ?? "") || t("agentTools.failed")};
+    if (typeof why === "string" && Object.hasOwn(REASONS, why)) return {refused: true, reason: REASONS[why](name)};
+    const said = typeof why === "string" ? why : why?.reason || why?.read_only_revision || why?.message || t("agentTools.failed");
+    return {refused: true, reason: [said, HELP[why?.help]?.()].filter(Boolean).join(" ")};
   }
 
   /** Null where the call may run, else its refusal. A wrong argument is answered with what the tool takes. */
@@ -74,13 +82,20 @@ globalThis.WaffleAgentTools = (() => {
     return {op: engine.op, args: {...engine.set, ...query, ...(engine.under ? {[engine.under]: given} : given)}, modules: engine.modules};
   }
 
+  /** True where a call of a changing tool only looks (a dry run, a status): it makes no step, and what the engine answers is
+   *  the answer, as a reading tool's. */
+  function looks(name, args) {
+    const row = tools.get(name).looks;
+    return !!row && Object.entries(row).every(([key, value]) => args[key] === value);
+  }
+
   /** The answer of a changing tool. step: {id, title, documents, ops}, ops being its proposal operations. notes: sentences.
-   *  problems: {introduced, resolved, open}. */
-  function changed(step, {notes = [], problems} = {}) {
-    if (!step.ops.length) return refused("nothing");
-    if (step.ops.length > MAX_OPS) return refused("too_many_changes");
+   *  problems: {introduced, resolved, open}. before: how many operations the draft had. */
+  function changed(step, {notes = [], problems, before = 0} = {}) {
+    if (!step.ops.length) return refused([t("agentTools.nothing"), ...notes].join(" "));
+    if (before + step.ops.length > MAX_OPS) return refused("too_many_changes");
     return {step: {id: step.id, title: step.title, documents: [...step.documents], ops: step.ops.length}, ...(notes.length ? {notes} : {}), ...(problems ? {problems} : {})};
   }
 
-  return Object.freeze({MAX_OPS, list, allowed, check, request, changed, refused});
+  return Object.freeze({MAX_OPS, list, allowed, looks, check, request, changed, refused});
 })();

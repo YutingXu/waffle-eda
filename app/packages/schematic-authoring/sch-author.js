@@ -350,9 +350,11 @@ globalThis.WaffleSchAuthor = (() => {
   // Moves the part a.component to its place, or each of a.moves ({component, x, y, dx, dy, rotation}): all of them, or none.
   function moveComponent(p, a) {
     const sheet = a.board != null && A.findDocument(p, a.board)?.kind === "schematic", doc = documentOf(p, a.board, sheet ? "schematic" : "pcb"), poses = new Map();
-    for (const m of a.moves || [a]) {
-      const part = A.findPart(doc, m.component ?? fail("Name the component (designator or ID)."));
-      if (part.locked) fail(part.ref + " is locked.");
+    const beside = a.moves ? ["component", "x", "y", "dx", "dy", "rotation"].filter(k => a[k] != null) : [];
+    if (beside.length) fail("moves takes no " + beside.join(", ") + " beside it. Give each part its own entry in moves, with its own place.");
+    for (const [n, m] of (a.moves || [a]).entries()) {
+      const part = A.findPart(doc, m.component ?? fail("Name the component (designator or ID)."), (a.moves ? "moves[" + n + "]." : "") + "component" + (a.board != null ? " (in document_id)" : ""));
+      if (part.locked) A.refuse(part.ref + " is locked.", "", "lock");
       if (poses.has(part)) fail(part.ref + " is listed twice.");
       const x = num(m.x) ? m.x : part.x + (num(m.dx) ? m.dx : 0), y = num(m.y) ? m.y : part.y + (num(m.dy) ? m.dy : 0);
       if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
@@ -382,7 +384,7 @@ globalThis.WaffleSchAuthor = (() => {
       for (const h of hits) ids.add(h.id);
     }
     const found = new Set();
-    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
+    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) A.refuse((i.ref || i.kind) + " is locked.", "Unlock it first.", "lock"); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
     const defs = defsOf(p), row = (d, i) => ({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
@@ -390,7 +392,7 @@ globalThis.WaffleSchAuthor = (() => {
       const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
-      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
+      if (own) A.refuse(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel.", "To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
       removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }

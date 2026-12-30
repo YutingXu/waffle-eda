@@ -238,7 +238,6 @@ signals	C6.bound	action mode	# refuses the enum value get, which the declaration
 signals	C6.crash-full	-	# an internal error reaches the caller
 stackup_propose	C6.bound	layers	# refuses the optional argument alone without naming the argument
 suggest_route	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
-update_board	C6.bound	scope	# refuses the optional argument alone without naming the argument
 update_board	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 update_parts_from_library	C7.id	def_id	# does not name the argument def_id
 validate_library_def	C7.id	def_id	# does not name the argument def_id

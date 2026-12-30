@@ -339,7 +339,7 @@ globalThis.WaffleStress = (() => {
         if (!byRef.has(ur)) byRef.set(ur, i);
       }
       const hit = x => byId.get(x) || byRef.get(up(x)), bad = a.refs.filter(x => !hit(x));
-      if (bad.length) throw Error("refs has no part " + bad.join(", ") + " in the project (by designator or ID). list_components lists the components with their designators.");
+      if (bad.length) globalThis.Waffle.refuse("refs has no part " + bad.join(", ") + " in the project (by designator or ID).", "list_components lists the components with their designators.", "objects");
       const s = new Set(a.refs.map(x => up(hit(x).ref)));
       rows = rows.filter(r => s.has(up(r.ref)));
     }
@@ -349,7 +349,7 @@ globalThis.WaffleStress = (() => {
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
     return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
-      spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
+      spice: "SPICE operating points come from the SPICE extension in the editor; give their net voltages here to use one.", ...page(items, a)};
   }
 
   // ------------------------------------------------------------------ dialog

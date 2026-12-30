@@ -85,7 +85,6 @@ REPORT_PAGE = {"type": "object", "additionalProperties": False, "required": ["ki
                    "status lists only those references. limit defaults to 100. In an output job, each translationReports entry has its own page."}
 SNAP = {"type": "boolean", "description": "true snaps to the sheet grid even when the sheet's snap is off; false keeps exact mm. Default: follow the sheet."}
 NUMBER = {"type": "number"}
-COORD = {"type": "number", "minimum": -10000, "maximum": 10000}
 NAMES = {"type": "array", "items": STRING, "minItems": 1, "maxItems": 5000, "uniqueItems": True}
 POINT = {"type": "object", "additionalProperties": False, "properties": {
     "component": {"type": "string", "maxLength": 256, "description": "Component ID or designator."},
@@ -1257,12 +1256,13 @@ class Automation:
                                      "action": {"enum": ["keep", "remove"]}}, "required": ["target", "stamp"]}},
                   failed_only=BOOL, **page, **author), (), "edit")
         place = dict(component={"type": "string", "minLength": 1, "maxLength": 256, "description": "Designator or ID."},
-                     **{k: dict(COORD, description=v) for k, v in (("x", "mm. x and y, or dx and dy."), ("y", "mm"), ("dx", "mm to the right"), ("dy", "mm down"))},
-                     rotation={"type": "number", "minimum": -360, "maximum": 360, "description": "Degrees. On a sheet, a multiple of 90."})
+                     **{k: dict(NUMBER, description=v) for k, v in (("x", "mm. x and y, or dx and dy."), ("y", "mm"), ("dx", "mm to the right"), ("dy", "mm down"))},
+                     rotation=dict(NUMBER, description="Degrees. On a sheet, a multiple of 90."))
+        to = [k for k in place if k != "component"]
         tool("move_parts", ABOUT["move_parts"] + UNTRUSTED_NOTE,
              dict(place, document_id=dict(DOC, description="Board or sheet, by ID or name. Defaults to the first PCB layout."),
-                  moves={"type": "array", "minItems": 1, "maxItems": 500, "description": "Several parts, each with its own place, instead of component.",
-                         "items": object_schema(place, ["component"])}, **author), [needs("component", "moves", only=True)], "edit")
+                  moves={"type": "array", "minItems": 1, "maxItems": 500, "description": "Several parts, each with its own place, instead of component and its place.",
+                         "items": object_schema(place, ["component", needs(*to)])}, **author), [needs(*[("component", k) for k in to], "moves")], "edit")
         tool("delete_objects", ABOUT["delete_objects"] + " "
              "Mode plan lists what would be removed without writing anything." + UNTRUSTED_NOTE,
              dict(document_id={"type": "string", "maxLength": 256, "description": "Document ID or name. Defaults to every document."},

@@ -19,7 +19,7 @@ scripts/headless-inventory.py and docs/headless-parity.md.
 """
 import re
 
-from agent_tool_list import ABOUT
+from agent_tool_list import ABOUT, OLD_COMMANDS, current
 from automation import REPORT_PAGE, needs, object_schema, published, release_overrides
 from board_runner import MODULES, APP
 
@@ -373,7 +373,7 @@ COMMANDS = {
                           action={"enum": ["place", "regenerate", "remove", "status"]}, kind={"enum": ["path", "edge", "area", "return"]},
                           name=S(200), net=S(description="Stitch net (default: the ground net)."), source=FENCE_SOURCE, params=FENCE_PARAMS,
                           fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL),
-                     ["action", needs(*[({"action": "place", "kind": "path"}, *k) for k in (("ids",), ("where", "document_id"), ("source",))], {"action": "place", "kind": ["edge", "area", "return"]},
+                     ["action", needs(*[({"action": "place", "kind": "path"}, *k) for k in (("where", "document_id"), ("ids",), ("source",))], {"action": "place", "kind": ["edge", "area", "return"]},
                                       {"action": ["regenerate", "remove", "status"]})], group="vias and shielding"),
     "place_designators": cmd("Auto-place component designators on the silkscreen (all, or the given components).", "edit", ("designator-plan",), SEL, group="place and edit items"),
     "length_tune": cmd("Tune short members of matched-length groups automatically; with phase, static phase matching of pairs.", "edit", ("length",),
@@ -976,9 +976,10 @@ def tool_named(automation, tool, a):
         if not isinstance(name, str) or name in COMMANDS or name in ALIASES:
             return
         tools = tools or set(automation.tools) | {t["name"] for t in automation.server.tool_list()}
-        if name in tools:
-            use = "give it as the step's tool." if inside and name in STEP_TOOLS else "call it directly."
-            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, name, use))
+        now = current(name)
+        if now in tools:
+            use = "give it as the step's tool." if inside and now in STEP_TOOLS else "call it directly."
+            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, now, use))
     if tool == "run_command":
         named(a.get("command"), "command", False)
         return
@@ -987,8 +988,8 @@ def tool_named(automation, tool, a):
         args = step.get("args") if isinstance(step, dict) else None
         if name == "run_command" and isinstance(args, dict):
             named(args.get("command"), "steps[%d].args.command" % i, True)
-        elif isinstance(name, str) and name not in STEP_TOOLS and (name in COMMANDS or name in ALIASES):
-            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
+        elif isinstance(name, str) and name not in STEP_TOOLS and ((now := current(name, OLD_COMMANDS)) in COMMANDS or now in ALIASES):
+            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, now))
 
 
 # Commands that read or store revision chunks, which a folder project loads on demand (automation.revision_store),

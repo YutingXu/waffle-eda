@@ -103,9 +103,9 @@ globalThis.WaffleCommandsHeadless = (() => {
     kind ||= implied?.kind;
     if (a.document_id != null) {
       const d = A().findDocument(p, a.document_id, kind) || (kind && A().findDocument(p, a.document_id)) ||
-        fail("document_id: The project has no document " + a.document_id + ". list_documents lists the documents with their IDs.");
-      if (kind && d.kind !== kind) fail("document_id " + JSON.stringify(a.document_id) + (a.document_id !== d.name ? " (" + d.name + ")" : "") + " is a " + named(d.kind) + "; " +
-        (implied ? implied.by + " goes on a " : "this command takes a ") + named(kind) + ". list_documents lists the documents with their IDs.");
+        A().refuse("document_id: The project has no document " + a.document_id + ".", "list_documents lists the documents with their IDs.", "documents");
+      if (kind && d.kind !== kind) A().refuse("document_id " + JSON.stringify(a.document_id) + (a.document_id !== d.name ? " (" + d.name + ")" : "") + " is a " + named(d.kind) + "; " +
+        (implied ? implied.by + " goes on a " : "this command takes a ") + named(kind) + ".", "list_documents lists the documents with their IDs.", "documents");
       return d;
     }
     const ids = [typeof a.id === "string" ? a.id : null, ...(a.ids || [])].filter(id => id != null), refs = a.designators || [];
@@ -119,8 +119,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     const held = p.documents.filter(holds), what = [["id", a.id], ["ids", a.ids], ["designators", refs]].filter(([, v]) => v?.length)
       .map(([k, v]) => k + " " + [].concat(v).join(", ")).join(" and ");
     if (held.length === 1) return held[0];
-    fail((held.length ? "More than one document holds " + what + " (" + held.map(d => d.name).join(", ") + ")" : "No one document holds " + what) +
-      ". Give document_id; list_documents lists the documents.");
+    A().refuse((held.length ? "More than one document holds " + what + " (" + held.map(d => d.name).join(", ") + ")" : "No one document holds " + what) +
+      ". Give document_id;", "list_documents lists the documents.", "documents");
   }
   // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
   let active = null;
@@ -134,6 +134,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     active.resolved.push(hit);
     return hit.ids;
   }
+  // Refuses an unknown ID: with what it is instead, else with where IDs are listed.
+  const unknown = (reason, instead, hint) => instead ? fail(reason + " " + instead) : A().refuse(reason, hint, "objects");
   // The explicit selection: ids and designators, all of which must exist, or one where query.
   // idsArg: the argument the ids came in, which a refusal names.
   function targets(doc, a, {required = true, min = 1, idsArg = "ids"} = {}) {
@@ -150,13 +152,13 @@ globalThis.WaffleCommandsHeadless = (() => {
       return byRef;
     };
     for (const id of a.ids || []) {
-      if (!byId.has(id)) fail(idsArg + ": Document " + doc.name + " has no object with ID " + id + "." + (partsByRef().has(String(id).toUpperCase()) ?
-        " " + id + " is a designator: pass it in designators." : " list_items lists the objects with their IDs."));
+      if (!byId.has(id)) unknown(idsArg + ": Document " + doc.name + " has no object with ID " + id + ".",
+        partsByRef().has(String(id).toUpperCase()) && id + " is a designator: pass it in designators.", "list_items lists the objects with their IDs.");
       out.add(id);
     }
     for (const ref of a.designators || []) {
       const hit = partsByRef().get(String(ref).toUpperCase());
-      if (!hit?.length) fail("designators: Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
+      if (!hit?.length) A().refuse("designators: Document " + doc.name + " has no component " + ref + ".", "list_components lists the components with their designators.", "objects");
       for (const i of hit) out.add(i.id);
     }
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
@@ -718,9 +720,8 @@ globalThis.WaffleCommandsHeadless = (() => {
           const hit = index.byId(c.component_id);
           if (hit) { targetDoc = hit.doc; matches = [hit.item]; }
           else {
-            const named = index.hasRef(c.component_id);
-            fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component with ID " + c.component_id + "." +
-              (named ? " " + c.component_id + " is a designator: pass it as designator (with document_id)." : " list_components lists the components with their IDs."));
+            unknown((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component with ID " + c.component_id + ".",
+              index.hasRef(c.component_id) && c.component_id + " is a designator: pass it as designator (with document_id).", "list_components lists the components with their IDs.");
           }
         } else if (c.designator != null) {
           const resolved = index.byRef(c.designator);
@@ -738,7 +739,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         }
         for (const item of matches) {
           if (A().locks.is(item) && !a.include_locked && editKeys.some(k => Object.hasOwn(c, k) && A().locks.holds(k)))
-            fail("Component " + (item.ref || item.id) + " is locked. Pass include_locked or unlock it.");
+            A().refuse("Component " + (item.ref || item.id) + " is locked.", "Pass include_locked or unlock it.", "lock");
           if (c.layer != null) {
             if (targetDoc.kind !== "pcb") fail("layer applies to PCB components only.");
             if (c.layer !== "Top" && c.layer !== "Bottom") fail("layer must be Top or Bottom.");
