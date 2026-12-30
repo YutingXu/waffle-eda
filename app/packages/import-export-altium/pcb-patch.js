@@ -874,7 +874,7 @@ globalThis.WafflePCBPatch = (() => {
       if(section==="fromtos6"){
         for(const r of propBlocks(bytes,stream)){
           if(prop(r.raw,"PRIMITIVEINDEX",stream)!==undefined||prop(r.raw,"COMPONENT",stream)!==undefined)
-            fail(stream,"A From-To record has an unsupported primitive reference.");
+            fail(stream,"A from-to record has an unsupported primitive reference.");
         }
         continue;
       }
@@ -1919,7 +1919,7 @@ globalThis.WafflePCBPatch = (() => {
       for(const r of propBlocks(ftBytes,ftPath)){
         for(const end of ["FROM","TO"]){
           const val=String(prop(r.raw,end,ftPath)||"").trim(),dash=val.lastIndexOf("-");
-          if(dash>0&&deletedUpper.has(val.slice(0,dash).toUpperCase()))fail(ftPath,"A From-To pin pair references a deleted footprint.");
+          if(dash>0&&deletedUpper.has(val.slice(0,dash).toUpperCase()))fail(ftPath,"A from-to pin pair references a deleted footprint.");
         }
       }
     }

@@ -622,7 +622,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   mDel.documents[0].items = mDel.documents[0].items.filter(i => !(i.kind === "part" && i.ref === "U1"));
   assert.throws(() => T.export("altium-source-copy", mDel, {
     scope: "document", documentId: mDel.documents[0].id, original: {name: "FromTos.PcbDoc", bytes: pcbBytes}, provenance: [imp.provenance]
-  }), /From-To pin pair references a deleted footprint/);
+  }), /from-to pin pair references a deleted footprint/);
   console.log("PASS 10: P3 FromTos6 stream allowed for moves/routing and guarded on referenced deletion");
 }
 

@@ -1970,7 +1970,7 @@ globalThis.WaffleAltiumExport = (() => {
             }
             instanceEntries.push({doc: d, inst, outName, refOverrides});
           }
-          if (seeds.has(d.id)) diagnostics.push(d.name + ": Multi-instance sheet with per-instance designators was expanded into " + insts.length + " Altium sheets to preserve exact designators.");
+          if (seeds.has(d.id)) diagnostics.push(d.name + ": written as one Altium sheet for each place it is used (" + insts.length + "), because its parts have other designators in each.");
         }
         for (const [docId, nm] of docFileNames) rootInstByDoc.set("file:" + docId, nm);
       } catch { /* silent: probe (hierarchy expansion skipped if hierarchy graph unavailable) */ }
