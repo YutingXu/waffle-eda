@@ -504,6 +504,10 @@ async function agentWalk(browser, profile, shots) {
     await figure("Zero").in.getByText(/could not be drawn: chart\.y: a log axis needs two ends above 0/).waitFor();
     await page.waitForFunction(() => widgetHeights.length === 3);
     await corner.getByText("79.6").waitFor();
+    // The signs that a system font may lack stand as tall as a letter, in what is said, typed and drawn.
+    const low = at => at.evaluate(n => { const pen = document.createElement("canvas").getContext("2d"), tall = sign => { const m = pen.measureText(sign); return m.actualBoundingBoxAscent + m.actualBoundingBoxDescent; };
+      pen.font = "100px " + getComputedStyle(n).fontFamily; return [..."∥∠√Ω±≤≥"].filter(sign => tall(sign) < (/[∥√Ω]/.test(sign) ? .9 : .6) * tall("R")); });
+    for (const at of [view.locator(".ui-prose").last(), input, corner]) assert.deepEqual(await low(at), []);
     await input.fill("My own words.");
     assert.match(await corner.textContent(), /under 1\sk/);
     assert.match(await filter.row.innerText(), /^C1 is 10\snF in the design\.$/);

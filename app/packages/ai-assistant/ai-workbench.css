@@ -5,6 +5,11 @@
    that a thin line reads over copper of any colour. */
 @property --agent-mark {syntax:"<color>";inherits:true;initial-value:currentcolor}
 :root {--agent-mark:color-mix(in srgb,var(--canvas-accent) 45%,oklch(from var(--canvas-bg) clamp(0,(.6 - l) * 1000,1) 0 0))}
+/* The fonts of macOS have no sign for parallel, angle and proportional, and the one it takes instead draws them tiny. First in the
+   list, since WebKit takes that one before it reads on. A figure has the same face (agent-artifact.js); it can load no sheet. */
+@font-face {font-family:"Waffle signs";src:local("STIXTwoMath-Regular");unicode-range:U+221D,U+2220-2222,U+2225-2226}
+.agent-workbench,.agent-workbench textarea {font-family:"Waffle signs",var(--font-ui)}
+.agent-workbench :is(.ui-code,.ui-code-block) {font-family:"Waffle signs",var(--mono)}
 .agent-workbench {position:relative;container-type:inline-size;container-name:agent-wb;--agent-edge:var(--s-12)}
 .agent-workbench > .ui-tool-content {display:flex;flex-direction:column;min-block-size:0;padding:0;overflow:hidden}
 .agent-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0}

@@ -246,11 +246,11 @@ globalThis.WaffleAgentArtifact = (() => {
         "--chart-2": ink,
         "--chart-3": insight,
         "--chart-4": muted,
-        "--font-ui": fontUi,
-        "--font-mono": mono,
+        "--font-ui": '"Waffle signs",' + fontUi,
+        "--font-mono": '"Waffle signs",' + mono,
         "--r-lg": get("--r-lg"), "--r-pill": get("--r-pill"),
         "--app": app, "--panel": panel, "--soft": soft, "--raised": raised, "--line": line,
-        "--ink": ink, "--muted": muted, "--mono": mono,
+        "--ink": ink, "--muted": muted, "--mono": '"Waffle signs",' + mono,
         "--popover": get("--menu-bg"), "--motion-toggle": "calc(" + get("--motion-toggle") + "*" + get("--motion-move") + ")",
         ...Object.fromEntries(["--elev-1", "--focus-edge-light", "--r-sm", "--r-md", "--input-line", "--field", "--button-face", "--button-face-hover", "--segment-on", "--fs-scale"].map(name => [name, get(name)]))
       }
@@ -271,6 +271,7 @@ globalThis.WaffleAgentArtifact = (() => {
     // Inline, the frame stands 3 px out on each side (ai-workbench.css), so that a focus ring at its edge is whole.
     const pad = placement === "pane" ? "14px 16px" : "3px";
     return [
+      '@font-face{font-family:"Waffle signs";src:local("STIXTwoMath-Regular");unicode-range:U+221D,U+2220-2222,U+2225-2226}', // as ai-workbench.css has it
       ":root{--paper:var(--surface)}",
       "*,*::before,*::after{box-sizing:border-box}",
       "html,body{margin:0;padding:0;min-width:0;background:" + bg + ";color:var(--foreground);font:12px/1.45 var(--font-ui);-webkit-font-smoothing:antialiased}",
