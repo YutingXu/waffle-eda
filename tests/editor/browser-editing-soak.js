@@ -17,7 +17,8 @@ const {projectZIP, readProjectZIP} = require("../support/browser-native-project.
 const {projectFromRecords} = require("../support/native-cad.cjs");
 
 const models = ["board", "schematic"];
-const frameCount = 24;
+// The 95th percentile of 24 frames is their second slowest, which swings from round to round on a slow machine.
+const frameCount = 96;
 const mib = 1048576;
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 
