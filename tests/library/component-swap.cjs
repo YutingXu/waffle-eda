@@ -277,4 +277,41 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   assert.equal(pcb.items[0].pinNets["P1"], "NET_1");
   assert.equal(pcb.items[0].pinNets["P512"], "NET_512");
 }
+// ---------------------------------------------------------------- P0-17b: retarget never silently skips linked parts and keeps footprintName consistent
+{
+  // 1. Footprint-only target on PCB with linked schematic part: updates PCB def AND schematic footprintName (no silent skip).
+  const p = fresh(), [sch, pcb] = p.documents;
+  p.library.push({id: "fp-only-0805", name: "FP Only 0805", prefix: "R",
+    footprint: {name: "R_0805_ONLY", shapes: [], pads: [
+      {number: "1", x: -.9125, y: 0, w: 1.025, h: 1.4, drill: 0, shape: "rect", angle: 0},
+      {number: "2", x: .9125, y: 0, w: 1.025, h: 1.4, drill: 0, shape: "rect", angle: 0}
+    ]}});
+  const planFp = S.planVariant(pcb, defsOf(p), "b-R1", "fp-only-0805", {project: p});
+  assert.equal(planFp.ok, true, planFp.message);
+  assert.deepEqual(planFp.ops.map(o => o.id).sort(), ["b-R1", "s-R1"], "both PCB and linked schematic part are updated");
+  S.apply(p, planFp);
+  assert.equal(byRef(pcb, "R1").def, "fp-only-0805");
+  assert.equal(byRef(sch, "R1").def, "std-r", "schematic part keeps its symbol definition");
+  assert.equal(byRef(sch, "R1").footprintName, "R_0805_ONLY", "schematic footprintName stays in sync with PCB footprint");
+
+  // 2. Symbol-only target on schematic with linked PCB part: refuses explicitly instead of silently skipping PCB part.
+  const p2 = fresh(), [sch2, pcb2] = p2.documents;
+  p2.library.push({id: "sym-only", name: "Sym Only", prefix: "R", symbol: clone(p2.library[0].symbol)});
+  const planSym = S.planLibrary(sch2, defsOf(p2), "s-R1", "sym-only", {project: p2});
+  assert.equal(planSym.ok, false, "symbol-only target with linked PCB part must refuse instead of silently skipping PCB");
+  assert.match(planSym.message, /no footprint.*R1/i);
+  // With linked:false, schematic-only replacement still succeeds cleanly.
+  const planSymOnly = S.planLibrary(sch2, defsOf(p2), "s-R1", "sym-only", {project: p2, linked: false});
+  assert.equal(planSymOnly.ok, true, planSymOnly.message);
+
+  // 3. Stale footprintName override is cleared when retargeting to a new definition.
+  const p3 = fresh(), [sch3, pcb3] = p3.documents;
+  byRef(pcb3, "R1").footprintName = "OLD_ALT";
+  byRef(sch3, "R1").footprintName = "OLD_ALT";
+  const planClear = S.planVariant(pcb3, defsOf(p3), "b-R1", "std-r@0805", {project: p3});
+  assert.equal(planClear.ok, true, planClear.message);
+  S.apply(p3, planClear);
+  assert.equal(byRef(pcb3, "R1").footprintName, undefined, "stale PCB footprintName is cleared");
+  assert.equal(byRef(sch3, "R1").footprintName, undefined, "stale schematic footprintName is cleared");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

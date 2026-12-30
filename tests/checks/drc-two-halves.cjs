@@ -163,5 +163,51 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(requests, ["online"]); assert.equal(settled.length, 0, "and waits for no copper"); assert.equal(V.status(), null);
     assert.deepEqual([count(runs, "drc"), count(runs, "drc-shorts")], [1, 1]); same("without pours");
   });
+  await test("P0-7: viaStub rule change defers when copper is false, and netAntennae does not run on stale pours", async () => {
+    require(appFile("via-stubs.js"));
+    assert.equal(R.types.viaStub.poured(), "board", "rules.js already declares viaStub reads poured copper");
+    // Part 1: viaStub must NOT be in SELF, so editing a viaStub rule while copper===false defers until refill.
+    const p4 = Waffle.project("ViaStubDefer"), d4 = p4.documents.find(x => x.kind === "pcb");
+    d4.outline = rect(0, 0, 30, 30);
+    d4.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+    d4.items = [
+      via("v1", "GND", 10, 10),
+      track("t1", "GND", [5, 10], [10, 10]),
+      P.make(rect(2, 2, 28, 28), {id: "p_in1", net: "GND", layer: "Inner 1", removeDeadCopper: false})
+    ];
+    P.apply(d4, defs, {project: p4, reuse: false});
+    const r4 = R.create();
+    r4.list.push({id: "vs1", type: "viaStub", name: "Via stub", enabled: true, priority: 1, scope: {languageVersion: 1, source: "object"}, max: 5});
+    R.store(d4, p4, r4);
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(d4, defs, r4, {project: p4, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.violations.filter(v => v.type === "viaStub").length, 0);
+    // Tighten viaStub max to 0.05 while copper===false: must NOT run viaStub on stale pours yet!
+    const r4b = structuredClone(r4);
+    r4b.list.find(r => r.id === "vs1").max = 0.05;
+    R.store(d4, p4, r4b);
+    res = E.update(d4, defs, r4b, {project: p4, from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o2", pours: 1, copper: false});
+    assert.equal(res.violations.filter(v => v.type === "viaStub").length, 0, "viaStub must defer during copper:false instead of running via SELF on stale pours");
+    // Once copper settles (copper !== false), viaStub runs fresh and reports the stub violation.
+    res = E.update(d4, defs, r4b, {project: p4, from: 2, to: 3, ids: new Set(), items: new Map(), outer: "o2", pours: 2});
+    assert.ok(res.violations.filter(v => v.type === "viaStub").length > 0, "viaStub reports violation after copper settles");
+
+    // Part 2: netAntennae must NOT run on stale pours when request.copper === false, and updates when refill lands (even if pour regions don't change).
+    await open(true);
+    // Add a GND track completely inside the GND pour (not an antenna).
+    edit(() => { doc.items.push(track("ant", "GND", [3, 5], [5, 5])); });
+    await rest(); await answer();
+    assert.equal(of("netAntennae")(shown()).filter(v => v.id === "ant").length, 0, "track inside GND pour is not an antenna");
+    // Move the track outside the GND pour while refill is owed (copper: false).
+    begin(); owed = true;
+    edit(() => move("ant", -4.5)); // moves to y=0.5, outside pour rect(1,1,59,29)
+    await rest(); await answer();
+    assert.deepEqual(requests, ["online without copper"]);
+    assert.equal(of("netAntennae")(current()).filter(v => v.id === "ant").length, 0, "netAntennae must not report as current while copper is false");
+    assert.equal(of("netAntennae")(shown()).filter(v => v.id === "ant").length, 0, "netAntennae must not run on stale pours during copper:false");
+    // Land without changing pour regions (no-op refill): owed netAntennae must still re-run now that copper is settled!
+    land(); await rest(); await answer();
+    assert.equal(of("netAntennae")(current()).filter(v => v.id === "ant").length, 1, "netAntennae runs once copper settles and flags the dangling track");
+  });
   console.log(passed + " tests of the two halves of the online check passed");
 });

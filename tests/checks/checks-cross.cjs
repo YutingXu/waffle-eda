@@ -44,6 +44,19 @@ test("footprint pads without symbol pins, and the board net the schematic keeps 
   for (const v of r.list) { assert.ok(WaffleFindings.check(v.check), v.check); assert.ok(v.key.startsWith(v.check + ":")); }
 });
 
+test("P0-9: cross.pinMatrix headless (without WaffleChecks UI state) compiles hierarchy and avoids false positives", () => {
+  const prevChecks = globalThis.WaffleChecks;
+  globalThis.WaffleChecks = undefined;
+  try {
+    const p = design();
+    // Schematic keeps OUT1 and OUT2 apart, board shorts them -> 1 finding.
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 1, "board-only short detected headless");
+    // Schematic joins both outputs on OUT1 -> ERC owns it, cross.pinMatrix must stay quiet (0 false positives).
+    p.documents[0].items[3].text = "OUT1";
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 0, "schematic-joined outputs must not false-positive headless");
+  } finally { globalThis.WaffleChecks = prevChecks; }
+});
+
 test("sync differences: what Update PCB would change", () => {
   const p = design();
   p.documents[0].items.push({kind: "part", id: "su3", def: "drv", ref: "U3", x: 80, y: 0, angle: 0});

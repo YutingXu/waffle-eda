@@ -602,7 +602,7 @@ globalThis.WaffleDRCView = (() => {
   const owesCopper = d => !!globalThis.WafflePolygonPour?.live?.owes?.(d);
   const copperSettled = d => globalThis.WafflePolygonPour?.live?.settled?.(d);
   // Whether a finding depends on the poured copper: the board worker says of which rule types they do (rules.js poured).
-  const ofCopper = (state, v) => isPourFinding(v) || v.type === "short" || v.type === "unrouted" || !!state.poured?.includes(v.type);
+  const ofCopper = (state, v) => isPourFinding(v) || v.type === "short" || v.type === "unrouted" || v.type === "netAntennae" || !!state.poured?.includes(v.type);
   // The first half is of the board as it is, and the second is not, or not yet.
   const half = d => { const state = d && checks.get(d); return !!state && state.readyAt !== stamp(d) && state.errorAt !== stamp(d) && state.onlineAt === authored(d) && halves(d); };
   // Of a list of the board's findings, those that are current. The same list while it is the same.

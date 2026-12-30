@@ -1083,7 +1083,7 @@ globalThis.WaffleLibrary = (() => {
       def.id = old.id;
       if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
       if (!a.name) def.name = old.name;
-      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
+      const keep = isMcp ? PRESERVED_DEF_FIELDS : [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"];
       for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
       globalThis.WafflePartBody?.cloneModels?.(old, def);
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
@@ -1574,9 +1574,11 @@ globalThis.WaffleLibrary = (() => {
   }
   const changedSource = () => Error("This library changed in another window. Review its current contents before saving.");
 
+  const PRESERVED_DEF_FIELDS = Object.freeze(["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", "related", "source", "rev", "generic", "package", "height"]);
+
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, leaveBody: (...change) => WaffleBoardEdit.leaveBody(...change), replaceDef, similar, search, facts, uniqueName,
     // The Library panel's dialogs (library-panel-ui.js) read these too.
-    r6, SOURCES, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
+    r6, SOURCES, PRESERVED_DEF_FIELDS, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
 })();

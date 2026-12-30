@@ -286,6 +286,7 @@ globalThis.WaffleSchHarness = (() => {
         for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
       }
     }
+    of.port = (inst, name) => sets.get(root("H:" + inst.id + ":" + name)) || new Set();
     return of;
   }
 
@@ -327,7 +328,9 @@ globalThis.WaffleSchHarness = (() => {
         const rep = repeatEntry(se.name), base = rep || se.name, keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
         if (!flat) for (const c of children(inst, se.symbol)) {
           const chNum = rep && c.channel ? c.channel.number : "";
-          allMembers.forEach((m, i) => {
+          const childSet = rep ? harnessMembers.port?.(c, base) : null;
+          const entryMembers = rep && childSet?.size ? [...childSet] : allMembers;
+          entryMembers.forEach((m, i) => {
             const k = rep
               ? (chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
                 : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)

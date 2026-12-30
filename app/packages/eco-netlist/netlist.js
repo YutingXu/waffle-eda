@@ -69,8 +69,9 @@ globalThis.WaffleNetlist = (() => {
         scope = A.boardScope(p, board);
         ({sheets: own, hasPart} = A.coverage(p, board));
       } else scope = "*";
-      let hier = o.hierarchy || null;
-      if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
+      const hier = o.hierarchy || (globalThis.WaffleHierarchy ? globalThis.WaffleHierarchy.compile(p, {defs}) : null);
+      const channelLimit = hier?.issues?.find(issue => issue.kind === "channelLimit");
+      if (channelLimit) fail(channelLimit.text);
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         if (own && !own.has(inst.doc.id)) continue;
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);

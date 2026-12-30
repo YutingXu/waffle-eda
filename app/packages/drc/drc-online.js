@@ -718,7 +718,7 @@ globalThis.WaffleDRCOnline = (() => {
       "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage",
       "acuteAngle", "viasUnderSmd",
       "componentHeight", "layerPairs", "hdiVias", "boardOutlineClearance",
-      "silkToMask", "silkToSilk", "viaStub", "dfaSpacing", "parallelSegment",
+      "silkToMask", "silkToSilk", "dfaSpacing", "parallelSegment",
       "flexVias", "bendKeepout", "bendCrossing", "bendRadius", "stiffener", "flexRouting",
       "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay",
       "routingPriority", "routingCorners", "fanoutControl", "supplyNets",

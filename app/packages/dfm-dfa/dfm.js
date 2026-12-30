@@ -353,8 +353,9 @@ globalThis.WaffleDFM = (() => {
     if (want.has("sliver")) { slivers(doc, L, add, notes); yield; }
     if (want.has("ring")) ringChecks(F, L, add);
     const copperGrid = grid(F.copper, 2), edgeGrid = edges.length > 16 ? grid(edges, 4) : null;
+    const pourGrid = want.has("drillCopper") || want.has("maskTrace") ? pourFeatures(doc, notes, errors) : null;
     yield* next("Holes");
-    if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, edgeGrid, want);
+    if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, pourGrid, edges, edgeGrid, want);
     yield* next("Solder mask and silkscreen");
     const plotted = !MASK_CHECKS.some(c => want.has(c)) || !F.openings.length ? null : o.maskPolicies ? {policies: o.maskPolicies, notes: []} : o.inputs?.mask ?? maskInputs(o.project, doc);
     if (plotted) notes.push(...plotted.notes);
@@ -365,14 +366,14 @@ globalThis.WaffleDFM = (() => {
         const openings = maskFeatures(candidates, policy, rules?.defaultExpansion);
         const openGrid = grid(openings, 2);
         const report = policy.outputs ? (check, level, text, id, at, extra) => add(check, level, text, id, at, {...extra, outputs: policy.outputs}) : add;
-        if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, edges, edgeGrid, want);
+        if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, pourGrid, edges, edgeGrid, want);
         yield;
         if (want.has("silkPad")) silkOverPads(F.silk, L, report, openGrid, policy.silk);
       }
     }
     yield* next("Cutouts, thermal reliefs and panels");
     if (want.has("slot")) slots(cutouts, L, add);
-    if ((want.has("sliver") || want.has("thermal") || want.has("panel")) && hasCopperDrawing) {
+    if ((want.has("sliver") || want.has("thermal") || want.has("panel") || want.has("drillCopper") || want.has("maskTrace")) && hasCopperDrawing) {
       const currency = WaffleCopper.currencyNote(doc, defs, {project: o.project});
       if (currency.note) notes.push(currency.note);
     }
@@ -492,9 +493,88 @@ globalThis.WaffleDFM = (() => {
           area += (k ? -1 : 1) * Math.abs(a) / 2;
         });
       }
-      if (per > 0 && area > 0 && 2 * area / per + EPS < min / 2)
+      if (per > 0 && area > 0 && 2 * area / per + EPS < min)
         add("sliver", "warning", ["Poured copper on " + (g.layer || "copper") + " averages ", 2 * area / per, " wide (minimum ", min, ")."], g.polygon || null, at);
     }
+  }
+  function flatRingBox(ring) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) {
+      const x = ring[i], y = ring[i + 1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return [x0, y0, x1, y1];
+  }
+  function pourFeatures(doc, notes, errors) {
+    const regs = WaffleCopper.regions(doc);
+    if (!regs.length) return null;
+    const PC = globalThis.WafflePCBPours;
+    if (!PC?.contours) { notes.push("Poured copper was not checked for drill or mask clearance (the pour module is not loaded)."); return null; }
+    const list = [], report = msg => { notes.push(msg); errors.push(msg); };
+    for (const r of regs) {
+      const k = copperIndex(r.layer);
+      if (k == null) continue;
+      let rings;
+      try { rings = PC.contours(r); } catch (e) { report("A poured copper region could not be read: " + (e?.message ?? String(e))); continue; }
+      if (!rings?.length) continue;
+      const ringBoxes = rings.map(flatRingBox);
+      list.push({id: r.polygon || null, label: "Poured copper" + (r.layer ? " on " + r.layer : ""), net: r.net || "", layer: r.layer || "", span: [k, k], rings, ringBoxes, box: r.bounds || ringBoxes[0], segIndex: undefined});
+    }
+    return list.length ? grid(list, 4) : null;
+  }
+  function pourGap(f, pr, need) {
+    const p0 = f.core[0];
+    let inside = false;
+    for (let k = 0; k < pr.rings.length; k++) {
+      const rb = pr.ringBoxes[k];
+      if (p0[0] >= rb[0] && p0[0] <= rb[2] && p0[1] >= rb[1] && p0[1] <= rb[3] && globalThis.WaffleGeometry.inFlatRing(p0[0], p0[1], pr.rings[k])) inside = !inside;
+    }
+    if (inside) return 0;
+    if (f.core.length > 2) {
+      const q0 = [pr.rings[0][0], pr.rings[0][1]];
+      if ((f.nonConvex ? inPolygon(q0, f.core) : inConvex(q0, f.core)) && !f.holes?.some(h => inPolygon(q0, h))) return 0;
+    }
+    let d = Infinity;
+    if (pr.segIndex === undefined) {
+      let total = 0;
+      for (const ring of pr.rings) total += ring.length >> 1;
+      if (total > 32) {
+        const segs = [];
+        for (const ring of pr.rings) {
+          const n = ring.length >> 1;
+          for (let i = 0, j = n - 1; i < n; j = i++) {
+            const a = [ring[2 * j], ring[2 * j + 1]], b = [ring[2 * i], ring[2 * i + 1]];
+            segs.push({a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]});
+          }
+        }
+        pr.segIndex = WaffleSpatial.create(segs, s => s.box, Math.max(need + f.r, 2));
+      } else pr.segIndex = null;
+    }
+    if (pr.segIndex) {
+      const q = [f.box[0] - need, f.box[1] - need, f.box[2] + need, f.box[3] + need];
+      for (const s of pr.segIndex.query(q)) {
+        for (const [p, q2] of f.edges) { d = Math.min(d, segSeg(p, q2, s.a, s.b)); if (d <= f.r) return 0; }
+      }
+    } else {
+      for (let k = 0; k < pr.rings.length; k++) {
+        if (boxGap(f.box, pr.ringBoxes[k]) >= need) continue;
+        const ring = pr.rings[k], n = ring.length >> 1;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const a = [ring[2 * j], ring[2 * j + 1]], b = [ring[2 * i], ring[2 * i + 1]];
+          for (const [p, q2] of f.edges) { d = Math.min(d, segSeg(p, q2, a, b)); if (d <= f.r) return 0; }
+        }
+      }
+    }
+    return Math.max(0, d - f.r);
+  }
+  function inHolePour(hf, pr) {
+    if (pr.box[0] < hf.box[0] || pr.box[1] < hf.box[1] || pr.box[2] > hf.box[2] || pr.box[3] > hf.box[3]) return null;
+    const a = hf.core[0], b = hf.core[hf.core.length - 1], ring = pr.rings[0];
+    let extent = 0;
+    for (let i = 0; i < ring.length; i += 2) extent = Math.max(extent, dist(nearest([ring[i], ring[i + 1]], a, b), [ring[i], ring[i + 1]]));
+    const d = hf.r - extent;
+    return d > 0 ? d : null;
   }
   // Annular rings: below the fab minimum, and (plated component holes) breaking out at drill tolerance.
   function ringChecks(F, L, add) {
@@ -520,7 +600,7 @@ globalThis.WaffleDFM = (() => {
     const d = h.r - extent - c.r;
     return d > 0 ? d : null;
   }
-  function drills(F, L, add, copperGrid, edges, edgeGrid, want) {
+  function drills(F, L, add, copperGrid, pourGrid, edges, edgeGrid, want) {
     const reach = Math.max(L.viaToTrack || 0, L.pthToTrack || 0, L.npthToTrack || 0, L.innerViaToCopper || 0, L.innerPthToCopper || 0);
     const holeF = h => feat(h, h.core || [h.at], h.d / 2);
     for (const h of F.holes) {
@@ -535,6 +615,15 @@ globalThis.WaffleDFM = (() => {
           if (!(need > 0) || boxGap(hf.box, c.box) >= need) continue;
           const g = inHole(hf, c) ?? gap(hf, c);
           if (g + EPS < need && (!worst || g < worst.g)) worst = {g, c, need};
+        }
+        if (pourGrid) for (const pr of pourGrid.near(hf.box, reach)) {
+          if (!overlap(pr.span, h.span)) continue;
+          if (h.plated && h.net && pr.net === h.net) continue;
+          const inner = pr.span[0] > 0 && pr.span[1] < 127;
+          const need = !h.plated ? L.npthToTrack : h.via ? (inner ? L.innerViaToCopper : L.viaToTrack) : (inner ? L.innerPthToCopper : L.pthToTrack);
+          if (!(need > 0) || boxGap(hf.box, pr.box) >= need) continue;
+          const g = inHolePour(hf, pr) ?? pourGap(hf, pr, need);
+          if (g + EPS < need && (!worst || g < worst.g)) worst = {g, c: pr, need};
         }
         if (worst) add("drillCopper", "error", [h.label + " hole to " + worst.c.label + (worst.c.net ? " (" + worst.c.net + ")" : "") + ": ", worst.g, ", minimum ", worst.need, "."], h.id, h.at, A().about(h, worst.c));
       }
@@ -553,7 +642,7 @@ globalThis.WaffleDFM = (() => {
       }
     }
   }
-  function mask(openings, L, add, openGrid, copperGrid, edges, edgeGrid, want) {
+  function mask(openings, L, add, openGrid, copperGrid, pourGrid, edges, edgeGrid, want) {
     if (want.has("maskWeb") && L.maskWeb > 0) {
       const done = new Set(), own = o => o.own + A().inFootprint(o); // (pads of one number are apart)
       for (const o of openings) {
@@ -579,6 +668,11 @@ globalThis.WaffleDFM = (() => {
         if (c.kind !== "track" || c.span[0] !== k || c.net && c.net === o.net) continue;
         const d = gap(o, c);
         if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", d, " from the " + o.side + " mask opening of " + o.label + " (minimum ", L.maskToTrace, ")." + openedBy(o)], c.id, o.at, {...A().about(c, o), maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
+      }
+      if (pourGrid) for (const pr of pourGrid.near(o.box, L.maskToTrace)) {
+        if (pr.span[0] !== k || pr.net && pr.net === o.net || boxGap(o.box, pr.box) >= L.maskToTrace) continue;
+        const d = pourGap(o, pr, L.maskToTrace);
+        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", [pr.label + (pr.net ? " (" + pr.net + ")" : "") + " is ", d, " from the " + o.side + " mask opening of " + o.label + " (minimum ", L.maskToTrace, ")." + openedBy(o)], pr.id, o.at, {...A().about(pr, o), maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
       }
     }
   }

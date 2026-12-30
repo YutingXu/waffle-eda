@@ -181,13 +181,35 @@ globalThis.WaffleCrossFindings = (() => {
       }
     }
   }
+  function resolveHierarchy(p, given, notes, diagnostics) {
+    if (given) return {ok: true, hier: given};
+    const H = G.WaffleHierarchy;
+    if (!H) {
+      fail(notes, diagnostics, null, "cross.pinMatrix: sheet hierarchy is not loaded.");
+      return {ok: false, hier: null};
+    }
+    try {
+      const defs = defsOf(p);
+      return {ok: true, hier: H.compileCached ? H.compileCached(p, {defs}) : H.compile(p, {defs})};
+    } catch (e) {
+      fail(notes, diagnostics, null, "cross.pinMatrix: " + (e?.message ?? String(e)));
+      return {ok: false, hier: null};
+    }
+  }
   // Every cross-domain finding of a project (headless and live).
   function run(p, o = {}, online) {
-    const {findings: out = [], notes = [], diagnostics = [], conflicts, hierarchy = K()?.state?.("erc")?.hierarchy} = online || {};
+    const {findings: out = [], notes = [], diagnostics = [], conflicts, hierarchy} = online || {};
     const want = id => !o.checks?.length || o.checks.some(c => id === c || id.startsWith(c + ".") || c.startsWith(id));
     if (!p.documents.some(d => d.kind === "pcb") || !p.documents.some(d => d.kind === "schematic")) return {list: [], notes, diagnostics};
     if (want("cross.sync") && !online) sync(p, out, notes, diagnostics);
-    if (want("cross.pinMatrix")) pinMatrix(conflicts || pinConflicts(p), hierarchy, out);
+    if (want("cross.pinMatrix")) {
+      const list = conflicts || pinConflicts(p);
+      if (list.length) {
+        const ercHier = online ? (hierarchy ?? K()?.state?.("erc")?.hierarchy) : null;
+        const resolved = resolveHierarchy(p, ercHier, notes, diagnostics);
+        if (resolved.ok) pinMatrix(list, resolved.hier, out);
+      }
+    }
     if (want("cross.intent")) intent(p, out, notes, diagnostics);
     if (want("cross.footprintPins")) footprintPins(p, out);
     return {list: out.map(fromCross).filter(Boolean), notes, diagnostics};

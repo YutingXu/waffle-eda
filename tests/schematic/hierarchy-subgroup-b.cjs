@@ -500,6 +500,52 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.deepEqual([hidPin.hidden, hidPin.connectTo, A.implicitPowerNet(hidPin)], [true, "VDD_3V3", "VDD_3V3"]);
   A.validate(hierProj("ImpTest", [impDoc], null, imp.library));
   console.log("PASS Item 11: schematic signal harnesses (local, bus, nested, hierarchical, multichannel, ERC, Format 2, Altium import)");
+
+  // P0-15: Repeat() harness sheet entries do not drop connections when parent has no matching harnessType or uses per-channel connector entries.
+  {
+    // Case A: untyped Repeat(BUS) entry on signal harness, no parent connector, only parent netlabels BUS1.SCK / BUS2.SCK.
+    const topA = A.sheet("schematic", "TopRepA"), childA = A.sheet("schematic", "ChildRepA");
+    const pA = hierProj("RepHarnessA", [topA, childA], "hierarchical", [rD]);
+    const symA = SO.make("sheetsymbol", [60, 20], {name: "Repeat(CH,1,2)", sheet: childA.id,
+      entries: [{id: "ea1", name: "Repeat(BUS)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const epA = SO.entryPoint(symA, symA.entries[0]);
+    const rA1 = A.instantiate(pA, rD, [0, 60]), rA2 = A.instantiate(pA, rD, [0, 80]);
+    topA.items.push(symA, sigH([epA[0] - 10, epA[1]], epA), rA1, rA2,
+      ...stub(A.pins(rA1, rD, "schematic")[0].at, -5, "BUS1.SCK"),
+      ...stub(A.pins(rA2, rD, "schematic")[0].at, -5, "BUS2.SCK"));
+    const cPortA = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional"});
+    const cHcA = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const cResA = A.instantiate(pA, rD, [90, 20]);
+    childA.items.push(cPortA, cHcA, sigH([cPortA.x, cPortA.y], SH.pinPoint(cHcA)), cResA, ...wireToHC(cResA, cHcA));
+    const compA = H.compile(pA, {defs: defsFor(pA)});
+    const topIA = compA.instances.find(i => i.doc.id === topA.id), chIsA = compA.instances.filter(i => i.doc.id === childA.id);
+    assert.equal(chIsA.length, 2);
+    const [a1, a2] = [pinNet(compA, chIsA[0], cResA, "1"), pinNet(compA, chIsA[1], cResA, "1")];
+    assert.ok(a1 && a2 && a1 !== a2, "channels stay isolated");
+    assert.equal(pinNet(compA, topIA, rA1, "1"), a1, "CH1 SCK connects to BUS1.SCK");
+    assert.equal(pinNet(compA, topIA, rA2, "1"), a2, "CH2 SCK connects to BUS2.SCK");
+
+    // Case B: parent connector with per-channel entries SCK1/SCK2/MOSI1/MOSI2 and outer harnessType "SPI_ARRAY" != child "SPI".
+    const topB = A.sheet("schematic", "TopRepB"), childB = A.sheet("schematic", "ChildRepB");
+    const pB = hierProj("RepHarnessB", [topB, childB], "hierarchical", [rD]);
+    const symB = SO.make("sheetsymbol", [80, 20], {name: "Repeat(CH,1,2)", sheet: childB.id,
+      entries: [{id: "eb1", name: "Repeat(BUS)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const pHcB = SH.make("harnessconnector", [20, 20], {harnessType: "SPI_ARRAY", side: "right", entries: ["SCK1", "SCK2", "MOSI1", "MOSI2"]});
+    const rB = A.instantiate(pB, rD, [0, 0]);
+    topB.items.push(symB, pHcB, sigH(SH.pinPoint(pHcB), SO.entryPoint(symB, symB.entries[0])), rB,
+      wire(A.pins(rB, rD, "schematic")[0].at, SH.entryPoint(pHcB, pHcB.entries[0])),
+      wire(A.pins(rB, rD, "schematic")[1].at, SH.entryPoint(pHcB, pHcB.entries[1])));
+    const cPortB = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional", harnessType: "SPI"});
+    const cHcB = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const cResB = A.instantiate(pB, rD, [90, 20]);
+    childB.items.push(cPortB, cHcB, sigH([cPortB.x, cPortB.y], SH.pinPoint(cHcB)), cResB, ...wireToHC(cResB, cHcB));
+    const compB = H.compile(pB, {defs: defsFor(pB)});
+    const topIB = compB.instances.find(i => i.doc.id === topB.id), chIsB = compB.instances.filter(i => i.doc.id === childB.id);
+    assert.equal(pinNet(compB, topIB, rB, "1"), pinNet(compB, chIsB[0], cResB, "1"), "parent SCK1 connects to CH1 SCK");
+    assert.equal(pinNet(compB, topIB, rB, "2"), pinNet(compB, chIsB[1], cResB, "1"), "parent SCK2 connects to CH2 SCK");
+    assert.notEqual(pinNet(compB, chIsB[0], cResB, "1"), pinNet(compB, chIsB[1], cResB, "1"));
+    console.log("PASS P0-15: Repeat() harness sheet entries preserve channel connections");
+  }
 }
 
 console.log("hierarchy-subgroup-b: ALL CHECKS PASSED");

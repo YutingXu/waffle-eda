@@ -548,3 +548,50 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
   const rNum = L.updateParts(projNum, defNew, {oldDef: defOld});
   assert.deepEqual(rNum.disconnected, ["R42.2/B"], "numeric part ID disconnected pin detected");
 }
+
+// P0-17a: createFootprint(replace_def_id) and Footprint Wizard (openWizard) preserve related/source/rev/generic/package/height.
+{
+  const meta = {
+    related: [{kind: "mate", id: "rel-1", note: "matching header"}],
+    source: {kind: "kicad-symbol", file: "Device.kicad_sym", entry: "R"},
+    rev: 4,
+    generic: {family: "resistor", role: "standard"},
+    package: "0603",
+    height: 0.55
+  };
+  const makeProject = () => {
+    const p = A.project("MetaKeep", []);
+    const base = {...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}), id: "def-meta", name: "R_Meta", ...JSON.parse(JSON.stringify(meta))};
+    p.library.push(base);
+    return {p, base};
+  };
+  // 1. createFootprint with replace_def_id
+  {
+    const {p, base} = makeProject();
+    const {def} = L.createFootprint(p, {family: "chip", preset: "0805", replace_def_id: base.id});
+    for (const [k, v] of Object.entries(meta)) assert.deepEqual(def[k], v, "replace_def_id preserves " + k);
+  }
+  // 2. Footprint Wizard openWizard commit path (library-panel-ui.js)
+  {
+    for (const m of ["project-session", "library-panel-ui"]) require(require("../support/app-source-paths.cjs").appFile(m));
+    const {p, base} = makeProject();
+    const prevWiz = globalThis.WaffleFootprintWizardUI;
+    let openedSpec = null;
+    globalThis.WaffleFootprintWizardUI = {
+      open(opts) {
+        openedSpec = opts.spec;
+        const made = WaffleFootprintWizard.generate({family: "chip", preset: "0805", symbol: false});
+        opts.commit(made, false, false);
+        return {};
+      }
+    };
+    try {
+      const ctx = {project: p, currentProject: () => p, edit: fn => { fn(); return true; }, info() {}};
+      WaffleLibraryPanelUI.openWizard(ctx, base);
+      assert.ok(openedSpec && openedSpec.id === base.id);
+      const saved = p.library.find(d => d.id === base.id);
+      for (const [k, v] of Object.entries(meta)) assert.deepEqual(saved[k], v, "openWizard preserves " + k);
+    } finally { globalThis.WaffleFootprintWizardUI = prevWiz; }
+  }
+  console.log("PASS P0-17a: createFootprint(replace_def_id) and openWizard preserve related/source/rev/generic/package/height");
+}

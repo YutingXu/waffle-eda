@@ -4,7 +4,7 @@
 // The library core is library-panel.js (WaffleLibrary), which loads first; the MCP server and workers load only the core.
 globalThis.WaffleLibraryPanelUI = (() => {
   const A = globalThis.Waffle;
-  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
+  const {r6, SOURCES, PRESERVED_DEF_FIELDS, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
     diffDefs, cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search, replaceDef, saveToLibrary} = globalThis.WaffleLibrary;
   // ------------------------------------------------------------------ UI kit
   const mono = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
@@ -718,7 +718,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        for (const k of [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"]) if (def[k] != null) made[k] = typeof def[k] === "object" ? JSON.parse(JSON.stringify(def[k])) : def[k];
         if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {

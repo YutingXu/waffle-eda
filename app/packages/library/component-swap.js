@@ -238,7 +238,8 @@ globalThis.WaffleSwap = (() => {
   // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
   // when the definitions' numbers match, else in order.
   function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
-    if(signature(fromDef,kind)===signature(toDef,kind)){
+    const sigOf=list=>list.map(p=>String(p.number)).sort().join(",");
+    if(sigOf(a)===sigOf(b)){
       const byNum=new Map();
       for(let j=0;j<b.length;j++){const k=String(b[j].number);if(!byNum.has(k))byNum.set(k,j);}
       return a.map((p,i)=>[i,byNum.get(String(p.number))??-1]);
@@ -247,8 +248,8 @@ globalThis.WaffleSwap = (() => {
   }
   function remapNets(item,fromDef,toDef){
     if(!item.pinNets)return undefined;
-    const a=terminals(fromDef,"pcb"),b=terminals(toDef,"pcb"),pairs=pairing(fromDef,toDef,"pcb");
-    if(signature(fromDef,"pcb")===signature(toDef,"pcb"))return undefined;
+    const a=terminals(fromDef,"pcb",item),b=terminals(toDef,"pcb"),pairs=pairing(fromDef,toDef,"pcb",a,b);
+    if(signature(fromDef,"pcb",item)===signature(toDef,"pcb"))return undefined;
     const next={};
     for(const [i,j] of pairs){const n=item.pinNets[a[i].number];if(n!==undefined&&b[j])next[b[j].number]=n;}
     return next;
@@ -260,8 +261,18 @@ globalThis.WaffleSwap = (() => {
       const docItems=new Set(doc.items),mine=entries.filter(e=>docItems.has(e));if(!mine.length)continue;
       const moves=[],startOp=ops.length;
       for(const item of mine){
-        const from=defs.get(item.def),set={def:target.id};
-        if(!geom(target,doc.kind))continue;
+        const from=defs.get(item.def);
+        if(!geom(target,doc.kind)){
+          if(doc.kind==="schematic"&&target.footprint?.name){
+            const set={footprintName:target.footprint.name};
+            if(valueFrom&&item.value===(from?.value??from?.name))set.value=target.value??target.name;
+            ops.push({doc:doc.id,id:item.id,set});
+            continue;
+          }
+          return {ops,wires,error:(target.name||target.id)+" has no "+(doc.kind==="pcb"?"footprint":"symbol")+" for linked "+(item.ref||item.id)+" on "+(doc.name||doc.id)+"."};
+        }
+        const set={def:target.id};
+        if(item.footprintName!=null)set.footprintName=null;
         if(doc.kind==="pcb"){const nets=remapNets(item,from,target);if(nets)set.pinNets=nets;}
         if(valueFrom&&item.value===(from.value??from.name))set.value=target.value??target.name;
         ops.push({doc:doc.id,id:item.id,set});

@@ -212,3 +212,42 @@ made.prefix = "R"; made.value = "10k";
   assert.ok(!JSON.stringify(r.changes).includes("ISO-10303"), "no STEP text in the diff");
   console.log("PASS diff: a model stored once is one library.model3d change");
 }
+{
+  // P0-17c: in-place mutators invalidate hashes and perDef WeakMap caches.
+  const d = clone(WaffleParts.catalogue[0]);
+  const h0 = S.contentHash(d);
+  const issues0 = S.health([d]).issues.map(i => i.code);
+  const altFp = {name: "ALT_3PAD", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .5, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .5, h: .5, shape: "rect"},
+    {number: "3", x: 0, y: 1, w: .5, h: .5, shape: "rect"}
+  ]};
+  S.addFootprint(d, altFp, {activate: true});
+  const h1 = S.contentHash(d);
+  assert.notEqual(h1, h0, "addFootprint invalidates contentHash cache");
+  const issues1 = S.health([d]).issues.map(i => i.code);
+  assert.ok(issues1.includes("unmapped-pad") && !issues0.includes("unmapped-pad"), "addFootprint invalidates perDef health cache");
+
+  S.setActiveFootprint(d, d.footprints[0].name);
+  const h2 = S.contentHash(d);
+  assert.notEqual(h2, h1, "setActiveFootprint invalidates contentHash cache");
+  assert.ok(!S.health([d]).issues.some(i => i.code === "unmapped-pad"), "setActiveFootprint invalidates perDef health cache");
+
+  S.removeFootprint(d, "ALT_3PAD");
+  const h3 = S.contentHash(d);
+  assert.notEqual(h3, h2, "removeFootprint invalidates contentHash cache");
+
+  S.setSpiceModel(d, {name: "R_MODEL", kind: "model", modelText: ".model R_MODEL R(TC1=0.001)"});
+  const h4 = S.contentHash(d);
+  assert.notEqual(h4, h3, "setSpiceModel invalidates contentHash cache");
+
+  S.setIbisModel(d, {file: "r.ibs", component: "R1"});
+  const h5 = S.contentHash(d);
+  assert.notEqual(h5, h4, "setIbisModel invalidates contentHash cache");
+
+  d.footprint.name = "RENAMED_FP";
+  S.syncActiveFootprint(d);
+  const h6 = S.contentHash(d);
+  assert.notEqual(h6, h5, "syncActiveFootprint invalidates contentHash cache");
+  console.log("PASS P0-17c: in-place mutations invalidate hashes and perDef caches");
+}

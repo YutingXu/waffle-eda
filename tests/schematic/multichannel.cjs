@@ -1153,5 +1153,31 @@ if (integrated) {
   }
 }
 
+// P0-16: virtual() Proxy writes persist to the real schematic part and never mutate the transient variant overlay.
+{
+  const {p, child} = fourChannels();
+  const realR1 = byRef(child, "R1");
+  const insts = M.instances(p).instances.filter(i => i.doc === child);
+  const ch1 = insts[0], ch1Link = M.chLink(realR1.link, ch1);
+  const overlay = {...realR1, value: "VARIANT_VAL", dnp: true};
+  p.variantApplied = {id: "v1", name: "V1", channels: {[realR1.id]: {[ch1Link]: overlay}}};
+  const vp = M.sheetParts(p, child).find(x => x.link === ch1Link);
+  assert.ok(vp, "virtual proxy exists for CH1");
+  assert.equal(vp.value, "VARIANT_VAL", "reads variant overlay before write");
+  assert.equal(vp.dnp, true, "reads variant overlay dnp");
+  assert.equal(vp.mcSource, realR1, "mcSource returns the real schematic part, not the transient overlay");
+  vp.value = "EDITED_VAL";
+  vp.footprintName = "R_0805";
+  assert.equal(realR1.value, "EDITED_VAL", "write persists on the real schematic part");
+  assert.equal(realR1.footprintName, "R_0805", "new field write persists on the real schematic part");
+  assert.equal(overlay.value, "VARIANT_VAL", "transient variant overlay is not mutated");
+  assert.equal(overlay.footprintName, undefined, "transient variant overlay does not receive written field");
+  assert.equal(vp.value, "EDITED_VAL", "subsequent read sees the written value");
+  assert.equal(vp.footprintName, "R_0805", "subsequent read sees the written field");
+  delete vp.footprintName;
+  assert.equal(realR1.footprintName, undefined, "delete persists on real schematic part");
+  assert.equal(vp.footprintName, undefined, "read after delete sees undefined");
+}
+
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
   ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation, inline channel groups on the board.");

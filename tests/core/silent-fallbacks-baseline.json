@@ -107,10 +107,10 @@
   "packages/eco-netlist/eco-view.js|catch": 17,
   "packages/eco-netlist/eco-view.js|dependency": 11,
   "packages/eco-netlist/eco-worker.js|.catch": 1,
-  "packages/eco-netlist/eco.js|catch": 8,
+  "packages/eco-netlist/eco.js|catch": 7,
   "packages/eco-netlist/netlist-view.js|catch": 1,
   "packages/eco-netlist/netlist-view.js|dependency": 1,
-  "packages/eco-netlist/netlist.js|catch": 2,
+  "packages/eco-netlist/netlist.js|catch": 1,
   "packages/editor-tools/clip-history.js|.catch": 8,
   "packages/editor-tools/clip-history.js|catch": 12,
   "packages/editor-tools/clip-history.js|dependency": 10,
@@ -767,11 +767,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "packages/collab-ui/collab-crdt.js": "kernel/collab/collab-crdt.js",
-  "shell/extension-host/extension-host-worker.js": "kernel/runtime/extension-host-worker.js",
-  "shell/loader-workers/idle.js": "kernel/runtime/idle.js",
-  "shell/loader-workers/power.js": "kernel/runtime/power.js"
  }
 }
