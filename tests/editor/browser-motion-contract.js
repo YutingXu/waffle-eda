@@ -60,6 +60,12 @@ async function entrancesPlayOnce(page) {
   assert.deepEqual([await page.evaluate(() => document.documentElement.dataset.motionInput ?? "pointer"),await effects()],["pointer",0],
     "a press after a key does not play the entrance of the second pane again");
   await page.mouse.up();
+  for (const [name, value] of [["data-efficient", ""], ["data-motion", "off"]]) {
+    await page.evaluate(([name, value]) => document.documentElement.setAttribute(name, value), [name, value]);
+    assert.equal(await effects(),0);
+    await page.evaluate(name => document.documentElement.removeAttribute(name), name);
+    assert.equal(await effects(),0,"nor when " + name + " ends");
+  }
   await page.evaluate(() => WaffleNavHost.act("split-close"));
 }
 
