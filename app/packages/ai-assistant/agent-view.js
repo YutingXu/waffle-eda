@@ -557,7 +557,7 @@ globalThis.WaffleAgentView = (() => {
       done.append(slot, fold(about.title, changeRows(turn, about, {act})));
       if (turn.proposal === "stale") slot.append(K.notice({tone: "warning", title: "Out of date.",
         text: turn.proposalError ?? "The design or permission changed after this suggestion.", actions: [K.button("Ask again", {size: "sm", run: () => act.again(turn)})]}));
-      else if (turn.proposal === "applied") U.receipt(slot, {...(proposal.steps ? {count: about.chosen, rest: left.length ? "Left out: " + listed(left) + "." : ""} : {count: turn.applied}), revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
+      else if (turn.proposal === "applied") U.receipt(slot, {count: proposal.steps ? about.chosen : turn.applied, rest: [turn.brought && t("agentView.newProblems", {count: turn.brought}) + ".", left.length && "Left out: " + listed(left) + "."].filter(Boolean).join(" "), revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
       else slot.append(K.notice({text: "Undone."}));
       return done;
     }

@@ -75,7 +75,7 @@ globalThis.WaffleAgentChange = (() => {
       if (typeof raw?.then !== "function") appliedRev = U.authored(h);
       count = await raw;
     } finally { offRev(); }
-    if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, appliedRevision: appliedRev ?? U.authored(h)});
+    if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, brought: turn.problems?.introduced?.total || 0, appliedRevision: appliedRev ?? U.authored(h)});
     return count;
   }
 

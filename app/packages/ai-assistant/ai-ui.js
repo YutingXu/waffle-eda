@@ -942,8 +942,9 @@ globalThis.WaffleAskUI = (() => {
     } catch (error) {
       abortLocalTurn(turnId);
       if (turn.status !== "working") return;
-      const msg = String(error?.message || "Failed to launch local CLI."), code = Adapters.classifyMessage(msg) || "provider_failed";
-      settleTurn(turn, {ok: false, code, ...(code !== "binary_drift" && {detail: msg}), loginCmd: provider.adapter.loginCmd}); // (the card says all of a changed program itself)
+      const msg = String(error?.message || "Failed to launch local CLI."), code = Adapters.classifyMessage(msg) || "provider_failed", told = code === "binary_drift"; // the card says all of a changed program itself
+      if (!told) host()?.info?.(msg);
+      settleTurn(turn, {ok: false, code, ...(!told && {detail: msg}), loginCmd: provider.adapter.loginCmd});
     }
   }
 

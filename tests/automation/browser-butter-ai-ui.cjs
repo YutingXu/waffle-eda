@@ -1090,13 +1090,20 @@ async function stepsWalk(browser, profile, shots) {
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await last.locator(".agent-apply").waitFor();
     // Two that wait: an edit takes back what either card says of problems, and both are looked at again.
-    await suggest(`step("Set C2 to 1 nF", all => { for (const i of all) if (i.ref === "C2") i.value = "1 nF"; });`);
+    await suggest(`step("Move C1", (all, next) => { const board = next.documents.find(d => d.kind === "pcb").items, at = ref => board.find(i => i.ref === ref); at("C1").x = at("U1").x; at("C1").y = at("U1").y; });`);
     const lines = () => page.waitForFunction(() => { const all = [...document.querySelectorAll(".agent-change-problems")]; return all.length === 2 && all.every(e => /(\d|No) new problem|Not checked/.test(e.textContent)); });
     await lines();
     await edit(["GND", .7]);
     await page.waitForFunction(() => { const all = [...document.querySelectorAll(".agent-change-problems")]; return all.length === 2 && all.every(e => !/(\d|No) new problem|Not checked/.test(e.textContent)); }, null, {polling:20});
     await lines();
     await page.evaluate(() => WaffleNavHost.act("undo"));
+    await lines();
+    // What it brings along is told in the receipt as well.
+    const brings = (await words(last.locator(".agent-change-problems"))).match(/^\d+ new problems?/)[0];
+    await last.locator(".agent-apply").click();
+    await last.getByText("1 change applied as one step. " + brings + ".").waitFor();
+    await last.getByRole("button", {name:"Undo"}).click();
+    await last.getByText("Undone.").waitFor();
 
     // A large suggestion on a large board: a row that is pointed at or ticked answers at once.
     await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG", layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));

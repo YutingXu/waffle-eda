@@ -104,7 +104,7 @@ globalThis.WaffleAgentStore = (() => {
       out.proposalError = wasPending
         ? RELOADED
         : cleanStr(turn.proposalError, 320) || undefined;
-      if (turn.applied != null) out.applied = turn.applied;
+      if (turn.applied != null) Object.assign(out, {applied: turn.applied, brought: turn.brought || 0});
       if (turn.enabledOps) out.enabledOps = Array.from(turn.enabledOps);
       if (turn.ghostHidden) out.ghostHidden = true;
     }
