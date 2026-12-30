@@ -29,12 +29,16 @@ globalThis.WaffleAI=(()=>{
     draft.reviewed=true;
     return rows;
   }
+  // ctx.live: the proposal was made from the open design, not from the saved folder, so it names no saved version: saving
+  // beside it changes nothing, and what it changes is held against the open design.
   async function prepareFolderProposal(ctx,proposal){
     const session=ctx.folderProject,base=proposal.format2_base;
     if(session||base){
-      if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
-      const version=await session.verifySavedVersion({purpose:"proposal"});
-      if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      if(!ctx.live){
+        if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
+        const version=await session.verifySavedVersion({purpose:"proposal"});
+        if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      }
       await session.requireClosure({purpose:"proposal",assets:false});
       if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     }

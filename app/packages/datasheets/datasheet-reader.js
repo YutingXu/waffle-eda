@@ -901,7 +901,7 @@ globalThis.WaffleDatasheetReader = (() => {
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
     ]);
     const copy = K.button("Copy PNG", {disabled: true});
-    const sendAgent = K.button("Send to Agent", {variant: "quiet", disabled: true});
+    const sendAgent = K.button("Send to agent", {variant: "quiet", disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
     // The ×, Escape and a press outside the reader's pages close the popover.
     const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [sendAgent, copy, place], onClose: () => {
@@ -1020,7 +1020,7 @@ globalThis.WaffleDatasheetReader = (() => {
     const current = G.WaffleProjectSession.capture(host, {document: false});
     try {
       const mod = G.WaffleLazy.forAction("agent-toggle")?.[0];
-      if (!mod) { host.info("Agent Workbench is not available."); return; }
+      if (!mod) { host.info("The agent is not available."); return; }
       const thumbCanvas = document.createElement("canvas");
       thumbCanvas.width = 32; thumbCanvas.height = 32;
       thumbCanvas.getContext("2d").drawImage(art, 0, 0, 32, 32);

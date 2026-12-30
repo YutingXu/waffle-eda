@@ -3615,6 +3615,7 @@
       readOnly:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);return readOnly();},
       only2D,refused,boardTurn,drag:drag3D,
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
+      marked:()=>{const d=paneDoc();return d&&globalThis.WaffleAgentOverlay?.marked(d)||[];}, // the parts that the agent looks at
       // What a press on an object selects in 3D. The filter counts; the layers hidden in 2D do not.
       pick:id=>{if(p!==activePane&&panes.includes(p))activatePane(p);installPCBEdit();return picked(doc().items.find(i=>i.id===id),i=>!pcbEdit||pcbEdit.selectable(i));},
       select:ids=>{if(p!==activePane&&panes.includes(p))activatePane(p);const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();}};

@@ -1,5 +1,5 @@
 "use strict";
-// Interactive Sandboxed HTML Artifacts for the Agent Workbench (WaffleAgentArtifact).
+// Interactive Sandboxed HTML Artifacts for the Agent view (WaffleAgentArtifact).
 // Renders offline-first, zero-network interactive visualizations inline in the transcript
 // (flush transparent layout, auto-height <= 450px narrow / 720px wide) or in a dedicated
 // tearable WaffleToolSurface pane, with live Waffle theme token synchronization and
@@ -10,7 +10,6 @@ globalThis.WaffleAgentArtifact = (() => {
   const G = globalThis;
   const MAX_HTML_BYTES = 256 * 1024;
   const MAX_TITLE = 120;
-  const MAX_LABEL = 120;
   const MAX_ID = 120;
   const MIN_HEIGHT = 56;
   const DEFAULT_INLINE_HEIGHT = 120;
@@ -260,14 +259,21 @@ globalThis.WaffleAgentArtifact = (() => {
       "  if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post({type:'waffle-artifact-resize',instanceId:ID,height:h});}",
       "}",
       "function schedule(){if(!raf)raf=requestAnimationFrame(measure);}",
-      "function triggerProbe(el){",
+      "function triggerProbe(el,point){",
       "  var ref=el.getAttribute('data-probe-ref')||el.getAttribute('data-waffle-probe')||'';",
       "  var net=el.getAttribute('data-probe-net')||'';",
       "  var docId=el.getAttribute('data-probe-doc')||'';",
-      "  if(ref||net)window.waffleArtifact.probe({ref:ref||undefined,net:net||undefined,documentId:docId||undefined,label:el.getAttribute('data-probe-label')||undefined});",
+      "  if(ref||net)window.waffleArtifact.probe({ref:ref||undefined,net:net||undefined,documentId:docId||undefined},point);",
+      "}",
+      "var over=null;",
+      "function pointAt(node){",
+      "  var el=node&&node.closest?node.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
+      "  if(el===over)return;",
+      "  over=el;",
+      "  if(el)triggerProbe(el,true);else post({type:'waffle-artifact-point',instanceId:ID,target:null});",
       "}",
       "window.waffleArtifact=Object.freeze({",
-      "  probe:function(target){if(target&&typeof target==='object')post({type:'waffle-artifact-probe',instanceId:ID,target:target});},",
+      "  probe:function(target,point){if(target&&typeof target==='object')post({type:point===true?'waffle-artifact-point':'waffle-artifact-probe',instanceId:ID,target:target});},",
       "  resize:schedule",
       "});",
       "window.addEventListener('message',function(ev){",
@@ -283,6 +289,10 @@ globalThis.WaffleAgentArtifact = (() => {
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
       "  if(el)triggerProbe(el);",
       "});",
+      "document.addEventListener('pointerover',function(ev){if(ev.pointerType!=='touch')pointAt(ev.target);});",
+      "document.addEventListener('focusin',function(ev){pointAt(ev.target);});",
+      "document.addEventListener('focusout',function(){pointAt(null);});",
+      "document.documentElement.addEventListener('pointerleave',function(){pointAt(null);});",
       "document.addEventListener('keydown',function(ev){",
       "  if(ev.key!=='Enter'&&ev.key!==' ')return;",
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
@@ -326,12 +336,10 @@ globalThis.WaffleAgentArtifact = (() => {
     const net = clampStr(raw.net, MAX_ID);
     const itemId = clampStr(raw.itemId || raw.id, MAX_ID);
     const documentId = clampStr(raw.documentId || raw.docId, MAX_ID);
-    const label = clampStr(raw.label, MAX_LABEL);
     if (ref) out.ref = ref;
     if (net) out.net = net;
     if (itemId) out.itemId = itemId;
     if (documentId) out.documentId = documentId;
-    if (label) out.label = label;
     if (Array.isArray(raw.bounds) && raw.bounds.length === 4 && raw.bounds.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e6)) {
       out.bounds = raw.bounds.slice();
     }
@@ -390,11 +398,10 @@ globalThis.WaffleAgentArtifact = (() => {
     if (!rec || !rec.iframe?.isConnected || ev.source !== rec.iframe.contentWindow) return;
     if (data.type === "waffle-artifact-resize" && rec.placement === "inline") {
       applyInlineHeight(rec, Number(data.height));
-    } else if (data.type === "waffle-artifact-probe") {
-      const target = validateProbeTarget(data.target);
-      if (!target) return;
-      if (rec.guard && !rec.guard()) return;
-      rec.onProbe?.(target);
+    } else if (data.type === "waffle-artifact-probe" || data.type === "waffle-artifact-point") {
+      const target = validateProbeTarget(data.target), pointed = data.type === "waffle-artifact-point";
+      if (!target && !pointed || rec.guard && !rec.guard()) return;
+      if (pointed) rec.point?.(target); else rec.go?.(target);
     }
   }
 
@@ -411,7 +418,7 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
-  function createIframe(spec, {doc = G.document, placement = "inline", onProbe = null, guard = null, overflowNote = null} = {}) {
+  function createIframe(spec, {doc = G.document, placement = "inline", go = null, point = null, guard = null, overflowNote = null} = {}) {
     pruneDisconnected();
     const instanceId = nextInstanceId();
     const iframe = doc.createElement("iframe");
@@ -426,7 +433,7 @@ globalThis.WaffleAgentArtifact = (() => {
     const win = doc.defaultView || G;
     const theme = readThemeTokens(doc);
     iframe.srcdoc = buildDocument(spec, {instanceId, theme, placement});
-    const rec = {iframe, win, placement, onProbe, guard, overflowNote, lastHeight: spec.height || 0, widthRo: null};
+    const rec = {iframe, win, placement, go, point, guard, overflowNote, lastHeight: spec.height || 0, widthRo: null};
     if (placement === "inline" && typeof win.ResizeObserver === "function") {
       let lastWide = (iframe.clientWidth || 360) >= 520;
       const ro = new win.ResizeObserver(() => {
@@ -439,28 +446,6 @@ globalThis.WaffleAgentArtifact = (() => {
     mounted.set(instanceId, rec);
     ensureListeners(win);
     return {iframe, instanceId};
-  }
-
-  function defaultProbe(target) {
-    const h = G.WaffleNavHost;
-    if (!h || !target) return;
-    const project = h.project?.(), activeDoc = h.doc?.();
-    const doc = target.documentId ? project?.documents?.find(d => d.id === target.documentId) : activeDoc;
-    if (!doc) return;
-    let itemIds = [];
-    if (target.itemId) {
-      itemIds = [target.itemId];
-    } else if (target.ref) {
-      const hit = (doc.items || []).find(i => i.kind === "part" && i.ref === target.ref);
-      if (hit) itemIds = [hit.id];
-    }
-    const label = target.label || (target.ref ? "Artifact · " + target.ref : target.net ? "Artifact · net " + target.net : "Artifact");
-    G.WaffleAgentOverlay?.setInspectionHalo?.({
-      docId: doc.id, itemIds, net: target.net || null, bounds: target.bounds || null, label, followAgent: true
-    });
-    if (itemIds.length && G.WaffleIntelUI?.probe) {
-      G.WaffleIntelUI.probe({documentId: doc.id, id: itemIds[0]}, {focus: false});
-    }
   }
 
   function downloadHtml(spec) {
@@ -493,13 +478,14 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
-  function renderInline(rawSpec, {doc = G.document, onProbe = defaultProbe, guard = null} = {}) {
+  /** A figure in the conversation. go(target) and point(target or null): what its names do, {ref, net, itemId, bounds, documentId}. */
+  function renderInline(rawSpec, {doc = G.document, ...links} = {}) {
     const K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);
     const wrap = K.el("figure", "agent-artifact", null, doc);
     wrap.dataset.artifactId = spec.id;
     if (spec.placement === "pane") {
-      const openBtn = K.button("Open pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+      const openBtn = K.button("Open pane", {size: "sm", doc, run: () => openPane(spec, links)});
       wrap.append(K.notice({
         title: spec.title + ".",
         text: spec.summary || "It opens in a pane of its own.",
@@ -510,31 +496,31 @@ globalThis.WaffleAgentArtifact = (() => {
 
     const head = K.el("figcaption", "agent-artifact-head", null, doc);
     const title = K.el("span", "ui-section-title", spec.title, doc);
-    const expandBtn = K.iconButton("popout", "Open in a pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+    const expandBtn = K.iconButton("popout", "Open in a pane", {size: "sm", doc, run: () => openPane(spec, links)});
     head.append(title, expandBtn);
 
     const overflowNote = K.el("div", "agent-artifact-overflow", null, doc);
     overflowNote.hidden = true;
     overflowNote.append(
       K.el("span", "ui-section-note", "Only the top is shown here.", doc),
-      K.button("Open in a pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})})
+      K.button("Open in a pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, links)})
     );
 
-    const {iframe} = createIframe(spec, {doc, placement: "inline", onProbe, guard, overflowNote});
+    const {iframe} = createIframe(spec, {doc, placement: "inline", ...links, overflowNote});
     wrap.append(head, iframe, overflowNote);
     return wrap;
   }
 
-  function paintPane(ctx, {spec, onProbe = defaultProbe, guard = null}) {
+  function paintPane(ctx, {spec, ...links}) {
     if (!paneBody || !spec) return;
     paneArtifact = spec;
     ctx?.setTitle?.(spec.title);
     const d = paneBody.ownerDocument;
-    const {iframe} = createIframe(spec, {doc: d, placement: "pane", onProbe, guard});
+    const {iframe} = createIframe(spec, {doc: d, placement: "pane", ...links});
     paneBody.replaceChildren(iframe);
   }
 
-  async function openPane(rawSpec, {onProbe = defaultProbe, guard = null} = {}) {
+  async function openPane(rawSpec, links = {}) {
     const h = G.WaffleNavHost, K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);
     const cmd = G.WaffleProjectSession.command(h, {live: true});
@@ -548,7 +534,7 @@ globalThis.WaffleAgentArtifact = (() => {
       tearable: true,
       defaultSize: {w: 720, h: 560},
       minSize: {w: 340, h: 280},
-      args: {spec, onProbe, guard},
+      args: {spec, ...links},
       isCurrent: cmd.isCurrent,
       build(ctx) {
         const d = ctx.doc();
@@ -557,7 +543,7 @@ globalThis.WaffleAgentArtifact = (() => {
           K.button("Export HTML…", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && downloadHtml(paneArtifact)})
         ]);
         paneBody = K.el("div", "agent-artifact-pane-body", null, d);
-        paintPane(ctx, {spec, onProbe, guard});
+        paintPane(ctx, {spec, ...links});
         return {content: paneBody};
       },
       onReuse(ctx, args) {
@@ -565,6 +551,7 @@ globalThis.WaffleAgentArtifact = (() => {
         return true;
       },
       onClose() {
+        links.point?.(null);
         paneHandle = null; paneBody = null; paneArtifact = null;
         pruneDisconnected();
       }

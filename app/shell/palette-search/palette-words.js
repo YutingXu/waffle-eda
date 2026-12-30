@@ -94,7 +94,7 @@ globalThis.WafflePaletteWords = Object.freeze({
     "peec-parasitics": "r l m spice .subckt resistance self mutual inductance loop extract",
     "emc-screen": "emi radiated emissions screening loop area return via stitching crosstalk isolation checks",
     "agent-toggle": "ai assistant ask chat",
-    "agent-mode-toggle": "agent workbench layout mode",
+    "agent-mode-toggle": "agent layout mode",
     // Names these commands had before.
     "rotate-cw": "rotate selection",
     "swap-variant": "cycle next footprint variant size",

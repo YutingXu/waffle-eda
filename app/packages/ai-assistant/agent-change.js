@@ -57,14 +57,14 @@ globalThis.WaffleAgentChange = (() => {
       const h = host();
       h.putMoveBack?.();
       const owner = G.WaffleProjectSession.capture(h, {document: true, revision: true});
-      const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI");
+      const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), project = h.project();
+      const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit, live: true};
+      if (owner() && ctx.folderProject) await AI.prepareFolderProposal(ctx, turn.result.proposal);
       if (!owner()) return null;
-      const project = h.project();
       let sealing = [];
       try { sealing = G.WaffleProposal.releasesAdded(project, turn.result.proposal) ?? []; } catch { /* silent: probe */ }
       // The ticked changes, in the order of the proposal, or undefined for every one of them.
       const all = turn.result.proposal.ops.length, chosen = [...(turn.enabledOps || Array(all).keys())].sort((a, b) => a - b);
-      const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit};
       return {h, owner, AI, project, sealing, ctx, chosen, select: chosen.length === all ? undefined : chosen};
     }
 
@@ -76,7 +76,7 @@ globalThis.WaffleAgentChange = (() => {
         if (typeof raw?.then !== "function") appliedRev = U.authored(h);
         count = await raw;
       } finally { offRev(); }
-      if (count) Object.assign(turn, {proposal: "applied", applied: count, appliedRevision: appliedRev ?? U.authored(h)});
+      if (count) Object.assign(turn, {proposal: "applied", proposalError: null, applied: count, appliedRevision: appliedRev ?? U.authored(h)});
       return count;
     }
 
@@ -92,10 +92,6 @@ globalThis.WaffleAgentChange = (() => {
         const prep = await prepare(turn);
         if (!prep) { outdate(turn); return; }
         if (prep.sealing.length) { turn.applying = false; await review(turn); return; }
-        if (prep.ctx.folderProject || turn.result.proposal.format2_base) {
-          await prep.AI.prepareFolderProposal(prep.ctx, turn.result.proposal);
-          if (!prep.owner()) { outdate(turn); return; }
-        }
         prep.AI.inspect(turn.result.proposal, prep.project);
         if (!await commit(prep, turn)) throw Error("The edit was blocked. Check edit locks and released revisions.");
         preview();
@@ -117,7 +113,8 @@ globalThis.WaffleAgentChange = (() => {
       if (!h || turn.applying) return;
       const lockMsg = page.locked();
       if (lockMsg) { h.info?.(lockMsg); return; }
-      const prep = await prepare(turn);
+      let prep;
+      try { prep = await prepare(turn); } catch (error) { outdate(turn, error.message); h.info?.(error.message); render(); return; }
       if (!prep) { outdate(turn); render(); return; }
       const warning = prep.sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(prep.sealing) : undefined;
       if (!prep.owner()) { outdate(turn); render(); return; }
@@ -125,7 +122,7 @@ globalThis.WaffleAgentChange = (() => {
       const outcome = await U.review({title: "Review suggested change", warning,
         source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
         rows,
-        note: prep.select ? prep.chosen.length + " of " + proposal.ops.length + " suggested changes are chosen. The others are left out."
+        note: prep.select ? prep.chosen.length + " of " + View.plural(proposal.ops.length, "suggested change") + " are chosen. The others are left out."
           : proposal.ops.length > 1 && View.isWhole(proposal) ? "Connected wires move with the component, so the changes apply together." : undefined,
         apply: async () => {
           if (!prep.owner() || page.locked()) throw Object.assign(Error("The design changed during review."), {code: "stale_source"});

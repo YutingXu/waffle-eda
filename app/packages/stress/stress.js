@@ -410,7 +410,7 @@ globalThis.WaffleStress = (() => {
     const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
       toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
-      actions: [{label: "Ask Agent", role: "utility", run: async () => {
+      actions: [{label: "Ask agent", role: "utility", run: async () => {
         const cur = WaffleProjectSession.capture(host, {document: false});
         try {
           const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];

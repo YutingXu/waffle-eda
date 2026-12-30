@@ -1,5 +1,5 @@
 "use strict";
-// Private per-project / per-draft persistent thread storage for Agent Workbench (WaffleAgentStore).
+// Private per-project / per-draft persistent thread storage for the Agent view (WaffleAgentStore).
 // Uses local IndexedDB (`waffle-agent-sessions-v1`) with an automatic in-memory fallback when
 // IndexedDB is unavailable (headless tests / private mode). Never writes to .waffle project files.
 globalThis.WaffleAgentStore = (() => {

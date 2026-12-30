@@ -57,7 +57,8 @@ globalThis.WaffleIntelUI = (() => {
 
   // ------------------------------------------------------------------ cross-probe
   // One behaviour for a query row, an AI citation, a link target and a palette jump:
-  // open the document, activate the occurrence, select the object, frame it and light its net.
+  // open the document, activate the occurrence, select the object, light its net and bring it into view as
+  // Follow does (split-follow.js): what is well in view and large enough to read stays, and nothing comes closer than it reads.
   // Focus stays where the user is working, so a list can be walked with the arrow keys
   // while the canvas follows. current() is the caller's project and revision guard.
   // status(hit, doc) owns the success text. order and focus keep each caller's sequence.
@@ -83,8 +84,8 @@ globalThis.WaffleIntelUI = (() => {
       return {status:"missing-document"};
     }
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-    const ready = G.WaffleCrossProbe ?? await L.need("WaffleCrossProbe");
-    const key = qualifiedKey(target);
+    if (!G.WaffleSplitFollow) await L.need("WaffleSplitFollow"); // with WaffleCrossProbe
+    const ready = G.WaffleCrossProbe, key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
@@ -99,7 +100,7 @@ globalThis.WaffleIntelUI = (() => {
     for (const step of order ?? ["select", "highlight", "zoom"]) {
       if (step === "highlight" && hit.net) h.setHighlight(hit.net);
       else if (step === "select" && hit.ids.length) h.select(hit.ids);
-      else if (step === "zoom" && hit.box) h.zoomTo(hit.box);
+      else if (step === "zoom") G.WaffleSplitFollow.glide(h.panes().find(p => p.active && !p.covered), hit.box, {kind:doc.kind, near:true});
       else if (step === "focus" && focus) G.WaffleShell?.focusEditor?.();
     }
     if (focus && !order) G.WaffleShell?.focusEditor?.();

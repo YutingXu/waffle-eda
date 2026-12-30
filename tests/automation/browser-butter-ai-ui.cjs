@@ -6,11 +6,16 @@
 // the keyboard's place, a question stopped at once, an answer that streams in, what the next question tells of the thread,
 // a login that ran out and a question over the limit, what marking a large net costs, at rest and
 // while a part is dragged, and tags that keep off the writing of a sheet.
+// Last a saved project folder: a question while it still loads, what the agent reads marked in the document that is open,
+// a name pointed at and gone to, and a change applied, undone, done again, saved and opened again.
 // node tests/automation/browser-butter-ai-ui.cjs [--shots OUTPUT_DIRECTORY]
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
+const {pathToFileURL} = require("node:url");
 const H = require("./butter-intel-ui-shared.cjs");
 const {waitUntil} = require("../support/page-checks.cjs");
+const {folderHost} = require("../support/browser-folder-host.cjs");
 
 const hosted = {
   "waffle-extension.json":JSON.stringify({id:"waffle.hosted-ai-example", name:"Hosted AI example", version:"1.0.0", apiVersion:1, main:"provider.js",
@@ -228,6 +233,7 @@ function agentHost(edits) {
     globalThis.agentAsked = [...(globalThis.agentAsked ?? []), asked];
     globalThis.agentFound = WaffleAskUI.turns.at(-2)?.proposal;
     globalThis.endAgentTurn = () => end(turnId);
+    globalThis.agentCall = (name, args) => emit({type:"mcp_request", turnId, requestId:name, message:{jsonrpc:"2.0", id:name, method:"tools/call", params:{name, arguments:args}}});
     await new Promise(r => setTimeout(r, 0));
     if (asked.includes("Half")) say(turnId, piece("The first half"));
     if (asked.startsWith("Hold")) return;
@@ -417,11 +423,11 @@ async function agentWalk(browser, profile, shots) {
     const modal = name => page.getByRole("dialog", {name, exact:true}), trust = view.locator(".agent-trust");
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Write/}).click();
-    await modal("Enable Write mode?").getByRole("button", {name:"Cancel"}).click();
+    await modal("Allow changes?").getByRole("button", {name:"Cancel"}).click();
     assert.equal(await trust.textContent(), "Review");
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Write/}).click();
-    await modal("Enable Write mode?").getByRole("button", {name:"Enable Write"}).click();
+    await modal("Allow changes?").getByRole("button", {name:"Allow changes"}).click();
     assert.equal(await trust.textContent(), "Write");
     // In Write mode a waiting question is asked once the changes of the answer are in, however long that takes.
     await page.evaluate(() => { const AI = globalThis.agentAI = WaffleAI; globalThis.WaffleAI = {...AI, apply:async (...args) => { await new Promise(r => setTimeout(r, 50)); return AI.apply(...args); }}; });
@@ -608,7 +614,7 @@ async function agentWalk(browser, profile, shots) {
     // The same when the panel is closed before the switch.
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Write/}).click();
-    await modal("Enable Write mode?").getByRole("button", {name:"Enable Write"}).click();
+    await modal("Allow changes?").getByRole("button", {name:"Allow changes"}).click();
     await input.fill("Kept too.");
     await page.evaluate(() => WaffleAskUI.close());
     await other();
@@ -763,4 +769,82 @@ async function agentWalk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");
+async function folderWalk(browser) {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "waffle-agent-")), manifest = path.join(dir, "Board.waffle");
+  fs.cpSync(path.join(H.ROOT, "mcp/examples/sensor-interface"), dir, {recursive:true});
+  const host = folderHost(browser, {url:pathToFileURL(path.join(H.ROOT, "app/index.html")).href});
+  host.pick(manifest);
+  const open = async s => { await s.page.evaluate(() => { void WaffleNavHost.act("open"); }); await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return f && f.hasPresented(f.activeId); }); };
+  const values = page => page.evaluate(async () => { await WaffleNavHost.requireProjectClosure({purpose:"project"}); return WaffleNavHost.project().documents.map(d => d.items.find(i => i.ref === "C1").value); });
+  try {
+    const gate = host.hold("Sensor board.wpcb"), s = await host.session(), {page} = s, view = page.locator('[data-tool-surface="agent"]'), input = view.locator("textarea");
+    await open(s);
+    await page.evaluate(agentHost, [{document_id:"pcb", component_id:"C1", field:"value", value:"270 pF"}, {document_id:"sch", component_id:"C1", field:"value", value:"270 pF"}]);
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
+
+    // A question is asked of the whole project: not before each of its documents is there.
+    await input.fill("Change them.");
+    await input.press("Enter");
+    await view.locator(".ui-status-line", {hasText:"Loading the project…"}).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.agentAsked), undefined);
+    gate.release();
+    await view.locator(".agent-change").waitFor();
+
+    const was = await values(page), now = was.map(() => "270 pF"), state = () => page.evaluate(() => WaffleAskUI.turns.at(-1).proposal);
+    await view.getByRole("button", {name:/^Apply/}).last().click();
+    await waitUntil(page, async () => WaffleAskUI.turns.at(-1).proposal !== "pending");
+    assert.deepEqual([await state(), await values(page)], ["applied", now], "a change of a saved folder is applied");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.deepEqual([await state(), await values(page)], ["undone", was]);
+    await page.evaluate(() => WaffleNavHost.act("redo"));
+    assert.deepEqual([await state(), await values(page)], ["applied", now]);
+    await page.evaluate(() => WaffleNavHost.act("save-all"));
+    await page.waitForFunction(() => !WaffleNavHost.folderProject().dirty);
+    const again = await host.session();
+    await open(again);
+    assert.deepEqual(await values(again.page), now, "it is in the files");
+    await again.close();
+
+    // What the agent reads on the board is marked on the sheet and in 3D too, and opening the sheet ends neither the mark nor the question.
+    const marked = () => page.evaluate(() => WaffleNavHost.project().documents.map(d => WaffleAgentOverlay.marked(d).map(id => d.items.find(i => i.id === id).ref).join()));
+    await input.fill("Hold on while you look.");
+    await input.press("Enter");
+    await page.waitForFunction(() => agentAsked.at(-1).startsWith("Hold"));
+    await page.evaluate(async () => { await WaffleNavHost.selectDocument("pcb"); agentCall("inspect_component", {component_id:"U1"}); });
+    await page.waitForFunction(() => WaffleAgentOverlay.state().halo);
+    await page.evaluate(() => WaffleNavHost.selectDocument("sch"));
+    assert.deepEqual([await marked(), await page.evaluate(() => WaffleAskUI.turns.at(-1).status)], [["U1", "U1"], "working"]);
+    await page.evaluate(() => endAgentTurn());
+
+    // A name that the pointer rests on brings its object into view, and leaving it brings the view back. A click goes there to stay.
+    await input.fill("Stream it");
+    await input.press("Enter");
+    await page.waitForFunction(() => globalThis.agentStream && agentAsked.at(-1) === "Stream it");
+    await page.evaluate(() => { agentStream.block("C1 filters the supply."); agentStream.end("C1 filters the supply."); });
+    const name = view.getByRole("button", {name:"C1", exact:true}).last(), camera = () => page.evaluate(() => { const {cx, cy, scale} = WaffleNavHost.panes().find(p => p.active).view.camera(); return [cx, cy, scale].map(n => +n.toFixed(4)); });
+    const seen = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), p = h.panes().find(o => o.active), r = p.canvas.getBoundingClientRect(); return WaffleSplitFollow.inView(WaffleNavCommon.itemBox(d, h.defs(), d.items.find(i => i.ref === "C1")), p.view.camera(), r.width, r.height, d.kind); });
+    await page.evaluate(() => { const v = WaffleNavHost.panes().find(p => p.active).view, c = v.camera(); v.restoreCamera({...c, cx:c.cx + 4000}); });
+    const home = await camera();
+    assert.equal(await seen(), false);
+    await name.hover();
+    await waitUntil(page, async () => WaffleSplitFollow.inView(WaffleNavCommon.itemBox(WaffleNavHost.doc(), WaffleNavHost.defs(), WaffleNavHost.doc().items.find(i => i.ref === "C1")), WaffleNavHost.panes().find(p => p.active).view.camera(), 600, 400, "schematic"));
+    await input.hover();
+    await page.waitForFunction(cx => Math.abs(WaffleNavHost.panes().find(p => p.active).view.camera().cx - cx) < .01, home[0]);
+    assert.deepEqual(await camera(), home, "the view is back where it was");
+    await name.click();
+    await page.waitForFunction(() => WaffleNavHost.selection().length === 1);
+    await waitUntil(page, async () => WaffleAgentOverlay.state().halo?.itemIds.length === 1);
+    await waitUntil(page, async () => !WaffleSplitFollow.gliding(WaffleNavHost.panes().find(p => p.active).view));
+    assert.equal(await seen(), true);
+    assert.ok(await page.evaluate(() => { const {view, canvas} = WaffleNavHost.panes().find(p => p.active); return Math.min(canvas.clientWidth, canvas.clientHeight) / view.camera().scale >= WaffleSplitFollow.MIN_SPAN.schematic - .01; }), "with what is around it");
+    await page.evaluate(() => { const v = WaffleNavHost.panes().find(p => p.active).view, c = v.camera(); v.restoreCamera({...c, cx:c.cx + 3}); });
+    const there = await camera();
+    await name.click();
+    await page.waitForTimeout(700);
+    assert.deepEqual(await camera(), there, "what is in view already stays where it is");
+    assert.deepEqual(s.errors, []);
+    await s.close();
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+}
+
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await folderWalk(args[0]); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");

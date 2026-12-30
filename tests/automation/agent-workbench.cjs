@@ -119,7 +119,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(inspected.result.structuredContent.ref, "U3");
     assert.deepEqual(events[0], {
-      type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"], label: "Agent · inspecting U3"
+      type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"]
     });
 
     // Review mode: multi-edit turn + repeated-field coalescing + real WaffleProposal.inspect validation
@@ -373,7 +373,7 @@ require("../support/async-suite.cjs")(async () => {
       redraw: () => { redraws++; }, addRenderer: () => () => {}, on: () => () => {}
     };
     Overlay.attach(mockHost);
-    Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "Agent · inspecting U3"});
+    Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"]});
     Overlay.setProposalPreview(proposal, null);
     // Invalid scales skip cleanly without unbalancing save/restore
     Overlay.paint(fakeCtx, {scale: 0}, badDoc);
@@ -414,12 +414,12 @@ require("../support/async-suite.cjs")(async () => {
       };
       const fireReplace = next => { projNow = next; epoch++; for (const fn of [...replaceListeners]) fn(); };
       Overlay.attach(switchHost);
-      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "First"});
-      assert.equal(Overlay.state().halo.label, "First");
+      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"]});
+      assert.equal(Overlay.state().halo.itemIds[0], "p1");
       fireReplace(makeProject({id: "pB"}));
       assert.equal(Overlay.state().halo, null, "1st project switch clears halo");
-      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "Second"});
-      assert.equal(Overlay.state().halo.label, "Second");
+      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p2"]});
+      assert.equal(Overlay.state().halo.itemIds[0], "p2");
       fireReplace(makeProject({id: "pC"}));
       assert.equal(Overlay.state().halo, null, "2nd project switch clears re-armed halo (no one-shot leak)");
       Overlay.detach();
@@ -703,7 +703,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!extracted.text.includes("waffle-artifact") && extracted.text.includes("Check U3."));
 
     assert.deepEqual(Artifact.validateProbeTarget({ref: "U3", net: "VIN", bounds: [1, 2, 3, 4], label: "Buck IC"}), {
-      ref: "U3", net: "VIN", label: "Buck IC", bounds: [1, 2, 3, 4]
+      ref: "U3", net: "VIN", bounds: [1, 2, 3, 4]
     });
     assert.equal(Artifact.validateProbeTarget({}), null);
     assert.equal(Artifact.validateProbeTarget({bounds: [NaN, 0, 1, 1]}), null);

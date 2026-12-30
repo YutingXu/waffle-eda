@@ -35,7 +35,7 @@ globalThis.WaffleAgentBridge = (() => {
     {token: "#IsPad", detail: "All pads"},
     {token: "#IsPolygon", detail: "All copper polygon pours"},
     {token: "#InNet('GND')", detail: "Objects belonging to a named net"},
-    {token: "#OnLayer('F.Cu')", detail: "Objects on Top copper layer"},
+    {token: "#OnLayer('F.Cu')", detail: "Objects on the top copper layer"},
     {token: "#Locked", detail: "Locked objects"}
   ]);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -76,9 +76,9 @@ globalThis.WaffleAgentBridge = (() => {
       inputSchema: {type: "object", properties: {expression: {type: "string"}, kind: {type: "string"}, net: {type: "string"}, ref: {type: "string"}, layer: {type: "string"}, text: {type: "string"}, limit: {type: "number"}, document_id: {type: "string"}}, additionalProperties: false}},
     {name: "list_findings", readOnly: true, description: "List active ERC/DRC/DFM findings for the active document.",
       inputSchema: {type: "object", properties: {severity: {type: "string"}, limit: {type: "number"}}, additionalProperties: false}},
-    {name: "run_drc", readOnly: true, description: "Run live PCB Design Rule Check on the active board.",
+    {name: "run_drc", readOnly: true, description: "Run the design rule check on the active board.",
       inputSchema: {type: "object", properties: {document_id: {type: "string"}, types: {type: "array", items: {type: "string"}}, limit: {type: "number"}}, additionalProperties: false}},
-    {name: "run_erc", readOnly: true, description: "Run live Electrical Rules Check across project schematics.",
+    {name: "run_erc", readOnly: true, description: "Run the electrical rule check on the project's schematics.",
       inputSchema: {type: "object", properties: {limit: {type: "number"}}, additionalProperties: false}},
     {name: "si_analysis", readOnly: true, description: "Run Signal Integrity impedance, return-path, crosstalk and diff-pair analysis on the board.",
       inputSchema: {type: "object", properties: {document_id: {type: "string"}, nets: {type: "array", items: {type: "string"}}, failing_only: {type: "boolean"}, detail: {type: "boolean"}, rise_time_ns: {type: "number"}, target: {type: "number"}, diff_target: {type: "number"}}, additionalProperties: false}},
@@ -490,7 +490,7 @@ globalThis.WaffleAgentBridge = (() => {
       const ids = new Set(rt.host.selection?.() || []);
       const items = (doc.items || []).filter(i => ids.has(i.id)).slice(0, MAX_ROWS)
         .map(i => ({id: i.id, kind: i.kind, ref: i.ref, value: i.value, net: i.net, layer: i.layer, x: i.x, y: i.y}));
-      if (items.length) rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: items.map(i => i.id), label: "Agent · selection (" + items.length + ")"});
+      if (items.length) rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: items.map(i => i.id)});
       return {documentId: doc.id, count: items.length, items};
     },
     inspect_component({rt, doc, input}) {
@@ -498,7 +498,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (!cid) throw rpcErr("component_id is required.", -32602, "invalid_arguments");
       const part = (doc.items || []).find(i => i.kind === "part" && (i.id === cid || i.ref === cid));
       if (!part) throw rpcErr("Component not found: " + cid, -32002, "not_found");
-      rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: [part.id], label: "Agent · inspecting " + (part.ref || part.id)});
+      rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: [part.id]});
       return {documentId: doc.id, id: part.id, kind: part.kind, ref: part.ref, value: part.value, x: part.x, y: part.y, angle: part.angle, side: part.side, locked: !!part.locked};
     },
     inspect_net({rt, doc, input}) {
@@ -506,7 +506,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (!netName) throw rpcErr("net is required.", -32602, "invalid_arguments");
       const low = netName.toLowerCase();
       const hits = (doc.items || []).filter(i => String(itemNet(i)).toLowerCase() === low);
-      rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: hits.slice(0, MAX_ROWS).map(i => i.id), net: netName, label: "Agent · net " + netName});
+      rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: hits.slice(0, MAX_ROWS).map(i => i.id), net: netName});
       return {documentId: doc.id, net: netName, count: hits.length, items: hits.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, layer: i.layer, width: i.width}))};
     },
     async query({rt, project, doc, input, guard}) {
@@ -517,7 +517,7 @@ globalThis.WaffleAgentBridge = (() => {
         if (!Q?.headless) throw rpcErr("Design query engine is unavailable.", -32004, "unavailable");
         const res = Q.headless(project, {document_id: doc.id, expression: input.expression.trim()});
         const ids = (res.ids || []).slice(0, limit);
-        if (ids.length) rt.emit({type: "canvas_highlight", docId: res.document_id, itemIds: ids, label: "Agent · #" + input.expression.trim().slice(0, 32)});
+        if (ids.length) rt.emit({type: "canvas_highlight", docId: res.document_id, itemIds: ids});
         return {...res, ids, truncated: res.truncated || (res.ids || []).length > ids.length};
       }
       const rows = (doc.items || []).filter(i => {
@@ -532,7 +532,7 @@ globalThis.WaffleAgentBridge = (() => {
         return true;
       });
       const picked = rows.slice(0, limit);
-      if (picked.length) rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: picked.map(i => i.id), label: "Agent · query (" + rows.length + ")"});
+      if (picked.length) rt.emit({type: "canvas_highlight", docId: doc.id, itemIds: picked.map(i => i.id)});
       return {documentId: doc.id, total: rows.length, truncated: rows.length > picked.length, rows: picked.map(i => ({id: i.id, kind: i.kind, ref: i.ref, value: i.value, net: i.net, layer: i.layer}))};
     },
     async list_findings({rt, doc, input, guard}) {
@@ -558,7 +558,7 @@ globalThis.WaffleAgentBridge = (() => {
         id: v.id, otherId: v.otherId, net: v.net, at: v.at || null
       }));
       const firstAt = violations.find(v => Array.isArray(v.at) && v.at.length >= 2)?.at;
-      if (firstAt) rt.emit({type: "canvas_highlight", docId: board.id, bounds: [firstAt[0] - 1, firstAt[1] - 1, firstAt[0] + 1, firstAt[1] + 1], label: "Agent · DRC (" + violations.length + ")"});
+      if (firstAt) rt.emit({type: "canvas_highlight", docId: board.id, bounds: [firstAt[0] - 1, firstAt[1] - 1, firstAt[0] + 1, firstAt[1] + 1]});
       return {documentId: board.id, total: res.violations?.length ?? violations.length, stats: res.stats, violations};
     },
     async run_erc({rt, project, input, guard}) {
@@ -680,7 +680,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (!ops.length) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
       if (!rt.stagedOps.length) {
         rt.stagedRevision = rt.host.revision?.() ?? 0;
-        rt.stagedGuard = rt.captureStageGuard();
+        rt.stagedGuard = rt.captureGuard();
       }
       mergeStagedOps(rt.stagedOps, ops);
       const proposal = rt.buildProposal({tool: "agent.propose_edit", summary: "Staged agent edits"});
@@ -698,7 +698,7 @@ globalThis.WaffleAgentBridge = (() => {
     if (args !== undefined && !plain(args)) throw rpcErr("Tool arguments must be an object.", -32602, "invalid_arguments");
     const input = args || {};
     ensureCurrent(guard);
-    const project = rt.host.project(), activeDoc = rt.host.doc?.() || project?.documents?.[0] || null;
+    const project = rt.host.project(), activeDoc = rt.options.document ? rt.options.document() : rt.host.doc?.() || project?.documents?.[0] || null;
     if (!project || !activeDoc) throw rpcErr("No active design document is open.", -32002, "no_document");
     const doc = resolveDoc(project, activeDoc, input.document_id);
     if (!doc) throw rpcErr("Document not found: " + input.document_id, -32002, "not_found");
@@ -764,16 +764,13 @@ globalThis.WaffleAgentBridge = (() => {
     }
     const listeners = new Set();
     if (typeof options.onEvent === "function") listeners.add(options.onEvent);
-    const makeGuard = document => () => typeof options.isCurrent === "function"
-      ? options.isCurrent
-      : G.WaffleProjectSession.capture(host, {document, revision: true});
+    const captureGuard = () => options.isCurrent ?? G.WaffleProjectSession.capture(host, {revision: true});
 
     const rt = {
       host, options,
       trustMode: () => options.trustMode?.() || options.trust || "review",
       emit: event => { for (const fn of listeners) fn(event); },
-      captureGuard: makeGuard(true),
-      captureStageGuard: makeGuard(false),
+      captureGuard,
       stagedOps: [],
       stagedRevision: host.revision?.() ?? 0,
       stagedGuard: null,

@@ -23,10 +23,21 @@ globalThis.WaffleAgentView = (() => {
     const add = (name, target) => { if (typeof name === "string" && name.length > 1 && /[A-Z0-9_]/.test(name) && !/^[\d.]+$|^[A-Z][a-z]+$/.test(name) && !COMMON.has(name) && !map.has(name)) map.set(name, {name, ...target}); };
     for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) for (const i of d.items || []) {
       if (i.kind === "part") add(i.ref, {documentId: d.id, id: i.id});
-      add(i.net, {documentId: d.id, net: i.net});
+      const net = i.net || G.Waffle.netTagName(i);
+      add(net, {documentId: d.id, net});
     }
     known = {project, open, revision, map};
     return map;
+  }
+  /** What a widget names ({ref, net, itemId, bounds, documentId}) as a target of go() and point(), in the open document if it is there, or null. */
+  function locate(h, {documentId, itemId, ref, net, bounds}) {
+    const open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => !documentId || d.id === documentId);
+    if (!itemId && !ref && !net) return docs[0] && {documentId: docs[0].id, bounds};
+    for (const d of docs) {
+      const hit = d.items?.find(i => itemId ? i.id === itemId : ref ? i.kind === "part" && i.ref === ref : (i.net || G.Waffle.netTagName(i)) === net);
+      if (hit) return itemId || ref ? {documentId: d.id, id: hit.id} : {documentId: d.id, net};
+    }
+    return null;
   }
   /** Give a node that names an object its life: it is marked on the canvas while the pointer or the focus is on it. */
   function pointing(node, target, point) {
@@ -151,7 +162,7 @@ globalThis.WaffleAgentView = (() => {
       doc: doc?.name ?? toolName(citation.evidence?.tool), target, citation};
   });
   /** An answer with its names live. A source that the text names is carried by that name; the others keep a raised number.
-   *  go(target, source) selects, point(target) only marks. The first mention of a name in the answer is a Tab stop. */
+   *  go(target) selects, point(target) only marks. The first mention of a name in the answer is a Tab stop. */
   function answer(text, sources, {host, go, point, live, label}) {
     const index = names(host), claimed = new WeakMap(), placed = new Set(), stops = new Set();
     let n = 0;
@@ -162,14 +173,14 @@ globalThis.WaffleAgentView = (() => {
       b.type = "button"; b.dataset.quiet = ""; b.title = "Show " + name + " on the canvas";
       if (stops.has(name)) b.tabIndex = -1;
       stops.add(name);
-      b.addEventListener("click", () => { const s = claimed.get(b); go(s?.target ?? target, s); });
+      b.addEventListener("click", () => { const s = claimed.get(b); go(s?.target ?? target); });
       return pointing(b, target, point);
     };
     const claim = (node, s) => { claimed.set(node, s); placed.add(s); node.dataset.cite = ""; node.title = "Source: " + s.name + ", " + s.doc; };
     const mark = s => {
       if (!s.n) s.n = ++n;
       placed.add(s);
-      return pointing(K.cite(s.n, {label: "Source " + s.n + ": " + s.name, run: () => go(s.target, s)}), s.target?.id && s.target, point);
+      return pointing(K.cite(s.n, {label: "Source " + s.n + ": " + s.name, run: () => go(s.target)}), s.target?.id && s.target, point);
     };
     const cite = (ticket, seen) => {
       const s = sources.find(x => x.ticket === ticket), node = s && seen.get(s.name);
@@ -198,7 +209,7 @@ globalThis.WaffleAgentView = (() => {
       b.disabled = !s.target;
       if (s.n) b.append(K.el("span", "ui-source-n", String(s.n)));
       b.append(s.name);
-      b.addEventListener("click", () => go(s.target, s));
+      b.addEventListener("click", () => go(s.target));
       li.append(pointing(b, s.target?.id && s.target, point));
       list.append(li);
     }
@@ -441,6 +452,7 @@ globalThis.WaffleAgentView = (() => {
   const agentName = label => String(label || "The agent").replace(/ \(Local\)$/, "");
   const FAILURES = {
     permission_denied: {title: "This project or tool is not allowed.", text: "Check Access.", tone: "danger", action: "access"},
+    project_incomplete: {title: "Not asked.", text: "", tone: "danger", action: "retry"},
     stale_source: {title: "The selection, project or permission changed while asking.", text: "Nothing from this request was kept.", tone: "warning", action: "retry"},
     cancelled: {title: "Stopped.", text: turn => turn.result?.text ? "The answer so far is kept." : turn.kind === "local" ? "" : "The provider's answer, if it arrives, is discarded.", tone: undefined, action: "retry"},
     credential_missing: {title: "No key is saved for this provider.", text: "Add one in Access.", tone: "danger", action: null},
@@ -628,5 +640,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();
