@@ -233,8 +233,9 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   const stdAgain=save({model:stdRe},{edition:"standard"}), againSch=JSON.parse(stdAgain.files.find(f=>JSON.parse(f.text).head.docType==="1").text);
   const againLibs=againSch.shape.filter(s=>s.startsWith("LIB~"));
   assert.ok(againLibs.length && againLibs.every(s=>s.includes("P~show~0~9~") && s.includes("P~show~4~8~")),"Undefined stays Undefined and Power stays Power over a second round trip");
-  assert.equal(stdRePcb.items.filter(i=>i.kind==="graphic" && i.layer==="Keepout").length,4,"board keepouts round-trip as Keepout outlines");
-  assert.equal(stdRe.library.find(d=>d.id===stdRePcb.items.find(i=>i.kind==="part").def).footprint.shapes.filter(s=>s.layer==="Keepout").length,1,"footprint keepout round-trips as Keepout shape");
+  assert.equal(stdRePcb.items.filter(i=>i.kind==="graphic" && (i.layer==="Keepout" || i.keepout===true)).length,4,"board keepouts round-trip as keepout regions");
+  assert.deepEqual(stdRePcb.items.filter(i=>i.kind==="graphic" && (i.layer==="Keepout" || i.keepout===true)).map(i=>i.layer).sort(),["Bottom","Keepout","Keepout","Top"],"single-layer copper cutouts keep their layer while Multi cutouts map to Keepout");
+  assert.equal(stdRe.library.find(d=>d.id===stdRePcb.items.find(i=>i.kind==="part").def).footprint.shapes.filter(s=>s.layer==="Top" && s.keepout===true).length,1,"Top footprint keepout round-trips as Top copper keepout shape");
 
   const proOut=save({model:p},{edition:"pro"}), pg=proGraph(proOut.files[0].bytes);
   const symName=[...pg.files.keys()].find(n=>n.startsWith("SYMBOL/"));

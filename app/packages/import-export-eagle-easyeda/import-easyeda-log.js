@@ -112,6 +112,26 @@ globalThis.WaffleEasyEDALog = (() => {
       if (r.type === "LAYER") rows.push(row(r, [r.data.layerId ?? keys(r.id)[0], r.data.layerType, r.data.layerName, +!!r.data.use]));
       else if (r.type === "LAYER_PHYS") rows.push(row(r, [keys(r.id)[0], r.data.material, r.data.thickness, r.data.permittivity, r.data.lossTangent, 0, r.data.zIndex]));
       else if (r.type === "PAD_NET") { const [component, number, pad] = keys(r.id); rows.push(row(r, [component, number, r.data.padNet, pad])); }
+      else if (r.type === "RULE") {
+        const [kind, name] = keys(r.id), rc = r.data.ruleContext || {};
+        const on = /^(DISABLED|CLOSE|OFF)$/i.test(String(r.data.ruleState || "")) || r.data.enabled === false ? 0 : 1;
+        let v2 = null;
+        if (kind === "SAFE" && Array.isArray(rc.safeSpacing)) {
+          const mat = rc.safeSpacing.filter(s => s && s.isOpen !== false && Array.isArray(s.content)).flatMap(s => s.content);
+          if (mat.length) v2 = ["1", name || "Default", on, [rc.unit || "mm", mat]];
+        } else if (kind === "OTHER" && typeof rc.holeClearance === "number" && rc.holeClearance > 0) {
+          v2 = ["2", name || "otherClearance", on, {unit: rc.unit || "mm", holeClearance: rc.holeClearance}];
+        } else if (kind === "TRACK") {
+          const tr = rc.track, open = tr ? tr.isOpen !== false : true;
+          const ws = (Array.isArray(tr?.content) ? tr.content : []).map(c => c?.stroMin).filter(v => typeof v === "number" && v > 0);
+          const minW = ws.length ? Math.min(...ws) : (typeof rc.stroMin === "number" && rc.stroMin > 0 ? rc.stroMin : typeof rc.minWidth === "number" && rc.minWidth > 0 ? rc.minWidth : 0);
+          if (minW > 0) v2 = ["3", name || "Default", open ? on : 0, [rc.unit || "mm", minW]];
+        } else if (kind === "RADIUS" || kind === "VIA") {
+          const d = rc.minRadius > 0 ? rc.minRadius : rc.viaDrillMin > 0 ? rc.viaDrillMin : rc.drillMin > 0 ? rc.drillMin : 0;
+          if (d > 0) v2 = ["4", name || "viaSize", on, [rc.unit || "mm", d]];
+        }
+        rows.push(row(r, v2));
+      }
       else rows.push(row(r, Object.hasOwn(BOARD, r.type) && [r.id, ...BOARD[r.type](r.data)]));
     }
     return {rows, units: null};

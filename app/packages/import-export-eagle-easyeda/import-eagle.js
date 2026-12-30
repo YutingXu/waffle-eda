@@ -16,7 +16,7 @@ globalThis.WaffleEagleImport = (() => {
   const ENT = {amp: "&", lt: "<", gt: ">", quot: '"', apos: "'"};
   const decode = s => s.indexOf("&") < 0 ? s : s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) =>
     e[0] === "#" ? codePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : Object.hasOwn(ENT, e) ? ENT[e] : m);
-  const codePoint = c => Number.isInteger(c) && c >= 0 && c <= 0x10ffff ? String.fromCodePoint(c) : "\ufffd";
+  const codePoint = c => Number.isInteger(c) && (c === 0x09 || c === 0x0a || c === 0x0d || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff)) ? String.fromCodePoint(c) : "\ufffd";
   // Only the five predefined entities and character references are expanded: DTD entity
   // declarations are skipped, so nested-entity expansion ("billion laughs") cannot happen.
   const MAX_DEPTH = 256, MAX_ELEMENTS = 8e6;
@@ -825,15 +825,15 @@ globalThis.WaffleEagleImport = (() => {
   const defaultLayerOf = n => n === 1 ? "Top" : n === 16 ? "Bottom" : n >= 2 && n <= 15 ? "Inner " + (n - 1) : Object.hasOwn(TECH, n) ? TECH[n] : null;
   function packageFootprint(pkg, options = {}) {
     const mirror = !!options.mirror, spin = !!options.spin, mx = mirror ? -1 : 1;
-    const rawMap = p => [mx * p[0], -p[1]], map = p => [r4(mx * p[0]), r4(-p[1])];
+    const rawMap = p => [mx * p[0], -p[1]], map = p => [r4(mx * p[0]), r4(-p[1])], map6 = p => [r6(mx * p[0]), r6(-p[1])];
     const baseLayer = options.layerOf || defaultLayerOf;
     const L = n => baseLayer(mirror && Object.hasOwn(SWAP, n) ? SWAP[n] : n);
     const ring = options.ring || ((drill, k) => Math.min(.508, Math.max(k.startsWith("Via") ? .2032 : .254, drill * .25)));
     const ratio = options.ratio || ((k, d) => d);
     const padAngle = r => r4(norm(mirror ? r : -r));
     const textAngle = t => padAngle(t.mirror ? -t.angle : t.angle);
-    const vector = !!options.vector, item = options.item, labels = options.labels, edges = options.edges, outlineRecords = options.outlineRecords, world = options.world;
-    const notes = options.notes, evidence = options.evidence;
+    const vector = !!options.vector, item = options.item, labels = options.labels, edges = options.edges, outlineRecords = options.outlineRecords, millingSlots = options.millingSlots, world = options.world;
+    const notes = options.notes, evidence = options.evidence, thermalSources = options.thermalSources;
     const pads = [], shapes = [];
     const label = (field, at, t, layer, angle, mirrored) => {
       if (!layer) return null;
@@ -858,7 +858,9 @@ globalThis.WaffleEagleImport = (() => {
         const px = num(p.x), py = num(p.y), c = map([px, py]), drill = num(p.drill, .8), d = num(p.diameter, 0);
         // Eagle's restring sets each land from the drill; a larger library diameter wins.
         const land = k => r4(Math.max(d, drill + 2 * ring(drill, k))), top = land("PadTop"), mid = land("PadInner"), bottom = land("PadBottom");
-        const shape = p.shape || "round", long = shape === "long" || shape === "offset";
+        const firstShape = p.first === "yes" ? ({1: "round", 2: "octagon", 3: "square"})[Math.round(ratio("psFirst", 0))] : null;
+        if (firstShape) options.useRule?.("psFirst", "Applied to first-pad shape; the rule itself was not retained.");
+        const shape = firstShape || p.shape || "round", long = shape === "long" || shape === "offset";
         // A long or offset pad is longer than wide by the elongation design rule (100 % by default).
         // An offset pad extends in one direction along the pad's rotated X axis by (w - h) / 2 while its drill stays at (x, y).
         const grow = long ? 1 + ratio(shape === "long" ? "psElongationLong" : "psElongationOffset", 100) / 100 : 1;
@@ -887,8 +889,10 @@ globalThis.WaffleEagleImport = (() => {
             if (e.name === "wire") {
               const edge = F().guard(notes, () => edgeOf(p, q => world(rawMap(q))));
               if (!edge) continue;
+              const edgeIndex = edges.length;
               edges.push(edge);
               outlineRecords?.push(e);
+              if (ln === 46 && dimension(p.width, 0) > 0) millingSlots?.set(edgeIndex, {record: e, edge, width: dimension(p.width, 0)});
             } else if (e.name === "circle") {
               edges.push({kind: "circle", c: world(rawMap([num(p.x), num(p.y)])), r: num(p.radius)});
               outlineRecords?.push(e);
@@ -911,7 +915,7 @@ globalThis.WaffleEagleImport = (() => {
         else if (e.name === "circle") { const c = map([num(p.x), num(p.y)]); shapes.push({kind: "circle", x: c[0], y: c[1], ...circleSize(p, .127), style, ...layer}); }
         else if (e.name === "rectangle") {
           const c = rectCorners(p);
-          shapes.push({kind: "path", points: [...c, c[0]].map(map), style, width: 0, ...layer, closed: true, fill: true});
+          shapes.push({kind: "path", points: [...c, c[0]].map(rotOf(p.rot).angle ? map6 : map), style, width: 0, ...layer, closed: true, fill: true});
         } else {
           const q = polygonPoints(e, map), w = num(p.width, .127);
           if (q.length >= 3) shapes.push({kind: "path", points: [...q, q[0]], style, width: w, ...(w > 0 ? {strokeOutline: true} : {}), ...layer, closed: true, fill: true});
@@ -929,8 +933,10 @@ globalThis.WaffleEagleImport = (() => {
       if (evidence) {
         const target = pads[padStart] || shapes[shapeStart];
         if (target) {
+          const deferThermals = (e.name === "smd" || e.name === "pad") && p.thermals === "no";
+          if (deferThermals && thermalSources) thermalSources.push({el: e, pad: target, part: item});
           const reasons = [graphicApprox(target.arc ? {...e, attrs: {...e.attrs, curve: undefined}} : e),
-            (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
+            deferThermals && !thermalSources ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
           evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
           if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
         } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, fontApprox(p, vector));
@@ -957,12 +963,44 @@ globalThis.WaffleEagleImport = (() => {
     gaps.forEach((l, i) => Object.assign(l, WaffleStackup.blank(setup[setup.indexOf(String(copper[i])) + 1] === "+" ? "Prepreg" : "Core", l.name), {thickness: iso[copper[i] - 1]}));
     return stack;
   }
+  function singleLayerStackOf(dr, copperNum, outline) {
+    const list = key => String(dr[key] || "").trim().split(/\s+/).map(length), cu = list("mtCopper"), iso = list("mtIsolate"), ok = v => v > 0 && v < 10;
+    const cuThick = cu[copperNum - 1]; if (!ok(cuThick)) return null;
+    const dielThick = ok(iso[copperNum === 1 ? 0 : 14]) ? iso[copperNum === 1 ? 0 : 14] : (iso.find(ok) ?? 1.5), oneKey = copperNum === 1 ? "Top" : "Bottom";
+    const mask = side => ({type: "Solder Mask", name: side + " Solder", material: "Solder Resist", thickness: .01});
+    const cuLayer = {type: "Signal", name: oneKey, material: "Copper", thickness: cuThick, key: oneKey}, core = {type: "Dielectric", name: "dielectric 1", material: "FR4", thickness: dielThick, dielectric: "Core"};
+    const subLayers = oneKey === "Bottom" ? [core, cuLayer, mask("Bottom")] : [mask("Top"), cuLayer, core];
+    const mkCu = k => k === oneKey ? {...cuLayer} : {type: "Signal", name: k, material: "Copper", thickness: cuThick, key: k};
+    return {version: 1, source: "Eagle", layers: [mask("Top"), mkCu("Top"), {...core}, mkCu("Bottom"), mask("Bottom")], drillPairs: [],
+      substacks: [{id: "one", name: "1-layer", flex: false, layers: subLayers}], ...(outline?.length >= 3 ? {regions: [{id: "board", name: "Board", stack: "one", points: outline.map(p => [p[0], p[1]])}]} : {})};
+  }
+  function millingSlotContour(BS, edge, width) {
+    const r = width / 2; if (!(r > 1e-4)) return null;
+    if (edge.kind === "line") {
+      const a = edge.a, b = edge.b, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len <= 1e-4) return [BS.arc(a, r, 0, 0, true)];
+      const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+      const p1 = [a[0] + nx * r, a[1] + ny * r], p2 = [b[0] + nx * r, b[1] + ny * r], p3 = [b[0] - nx * r, b[1] - ny * r], p4 = [a[0] - nx * r, a[1] - ny * r];
+      return [BS.line(p1, p2), BS.arcThrough(p2, [b[0] + ux * r, b[1] + uy * r], p3), BS.line(p3, p4), BS.arcThrough(p4, [a[0] - ux * r, a[1] - uy * r], p1)].filter(Boolean);
+    }
+    if (edge.kind === "arc") {
+      const seg = BS.arcThrough(edge.a, edge.m, edge.b); if (!seg) return null;
+      if (seg.r <= r + 1e-4) return [BS.arc(seg.c, seg.r + r, 0, 0, true)];
+      const D2R = Math.PI / 180, at = (rad, deg) => [seg.c[0] + rad * Math.cos(deg * D2R), seg.c[1] - rad * Math.sin(deg * D2R)], sgn = seg.ccw ? 1 : -1;
+      const rOut = seg.r + r, rIn = seg.r - r, midAng = seg.start + BS.sweep(seg) / 2;
+      const oA = at(rOut, seg.start), oM = at(rOut, midAng), oB = at(rOut, seg.end), iB = at(rIn, seg.end), iM = at(rIn, midAng), iA = at(rIn, seg.start);
+      const capB = [edge.b[0] - sgn * Math.sin(seg.end * D2R) * r, edge.b[1] - sgn * Math.cos(seg.end * D2R) * r];
+      const capA = [edge.a[0] + sgn * Math.sin(seg.start * D2R) * r, edge.a[1] + sgn * Math.cos(seg.start * D2R) * r];
+      return [BS.arcThrough(oA, oM, oB), BS.arcThrough(oB, capB, iB), BS.arcThrough(iB, iM, iA), BS.arcThrough(iA, capA, oA)].filter(Boolean);
+    }
+    return null;
+  }
   function readBoard(name, root, evidence) {
     const notes = F().notebook(), defs = F().definitions(), drawing = path(root, "eagle", "drawing"), brd = kid(drawing, "board");
     if (!brd) throw Error("This Eagle file contains no board.");
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
-    const lib = libraries(brd), edges = [], outlineRecords = evidence && [], vector = vectorAlways(root);
+    const lib = libraries(brd), edges = [], outlineRecords = evidence && [], millingSlots = new Map(), thermalSources = evidence && [], vector = vectorAlways(root);
     evidence?.use(brd, doc);
     // Design rules: clearances, widths, drills and annular rings.
     const dr = F().dict(), ruleSources = evidence && new Map();
@@ -1015,8 +1053,9 @@ globalThis.WaffleEagleImport = (() => {
       if (a.populate === "no") item.dnp = true;
       const labels = new Map(), smashed = [];
       const {pads, shapes, ties, label} = packageFootprint(pkg, {
-        mirror: rot.mirror, spin: rot.spin, layerOf, ring, ratio, vector, notes, evidence,
-        contacts: contacts.get(a.name) || new Set(), item, labels, edges, outlineRecords, world: pt => A.world(pt, item)
+        mirror: rot.mirror, spin: rot.spin, layerOf, ring, ratio, vector, notes, evidence, thermalSources,
+        useRule: (key, reason) => { if (evidence && ruleSources?.has(key)) evidence.use(ruleSources.get(key), null, reason); },
+        contacts: contacts.get(a.name) || new Set(), item, labels, edges, outlineRecords, millingSlots, world: pt => A.world(pt, item)
       });
       // A smashed element's NAME and VALUE attributes hold the label's own place, layer and style
       // (absolute, not mirrored with the element). Multiple smashed attributes of the same field
@@ -1146,7 +1185,13 @@ globalThis.WaffleEagleImport = (() => {
     // Plain objects: outline, holes, text and graphics.
     for (const e of kid(brd, "plain")?.children || []) F().guard(notes, () => {
       const p = e.attrs, ln = +p.layer, l = layerOf(ln), first = doc.items.length;
-      if ((ln === 20 || ln === 46) && e.name === "wire") { edges.push(edgeOf(p)); outlineRecords?.push(e); return; }
+      if ((ln === 20 || ln === 46) && e.name === "wire") {
+        const edge = edgeOf(p), edgeIndex = edges.length;
+        edges.push(edge);
+        outlineRecords?.push(e);
+        if (ln === 46 && dimension(p.width, 0) > 0) millingSlots.set(edgeIndex, {record: e, edge, width: dimension(p.width, 0)});
+        return;
+      }
       if ((ln === 20 || ln === 46) && e.name === "circle") { edges.push({kind: "circle", c: [num(p.x), -num(p.y)], r: num(p.radius)}); outlineRecords?.push(e); return; }
       if ((ln === 20 || ln === 46) && e.name === "rectangle") { const c = rectCorners(p).map(q => [q[0], -q[1]]); edges.push({kind: "path", points: [...c, c[0]]}); outlineRecords?.push(e); return; }
       if ((ln === 20 || ln === 46) && e.name === "polygon") { const q = polygonPoints(e, pt => [pt[0], -pt[1]]); if (q.length >= 3) { edges.push({kind: "path", points: [...q, q[0]]}); outlineRecords?.push(e); } return; }
@@ -1160,10 +1205,11 @@ globalThis.WaffleEagleImport = (() => {
       if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", ...isCopper(l) ? trackPath(p) : drawnPath(p), layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
       else if (e.name === "circle") {
         const cs = circleSize(p, .254);
-        doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], cs.r), layer: l, width: cs.width, closed: true, ...(cs.fill ? {fill: true} : {})});
+        const tol = cs.r > 0 ? Math.min(.005, cs.r * .05) : .005;
+        doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], cs.r, tol), layer: l, width: cs.width, closed: true, ...(cs.fill ? {fill: true} : {})});
       } else if (e.name === "rectangle") {
-        const c = rectCorners(p);
-        doc.items.push({id: A.id(), kind: "graphic", points: [...c, c[0]].map(q => flip(...q)), layer: l, width: 0, closed: true, fill: true});
+        const c = rectCorners(p), mapRect = rotOf(p.rot).angle ? q => [r6(q[0]), r6(-q[1])] : q => flip(...q);
+        doc.items.push({id: A.id(), kind: "graphic", points: [...c, c[0]].map(mapRect), layer: l, width: 0, closed: true, fill: true});
       } else if (e.name === "polygon") {
         const q = polygonPoints(e);
         if (q.length < 3) return;
@@ -1183,6 +1229,7 @@ globalThis.WaffleEagleImport = (() => {
       }
     });
     // Per-pad thermals="no": apply direct connectOverrides on same-net copper pours so WafflePolygonPour honours them.
+    const appliedThermalPads = new Set();
     for (const pour of doc.items) {
       if (pour.kind !== "polygon" || pour.cutout || !pour.net || pour.connectStyle === "direct") continue;
       for (const part of parts.values()) {
@@ -1193,19 +1240,45 @@ globalThis.WaffleEagleImport = (() => {
           if (padNet !== pour.net || pad.layer !== "Multi" && pad.layer !== pour.layer) return;
           const k = pad.number ? part.id + ":" + pad.number : part.id + ":#" + idx;
           if (!byNum.has(k)) byNum.set(k, []);
-          byNum.get(k).push({place: part.id + ":#" + idx, direct: pad.thermals === false});
+          byNum.get(k).push({place: part.id + ":#" + idx, direct: pad.thermals === false, pad});
         });
         for (const [key, list] of byNum) {
           const alike = list.every(x => x.direct === list[0].direct);
-          for (const x of alike ? list.slice(0, 1) : list) if (x.direct) (pour.connectOverrides ||= {})[alike ? key : x.place] = "direct";
+          for (const x of alike ? list.slice(0, 1) : list) if (x.direct) {
+            (pour.connectOverrides ||= {})[alike ? key : x.place] = "direct";
+            for (const row of alike ? list : [x]) appliedThermalPads.add(row.pad);
+          }
         }
       }
     }
-    const warnings = G().setOutline(doc, edges, evidence && ((index, status, reason) => {
+    if (evidence && thermalSources) for (const {el: padEl, pad} of thermalSources) if (!appliedThermalPads.has(pad)) evidence.use(padEl, pad, REASON_BOARD.thermals);
+    const droppedMilling = [], warnings = G().setOutline(doc, edges, (evidence || millingSlots.size) && ((index, status, reason) => {
+      if (status === "dropped" && millingSlots.has(index)) { droppedMilling.push({index, reason}); return; }
+      if (!evidence) return;
       const record = outlineRecords[index];
-      if (status === "dropped") evidence.drop(record, reason);
-      else evidence.use(record, null, reason);
+      if (status === "dropped") evidence.drop(record, reason); else evidence.use(record, null, reason);
     }));
+    if (droppedMilling.length) {
+      const BS = globalThis.WaffleBoardShape, slotCutouts = [];
+      for (const {index, reason} of droppedMilling) {
+        const slot = millingSlots.get(index), contour = BS && doc.boardShape ? millingSlotContour(BS, slot.edge, slot.width) : null;
+        const probe = slot.edge.kind === "arc" ? slot.edge.m : [(slot.edge.a[0] + slot.edge.b[0]) / 2, (slot.edge.a[1] + slot.edge.b[1]) / 2];
+        if (contour?.length && BS.contains(doc.boardShape, probe)) { slotCutouts.push(contour); evidence?.use(slot.record, null, "Open milling stroke converted to a closed board cutout."); }
+        else evidence?.drop(slot.record, reason);
+      }
+      if (slotCutouts.length) doc.boardShape = BS.normalize({version: 1, contour: doc.boardShape.contour, cutouts: [...(doc.boardShape.cutouts || []), ...slotCutouts], source: doc.boardShape.source});
+    }
+    // Restore exact parsed Eagle line endpoints when arc-centre quantization in setOutline shifted them by <= 2 nm.
+    if (doc.boardShape && edges.some(e => e.kind === "arc")) {
+      const BS = globalThis.WaffleBoardShape, rawPts = [];
+      for (const e of edges) if (e.kind === "line" || e.kind === "arc") rawPts.push([r6(e.a[0]), r6(e.a[1])], [r6(e.b[0]), r6(e.b[1])]); else if (e.kind === "path") for (const q of e.points) rawPts.push([r6(q[0]), r6(q[1])]);
+      const snap = p => { let best = p, bd = 2.5e-6; for (const q of rawPts) { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < bd) { bd = d; best = q; } } return best; };
+      let snapped = false;
+      for (const ring of [doc.boardShape.contour, ...(doc.boardShape.cutouts || [])]) for (const seg of ring) if (seg.kind === "line") {
+        const a = snap(seg.a), b = snap(seg.b); if (a !== seg.a || b !== seg.b) { seg.a = a; seg.b = b; snapped = true; }
+      }
+      if (snapped && BS) doc.outline = BS.flatten(doc.boardShape).outline.map(G().P);
+    }
     for (const w of warnings) notes.add(w);
     const def = classes.get("0") || {};
     // Eagle checks a clearance per object pair (wire-wire, wire-pad, smd-via, …); Waffle has one
@@ -1272,12 +1345,17 @@ globalThis.WaffleEagleImport = (() => {
     const layers = String(dr.layerSetup || "");
     const setupNums = [...new Set((layers.replace(/\[\d+:|:\d+\]/g, "").match(/\d+/g) || []).map(Number).filter(n => n >= 1 && n <= 16))];
     const stack = stackOf(dr, [1, ...inner, 16]);
+    const singleStack = !stack && setupNums.length === 1 && !inner.length && (setupNums[0] === 1 || setupNums[0] === 16) ? singleLayerStackOf(dr, setupNums[0], doc.outline) : null;
     if (stack) {
       doc.stackup = stack;
       notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer stack manager");
       if (evidence) for (const key of ["mtCopper", "mtIsolate"]) evidence.use(ruleSources.get(key), null, "The thicknesses of the copper layers in use are kept in the layer stack.");
+    } else if (singleStack) {
+      doc.stackup = singleStack;
+      notes.add("Eagle single-layer setup " + layers + " imported as a 1-layer substack with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer stack manager");
+      if (evidence) for (const key of ["mtCopper", "mtIsolate"]) evidence.use(ruleSources.get(key), null, "The thicknesses of the copper layers in use are kept in the layer stack.");
     } else if (setupNums.length === 1 && !inner.length) {
-      notes.add("Eagle single-layer setup " + layers + " imported as a 2-layer board (Waffle layer stacks require at least 2 copper layers)");
+      notes.add("Eagle single-layer setup " + layers + " imported as a 2-layer board; set the stack thicknesses in Layer stack manager");
     } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer stack manager");
     own.name(doc);
     for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "Eagle")) notes.add(n);

@@ -8,6 +8,30 @@ globalThis.WaffleEasyEDAExport = (() => {
     if (!Number.isFinite(n)) throw Error("EasyEDA export encountered a non-finite coordinate.");
     return Math.round(n * 1e7) / 1e7 || 0;
   };
+  const COORD_KEYS = ["x", "y", "w", "h", "r", "diameter", "drill", "width", "size", "angle", "slotLength", "slotAngle"];
+  function assertFiniteCoords(model) {
+    const checkVal = v => { if (typeof v === "number" && !Number.isFinite(v)) throw Error("EasyEDA export encountered a non-finite coordinate."); };
+    const checkPt = p => { if (Array.isArray(p)) { checkVal(p[0]); checkVal(p[1]); } else if (p && typeof p === "object") { checkVal(p.x); checkVal(p.y); } };
+    const checkPts = pts => { if (Array.isArray(pts)) for (const p of pts) checkPt(p); };
+    const checkObj = o => {
+      if (!o || typeof o !== "object") return;
+      for (const k of COORD_KEYS) checkVal(o[k]);
+      checkPts(o.points); checkPts(o.poly); checkPt(o.refAt); checkPt(o.valueAt);
+      if (o.arc) { checkPt(o.arc.c); checkVal(o.arc.r); checkVal(o.arc.start); checkVal(o.arc.end); }
+    };
+    const checkContour = c => { if (Array.isArray(c)) for (const s of c) if (s) { checkPt(s.a); checkPt(s.b); checkPt(s.c); checkVal(s.r); checkVal(s.start); checkVal(s.end); } };
+    for (const d of model?.documents || []) {
+      checkPts(d.outline);
+      if (d.boardShape) { checkContour(d.boardShape.contour); for (const c of d.boardShape.cutouts || []) checkContour(c); }
+      for (const i of d.items || []) checkObj(i);
+    }
+    for (const def of model?.library || []) {
+      for (const p of def?.footprint?.pads || []) checkObj(p);
+      for (const s of def?.footprint?.shapes || []) checkObj(s);
+      for (const p of def?.symbol?.pins || []) checkObj(p);
+      for (const s of def?.symbol?.shapes || []) checkObj(s);
+    }
+  }
   const mode = d => d.sourceEncoding === "easyeda-pro" ? "pro" : d.sourceEncoding === "easyeda-standard" ? "standard" :
     /\.(?:esch2?|epcb2?|epro2?)$/i.test(d.sourceName || "") ? "pro" : /\.json$/i.test(d.sourceName || "") ? "standard" : null;
   const check = signal => {if (signal?.aborted) {const e = Error("EasyEDA export cancelled."); e.name = "AbortError"; throw e;}};
@@ -92,6 +116,7 @@ globalThis.WaffleEasyEDAExport = (() => {
   }
   function exportDesign(model,options={},fidelity) {
     check(options.signal);
+    assertFiniteCoords(model);
     const project=globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
     const scope=options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown EasyEDA export scope.");
@@ -105,25 +130,32 @@ globalThis.WaffleEasyEDAExport = (() => {
       if(!wanted.size)return list;
       const {instances}=H.instances(project), counts=new Map();
       for(const inst of instances)if(wanted.has(inst.doc.id))counts.set(inst.doc.id,(counts.get(inst.doc.id)||0)+1);
-      if(![...counts.values()].some(v=>v>1))return list;
-      const compiled=H.compile(project,{defs}), expanded=[];
+      const compiled=H.compile(project,{defs});
+      const multi=[...counts.values()].some(v=>v>1);
+      const hasHierarchy=instances.some(inst=>inst.parent) || list.some(d=>d.kind==="schematic" && (d.items || []).some(i=>i.kind==="sheetsymbol"));
+      const sheetScoped=wanted.size>1 && compiled.effective!=="global";
+      if(!multi && !hasHierarchy && !sheetScoped)return list;
+      const expanded=[];
       for(const d of list)if(d.kind!=="schematic")expanded.push(d);
       for(const inst of instances){
         if(!wanted.has(inst.doc.id))continue;
-        if(counts.get(inst.doc.id)===1 && !inst.parent){expanded.push(inst.doc);continue;}
-        const byInst=compiled.byInstance.get(inst.id), tag="@"+inst.order, items=[];
+        const repeated=counts.get(inst.doc.id)>1;
+        const maskedIds=globalThis.WaffleSchObjects?.maskedIds?.(inst.doc,defs);
+        const byInst=compiled.byInstance.get(inst.id), tag=repeated?"@"+inst.order:"", items=[];
         for(const item of inst.doc.items || []){
-          if(item.kind==="sheetsymbol")continue;
-          const copy={...item,id:item.id+tag};
+          if(item.kind==="sheetsymbol" && !maskedIds?.has(item.id))continue;
+          const copy={...item,...(tag?{id:item.id+tag}:{})};
           if(item.kind==="part"){
-            const resolved=item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref+inst.suffix);
-            if(resolved)copy.ref=resolved;
-            delete copy.link;
+            if(repeated || item.instanceRefs?.[inst.id] || inst.suffix){
+              const resolved=item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref+inst.suffix);
+              if(resolved)copy.ref=resolved;
+              if(repeated)delete copy.link;
+            }
           }else if(item.kind==="wire"){const net=byInst?.byWire?.get(item.id);if(net)copy.net=net;}
-          else if(item.kind==="netlabel" || item.kind==="port" || Waffle.isOffsheet(item)){const net=byInst?.byTag?.get(item.id);if(net)copy.text=net;}
+          else if(item.kind==="netlabel" || item.kind==="port" || item.kind==="power" || Waffle.isOffsheet(item)){const net=byInst?.byTag?.get(item.id);if(net)copy.text=net;}
           items.push(copy);
         }
-        expanded.push({...inst.doc,id:inst.id,name:inst.label?inst.doc.name+" "+inst.label:inst.doc.name,items});
+        expanded.push({...inst.doc,...(repeated?{id:inst.id,name:inst.label?inst.doc.name+" "+inst.label:inst.doc.name}:{}),items});
       }
       return expanded;
     };
@@ -207,7 +239,7 @@ globalThis.WaffleEasyEDAExport = (() => {
         // (EasyEDA drills a pad through every layer, with a land on each.)
         const oneLand=p.drill>0 && p.kind!=="via" && p.layer && p.layer!=="Multi";
         if(oneLand || p.padStack && Object.keys(p.padStack).length)add("Layer-specific pad shape","approximated",d,i,"A single default land is written on the pad's layers.");
-        if(p.tent && (p.tent.top!=null || p.tent.bottom!=null))add("Mask tenting","dropped",d,i,"Per-side tenting overrides are not written.");
+        if(p.tent && (p.tent.top!=null || p.tent.bottom!=null) && !(p.holeOnly===true && p.tent.top===true && p.tent.bottom===true))add("Mask tenting","dropped",d,i,"Per-side tenting overrides are not written.");
         if(p.maskExpansion!=null || p.pasteExpansion!=null){
           const omitted=p.kind==="via" && (edition==="standard" || p.pasteExpansion!=null);
           add("Mask or paste expansion",omitted?"approximated":"kept",d,i,omitted?"The chosen via format cannot express all of the expansion overrides.":undefined);

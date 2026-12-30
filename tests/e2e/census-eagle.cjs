@@ -256,6 +256,17 @@ function outlineSegments(doc) {
 }
 const arcEnd = (a, ang) => [a.c[0] + a.r * Math.cos(rad(ang)), a.c[1] - a.r * Math.sin(rad(ang))];
 const arcSweep = a => { const d = ((a.end - a.start) % 360 + 360) % 360; return a.ccw ? (d || 360) : -(((a.start - a.end) % 360 + 360) % 360 || 360); };
+function outlineSlot(doc, p1, p2, w) {
+  const r = w / 2;
+  if (!(r > 1e-4)) return null;
+  for (const cutout of doc?.boardShape?.cutouts || []) {
+    const arcs = cutout.filter(s => s.kind === "arc");
+    if (arcs.length === 2 && close(arcs[0].r, r) && close(arcs[1].r, r) &&
+        (closeP(arcs[0].c, p1) && closeP(arcs[1].c, p2) || closeP(arcs[0].c, p2) && closeP(arcs[1].c, p1)))
+      return {seg: cutout, slotWidth: (arcs[0].r + arcs[1].r)};
+  }
+  return null;
+}
 // An Eagle wire on the outline: a line or arc segment of the board shape with the same ends.
 function outlineWire(doc, p1, p2, curve) {
   for (const s of outlineSegments(doc)) {
@@ -296,7 +307,7 @@ function plainTarget(ctx, e) {
   if (name === "wire") {
     const p1 = W([n(a.x1), n(a.y1)]), p2 = W([n(a.x2), n(a.y2)]);
     if (l === 20 || l === 46) {
-      const o = outlineWire(doc, p1, p2);
+      const o = outlineWire(doc, p1, p2) || (l === 46 ? outlineSlot(doc, p1, p2, n(a.width)) : null);
       if (o && !ctx.claimed.has(o.seg)) { ctx.claimed.add(o.seg); hit = {outline: o}; }
     } else hit = claim(ctx, items, it => (it.kind === "graphic" || it.kind === "track") && !it.net && endsMatch(it.points, p1, p2));
   } else if (name === "circle") {
@@ -332,7 +343,8 @@ function packageTarget(ctx, e) {
   else if (name === "hole") hit = claim(ctx, fp.pads, p => !p.number && p.plated === false && closeP(mw([p.x, p.y]), world([a.x, a.y])));
   else if (l === 20 || l === 46) {
     if (name === "wire") {
-      const o = outlineWire(pl.facts && ctx.byFile.get(e.file).pcb, world([a.x1, a.y1]), world([a.x2, a.y2]));
+      const pcb = pl.facts && ctx.byFile.get(e.file).pcb, p1 = world([a.x1, a.y1]), p2 = world([a.x2, a.y2]);
+      const o = outlineWire(pcb, p1, p2) || (l === 46 ? outlineSlot(pcb, p1, p2, n(a.width)) : null);
       if (o && !ctx.claimed.has(o.seg)) { ctx.claimed.add(o.seg); hit = {outline: o}; }
     }
   } else if (name === "wire") hit = claim(ctx, fp.shapes, s => s.kind === "path" && !s.closed && endsMatch(s.points?.map(mw), world([a.x1, a.y1]), world([a.x2, a.y2])));
@@ -442,7 +454,7 @@ const plainBoard = kind => ({
     width: (v, e, ctx, t) => {
       if (!t) return lost("not found");
       const w = n(v), name = e.node.name;
-      if (t.outline) return +e.fields.layer === 20 ? HELD : w === 0 ? HELD : lost("a " + fmt(w) + " mm milling path becomes a zero-width board edge");
+      if (t.outline) return +e.fields.layer === 20 ? HELD : t.outline.slotWidth != null ? sameMm(v, t.outline.slotWidth, "slot width") : w === 0 ? HELD : lost("a " + fmt(w) + " mm milling path becomes a zero-width board edge");
       if (name === "circle" && w === 0) return t.fill ? HELD : lost("width 0 is a filled disc; the model draws an outline");
       if (name === "polygon" && t.kind === "polygon") return close(t.width, w) ? HELD : lost("copper reaches " + fmt(w / 2) + " mm past the vertices (the pen width); the model pour has no width");
       return close(t.width, w) ? HELD : lost("width " + fmt(t.width) + ", source " + fmt(w));

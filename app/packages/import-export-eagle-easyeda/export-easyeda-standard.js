@@ -7,22 +7,30 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
   const electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
   const DELIM_RE=/#@\$|\^\^|[~`\r\n\u0001\u0002]/g;
-  // Project-wide bijective net-name sanitizer so distinct nets with reserved delimiters never collide and short.
+  const isBusName=s=>!!(globalThis.WaffleSchObjects?.isBus?.(s) || globalThis.WaffleSchSemantics?.isBus?.(s));
+  const cleanNetStr=v=>{
+    let s=v.replace(DELIM_RE,"_").trim();
+    if(!s)s="NET";
+    if(!isBusName(v) && isBusName(s))s=s.replace(/[{}[\]]/g,"_");
+    return s;
+  };
+  // Project-wide bijective net-name sanitizer so distinct nets with reserved delimiters never collide and short,
+  // and active-low names like ~{RESET} never turn into bus-group syntax on schematic re-import.
   function netSanitizer(docs,defs) {
     const raw=new Set(), map=new Map(), taken=new Set();
     const note=v=>{if(typeof v==="string" && v)raw.add(v);};
     for(const d of docs)for(const i of d.items || []){
       note(i.net);
       if(i.kind==="netlabel" || i.kind==="power" || i.kind==="port" || i.kind==="offsheet" || i.kind==="offsheetconnector")note(i.text);
+      if(i.kind==="sheetsymbol")for(const e of i.entries || [])note(e.name);
       if(i.pinNets)for(const v of Object.values(i.pinNets))note(v);
       if(d.kind==="pcb" && i.kind==="part")for(const p of Waffle.placedFootprint(defs,i,d)?.pads || [])note(p.net);
     }
-    const cleanStr=v=>v.replace(DELIM_RE," ");
     // Clean names reserve themselves first so they keep their exact name.
-    for(const v of raw)if(cleanStr(v)===v){map.set(v,v);taken.add(v);}
+    for(const v of raw)if(!DELIM_RE.test(v)){DELIM_RE.lastIndex=0;map.set(v,v);taken.add(v);}else DELIM_RE.lastIndex=0;
     for(const v of [...raw].sort())if(!map.has(v)){
-      const base=cleanStr(v);let out=base;
-      for(let k=2;taken.has(out);k++)out=base+"_"+k;
+      const base=cleanNetStr(v);let out=base;
+      for(let k=2;taken.has(out) || (!isBusName(v) && isBusName(out));k++)out=base+"_"+k;
       map.set(v,out);taken.add(out);
     }
     return map;
@@ -49,7 +57,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     };
     const cleanNet=value=>{
       const v=String(value??"");if(!v)return "";
-      const s=netMap?.get(v) ?? v.replace(DELIM_RE," ");
+      const s=netMap?.get(v) ?? cleanNetStr(v);
       if(v!==s)add("Text delimiter","approximated","EasyEDA Standard reserves the original delimiter inside net names; renamed uniquely to prevent net shorting.");
       return s;
     };
