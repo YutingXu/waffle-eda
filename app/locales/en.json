@@ -1401,6 +1401,7 @@
   "dfm.open_dfm_check": "Open DFM check",
   "dfm.open_the_corner_to_90_or_more_route_with_45_corn": "Open the corner to 90° or more: route with 45° corners, or add a teardrop or fillet where the tracks meet.",
   "dfm.pad_hole_to_hole": "Pad hole to hole",
+  "dfm.poured_copper_was_not_checked_for_drill_or_mask": "Poured copper was not checked for drill or mask clearance (the pour module is not loaded).",
   "dfm.poured_copper_was_not_checked_for_slivers_the_po": "Poured copper was not checked for slivers (the pour module is not loaded).",
   "dfm.reading_the_board": "Reading the board",
   "dfm.run_the_dfm_check_again": "Run the DFM check again",
