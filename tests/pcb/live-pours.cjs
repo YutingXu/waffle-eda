@@ -2,7 +2,7 @@
 // Live pours: incremental repour after edits, one undo step per edit (copper
 // is derived data), redo kept, manual mode, pour-on-commit, affected() and
 // stateOf() and the main-thread budget.
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 function load(names) {
@@ -540,7 +540,7 @@ async function exactTiles() {
 
 // A refill that is due starts whatever becomes of the tile pass it waits for. (No refill worker here: the
 // boards that repour in the page, whose refill waits for the tiles.)
-async function refillStarts() {
+const refillStarts = () => withOwnTime(async () => {
   let pointerMoved;
   globalThis.document = {addEventListener(type, listener) { if (type === "pointermove") pointerMoved = listener; }};
   // What runs, in order: the tile pass and the refill.
@@ -747,7 +747,7 @@ async function refillStarts() {
   await onlySave;
   assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "partial Save stores the left board's copper");
   show(board);
-}
+});
 
 // A Save and outputs that wait for copper look again when something happened to it, and never by the clock.
 async function waits() {

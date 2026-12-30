@@ -476,9 +476,14 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
   };
   G.CustomEvent??=class CustomEvent {constructor(type,init){this.type=type;this.detail=init?.detail??null;}};
   // jsc has setTimeout but no clearTimeout: a polled timer table whose cleared entries never keep jsc alive.
-  if(typeof G.clearTimeout!=="function"){const native=G.setTimeout,live=new Map();let seq=0,ticking=false;
-    const tick=()=>{const now=Date.now();for(const [k,t] of [...live])if(t.at<=now&&live.delete(k))t.f(...t.a);if(live.size)native(tick,4);else ticking=false;};
-    G.setTimeout=(f,ms,...a)=>{live.set(++seq,{f,a,at:Date.now()+(ms||0)});if(!ticking){ticking=true;native(tick,0);}return seq;};
+  if(typeof G.clearTimeout!=="function"){const native=G.setTimeout,now=Date.now,live=new Map();let seq=0,ticking=false;
+    // As in Node: at least 1 ms, the earliest first, and the promise work of one before the next, however late the machine is.
+    // (A suite may put a clock of its own in place of Date.now: these keep the machine's.)
+    const tick=()=>{let key,first;for(const [k,t] of live)if(!first||t.at<first.at)[key,first]=[k,t];
+      if(!first){ticking=false;return;}
+      const left=first.at-now();native(tick,Math.max(0,Math.min(4,left)));
+      if(left<=0){live.delete(key);first.f(...first.a);}};
+    G.setTimeout=(f,ms,...a)=>{live.set(++seq,{f,a,at:now()+Math.max(1,ms||0)});if(!ticking){ticking=true;native(tick,0);}return seq;};
     G.clearTimeout=k=>{live.delete(k);};}
   // Node's setImmediate, which suites use to let pending promise work settle: the next timer turn.
   if(typeof G.setImmediate!=="function"){G.setImmediate=(f,...a)=>G.setTimeout(f,0,...a);G.clearImmediate=k=>G.clearTimeout(k);}
