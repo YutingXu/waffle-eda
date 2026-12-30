@@ -330,6 +330,8 @@ globalThis.WafflePCB = (() => {
   }
   function arcPath(c,r,start,end,l,width,clockwise=false,legacy=false) {
     if(![...c,r,start,end].every(Number.isFinite))throw Error("Invalid PCB arc geometry");
+    // Equal angles are a full circle in Altium, also when they are equal only on the native nanodegree grid.
+    if((end-start)%360&&!WaffleGeometry.wrapDegrees(end-start))end=start;
     if(legacy){
       const w=sweep(start,end),n=Math.max(2,Math.ceil(w/6));
       return path(Array.from({length:n+1},(_,i)=>A.arcPoint({c,r},start+w*i/n)),l,width);

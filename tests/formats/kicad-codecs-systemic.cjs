@@ -528,7 +528,7 @@ const boardShell = (body, {version = 20241229, layers = `(0 "F.Cu" signal) (31 "
   console.log("PASS 19: Eagle sourceFill:'pour' exports filled KiCad zones with preserved narrow min_thickness");
 }
 
-// 20. Polygon pour adoptRuleTransition excludes unpoured powerPlanes from synchronous repour and signs once.
+// 20. Polygon pour adoptRuleTransition leaves an unpoured powerPlane to a caller that defers the repour, and signs once.
 {
   const p = A.project("PlaneRule"), b = p.documents.find(d => d.kind === "pcb");
   b.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
@@ -543,15 +543,15 @@ const boardShell = (body, {version = 20241229, layers = `(0 "F.Cu" signal) (31 "
   // Give TopGND a stored source fill, leave Inner 1 powerPlane unpoured (as Altium import does).
   PP.apply(b, defs, {project: p, only: ["top_pour"]});
   for (const r of b.pcbDrawing.pours) r.source = "altium";
-  const res = PP.adoptRuleTransition(b, defs, {project: p}, () => {
+  const res = PP.adoptRuleTransition(b, defs, {project: p, deferRepour: true}, () => {
     const set = R.migrate(R.stored(b, p));
     set.list.find(r => r.type === "clearance").gap = 0.25;
     R.store(b, p, set);
   });
-  assert.equal(res.repoured, 0, "unpoured negative powerPlane must not be synchronously repoured during adoptRuleTransition");
+  assert.equal(res.repoured, 0, "a deferred repour does not fill the unpoured powerPlane");
   assert.equal(res.kept, 1, "stored positive pour re-certified under adopted rules");
   assert.ok(!b.pcbDrawing.pours.some(r => r.polygon === "plane_gnd"), "powerPlane remains unpoured for async plane evaluation");
-  console.log("PASS 20: adoptRuleTransition skips unpoured powerPlanes and reuses signatures");
+  console.log("PASS 20: adoptRuleTransition defers an unpoured powerPlane and reuses signatures");
 }
 
 // 21. island_removal_mode 2 emits explicit export diagnostic; padClearanceRules omits redundant single-predicate parens.

@@ -11376,9 +11376,8 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
       .filter(r=>r.polygon!=null&&r.source==null).map(r=>r.polygon));
-    const planes=new Set(pendingPlanes(doc));
     const keep=doc.sourceRulesReplaced||before.source?[]:afterStale.filter(id=>!edited.has(id)&&!generated.has(id));
-    const rest=afterStale.filter(id=>!keep.includes(id)&&!planes.has(id));
+    const rest=afterStale.filter(id=>!keep.includes(id));
     if(keep.length){
       const signatures=afterSigs||polygonSignatures(doc,defs,{...options,rules,mirrorSignatures,sharedTable}),next={...storedSignatures(drawing)};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];

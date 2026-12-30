@@ -529,7 +529,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
 }
 
 // ============================================================================
-// 8 & 9. P1: Internal power planes in source-copy & deferred repour on source_rules='use'
+// 8 & 9. P1: Internal power planes in source-copy & their fill on source_rules='use'
 // ============================================================================
 {
   const stack = [
@@ -562,12 +562,13 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
     rules: [ruleRec]
   });
 
-  // Finding #11: source_rules='use' must defer repour and not synthesize plane fills synchronously during import
+  // An Altium file holds no fill for a plane, and nothing pours after a headless import: with source_rules 'use' the
+  // import fills it by the board's rules, or DRC and connectivity would find its net open.
   const imp = T.import([{name: "Planes.PcbDoc", bytes: pcbBytes}], {name: "Planes", source_rules: "use"});
   assert.equal(imp.provenance.sourceRules[0].applied, true);
-  assert.equal(imp.provenance.sourceRules[0].repoured_regions, 0, "deferred repour avoids synchronous plane repour on import");
+  assert.equal(imp.provenance.sourceRules[0].repoured_regions, 1, "the import fills the plane");
   const doc = imp.model.documents[0];
-  assert.equal(doc.pcbDrawing?.pours?.length || 0, 0, "no synthesized plane fills during deferred import");
+  assert.deepEqual(doc.pcbDrawing.pours.map(r => [r.layer, r.net]), [["Inner 1", "GND"]]);
 
   // Finding #6: even if plane fill regions WERE synthesized in pcbDrawing.pours (without pourSignatures / source:'altium'),
   // binary save-back after moving a component must NOT fail with 'The pcbDrawing field changed'
@@ -585,7 +586,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   c1.x += 1;
   const saved = WaffleSourceCopy.prepare(legDoc, legacy.library, pcbBytes, {provenance: imp.provenance, project: legacy});
   assert.ok(saved.bytes.length > 0, "binary save-back succeeds with synthesized internal plane regions");
-  console.log("PASS 8 & 9: P1 deferred repour on source_rules='use' & internal plane pcbDrawing save-back");
+  console.log("PASS 8 & 9: P1 plane fill on source_rules='use' & internal plane pcbDrawing save-back");
 }
 
 // ============================================================================
@@ -704,7 +705,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
         offset: [Infinity, 0, 0],
         rotation: [0, NaN, 0],
         scale: [-1, 1, 1],
-        more: [{file: "extra.step", offset: [NaN, 1, 2], rotation: [0, 0, Infinity]}]
+        more: [{file: "extra.step", offset: [NaN, 1, 2], rotation: [0, 0, Infinity], scale: [NaN, 1, 1]}]
       }
     }
   };
@@ -759,7 +760,8 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   assert.equal(ps4.Bottom.h, 1);
   assert.deepEqual(scrubbedDef.footprint.model3d.offset, [0, 0, 0], "Infinity offset defaulted");
   assert.deepEqual(scrubbedDef.footprint.model3d.rotation, [0, 0, 0], "NaN rotation defaulted");
-  assert.equal(scrubbedDef.footprint.model3d.scale, undefined, "negative scale dropped");
+  assert.deepEqual(scrubbedDef.footprint.model3d.scale, [-1, 1, 1], "a mirrored model keeps its scale for the KiCad export");
+  assert.equal(scrubbedDef.footprint.model3d.more[0].scale, undefined, "NaN scale dropped");
   assert.deepEqual(scrubbedDef.footprint.model3d.more[0].offset, [0, 0, 0], "model3d.more Infinity/NaN defaulted");
   assert.doesNotThrow(() => WaffleFormat2Model.fromEditor({model: proj, provenance: {version: 1}}, {encodeModel: raw => raw}));
   console.log("PASS 12: P1 import-scrub operator precedence & hostile geometry/model3d hardening");
