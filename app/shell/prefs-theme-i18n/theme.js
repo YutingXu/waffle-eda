@@ -583,7 +583,7 @@ globalThis.WaffleTheme = (() => {
     const line = doc.createElement("div"), mark = doc.createElement("span");
     line.append("H", mark); root.append(line);
     mark.style.display = "inline-block"; // empty: it stands on the baseline
-    for (const [name, size] of [["-sm", 11], ["", 12], ["-lg", 13]]) {
+    for (const [name, size] of [["-sm", 11], ["", 12], ["-lg", 13], ["-xl", 14], ["-2xl", 16]]) {
       line.style.cssText = `position:absolute;visibility:hidden;font:var(--fs-${size})/normal var(--font-ui)`;
       const {top, bottom} = line.getBoundingClientRect();
       root.style.setProperty("--field-text-lift" + name, `calc((${2 * mark.getBoundingClientRect().bottom - top - bottom}px - 1cap) / 2)`);

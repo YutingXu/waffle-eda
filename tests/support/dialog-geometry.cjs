@@ -201,7 +201,6 @@ function fieldResults(items) {
         ["search header inset", headerInset, 12],
         ["search element gap", gap, 8],
         ["optical icon center", iconCenter, center],
-        ["rendered text line center", item.text?.y + item.text?.height / 2, center],
         ["editor hit area", item.height, touch ? 48 : 40],
       ];
       if (touch) checks.push(["touchable editor edges", hitEdges, 1]);

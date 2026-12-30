@@ -84,7 +84,7 @@
   --ui-control-focus:var(--on-danger);
 }
 
-:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32);--field-text-lift-sm:var(--field-text-lift);--field-text-lift-lg:var(--field-text-lift)}
+:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32);--field-text-lift-sm:var(--field-text-lift);--field-text-lift-lg:var(--field-text-lift);--field-text-lift-xl:var(--field-text-lift);--field-text-lift-2xl:var(--field-text-lift)}
 /* Where a field's text sits: one rule for every single-line field of every height (text, number, search, combobox,
    select, a stepper's value, a number with its unit inside). Its line is the font's own (line-height:normal, so no
    half-leading for an engine to round: Chromium floors a select's), its content box is exactly that line, and the box
@@ -94,7 +94,7 @@
    where a same-row caption, centred on its capitals (text-box trim), has its baseline: measured in WebKit at 11, 12
    and 13 px, at device scale 1 and 2 and at four sub-pixel row positions, the window is 10/32 to 12/32 px
    (native/tests/macos-harness/field-text.js); Chromium agrees across it. That is the Mac's system font: WaffleTheme sets
-   the lift of any other, for each size of a field's text (-sm: 11 px, -lg: 13 px). */
+   the lift of any other, for each size of a field's text (-sm: 11 px, -lg: 13 px, -xl: 14 px, -2xl: 16 px). */
 :where(input,select) {
   --ui-field-text-pad:calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 - var(--field-text-lift))
     calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 + var(--field-text-lift));
