@@ -141,9 +141,15 @@ function fieldAt(part,key){return F.list(part,def,pos(part)).find(f=>f.key===key
     const part={kind:"part",id:"p",def:d.id,x:50,y:50,angle,mirror,ref:d.prefix+"1",value:d.value};
     for(const f of F.list(part,d,WaffleCanvas.referencePositions(part,d,"schematic"))){
       const [x0,y0,x1,y1]=A.bounds(F.quad(f));
-      for(const pin of A.pins(part,d,"schematic"))if(!pin.hidden&&pin.at[0]>x0&&pin.at[0]<x1&&(f.key==="ref"?Math.abs(pin.at[1]-y1):Math.abs(pin.at[1]-y0))<1)crossed.push([d.id,angle,f.key,pin.number].join(" "));
+      for(const pin of A.pins(part,d,"schematic")){
+        // The wire that goes straight on: the pin's way, or without one away from the part.
+        const [dx,dy]=A.PIN_DIR[pin.orientation]||(Math.abs(pin.x)>Math.abs(pin.y)?[Math.sign(pin.x),0]:[0,Math.sign(pin.y)]),o=A.world([0,0],part),e=A.world([dx*5,dy*5],part),end=[pin.at[0]+e[0]-o[0],pin.at[1]+e[1]-o[1]];
+        if(!pin.hidden&&[0,1].every(k=>Math.max(pin.at[k],end[k])>[x0,y0][k]&&Math.min(pin.at[k],end[k])<[x1,y1][k]))crossed.push([d.id,angle,f.key,pin.number].join(" "));
+      }
     }
   }
   assert.ok(parts.some(d=>d.id==="starter-ldo-sot235"));assert.deepEqual(crossed,[]);
+  const tie=parts.find(d=>d.id==="starter-nettie-2"),at=WaffleCanvas.referencePositions({kind:"part",id:"p",def:tie.id,x:50,y:50,ref:"NT1",value:tie.value},tie,"schematic");
+  assert.deepEqual([at.ref[0],at.value[0]],[50,50],"beside a wire that goes sideways the text stays in the middle");
 }
 console.log("sch-fields ok");
