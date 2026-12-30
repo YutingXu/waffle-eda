@@ -79,6 +79,29 @@ globalThis.WaffleAgentChange = (() => {
     return count;
   }
 
+  /** Where the names of an answer lead: what its suggestion brings ({ops}) is shown on the preview, until it stands in the design. */
+  function leadsOf(page, {focus}) {
+    return turn => {
+      const drafted = target => target?.ops && turn.proposal === "pending";
+      let lit = false;
+      return {
+        point(target, went) {
+          if (drafted(target)) { lit = true; focus(turn, target.ops, went); return; }
+          if (lit) { lit = false; focus(turn, null); }
+          page.point(target, went);
+        },
+        async go(target) {
+          if (!drafted(target)) { page.go(target); return; }
+          const {proposal} = turn.result, part = {ops: target.ops.map(n => proposal.ops[n])};
+          if (turn.ghostHidden) { turn.ghostHidden = false; page.render(); }
+          if (!Overlay.shows(part)) await host().selectDocument(part.ops[0].document);
+          Overlay.stay();
+          focus(turn, target.ops, true);
+        }
+      };
+    };
+  }
+
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
    *   keepEnd:(grow:() => void, follow?:boolean) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
@@ -109,7 +132,7 @@ globalThis.WaffleAgentChange = (() => {
     async function arrived(turn, unasked) {
       const moved = refit([turn]); // then what is left is for the user to see first
       if (turn.proposal !== "pending") return;
-      if (page.follows()) Overlay.goToProposal();
+      if (page.follows() || document.activeElement?.closest('[data-tool-surface="agent"]')) Overlay.goToProposal(true); // one who works on the canvas meanwhile keeps the view
       if (moved || !unasked()) { void check(turn); return; }
       turn.applying = true; render(); // what is asked next waits for it
       do await check(turn); while (turn.proposal === "pending" && !turn.problems && unasked()); // again where an edit came between
@@ -132,13 +155,12 @@ globalThis.WaffleAgentChange = (() => {
 
     // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
     async function togglePreview(turn) {
-      const h = host(), covered = page.covered();
-      turn.ghostHidden = !covered && !turn.ghostHidden;
+      const h = host(), covered = page.covered(), away = !Overlay.shows(turn.result.proposal);
+      turn.ghostHidden = !covered && !away && !turn.ghostHidden;
       if (covered) { preview(); h?.act?.(page.drawer().id === "navigator" ? "toggle-left" : "toggle-right"); }
       else { render(); focusIn(".agent-change-preview"); }
       if (turn.ghostHidden) return;
-      const places = turn.result.proposal.ops.filter(op => op.target === "item").map(op => op.document);
-      if (places.length && !h.panes().some(pane => !pane.covered && places.includes(pane.docId))) await h.selectDocument(places[0]);
+      if (away) await h.selectDocument(turn.result.proposal.ops.find(op => op.target === "item").document);
       Overlay.goToProposal(true);
     }
 
@@ -209,7 +231,7 @@ globalThis.WaffleAgentChange = (() => {
 
     // What the drawn change can do.
     const acts = {
-      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, go: page.go,
+      apply, review, preview: togglePreview, covered: turn => !!page.drawer() || !Overlay.shows(turn.result.proposal), again: page.askAgain, point: page.point, go: page.go,
       focus: (turn, ops, went) => {
         const {proposal} = turn.result;
         if (turn.proposal === "pending" && !Overlay.focusProposal(proposal, ops, went)) { preview(turn, ops); Overlay.focusProposal(proposal, ops, went); }
@@ -218,7 +240,7 @@ globalThis.WaffleAgentChange = (() => {
       problems: draw,
       undone: (turn, pressed) => { turn.proposal = "undone"; page.save(); render(); if (pressed) focusIn(".agent-change summary"); }
     };
-    return {preview, refit, refitLater, arrived, acts};
+    return {preview, refit, refitLater, arrived, acts, leads: leadsOf(page, acts)};
   }
 
   return Object.freeze({create});

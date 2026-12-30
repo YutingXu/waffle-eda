@@ -167,9 +167,16 @@ globalThis.WaffleCLIAdapters = (() => {
     return content.map(p => typeof p === "string" ? p : (p && typeof p.text === "string" ? p.text : "")).join("");
   }
 
+  // What an agent is at, where its program tells: it thinks, or it writes the call of a tool, which is seconds before that call is made.
+  const THINKING = {type: "phase"}, calling = name => ({type: "phase", tool: String(name || "")});
+
   function parseClaudeLine(obj) {
     if (obj.type === "stream_event" && obj.event?.type === "content_block_delta" && typeof obj.event.delta?.text === "string") {
       return [{type: "delta", text: obj.event.delta.text}];
+    }
+    if (obj.type === "stream_event" && obj.event?.type === "content_block_start") {
+      const block = obj.event.content_block;
+      return block?.type === "tool_use" ? [calling(block.name)] : block?.type === "thinking" ? [THINKING] : [];
     }
     if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
       if (obj.error) return [errorEvent(extractTextParts(obj.message.content) || obj.error, obj.error)];
@@ -201,6 +208,8 @@ globalThis.WaffleCLIAdapters = (() => {
       if (call) return [{...toolEnd(item.id, codexTool(item), item.output ?? item.aggregated_output ?? "", item.status === "failed"), ran}];
     } else if (obj.type === "item.started" && call) {
       return [{...toolStart(item.id, codexTool(item), item.arguments), ran}];
+    } else if (obj.type === "item.started" && item?.type === "reasoning") {
+      return [THINKING];
     } else if (obj.type === "error" || obj.type === "turn.failed") {
       return [errorEvent(obj.message || obj.error?.message, "Codex turn failed.")];
     }
@@ -211,6 +220,7 @@ globalThis.WaffleCLIAdapters = (() => {
     if (obj.method === "session/update" && obj.params?.update) {
       const u = obj.params.update, kind = u.sessionUpdate || u.type;
       if (kind === "agent_message_chunk" && typeof u.content?.text === "string") return [{type: "delta", text: u.content.text}];
+      if (kind === "agent_thought_chunk") return [THINKING];
       if (kind === "tool_call") return [toolStart(u.toolCallId, u.title || u.name, u.rawInput)];
       if (kind === "tool_call_update" && (u.status === "completed" || u.status === "failed")) {
         return [toolEnd(u.toolCallId, u.title || u.name, u.content, u.status === "failed")];
@@ -229,6 +239,7 @@ globalThis.WaffleCLIAdapters = (() => {
   function parsePiLine(obj) {
     const part = obj.type === "message_update" && obj.assistantMessageEvent;
     if (part?.type === "text_delta" && typeof part.delta === "string") return [{type: "delta", text: part.delta}];
+    if (part?.type === "thinking_start") return [THINKING];
     if (obj.type === "message_end" && obj.message?.role === "assistant") {
       const text = extractTextParts(obj.message.content);
       return text ? [{type: "message", text}] : [];
@@ -300,6 +311,26 @@ globalThis.WaffleCLIAdapters = (() => {
     if (result) call.detail = String(result).slice(0, 1024);
   }
 
+  /** Follows what the agent of a turn writes: turn.streamText, turn.phase ({tool}, or {} while it thinks; none while text comes in),
+   *  and what it says about its work, as {note} among turn.reads. An answer comes as pieces of a block (delta), whole blocks
+   *  (message, which stands for the pieces before it) or both. A short text before a call of a tool is about the work and not the
+   *  answer; a longer one stays where the user read it. The end gives the last word back where nothing came after it. */
+  const NOTE = 400;
+  function followText(turn) {
+    const blocks = [];
+    let open = "";
+    return ({type, text = "", tool}) => {
+      const calls = type === "tool_start" || type === "phase" && tool != null;
+      if (type === "phase") turn.phase = tool == null ? {} : {tool}; else if (/^tool_/.test(type) || text) turn.phase = type === "delta" ? null : {};
+      if (type === "final" && (blocks.length || open)) return;
+      if (type === "delta") open += text;
+      else if (text || calls || type === "end") { const block = (text || open).trim(); if (block) blocks.push(block); open = ""; }
+      if (calls) for (const note of blocks.filter(block => block.length <= NOTE)) { turn.reads.push({note, state: "done"}); blocks.splice(blocks.indexOf(note), 1); }
+      if (type === "end" && !blocks.length) { const at = turn.reads.findLastIndex(r => r.note); if (at >= 0) blocks.push(turn.reads.splice(at, 1)[0].note); }
+      turn.streamText = [...blocks, open.trim()].filter(Boolean).join("\n\n");
+    };
+  }
+
   function detectStderrIssue(text) {
     const code = classifyMessage(text);
     if (!code) return null;
@@ -353,6 +384,6 @@ globalThis.WaffleCLIAdapters = (() => {
   return Object.freeze({
     list, get, candidatePaths, composePrompt, buildTurnSpec,
     buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
-    parseLine, watchCalls, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
+    parseLine, watchCalls, noteCall, endCall, followText, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
   });
 })();

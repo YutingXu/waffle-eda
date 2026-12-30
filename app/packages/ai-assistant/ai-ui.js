@@ -135,9 +135,10 @@ globalThis.WaffleAskUI = (() => {
 
   /** The project or draft of the thread goes: what runs ends with what it wrote, the thread is stored and kept for as long as the
    *  project stays open, Write ends, and nothing of it stays in the view while the threads of the next one are read. */
-  function leaveThread() {
-    cancelAllLocalTurns();
-    for (const turn of turns) if (turn.status === "working") failTurn(turn, "cancelled");
+  function leaveThread(why = "project_left") {
+    if (isWorking() && why === "project_left") host()?.info?.(agentName(turns.at(-1).providerLabel) + ": " + View.left());
+    cancelAllLocalTurns(why);
+    for (const turn of turns) if (turn.status === "working") failTurn(turn, why);
     void persistActiveThread();
     if (loadedOwner) Store.park(loadedScopeKey, threads.sort((a, b) => (b.id === activeThreadId) - (a.id === activeThreadId)), loadedOwner); // it opens on the one in view
     queue.length = turns.length = attachments.length = 0;
@@ -484,8 +485,7 @@ globalThis.WaffleAskUI = (() => {
   }
 
   function focusAttachment(att) {
-    if (att.datasheetId && G.WaffleDatasheetReader?.openLink) void G.WaffleDatasheetReader.openLink({id: att.datasheetId, page: att.page || 1});
-    else void go(targetOf(att));
+    void go(att.datasheetId ? {datasheet: att.datasheetId, page: att.page || 1} : targetOf(att));
   }
 
   function renderChips() {
@@ -630,27 +630,32 @@ globalThis.WaffleAskUI = (() => {
       return K.turn("tool", box, {label: box.localName === "p" ? "Shared" : "What it looked at"});
     });
     const text = working ? turn.streamText : turn.result?.text; // of a question that was stopped, the answer so far
-    if (text) add("answer", turn.status + text.length, () => View.answer(text.slice(0, MAX_ANSWER), sources, {host: host(), go, point, live: working, label: agentName(turn.providerLabel)}));
+    // A figure stands behind the first paragraph, which says what it shows.
+    const broken = !!turn.artifacts?.length && /\n\s*\n/.test(text || ""), sig = [turn.status, (text || "").length, broken].join();
+    let made;
+    const answer = () => (made ??= View.answer(turn, text.slice(0, MAX_ANSWER), sources, {host: host(), ...Change.leads(turn), live: working}, broken));
+    if (text) add("answer", sig, () => [answer()].flat()[0]);
     for (const art of turn.artifacts || []) add("figure " + art.id, "", () => figure(art));
+    if (broken) add("rest", sig, () => answer()[1]);
     if (!working) {
       if (turn.status === "answered") answerParts(turn, sources, add);
       else add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
       changePart(turn, add);
     } else {
-      const now = turn.loading ? "Loading the project…" : steady(turn, View.running(turn.reads, project)) || (turn.streamText ? "Writing…" : "Asking " + agentName(turn.providerLabel) + "…");
+      const now = steady(turn, View.progress(turn, project)), note = turn.reads?.findLast(r => r.note)?.note;
+      if (note && !text) add("note", note, () => K.el("p", "ui-activity-note", note));
       add("progress", now + followAgent, () => progressLine(turn, now));
     }
     return parts;
   }
 
-  // Between two quick calls the line keeps the last one, rather than flicker.
-  const lastCall = new WeakMap();
-  function steady(turn, now) {
-    if (now) { lastCall.set(turn, {now, at: Date.now()}); return now; }
-    const last = lastCall.get(turn);
-    if (!last || Date.now() - last.at > 800) return "";
-    setTimeout(scheduleStreamRender, 820);
-    return last.now;
+  // A word stands long enough to be read, however quick the calls are.
+  const words = new WeakMap(), STAND = 700;
+  function steady(turn, said) {
+    const last = words.get(turn), now = said || last?.now || View.progress({...turn, reads: [], phase: {}}), left = last && last.now !== now ? last.at + STAND - Date.now() : 0;
+    if (left > 0) { setTimeout(scheduleStreamRender, left); return last.now; }
+    if (last?.now !== now) words.set(turn, {now, at: Date.now()});
+    return now;
   }
   function progressLine(turn, text) {
     const line = K.statusLine(text, {busy: true}), time = K.el("span", "agent-elapsed");
@@ -715,9 +720,9 @@ globalThis.WaffleAskUI = (() => {
     bridgeSession?.clear();
   }
 
-  function cancelAllLocalTurns() {
+  function cancelAllLocalTurns(why = "cancelled") {
     // Also one that still waits for the project and has no program yet.
-    for (const turn of turns) if (turn.kind === "local" && turn.status === "working") { failTurn(turn, "cancelled"); scheduleSaveThread(); }
+    for (const turn of turns) if (turn.kind === "local" && turn.status === "working") { failTurn(turn, why); scheduleSaveThread(); }
     for (const turnId of [...activeLocalTurns.keys()]) abortLocalTurn(turnId);
   }
 
@@ -845,27 +850,13 @@ globalThis.WaffleAskUI = (() => {
     }
   }
 
-  // An answer comes as pieces of a block (delta), whole blocks (message, which stands for the pieces before it) or both.
-  // Every block stays, so that nothing that was read is taken away; a call to a tool ends the block before it.
-  function addText(entry, {type, text = ""}) {
-    if (type === "final" && (entry.blocks.length || entry.open)) return;
-    if (type === "delta") entry.open += text;
-    else { if (text.trim()) entry.blocks.push(text.trim()); entry.open = ""; }
-    entry.turn.streamText = [...entry.blocks, entry.open.trim()].filter(Boolean).join("\n\n");
-    scheduleStreamRender();
-  }
-
   function handleParsedCliEvent(entry, parsed) {
     if (!parsed || entry.turn.status !== "working") return;
-    if (parsed.text) addText(entry, parsed);
-    else if (parsed.type === "tool_start") {
-      if (entry.open) addText(entry, {type: "message", text: entry.open});
-      Adapters.noteCall(entry.turn.reads, "cli", parsed);
-      scheduleStreamRender();
-    } else if (parsed.type === "tool_end") {
+    if (parsed.type === "phase" || /^tool_/.test(parsed.type) || parsed.type !== "error" && parsed.text) { entry.write(parsed); scheduleStreamRender(); }
+    if (parsed.type === "tool_start") Adapters.noteCall(entry.turn.reads, "cli", parsed);
+    else if (parsed.type === "tool_end") {
       const hit = entry.turn.reads.find(r => parsed.id && r.id === parsed.id) || entry.turn.reads.find(r => r.tool === parsed.name && r.state === "running");
       if (hit) Adapters.endCall(hit, parsed.isError, parsed.result);
-      scheduleStreamRender();
     } else if (parsed.type === "acp_permission") {
       const verdict = Adapters.evaluateAcpPermission(parsed.params, {trustMode: trust});
       sendAcpOrFail(entry, Adapters.buildAcpPermissionReply(parsed.id, verdict.allow, verdict.optionId));
@@ -894,6 +885,7 @@ globalThis.WaffleAskUI = (() => {
     const turn = entry.turn, h = host();
     if (turn.status !== "working") { Overlay.clearInspectionHalo(); render(); return; }
     if (!entry.owner()) { settleTurn(turn, {ok: false, code: "stale_source"}); return; }
+    entry.write({type: "end"});
     const hasStaged = !!bridgeSession?.hasSteps();
     const outcome = Adapters.resolveLocalTurnOutcome({
       exitEv, streamError: entry.streamError, stderrBuf: entry.stderrBuf,
@@ -918,7 +910,7 @@ globalThis.WaffleAskUI = (() => {
     ensureAgentEventListener();
     const spec = Adapters.buildTurnSpec({agentId: provider.agentId, turnId, prompt: promptToSend});
     const entry = {
-      turnId, turn, adapter: provider.adapter, owner, blocks: [], open: "", stderrBuf: "", streamError: null, foreign: Adapters.watchCalls(provider.adapter),
+      turnId, turn, adapter: provider.adapter, owner, write: Adapters.followText(turn), stderrBuf: "", streamError: null, foreign: Adapters.watchCalls(provider.adapter),
       acpPhase: provider.adapter.protocol === "acp" ? "init" : null, acpDone: false,
       fullPrompt: Adapters.composePrompt(provider.agentId, promptToSend), parser: null
     };
@@ -1065,11 +1057,15 @@ globalThis.WaffleAskUI = (() => {
     for (const head of [ui.head, ui.subHead]) head.toggleAttribute("data-over", b.scrollTop > 2);
   }
 
+  // Without an agent there is nothing to type to: the keyboard is at the first thing that can be done.
+  const focusView = () => (ui?.input.disabled ? ui.body.querySelector("button:not(:disabled)") : ui?.input)?.focus();
+
   const GROWS = !!G.CSS?.supports?.("field-sizing", "content");
   function syncComposer() {
     if (!ui?.input) return;
-    const b = blocker(), working = isWorking(), pick = chosen(), agent = agentName(pick?.label), subject = host()?.doc?.()?.name || "this design";
+    const b = blocker(), working = isWorking(), pick = chosen(), agent = agentName(pick?.label), subject = host()?.doc?.()?.name || "this design", held = b && document.activeElement === ui.input;
     ui.input.disabled = !!b;
+    if (held) focusView();
     ui.input.placeholder = b ? "" : turns.length ? "Ask a follow-up" : pick ? "Ask " + agent + " about " + subject : "Ask about " + subject;
     ui.askButton.hidden = working;
     ui.stopButton.hidden = !working;
@@ -1258,13 +1254,13 @@ globalThis.WaffleAskUI = (() => {
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});
     ensureBridge();
-    const cmd = G.WaffleProjectSession.command(h, {live: true}), shut = !isOpen();
+    const shut = !isOpen();
     const nextHandle = await G.WaffleShell.openTool({
       id: "agent", title: "Agent", className: "panel-ask intel-panel agent-workbench", scope: "any",
       defaultHost: workspaceMode === "agent" ? "left" : "right",
       preferredDockArea: workspaceMode === "agent" ? "left" : "right",
       tearable: true, defaultSize: {w: 380, h: 640}, minSize: {w: 300, h: 360},
-      isCurrent: cmd.isCurrent, focusMoved, build: buildSurface, focus: () => ui?.input.focus(), onReuse: () => true,
+      isCurrent: () => true, stays: true, focusMoved, build: buildSurface, focus: focusView, onReuse: () => true,
       onClose: () => {
         stopLocalAgentRuntime();
         returnQueue();
@@ -1292,7 +1288,7 @@ globalThis.WaffleAskUI = (() => {
     if (!owner() || !isOpen()) return null;
     if (prompt != null) setDraft(prompt);
     if (request) addRequest(request);
-    if (!focusMoved?.()) ui?.input?.focus();
+    if (!focusMoved?.()) focusView();
     return handle;
   }
 
@@ -1304,7 +1300,7 @@ globalThis.WaffleAskUI = (() => {
   function toggleMode() { return setWorkspaceMode(workspaceMode === "agent" ? "eda" : "agent"); }
   function sync(on) {
     if (!on) {
-      leaveThread();
+      leaveThread("cancelled");
       stopLocalAgentRuntime();
       Snip.cancel();
       Artifact.closePane();
