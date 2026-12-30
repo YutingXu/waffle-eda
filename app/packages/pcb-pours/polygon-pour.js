@@ -9299,6 +9299,12 @@ globalThis.WafflePolygonPour=(()=>{
     again.stats.area={stage1:{mode:"stands"},stage2:L.stage2?{mode:"stands"}:null};
     return {regions,stats:again.stats};
   }
+  function earlierFor(ctx,j,p,net){
+    const cleared=clearedArtwork(p,net,ctx.artwork),above=depRegions(ctx.deps,j,ctx.regionsOf),extra=ctx.extraSameNet?.get(j);
+    let list=cleared.length||extra?.length?[...cleared,...above,...extra||[]]:above;
+    if(ctx.ungroundedSameNet?.size&&net)list=list.filter(r=>!(r.net===net&&ctx.ungroundedSameNet.has(r)));
+    return list;
+  }
   function* pourSteps(ctx,j){
     const {doc,defs,rc,list,deps,regionsOf}=ctx,o=ctx.options,p=list[j],slices=!!o.slices;
     const area=o.area?.sessions?o.area:null,previousArea=wholeSession(area?.sessions.get(p.id));
@@ -9339,7 +9345,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(area){
         // A preparation that stands with everything else the pour reads: its copper stands (below).
         if(job.stands&&deps[j].every(i=>regionsOf[i]!==undefined)&&!prerequisiteUnavailable(ctx,j)){
-          const last=standingPour(previousArea,depRegions(deps,j,regionsOf),job.P);
+          const last=standingPour(previousArea,earlierFor(ctx,j,p,job.P.net),job.P);
           if(last)return yield* stand(last,job);
         }
         // The same task as last time: the solution the session holds for it (it holds none made
@@ -9356,8 +9362,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(job.task)job={...job,task:null,regions:null};
     while(!deps[j].every(i=>regionsOf[i]!==undefined))yield WAIT;
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
-    const cleared=clearedArtwork(p,job.P.net,ctx.artwork),above=depRegions(deps,j,regionsOf),extraSameNet=ctx.extraSameNet?.get(j);
-    const earlier=cleared.length||extraSameNet?.length?[...cleared,...above,...extraSameNet||[]]:above,ek=rc?earlierKey(rc,P,earlier):null;
+    const earlier=earlierFor(ctx,j,p,job.P.net),ek=rc?earlierKey(rc,P,earlier):null;
     if(area&&job.stands){
       const last=standingPour(previousArea,earlier,job.P);
       if(last)return yield* stand(last,job);

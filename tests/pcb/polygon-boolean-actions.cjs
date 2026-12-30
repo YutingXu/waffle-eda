@@ -724,6 +724,39 @@ function validateProject(project) {
     assert.equal(subRes.ok, true);
     assert.equal(subT.regionShape, undefined, "subtractPolygons clears stale regionShape on target");
   }
+
+  // 9f. Live-refill (area.sessions) must still revive an earlier standing same-net pour via nextSameNetRevival
+  {
+    const p1 = PP.make(rect(5, 5, 25, 25), {id: "p1", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const p2 = PP.make(rect(20, 5, 40, 25), {id: "p2", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const proj = makeProject([p1, p2]);
+    const doc = getBoard(proj);
+    const sessions = new Map();
+    const r0 = PP.repourAll(doc, new Map(), {project: proj, area: {sessions, seq: 1, narrowed: true}});
+    assert.equal((r0.regions || []).filter(r => r.polygon === "p1").length, 0, "9f cold p1 empty");
+    assert.equal((r0.regions || []).filter(r => r.polygon === "p2").length, 0, "9f cold p2 empty");
+    const v = via("v2", 35, 15, "GND");
+    doc.items.push(v);
+    const since = () => ({ids: new Set(["v2"]), rows: [v], boxes: [[34, 14, 36, 16]]});
+    const r1 = PP.repourAll(doc, new Map(), {project: proj, area: {sessions, seq: 2, narrowed: true, since}});
+    assert.equal((r1.regions || []).filter(r => r.polygon === "p2").length, 1, "9f live-refill p2 fills");
+    assert.equal((r1.regions || []).filter(r => r.polygon === "p1").length, 1, "9f live-refill revives earlier standing p1");
+  }
+
+  // 9g. Warm reuse cache (rc) partial repour must not serve stale copper for downstream ungrounded same-net chain
+  {
+    const pA = PP.make(rect(5, 5, 20, 20), {id: "pA", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const pB = PP.make(rect(18, 5, 35, 20), {id: "pB", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const pC = PP.make(rect(33, 5, 50, 20), {id: "pC", net: "GND", layer: "Top", pourIndex: 2, removeDeadCopper: true});
+    const proj = makeProject([via("vA", 10, 12, "GND"), pA, pB, pC]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    assert.equal((doc.pcbDrawing?.pours || []).filter(r => r.polygon === "pC").length, 1, "9g initial pC fills");
+    doc.items = doc.items.filter(i => i.id !== "vA");
+    const partial = PP.repourAll(doc, new Map(), {project: proj, only: ["pA", "pC"]});
+    assert.equal((partial.regions || []).filter(r => r.polygon === "pA").length, 0, "9g partial repour clears pA");
+    assert.equal((partial.regions || []).filter(r => r.polygon === "pC").length, 0, "9g warm rc partial repour clears ungrounded pC");
+  }
 }
 
 console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");
