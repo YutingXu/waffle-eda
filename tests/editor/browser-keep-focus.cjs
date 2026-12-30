@@ -58,7 +58,7 @@ const show = process.argv.includes("--show");
           const K = WaffleUIKit, box = globalThis.menuBox = document.body.appendChild(document.createElement("div"));
           const draw = () => box.replaceChildren(K.button("Other"), K.menuButton("More", [K.button("One"), K.button("Two")]));
           box.style.cssText = "position:fixed;left:300px;top:300px;z-index:9";
-          globalThis.drawMenuBox = () => how === "redraw" ? K.redraw(box, draw, () => ["one"]) : K.keepFocus(box, draw); drawMenuBox();
+          globalThis.drawMenuBox = () => how === "redraw" ? K.redraw(box, draw, () => [menuBox.subject || "one"]) : K.keepFocus(box, draw); drawMenuBox();
           box.lastChild.focus();
         }, how);
         await page.keyboard.press("ArrowDown");
@@ -67,6 +67,12 @@ const show = process.argv.includes("--show");
         await page.evaluate(() => { const old = menuBox.lastChild; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); });
         assert.deepEqual(await now(), [true, "true", false], how); await page.keyboard.press("Escape");
         assert.deepEqual(await now(), [false, "false", true], how + ", after Escape");
+        // Another object of the same name is shown: the menu is about the one before, so it closes.
+        if (how === "redraw") {
+          await page.keyboard.press("ArrowDown"); await menu.waitFor();
+          await page.evaluate(() => { menuBox.subject = "two"; drawMenuBox(); }); await page.waitForTimeout(50);
+          assert.equal((await now())[0], false, "another subject");
+        }
         await page.evaluate(() => menuBox.remove());
       }
     });

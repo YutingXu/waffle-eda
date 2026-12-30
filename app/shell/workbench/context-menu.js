@@ -957,11 +957,18 @@ globalThis.WaffleContextMenu = (() => {
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "true");
   }
-  // The control the menu was opened from was drawn again (WaffleUIKit.redraw and keepFocus): `to` is the one there now.
-  function moveTo(to) {
-    if (back === anchor) back = to;
-    if (trigger === anchor) hang(to);
-    stayWith(to);
+  // WaffleUIKit.redraw and keepFocus draw a container again. A menu opened from a control in it stays open: it moves to the
+  // same control of the new drawing, which has the keyboard after it.
+  function keep(container, rebuild) {
+    const from = anchor;
+    if (!from || !container.contains(from)) return rebuild();
+    const place = globalThis.WaffleUIKit.placeOf(container, from), out = rebuild(), to = root && !from.isConnected && place.find();
+    if (to) {
+      if (back === from) back = to;
+      if (trigger === from) hang(to);
+      stayWith(to);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ actions
@@ -1165,5 +1172,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, opener:() => anchor, moveTo, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, keep, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
 })();
