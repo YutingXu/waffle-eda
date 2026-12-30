@@ -204,7 +204,12 @@ async function settle(){
     for(let k=50;k>0&&!drawn;k--)await turn();
   }
 }
+// The errors, status texts (seen) and missing features on the page up to the last judgement. What comes after it, while
+// the page is cleaned up or settles, fails the next action.
+let judged=0,shown=0;
+const judge=()=>{judged=__errs.length;shown=missingCount();return seen.splice(0);};
 async function runOne(a,loadWait){
+  const errs=judged,marks=Math.min(shown,missingCount());
   toKind();await wait(5);await settle();
   const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
   // The cold roster comes from the warm session. A nested menu may still contain
@@ -226,8 +231,8 @@ async function runOne(a,loadWait){
     return {open,front:!!at&&at.group.active===panelId&&!document.body.classList.contains("hide-"+at.where)};
   };
   const panelWas=panelId&&panelView();
-  const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length,asked=__workers.requests;
-  document.getElementById("status").textContent="·";seen.length=0;
+  const before=JSON.stringify(sig()),from=downloadRequests.length,pickerStart=pickerRequests.length,asked=__workers.requests;
+  document.getElementById("status").textContent="·";
   const t0=performance.now();
   try{
     // A disabled menu item is not offered by the menus or the palette either.
@@ -292,7 +297,7 @@ async function runOne(a,loadWait){
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :
     suffixes?exportOutcome(a,from,s,suffixes):null;
   const e=__errs.slice(errs);
-  const missing=seen.filter(t=>MISSING.test(t));if(missingCount()>marks)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
+  const late=missingCount()>marks,missing=judge().filter(t=>MISSING.test(t));if(late)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
   if(/^Loading/.test(s))e.push("still loading");
   return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||quiet):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
     ...(outcome===null?{}:{outcome,downloadRequests:downloadRequests.slice(from)}),
@@ -331,7 +336,7 @@ async function probe(){
     for(let i=0;i<500&&welcome.open;i++)await wait(10);
     if(welcome.open)throw Error("Welcome did not finish opening the editor");
   }
-  toKind();await wait(50);
+  toKind();await wait(50);judge();
   if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);await settleWorkers();parent.postMessage({one:r},"*");return {one:r};}
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}

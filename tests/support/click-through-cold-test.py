@@ -8,13 +8,15 @@ right after the cold frame posts its result, and fails when the pass does not fi
 Workers run on the real clock while virtual time jumps ahead of them: two more actions show their first
 sign, or clear "Loading…", when a worker has done about a second of work.
 An action that does nothing must fail by name in both passes; in the warm one the dialog of the action before it
-leaves the page piece by piece, which is no answer of the dead action's.
+leaves the page piece by piece, which is no answer of the dead action's. There too an error or a "Couldn’t load" that
+comes once its action was judged fails the action after it.
 
 Usage: tests/support/click-through-cold-test.py   Env: CHROME=/path/to/chrome
-Exit status 0 when both passes finish and only the dead action fails, 1 otherwise, 2 without Chrome.
+Exit status 0 when both passes finish and only the actions that have to fail do, 1 otherwise, 2 without Chrome.
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +26,9 @@ APP = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div id="document-tabs"><button type="button" data-tab="board" data-kind="pcb">Board</button></div>
 <div class="menu-items"><button type="button" data-action="start-worker">Start worker</button>
 <button type="button" data-action="late-answer">Late answer</button><button type="button" data-action="late-load">Late load</button>
-<button type="button" data-action="late-close">Late close</button><button type="button" data-action="dead">Dead</button></div>
+<button type="button" data-action="late-close">Late close</button><button type="button" data-action="dead">Dead</button>
+<button type="button" data-action="late-error">Late error</button><button type="button" data-action="after-error">After error</button>
+<button type="button" data-action="late-missing">Late missing</button><button type="button" data-action="after-missing">After missing</button></div>
 <canvas id="canvas"></canvas><p id="status">Ready</p>
 <script>
 document.querySelector('[data-action="start-worker"]').onclick = () => {
@@ -52,6 +56,17 @@ document.querySelector('[data-action="late-close"]').onclick = () => {
   }).observe(dialog, {attributes: true});
   dialog.show();
 };
+// What goes wrong once the action before was judged: its cleaning up closes the dialog.
+for (const [action, fault] of [["late-error", () => { throw Error("Late"); }],
+  ["late-missing", () => { document.getElementById("status").textContent = "Couldn’t load it"; }]]) document.querySelector(`[data-action="${action}"]`).onclick = () => {
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  dialog.textContent = action;
+  new MutationObserver(() => { if (!dialog.open) setTimeout(fault, 12); }).observe(dialog, {attributes: true});
+  dialog.show();
+};
+for (const action of ["after-error", "after-missing"]) document.querySelector(`[data-action="${action}"]`).onclick = () => {
+  document.getElementById("status").textContent = "Done";
+};
 </script></body></html>
 """
 
@@ -67,13 +82,16 @@ def main():
         print(run.stderr.strip())
         sys.exit(2)
     results = [line for line in run.stdout.splitlines() if "actions," in line or "FAIL" in line]
-    dead = "  FAIL dead                     changed=False status='' missing=[] errors=[]"
-    expected = [line for name in ("warm", "cold")
-                for line in (f"pcb via click ({name}): 5 actions, 4 passed, 1 failed, 0 skipped", dead)]
+    results = [re.sub(r" @page\.html:\d+", "", " ".join(line.split())) for line in results]
+    dead = "FAIL dead changed=False status='' missing=[] errors=[]"
+    expected = ["pcb via click (warm): 9 actions, 6 passed, 3 failed, 0 skipped", dead,
+                "FAIL after-error changed=True status='Done' missing=[] errors=['error: Uncaught Error: Late']",
+                "FAIL after-missing changed=True status='Done' missing=['Couldn’t load it'] errors=[]",
+                "pcb via click (cold): 9 actions, 8 passed, 1 failed, 0 skipped", dead]
     if run.returncode != 1 or results != expected:
         print(run.stdout + run.stderr)
-        sys.exit("click-through did not finish the worker-starting action, did not wait for a worker's answer, or did not name the dead action")
-    print("Click-through finishes an action whose worker starts as its frame reports, waits for a worker's answer, and names a dead action")
+        sys.exit("click-through did not finish the worker-starting action, did not wait for a worker's answer, or did not name an action that failed")
+    print("Click-through finishes an action whose worker starts as its frame reports, waits for a worker's answer, and names a dead action and one a late fault came before")
 
 
 if __name__ == "__main__":
