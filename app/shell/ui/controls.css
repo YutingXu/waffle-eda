@@ -346,7 +346,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   :where(.ui-button,.ui-segment,.ui-layer-action) > :where(span) {text-box:trim-both cap alphabetic}
   /* A dialog title beside its badges or × sits on their centre line by its capitals, as a section title does. */
   :is(.ui-split-head-main) > :is(.ui-dialog-title) {text-box:trim-both cap alphabetic;
-    padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
+    padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2 - 1px / 64),1px / 64);
+    min-block-size:1lh}   /* a font's trimmed capitals can be 1/64 px taller than 1cap: the line stays whole */
   /* A button that holds an icon (a leading glyph, a menu button's chevron) lays its label out as a flex item with a
      full line box, so the cap-height padding above would make it 26 or 28 px tall: it paints at its size instead,
      its label and icon centred, like every other button. */
