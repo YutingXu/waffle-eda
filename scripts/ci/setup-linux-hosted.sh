@@ -79,7 +79,7 @@ case "$profile" in
     apt_packages="$apt_packages python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libjavascriptcoregtk-4.1-0 gir1.2-poppler-0.18 heif-gdk-pixbuf libheif-plugin-libde265 webp-pixbuf-loader shared-mime-info hicolor-icon-theme desktop-file-utils python3-gi-cairo xvfb xauth xdotool dbus-x11 fonts-dejavu-core"
     ;;
   browser)
-    apt_packages="$apt_packages fonts-dejavu-core fonts-liberation"
+    apt_packages="$apt_packages fonts-dejavu-core fonts-liberation fonts-inter"
     ;;
 esac
 

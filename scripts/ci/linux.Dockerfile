@@ -45,7 +45,7 @@ COPY --from=rust /usr/local/rustup /usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl xz-utils zsh python3 git chromium fonts-dejavu-core fonts-liberation \
+      ca-certificates curl xz-utils zsh python3 git chromium fonts-dejavu-core fonts-liberation fonts-inter \
     && rm -rf /var/lib/apt/lists/*
 COPY install-node.sh /tmp/install-node.sh
 RUN sh /tmp/install-node.sh && rm /tmp/install-node.sh

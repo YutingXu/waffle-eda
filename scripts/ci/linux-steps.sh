@@ -250,7 +250,11 @@ case $step in
     run "Canvas and minimap repaint pages in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-damage-pages.cjs
     run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
     run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
-    run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
+    # Together these measure what the suite measures without options.
+    for part in "light --windows full" "light --windows small --part 1/2" "light --windows small --part 2/2" dark touch; do
+      # shellcheck disable=SC2086
+      run "Dialog geometry in Chromium: $part" timeout "${NODE_TEST_TIMEOUT:-300}" env FONTCONFIG_FILE="$PWD/scripts/ci/interface-fonts.conf" node tests/editor/browser-dialog-geometry.cjs --jobs 8 --profile $part
+    done
     run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs
     run "Dialog, menu and popover motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-surface-motion.cjs
