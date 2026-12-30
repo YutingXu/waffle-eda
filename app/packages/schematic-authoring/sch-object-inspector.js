@@ -446,7 +446,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Show designator", ...flag("showRef", true));
         field(s, "Show comment", ...flag("showValue", true));
         const kindNames = {standard:"Standard", mechanical:"Mechanical", graphical:"Graphical", netTie:"Net tie", netTieNoBom:"Net tie (no BOM)", standardNoBom:"Standard (no BOM)", jumper:"Jumper"};
-        field(s, "Component type", componentKind(item, def), v => edit(() => {if (v === "standard") delete item.componentKind; else item.componentKind = v;}), {options:COMPONENT_KINDS.map(k => [k, kindNames[k] || k])});
+        field(s, "Component type", componentKind(item, def), v => put("componentKind", v), {options:COMPONENT_KINDS.map(k => [k, kindNames[k] || k])});
         break;
       }
     }

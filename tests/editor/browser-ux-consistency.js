@@ -36,8 +36,15 @@ module.exports = async function uxConsistency(browser) {
       const menu = page.getByRole("menu", {name:"More pour actions"});
       await menu.getByRole("menuitem", {name:"Shelve all"}).click();
       await option.getByText("Shelved", {exact:true}).waitFor();
+      // The live refill ends after the panel has painted, with the copper as it was (its messages are held back for it).
+      await page.evaluate(() => {
+        const send = MessagePort.prototype.postMessage;
+        globalThis.sendAtOnce = () => { MessagePort.prototype.postMessage = send; };
+        MessagePort.prototype.postMessage = function (...args) { setTimeout(() => send.apply(this, args), 300); };
+      });
       await more.click(); await menu.getByRole("menuitem", {name:"Restore all"}).click();
       await option.getByText("Empty", {exact:true}).waitFor();
+      await page.evaluate(() => sendAtOnce());
       await option.click();
       const selected = pours.getByRole("button", {name:/More actions for/});
       await selected.click();

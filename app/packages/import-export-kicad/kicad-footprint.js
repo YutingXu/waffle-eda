@@ -521,7 +521,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
 
   // What Altium's component kinds and the part's own setting leave out of the parts list (bom.js notInBOM).
-  const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(Waffle.componentKind(o)));
+  const noBom = (o, def) => o.excludeFromBOM === true || def?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(Waffle.componentKind(o, def));
   // The attributes of a footprint: how it is mounted (KiCad's position files and library go by it), and
   // what the part says of itself.
   function attributes(file, o, footprint, def = o) {

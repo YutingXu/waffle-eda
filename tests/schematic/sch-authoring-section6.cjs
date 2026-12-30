@@ -166,6 +166,19 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   PE.applyField(sch, project, portIds, "io", "bidirectional", defs);
   assert.deepEqual(ports.map(p => p.io), ["bidirectional", "bidirectional"]);
 
+  // A part whose symbol has a type of its own shows it, and can be set back to Standard.
+  const typed = {...A.clone(R_DEF), id: "typed", componentKind: "standardNoBom"}, two = [0, 10.16].map(x => A.instantiate(project, typed, [x, 40])), twoIds = two.map(i => i.id);
+  project.library.push(typed); defs.set(typed.id, typed); sch.items.push(...two);
+  const type = () => PE.sharedFields(sch, twoIds, two, defs).fields.find(f => f.key === "componentKind").value;
+  assert.equal(type(), "standardNoBom");
+  for (const value of ["standard", "jumper"]) {
+    PE.applyField(sch, project, twoIds, "componentKind", value, defs);
+    assert.deepEqual([type(), ...two.map(i => i.componentKind), A.partParameters.notInBOM(two[0], typed)], [value, value, value, false]);
+  }
+  const [plain] = samples[0][1];
+  for (const value of ["jumper", "standard"]) PE.applyField(sch, project, [plain.id], "componentKind", value, defs);
+  assert.ok(!Object.hasOwn(plain, "componentKind"), "Standard is not stated where nothing says otherwise");
+
   const lbl = {id: A.id(), kind: "label", x: 0, y: 0, text: "T", angle: 0};
   const nlbl = nl(5, 0, "N", {angle: 0}), pt = S.make("port", [10, 0], {text: "P", angle: 0});
   sch.items.push(lbl, nlbl, pt);
