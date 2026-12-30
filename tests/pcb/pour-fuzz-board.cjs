@@ -123,12 +123,22 @@ function obstacles(d, defs, P) {
   return out;
 }
 const regionRings = r => WafflePCBPours.contours(r).map(x => Array.from(x));
+// The regions that hang together with a pad, via or track of their net: those with a link of their own, and those that
+// meet (cross, lie in, or come within 2 µm of) one that does, in the same pour or in another pour of the net.
+function live(pours) {
+  const all = pours.map(r => ({r, rings: regionRings(r)})).map(x => ({...x, edges: edgesOf(x.rings)}));
+  const meet = (a, b) => evenOdd(a.rings, b.rings[0][0], b.rings[0][1]) || evenOdd(b.rings, a.rings[0][0], a.rings[0][1]) ||
+    a.edges.some(e => b.edges.some(f => segSeg(...e, ...f) <= .002));
+  const reached = all.filter(x => x.r.links?.length), left = new Set(all.filter(x => !x.r.links?.length));
+  for (const a of reached) for (const b of left) if (a.r.net === b.r.net && a.r.layer === b.r.layer && meet(a, b)) { left.delete(b); reached.push(b); }
+  return new Set(reached.map(x => x.r));
+}
 // The failures of one board's stored copper.
 function check(b, pours, scale = () => 1e5) {
   const errors = [], {d, defs, polys} = b, byPoly = new Map(polys.map(p => [p.id, []]));
   for (const r of pours) byPoly.get(r.polygon)?.push(r);
   const order = polys.slice().sort((p, q) => p.pourIndex - q.pourIndex);
-  const boardRing = flat(d.outline), eps = 1e-9;
+  const boardRing = flat(d.outline), eps = 1e-9, connected = live(pours);
   for (const P of order) {
     const regions = byPoly.get(P.id), outline = flat(P.points), obs = obstacles(d, defs, P), unit = Math.max(2e-5, 1.5 / scale(P.id));
     for (const r of regions) {
@@ -149,7 +159,7 @@ function check(b, pours, scale = () => 1e5) {
       }
       // Island tests.
       let area = 0; for (const ring of rings) { let s = 0; const n = ring.length >> 1; for (let i = 0, j = n - 1; i < n; j = i++) s += ring[2 * j] * ring[2 * i + 1] - ring[2 * i] * ring[2 * j + 1]; area += s / 2; }
-      if (P.removeDeadCopper && P.net && !(r.links || []).length) errors.push(P.id + ": dead island kept");
+      if (P.removeDeadCopper && P.net && !connected.has(r)) errors.push(P.id + ": dead island kept");
       if (P.islandAreaThreshold > 0 && Math.abs(area) < P.islandAreaThreshold * (1 - 1e-9)) errors.push(P.id + ": island of " + Math.abs(area).toExponential(3) + " mm² under the threshold " + P.islandAreaThreshold.toExponential(3));
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (let i = 0; i < rings[0].length; i += 2) { x0 = Math.min(x0, rings[0][i]); x1 = Math.max(x1, rings[0][i]); y0 = Math.min(y0, rings[0][i + 1]); y1 = Math.max(y1, rings[0][i + 1]); }

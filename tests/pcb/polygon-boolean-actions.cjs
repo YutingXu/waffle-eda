@@ -757,6 +757,23 @@ function validateProject(project) {
     assert.equal((partial.regions || []).filter(r => r.polygon === "pA").length, 0, "9g partial repour clears pA");
     assert.equal((partial.regions || []).filter(r => r.polygon === "pC").length, 0, "9g warm rc partial repour clears ungrounded pC");
   }
+
+  // 9h. Copper that a pour keeps though it is dead holds an island of another pour only while it is itself joined to the net,
+  // in every pour order; when it loses the net far away, the island it held reads stale.
+  for (const [k, e, a] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    const pour = (id, x0, x1, pourIndex, removeDeadCopper) => PP.make(rect(x0, 5, x1, 20), {id, net: "GND", layer: "Top", pourIndex, removeDeadCopper});
+    const proj = makeProject([via("v", 45, 12, "GND"), pour("keeps", 18, 35, k, false), pour("end", 5, 20, e, true), pour("anchored", 33, 50, a, true)]);
+    const doc = getBoard(proj), order = "9h order " + [k, e, a] + ": ";
+    PP.apply(doc, new Map(), {project: proj});
+    ok(totalCopper(doc, "end") > 200, order + "held through the pour that keeps dead copper");
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], order + "fresh");
+    doc.items = doc.items.filter(i => i.id !== "v");
+    PP.apply(doc, new Map(), {project: proj, only: ["anchored"]});
+    ok(PP.stale(doc, new Map(), {project: proj}).includes("end"), order + "the island reads stale once nothing it hangs on reaches the net");
+    PP.apply(doc, new Map(), {project: proj});
+    assert.deepEqual([totalCopper(doc, "end"), totalCopper(doc, "anchored"), totalCopper(doc, "keeps") > 200], [0, 0, true], order + "dead islands go, kept dead copper stays");
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], order + "fresh after the refill");
+  }
 }
 
 console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");
