@@ -1,6 +1,6 @@
 "use strict";
 // WaffleAPI v1 and headless scripting. Runs in Node and under JavaScriptCore.
-const {assert, eq, load, throwsAll, withGlobals, withFakeLazy, tick, docOf, docById, itemByRef, permHost, scriptHost, propV2} = require("../support/kernel-test.cjs");
+const {assert, eq, load, throwsAll, withGlobals, withProps, withFakeLazy, tick, docOf, docById, itemByRef, permHost, scriptHost, propV2} = require("../support/kernel-test.cjs");
 load("model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "sch-appearance", "pcb-appearance", "stackup", "sch-objects",
   "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "proposal", "commit", "headless-keeper", "atrium-api", "scripting", "project-session");
 require("../support/api-calls.cjs");
@@ -247,13 +247,16 @@ require("../support/async-suite.cjs")(async () => {
     ["const a = {n: 1}; a.self = a; a.again = a; return a", {n: 1, self: null, again: null}]]) {
     const [res] = await jobRes(code); eq([res.ok, res.result], [true, want], code);
   }
-  for (const [code, re] of [["let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; return o", /time limit while preparing its result|too large/],
-    ["const s = 'x'.repeat(1e6); return Array(200).fill(s)", /too large to return/],
-    ["const a = Array(1e5).fill(0); return Array(100).fill(a)", /too large to return|time limit while preparing its result/]]) {
-    const t = Date.now(); out = await runH(code, {timeoutMs: 300}); assert.ok(!out.ok && re.test(out.error.message) && out.result === null && Date.now() - t < 2000, code);
-  }
-  const tLog = Date.now(); out = await runH("let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; console.log(o); return 1", {timeoutMs: 300});
-  assert.ok(out.ok && out.result === 1 && out.log[0].text.length <= 4000 && Date.now() - tLog < 2000);
+  // What a script returns or logs is bounded in size, and in time. The clock is the suite's: it stands still, or each look at it takes 100 ms.
+  const runAt = (step, code) => { let now = Date.now(); return withProps(Date, {now: () => now += step}, () => runH(code, {timeoutMs: 300})); };
+  for (const code of ["let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; return o", "const a = Array(1e5).fill(0); return Array(100).fill(a)"])
+    for (const [step, re] of [[0, /too large to return/], [100, /time limit while preparing its result/]]) {
+      out = await runAt(step, code); assert.ok(!out.ok && re.test(out.error.message) && out.result === null, code);
+    }
+  out = await runAt(0, "const s = 'x'.repeat(1e6); return Array(200).fill(s)"); assert.ok(!out.ok && /too large to return/.test(out.error.message));
+  const logBig = "let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; console.log(o); return 1";
+  out = await runAt(0, logBig); eq([out.ok, out.result, out.log], [true, 1, [{level: "info", text: "[object Object]"}]]);
+  out = await runAt(100, logBig); eq([out.ok, out.error.message, out.log], [false, "The script exceeded its 300 ms time limit.", [{level: "info", text: "[object Object]"}]], "a script that ends late keeps its log");
   let bigG = {}; for (let i = 0; i < 30; i++) bigG = {a: bigG, b: bigG}; const shared = {n: 1};
   throwsAll([[() => API.toPlain(bigG, true, {values: 1e5}), /too large to return/], [() => API.toPlain(bigG, true, {deadline: Date.now() - 1, late: "late"}), /^Error: late$/]]);
   eq(API.toPlain([shared, shared], true), [{n: 1}, {n: 1}]);
