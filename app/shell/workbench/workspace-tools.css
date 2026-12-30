@@ -14,11 +14,6 @@
 
 /* Agent */
 .intel-composer-input {min-block-size:calc(var(--field-height) * 1.75);resize:vertical}
-.intel-composer-row {display:flex;align-items:center;gap:var(--s-8)}
-.intel-composer-context {flex:1 1 auto;min-inline-size:0;color:var(--muted);font-size:var(--fs-11);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.intel-composer-row > select {max-inline-size:45%}
-.intel-turn-context {justify-self:end}
 .intel-answer {margin:0}
 .intel-answer > .ui-cite {margin-inline:var(--s-2)}
 .intel-transcript .ui-section {margin-block-start:var(--s-4)}

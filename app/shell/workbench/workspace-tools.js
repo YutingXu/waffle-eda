@@ -137,7 +137,8 @@ globalThis.WaffleIntelUI = (() => {
     value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
   /** The before and after values of one operation, a length in the project's unit. */
   const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
-  function changeRows(rows) {
+  function changeRows(rows, all = rows) {
+    const where = new Map(new Set(all.map(({op}) => op.document)).size > 1 ? host().project().documents.map(d => [d.id, d.name]) : []);
     return rows.map(row => {
       const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
       const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : String(row.label).split(" · ")[0];
@@ -145,14 +146,14 @@ globalThis.WaffleIntelUI = (() => {
       const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
         opDiff(op);
-      return K.row({title:object, detail:field, meta:change, role:"listitem"});
+      return K.row({title:object, detail:[field, where.get(op.document)].filter(Boolean).join(" · "), meta:change, role:"listitem"});
     });
   }
   // A step of a replay as a quiet section: the command's title, its result (a count, or why it stopped) muted at the
   // head's end, and the change rows it made.
-  function stepSection({title, state, result}, rows) {
+  function stepSection({title, state, result}, rows, all) {
     const head = result ? [K.statusLine(result, {tone:state === "failed" ? "danger" : undefined})] : [];
-    const section = K.section(title, {quiet:true, actions:head}, ...(rows.length ? [K.list(changeRows(rows), {role:"list", label:title})] : []));
+    const section = K.section(title, {quiet:true, actions:head}, ...(rows.length ? [K.list(changeRows(rows, all), {role:"list", label:title})] : []));
     section.dataset.state = state;
     return section;
   }
@@ -171,7 +172,7 @@ globalThis.WaffleIntelUI = (() => {
       const groups = steps.map(step => { const mine = shown.slice(at, at + Math.max(0, step.changes ?? 0)); at += mine.length; return mine; });
       // Rows beyond the counted ones (a count that fell short) stay with the last step that made changes.
       if (at < shown.length) (groups.findLast(g => g.length) ?? groups.at(-1))?.push(...shown.slice(at));
-      parts.push(...steps.map((step, i) => stepSection(step, groups[i])));
+      parts.push(...steps.map((step, i) => stepSection(step, groups[i], shown)));
     } else if (checked.length) {
       const list = K.list(changeRows(shown), {role:"list", label:"Changes"});
       list.classList.add("intel-review-list");

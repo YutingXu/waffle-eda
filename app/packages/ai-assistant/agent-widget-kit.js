@@ -555,7 +555,7 @@ globalThis.WaffleAgentWidgetKit = (() => {
     function widget(spec) {
       const root = el("div", "wk"), failed = attrs(el("p", "wk-failed"), {role: "alert"}), heard = attrs(el("div", "wk-heard"), {role: "status"}), at = doc.currentScript;
       if (at?.parentElement && at.parentElement !== doc.head) at.before(root); else doc.body.append(root);
-      const fail = e => { put(failed, say("failed", {reason: e?.message || String(e)})); root.prepend(failed); reportError(e); };
+      const fail = e => { put(failed, say("failed", {reason: e?.message || String(e)})); root.prepend(failed); console.error(e); window.dispatchEvent(new ErrorEvent("error", {error: e, message: String(e)})); };
       try {
         need(Array.isArray(spec?.view), "waffle.widget needs view, a list of blocks");
         const params = Object.entries(spec.params || {}), start = Object.fromEntries(params.map(([k, p]) => [k, p.value])), now = {...start}, controls = new Map(), blocks = [];

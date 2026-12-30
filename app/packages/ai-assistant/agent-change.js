@@ -101,7 +101,9 @@ globalThis.WaffleAgentChange = (() => {
       turn.applying = true; render(); // what is asked next waits for it
       do await check(turn); while (turn.proposal === "pending" && !turn.problems && unasked()); // again where an edit came between
       turn.applying = false;
-      if (turn.problems?.introduced?.total === 0 && turn.problems.complete && unasked()) await apply(turn); else { page.save(); render(); }
+      if (turn.problems?.introduced?.total === 0 && turn.problems.complete && unasked()) { await apply(turn); return; }
+      turn.waits = turn.proposal === "pending" && unasked(); // the card says why
+      page.save(); render();
     }
 
     // What waits is held against the design as it is now (WaffleAgentSteps): once a run of edits is over, and before it is applied.
@@ -189,10 +191,10 @@ globalThis.WaffleAgentChange = (() => {
       if (!prep?.owner()) { h.info?.(CHANGED); return; }
       if (turn.proposal !== "pending" || !turn.enabledOps.size) return;
       const chosen = Steps.picked(turn, prep.project), {proposal, select, steps, sorted} = chosen, all = proposal.ops.length;
-      const outcome = await U.review({title: "Review suggested change", warning,
+      const outcome = await U.review({title: "Review suggested change" + (Steps.rows(proposal).length > 1 ? "s" : ""), warning,
         source: "From " + turn.providerLabel + (steps ? "" : " · " + h.doc().name),
         rows: () => sorted(prep.AI.inspect(proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
-        note: !steps && select ? "Chosen: " + select.length + " of " + View.plural(all, "suggested change") + ". The others are left out."
+        note: turn.problems?.introduced?.total ? View.newProblems(turn.problems) : !steps && select ? "Chosen: " + select.length + " of " + View.plural(all, "suggested change") + ". The others are left out."
           : all > 1 && Steps.whole(proposal) ? "Connected wires move with the component, so the changes apply together." : undefined,
         apply: async () => {
           if (!prep.owner() || page.locked()) throw Object.assign(Error("The design changed during review."), {code: "stale_source"});

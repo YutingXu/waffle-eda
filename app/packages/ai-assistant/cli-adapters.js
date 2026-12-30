@@ -191,15 +191,17 @@ globalThis.WaffleCLIAdapters = (() => {
     return [];
   }
 
+  const CODEX_CALLS = new Set(["mcp_tool_call", "command_execution", "file_change", "web_search"]);
+  const codexTool = item => (item.server && item.server !== "waffle" ? "mcp__" + item.server + "__" : "") + (item.tool || item.name || item.type);
   function parseCodexLine(obj) {
     const item = obj.item;
     if (obj.type === "item.completed" && item) {
       if (item.type === "agent_message" && typeof item.text === "string") return [{type: "message", text: item.text}];
-      if (item.type === "mcp_tool_call" || item.type === "command_execution") {
-        return [toolEnd(item.id, item.tool || item.name || item.type, item.output ?? item.aggregated_output ?? "", item.status === "failed")];
+      if (CODEX_CALLS.has(item.type)) {
+        return [toolEnd(item.id, codexTool(item), item.output ?? item.aggregated_output ?? "", item.status === "failed")];
       }
-    } else if (obj.type === "item.started" && item && (item.type === "mcp_tool_call" || item.type === "command_execution")) {
-      return [toolStart(item.id, item.tool || item.name || item.type, item.arguments)];
+    } else if (obj.type === "item.started" && item && CODEX_CALLS.has(item.type)) {
+      return [{...toolStart(item.id, codexTool(item), item.arguments), ran: item.type !== "mcp_tool_call"}];
     } else if (obj.type === "error" || obj.type === "turn.failed") {
       return [errorEvent(obj.message || obj.error?.message, "Codex turn failed.")];
     }
@@ -269,6 +271,9 @@ globalThis.WaffleCLIAdapters = (() => {
     return null;
   }
 
+  /** Whether a tool call is one that a confined agent cannot have made with what Waffle gave it. ToolSearch only looks up the tools it has. */
+  const foreign = (adapter, name) => adapter.confined && name !== "ToolSearch" && !G.WaffleAgentTools.allowed(G.WaffleAgentTools.current(String(name).replace(/^mcp__waffle__/, "")), "write");
+
   /** Notes a tool call in a turn. A local agent reports a call twice, on its own output (from "cli", with an id) and over
    *  MCP (from "mcp"), in either order: the second report joins the first, so a call is stored once. */
   function noteCall(reads, from, {id, name, input}) {
@@ -298,17 +303,17 @@ globalThis.WaffleCLIAdapters = (() => {
    * Pure headless exit-outcome classifier for local CLI turns.
    * Ensures crashed/timed-out/cancelled turns NEVER produce an "answered" outcome or keep partial staged ops.
    */
-  function resolveLocalTurnOutcome({exitEv, streamError, stderrBuf = "", text = "", hasStaged = false, acpDone = false, loginCmd = ""}) {
+  function resolveLocalTurnOutcome({exitEv, streamError, stderrBuf = "", text = "", hasStaged = false, drew = false, acpDone = false, loginCmd = ""}) {
     const stderrIssue = detectStderrIssue(stderrBuf);
     const crashed = !acpDone && ((exitEv?.code != null && exitEv.code !== 0) || exitEv?.signal != null);
     if (exitEv?.timedOut) {
       return {ok: false, code: "timeout", detail: "The local CLI reached its " + exitEv.timedOut + " timeout."};
     }
+    if (streamError) { // it is why Waffle ended the program, where it did
+      return {ok: false, code: streamError.code || "provider_failed", detail: streamError.message, loginCmd};
+    }
     if (exitEv?.cancelled && !acpDone) {
       return {ok: false, code: "cancelled"};
-    }
-    if (streamError) {
-      return {ok: false, code: streamError.code || "provider_failed", detail: streamError.message, loginCmd};
     }
     if (crashed) {
       // A program that ends in error may have said why in its answer.
@@ -321,9 +326,10 @@ globalThis.WaffleCLIAdapters = (() => {
     if (!cleanText && !hasStaged && stderrIssue) {
       return {ok: false, code: stderrIssue.code, detail: stderrIssue.message, loginCmd};
     }
+    if (!cleanText && !hasStaged && !drew) return {ok: false, code: "no_answer"};
     return {
       ok: true,
-      text: cleanText || (hasStaged ? "Staged suggested changes for review." : "(No response text.)"),
+      text: cleanText || (hasStaged ? "Staged suggested changes for review." : ""),
       truncated: !!exitEv?.truncated
     };
   }
@@ -337,6 +343,6 @@ globalThis.WaffleCLIAdapters = (() => {
   return Object.freeze({
     list, get, candidatePaths, composePrompt, buildTurnSpec,
     buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
-    parseLine, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
+    parseLine, foreign, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
   });
 })();

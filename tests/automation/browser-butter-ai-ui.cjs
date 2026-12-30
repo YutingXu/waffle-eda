@@ -220,7 +220,8 @@ async function walk(browser, profile, shots) {
 
 // WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, Draw shows the widget that the
 // description for the model has as its example with two of `figures`, and Hold never ends. Stream writes
-// two blocks in pieces as `agentStream` lets it, and Login ends as Claude Code does when its login ran out.
+// two blocks in pieces as `agentStream` lets it, and Login ends as Claude Code does when its login ran out. Shell uses a tool
+// that Waffle did not give it, after its changes. A question with Stay is not ended. agentDrift: its program changed on disk.
 function agentHost({edits = [], figures = []}) {
   const listeners = new Set(), replies = new Map(), emit = event => { for (const fn of listeners) fn(event); };
   const say = (turnId, ...rows) => emit({type:"stdout", turnId, text:rows.map(row => JSON.stringify(row) + "\n").join("")});
@@ -250,18 +251,19 @@ function agentHost({edits = [], figures = []}) {
     }
     // Like a real one, it tells of each call on its own output too.
     const calls = asked.startsWith("Draw") ? [{title:"Filter", html:/<script>[^]*?<\/script>/.exec(WaffleAgentToolList.find(tool => tool.name === "render_artifact").description)[0]}, ...figures].map(args => ["render_artifact", args])
-      : asked.startsWith("Change") ? edits.map(({document_id, id, field, value, part}) => ["set_values", {document_id, changes:[{[part ? "component_id" : "object_id"]:id, [field]:value}]}]) : [];
+      : /^(Change|Shell)/.test(asked) ? edits.map(({document_id, id, field, value, part}) => ["set_values", {document_id, changes:[{[part ? "component_id" : "object_id"]:id, [field]:value}]}]) : [];
     for (const [n, [name, args]] of calls.entries()) await new Promise(done => {
       say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__" + name, input:args}]}});
       replies.set("r" + n, done);
       emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name, arguments:args}}});
     });
-    end(turnId);
+    if (asked.startsWith("Shell")) say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"b1", name:"Bash", input:{command:"ls"}}]}}, {type:"user", message:{content:[{type:"tool_result", tool_use_id:"b1", content:"README"}]}});
+    if (!/Shell|Stay/.test(asked)) end(turnId);
   };
   const tool = {path:"/bin/claude", resolvedPath:"/bin/claude", sha256:"0".repeat(64)};
   globalThis.WaffleHost = Object.assign(globalThis.WaffleHost ?? {}, {agentAvailable:true, agentList:async () => ({platform:"macos", tools:{"claude-code":tool}}),
-    agentProbe:async () => [], agentChoose:async () => null, agentForget:async () => true, agentSend:async () => true, agentCancel:() => true,
-    agentStart:async spec => { globalThis.agentSpec = spec; void play(spec.turnId, spec.stdinText); return {scratchDir:"/tmp/agent", mcpCommand:"/bin/waffle", mcpArgs:[]}; },
+    agentProbe:async () => [], agentChoose:async () => { if (!globalThis.agentDrift) return null; agentDrift = false; return tool; }, agentForget:async () => true, agentSend:async () => true, agentCancel:() => true,
+    agentStart:async spec => { if (globalThis.agentDrift) throw Error("The pinned CLI binary changed on disk. Re-confirm it in Agent Access."); globalThis.agentSpec = spec; void play(spec.turnId, spec.stdinText); return {scratchDir:"/tmp/agent", mcpCommand:"/bin/waffle", mcpArgs:[]}; },
     agentMcpReply:(id, reply) => { replies.get(id)?.(reply); replies.delete(id); return true; },
     onAgentEvent:fn => { listeners.add(fn); return () => listeners.delete(fn); }});
 }
@@ -874,6 +876,33 @@ async function agentWalk(browser, profile, shots) {
       }, [ref, after, tag]);
       assert.deepEqual(covered, [], ref);
     }
+
+    // What an agent had drafted when it was stopped can still be applied. What it drafted beside a tool of its own is not taken.
+    const outcome = () => page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.status, t.code, t.proposal, t.result?.proposal?.steps.length]; });
+    await page.evaluate(() => WaffleAskUI.newThread());
+    await input.fill("Change them, Stay.");
+    await input.press("Enter");
+    await page.waitForFunction(n => WaffleAskUI.turns.at(-1)?.reads.filter(r => r.state === "done").length === n, edits.length);
+    await input.press("Escape");
+    const steps = (await outcome())[3];
+    assert.deepEqual(await outcome(), ["failed", "cancelled", "pending", steps]);
+    assert.ok(steps > 1);
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /Stopped\..*What it had drafted until then is suggested below\./s);
+    await change.locator(".agent-apply").click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await input.fill("Shell first.");
+    await input.press("Enter");
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status === "failed");
+    assert.deepEqual(await outcome(), ["failed", "foreign_tool", undefined, undefined]);
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /used a tool of its own/);
+    // A program that is another than the one the user connected: connected again there, the question goes out once more.
+    await page.evaluate(() => { globalThis.agentDrift = true; });
+    await input.fill("Hello.");
+    await input.press("Enter");
+    await view.getByRole("button", {name:"Connect again…"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status === "answered");
+    assert.deepEqual(await page.evaluate(() => WaffleAskUI.turns.slice(-2).map(t => [t.prompt, t.code])), [["Hello.", "binary_drift"], ["Hello.", undefined]]);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -912,14 +941,14 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await row("Route FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 removed");
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
-    assert.match(await checked(), /^\d+ new problems: C1 and U1, C1 and via GND/);
+    assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1, C1 and U1 \(\d+\) and \d+ more\./);
     await problems.getByRole("button", {name:"C1 and U1"}).click();
     await page.waitForFunction(() => WaffleNavHost.selection().length === 2);
     await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.act("fit"); });
     await shot(page, "14-steps");
     // Taking a step away takes what was built on it, on the card and on the canvas.
     await row("Move C1").locator("input").uncheck();
-    assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0011", ["Left out", "Needs Move C1"]]);
+    assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0011", ["Left out", "Needs “Move C1”"]]);
     assert.match(await words(bar), /Preview of 2 of 4 changes\. Widen VDD, Set R2/);
     assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0011");
     // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
@@ -945,12 +974,14 @@ async function stepsWalk(browser, profile, shots) {
       return [d.kind, WaffleSplitFollow.inView(WaffleNavCommon.itemBox(d, h.defs(), item), p.view.camera(), p.canvas.clientWidth, p.canvas.clientHeight, d.kind, 0)].join(" "); }).sort()); }, refs);
     const parts = {pcb:"C1", schematic:"R2"}, none = ["pcb false", "schematic false"];
     await afar();
-    await row("Move C1").hover();
-    assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
-    await row("Set R2").hover();
-    assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
-    await input.hover();
-    assert.deepEqual(await sees(parts), none);
+    if (!profile.touch) { // a finger does not rest on a row
+      await row("Move C1").hover();
+      assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
+      await row("Set R2").hover();
+      assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
+      await input.hover();
+      assert.deepEqual(await sees(parts), none);
+    }
     // Focus that comes back moves nothing; Show on canvas goes to all of it, and stays.
     await row("Move C1").locator("input").focus();
     assert.deepEqual(await sees(parts), none);

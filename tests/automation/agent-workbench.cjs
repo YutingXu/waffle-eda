@@ -22,6 +22,7 @@ require("../../app/shared/parsers/ndjson-stream.js");
 require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/shell/navigation/split-follow.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/packages/ai-assistant/agent-artifact.js");
 require("../../app/packages/ai-assistant/agent-store.js");
@@ -182,20 +183,15 @@ require("../support/async-suite.cjs")(async () => {
     const limited = Bridge.mentionCandidates("", {project, doc: project.documents[0], findings});
     assert.equal(limited.length, 32, "autocomplete caps UI dropdown at 32 items");
 
-    const extracted = Bridge.extractMentions(
-      "Check @U140 on @USB_DP and @Power.wsch regarding @finding:usb-clr-1 plus @unknownX.",
-      {project, doc: project.documents[0], findings}
-    );
-    assert.deepEqual(extracted.map(m => [m.kind, m.resolved]), [
-      ["part", true], ["net", true], ["sheet", true], ["finding", true], ["unresolved", false]
-    ], "extractMentions resolves part #40, net, sheet, and finding beyond the 32-item UI cap");
+    // The part that is named comes first: R2 before R20, and before a part whose value holds the letters or a word for its kind.
+    const named = Bridge.mentionCandidates("r2", {project: {documents: [{id: "s", name: "Sheet", kind: "schematic", items: [["C1", "r2 cap"], ["CR20", ""], ["R20", "1k"], ["R2", "1k"], ["R3", "1k"]].map(([ref, value]) => ({id: ref, kind: "part", ref, value}))}]}});
+    assert.deepEqual(named.map(m => m.label), ["R2", "R20", "CR20", "C1"]);
 
     // Problems of one check are told apart, however long their keys are, and each brings its sentence.
     const many = ["a".repeat(60) + ":00000001", "a".repeat(60) + ":00000002", "layout.clearance:3"].map((key, i) => ({key, severity: "error", title: "Clearance", text: "Gap " + i, documentId: "doc-pcb-1"}));
     const told = Bridge.mentionCandidates("finding", {project, doc: project.documents[0], findings: many});
     assert.equal(new Set(told.map(x => x.token)).size, 3);
-    assert.deepEqual(Bridge.extractMentions(told.map(x => x.token).join(" "), {project, doc: project.documents[0], findings: many}).map(m => [m.resolved, m.summary]),
-      many.map(f => [true, f.text]));
+    assert.deepEqual(told.map(m => m.summary), many.map(f => f.text));
   }
 
   // ---- 5. Overlay: prototype pollution block, Waffle.itemPoints/bounds, polygons, screen-space tags, NaN safety
@@ -467,6 +463,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {timedOut: "idle"}, text: "partial", hasStaged: true}).code, "timeout");
     assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {cancelled: true}, acpDone: true, text: "All good", hasStaged: true}).ok, true, "acpDone + cancelled succeeds cleanly");
     assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: 0}, stderrBuf: "401 Unauthorized", text: "", hasStaged: false}).code, "auth_required");
+
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: 0}, text: ""}).code, "no_answer", "nothing said and nothing done is no answer");
+    // Waffle ends a confined agent that used a tool of its own, and that reason stands before the end of the process.
+    const confined = Adapters.get("claude-code"), started = line => Adapters.parseLine("codex", {type: "item.started", item: {id: "1", ...line}})[0];
+    assert.deepEqual(["mcp__waffle__run_drc", "ToolSearch", "Bash", "mcp__other__run_drc"].map(name => Adapters.foreign(confined, name)), [false, false, true, true]);
+    assert.deepEqual([{type: "mcp_tool_call", server: "waffle", tool: "run_drc"}, {type: "mcp_tool_call", server: "other", tool: "run_drc"}, {type: "command_execution"}, {type: "file_change"}].map(started)
+      .map(call => Adapters.foreign(Adapters.get("codex"), call.name)), [false, true, true, true]);
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {cancelled: true}, streamError: {code: "foreign_tool"}, hasStaged: true}).code, "foreign_tool");
 
     // A login that ran out, in the words of the programs, wherever they say it; not one that is being renewed.
     for (const said of ["Failed to authenticate: this login reached its time limit", "Login expired · Please run /login", "OAuth token revoked · Please run /login",

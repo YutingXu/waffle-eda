@@ -2,6 +2,8 @@
 // Activity, Access views, and credential / local-CLI pinning actions for the Agent view (WaffleAgentAccessUI).
 globalThis.WaffleAgentAccessUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
+  const t = G.WaffleI18n.define({"agentAccess.connected": "Connected", "agentAccess.changed": "Changed on disk", "agentAccess.again": "Connect again…",
+    "agentAccess.confined": "{names} {count, plural, one {works} other {work}} with Waffle's tools only and {count, plural, one {sees} other {see}} no files or commands."});
   const smBtn = (label, run, opts = {}) => K.button(label, {variant: "quiet", size: "sm", run, ...opts});
   const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
 
@@ -20,12 +22,15 @@ globalThis.WaffleAgentAccessUI = (() => {
     try {
       const result = await fn();
       if (owner && !owner()) return;
-      if (result !== null) await refresh();
+      if (result === null) return;
+      await refresh();
+      return true;
     } catch (error) {
       if (!owner || owner()) host()?.info?.(error.message);
     }
   }
 
+  /** Answers true once the user has connected the program. */
   const pinLocalCli = (host, refresh, adapter, detectedPath) => runLocalCliAction(host, refresh, adapter, () =>
     G.WaffleHost.agentChoose({id: adapter.id, name: adapter.label, ...(detectedPath ? {path: detectedPath} : {})})
   );
@@ -42,7 +47,7 @@ globalThis.WaffleAgentAccessUI = (() => {
 
   async function forget({host, credential, getState, render}, provider) {
     const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
-    const d = G.WaffleShell.dialog({
+    const d = G.WaffleShell.dialog({className: "agent-dialog",
       scope: "app", title: "Forget this key?",
       body: [K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Forget", role: "primary", variant: "danger"}]
@@ -83,7 +88,7 @@ globalThis.WaffleAgentAccessUI = (() => {
 
   async function confirmClear({applyCmd, host, onRefresh}) {
     const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
-    const d = G.WaffleShell.dialog({
+    const d = G.WaffleShell.dialog({className: "agent-dialog",
       title: "Clear AI activity?",
       body: [K.el("p", null, "This removes the request log for this project on this computer.")],
       actions: [
@@ -103,8 +108,59 @@ globalThis.WaffleAgentAccessUI = (() => {
     return open.length ? open.join(" and ") + (open.length > 1 ? " also keep their" : " also keeps its") + " own tools, settings and hooks, which Waffle cannot turn off." : "";
   }
 
+  const confined = adapters => { const shut = adapters.filter(a => a.confined).map(a => a.label); return shut.length ? t("agentAccess.confined", {names: G.WaffleAgentView.listed(shut), count: shut.length}) : ""; };
+
+  /** The agents that this computer has and those that are connected, as ai-ui.js offers them. */
+  async function localReadiness(Adapters) {
+    const desktopAgent = hasDesktopAgent(), detected = new Map(), localProviders = [];
+    let localPlatform = "macos", localTools = {};
+    if (!desktopAgent) return {desktopAgent, localPlatform, localTools, detected, localProviders};
+    const listing = await G.WaffleHost.agentList().catch(() => null); // silent: probe
+    if (listing && typeof listing === "object") {
+      localPlatform = listing.platform || "macos";
+      localTools = listing.tools && typeof listing.tools === "object" ? listing.tools : {};
+    }
+    const adapters = Adapters ? Adapters.list() : [];
+    const unpinned = adapters.filter(a => !localTools[a.id]);
+    const probed = await Promise.all(unpinned.map(a =>
+      G.WaffleHost.agentProbe(Adapters.candidatePaths(a.id, localPlatform)).catch(() => []) // silent: probe
+    ));
+    unpinned.forEach((a, idx) => {
+      const hit = Array.isArray(probed[idx]) ? probed[idx][0] : null;
+      if (hit) detected.set(a.id, hit);
+    });
+    for (const a of adapters) {
+      if (!localTools[a.id]) continue;
+      localProviders.push({
+        id: "local:" + a.id, label: a.label + " (Local)", kind: "local",
+        agentId: a.id, adapter: a, pinned: localTools[a.id], hosts: [], credential: false, proposals: true
+      });
+    }
+    return {desktopAgent, localPlatform, localTools, detected, localProviders};
+  }
+
+  /** The first page while no agent is connected: what one is here for, and how to connect it. */
+  function connectPage({host, refresh, state, adapters: Adapters, setTab}, code) {
+    if (code === "none") return K.empty({title: "No AI provider",
+      text: "Providers come from extensions. Install one, then allow it for this project.",
+      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]});
+    const hit = code === "local-detected" ? [...state.detected.entries()].map(([id, path]) => ({adapter: Adapters.get(id), path})).find(x => x.adapter) : null;
+    if (hit) return G.WaffleAgentView.page({title: "Connect " + hit.adapter.label,
+      text: "It is on this computer. Connected, it can read the open design, answer questions about it and suggest changes that you review. " + ownTools([hit.adapter]),
+      actions: [K.button("Connect " + hit.adapter.label + "…", {variant: "primary", run: () => pinLocalCli(host, refresh, hit.adapter, hit.path)}),
+        K.button("Other agents", {variant: "quiet", run: () => setTab("access")})],
+      hint: "Found at " + hit.path});
+    return G.WaffleAgentView.page({title: "Connect an agent",
+      text: state?.desktopAgent
+        ? "An agent reads the open design, answers questions about it and suggests changes that you review. Waffle works with Claude Code, Codex and other agents that you install on this computer."
+        : "An agent reads the open design, answers questions about it and suggests changes that you review. Local agents run in the desktop app; here, connect one over MCP.",
+      actions: [...(state?.desktopAgent ? [K.button("Choose an agent", {variant: "primary", run: () => setTab("access")})] : []),
+        K.button("Connect over MCP…", {variant: state?.desktopAgent ? "quiet" : "primary", run: () => host()?.act?.("mcp")})],
+      hint: "AI providers from extensions are turned on in Preferences."});
+  }
+
   // What is connected first, then what this computer has, then the rest by name.
-  function renderLocalCliSection({state, adapters, host, refresh}) {
+  function renderLocalCliSection({state, adapters, host, refresh, changed, connectAgain}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
     const copyBtn = K.button("Copy MCP configuration", {size: "sm", run: () => copyText(host, snippet, "Copied the MCP configuration.")});
     if (!state?.desktopAgent) {
@@ -116,8 +172,8 @@ globalThis.WaffleAgentAccessUI = (() => {
     for (const adapter of all) {
       const pinned = tools[adapter.id], found = state.detected?.get(adapter.id), choose = () => pinLocalCli(host, refresh, adapter);
       if (pinned) rows.unshift(K.row({
-        title: adapter.label, detail: "Connected · " + (pinned.resolvedPath || pinned.path), role: "listitem", reveal: false,
-        actions: [rowMenu(adapter.label, [{label: "Choose another program…", run: choose}, {label: "Forget", run: () => forgetLocalCli(host, refresh, adapter)}])]
+        title: adapter.label, detail: (changed.has(adapter.id) ? t("agentAccess.changed") : t("agentAccess.connected")) + " · " + (pinned.resolvedPath || pinned.path), role: "listitem", reveal: false,
+        actions: [...(changed.has(adapter.id) ? [K.button(t("agentAccess.again"), {size: "sm", run: () => connectAgain(adapter)})] : []), rowMenu(adapter.label, [{label: "Choose another program…", run: choose}, {label: "Forget", run: () => forgetLocalCli(host, refresh, adapter)}])]
       }));
       else if (found) rows.push(K.row({
         title: adapter.label, detail: "Found at " + found, role: "listitem", reveal: false,
@@ -134,7 +190,7 @@ globalThis.WaffleAgentAccessUI = (() => {
           actions: [K.button("Choose…", {variant: "quiet", size: "sm", run: () => pinLocalCli(host, refresh, a)})]})), {role: "list", label: "Other agents"}));
       foot.before(others);
     }
-    foot.before(K.el("p", "ui-section-note", "An agent works with Waffle's tools and sees no files or commands. " + ownTools(all) + " Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
+    foot.before(K.el("p", "ui-section-note", confined(all) + " " + ownTools(all) + " Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
     return section;
   }
 
@@ -206,5 +262,5 @@ globalThis.WaffleAgentAccessUI = (() => {
     return out;
   }
 
-  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, ownTools, copyText});
+  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, localReadiness, connectPage, copyText, hasDesktopAgent});
 })();

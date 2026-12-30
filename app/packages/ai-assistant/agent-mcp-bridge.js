@@ -59,8 +59,6 @@ globalThis.WaffleAgentBridge = (() => {
   }
 
   // ------------------------------------------------------------------ @mention & #query context extraction
-  const MENTION_RE = /(^|[^\w@])@([a-zA-Z0-9_.:/-]{1,80})/g;
-
   // The key of a finding names its check and, at its end, the objects: a long one keeps both.
   function findingToken(finding, fallback = "finding") {
     const code = String(finding?.key || finding?.id || finding?.title || fallback).replace(/[^\w.:/-]+/g, "_");
@@ -88,10 +86,15 @@ globalThis.WaffleAgentBridge = (() => {
     return [...nets.values()];
   }
 
-  function collectMentionCandidates(query, {project, doc, findings = []} = {}, limit = 32) {
+  /** What "@" and the typed letters may mean: the name itself first, then names that start so, names that hold it, and what else is known of a thing. */
+  function mentionCandidates(query, {project, doc, findings = []} = {}, limit = 32) {
     const q = String(query || "").replace(/^@/, "").trim().toLowerCase();
-    const out = [];
-    const match = (...fields) => !q || fields.some(f => String(f || "").toLowerCase().includes(q));
+    const ranked = [[], [], [], []];
+    const put = (names, words, row) => {
+      const has = names.filter(Boolean).map(name => String(name).toLowerCase());
+      const rank = has.includes(q) ? 0 : has.some(name => name.startsWith(q)) ? 1 : has.some(name => name.includes(q)) ? 2 : words.some(word => String(word || "").toLowerCase().includes(q)) ? 3 : -1;
+      if (rank >= 0) ranked[rank].push(row);
+    };
     const seenParts = new Set();
     for (const d of docOrder(project, doc)) {
       for (const item of d.items || []) {
@@ -99,8 +102,7 @@ globalThis.WaffleAgentBridge = (() => {
         const key = d.id + ":" + item.ref.toLowerCase();
         if (seenParts.has(key)) continue;
         seenParts.add(key);
-        if (!match(item.ref, item.value, "part")) continue;
-        out.push({
+        put([item.ref], [item.value], {
           kind: "part", token: "@" + item.ref, label: item.ref,
           detail: [item.value, d.name].filter(Boolean).join(" · "),
           icon: "chip", docId: d.id, itemId: item.id, ref: item.ref
@@ -108,8 +110,7 @@ globalThis.WaffleAgentBridge = (() => {
       }
     }
     for (const n of collectNetNames(project, doc)) {
-      if (!match(n.name, "net")) continue;
-      out.push({
+      put([n.name], [], {
         kind: "net", token: "@" + n.name, label: n.name,
         detail: "Net · " + n.docName,
         icon: "netlabel", docId: n.docId, net: n.name, itemIds: n.itemIds.slice(0, 16)
@@ -117,8 +118,7 @@ globalThis.WaffleAgentBridge = (() => {
     }
     for (const d of project?.documents || []) {
       const slug = String(d.name || d.id).replace(/\s+/g, "_");
-      if (!match(d.name, slug, d.kind, "sheet")) continue;
-      out.push({
+      put([d.name, slug], [], {
         kind: "sheet", token: "@" + slug, label: d.name || d.id,
         detail: d.kind === "pcb" ? "Board" : "Schematic",
         icon: d.kind === "pcb" ? "board" : "schematic", docId: d.id
@@ -127,8 +127,7 @@ globalThis.WaffleAgentBridge = (() => {
     for (const ds of datasheetList(project)) {
       if (!ds?.id) continue;
       const slug = String(ds.title || ds.id).replace(/\s+/g, "_").slice(0, 48);
-      if (!match(ds.title, slug, ds.id, "datasheet", "pdf")) continue;
-      out.push({
+      put([ds.title, slug, "datasheet:" + slug], [ds.id], {
         kind: "datasheet", token: "@datasheet:" + slug, label: ds.title || ds.id,
         detail: "Datasheet" + (ds.pages ? " · " + ds.pages + " pp." : ""),
         icon: "paperclip", datasheetId: ds.id
@@ -138,14 +137,13 @@ globalThis.WaffleAgentBridge = (() => {
       const f = findings[i];
       if (!f) continue;
       const token = findingToken(f, "finding-" + (i + 1));
-      if (!match(token.slice(1), f.title, f.text, f.severity, "finding")) continue;
-      out.push({
+      put([token.slice(1), f.title], [f.text, f.severity], {
         kind: "finding", token, label: f.title || token.slice("@finding:".length),
         detail: [f.severity, f.text].filter(Boolean).join(" · "), summary: f.text,
         icon: "bolt", docId: f.documentId ?? doc?.id ?? null, finding: f
       });
     }
-    return Number.isFinite(limit) ? out.slice(0, limit) : out;
+    return [...Map.groupBy(ranked.flat().slice(0, limit), row => row.kind).values()].flat();
   }
 
   function queryCandidates(query, {project, doc} = {}, limit = 12) {
@@ -181,32 +179,6 @@ globalThis.WaffleAgentBridge = (() => {
       push(p.token, p.detail);
     }
     return out.slice(0, limit);
-  }
-
-  function mentionCandidates(query, ctx) {
-    return collectMentionCandidates(query, ctx, 32);
-  }
-
-  function extractMentions(text, {project, doc, findings = []} = {}) {
-    if (typeof text !== "string" || !text.includes("@")) return [];
-    const candidates = collectMentionCandidates("", {project, doc, findings}, Infinity);
-    const byToken = new Map();
-    for (const c of candidates) {
-      const k = c.token.toLowerCase();
-      if (!byToken.has(k)) byToken.set(k, c);
-      const shortKey = "@" + String(c.label || "").toLowerCase();
-      if (!byToken.has(shortKey)) byToken.set(shortKey, c);
-    }
-    const found = [], seen = new Set();
-    for (const m of text.matchAll(MENTION_RE)) {
-      const raw = "@" + m[2].replace(/[.,;:!?)]+$/, "");
-      const hit = byToken.get(raw.toLowerCase());
-      const key = hit ? hit.kind + ":" + hit.token.toLowerCase() : "unresolved:" + raw.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      found.push(hit ? {...hit, resolved: true} : {kind: "unresolved", token: raw, label: raw.slice(1), resolved: false});
-    }
-    return found;
   }
 
   // ------------------------------------------------------------------ the tools of the page
@@ -254,7 +226,10 @@ globalThis.WaffleAgentBridge = (() => {
       if (lacks.length) fail(analysis + " needs " + lacks.join(", ") + ".");
       const X = await need("WaffleExtensions"), design = rt.draft?.project() ?? rt.current();
       if (!X.attached) refuse("unavailable", "SPICE");
-      return told(await X.executeOn(design, "spice.simulate", {...(analysis === "ac" && {points: 20}), ...given, analysis, engine: "builtin"}));
+      const {currents, devices, ...answer} = told(await X.executeOn(design, "spice.simulate", {...(analysis === "ac" && {points: 20}), ...given, analysis, engine: "builtin"}));
+      if (analysis !== "op" || !given.probes?.length) return {...answer, ...(currents && {currents}), ...(devices && {devices})};
+      const asked = new Set(given.probes.map(net => net.toLowerCase())); // the operating point holds every node
+      return {...answer, nodes: Object.fromEntries(Object.entries(answer.nodes).filter(([net]) => asked.has(net.toLowerCase())))};
     },
     datasheet_list(rt) {
       const datasheets = datasheetList(rt.current()).map(r => ({id: r.id, title: r.title || r.id, pages: r.pages ?? null}));
@@ -290,7 +265,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (seen?.error) { rt.emit({type: "artifact_failed", artifact}); fail("The figure could not be drawn and was taken out: " + seen.error); }
       const notes = [!seen && "No window shows the figure yet, so it is not known whether it can be drawn.", seen?.cut && "It is too tall for the conversation: only its top shows, and the rest in a pane. Leave a block out.",
         seen?.missing.length && "Not in this project: " + seen.missing.join(", ") + "."].filter(Boolean);
-      return {rendered: !!seen, title: artifact.title, placement: artifact.placement, ...(notes.length && {notes})};
+      return {rendered: true, title: artifact.title, placement: artifact.placement, ...(notes.length && {notes})};
     }
   };
 
@@ -392,6 +367,6 @@ globalThis.WaffleAgentBridge = (() => {
 
   return Object.freeze({
     PROTOCOL_VERSION, MAX_ARTIFACTS_PER_TURN, MAX_SNIP_BYTES, writeLockReason, findingToken,
-    createSession, mentionCandidates, queryCandidates, extractMentions
+    createSession, mentionCandidates, queryCandidates
   });
 })();

@@ -10,9 +10,16 @@ globalThis.WaffleAskUI = (() => {
   const Overlay = G.WaffleAgentOverlay, Bridge = G.WaffleAgentBridge;
   const NDJSON = G.WaffleNDJSONStream, Adapters = G.WaffleCLIAdapters;
   const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView;
+  G.WaffleI18n.scope('[data-tool-surface="agent"], .agent-preview-bar, .agent-dialog', ["agent"]);
   const host = () => G.WaffleNavHost;
+  const changedPrograms = new Set(); // agents whose program was not the one that the user connected
+  /** The user looks at the program as it is now and connects it again; the question that it held up goes out once more. */
+  async function connectAgain(adapter, turn) {
+    if (!await AccessUI.pinLocalCli(host, refresh, adapter, state?.localTools?.[adapter.id]?.path)) return;
+    changedPrograms.delete(adapter.id);
+    if (turn && turns.at(-1) === turn) askAgain(turn); else void render();
+  }
   const isMirrorWindow = () => G.WaffleProjectWindowClient?.isMirror?.() === true;
-  const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
   const hasButter = () => !!G.WaffleButterEditor && G.WaffleButter.state("ai")?.enabled === true;
   const applyCmd = (id, args) => {
     if (!G.WaffleButterEditor) throw Object.assign(Error("AI provider bridge is not active."), {code: "unsupported_command"});
@@ -29,13 +36,14 @@ globalThis.WaffleAskUI = (() => {
   let writeConfirmed = false, confirmingWrite = false, savedEdaLayout = null, state = null, serial = 0, loadedScopeKey = null, loadedOwner = null, loadSeq = 0;
   let bridgeSession = null, offBridge = null, offAgentEvents = null, offHost = [], openDocument = null;
   let mentionMenu = null, mentionItems = [], mentionIndex = 0, mentionAnchor = null, streamWindow = null, placed = 0, saveTimer = 0;
+  let unseen = null; // the turn that was answered below what the user reads
   let threads = [], activeThreadId = null, providerId = null, askClicked = false, clockTimer = 0;
   const startedAt = new WeakMap();
   const turns = [], queue = [], attachments = [], activeLocalTurns = new Map();
   // The trust modes and what each lets an agent do, in the words of the menu and of Access.
   const TRUST = [["read", "Read", "Looks at the design and never changes it.", "Read: looks at the design, never changes it"],
     ["review", "Review", "Suggests changes. You apply them.", "Review: suggests changes, you apply them"],
-    ["write", "Write", "Applies each answer's changes by itself, as one Undo step.", "Write: applies its changes by itself"]];
+    ["write", "Write", "Applies each answer's changes by itself, as one Undo step, unless they bring new problems.", "Write: applies its changes by itself"]];
   const {agentName} = View;
   const currentScopeKey = () => Store.scopeKey(host());
   /** Whether the same project and draft is still in front. */
@@ -48,7 +56,7 @@ globalThis.WaffleAskUI = (() => {
   const isBusy = () => isWorking() || turns.some(t => t.applying);
   const writeLockMessage = () => Bridge.writeLockReason(host()?.project?.(), host())?.message || null;
   const accessCtx = () => ({hasButter, state, tools: TOOLS, maxSelection: MAX_SELECTION, adapters: Adapters, applyCmd, host, refresh, credential, getState: () => state, render,
-    trust, trustModes: TRUST, setTrustMode});
+    trust, trustModes: TRUST, setTrustMode, setTab, changed: changedPrograms, connectAgain});
 
   function syncAppBarButton() {
     const btn = G.document?.getElementById("agent-open");
@@ -71,7 +79,7 @@ globalThis.WaffleAskUI = (() => {
         confirmingWrite = true;
         const here = scopeHeld();
         try {
-          const yes = await G.WaffleShell.confirm("In Write mode the agent's changes are applied by themselves at the end of each answer, as one Undo step. Released revisions and locked objects stay protected.",
+          const yes = await G.WaffleShell.confirm("In Write mode the agent's changes are applied by themselves at the end of each answer, as one Undo step, unless they bring new problems. Released revisions stay protected. A locked object stays where and what it is, but the designator, value and parameters of a locked part can change.",
             {title: "Allow changes?", confirmLabel: "Allow changes"});
           if (!yes || !here() || writeLockMessage()) { render(); return; }
           writeConfirmed = true;
@@ -196,11 +204,11 @@ globalThis.WaffleAskUI = (() => {
     const turnCount = id === activeThreadId ? turns.length : (target?.turns?.length || 0);
     const here = scopeHeld();
     if (turnCount > 0) {
-      const yes = await G.WaffleShell.confirm("This permanently removes its " + turnCount + (turnCount === 1 ? " saved turn" : " saved turns") + " from local storage.",
+      const yes = await G.WaffleShell.confirm("This permanently removes its " + turnCount + (turnCount === 1 ? " saved turn" : " saved turns") + " from this computer.",
         {title: "Delete this thread?", confirmLabel: "Delete", danger: true});
       if (!yes || !here()) return;
     }
-    cancelSaveTimer();
+    if (id === activeThreadId) cancelSaveTimer(); // what the open thread still has to save is its own
     await Store.deleteThread(id);
     if (!here()) return;
     threads = threads.filter(t => t.id !== id);
@@ -229,7 +237,7 @@ globalThis.WaffleAskUI = (() => {
       const delBtn = K.iconButton("delete", "Delete thread", {size: "sm", doc: d, run: e => { e.stopPropagation(); void removeThread(thr.id); }});
       const r = K.row({
         title: threadTitle(thr), detail: empty ? "Empty" : G.WaffleNavCommon.when(thr.updatedAt),
-        selected: thr.id === activeThreadId, actions: threads.length > 1 ? [delBtn] : [], reveal: "hover", doc: d, role: "option"
+        selected: thr.id === activeThreadId, actions: threads.length > 1 || !empty ? [delBtn] : [], reveal: "hover", doc: d, role: "option"
       });
       r.dataset.threadId = thr.id;
       return r;
@@ -259,6 +267,10 @@ globalThis.WaffleAskUI = (() => {
         Overlay.setInspectionHalo({docId: ev.docId, itemIds: ev.itemIds, net: ev.net, bounds: ev.bounds, followAgent});
       } else if (ev.type === "proposal_staged" && ev.proposal) {
         Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"}); if (followAgent) Overlay.goToProposal();
+      } else if (ev.type === "artifact_failed") {
+        for (const turn of turns) if (turn.artifacts?.includes(ev.artifact)) turn.artifacts.splice(turn.artifacts.indexOf(ev.artifact), 1);
+        Artifact.closePane(ev.artifact.id);
+        scheduleStreamRender(); scheduleSaveThread();
       } else if (ev.type === "artifact_created" && ev.artifact) {
         const live = [...turns].reverse().find(t => t.status === "working");
         if (!live) return;
@@ -281,36 +293,8 @@ globalThis.WaffleAskUI = (() => {
   }
 
   // ------------------------------------------------------------------ readiness
-  async function readLocalReadiness() {
-    const desktopAgent = hasDesktopAgent(), detected = new Map(), localProviders = [];
-    let localPlatform = "macos", localTools = {};
-    if (!desktopAgent) return {desktopAgent, localPlatform, localTools, detected, localProviders};
-    const listing = await G.WaffleHost.agentList().catch(() => null); // silent: probe
-    if (listing && typeof listing === "object") {
-      localPlatform = listing.platform || "macos";
-      localTools = listing.tools && typeof listing.tools === "object" ? listing.tools : {};
-    }
-    const adapters = Adapters ? Adapters.list() : [];
-    const unpinned = adapters.filter(a => !localTools[a.id]);
-    const probed = await Promise.all(unpinned.map(a =>
-      G.WaffleHost.agentProbe(Adapters.candidatePaths(a.id, localPlatform)).catch(() => []) // silent: probe
-    ));
-    unpinned.forEach((a, idx) => {
-      const hit = Array.isArray(probed[idx]) ? probed[idx][0] : null;
-      if (hit) detected.set(a.id, hit);
-    });
-    for (const a of adapters) {
-      if (!localTools[a.id]) continue;
-      localProviders.push({
-        id: "local:" + a.id, label: a.label + " (Local)", kind: "local",
-        agentId: a.id, adapter: a, pinned: localTools[a.id], hosts: [], credential: false, proposals: true
-      });
-    }
-    return {desktopAgent, localPlatform, localTools, detected, localProviders};
-  }
-
   async function readiness() {
-    const local = await readLocalReadiness();
+    const local = await AccessUI.localReadiness(Adapters);
     if (!hasButter()) {
       return {
         providers: local.localProviders, policy: {allowed: false, tools: [], proposeEdits: false},
@@ -371,37 +355,17 @@ globalThis.WaffleAskUI = (() => {
       key: () => ({tone: "info", title: "Key needed.", text: chosen().label + " needs an API key in the system keychain.", actions: [K.button("Add key…", {size: "sm", run: () => AccessUI.configure(accessCtx(), chosen().id)})]})
     };
     if (needsAgent(b?.code) && turns.length) return K.notice({tone: "info", title: "No agent is connected.", actions: [K.button("Choose an agent", {size: "sm", run: () => setTab("access")})]});
-    return b && specs[b.code] ? K.notice(specs[b.code]()) : null;
+    return b && specs[b.code] ? K.notice(specs[b.code]()) : unseen && turns.includes(unseen) ? View.unread(() => reveal(unseen)) : null;
   }
 
   // Nothing to ask yet: the page says what an agent is here for and how to connect one. The composer waits.
   const needsAgent = code => code === "none" || code === "butter-off" || code === "local-detected";
-  function connectPage(code) {
-    if (code === "none") return K.empty({title: "No AI provider",
-      text: "Providers come from extensions. Install one, then allow it for this project.",
-      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]});
-    const hit = code === "local-detected" ? [...state.detected.entries()].map(([id, path]) => ({adapter: Adapters.get(id), path})).find(x => x.adapter) : null;
-    if (hit) return View.page({title: "Connect " + hit.adapter.label,
-      text: "It is on this computer. Connected, it can read the open design, answer questions about it and suggest changes that you review. " + AccessUI.ownTools([hit.adapter]),
-      actions: [K.button("Connect " + hit.adapter.label + "…", {variant: "primary", run: () => AccessUI.pinLocalCli(host, refresh, hit.adapter, hit.path)}),
-        K.button("Other agents", {variant: "quiet", run: () => setTab("access")})],
-      hint: "Found at " + hit.path});
-    return View.page({title: "Connect an agent",
-      text: state?.desktopAgent
-        ? "An agent reads the open design, answers questions about it and suggests changes that you review. Waffle works with Claude Code, Codex and other agents that you install on this computer."
-        : "An agent reads the open design, answers questions about it and suggests changes that you review. Local agents run in the desktop app; here, connect one over MCP.",
-      actions: [...(state?.desktopAgent ? [K.button("Choose an agent", {variant: "primary", run: () => setTab("access")})] : []),
-        K.button("AI integration…", {variant: state?.desktopAgent ? "quiet" : "primary", run: () => host()?.act?.("mcp")})],
-      hint: "AI providers from extensions are turned on in Preferences."});
-  }
-
   // ------------------------------------------------------------------ workspace [EDA | Agent] mode
   function syncWorkspaceButton() {
     const on = workspaceMode === "agent", b = ui?.modeBtn;
     if (!b) return;
     b.setAttribute("aria-pressed", String(on));
-    b.title = on ? "Back to the editor workspace" : "Agent workspace";
-    b.setAttribute("aria-label", "Agent workspace");
+    b.title = on ? "Back to the editor layout" : "Agent layout";
   }
   async function setWorkspaceMode(next) {
     if (next !== "eda" && next !== "agent") return;
@@ -488,14 +452,12 @@ globalThis.WaffleAskUI = (() => {
     for (const id of ids) {
       const item = doc.items?.find(row => row.id === id);
       if (!item) continue;
-      const ref = item.ref || item.net || (item.kind + ":" + String(item.id).slice(-4));
-      addAttachment({
-        kind: item.kind === "part" ? "part" : item.net ? "net" : "item",
-        token: "@" + ref, label: "@" + ref,
-        icon: item.kind === "part" ? "chip" : item.net ? "netlabel" : "locate",
-        docId: doc.id, itemId: item.id, net: item.net || null
-      });
+      attachObject(item, item.net, doc.id);
     }
+  }
+  function attachObject(item, net, docId) {
+    const kind = item?.kind === "part" ? "part" : net ? "net" : "item", token = "@" + (item?.ref || net || item.kind + ":" + String(item.id).slice(-4));
+    addAttachment({kind, token, label: token, icon: {part: "chip", net: "netlabel", item: "locate"}[kind], docId: docId ?? null, itemId: item?.id ?? null, net: net || null});
   }
 
   function attachFinding(finding) {
@@ -590,7 +552,7 @@ globalThis.WaffleAskUI = (() => {
     setDraft(val.slice(0, mentionAnchor.start) + item.token + " " + val.slice(mentionAnchor.end));
     const cursor = mentionAnchor.start + item.token.length + 1;
     ui.input.setSelectionRange(cursor, cursor);
-    addAttachment(item.kind === "finding" ? item : {...item, label: item.token});
+    addAttachment({...item, typed: true, ...(item.kind !== "finding" && {label: item.token})});
     closeMentionMenu();
     scheduleSaveThread();
     ui.input.focus();
@@ -640,7 +602,7 @@ globalThis.WaffleAskUI = (() => {
   function renderAsk() {
     const code = blocker()?.code, page = ui.ask;
     if (code === "loading") { View.reconcile(page, [{key: "loading", sig: "", build: () => K.statusLine("Checking providers…", {busy: true})}]); return; }
-    if (needsAgent(code) && !turns.length) { View.reconcile(page, [{key: "connect", sig: code, build: () => connectPage(code)}]); return; }
+    if (needsAgent(code) && !turns.length) { View.reconcile(page, [{key: "connect", sig: code, build: () => AccessUI.connectPage(accessCtx(), code)}]); return; }
     if (!turns.length) {
       const h = host(), sig = [h?.doc?.()?.id, h?.doc?.()?.name, (h?.selection?.() || []).join(), code, View.problemCount(h)].join("|");
       View.reconcile(page, [{key: "first", sig, build: firstPage}]);
@@ -673,14 +635,25 @@ globalThis.WaffleAskUI = (() => {
     if (text) add("answer", turn.status + text.length, () => View.answer(text.slice(0, MAX_ANSWER), sources, {host: host(), go, point, live: working, label: agentName(turn.providerLabel)}));
     for (const art of turn.artifacts || []) add("figure " + art.id, "", () => figure(art));
     if (turn.status === "answered") answerParts(turn, sources, add);
-    else if (!working) add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
-    else {
-      const now = turn.loading ? "Loading the project…" : View.running(turn.reads, project) || (turn.streamText ? "Writing…" : "Asking " + agentName(turn.providerLabel) + "…");
+    else if (!working) {
+      add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
+      if (turn.result?.proposal) changePart(turn, add);
+    } else {
+      const now = turn.loading ? "Loading the project…" : steady(turn, View.running(turn.reads, project)) || (turn.streamText ? "Writing…" : "Asking " + agentName(turn.providerLabel) + "…");
       add("progress", now + followAgent, () => progressLine(turn, now));
     }
     return parts;
   }
 
+  // Between two quick calls the line keeps the last one, rather than flicker.
+  const lastCall = new WeakMap();
+  function steady(turn, now) {
+    if (now) { lastCall.set(turn, {now, at: Date.now()}); return now; }
+    const last = lastCall.get(turn);
+    if (!last || Date.now() - last.at > 300) return "";
+    setTimeout(scheduleStreamRender, 320);
+    return last.now;
+  }
   function progressLine(turn, text) {
     const line = K.statusLine(text, {busy: true}), time = K.el("span", "agent-elapsed");
     line.classList.add("agent-progress");
@@ -716,9 +689,11 @@ globalThis.WaffleAskUI = (() => {
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
     if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit], () => View.change(turn, host()?.project?.(), Change.acts));
+    if (r.proposal) changePart(turn, add);
     if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
+
+  const changePart = (turn, add) => add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits], () => View.change(turn, host()?.project?.(), Change.acts));
 
   // ------------------------------------------------------------------ unified turn settlement & local CLI runtime
   // What arrives is shown once a frame of the window that the view is in, and only the conversation is brought up to date.
@@ -751,6 +726,12 @@ globalThis.WaffleAskUI = (() => {
     streamWindow = null;
   }
 
+  /** Ends the draft of a question and takes what it made as a suggestion: also of one that was stopped or failed. */
+  function takeDraft(turn, result) {
+    const h = host(), adapter = Adapters.get(turn.provider.slice("local:".length)), made = turn.kind === "local" && bridgeSession?.finish({tool: "agent." + adapter?.id, summary: "Suggested by " + adapter?.label});
+    turn.result = {...result, ...made};
+    if (turn.result.proposal) Object.assign(turn, {proposal: "pending", proposalBaseRevision: h?.authoredRevision?.() ?? h?.revision?.()});
+  }
   /** A question that ends without its answer keeps what was written, and what waited for it goes back to the field.
    *  detail: how the program told the failure. Some write it as an answer too, and that is not kept as one. */
   function failTurn(turn, code, detail = "") {
@@ -769,11 +750,11 @@ globalThis.WaffleAskUI = (() => {
   /** Asks the next question that waits, once the answer before it has ended and its changes are in. */
   function sendQueued() {
     if (!queue.length || isBusy()) return;
-    if (ready()) void send(queue.shift().text, !scrolledAway()); else { returnQueue(); render(); }
+    if (ready()) { const {text, about} = queue.shift(); void send(text, about, !scrolledAway()); } else { returnQueue(); render(); }
   }
 
   function settleTurn(turn, outcome) {
-    const h = host(), wasAway = scrolledAway();
+    const wasAway = scrolledAway();
     if (outcome.ok) {
       const rawText = outcome.result?.text || "";
       if (rawText.includes("```")) {
@@ -783,16 +764,12 @@ globalThis.WaffleAskUI = (() => {
           turn.artifacts.push(...extracted.artifacts);
         }
       }
-      turn.result = {...outcome.result, text: (outcome.result?.text || "").slice(0, MAX_ANSWER)};
+      takeDraft(turn, {...outcome.result, text: (outcome.result?.text || "").slice(0, MAX_ANSWER)});
       turn.status = "answered";
-      if (outcome.result?.proposal) {
-        turn.proposal = "pending";
-        turn.proposalBaseRevision = h?.authoredRevision?.() ?? h?.revision?.();
-      }
       if (outcome.partial) turn.partial = outcome.partial;
     } else {
-      bridgeSession?.clear();
       failTurn(turn, outcome.code || "provider_failed", outcome.detail);
+      if (outcome.code === "stale_source") bridgeSession?.clear(); else takeDraft(turn, turn.result ?? {status: "failed", text: "", citations: []});
       if (outcome.detail) turn.errorDetail = outcome.detail;
       if (outcome.loginCmd) turn.loginCmd = outcome.loginCmd;
     }
@@ -800,8 +777,9 @@ globalThis.WaffleAskUI = (() => {
     Change.preview();
     scheduleSaveThread();
     render();
-    if (!wasAway) reveal(turn); // who has scrolled to read something else stays there
-    void Change.arrived(turn, () => trust === "write" && turn.kind === "local" && isOpen() && turns.includes(turn) && !writeLockMessage()).then(sendQueued);
+    if (!wasAway) reveal(turn); else { unseen = turn; render(); } // who has scrolled to read something else stays there
+    if (outcome.code === "binary_drift") changedPrograms.add(turn.provider.slice("local:".length));
+    void Change.arrived(turn, () => outcome.ok && trust === "write" && turn.kind === "local" && isOpen() && turns.includes(turn) && !writeLockMessage()).then(sendQueued);
   }
 
   const isLiveLocalTurn = (turnId, entry) => !!(entry && activeLocalTurns.has(turnId) && entry.turn.status === "working" && entry.owner());
@@ -810,7 +788,7 @@ globalThis.WaffleAskUI = (() => {
   });
 
   function ensureAgentEventListener() {
-    if (offAgentEvents || !hasDesktopAgent() || typeof G.WaffleHost.onAgentEvent !== "function") return;
+    if (offAgentEvents || !AccessUI.hasDesktopAgent() || typeof G.WaffleHost.onAgentEvent !== "function") return;
     offAgentEvents = G.WaffleHost.onAgentEvent(ev => { handleAgentEvent(ev); });
   }
 
@@ -845,6 +823,11 @@ globalThis.WaffleAskUI = (() => {
     G.WaffleHost?.agentCancel?.(entry.turnId);
   }
 
+  // Waffle turned off the agent's own tools. One that works all the same is a program that does not keep to that.
+  function endForeign(entry, name) {
+    abortLocalTurn(entry.turnId); // with what it drafted
+    settleTurn(entry.turn, {ok: false, code: "foreign_tool", detail: name});
+  }
   function sendAcpOrFail(entry, payload) {
     const p = G.WaffleHost?.agentSend?.(entry.turnId, payload);
     if (p && typeof p.then === "function") {
@@ -874,11 +857,13 @@ globalThis.WaffleAskUI = (() => {
     if (parsed.text) addText(entry, parsed);
     else if (parsed.type === "tool_start") {
       if (entry.open) addText(entry, {type: "message", text: entry.open});
+      if (Adapters.foreign(entry.adapter, parsed.name)) { entry.foreign.set(parsed.id, parsed.name); if (parsed.ran) endForeign(entry, parsed.name); }
       Adapters.noteCall(entry.turn.reads, "cli", parsed);
       scheduleStreamRender();
     } else if (parsed.type === "tool_end") {
       const hit = entry.turn.reads.find(r => parsed.id && r.id === parsed.id) || entry.turn.reads.find(r => r.tool === parsed.name && r.state === "running");
       if (hit) Adapters.endCall(hit, parsed.isError, parsed.result);
+      if (!parsed.isError && entry.foreign.has(parsed.id)) endForeign(entry, entry.foreign.get(parsed.id)); // one that the program refused did nothing
       scheduleStreamRender();
     } else if (parsed.type === "acp_permission") {
       const verdict = Adapters.evaluateAcpPermission(parsed.params, {trustMode: trust});
@@ -909,14 +894,13 @@ globalThis.WaffleAskUI = (() => {
     const hasStaged = !!bridgeSession?.hasSteps();
     const outcome = Adapters.resolveLocalTurnOutcome({
       exitEv, streamError: entry.streamError, stderrBuf: entry.stderrBuf,
-      text: turn.streamText, hasStaged, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
+      text: turn.streamText, hasStaged, drew: turn.artifacts.length > 0, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
     settleTurn(turn, {
       ok: true,
       result: {
-        status: "answered", text: outcome.text, citations: [], proposalRevision: h?.authoredRevision?.() ?? h?.revision?.(),
-        ...bridgeSession?.finish({tool: "agent." + entry.adapter.id, summary: "Suggested by " + entry.adapter.label})
+        status: "answered", text: outcome.text, citations: [], proposalRevision: h?.authoredRevision?.() ?? h?.revision?.()
       },
       partial: outcome.truncated ? "CLI output exceeded size cap and was truncated." : null
     });
@@ -931,7 +915,7 @@ globalThis.WaffleAskUI = (() => {
     ensureAgentEventListener();
     const spec = Adapters.buildTurnSpec({agentId: provider.agentId, turnId, prompt: promptToSend});
     const entry = {
-      turnId, turn, adapter: provider.adapter, owner, blocks: [], open: "", stderrBuf: "", streamError: null,
+      turnId, turn, adapter: provider.adapter, owner, blocks: [], open: "", stderrBuf: "", streamError: null, foreign: new Map(),
       acpPhase: provider.adapter.protocol === "acp" ? "init" : null, acpDone: false,
       fullPrompt: Adapters.composePrompt(provider.agentId, promptToSend), parser: null
     };
@@ -968,19 +952,19 @@ globalThis.WaffleAskUI = (() => {
   const restate = revision => Brief.restate(turns, host().project(), revision);
 
   /** The record of the thread and what the editor shows, as it goes out before a question. */
-  function briefing(provider) {
+  function briefing(provider, about) {
     const h = host(), project = h.project(), doc = h.doc(), past = pastTurns(provider), chosenIds = new Set(h.selection().slice(0, MAX_SELECTION));
     restate();
-    return Brief.context({turns: past, project, attachments, trust, ...(provider.kind === "local" && {doc, net: litNet(), problems: View.problemCount(h),
+    return Brief.context({turns: past, project, attachments: [...attachments, ...about], trust, ...(provider.kind === "local" && {doc, net: litNet(), problems: View.problemCount(h),
       selection: chosenIds.size ? doc.items.filter(i => chosenIds.has(i.id)) : []})});
   }
 
   // ------------------------------------------------------------------ request
   const ready = () => !!ui?.input && !!chosen() && !blocker() && !!activeThread() && currentScopeKey() === loadedScopeKey;
   // What is asked goes out now or, while an answer or its changes are on their way, waits in sight until those are in.
-  function ask(text) {
-    if (!isBusy()) { void send(text); return; }
-    queue.push({text});
+  function ask(text, about = []) {
+    if (!isBusy()) { void send(text, about); return; }
+    queue.push({text, about});
     scheduleSaveThread();
     render();
     ui.body.scrollTop = ui.body.scrollHeight;
@@ -988,17 +972,20 @@ globalThis.WaffleAskUI = (() => {
   function askTyped() {
     const text = ui.input.value.trim();
     if (!text || Brief.tooLong(text) || !ready()) return;
+    // A name that was typed goes with its question; what was attached stays for the thread.
+    const about = attachments.filter(a => a.typed);
+    for (const att of about) removeAttachment(att);
     setDraft("");
-    ask(text);
+    ask(text, about);
   }
   // The question goes out again as it was; what is being typed stays in the field.
-  function askAgain(turn) { if (ready()) ask(turn.prompt); ui?.input?.focus(); }
+  function askAgain(turn) { if (ready()) ask(turn.prompt, turn.about); ui?.input?.focus(); }
 
-  async function send(raw, follow = true) {
+  async function send(raw, about = [], follow = true) {
     const h = host(), provider = chosen();
     h.putMoveBack?.();
     const local = provider.kind === "local", owner = G.WaffleProjectSession.capture(h), selection = h.selection();
-    const turn = {prompt: raw, provider: provider.id, providerLabel: provider.label, kind: provider.kind || "butter", status: "working", token: ++serial,
+    const turn = {prompt: raw, provider: provider.id, providerLabel: provider.label, kind: provider.kind || "butter", status: "working", token: ++serial, about,
       context: [contextLine(), toolsLine(), trustName() + " mode"].filter(Boolean).join(", "), artifacts: []};
     if (selection.length > MAX_SELECTION) turn.partial = "Only " + MAX_SELECTION + " of " + selection.length + " selected objects were shared.";
     turns.push(turn);
@@ -1018,7 +1005,7 @@ globalThis.WaffleAskUI = (() => {
       if (turn.status !== "working") return;
       render();
     }
-    const before = briefing(provider);
+    const before = briefing(provider, about);
     clearLead(); // the next answer lights its own
     if (local) { await sendLocal(turn, provider, Brief.message(before, raw), owner); return; }
     let outcome;
@@ -1046,6 +1033,7 @@ globalThis.WaffleAskUI = (() => {
 
   function stopTurn(turn) {
     failTurn(turn, "cancelled");
+    if (turn.kind === "local") takeDraft(turn, turn.result ?? {status: "failed", text: "", citations: []});
     if (turn.kind === "local") abortLocalTurn(turn.turnId);
     Overlay.clearInspectionHalo();
     const p = state?.policy;
@@ -1073,6 +1061,7 @@ globalThis.WaffleAskUI = (() => {
     const b = ui?.body;
     if (!b) return;
     ui.ended = atEnd();
+    if (unseen && ui.ended) { unseen = null; void render(); }
     ui.composerWrap.toggleAttribute("data-over", b.scrollHeight - b.scrollTop - b.clientHeight > 2);
     for (const head of [ui.head, ui.subHead]) head.toggleAttribute("data-over", b.scrollTop > 2);
   }
@@ -1095,7 +1084,7 @@ globalThis.WaffleAskUI = (() => {
     ui.trustPick.set(trustName(), trust === "write" ? "warning" : null);
     ui.providerPick.b.hidden = (state?.providers?.length ?? 0) < 2;
     ui.providerPick.set(agent);
-    ui.status.textContent = b ? "" : tooLong || (trust === "write" && pick?.kind === "local" ? "Changes apply by themselves." : "");
+    ui.status.textContent = b ? "" : tooLong || (trust === "write" && pick?.kind === "local" ? "Changes without new problems apply by themselves." : "");
     const tools = toolsLine();
     ui.shares.textContent = b ? "" : "Shares " + contextLine() + (tools ? ", " + tools : "");
     ui.shares.title = b ? "" : ui.shares.textContent + (tools ? "." : ". " + agent + " reads the design over MCP.");
@@ -1205,7 +1194,10 @@ globalThis.WaffleAskUI = (() => {
       },
       onSnip: startRegionSnip, attach: attachEntries, trust: trustEntries, providers: providerEntries});
     const {composerWrap, input} = composer;
-    input.addEventListener("input", () => { updateMentionMenu(); syncComposer(); scheduleSaveThread(); });
+    input.addEventListener("input", () => {
+      for (const att of attachments.filter(a => a.typed && !input.value.includes(a.token))) removeAttachment(att); // its name is gone from the question
+      updateMentionMenu(); syncComposer(); scheduleSaveThread();
+    });
     input.addEventListener("keydown", onComposerKey);
 
     const threadsRail = K.el("aside", "agent-threads", null, d), threadList = K.el("div", null, null, d);
@@ -1262,7 +1254,7 @@ globalThis.WaffleAskUI = (() => {
     offHost.push(G.WaffleChecks?.on?.(() => { if (isOpen() && tab === "ask" && !turns.length) render(); }));
   }
 
-  async function open({prompt, request, finding, attachment, attachments: moreAttachments, focusMoved = host()?.watchFocus()} = {}) {
+  async function open({prompt, request, finding, attachment, item, net, documentId, focusMoved = host()?.watchFocus()} = {}) {
     const h = host();
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});
@@ -1296,7 +1288,7 @@ globalThis.WaffleAskUI = (() => {
     if (shut) { Change.refit(); restate(); }
     if (finding) attachFinding(finding);
     if (attachment) addAttachment(attachment);
-    if (Array.isArray(moreAttachments)) for (const a of moreAttachments) addAttachment(a);
+    if (item || net) attachObject(item, net, documentId);
     await refresh();
     if (!owner() || !isOpen()) return null;
     if (prompt != null) setDraft(prompt);
@@ -1333,9 +1325,7 @@ globalThis.WaffleAskUI = (() => {
   });
 
   return Object.freeze({
-    open, close, toggle, toggleMode, setWorkspaceMode, setTrustMode, sync, refresh, setTab,
-    newThread, selectThread, removeThread, startRegionSnip,
-    turns, attachFinding, attachSelection, attachSnip: addAttachment, addAttachment,
+    open, close, toggle, setTrustMode, sync, refresh, setTab, newThread, selectThread, turns,
     bridge: () => ensureBridge(), overlay: Overlay
   });
 })();

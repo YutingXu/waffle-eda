@@ -11,9 +11,9 @@
 //      view, the views go to it and back again.
 // 1 and 3 are drawn in every open sheet, board and 3D view that shows the object (inDoc).
 // Everything takes the drawing's own inks (--canvas-*, on a schematic --sheet-*).
-// Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, formatDelta) run headless.
+// Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, distance) run headless.
 globalThis.WaffleAgentOverlay = (() => {
-  const G = globalThis;
+  const G = globalThis, t = G.WaffleI18n.define({"agentOverlay.by": "by {distance}"});
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const finitePt = p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
@@ -104,18 +104,20 @@ globalThis.WaffleAgentOverlay = (() => {
     else delete cur[last];
   }
 
-  function formatDelta(dx, dy, unit = "mm") {
-    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return "";
-    const scale = unit === "mil" ? 1 / 0.0254 : 1;
-    const fmt = v => {
-      const n = Math.round(v * scale * 100) / 100;
-      return (n >= 0 ? "+" : "") + n;
-    };
-    return "Δ " + fmt(dx) + ", " + fmt(dy) + " " + unit;
+  /** How far something moves, as every place of the view says it. */
+  function distance(dx, dy) {
+    const way = Math.hypot(dx, dy), far = +way.toFixed(way < .1 ? 4 : 2);
+    return far ? t("agentOverlay.by", {distance: G.Waffle.units.sentence([far], G.WaffleNavHost?.units() || "mm")}) : "";
+  }
+  /** The library with the parts that a suggestion brings along. */
+  function defsWith(defs, proposal) {
+    const brought = (proposal?.ops || []).filter(op => op?.op === "add" && op.target === "library" && op.value?.id);
+    return brought.length ? new Map([...defs || [], ...brought.map(op => [op.value.id, op.value])]) : defs;
   }
 
   // Project pending WaffleProposal ops targeting `doc` into drawable ghost geometry and move vectors.
-  function projectProposalGhosts(project, doc, defs, proposal, enabledOpIds, unit = "mm") {
+  function projectProposalGhosts(project, doc, defs, proposal, enabledOpIds) {
+    defs = defsWith(defs, proposal);
     const ops = Array.isArray(proposal?.ops) ? proposal.ops : [];
     const enabled = enabledOpIds == null ? null
       : (enabledOpIds instanceof Set ? enabledOpIds : new Set(enabledOpIds));
@@ -166,7 +168,7 @@ globalThis.WaffleAgentOverlay = (() => {
       if (c0 && c1) {
         const dx = c1[0] - c0[0], dy = c1[1] - c0[1];
         if (Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(dx, dy) > 1e-4) {
-          vectors.push({opIndices, from: c0, to: c1, dx, dy, label: formatDelta(dx, dy, unit)});
+          vectors.push({opIndices, from: c0, to: c1, dx, dy, box: afterBox, label: distance(dx, dy)});
         }
       }
     }
@@ -656,8 +658,11 @@ globalThis.WaffleAgentOverlay = (() => {
     const defs = host.defs?.(), {itemIds, bounds} = shown;
     return shown.nets.length ? shown.nets.reduce((box, net) => unionBox(box, resolveTargetBounds(doc, defs, {net})), null) : resolveTargetBounds(doc, defs, {itemIds, bounds});
   };
-  /** The parts that are marked on a board, for its 3D view. */
-  function marked(doc) { return [halo, pointed].flatMap(mark => { const shown = inDoc(mark, doc); return shown?.itemIds.length ? partsOf(doc, shown.itemIds) : []; }); }
+  /** The parts of a board that its 3D view marks: what is looked at, and what a suggestion changes, where it is now. */
+  function marked(doc) {
+    const looked = [halo, pointed].flatMap(mark => inDoc(mark, doc)?.itemIds ?? []);
+    return partsOf(doc, [...looked, ...touched().filter(op => op.document === doc.id).map(op => op.id)]);
+  }
   // The mark has the name of its object, and none where it stands for a place or for several.
   function nameOf(mark) {
     if (mark.net) return mark.net;
@@ -751,8 +756,8 @@ globalThis.WaffleAgentOverlay = (() => {
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
     if (!preview?.proposal) return;
     const project = host?.project?.();
-    const unit = host?.units?.() || "mm";
-    const projected = projectProposalGhosts(project, doc, defs, preview.proposal, preview.enabledOpIds, unit);
+    defs = defsWith(defs, preview.proposal);
+    const projected = projectProposalGhosts(project, doc, defs, preview.proposal, preview.enabledOpIds);
     if (!projected.ghosts.length) return;
     const afterColor = preview.tone === "success" ? tokens.success
       : preview.tone === "warning" ? tokens.warning : tokens.mark;
@@ -797,7 +802,7 @@ globalThis.WaffleAgentOverlay = (() => {
       } finally {
         ctx.restore();
       }
-      if (isFocused) drawTag(ctx, (v.from[0] + v.to[0]) / 2, (v.from[1] + v.to[1]) / 2, v.label, px, env, tokens);
+      if (isFocused) placeTag(ctx, "move " + v.opIndices, spotsOf([], [v.box]), v.label, px, env, tokens, doc, defs, placed); // beside the ghost, which it would cover
     }
   }
 
@@ -946,14 +951,15 @@ globalThis.WaffleAgentOverlay = (() => {
 
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   /** The documents that the change on the canvas is on. */
-  function changed() {
+  const changed = () => [...new Set(touched().map(op => op.document))];
+  function touched() {
     const {proposal, enabledOpIds: on} = state().preview || {};
-    return [...new Set((proposal?.ops || []).filter((op, i) => op.target === "item" && (!on || on.has(i))).map(op => op.document))];
+    return (proposal?.ops || []).filter((op, i) => op.target === "item" && (!on || on.has(i)));
   }
 
   return Object.freeze({
     attach, detach, changed, setInspectionHalo, clearInspectionHalo, point, stay, marked,
     setProposalPreview, focusProposal, goToProposal, clearProposalPreview, clearAll, state,
-    itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
+    itemBox, distance, resolveTargetBounds, projectProposalGhosts, paint
   });
 })();

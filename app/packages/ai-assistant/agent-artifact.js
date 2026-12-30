@@ -660,18 +660,6 @@ globalThis.WaffleAgentArtifact = (() => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function copyHtml(spec) {
-    const clip = G.navigator?.clipboard;
-    if (clip?.writeText) {
-      clip.writeText(spec.html).then(
-        () => G.WaffleNavHost.info("Copied artifact HTML."),
-        () => G.WaffleNavHost.info("Unable to write to the clipboard.")
-      );
-    } else {
-      G.WaffleNavHost.info("Clipboard is unavailable here.");
-    }
-  }
-
   /** A figure in the conversation. go(target) and point(target or null, went): what its names do, {ref, net, itemId, bounds, documentId}. */
   function renderInline(rawSpec, {doc = G.document, ...links} = {}) {
     const K = G.WaffleUIKit;
@@ -733,7 +721,7 @@ globalThis.WaffleAgentArtifact = (() => {
       build(ctx) {
         const d = ctx.doc();
         ctx.setHeaderActions?.([
-          K.button("Copy HTML", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && copyHtml(paneArtifact)}),
+          K.button("Copy HTML", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && G.WaffleAgentAccessUI.copyText(() => G.WaffleNavHost, paneArtifact.html, "Copied the figure's HTML.")}),
           K.button("Export HTML…", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && downloadHtml(paneArtifact)})
         ]);
         paneBody = K.el("div", "agent-artifact-pane-body", null, d);

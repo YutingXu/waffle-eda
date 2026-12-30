@@ -4,6 +4,7 @@
 // IndexedDB is unavailable (headless tests / private mode). Never writes to .waffle project files.
 globalThis.WaffleAgentStore = (() => {
   const G = globalThis;
+  const RELOADED = "Session reloaded — ask again for a fresh suggestion.";
   const DB_NAME = "waffle-agent-sessions-v1";
   const DB_VERSION = 1;
   const STORE_NAME = "threads";
@@ -11,7 +12,6 @@ globalThis.WaffleAgentStore = (() => {
   const MAX_TURNS_PER_THREAD = 60;
   const MAX_TEXT = 4096;
   const MAX_QUESTION = 65536; // what is typed is kept whole, also over the limit of a question
-  const MAX_ARTIFACTS_PER_TURN = 6;
   const MAX_THREAD_BYTES = 2 * 1024 * 1024;
 
   let dbPromise = null;
@@ -82,7 +82,7 @@ globalThis.WaffleAgentStore = (() => {
         detail: cleanStr(r?.detail, 1024)
       })) : [],
       artifacts: Array.isArray(turn.artifacts)
-        ? turn.artifacts.slice(0, MAX_ARTIFACTS_PER_TURN).map(serializeArtifact).filter(Boolean)
+        ? turn.artifacts.map(serializeArtifact).filter(Boolean)
         : []
     };
     if (turn.result && typeof turn.result === "object") {
@@ -102,7 +102,7 @@ globalThis.WaffleAgentStore = (() => {
       out.proposal = wasPending ? "stale" : turn.proposal;
       out.proposalBaseRevision = null;
       out.proposalError = wasPending
-        ? "Session reloaded — ask again for a fresh suggestion."
+        ? RELOADED
         : cleanStr(turn.proposalError, 320) || undefined;
       if (turn.applied != null) out.applied = turn.applied;
       if (turn.enabledOps) out.enabledOps = Array.from(turn.enabledOps);
@@ -121,7 +121,7 @@ globalThis.WaffleAgentStore = (() => {
     if (t.proposal === "pending") {
       t.proposal = "stale";
       t.proposalBaseRevision = null;
-      t.proposalError = "Session reloaded — ask again for a fresh suggestion.";
+      t.proposalError = RELOADED;
     }
     return t;
   }
@@ -297,7 +297,6 @@ globalThis.WaffleAgentStore = (() => {
   function clearMemory() { memoryStore.clear(); }
 
   return Object.freeze({
-    DB_NAME, MAX_THREADS_PER_SCOPE, MAX_TURNS_PER_THREAD, MAX_THREAD_BYTES,
     scopeKey, createThreadRecord, serializeTurn, hydrateTurn, deriveTitle,
     listThreads, park, saveThread, deleteThread, clearMemory
   });
