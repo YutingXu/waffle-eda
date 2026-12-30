@@ -7,7 +7,7 @@ const path=require("node:path");
 globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const module of ["model","source-file","sch-import","altium-rules","pcb-pours","pcb-import","pcb-edit","sch-patch","pcb-patch","source-copy","io","eco","blocks","symbols"])require(require("../support/app-source-paths.cjs").appFile(module));
 
-const {reopenAltium}=require("../support/altium-folder.cjs");
+const {adoptAltium,reopenAltium}=require("../support/altium-folder.cjs");
 const clone=structuredClone;
 const originals=new Map(), entries=new Map(), retained=new WeakMap();
 const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
@@ -15,9 +15,15 @@ const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
 const fillRecord=/^(?:shapebased)?regions6\/data#\d+$/,fillStream=/^(?:shapebased)?regions6\/(?:data|header)$/;
 const editAndFill=(records,record)=>{assert.equal(records[0],record);assert.ok(records.slice(1).every(r=>fillRecord.test(r)),records.join(" "));};
 const prepare=(project,bytes)=>WaffleSourceCopy.prepare(project.documents[0],project.library,bytes,{provenance:retained.get(project)});
+// What the import of a document recorded. It is made when first asked for, from the project as it was imported.
+function entryOf(id) {
+  const kept=entries.get(id);
+  if(kept.imported){kept.entry=adoptAltium(kept.imported,originals.get(id)).entry;kept.imported=null;}
+  return kept.entry;
+}
 function persisted(project) {
   const id=project.documents[0].id;
-  const saved=reopenAltium(project,originals.get(id),entries.get(id));
+  const saved=reopenAltium(project,originals.get(id),entryOf(id));
   retained.set(saved.project,saved.retained);
   return saved.project;
 }
@@ -26,7 +32,7 @@ function imported(name,bytes){
   project.documents=parsed.documents;
   const original={name,bytes};
   originals.set(project.documents[0].id,original);
-  entries.set(project.documents[0].id,reopenAltium(project,original).entry);
+  entries.set(project.documents[0].id,{imported:clone(project)});
   return Waffle.validate(project);
 }
 function assertNoop(project,source){
@@ -489,9 +495,9 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     firstVia.x+=.254;
     const secondDoc=clone(fresh), secondVia=secondDoc.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
     secondVia.x+=.508;
-    const s1=reopenAltium(firstDoc,{name:firstDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    const s1=reopenAltium(firstDoc,{name:firstDoc.documents[0].sourceName,bytes},entryOf(fresh.documents[0].id));
     retained.set(s1.project,s1.retained);
-    const s2=reopenAltium(secondDoc,{name:secondDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    const s2=reopenAltium(secondDoc,{name:secondDoc.documents[0].sourceName,bytes},entryOf(fresh.documents[0].id));
     retained.set(s2.project,s2.retained);
     const origOpen=WaffleSourceFile.open;
     let opens=0;

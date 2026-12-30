@@ -10,18 +10,33 @@ for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(requir
 const M = WaffleFormat2Model, F = WaffleFormat2, P = WaffleTranslatorProvenance, S = WaffleImportSidecars;
 
 const modelStores = new WeakMap();
-function reopenAltium(project, original, previous, {loadModels=true}={}) {
+// A project stores a model once, by its content, so reopening the same one does not compress it again.
+const encoded = new Map();
+function encodeModel(raw) {
+  const id = WaffleSourceFile.sha256(raw);
+  if (!encoded.has(id)) encoded.set(id, WaffleFormat2Models.encode(raw));
+  return encoded.get(id);
+}
+// The project as a folder keeps it, and what the import records of its original: the previous entry when there is one.
+function adoptAltium(project, original, previous) {
   const editor = project.model || project;
   const documents = editor.documents.map(d => d.id), library = editor.library.map(d => d.id);
   const input = {name:original.name, bytes:original.bytes, sha256:WaffleSourceFile.sha256(original.bytes), documents, library};
   const provenance = project.provenance || {version:1, files:[input]};
   const model = project.model || P.separate(structuredClone(project), provenance);
   const imported = {model, provenance};
-  const native = M.fromEditor(imported);
+  const native = M.fromEditor(imported,{encodeModel});
   const entry = previous || {scopeId:"altium-fixture", documents, names:provenance.files.map(f=>f.name), adopted:true,
     report:project.report || {translator:"altium",version:1,kinds:[]}, provenance, residuals:native.residuals};
   // As the product does once a draft binds an import (foreign-drafts.js begin): the entry has its own scope.
   if (!previous) delete provenance.precision;
+  const models = new Map(modelStores.get(entry));
+  for (const row of native.models) models.set(row.path,row.bytes);
+  modelStores.set(entry,models);
+  return {native,entry,models};
+}
+function reopenAltium(project, original, previous, {loadModels=true}={}) {
+  const {native,entry,models} = adoptAltium(project,original,previous);
   const index = S.prepareSync([entry]);
   const root = F.edit(native.manifest,{put:index.refs});
   const manifest = M.parse(F.serialize(root));
@@ -29,9 +44,6 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const restored = S.restore(S.parse(index.files.get(ref.path),ref));
   const retained = S.exportProvenance(restored);
   const files = new Map(native.files.map(row=>[row.path,F.serialize(row.file)]));
-  const models = new Map(modelStores.get(entry));
-  for (const row of native.models) models.set(row.path,row.bytes);
-  modelStores.set(entry,models);
   let modelReads = 0;
   const modelText = ref => {
     modelReads++;
@@ -53,4 +65,4 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   return {model:design,project:P.toLegacy(design,retained),retained,entry,models,files,
     get modelReads(){return modelReads;},withModels:()=>P.toLegacy(readDesign(true),retained)};
 }
-module.exports = {reopenAltium};
+module.exports = {adoptAltium,reopenAltium};
