@@ -436,6 +436,12 @@ globalThis.WaffleAskUI = (() => {
     ui.input.value = text;
     syncComposer();
   }
+  /** What a figure asks for joins what is typed. What it asked before (instead) gives way, the user's own words stay. */
+  function addRequest({text, instead}) {
+    const now = ui.input.value;
+    setDraft(instead && now.includes(instead) ? now.replace(instead, () => text) : [now.trimEnd(), text].filter(Boolean).join("\n"));
+    scheduleSaveThread();
+  }
   function startMention(mark) {
     const input = ui?.input;
     if (!input || input.disabled) return;
@@ -618,7 +624,7 @@ globalThis.WaffleAskUI = (() => {
   async function go(named) {
     if (!named) return;
     const h = host(), owner = G.WaffleProjectSession.capture(h), target = View.locate(h, named);
-    if (!target) { h.info((named.ref || named.net || "This object") + " is not in this project."); return; }
+    if (!target) { h.info(View.missing(named.ref || named.net)); return; }
     point(null);
     if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
     if (!owner()) return;
@@ -1281,7 +1287,7 @@ globalThis.WaffleAskUI = (() => {
     offHost.push(G.WaffleChecks?.on?.(() => { if (isOpen() && tab === "ask" && !turns.length) render(); }));
   }
 
-  async function open({prompt, finding, attachment, attachments: moreAttachments, focusMoved = host()?.watchFocus()} = {}) {
+  async function open({prompt, request, finding, attachment, attachments: moreAttachments, focusMoved = host()?.watchFocus()} = {}) {
     const h = host();
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});
@@ -1319,6 +1325,7 @@ globalThis.WaffleAskUI = (() => {
     await refresh();
     if (!owner() || !isOpen()) return null;
     if (prompt != null) setDraft(prompt);
+    if (request) addRequest(request);
     if (!focusMoved?.()) ui?.input?.focus();
     return handle;
   }

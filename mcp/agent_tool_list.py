@@ -190,6 +190,42 @@ REGION = {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 
           "description": "[left, top, right, bottom] in millionths of the page, from its top left. Default: the whole page."}
 SHEET_ID = S(256, "ID of the datasheet (datasheet_list).", minLength=1)
 PAGE_NO = {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Page number, from 1."}
+# What a model is told of the widget kit (agent-widget-kit.js). It is the whole interface: what it does not name, a widget may
+# not count on. Agents cut a long description (Claude Code at 4,096 characters, at 2,048 before 2.1.296), so the tool has what
+# every widget needs and its html argument has the reference.
+WIDGET = """Show the user a small interactive figure in the answer, or beside it with placement "pane". html is one script that calls waffle.widget({params, calc, view}); the description of html names all it takes. Waffle draws the figure in its own look, light and dark, from 330 px wide, and computes it again while a slider moves, so write no CSS and no heading (title is the heading). There is no network. At most 6 in one answer.
+
+<script>
+waffle.widget({
+  params: {
+    C: {ref: "C1", unit: "F", value: 2.2e-6, min: 1e-10, max: 2.2e-6, steps: "E12"},
+    R: {name: "Source resistance", unit: "Ω", value: 909, min: 100, max: 1e4, step: 1}
+  },
+  calc: p => ({fc: 1 / (2 * Math.PI * p.R * p.C)}),
+  view: [
+    {figures: [{name: "Corner", value: v => v.fc, unit: "Hz", min: 1000}]},
+    {chart: {
+      x: {name: "Frequency", unit: "Hz", min: 1, max: 1e6, log: true}, y: {name: "Gain", unit: "dB", min: -60, max: 0},
+      lines: [{name: "Now", y: (f, v) => -10 * Math.log10(1 + (f / v.fc) ** 2)}, {name: "Before", quiet: true, y: (f, v) => -10 * Math.log10(1 + (f / v.before.fc) ** 2)}],
+      marks: [{name: "Corner", x: v => v.fc, on: "Now"}]
+    }}
+  ]
+});
+</script>
+
+Any value in view may be a function of v: the params, what calc returns, and v.before, the same for the starting values. Give numbers in the unit you name, best the base unit (2.2e-6 with "F" reads 2.2 µF). A value that is not finite reads "not known"; never invent one."""
+WIDGET_HTML = """The script, as in the example. Any text in it may hold {ref:C1} or {net:VBUS}: a name that shows the object in the design. Where a block takes name, it also takes ref or net.
+params, by key: value with min and max is a slider (step: 0.5, or steps: "E3" to "E96", "decades", "1-2-5", "log" or a list); value alone is a number field; true or false is a switch; options: [35e-6, {value: 2, name: "Inner"}] is a choice. A param with ref or net stands for that part or net: start it at the value read from the design, which Waffle compares. If it is a number with a unit, the user can hand the value they tried back to you as a question. With net, and for what is not the main value of a part, say of what: of: "width", "gap", "clearance", "length", "diameter", "drill", "voltage", "current", "power" or "frequency". A param without ref or net is only a what-if.
+view, in this order on the page:
+- {figures: [{name, value, unit, digits, min, max, state, note}]}: at most 4 results. min and max are limits and set the state; else state is "ok", "warning" or "error".
+- {chart: {x: {name, unit, min, max, log}, y: the same, lines: [{name, y: (x, v) => number, or points: [[x, y]], fill, quiet}], bars: [{name, points}], points: [{name, points}], limits: [{name, max, or min, or x}], marks: [{name, x, y, or on: "line name"}]}}: at most 4 series besides quiet ones, one y axis. A log axis needs min, limits and values above 0. A curve is followed to its peaks, but a pulse narrower than a thousandth of the axis needs points. A limit's value is added to its name.
+- {bars: {unit, max, limit: "name of max", rows: [{name, value, state}]}}: compares parts of a whole or loads.
+- {table: {columns: ["Part", {name, unit, digits}], rows: [{ref, cells: [value, {value, state}]}]}}: cells are the columns after the first.
+- {circuit: ["VIN", {series: "R", ref, value}, {shunt: "C", ref, value}, "VOUT"]}: a chain from left to right; R C L D S(switch) V I Z(load).
+- {stack: {unit: "mm", layers: [{name, copper: true, thickness, traces: [{width, gap}]}, {name, thickness, er}]}}: a cross-section from the top.
+- {note: "text"}: one line for the formula, its source or an assumption.
+- {params: true}: where the controls stand; without it they come last.
+Lead with the figure that answers the question, then one chart or drawing, at most 4 controls. Raw HTML is for what no block can show. Use no fixed colours, but Waffle's classes wa-card, wa-row, wa-grid, wa-muted, wa-num and wa-pill and its tokens var(--foreground), var(--muted-foreground), var(--card), var(--border), var(--accent), var(--success), var(--warning), var(--error), var(--chart-1) to var(--chart-4) and var(--font-mono). data-probe-ref="U3" or data-probe-net="VBUS" on an element names a part or net."""
 # The tools only the app has: (name, mode, description, arguments, required).
 APP_ONLY = [
     ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
@@ -217,9 +253,8 @@ APP_ONLY = [
         {"id": SHEET_ID, "page": PAGE_NO, "region": REGION}, ["id", "page"]),
     ("datasheet_snip_image", "read", "Look at a page of a datasheet, or a region of it, as a picture.",
         {"id": SHEET_ID, "page": PAGE_NO, "region": REGION, "side": {"type": "integer", "minimum": 128, "maximum": 1024, "description": "Longer side in pixels. Default 640."}}, ["id", "page"]),
-    ("render_artifact", "read", "Show the user a small offline page you write, such as a chart or a table, in the conversation or in a pane beside it. An element with data-probe-ref or "
-        "data-probe-net, or window.waffleArtifact.probe({ref, net}), highlights that part or net on the canvas. At most 6 in one answer.",
-        {"html": {"type": "string", "minLength": 1, "description": "The page, with its styles and scripts inside. It has no network."},
+    ("render_artifact", "read", WIDGET,
+        {"html": {"type": "string", "minLength": 1, "description": WIDGET_HTML},
          "title": S(120, "Its heading."), "summary": S(240, "One sentence on what it shows."),
          "placement": {"enum": ["inline", "pane"], "description": "In the conversation (default) or in the pane."},
          "height": {"type": "number", "minimum": 1, "description": "Height in pixels, in the conversation."}}, ["html"]),

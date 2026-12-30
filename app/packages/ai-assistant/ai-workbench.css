@@ -62,12 +62,19 @@
 .agent-change-foot {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-4) var(--s-8);margin-block-start:var(--s-4)}
 
 .agent-artifact {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);margin:var(--s-4) 0 0;border-block-start:1px solid var(--line);padding-block-start:var(--s-4)}
-.agent-artifact-head,.agent-artifact-overflow {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
+.agent-artifact-head,.agent-artifact-overflow,.agent-artifact-values {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
+.agent-artifact-values {flex-wrap:wrap;justify-content:flex-end;row-gap:var(--s-4);min-block-size:var(--ctl-h)}
+.agent-artifact-values[hidden] {display:none}
+.agent-artifact-values > .ui-section-note {flex:1 1 9rem;margin:0;overflow-wrap:anywhere}
+.agent-artifact-values > .ui-section-note:empty {display:none}
+.agent-artifact-values > .ui-button {flex:none}
 .agent-artifact-head > .ui-icon-button {margin-inline-end:calc(-1 * var(--s-4))}
 .agent-artifact-overflow > .ui-section-note {margin:0}
-.agent-artifact-frame {display:block;inline-size:100%;border:0;background:transparent}
-.agent-artifact-pane-body {display:flex;flex:1 1 auto;block-size:100%;min-block-size:0}
-.agent-artifact-frame-pane {flex:1 1 auto;block-size:100%;inline-size:100%}
+/* The frame stands out by its own margin, so that a focus ring at the edge of a figure is not cut. */
+.agent-artifact-frame {display:block;inline-size:calc(100% + 6px);margin:-3px;border:0;background:transparent}
+.agent-artifact-pane-body {display:flex;flex-direction:column;flex:1 1 auto;block-size:100%;min-block-size:0}
+.agent-artifact-pane-body > .agent-artifact-values {padding:var(--s-8) var(--s-16)}
+.agent-artifact-frame-pane {flex:1 1 auto;min-block-size:0;inline-size:100%;margin:0}
 
 /* The region is as it was; everything outside it is in shade. Its size stands on it. */
 .agent-snip-shield {position:absolute;inset:0;z-index:var(--z-float);overflow:hidden;cursor:crosshair;touch-action:none}

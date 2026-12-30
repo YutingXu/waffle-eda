@@ -137,6 +137,10 @@ class AgentToolList(unittest.TestCase):
                 shown = next(t for t in self.server.tool_list() if t["name"] == tool["name"])
                 self.assertTrue(set(tool["inputSchema"]["properties"]) <= {*shown["inputSchema"]["properties"], *DRAFT_ARGUMENTS.get(tool["name"], ())}, tool["name"])
 
+    def test_no_description_is_cut(self):
+        """Claude Code cuts a description at 4,096 characters, and before 2.1.296 at 2,048."""
+        self.assertEqual({name: len(tool["description"]) for name, tool in self.tools.items() if len(tool["description"]) > 2048}, {})
+
     def test_both_check_arguments_alike(self):
         cases = [(name, args, bad) for name, args in self.calls.items() for bad in (args, *wrong(self.tools[name]["schema"], args))]
         cases += [("delete_objects", {}, {"designators": ["R1"]}), ("move_parts", {}, {"component": "R1", "moves": [{"component": "R2"}]}), ("place_part", {}, {"x": 1, "y": 2}),

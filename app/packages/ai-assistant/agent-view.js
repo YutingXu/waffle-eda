@@ -7,7 +7,7 @@ globalThis.WaffleAgentView = (() => {
   const t = G.WaffleI18n.define({
     "agentView.checking": "Looking for new problems…", "agentView.unchecked": "Not checked for new problems.", "agentView.partly": "Not everything could be checked.",
     "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved",
-    "agentView.and": "and", "agentView.more": "and more"
+    "agentView.and": "and", "agentView.more": "and more", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
   });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -26,25 +26,29 @@ globalThis.WaffleAgentView = (() => {
     if (known && known.project === project && known.open === open && known.revision === revision) return known.map;
     const map = new Map();
     const add = (name, kind) => { if (typeof name === "string" && name.length > 1 && /[A-Z0-9_]/.test(name) && !/^[\d.]+$|^[A-Z][a-z]+$/.test(name) && !COMMON.has(name) && !map.has(name)) map.set(name, {[kind]: name}); };
-    for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) for (const i of d.items || []) {
-      if (i.kind === "part") add(i.ref, "ref");
-      add(i.net || G.Waffle.netTagName(i), "net");
+    for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) {
+      for (const i of d.items || []) if (i.kind === "part") add(i.ref, "ref");
+      for (const net of new Set(netsOn(h, d))) add(net, "net");
     }
     known = {project, open, revision, map};
     return map;
   }
-  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | net | bounds}, in the open document
-   *  if it is there, or null. What says its objects or its address already leads there. */
+  /** The nets of a document by name: of a sheet also those that only its wires make, of a board also those of its pins alone. */
+  const netsOn = (h, d) => d.kind === "schematic" ? G.Waffle.sheetNets(h.project(), d, h.defs(), h).nets.map(n => n.name) : (d.items || []).flatMap(i => i.pinNets ? Object.values(i.pinNets) : i.net || []);
+  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | kind: "net", net | bounds}, in the open
+   *  document if it is there, else in the first other one that has it, or null. What says its objects or its address already leads there. */
   function locate(h, target) {
     if (!target || target.id || target.ids || target.url) return target || null;
-    const {documentId, itemId, ref, net, bounds} = target, open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => !documentId || d.id === documentId);
-    if (!itemId && !ref && !net) return docs[0] && {documentId: docs[0].id, bounds};
+    const {documentId, itemId, ref, net, bounds} = target, open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => d && (!documentId || d.id === documentId));
+    if (!itemId && !ref && !net) return docs[0] ? {documentId: docs[0].id, bounds} : null;
     for (const d of docs) {
-      const hit = d.items?.find(i => itemId ? i.id === itemId : ref ? i.kind === "part" && i.ref === ref : (i.net || G.Waffle.netTagName(i)) === net);
-      if (hit) return itemId || ref ? {documentId: d.id, id: hit.id} : {documentId: d.id, net};
+      const item = (itemId || ref) && d.items?.find(i => itemId ? i.id === itemId : i.kind === "part" && i.ref === ref);
+      if (item) return {documentId: d.id, id: item.id};
+      if (!itemId && !ref && netsOn(h, d).includes(net)) return {documentId: d.id, kind: "net", net};
     }
     return null;
   }
+  const missing = (name = t("agentView.object")) => t("agentView.missing", {name});
   // The name that is pointed at, and whether the user went to it: they moved the pointer onto it, or came with Tab. A name can
   // also get the focus back (a window or a palette closed) or slide under a still pointer. That moves no view.
   let at = null, went = false;
@@ -705,5 +709,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({locate, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

@@ -112,7 +112,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `add-pcb` | Add PCB layout… | project | `run_command` `add_document` |
 | `add-schematic` | Add schematic sheet… | project | `run_command` `add_document` |
 | `add-stiffener` | Add stiffener | design | `run_command` `flex_setup` |
-| `agent-mode-toggle` | Toggle EDA / agent view | packages/ai-assistant/ai-ui.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
+| `agent-mode-toggle` | Agent layout | packages/ai-assistant/ai-ui.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
 | `agent-new-thread` | New agent thread | packages/ai-assistant/ai-ui.js registerAction | interactive only: a conversation in the agent's panel; no design change. |
 | `agent-snip-region` | Snip canvas region for agent | packages/ai-assistant/ai-ui.js registerAction | interactive only: a picture of the canvas for the agent's conversation; show_picture draws a region. |
 | `agent-toggle` | Agent | window, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
@@ -286,7 +286,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `drc-explain` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their measurements come from run_drc. |
 | `drc-fix` |  | shell/workbench/context-menu.js registerAction | interactive only: suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc. |
 | `drc-ignore` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Checks run with run_drc. |
-| `drc-markers` | DRC markers | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
+| `drc-markers` | Problem markers | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-next` | Next violation | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-online` | Online DRC | tools | interactive only: per-user editor preference stored in the browser; no design change. Checks run with run_drc. |
 | `drc-prev` | Previous violation | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
