@@ -9,7 +9,7 @@
 // locked/shelved), and Waffle.validate(project) on every mutated board.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "pcb-import", "rules", "polygon-pour"]) {
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "pcb-import", "rules", "polygon-pour", "connectivity"]) {
   require(appFile(m + ".js"));
 }
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
@@ -485,6 +485,59 @@ function validateProject(project) {
   assert.equal(res2.cutouts.length, 0, "no layer-wide cutout emitted over locked overlapping pour");
   near(totalCopper(doc2, "lockedInner"), lockedBefore, 1e-2, "locked overlapping pour keeps 100% of its copper");
   validateProject(proj2);
+}
+
+// ------------------------------------------------------------ 7. Single-pour interior gapped slice keeps 1 polygon, dead-copper & connectivity
+{
+  // 7a. Single anchor + removeDeadCopper: true must keep ~100% copper (not bisect and erase 50%)
+  const single = PP.make(rect(5, 5, 55, 55), {id: "sp1", name: "GND", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+  const proj = makeProject([via("v1", 10, 10, "GND"), single]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+  const before = totalCopper(doc, "sp1");
+  near(before, 2500, 1, "initial single-pour copper is 50x50 = 2500 mm²");
+
+  const res = PP.slicePolygons(doc, new Map(), [[22, 30], [38, 30]], {gap: 2, project: proj});
+  assert.equal(res.ok, true, "single-pour interior gapped slice succeeds");
+  assert.equal(res.created.length, 0, "single-pour interior slice does not bisect when no other pour overlaps the hole");
+  assert.equal(res.cutouts.length, 1, "emits one hole cutout when no other pour overlaps");
+  const after = totalCopper(doc, "sp1");
+  // Slot hole is ~16x2 + pi*1^2 ~= 35.14 mm², so remaining copper must be ~2465 mm² (not ~1230 mm²!)
+  ok(after > 2400 && after < 2480, `single-anchor removeDeadCopper keeps ~100% connected copper minus slot (got ${after.toFixed(1)})`);
+  validateProject(proj);
+
+  // 7b. Two anchors on opposite sides of the interior cut keep 0 airwires in WaffleConnectivity.inspect
+  const dual = PP.make(rect(5, 5, 55, 55), {id: "sp2", name: "GND", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+  const proj2 = makeProject([via("v1", 10, 10, "GND"), via("v2", 50, 50, "GND"), dual]);
+  const doc2 = getBoard(proj2);
+  PP.apply(doc2, new Map(), {project: proj2});
+  assert.equal(WaffleConnectivity.inspect(doc2, new Map(), undefined, {project: proj2}).airwires.length, 0, "0 airwires before interior slice");
+  const res2 = PP.slicePolygons(doc2, new Map(), [[22, 30], [38, 30]], {gap: 2, project: proj2});
+  assert.equal(res2.ok, true);
+  assert.equal(res2.created.length, 0);
+  assert.equal(res2.cutouts.length, 1);
+  assert.equal(WaffleConnectivity.inspect(doc2, new Map(), undefined, {project: proj2}).airwires.length, 0, "0 airwires after single-pour interior slice");
+  validateProject(proj2);
+}
+
+// ------------------------------------------------------------ 8. Unsplit-hole fallback refuses cleanly instead of dropping holes
+{
+  // 35 diagonal staggered decreasing interior cutters (no single x or y line hits two holes)
+  // force splitHoledIsland past depth > 32, leaving unsplit holes.
+  const target = PP.make(rect(0, 0, 220, 220), {id: "big", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const cutters = [];
+  for (let i = 0; i < 35; i++) {
+    const x0 = 4 + i * 5.8, y0 = 4 + i * 5.8, w = 3.4 - i * 0.05, h = 2.4 - i * 0.03;
+    cutters.push(PP.make(rect(x0, y0, x0 + w, y0 + h), {id: "c" + i, net: "+3V3", layer: "Top", pourIndex: i + 1}));
+  }
+  const proj = makeProject([via("v1", 2, 2, "GND"), target, ...cutters]);
+  const doc = getBoard(proj);
+  doc.outline = rect(0, 0, 240, 240);
+  const snap = JSON.stringify(doc.items);
+  const res = PP.subtractPolygons(doc, new Map(), "big", cutters.map(c => c.id), {project: proj});
+  assert.equal(res.ok, false, "unsplit holed result must not silently drop remaining holes");
+  assert.equal(res.reason, "split-failed");
+  assert.equal(JSON.stringify(doc.items), snap, "document untouched on split-failed");
 }
 
 console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");

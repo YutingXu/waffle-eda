@@ -157,7 +157,7 @@ globalThis.WaffleLengthUI = (() => {
     const head = K.section("Meander pattern", {}, pattern);
     const report = el("div"); report.setAttribute("aria-live", "polite");
     let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
-    const opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.()});
+    const opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.(), project: ctx.project});
     const cacheKey = () => (ctx.revision?.() ?? board().items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
@@ -413,7 +413,7 @@ globalThis.WaffleLengthUI = (() => {
     if (!item) { H.info("Click a track to tune."); return; }
     const placed = !TOOLS[tool].phase && WaffleLength.meanderOfItem(doc, item, point, true);
     if (placed) { startRetune(placed); return; }
-    const partner = !TOOLS[tool].pair ? null : TOOLS[tool].phase ? item.net : WaffleLength.pairPartner(doc, item.net)?.partner;
+    const partner = !TOOLS[tool].pair ? null : TOOLS[tool].phase ? item.net : WaffleLength.pairPartner(doc, item.net, H.project())?.partner;
     if (!WafflePCBEdit.guardLocked([item.id, ...(partner ? doc.items.filter(t => t.kind === "track" && t.net === partner && t.layer === item.layer).map(t => t.id) : [])])) return;
     try { start(WaffleLength.begin(doc, H.defs(), {trackId: item.id, at: point, ...TOOLS[tool], ...basis(), ...prefs})); follow(point); }
     catch (e) { session = null; H.info(e.message); }

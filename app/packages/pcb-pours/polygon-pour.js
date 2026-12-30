@@ -6994,6 +6994,20 @@ globalThis.WafflePolygonPour=(()=>{
     if(pts.length<3||Math.abs(ringArea2(pts))<1e-6)return null;
     return validate({id:newPolyId(),kind:"polygon",cutout:true,layer,points:pts,closed:true,width:0});
   }
+  function otherPourRings(doc,layer,excludeIds){
+    const skip=excludeIds instanceof Set?excludeIds:new Set(excludeIds||[]);
+    const rings=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===layer&&!skip.has(i.id))
+      .map(p=>orientPositive(outlineOf(p))).filter(r=>r.length>=3);
+    return {rings,boxes:rings.map(ringBox)};
+  }
+  function holeOverlapsRings(hole,other){
+    if(!other.rings.length)return false;
+    const hb=ringBox(hole),posH=orientPositive(hole);
+    const hits=other.rings.filter((_,idx)=>boxesOverlap(hb,other.boxes[idx]));
+    if(!hits.length)return false;
+    const ov=intersection([posH],hits).map(cleanIsland).filter(Boolean);
+    return ov.reduce((s,isl)=>s+islandArea(isl),0)>=1e-6;
+  }
   function repourTouched(doc,defs,ids,opts){
     const existing=new Set(opts?.repour===false?[]:polygons(doc).map(p=>p.id));
     return repourWithin(doc,defs,[...new Set(ids)].filter(id=>existing.has(id)),{project:opts?.project,rules:opts?.rules,reuse:false});
@@ -7023,15 +7037,38 @@ globalThis.WafflePolygonPour=(()=>{
       if(!candidates.length)return empty("no-target","No visible polygon pours to slice.");
     }
     const plans=[],skippedLocked=[],emptied=[];
+    const layerPours=new Map();
     for(const poly of candidates){
       const res=sliceRing(outlineOf(poly),pts,gap);
       if(res.status==="missed"||res.status==="invalid")continue;
       if(poly.locked){skippedLocked.push(poly.id);continue;}
       if(res.status==="empty"){emptied.push(poly.id);continue;}
-      // Split any holed island into simple hole-free pieces rather than emitting a layer-wide
-      // cutout polygon (which would erase unrelated overlapping pours on the same layer).
-      const pieces=res.pieces.flatMap(p=>p.holes?.length?splitHoledIsland(p):[p]).sort((a,b)=>islandArea(b)-islandArea(a));
-      plans.push({poly,pieces});
+      const pieces=[],holeCutouts=[];
+      for(const p of res.pieces){
+        if(!p.holes?.length){pieces.push(p);continue;}
+        let allOnLayer=layerPours.get(poly.layer);
+        if(!allOnLayer){
+          allOnLayer=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===poly.layer)
+            .map(q=>{const ring=orientPositive(outlineOf(q));return ring.length>=3?{id:q.id,ring,box:ringBox(ring)}:null;}).filter(Boolean);
+          layerPours.set(poly.layer,allOnLayer);
+        }
+        const other={rings:[],boxes:[]};
+        for(const q of allOnLayer)if(q.id!==poly.id){other.rings.push(q.ring);other.boxes.push(q.box);}
+        const overlapHoles=[];
+        for(const h of p.holes){
+          if(holeOverlapsRings(h,other))overlapHoles.push(h);
+          else holeCutouts.push(h);
+        }
+        if(!overlapHoles.length){
+          pieces.push({outline:p.outline,holes:[]});
+        }else{
+          const split=splitHoledIsland({outline:p.outline,holes:overlapHoles});
+          if(split.some(s=>s.holes?.length))return empty("split-failed","Could not split the holed polygon outline without overlapping another pour on this layer.");
+          pieces.push(...split);
+        }
+      }
+      pieces.sort((a,b)=>islandArea(b)-islandArea(a));
+      plans.push({poly,pieces,holeCutouts});
     }
     if(!plans.length){
       if(skippedLocked.length){
@@ -7048,7 +7085,7 @@ globalThis.WafflePolygonPour=(()=>{
     const preAffected=unshelvedBefore.length?affected(doc,unshelvedBefore,defs,opts):[];
     const usedNames=usedPolygonNames(doc);
     const sliced=[],created=[],cutouts=[],unshelvedTouched=[];
-    for(const {poly,pieces} of plans){
+    for(const {poly,pieces,holeCutouts} of plans){
       const primary=pieces[0];
       poly.points=orientPositive(primary.outline).map(roundPt);
       poly.closed=true;
@@ -7065,6 +7102,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(clones.length){
         const idx=doc.items.indexOf(poly);
         doc.items.splice(idx+1,0,...clones);
+      }
+      for(const h of holeCutouts){
+        const cut=makeHoleCutout(poly.layer,h);
+        if(cut){doc.items.push(cut);cutouts.push(cut.id);}
       }
       if(!poly.shelved)unshelvedTouched.push(poly.id,...clones.map(c=>c.id));
     }
@@ -7105,30 +7146,31 @@ globalThis.WafflePolygonPour=(()=>{
     if(islands.length>1)return empty("disjoint","Selected polygons do not overlap or touch.");
     const merged=islands[0];
     const removedIds=pours.filter(p=>p.id!==primary.id).map(p=>p.id);
+    const removedSet=new Set(removedIds);
+    // Only emit a layer-wide hole cutout if no other non-removed copper pour on `layer`
+    // overlaps that hole; otherwise split the holed outline into simple hole-free pieces.
+    let pieces=[merged];
+    const holeCutouts=[];
+    if(merged.holes?.length){
+      const other=otherPourRings(doc,layer,[primary.id,...removedIds]);
+      const overlapHoles=[];
+      for(const h of merged.holes){
+        if(holeOverlapsRings(h,other))overlapHoles.push(h);
+        else holeCutouts.push(h);
+      }
+      if(overlapHoles.length){
+        const split=splitHoledIsland({outline:merged.outline,holes:overlapHoles});
+        if(split.some(s=>s.holes?.length))return empty("split-failed","Could not split the holed polygon outline without overlapping another pour on this layer.");
+        pieces=split.sort((a,b)=>islandArea(b)-islandArea(a));
+      }else{
+        pieces=[{outline:merged.outline,holes:[]}];
+      }
+    }
     if(opts.dryRun){
       return {ok:true,primaryId:primary.id,removedIds,created:[],cutouts:[],resultIds:[primary.id],lockedIds:[],repoured:[],message:""};
     }
     const preAffected=affected(doc,pours.map(p=>p.id),defs,opts);
-    const removedSet=new Set(removedIds);
     doc.items=doc.items.filter(i=>!removedSet.has(i.id)&&!(i.sourcePour!=null&&removedSet.has(i.sourcePour)));
-    // Only emit a layer-wide hole cutout if no other non-removed copper pour on `layer`
-    // overlaps any hole; otherwise split the holed outline into simple hole-free pieces.
-    let splitForOverlap=false;
-    if(merged.holes?.length){
-      const otherRings=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===layer&&i.id!==primary.id)
-        .map(p=>orientPositive(outlineOf(p))).filter(r=>r.length>=3);
-      if(otherRings.length){
-        const otherBoxes=otherRings.map(ringBox);
-        for(const h of merged.holes){
-          const hb=ringBox(h),posH=orientPositive(h);
-          const hits=otherRings.filter((_,idx)=>boxesOverlap(hb,otherBoxes[idx]));
-          if(!hits.length)continue;
-          const ov=intersection([posH],hits).map(cleanIsland).filter(Boolean);
-          if(ov.reduce((s,isl)=>s+islandArea(isl),0)>=1e-6){splitForOverlap=true;break;}
-        }
-      }
-    }
-    const pieces=splitForOverlap?splitHoledIsland(merged).sort((a,b)=>islandArea(b)-islandArea(a)):[merged];
     const usedNames=usedPolygonNames(doc);
     primary.points=orientPositive(pieces[0].outline).map(roundPt);
     primary.closed=true;
@@ -7146,11 +7188,9 @@ globalThis.WafflePolygonPour=(()=>{
       doc.items.splice(idx+1,0,...clones);
     }
     const cutouts=[];
-    if(!splitForOverlap){
-      for(const h of merged.holes||[]){
-        const cut=makeHoleCutout(layer,h);
-        if(cut){doc.items.push(cut);cutouts.push(cut.id);}
-      }
+    for(const h of holeCutouts){
+      const cut=makeHoleCutout(layer,h);
+      if(cut){doc.items.push(cut);cutouts.push(cut.id);}
     }
     const postIds=primary.shelved?cutouts:[primary.id,...created,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
@@ -7189,6 +7229,7 @@ globalThis.WafflePolygonPour=(()=>{
     // cutout polygon over the interior cutter pour (which would erase the cutter's own copper).
     const pieces=rawPieces.flatMap(p=>p.holes?.length?splitHoledIsland(p):[p]).sort((a,b)=>islandArea(b)-islandArea(a));
     if(!pieces.length)return empty("empty","Subtracting the cutter would remove the entire target polygon.");
+    if(pieces.some(p=>p.holes?.length))return empty("split-failed","Could not split the holed polygon outline after subtraction.");
     if(opts.dryRun){
       return {ok:true,targetId:target.id,created:[],cutouts:[],resultIds:[target.id],lockedIds:[],repoured:[],message:""};
     }
@@ -7422,10 +7463,10 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {reset,mix,field,value,points,record,term:old?wordsTerm5:wordsTerm,w0:()=>h0>>>0,w1:()=>h1>>>0,words:()=>[h0>>>0,h1>>>0],hex:()=>(h0>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0")};
   }
-  const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","mirror"];
-  const POINTS_FIELD=geometryFields.indexOf("points");
-  const geometryFieldWords=geometryFields.map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
-  const FIELD_IDX=new Int32Array(geometryFields.length),FIELD_VAL=new Array(geometryFields.length);
+  const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
+  const POINTS_FIELD=geometryFields.indexOf("points"),MIRROR_FIELD=geometryFields.length;
+  const geometryFieldWords=[...geometryFields,"mirror"].map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
+  const FIELD_IDX=new Int32Array(geometryFieldWords.length),FIELD_VAL=new Array(geometryFieldWords.length);
   // Reads all defined geometryFields of `i` in exact geometryFields order via static named loads
   // (polymorphic ICs instead of megamorphic i[geometryFields[k]]).
   function collectGeometryFields(i,hasFlatPoints){
@@ -7471,17 +7512,27 @@ globalThis.WafflePolygonPour=(()=>{
     if((v=i.backdrill)!==undefined){FIELD_IDX[n]=38;FIELD_VAL[n++]=v;}
     if((v=i.tent)!==undefined){FIELD_IDX[n]=39;FIELD_VAL[n++]=v;}
     if((v=i.ipc4761)!==undefined){FIELD_IDX[n]=40;FIELD_VAL[n++]=v;}
-    if((v=i.mirror)!==undefined){FIELD_IDX[n]=41;FIELD_VAL[n++]=v;}
+    if(i.mirror){FIELD_IDX[n]=MIRROR_FIELD;FIELD_VAL[n++]=true;}
     return n;
   }
+  function polyRadius(poly){
+    let r=0;
+    if(Array.isArray(poly))for(let k=0,len=poly.length;k<len;k++){
+      const q=poly[k];if(q&&finite(q[0])&&finite(q[1])){const d=Math.hypot(q[0],q[1]);if(d>r)r=d;}
+    }
+    return r;
+  }
   function landExtent(p){
-    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0);
+    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0,polyRadius(p.poly)*2);
     if(p.backdrill){
       if(Array.isArray(p.backdrill))for(const b of p.backdrill)size=Math.max(size,+b?.diameter||0);
       else size=Math.max(size,+p.backdrill.diameter||0,+p.backdrill.top?.diameter||0,+p.backdrill.bottom?.diameter||0);
     }
     const stack=p.padStack;
-    if(stack)for(const k in stack){const row=stack[k];size=Math.max(size,+row?.diameter||0,+row?.w||0,+row?.h||0);}
+    if(stack)for(const k in stack){
+      const row=stack[k];if(!row)continue;
+      size=Math.max(size,+row.diameter||0,+row.w||0,+row.h||0,polyRadius(row.poly)*2);
+    }
     return size;
   }
   function pathBox(item,points,margin,parent){
@@ -7519,6 +7570,14 @@ globalThis.WafflePolygonPour=(()=>{
         const p=pads[k],s=landExtent(p)*.75,px=(+p.x||0)*mx,py=+p.y||0;
         const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
         if(cx-s<x0)x0=cx-s;if(cy-s<y0)y0=cy-s;if(cx+s>x1)x1=cx+s;if(cy+s>y1)y1=cy+s;
+        const stack=p.padStack;
+        if(stack)for(const sk in stack){
+          const row=stack[sk];if(!row||(row.x==null&&row.y==null))continue;
+          const rx=(+(row.x??p.x)||0)*mx,ry=+(row.y??p.y)||0;
+          const rcx=ang?rx*cs-ry*sn+ix:rx+ix,rcy=ang?rx*sn+ry*cs+iy:ry+iy;
+          const rs=Math.max(+row.diameter||0,+row.w||0,+row.h||0,+p.w||0,+p.h||0,+p.diameter||0,polyRadius(row.poly??p.poly)*2)*.75;
+          if(rcx-rs<x0)x0=rcx-rs;if(rcy-rs<y0)y0=rcy-rs;if(rcx+rs>x1)x1=rcx+rs;if(rcy+rs>y1)y1=rcy+rs;
+        }
       }
       const shapes=fp?.shapes;
       if(shapes)for(let k=0,len=shapes.length;k<len;k++){
@@ -7544,8 +7603,16 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return x0===Infinity?[ix,iy,ix,iy]:[x0,y0,x1,y1];
     }
+    const ix=+i.x||0,iy=+i.y||0;
     const s=Math.max(landExtent(i),i.kind==="label"?(String(i.text||"").length+1)*(+i.size||1):0)*.75+.1;
-    return [(+i.x||0)-s,(+i.y||0)-s,(+i.x||0)+s,(+i.y||0)+s];
+    let x0=ix-s,y0=iy-s,x1=ix+s,y1=iy+s;
+    if(i.padStack)for(const sk in i.padStack){
+      const row=i.padStack[sk];if(!row||(row.x==null&&row.y==null))continue;
+      const rx=+(row.x??ix)||0,ry=+(row.y??iy)||0;
+      const rs=Math.max(+row.diameter||0,+row.w||0,+row.h||0,+i.w||0,+i.h||0,+i.diameter||0,polyRadius(row.poly??i.poly)*2)*.75+.1;
+      if(rx-rs<x0)x0=rx-rs;if(ry-rs<y0)y0=ry-rs;if(rx+rs>x1)x1=rx+rs;if(ry+rs>y1)y1=ry+rs;
+    }
+    return [x0,y0,x1,y1];
   }
   // The same with the plotted ink of the row's texts on copper, which can lie outside a box guessed from their length.
   function reachBox(i,doc,defs,options,memo){
@@ -8244,7 +8311,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(hasTrackBox){
       if(tx0===Infinity){ROW_OUT.b0=Infinity;ROW_OUT.b1=Infinity;ROW_OUT.b2=-Infinity;ROW_OUT.b3=-Infinity;}
       else{const m=(+i.width||0)/2;ROW_OUT.b0=tx0-m;ROW_OUT.b1=ty0-m;ROW_OUT.b2=tx1+m;ROW_OUT.b3=ty1+m;}
-    }else if((kind==="via"||kind==="pad")&&ptsOpt===undefined&&!i.backdrill&&!i.padStack){
+    }else if((kind==="via"||kind==="pad")&&ptsOpt===undefined&&!i.backdrill&&!i.padStack&&!i.poly){
       const s=Math.max(+i.w||0,+i.h||0,+i.diameter||0,+i.drill||0,+i.slotLength||0)*.75+.1,ix=+i.x||0,iy=+i.y||0;
       ROW_OUT.b0=ix-s;ROW_OUT.b1=iy-s;ROW_OUT.b2=ix+s;ROW_OUT.b3=iy+s;
     }else{const box=itemBox(i,defs,fp,np,ptsOpt);ROW_OUT.b0=box[0];ROW_OUT.b1=box[1];ROW_OUT.b2=box[2];ROW_OUT.b3=box[3];}

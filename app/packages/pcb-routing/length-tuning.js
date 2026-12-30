@@ -122,11 +122,12 @@ globalThis.WaffleLength = (() => {
   }
 
   // net -> {gap, profile} for every member of a differential pair with a gap or impedance profile to time it by.
-  function pairCoupling(board) {
+  function pairCoupling(board, project) {
     const R = globalThis.WaffleRules, out = new Map();
     if (!R?.diffPairs || !R?.resolver) return out;
+    const ro = project ? {project} : undefined;
     let pairs, resolve;
-    try { pairs = R.diffPairs(board); if (!pairs.length) return out; resolve = R.resolver(board); } catch { return out; }
+    try { pairs = R.diffPairs(board, ro); if (!pairs.length) return out; resolve = R.resolver(board, ro); } catch { return out; }
     for (const p of pairs) {
       let r = null; try { r = resolve("diffPairsRouting", {net: p.positive, pair: p.name}); } catch { r = null; }
       const gap = r?.gapPreferred > 0 ? r.gapPreferred : r?.gapMin > 0 ? r.gapMin : 0;
@@ -195,7 +196,7 @@ globalThis.WaffleLength = (() => {
     for (const [k, v] of z) sig += "," + k + ":" + v.toFixed(5);
     // Differential pair members are timed in odd mode: the pair's gap and impedance profile (Differential Pairs
     // Routing rule) by net; they enter the signature, so a gap edit re-times the pair.
-    const odd = pairCoupling(board);
+    const odd = pairCoupling(board, project);
     for (const [n, o] of odd) sig += "|" + n + ":" + o.gap + ":" + (o.profile || "");
     const out = {zOf, at, regions, factor, odd, viaFactor: Math.sqrt(DEFAULT_DK) / C0, thickness, source, sig};
     return globalThis.WaffleTiming?.wrapStack?.(board, defs, out, index, project) || out; // via delay model (timing-vision.js)
@@ -1157,13 +1158,13 @@ globalThis.WaffleLength = (() => {
       const [lo, hi] = span, net = s.net || "", id = parent?.id || s.id;
       const subject = subjectOf(layer === s.layer ? s : {...s, layer}, parent);
       if (s.kind === "circle") {
-        const rad = (+s.r || 0) + (+s.width || 0) / 2;
-        if (!(rad > 0)) return;
+        const r = +s.r || 0, hw = Math.max(0, (+s.width || 0) / 2);
+        if (!(r > 0) || (!s.fill && !(hw > 0))) return;
         const c = parent ? Waffle.world([+s.x || 0, +s.y || 0], parent) : [+s.x || 0, +s.y || 0];
-        if (s.fill || !(+s.r > (+s.width || 0) / 2)) {
-          capsule(net, id, -1, lo, hi, c[0], c[1], c[0], c[1], rad, subject);
+        if (s.fill || !(r > hw)) {
+          capsule(net, id, -1, lo, hi, c[0], c[1], c[0], c[1], r + hw, subject);
         } else {
-          const r = +s.r, hw = Math.max(0, (+s.width || 0) / 2), n = Math.max(12, Math.min(64, Math.ceil(2 * Math.PI * r / 0.25)));
+          const n = Math.max(12, Math.min(64, Math.ceil(2 * Math.PI * r / 0.25)));
           for (let k = 0; k < n; k++) {
             const a0 = 2 * Math.PI * k / n, a1 = 2 * Math.PI * (k + 1) / n;
             capsule(net, id, -1, lo, hi, c[0] + r * Math.cos(a0), c[1] + r * Math.sin(a0), c[0] + r * Math.cos(a1), c[1] + r * Math.sin(a1), hw, subject);
@@ -1176,7 +1177,7 @@ globalThis.WaffleLength = (() => {
       const pts = parent ? raw.map(p => Waffle.world(p, parent)) : raw;
       const r = Math.max(0, (+s.width || 0) / 2);
       if (s.fill && pts.length >= 3) {
-        polygon(net, id, lo, hi, pts, r, subject);
+        polygon(net, id, lo, hi, pts, s.strokeOutline ? r : 0, subject);
       } else if (r > 0) {
         if (pts.length === 1) capsule(net, id, -1, lo, hi, pts[0][0], pts[0][1], pts[0][0], pts[0][1], r, subject);
         else for (let k = 1; k < pts.length + (s.closed && pts.length > 2 ? 1 : 0); k++)
@@ -2377,19 +2378,19 @@ globalThis.WaffleLength = (() => {
     }
     return out.sort((x, y) => y.len - x.len);
   }
-  function pairChecker(board, index, c, mine, theirs, gap, both) {
+  function pairChecker(board, index, c, mine, theirs, gap, both, project) {
     const trim = (gap || 0.3) * 3, t = c.track, o = c.other;
     const skip = new Map([[t.id, new Set([c.k])]]), near = new Map([[t.id, new Map([[c.k - 1, [...t.points[c.k], trim]], [c.k + 1, [...t.points[c.k + 1], trim]]])]]);
     if (both) { skip.set(o.id, new Set([c.ok])); near.set(o.id, new Map([[c.ok - 1, [...o.points[c.ok], trim]], [c.ok + 1, [...o.points[c.ok + 1], trim]]])); }
-    return index.checker({net: mine, partner: theirs, pairGap: Math.max(0, c.gap - 1e-6), layer: t.layer, clearance: clearanceRule(board, mine, "", t.layer),
-      gap: gap ?? Math.max(2 * (t.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(board, mine, other, t.layer)});
+    return index.checker({net: mine, partner: theirs, pairGap: Math.max(0, c.gap - 1e-6), layer: t.layer, clearance: clearanceRule(board, mine, "", t.layer, project),
+      gap: gap ?? Math.max(2 * (t.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(board, mine, other, t.layer, project)});
   }
   // Lengthen both nets of a pair together on their longest coupled run.
   function tunePairNets(board, defs, index, P, N, need, opts = {}) {
     for (const c of coupledSegments(board, P, N, undefined, opts.kept)) {
       if (keepsLocked(c.other, opts.kept)) continue;
       if (c.len < 4 * ((c.track.width || 0.15) * 2 + c.gap + (opts.gap || 0.3))) continue;
-      const check = pairChecker(board, index, c, P, N, opts.gap, true);
+      const check = pairChecker(board, index, c, P, N, opts.gap, true, opts.project);
       const extra = typeof need === "function" ? need(c.track, c.other) : need;
       if (!(extra > 0)) continue;
       const a = c.track.points[c.k].slice(), b = c.track.points[c.k + 1].slice();
@@ -2410,7 +2411,7 @@ globalThis.WaffleLength = (() => {
   // Intra-pair skew: bumps on the shorter net, away from its partner.
   function skewNets(board, defs, index, shortNet, longNet, need, opts = {}) {
     for (const c of coupledSegments(board, shortNet, longNet, undefined, opts.kept)) {
-      const check = pairChecker(board, index, c, shortNet, longNet, opts.gap, false);
+      const check = pairChecker(board, index, c, shortNet, longNet, opts.gap, false, opts.project);
       const extra = typeof need === "function" ? need(c.track) : need;
       const a = c.track.points[c.k].slice(), b = c.track.points[c.k + 1].slice();
       const r = tuneSkew(segmentOf(c.track, c.k), c.side, {...opts, extra, pairGap: c.gap, clearanceFn: check});
@@ -2546,7 +2547,7 @@ globalThis.WaffleLength = (() => {
           const ux = (seg.b[0] - seg.a[0]) / L, uy = (seg.b[1] - seg.a[1]) / L, q = theirs.track.points[theirs.k];
           const partnerSide = Math.sign((q[0] - seg.a[0]) * -uy + (q[1] - seg.a[1]) * ux) || 1;
           const pairGap = Math.max(0, site.sep - ((t.width || 0.15) + (theirs.track.width || 0.15)) / 2);
-          const check = pairChecker(board, index, {track: t, k, other: theirs.track, ok: theirs.k, gap: pairGap}, lagNet, lead, o.gap, false);
+          const check = pairChecker(board, index, {track: t, k, other: theirs.track, ok: theirs.k, gap: pairGap}, lagNet, lead, o.gap, false, o.project);
           const r = tuneSkew(seg, partnerSide, {extra: Math.abs(err), pairGap, maxUncoupled: o.maxUncoupled, uncoupledUsed, clearanceFn: check, window: win, tolerance: Math.min(tol / 4, 0.01), rounding: o.rounding, corner: o.corner});
           if (!(r.added > 1e-6)) { report.unfixed++; break; }
           const pts = trackPlan(t, k, r.points).set.points;
@@ -2573,7 +2574,7 @@ globalThis.WaffleLength = (() => {
   function phaseSession(board, defs, o = {}) {
     const track0 = o.trackId ? trackById(board, o.trackId) : null, net = track0?.net || o.net;
     if (!net) throw Error("Choose a routed track of a differential pair.");
-    const pp = pairPartner(board, net);
+    const pp = pairPartner(board, net, o.project);
     if (!pp) throw Error("This net is not part of a differential pair.");
     const partner = pp.partner, layer = track0?.layer || o.layer || "Top";
     const pairTracks = (board.items || []).filter(i => i.kind === "track" && (i.net === net || i.net === partner) && i.points?.length > 1);
@@ -2590,7 +2591,7 @@ globalThis.WaffleLength = (() => {
     const orig = new Map(pairTracks.map(t => [t.id, t.points.map(p => [...p])]));
     const pr = pairRule(board, pp.name, layer, o.project);
     let last = null, cursor = o.at || track0?.points[0] || [0, 0];
-    const shadowOf = () => ({...board, items: pairTracks.map(t => ({...t,points:orig.get(t.id)}))});
+    const shadowOf = () => ({...board, rules: globalThis.WaffleRules?.effective?.(board, o.project) ?? board.rules, items: pairTracks.map(t => ({...t,points:orig.get(t.id)}))});
     const chain = chainsOf(shadowOf(),net,layer).sort((a,b)=>b.pts.length-a.pts.length)[0];
     function compute(p) {
       const shadow = shadowOf();
@@ -2606,7 +2607,7 @@ globalThis.WaffleLength = (() => {
         }
       }
       const [P, N] = net < partner ? [net, partner] : [partner, net];
-      const ph = phaseNets(shadow, defs, index, P, N, {tolerance, distance, upTo, only: net, maxUncoupled: pr?.maxUncoupled, rounding: params.rounding, corner: params.corner});
+      const ph = phaseNets(shadow, defs, index, P, N, {project: o.project, tolerance, distance, upTo, only: net, maxUncoupled: pr?.maxUncoupled, rounding: params.rounding, corner: params.corner});
       // Restore the shared index to the original geometry.
       for (const m of ph.modify) { const t = pairTracks.find(x => x.id === m.id); if (t) index.replace(t.id, t, orig.get(t.id)); }
       const preview = ph.modify.map(m => { const t = pairTracks.find(x => x.id === m.id); return {id: m.id, points: m.set.points, width: t.width, layer: t.layer, net: t.net}; });
@@ -2640,7 +2641,7 @@ globalThis.WaffleLength = (() => {
       properties() { return {style: "sawtooth", phase: true, distance, tolerance, target: 0, rounding: params.rounding, styles: [{value: "sawtooth", label: "Sawtooth (phase)"}], roundings: ROUNDINGS.map(v => ({value: String(v), label: v + " %"}))}; },
       overlay() { return last ? {preview: last.preview, gauge: last.gauge, window: last.window, sites: last.sites} : null; },
       commit() { if (!last) compute(cursor); invalidate(board, [net, partner]); return last.plan; },
-      copper: at => tunedCopper(at, net), cancel() { last = null; }
+      copper: at => tunedCopper(at, net, o.project), cancel() { last = null; }
     };
     compute(cursor);
     return session;
@@ -2659,12 +2660,12 @@ globalThis.WaffleLength = (() => {
   }
   // What a session's plan cuts and lays again (its copper(), on the board as it is now): the tracks and meanders of
   // its net, and of the pair's other net.
-  function tunedCopper(board, net) {
-    const other = pairPartner(board, net)?.partner;
+  function tunedCopper(board, net, project) {
+    const other = pairPartner(board, net, project)?.partner;
     return [...board.items.filter(i => i.kind === "track"), ...meanders(board)].filter(i => i.net === net || other && i.net === other);
   }
-  function pairPartner(board, net) {
-    for (const p of diffPairList(board)) {
+  function pairPartner(board, net, project) {
+    for (const p of diffPairList(board, project)) {
       if (p.positive === net) return {name: p.name, partner: p.negative};
       if (p.negative === net) return {name: p.name, partner: p.positive};
     }
@@ -2712,7 +2713,7 @@ globalThis.WaffleLength = (() => {
     const base = netLength(board, defs, net, o);
     let partner = stripped?.partnerTrack || null, pSeg = stripped?.pk ?? null, pairInfo = null;
     if (mode !== "single") {
-      pairInfo = pairPartner(board, net) || (editing?.partner ? {name: editing.partner, partner: editing.partner} : null);
+      pairInfo = pairPartner(board, net, o.project) || (editing?.partner ? {name: editing.partner, partner: editing.partner} : null);
       if (!pairInfo) throw Error("This net is not part of a differential pair.");
       if (!partner) {
         const pt = (board.items || []).filter(i => i.kind === "track" && i.net === pairInfo.partner && i.layer === track.layer);
@@ -2753,7 +2754,7 @@ globalThis.WaffleLength = (() => {
     const near = new Map([[track.id, new Map([[k - 1, [seg.a[0], seg.a[1], gapGuess * 3]], [k + 1, [seg.b[0], seg.b[1], gapGuess * 3]]])]]);
     if (partner) { const pa = partner.points[pSeg], pb = partner.points[pSeg + 1]; near.set(partner.id, new Map([[pSeg - 1, [pa[0], pa[1], gapGuess * 3]], [pSeg + 1, [pb[0], pb[1], gapGuess * 3]]])); }
     const pr = pairInfo ? pairRule(board, pairInfo.name, track.layer, o.project) : null;
-    const pairGapUsed = (pr || partner) ? measurePairGap(board, track, k, partner, null, pr) : undefined;
+    const pairGapUsed = (pr || partner) ? measurePairGap(board, track, k, partner, null, pr, o.project) : undefined;
     let checkedGap, check;
     const initWin = mapWindowOnto(editing?.source?.a, editing?.source?.b, editing?.source?.window, seg.a, seg.b);
     const rev0 = !!(initWin && editing?.params?.reverse);
@@ -2918,7 +2919,7 @@ globalThis.WaffleLength = (() => {
         }
         return out;
       },
-      copper: at => tunedCopper(at, net), cancel() { last = null; }
+      copper: at => tunedCopper(at, net, o.project), cancel() { last = null; }
     };
     compute(cursor);
     return session;
@@ -3101,7 +3102,7 @@ globalThis.WaffleLength = (() => {
         if (lastPlan.meanders?.set?.length) finalizeMeanderSigs(workBoard, defs, lastPlan.meanders.set);
         return lastPlan;
       },
-      copper: at => tunedCopper(at, def.net),
+      copper: at => tunedCopper(at, def.net, opts.project),
       cancel() { lastPlan = null; lastOverlay = null; lastResult = null; }
     };
   }
@@ -3185,7 +3186,7 @@ globalThis.WaffleLength = (() => {
       const names = new Set(members.filter(m => m.kind === "net").map(m => m.name)), found = [...(g.pairs || [])], seen = new Set(found.flatMap(p => [p.positive, p.negative]));
       for (const n of names) {
         if (seen.has(n)) continue;
-        const pp = pairOf.get(n) || (() => { const x = pairPartner(board, n); return x ? {name: x.name, positive: n, negative: x.partner} : null; })();
+        const pp = pairOf.get(n) || (() => { const x = pairPartner(board, n, opts.project); return x ? {name: x.name, positive: n, negative: x.partner} : null; })();
         if (pp && names.has(pp.positive) && names.has(pp.negative)) { found.push({name: pp.name, positive: pp.positive, negative: pp.negative}); seen.add(pp.positive); seen.add(pp.negative); }
       }
       out.push({key, kind: "custom", name: g.name, tolerance: g.tolerance ?? opts.tolerance ?? 0.254, withinPair: g.withinPair ?? found.length > 0, pairTolerance: g.pairTolerance ?? 0.127,
@@ -3290,9 +3291,9 @@ globalThis.WaffleLength = (() => {
     trackers.meanderRemove.clear(); for (const k of snap.meanderRemove) trackers.meanderRemove.add(k);
     invalidate(shadow, nets);
   }
-  function measurePairGap(board, track, k, partnerTrack, pk, pr) {
+  function measurePairGap(board, track, k, partnerTrack, pk, pr, project) {
     if (!track || (!partnerTrack && !pr)) return undefined;
-    if (pr === undefined) pr = pairRule(board, pairPartner(board, track.net)?.name || "", track.layer);
+    if (pr === undefined) pr = pairRule(board, pairPartner(board, track.net, project)?.name || "", track.layer, project);
     let measured = null;
     if (partnerTrack) {
       const a = track.points[k], b = track.points[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -3388,9 +3389,9 @@ globalThis.WaffleLength = (() => {
     const skip = new Map([[tr.id, new Set([k])]]);
     const near = new Map([[tr.id, new Map([[k - 1, [...seg.a, trim]], [k + 1, [...seg.b, trim]]])]]);
     const checker = (extra = {}) => index.checker({
-      net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
+      net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer, opts.project),
       gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near,
-      clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer), ...extra
+      clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer, opts.project), ...extra
     });
     const tuneBase = {...merged, ...(winOpt ? {window: winOpt} : {}), ...(opts.capCache ? {capCache: opts.capCache} : {}),
       tolerance: tol, extra: need, target: undefined, align: merged.align || (winOpt ? "start" : "center")};
@@ -3420,7 +3421,7 @@ globalThis.WaffleLength = (() => {
       const pSeg = segmentOf(pTr, pk);
       skip.set(pTr.id, new Set([pk]));
       near.set(pTr.id, new Map([[pk - 1, [...pSeg.a, trim]], [pk + 1, [...pSeg.b, trim]]]));
-      const pairGap = measurePairGap(shadow, tr, k, pTr, pk);
+      const pairGap = measurePairGap(shadow, tr, k, pTr, pk, undefined, opts.project);
       const check = checker({partner: def.partner, ...(pairGap != null ? {pairGap} : {})});
       const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...tuneBase, clearanceFn: check});
       if (!r.ok || (r.addedP + r.addedN) / 2 <= 1e-6) return {ok: false, added: 0, reason: r.reason || "No room to tune pair meander"};
@@ -3432,7 +3433,7 @@ globalThis.WaffleLength = (() => {
       const pTracks = (shadow.items || []).filter(i => i.kind === "track" && i.net === def.partner && i.layer === tr.layer && i.points?.length > 1);
       const mid = [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2];
       const pNs = nearestSegment(pTracks, mid);
-      const pairGap = pNs ? measurePairGap(shadow, tr, k, pNs.track, pNs.k) : undefined;
+      const pairGap = pNs ? measurePairGap(shadow, tr, k, pNs.track, pNs.k, undefined, opts.project) : undefined;
       const check = checker({partner: def.partner, ...(pairGap != null ? {pairGap} : {})});
       const fSeg = frame(seg.a, seg.b);
       const fallbackSide = pNs ? Math.sign((pNs.track.points[pNs.k][0] - seg.a[0]) * fSeg.vx + (pNs.track.points[pNs.k][1] - seg.a[1]) * fSeg.vy) || 1 : 1;
@@ -3537,8 +3538,8 @@ globalThis.WaffleLength = (() => {
         const groupTol = byDelay ? g.delayTolerance : g.tolerance, tol = Math.min(g.tolerance / 2, o.tolerance ?? 0.02);
         const startP = byDelay ? a.delay : a.length, startN = byDelay ? b.delay : b.length;
         let vp = startP, vn = startN, added = 0;
-        const want = byDelay ? g.targetDelay : clampRule(shadow, p.positive, g.target);
-        const pr = pairRule(shadow, p.name);
+        const want = byDelay ? g.targetDelay : clampRule(shadow, p.positive, g.target, o.project);
+        const pr = pairRule(shadow, p.name, undefined, o.project);
         const existingPair = free.filter(m => m.kind === "pair" && ((m.net === p.positive && m.partner === p.negative) || (m.net === p.negative && m.partner === p.positive)));
         const existingSkew = free.filter(m => m.kind === "skew" && (m.net === p.positive || m.net === p.negative));
         const pairNeedsRetune = (existingPair.length || existingSkew.length) &&
@@ -3582,7 +3583,7 @@ globalThis.WaffleLength = (() => {
         if (o.phase) {
           // Static phase matching: compensate skew near each bend that creates it.
           const po = typeof o.phase === "object" ? o.phase : {};
-          const ph = phaseNets(shadow, defs, index, p.positive, p.negative, {...po, kept, tolerance: po.tolerance ?? Math.min(g.pairTolerance / 2, 0.025), maxUncoupled: pr?.maxUncoupled, rounding: o.rounding});
+          const ph = phaseNets(shadow, defs, index, p.positive, p.negative, {...po, project: o.project, kept, tolerance: po.tolerance ?? Math.min(g.pairTolerance / 2, 0.025), maxUncoupled: pr?.maxUncoupled, rounding: o.rounding});
           for (const m of ph.modify) mergeMod(m);
           if (byDelay) {
             vp = netLength(shadow, defs, p.positive, o).delay;
@@ -3628,7 +3629,7 @@ globalThis.WaffleLength = (() => {
           failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."}); continue;
         }
         if (m.kind === "xsignal") for (const n of m.nets) done.add(n);
-        const netTarget = m.kind === "xsignal" ? (m.lengthTarget ?? g.target) : clampRule(shadow, net, m.lengthTarget ?? g.target);
+        const netTarget = m.kind === "xsignal" ? (m.lengthTarget ?? g.target) : clampRule(shadow, net, m.lengthTarget ?? g.target, o.project);
         const tolSingle = Math.min(g.tolerance / 2, o.tolerance ?? 0.02);
         let retunedAdded = 0, netSnap = null;
         if (existingSingle.length) {

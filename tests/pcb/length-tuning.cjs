@@ -1151,4 +1151,203 @@ test("obstacles() includes board copper graphics and footprint copper shapes (in
   assert.equal(chkBot(13.5, 0, 14.5, 0, .1), true, "unmirrored ghost at x=14 is clear on Bottom");
 });
 
+test("addGraphic skips unfilled zero-width circles, r<=0 circles, and only strokes filled polygons with strokeOutline", () => {
+  const b = board([
+    // Unfilled zero-width circle (no copper ink)
+    {id: "cZeroW", kind: "graphic", layer: "Top", net: "GND", fill: false, x: 5, y: 0, r: 2, width: 0},
+    // r <= 0 circles (no copper ink even with width or fill)
+    {id: "cZeroR", kind: "graphic", layer: "Top", net: "GND", fill: false, x: 15, y: 0, r: 0, width: .6},
+    {id: "cNegR", kind: "graphic", layer: "Top", net: "GND", fill: true, x: 25, y: 0, r: -1, width: .6},
+    // Filled polygon WITHOUT strokeOutline: width=2 must NOT inflate clearance by +1.0 mm
+    {id: "pNoStroke", kind: "graphic", layer: "Top", net: "GND", fill: true, closed: true, width: 2.0, points: [[35, 1], [45, 1], [45, 4], [35, 4]]},
+    // Filled polygon WITH strokeOutline: width=2 DOES inflate by +1.0 mm
+    {id: "pStroke", kind: "graphic", layer: "Top", net: "GND", fill: true, strokeOutline: true, closed: true, width: 2.0, points: [[55, 1], [65, 1], [65, 4], [55, 4]]}
+  ]);
+  const chk = L.obstacles(b, defs, {}).checker({net: "S", layer: "Top", clearance: .2, gap: .2});
+  assert.equal(chk(4, 0, 6, 0, .1), true, "unfilled width=0 circle creates no phantom obstacle");
+  assert.equal(chk(14, 0, 16, 0, .1), true, "r=0 circle creates no phantom obstacle");
+  assert.equal(chk(24, 0, 26, 0, .1), true, "r<0 circle creates no phantom obstacle");
+  // At y = 0.5: distance to polygon edge y=1 is 0.5; track hw=0.1 + clearance=0.2 = 0.3 < 0.5 -> clear without strokeOutline, blocked with strokeOutline (+1.0)!
+  assert.equal(chk(36, 0.5, 44, 0.5, .1), true, "filled polygon without strokeOutline does not inflate by width/2");
+  assert.equal(chk(56, 0.5, 64, 0.5, .1), false, "filled polygon with strokeOutline=true inflates by width/2");
+});
+
+test("Format-2 project.rules forwarded through pairPartner, pairChecker, phaseSession, autoTune, retune, pairCoupling, and MCP length_tune", () => {
+  const d = .35;
+  // Custom diff-pair names (SIG_ALPHA / SIG_BETA) that do NOT match _P/_N heuristic!
+  const makeF2PairBoard = (aggrY = 2.2) => {
+    const b = board([
+      part("U1", "pad1", 0, 0, {"1": "SIG_ALPHA"}), part("U2", "pad1", 25, 0, {"1": "SIG_ALPHA"}),
+      part("U3", "pad1", 0, d, {"1": "SIG_BETA"}), part("U4", "pad1", 25, d, {"1": "SIG_BETA"}),
+      track("SIG_ALPHA", "Top", [[0, 0], [25, 0]], .2),
+      track("SIG_BETA", "Top", [[0, d], [25, d]], .2),
+      part("R1", "pad1", 0, 20, {"1": "REF"}), part("R2", "pad1", 33, 20, {"1": "REF"}),
+      track("REF", "Top", [[0, 20], [33, 20]], .2),
+      track("AGGR", "Top", [[2, d + aggrY], [23, d + aggrY]], .2),
+      track("AGGR", "Top", [[2, -aggrY], [23, -aggrY]], .2)
+    ]);
+    delete b.rules;
+    b.id = "f2-pair-board";
+    b.lengthTuning = {version: 1, groups: [{name: "F2G", members: ["SIG_ALPHA", "SIG_BETA", "REF"], tolerance: .1, pairTolerance: .02}], targets: {}};
+    const rawProj = {
+      format: "atrium", version: 1, id: "f2-pair-proj", name: "F2Pair", documents: [b], library: [...defs.values()]
+    };
+    WaffleRules.store(b, rawProj, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_CUSTOM", positive: "SIG_ALPHA", negative: "SIG_BETA"}],
+      list: [
+        {id: "clr-f2", type: "clearance", name: "WideF2", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}},
+        {id: "dp-f2", type: "diffPairsRouting", name: "DPF2", enabled: true, priority: 1, gapPreferred: .15, gapMin: .15, widthPreferred: .2, maxUncoupled: 2.0, scope: {kind: "diffpair", value: "DP_CUSTOM"}},
+        {id: "len-f2", type: "length", name: "LenF2", enabled: true, priority: 1, min: 20, max: 27, scope: {kind: "net", value: "SIG_ALPHA"}}
+      ]
+    });
+    // Round-trip through JSON so WaffleSignals.projectOf(b) is null (tests true explicit project forwarding).
+    const project = JSON.parse(JSON.stringify(rawProj));
+    return {b: project.documents[0], project};
+  };
+
+  // 1. pairPartner with project finds Format-2 custom diff pair
+  {
+    const {b, project} = makeF2PairBoard();
+    assert.equal(L.pairPartner(b, "SIG_ALPHA"), null, "without project, Format-2 custom diff pair is unseen");
+    assert.deepEqual(L.pairPartner(b, "SIG_ALPHA", project), {name: "DP_CUSTOM", partner: "SIG_BETA"}, "with project, pairPartner finds Format-2 custom diff pair");
+  }
+
+  // 2. pairCoupling / stackInfo uses Format-2 project diff pair gap for odd-mode delay
+  {
+    const {b, project} = makeF2PairBoard();
+    b.stackup = {layers: [
+      {key: "Top", type: "Signal", thickness: .035},
+      {key: "Core", type: "Dielectric", thickness: .2, er: 4.2},
+      {key: "Bottom", type: "Plane", thickness: .035}
+    ]};
+    const dNoProj = L.netLength(b, defs, "SIG_ALPHA", {}).delay;
+    const dWithProj = L.netLength(b, defs, "SIG_ALPHA", {project}).delay;
+    assert.ok(dNoProj > 0 && dWithProj > 0 && Math.abs(dWithProj - dNoProj) > 1e-4,
+      `odd-mode pairCoupling with Format-2 project should alter delay (noProj=${dNoProj}, withProj=${dWithProj})`);
+  }
+
+  // 3. autoTune forwards project to clampRule (max 27 instead of 33) and pairChecker (1.5 mm clearance)
+  {
+    const {b, project} = makeF2PairBoard(2.7);
+    const res = L.autoTune(b, defs, {project, keys: ["group:F2G"], style: "mitered", amplitude: 1.8, maxAmplitude: 2.0, gap: .3});
+    L.applyPlan(b, res.plan);
+    const trA = b.items.find(i => i.kind === "track" && i.net === "SIG_ALPHA");
+    const trB = b.items.find(i => i.kind === "track" && i.net === "SIG_BETA");
+    // AGGR at -2.7 and d+2.7=3.05 with hw=0.1, track hw=0.1, clr=1.5 -> max |y| on lower side <= 1.0, upper <= d+1.0
+    const minY = Math.min(...trA.points.map(p => p[1]), ...trB.points.map(p => p[1]));
+    const maxY = Math.max(...trA.points.map(p => p[1]), ...trB.points.map(p => p[1]));
+    assert.ok(trA.points.length > 2 && trB.points.length > 2, "pair autoTune actually inserted meander legs");
+    assert.ok(minY >= -1.0 - 1e-3 && maxY <= d + 1.0 + 1e-3, `pair autoTune honours 1.5mm Format-2 clearance (minY=${minY.toFixed(3)}, maxY=${maxY.toFixed(3)})`);
+    // Also test clampRule with plenty of room (aggrY = 10): pair target 33 must clamp to lengthRule max=27
+    const {b: bClamp, project: pClamp} = makeF2PairBoard(10);
+    const rClamp = L.autoTune(bClamp, defs, {project: pClamp, keys: ["group:F2G"], style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
+    L.applyPlan(bClamp, rClamp.plan);
+    const lenA = L.netLength(bClamp, defs, "SIG_ALPHA", {project: pClamp}).length;
+    assert.ok(lenA <= 27.15 && lenA >= 26.85, `autoTune clamps pair target to Format-2 lengthRule max=27 (got ${lenA.toFixed(3)})`);
+  }
+
+  // 4. phaseSession finds Format-2 custom diff pair and enforces 1.5mm Format-2 clearance
+  {
+    const c = [[0, 0], [15, 0], [15, 15], [30, 15]], dp = .4;
+    const Ppts = L.offset(c, dp / 2), Npts = L.offset(c, -dp / 2);
+    const b = board([
+      part("A", "pad1", Ppts[0][0], Ppts[0][1], {"1": "PH_ALPHA"}), part("B", "pad1", Ppts.at(-1)[0], Ppts.at(-1)[1], {"1": "PH_ALPHA"}),
+      part("C", "pad1", Npts[0][0], Npts[0][1], {"1": "PH_BETA"}), part("D", "pad1", Npts.at(-1)[0], Npts.at(-1)[1], {"1": "PH_BETA"}),
+      track("PH_ALPHA", "Top", Ppts, .2), track("PH_BETA", "Top", Npts, .2),
+      // Aggressor running 1.9mm outside PH_ALPHA along first segment -> with 1.5mm Format-2 clearance, only 0.2mm room (blocks large bump)
+      track("AGGR", "Top", [[1, -1.9], [14, -1.9]], .2),
+      track("AGGR", "Top", [[1, 2.3], [14, 2.3]], .2)
+    ]);
+    delete b.rules;
+    b.id = "f2-phase-board";
+    const rawProj = {
+      format: "atrium", version: 1, id: "f2-phase-proj", name: "F2Phase", documents: [b], library: [...defs.values()]
+    };
+    WaffleRules.store(b, rawProj, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_PH", positive: "PH_ALPHA", negative: "PH_BETA"}],
+      list: [{id: "clr-ph", type: "clearance", name: "WidePH", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}}]
+    });
+    const project = JSON.parse(JSON.stringify(rawProj)), bp = project.documents[0];
+    const tAlpha = bp.items.find(i => i.kind === "track" && i.net === "PH_ALPHA");
+    const sess = L.begin(bp, defs, {trackId: tAlpha.id, at: [14, 0], phase: true, project, tolerance: .05, distance: 5});
+    const out = sess.move([28, 15]);
+    for (const pr of out.preview || []) {
+      const firstSegPts = pr.points.filter(p => p[0] < 14);
+      const minY = Math.min(...firstSegPts.map(p => p[1]));
+      const maxY = Math.max(...firstSegPts.map(p => p[1]));
+      assert.ok(minY >= -0.2 - 1e-3 && maxY <= 0.6 + 1e-3, `phaseSession must respect Format-2 1.5mm clearance (minY=${minY.toFixed(3)}, maxY=${maxY.toFixed(3)})`);
+    }
+  }
+
+  // 5. retune forwards project clearance through retuneOneOnShadow
+  {
+    const b = board([
+      part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 25, 0, {"1": "S"}),
+      track("S", "Top", [[0, 0], [25, 0]], .2),
+      track("AGGR", "Top", [[2, 2.2], [23, 2.2]], .2),
+      track("AGGR", "Top", [[2, -2.2], [23, -2.2]], .2)
+    ]);
+    delete b.rules;
+    b.id = "f2-retune-board";
+    const s = L.begin(b, defs, {net: "S", at: [2, 0], target: 28, style: "accordion", amplitude: 1.0, gap: .3});
+    s.move([22, 1]);
+    const p0 = s.commit();
+    L.applyPlan(b, p0);
+    const mid = b.lengthTuning.meanders[0].id;
+    const project = {
+      format: "atrium", version: 1, id: "f2-retune-proj", name: "F2Retune", documents: [b], library: [...defs.values()],
+      rules: {version: 3, units: "mm", list: [{id: "clr-r", type: "clearance", name: "WideR", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}}]}
+    };
+    const rr = L.retune(b, defs, [mid], {project, amplitude: 1.8, maxAmplitude: 1.8, bestEffort: true});
+    L.applyPlan(b, rr);
+    const tr = b.items.find(i => i.kind === "track" && i.net === "S");
+    const maxY = Math.max(...tr.points.map(p => Math.abs(p[1])));
+    assert.ok(tr.points.length > 2, "retune kept meander geometry while clamping to clearance");
+    assert.ok(maxY <= 0.5 + 1e-3, `retune must respect Format-2 1.5mm clearance (got max |y|=${maxY.toFixed(4)}, limit 0.5)`);
+  }
+
+  // 6. MCP commands-headless length_tune forwards project: p
+  {
+    const {appFile} = require("../support/app-source-paths.cjs");
+    const savedContract = globalThis.WaffleLegacyCommandContract;
+    if (!globalThis.WaffleLegacyCommandContract) {
+      try { require(appFile("legacy-command-contract.js")); } catch {}
+      if (!globalThis.WaffleLegacyCommandContract) globalThis.WaffleLegacyCommandContract = {read: []};
+    }
+    try {
+      require(appFile("pcb-edit.js"));
+      require(appFile("proposal.js"));
+      require(appFile("commit.js"));
+      require(appFile("headless-keeper.js"));
+      require(appFile("commands-headless.js"));
+      const H = require("../support/command-host.cjs");
+      const b = board([
+        part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 25, 0, {"1": "S"}),
+        track("S", "Top", [[0, 0], [25, 0]], .2),
+        part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 33, 20, {"1": "REF"}),
+        track("REF", "Top", [[0, 20], [33, 20]], .2),
+        track("AGGR", "Top", [[2, 2.2], [23, 2.2]], .2),
+        track("AGGR", "Top", [[2, -2.2], [23, -2.2]], .2)
+      ]);
+      delete b.rules;
+      b.id = "f2-mcp-board";
+      b.lengthTuning = {version: 1, groups: [{name: "F2M", members: ["S", "REF"], tolerance: .1}], targets: {}};
+      const proj = {
+        format: "atrium", version: 1, id: "f2-mcp-proj", name: "F2MCP", documents: [b], library: [...defs.values()],
+        rules: {version: 3, units: "mm", list: [{id: "clr-mcp", type: "clearance", name: "WideMCP", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}}]}
+      };
+      H.run(proj, "length_tune", {document_id: "f2-mcp-board"});
+      const tr = b.items.find(i => i.kind === "track" && i.net === "S");
+      const maxY = Math.max(...tr.points.map(p => Math.abs(p[1])));
+      assert.ok(tr.points.length > 2, "MCP length_tune actually inserted meander legs");
+      assert.ok(maxY <= 0.5 + 1e-3, `MCP length_tune must forward project and respect 1.5mm Format-2 clearance (got max |y|=${maxY.toFixed(4)}, limit 0.5)`);
+    } finally {
+      if (savedContract === undefined) delete globalThis.WaffleLegacyCommandContract;
+      else globalThis.WaffleLegacyCommandContract = savedContract;
+    }
+  }
+});
+
 console.log("PASS " + passed + " length-tuning tests");

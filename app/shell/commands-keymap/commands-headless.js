@@ -963,7 +963,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     length_tune: {run(p, a) {
       const L = need("WaffleLength", "packages/pcb-routing/length-tuning.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
-      const o = {};
+      const o = {project: p};
       if (a.groups) o.keys = a.groups;
       if (a.phase) o.phase = {tolerance: a.tolerance ?? .025, distance: a.distance ?? 5};
       if (a.rounding != null) o.rounding = a.rounding;

@@ -228,4 +228,67 @@ test("mirrored parts pour, clear, bound and invalidate at mirrored coordinates",
     assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} pour must become stale when item.mirror toggles`);
   }
 });
+
+test("itemBox covers mirrored offset padStack and custom polygon pads, and mirror:false matches mirror:undefined", () => {
+  // 1. Format-2 saved-signature compat: mirror: undefined and mirror: false produce identical signatures
+  const fpCompat = {name: "CompatFP", pads: [pad("1", 2, 0)], shapes: [region(rect(3, -1, 5, 1))]};
+  const projC = Waffle.project("MirrorCompat"), docC = projC.documents.find(d => d.kind === "pcb");
+  projC.library.push({id: "cfp", name: "cfp", footprint: Waffle.clone(fpCompat)});
+  docC.outline = rect(0, 0, 40, 40);
+  docC.items = [
+    Object.assign(P.make(rect(1, 1, 39, 39), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+    {id: "part", kind: "part", def: "cfp", ref: "U1", value: "", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {1: "A"}}
+  ];
+  WaffleSignals.attach(projC);
+  const defsC = new Map(projC.library.map(d => [d.id, d]));
+  fill({project: projC, doc: docC, defs: defsC});
+  const sigUndef = WafflePCBPours.signature(docC, defsC, projC);
+  docC.items[1].mirror = false;
+  assert.equal(WafflePCBPours.signature(docC, defsC, projC), sigUndef, "mirror:false must match mirror:undefined in WafflePCBPours.signature");
+  assert.deepEqual(P.stale(docC, defsC, {project: projC}), [], "mirror:false must not falsely mark saved board stale");
+  docC.items[1].mirror = true;
+  assert.notEqual(WafflePCBPours.signature(docC, defsC, projC), sigUndef, "mirror:true must differ from mirror:false");
+  assert.deepEqual(P.stale(docC, defsC, {project: projC}), ["pour"], "mirror:true must invalidate pour");
+
+  // 2. itemBox covers mirrored padStack[k].x/y offsets & p.poly / row.poly vertices and invalidates adjacent pours
+  const fpOff = {
+    name: "OffsetPadFP",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Multi", drill: .4,
+        stackMode: "full", padStack: {Top: {x: 8, y: 0, w: 1.5, h: 1.5, shape: "rect"}, Bottom: {x: 0, y: 0, w: 1, h: 1, shape: "rect"}}},
+      {number: "2", x: 0, y: 0, w: 1, h: 1, shape: "custom", layer: "Top", poly: [[4, -1], [7, -1], [7, 1], [4, 1]]}
+    ],
+    shapes: []
+  };
+  for (const angle of [0, 90]) {
+    const project = Waffle.project("OffsetBox"), doc = project.documents.find(d => d.kind === "pcb");
+    project.library.push({id: "off", name: "off", footprint: Waffle.clone(fpOff)});
+    doc.outline = rect(0, 0, 50, 50);
+    // Place pour ONLY over the mirrored offset padStack location (near world([8,0], mirrored part))
+    const partRef = {id: "part", kind: "part", def: "off", ref: "U1", value: "", x: 25, y: 25, angle, layer: "Top", mirror: true, pinNets: {1: "A", 2: "A"}};
+    const mStack = Waffle.world([8, 0], partRef), mPoly = Waffle.world([7, 0], partRef);
+    doc.items = [
+      Object.assign(P.make(rect(mStack[0] - 2, mStack[1] - 2, mStack[0] + 2, mStack[1] + 2), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      partRef
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const box = I.itemBox(partRef, defs);
+    for (const pt of [mStack, mPoly]) {
+      assert.ok(pt[0] >= box[0] - 1e-6 && pt[0] <= box[2] + 1e-6 && pt[1] >= box[1] - 1e-6 && pt[1] <= box[3] + 1e-6,
+        `angle=${angle} itemBox ${JSON.stringify(box)} must contain mirrored offset point ${JSON.stringify(pt)}`);
+    }
+    fill({project, doc, defs});
+    assert.ok(P.affected(doc, ["part"], defs, {project}).includes("pour"), `angle=${angle} affected() must include pour over mirrored offset padStack`);
+    partRef.mirror = false;
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} toggling mirror must stale pour over mirrored offset padStack`);
+  }
+
+  // 3. Standalone pad with custom poly and offset padStack
+  const lonePad = {id: "lp", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top",
+    poly: [[5, -1], [8, -1], [8, 1], [5, 1]],
+    padStack: {Top: {x: 22, y: 10, w: 2, h: 2, shape: "rect"}}};
+  const lBox = I.itemBox(lonePad, new Map());
+  assert.ok(lBox[0] <= 2 && lBox[2] >= 23, `standalone pad itemBox ${JSON.stringify(lBox)} must cover custom poly and offset padStack`);
+});
 console.log(passed + " pour-footprint-copper tests passed");
