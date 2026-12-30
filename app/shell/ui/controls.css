@@ -170,6 +170,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-severity-cell:hover {outline:1px solid var(--focus)}
 .ui-severity-swatch {width:12px;height:12px}
 .ui-compact-field {--ui-field-box:var(--ctl-h-sm);--field-text-lift:var(--field-text-lift-sm);height:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);line-height:normal;padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
+.ui-compact-field.ui-field {--field-text-lift:inherit} /* its text is 12 px */
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
@@ -290,7 +291,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 :where(.ui-field-row) {display:grid;gap:var(--s-4)}
 /* A caption stacked over its field is a whole number of pixels tall, so the field below starts on a whole pixel. */
-:where(.ui-field-row) > :where(span:first-child) {line-height:round(var(--lh) * 1em,1px)}
+:where(.ui-field-row) > :where(span:first-child) {line-height:round(var(--lh) * 1em,1px);min-block-size:1lh}
 /* Field text alignment (docs/design-system.md). A caption beside its field is centred on the field's box, and a
    wrapped caption is centred as one block. Beside a textarea or a list box the caption keeps to the first text
    line. Two-column grids and flex rows share this rule without changing their spacing.
@@ -338,7 +339,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   ) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
   /* A narrow Preferences window stacks each caption above its control (shell/prefs-theme-i18n/prefs.css), where it keeps its line. */
   @container not (max-width:620px) {
-    :where(.prf-row:not(.prf-check,.prf-link,:has(> .prf-help)) > .prf-label) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+    :where(.prf-row:not(.prf-check,.prf-link,:has(> .prf-help)) > .prf-label) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2);min-block-size:1lh}
   }
   /* Centre button, segment and tab labels optically on their cap height so controls sit on the same line as adjacent text. */
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
