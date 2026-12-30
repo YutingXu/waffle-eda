@@ -72,6 +72,7 @@ for (const f of [...pref(U, "navigation/crossprobe.js", "workbench/windowed-tabl
     "pcb-editing/board-shape-ui.js", "translator-worker/board-shape-sources.js", "pcb-editing/board-shape.js", "pcb-editing/pcb-text.js", "pcb-editing/pcb-text-rich.js",
     "schematic-authoring/sch-object-tools.js")]) assert.ok(allFiles.includes(f) && !eager.includes(f), f);
 assert.ok(!/[^.?\w]WaffleDesignReview\.connectivity\}/.test(read(U + "workbench/editor.js").replace(/globalThis\.WaffleDesignReview&&\{open:WaffleDesignReview\.connectivity\}/, "")));
+assert.ok(!/(?<![.\w])WaffleWireEdit\./.test(read(U + "workbench/editor.js")), "editor.js must guard every WaffleWireEdit dereference before lazy load");
 const pcbText = P + "pcb-editing/pcb-text.js";
 for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eager, S + "geometry-graphics/path-record.js", U + "canvas-host/canvas.js"],
   [eager, S + "geometry-graphics/geometry.js", K + "model/spatial.js"], [L.files("WaffleHistoryView"), commitGraph, P + "history-diff-merge/history-view.js"],

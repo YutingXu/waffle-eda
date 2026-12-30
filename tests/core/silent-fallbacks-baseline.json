@@ -556,7 +556,7 @@
   "shell/extension-host/extension-palette.js|.catch": 1,
   "shell/extension-host/extension-palette.js|dependency": 3,
   "shell/extension-host/extension-registry.js|catch": 3,
-  "shell/extension-host/extensions.js|.catch": 20,
+  "shell/extension-host/extensions.js|.catch": 19,
   "shell/extension-host/extensions.js|catch": 36,
   "shell/loader-workers/design-worker-client.js|.catch": 2,
   "shell/loader-workers/design-worker-client.js|catch": 2,

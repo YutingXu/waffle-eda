@@ -246,6 +246,7 @@ globalThis.WaffleSearchIndex = (() => {
       const keep = recs.filter(Boolean);
       recs.length = 0; byKey.clear(); tokId.clear(); tokStr.length = 0; tokPost.length = 0; libraryPost.length = 0; tokMask.length = 0;
       byFirst.clear(); byLen.length = 0; labels.clear(); byKind.clear(); smallIds.clear(); live = 0; dead = 0;
+      preparedLibrary = wideLibrary = null; libraryVersion++; labelMasks.fill(0); cache.clear();
       for (const r of keep) put(r);
     }
     // Replace a whole small source (commands, files, settings…) by key; unchanged entries stay.

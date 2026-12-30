@@ -670,7 +670,11 @@ globalThis.WaffleAPI = (() => {
       if (!S.host.runAction) throw Error("Editor commands are unavailable in headless mode.");
       S.host.runAction(name, ...args); return true;
     }
-    const c = S.registry.commands.get(id); if (c?.handler) return c.handler(...args);
+    const c = S.registry.commands.get(id);
+    if (c?.handler) {
+      if (c.owner && c.owner !== S.ext.id && !S.options.trusted) throw Error("Extensions can only run their own commands (" + id + " belongs to " + c.owner + ").");
+      return c.handler(...args);
+    }
     if (S.options.dispatch) return S.options.dispatch(id, args);
     throw Error("Unknown command " + id + ".");
   }

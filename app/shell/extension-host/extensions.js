@@ -954,18 +954,14 @@ globalThis.WaffleExtensions = (() => {
       registry, ui: uiFor(), localCommands: new Map(),
       storage: e ? storageOf(e) : extra.storage,
       settings: () => (e ? settingsOf(e) : {}),
-      dispatch: (cmd, args) => {
-        const owner = registry?.commands.get(String(cmd))?.owner ?? activationOwner(cmd)?.id;
-        if (typeof cmd === "string" && !cmd.startsWith("waffle.") && !cmd.startsWith("atrium.") && owner !== id) throw Error("Extensions can only run their own commands (" + cmd + " belongs to " + (owner || "no extension") + ").");
-        return execute(cmd, ...args);
-      },
+      dispatch: (cmd, args) => executeFrom(exts.get(id) ?? {id, perms: permissions}, cmd, args),
       subscribe: name => subscribe(id, name),
       approve: e ? info => approve(e, info) : undefined,
       assets: e ? path => readAsset(e, path) : undefined,
       external: e ? externalFor(e) : undefined,
       engines: page ? (method, input, signal) => runEngine(id, method, input, signal) : undefined,
       job: e ? (name, args) => runJob(e, name, args) : undefined,
-      alive: () => contexts.get(id)?.core === core && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
+      alive: () => (extra.press || contexts.get(id)?.core === core) && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
       commandCurrent: extra.current,
       press: extra.press, leaving: () => !!e?.leaving,
       target: writeTarget, editEpoch: () => e?.editEpoch || 0,
@@ -1539,10 +1535,37 @@ globalThis.WaffleExtensions = (() => {
     }
     return declared;
   }
-  async function execute(id, ...args) {
-    if (typeof id !== "string") throw Error("Command id expected.");
-    // Commands reachable from extension-described UI: only built-in view commands.
-    if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}, {press: true}).call("commands.execute", [id, args], false);
+  const isBuiltinCommand = id => typeof id === "string" && (id.startsWith("waffle.") || id.startsWith("atrium."));
+  function commandOwner(id) {
+    return registry?.commands.get(id)?.owner ?? activationOwner(id)?.id ?? null;
+  }
+  // One central permission and ownership guard for every command dispatch path triggered by an extension
+  // (api.commands.execute, declarative panels, status bar, menus, activeBar, and keybindings).
+  function authorizeCommand(caller, id) {
+    if (typeof id !== "string" || !id) throw Error("Command id expected.");
+    if (!caller) {
+      if (isBuiltinCommand(id)) throw Error(id + " requires an authorized caller with ui:command.");
+      return null;
+    }
+    const e = exts.get(caller.id);
+    if (e ? caller.origin != null && e !== caller : !caller.perms) throw Error("Unknown extension " + caller.id + ".");
+    const perms = e ? e.perms : caller.perms;
+    if (e && (!e.enabled || e.status === "blocked" || safeMode())) throw Error((e.manifest?.name || e.id) + " is not available.");
+    if (perms?.["ui:command"] !== true) throw Error(caller.id + " needs the ui:command permission to run " + id + ".");
+    if (isBuiltinCommand(id)) return e || caller;
+    const owner = commandOwner(id);
+    if (owner !== caller.id) throw Error("Extensions can only run their own commands (" + id + " belongs to " + (owner || "no extension") + ").");
+    return e || caller;
+  }
+  function checkContributionOwner(e, cmd) {
+    if (!cmd || isBuiltinCommand(cmd)) return null;
+    const owner = commandOwner(cmd);
+    return owner && owner !== e.id ? "Extensions can only run their own commands (" + cmd + " belongs to " + owner + ")." : null;
+  }
+  async function executeFrom(caller, id, args = []) {
+    const actor = authorizeCommand(caller, id);
+    // Commands reachable from extension-described UI: only built-in view commands, using the caller's live permissions.
+    if (isBuiltinCommand(id)) return makeCore(actor.id, actor.perms, {press: true}).call("commands.execute", [id, args], false);
     const current = projectGuard(), documentId = host.documentId(), focusMoved = nav()?.watchFocus?.();
     const check = () => {
       if (!current() || host.documentId() !== documentId) throw Error("The project or document changed while opening the command.");
@@ -1551,6 +1574,8 @@ globalThis.WaffleExtensions = (() => {
     if (!c) {
       const owner = activationOwner(id);
       if (!owner) throw Error("Unknown command " + id + ".");
+      if (owner.status !== "blocked" && grantOf(owner)?.acknowledged && !widgetCommand(owner.manifest.contributes, id) && owner.perms["ui:command"] !== true)
+        throw Error(owner.id + " needs the ui:command permission to run " + id + ".");
       await activate(owner.id, "onCommand:" + id);
       check();
       c = registry.commands.get(id);
@@ -1559,10 +1584,14 @@ globalThis.WaffleExtensions = (() => {
     if (c.when && !when(c.when)) { host?.info?.(c.title + " is not available here."); return undefined; }
     // Old scripts and the extension manager use the same editor view as Tools and Panels.
     if (c.owner === "waffle.calculators" && (id === "calculators.show" || id === "calculators.compute" && !args.length)) {
+      const calc = exts.get(c.owner);
+      if (calc && calc.perms["ui:command"] !== true) throw Error(calc.id + " needs the ui:command permission to run " + id + ".");
       if (globalThis.WaffleLazy) { (await WaffleLazy.need("WaffleCalc")).open(); return true; }
       return host?.runAction?.("calculators");
     }
     const e = exts.get(c.owner);
+    if (e && !widgetCommand(e.manifest.contributes, id) && e.perms["ui:command"] !== true)
+      throw Error(e.id + " needs the ui:command permission to run " + id + ".");
     if (e && notebookCommand(e.manifest.contributes,id)) {
       await admitNotebook(e);
       check();
@@ -1573,20 +1602,30 @@ globalThis.WaffleExtensions = (() => {
     if (e.activation) { await e.activation; check(); }
     await activate(e.id, "onCommand:" + id);
     check();
+    if (!widgetCommand(e.manifest.contributes, id) && e.perms["ui:command"] !== true)
+      throw Error(e.id + " needs the ui:command permission to run " + id + ".");
     const ctx = contexts.get(e.id);
     e.focusMoved = focusMoved;
     try { return await request(ctx.pool, {t: "invoke", ext: e.id, command: id, args}, timeoutOf(e), e.id); }
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
-  // What a person starts: a panel's button, or a command without a key map row. (A detached window hands
+  const execute = (id, ...args) => executeFrom(null, id, args);
+  // What a person starts from an extension's UI or key map row. (A detached window hands
   // a bundled one about the whole project over. An installed extension may give its own command such a name.)
   const bundled = id => exts.get(registry.commands.get(id)?.owner)?.origin === "builtin";
-  const run = (id, ...args) => bundled(id) && host?.handOver?.(id, args.length ? args : undefined, () => run(id, ...args)) || execute(id, ...args).catch(() => {});
+  function runFrom(e, id, ...args) {
+    try { authorizeCommand(e, id); }
+    catch (err) { if (e) log(e, "error", id + ": " + err.message); host?.info?.(err.message); return Promise.resolve(); }
+    return bundled(id) && host?.handOver?.(id, args.length ? args : undefined, () => runFrom(e, id, ...args)) ||
+      executeFrom(e, id, args).catch(err => { if (!e?.errors.at(-1)?.startsWith(id + ": ")) { if (e) log(e, "error", id + ": " + err.message); host?.info?.(err.message); } });
+  }
   // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
-  function press(id, args = []) {
+  function pressFrom(e, id, args = []) {
+    try { authorizeCommand(e, id); }
+    catch (err) { if (e) log(e, "error", id + ": " + err.message); host?.info?.(err.message); return; }
     const {keyed} = registry.commands.get(id) || {};
-    if (keyed) nav().executeKey(keyed, args.length ? args : undefined); else run(id, ...args);
+    if (keyed) nav().executeKey(keyed, args.length ? args : undefined); else runFrom(e, id, ...args);
   }
 
   // Ordinary extension packages never request the notebook worker bridge.
@@ -1638,7 +1677,7 @@ globalThis.WaffleExtensions = (() => {
           if (problem) e.keyNotes.push("Command " + cmd.command + ": " + problem); else Object.assign(stated, one);
         }
         e.keymap.push(KM.registerCommand({...stated, id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "",
-          run: (args = []) => run(cmd.command, ...args), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
+          run: (args = []) => runFrom(e, cmd.command, ...args), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
         registry.commands.get(cmd.command).keyed = KM.command(cmd.command);
       } catch (err) { e.keyNotes.push(err.message); }
     }
@@ -1709,7 +1748,7 @@ globalThis.WaffleExtensions = (() => {
     let heading;
     for (const v of nodes) {
       if (!v || typeof v !== "object") continue;
-      const cmd = (v2, extra) => v2?.command ? () => run(v2.command, ...(v2.args ? [].concat(v2.args) : extra !== undefined ? [extra] : [])) : null;
+      const cmd = (v2, extra) => v2?.command ? () => runFrom(e, v2.command, ...(v2.args ? [].concat(v2.args) : extra !== undefined ? [extra] : [])) : null;
       switch (v.type) {
         case "heading": heading = mk("h3", String(v.text ?? ""), "ext-heading"); frag.append(heading); break;
         case "text": frag.append(mk("p", String(v.text ?? ""), "ext-text" + (v.muted ? " is-muted" : "") + (["info", "warn", "error"].includes(v.level) ? " is-" + v.level : ""))); break;
@@ -1742,7 +1781,7 @@ globalThis.WaffleExtensions = (() => {
           const shown = all.slice(0, Math.min(2000, fit));
           if (shown.length < all.length) wrap.dataset.truncated = String(all.length - shown.length);
           for (const r of shown) {
-            const tr = mk("tr"), act = r.locate ? () => host?.locate?.(r.locate) : v.rowCommand ? () => run(v.rowCommand, r) : null;
+            const tr = mk("tr"), act = r.locate ? () => host?.locate?.(r.locate) : v.rowCommand ? () => runFrom(e, v.rowCommand, r) : null;
             for (const c of cols) {
               const cell = r[c.key], td = mk("td");
               if (v.layout === "details") td.dataset.label = String(c.title ?? c.key);
@@ -1785,7 +1824,7 @@ globalThis.WaffleExtensions = (() => {
           }
           const submit = btn(String(v.submit?.label ?? "Apply"), null, v.submit?.primary === false ? "ext-button" : "ext-button is-primary");
           submit.type = "submit"; form.append(submit);
-          const send = async action => { const ui=globalThis.WaffleNumericFields; if(ui && !await ui.flush(form))return; draftForms.delete(form); const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) run(action.command, values); };
+          const send = async action => { const ui=globalThis.WaffleNumericFields; if(ui && !await ui.flush(form))return; draftForms.delete(form); const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) runFrom(e, action.command, values); };
           form.onsubmit = ev => { ev.preventDefault(); send(v.submit); };
           if (v.secondarySubmit?.command) {
             const other = btn(String(v.secondarySubmit.label ?? "Save"), () => send(v.secondarySubmit), "ext-button");
@@ -1794,7 +1833,7 @@ globalThis.WaffleExtensions = (() => {
           frag.append(form); break;
         }
         case "stack": if (budget.depth < VIEW_LIMITS.depth) { budget.depth++; try { frag.append(renderView(e, v.children || [], budget)); } finally { budget.depth--; } } break;
-        case "plot": frag.append(plot(v)); break;
+        case "plot": frag.append(plot(e, v)); break;
       }
     }
     return frag;
@@ -1818,7 +1857,7 @@ globalThis.WaffleExtensions = (() => {
   // a colour) and style "dash" | "faint"; legend false. Interaction stays declarative: zoomCommand gets
   // {x0, x1} for a drag across the plot, {x0, x1, wheel} for Ctrl/⌘+wheel and {fit: true} for a double
   // click; cursorCommand gets {x, cursor: "a"} for a click ("b" with Shift). Values are in the plot's x units.
-  function plot(v) {
+  function plot(e, v) {
     const ns = "http://www.w3.org/2000/svg", big = v.size === "large", W = big ? 560 : 320, H = big ? 300 : 180, L = big ? 52 : 44, R = big ? 48 : 8, T = 10, B = 26;
     const svgEl = (tag, attrs) => { const n = doc.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
     // null in y (NaN does not survive JSON) breaks the line.
@@ -1897,11 +1936,11 @@ globalThis.WaffleExtensions = (() => {
         if (zoom && Math.abs(ev.clientX - s.cx) >= 4) {
           const u0 = Math.min(s.u, u), u1 = Math.max(s.u, u);
           const d0 = unfx(u0), d1 = unfx(u1);
-          if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) run(zoom, {x0: d0, x1: d1});
-        } else if (cursor) run(cursor, {x: unfx(u), cursor: s.shift || ev.shiftKey ? "b" : "a"});
+          if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) runFrom(e, zoom, {x0: d0, x1: d1});
+        } else if (cursor) runFrom(e, cursor, {x: unfx(u), cursor: s.shift || ev.shiftKey ? "b" : "a"});
       });
       if (zoom) {
-        svg.addEventListener("dblclick", () => run(zoom, {fit: true}));
+        svg.addEventListener("dblclick", () => runFrom(e, zoom, {fit: true}));
         svg.addEventListener("wheel", ev => {
           if (!(ev.ctrlKey || ev.metaKey)) return; // plain wheel scrolls the panel
           ev.preventDefault();
@@ -1910,7 +1949,7 @@ globalThis.WaffleExtensions = (() => {
           const d0 = unfx(at - (at - x0) * f), d1 = unfx(at + (x1 - at) * f);
           if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) {
             zooming = true;
-            Promise.resolve(run(zoom, {x0: d0, x1: d1, wheel: true})).finally(() => { zooming = false; });
+            Promise.resolve(runFrom(e, zoom, {x0: d0, x1: d1, wheel: true})).finally(() => { zooming = false; });
           }
         }, {passive: false});
       }
@@ -2065,11 +2104,13 @@ globalThis.WaffleExtensions = (() => {
     status(e, id, item) {
       const old = e.statusItems.get(id);
       if (!item) { old?.remove?.(); e.statusItems.delete(id); return true; }
+      const denied = checkContributionOwner(e, item.command);
+      if (denied) throw Error(denied);
       if (!doc) { e.statusItems.set(id, {remove() {}}); return true; }
       let bar = doc.getElementById("ext-status");
       if (!bar) { bar = el("span", null, "ext-status"); bar.id = "ext-status"; const s = doc.getElementById("status"); s ? s.after(bar) : doc.querySelector(".statusbar")?.append(bar); }
       // `_action` exists only for the host's own items; extension data cannot carry functions.
-      const act = typeof item._action === "function" && e.origin === "script" && e.id.startsWith("waffle.") ? item._action : item.command ? () => press(item.command, item.args || []) : null;
+      const act = typeof item._action === "function" && e.origin === "script" && e.id.startsWith("waffle.") ? item._action : item.command ? () => pressFrom(e, item.command, item.args || []) : null;
       const n = act ? button(String(item.text ?? ""), act, "ext-status-item") : el("span", String(item.text ?? ""), "ext-status-item");
       if (act) n.dataset.hover = "raised-ink";
       if (item.tooltip) n.title = String(item.tooltip);
@@ -2125,6 +2166,8 @@ globalThis.WaffleExtensions = (() => {
       return painted;
     },
     menu(e, item, contributed = false) {
+      const denied = checkContributionOwner(e, item?.command);
+      if (denied) { if (contributed) { log(e, "error", denied); return false; } throw Error(denied); }
       const c = registry.commands.get(item.command);
       const title = String(item.title || c?.title || item.command), menu = item.menu || "tools";
       if (!MENUS.includes(menu)) throw Error("Unknown menu " + menu + ".");
@@ -2134,11 +2177,11 @@ globalThis.WaffleExtensions = (() => {
       if (parent) {
         let b;
         if (menu === "activeBar") {
-          b = button(null, () => press(item.command), "tool ext-tool");
+          b = button(null, () => pressFrom(e, item.command), "tool ext-tool");
           if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title, "tool-text")); // the Active Bar's text face (nav.css)
           b.title = title; b.setAttribute("aria-label", title);
         } else {
-          b = button(title, () => { closeMenus(); press(item.command); }, "ext-menuitem");
+          b = button(title, () => { closeMenus(); pressFrom(e, item.command); }, "ext-menuitem");
           b.setAttribute("role", "menuitem");
         }
         b.dataset.extension = e.id; b.dataset.command = item.command; // for bars.js, and for the menu's key

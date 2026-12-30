@@ -822,4 +822,52 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   }
   console.log("stress quick-open (25.6k items + 62 docs): max sync search " + maxMs.toFixed(2) + " ms");
 }
+// Compaction with > BROAD library records must not corrupt preparedLibrary/wideLibrary bitsets.
+{
+  const cx = S.create(), freshCx = S.create();
+  const baseDef = WaffleParts.catalogue.find(p => p.id === "std-r");
+  const libDefs = [];
+  for (let n = 0; n < 4200; n++) {
+    const def = {...baseDef, id: "cmp-" + n, name: ["RC0603FR", "GRM188R7", "LM317", "STM32F4"][n % 4] + "-" + (1000 + n),
+      description: ["Resistor", "Capacitor", "Regulator", "Microcontroller"][n % 4]};
+    if (n % 5 === 0) def.symbol = null;
+    if (n % 7 === 0) def.footprint = null;
+    libDefs.push(def);
+  }
+  const cmpProj = {documents: [Waffle.sheet("schematic", "Sheet1")], library: libDefs};
+  const cmpDefs = new Map(libDefs.map(d => [d.id, d]));
+  // Add non-library records first so token IDs and record IDs shift when compacted.
+  for (let n = 0; n < 5000; n++) cx.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+  S.runNow(cx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  S.runNow(freshCx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  // Removing all 5000 non-library records crosses dead > 2000 && dead > live -> triggers compact().
+  for (let n = 0; n < 5000; n++) cx.remove("tmp:" + n);
+  assert.ok(cx.stats().stale < 1000, "compaction ran after removing non-library records");
+  const usage = new Map([["lib:cmp-4199", 100]]);
+  const checkMatches = label => {
+    for (const view of [1, 2, 3]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || view === 3 || !!(r.libraryMask & view)};
+      for (const q of ["r", "rc", "g", "gr", "l", "s"]) {
+        const got = cx.search(q, opts), ref = freshCx.search(q, opts), exh = cx.search(q, {...opts, libraryView: 0});
+        assert.equal(got.total, ref.total, label + " total for " + q + "/" + view);
+        assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " hits for " + q + "/" + view);
+        assert.equal(got.total, exh.total, label + " exhaustive total for " + q + "/" + view);
+      }
+      if (view === 1 || view === 2) {
+        for (const q of ["res", "resistor", "cap", "capacitor", "reg"]) {
+          const rankOpts = {...opts, group: () => "Parts", usage: k => usage.get(k) || 0, recent: usage.keys(),
+            bonus: r => r.ln === q ? 35 : 0, libraryRanking: {group: "Parts", exact: q, usage}};
+          const got = cx.search(q, rankOpts), ref = freshCx.search(q, rankOpts);
+          assert.equal(got.total, ref.total, label + " wide total for " + q + "/" + view);
+          assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " wide hits for " + q + "/" + view);
+        }
+      }
+    }
+  };
+  checkMatches("immediately after compact()");
+  S.runNow(cx.prepareLibrary());
+  S.runNow(cx.prepareWideLibrary());
+  checkMatches("after rebuilding preparedLibrary and wideLibrary post-compact()");
+}
 console.log("PASS search-index");

@@ -1841,8 +1841,8 @@
   // (WaffleNavCommon.press). The end of the selected wire comes before what it ends on.
   function pressTakes(p,e,q=activePane){
     const d=paneDoc(q),opts=paneOpts(q,pickOpts),touch=e.pointerType==="touch";
-    const wire=q===activePane&&!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
-    if(WaffleWireEdit.endpointAt(wire,p,gripRadius())!==null)return {item:wire,ids:[wire.id]};
+    const wire=q===activePane&&!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null,WE=globalThis.WaffleWireEdit;
+    if(wire&&WE&&WE.endpointAt(wire,p,gripRadius())!==null)return {item:wire,ids:[wire.id]};
     // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
     // (unless the part is one of several selected objects, which then move together).
     const text=!e.shiftKey&&!touch?textAt(p,q):null;
@@ -2110,7 +2110,14 @@
       info(count+" placed"+(placed.left?". "+placed.left:""));return;
     }
     if(tool==="split-wire"||tool==="junction"){
-      const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);
+      const WE=globalThis.WaffleWireEdit;
+      if(!WE){
+        const current=PS.capture(navHost,{document:true,revision:true}),at=p.slice(),mode=tool;
+        info("Loading…");
+        WaffleLazy.need("WaffleWireEdit").then(loaded=>{if(current()&&tool===mode&&loaded)clickTool(at);},e=>info(e.message));
+        return;
+      }
+      const plan=WE.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);
       let made;if(plan.changed)edit(()=>{made=plan.apply();},undefined,()=>made);info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
@@ -2951,8 +2958,15 @@
     globalThis.WaffleCollabLive?.flush?.();
     beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
   }
+  function wireSegment(item,p,pick){
+    const WE=globalThis.WaffleWireEdit;
+    if(WE)return WE.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),pick);
+    WaffleLazy.need("WaffleWireEdit").then(null,e=>info(e.message));info("Loading…");
+    return false;
+  }
   function beginHeld(item,p,how){
-    const wire=!how.detach&&item.kind==="wire"&&(how.ids||selectedIds).size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),how.pick):null;
+    const wire=!how.detach&&item.kind==="wire"&&(how.ids||selectedIds).size===1,segment=wire?wireSegment(item,p,how.pick):null;
+    if(segment===false)return;
     beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,...how});draw();
   }
   function beginResize(item,resize,id,start){
@@ -3055,7 +3069,8 @@
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p,(ids,at)=>pcb()&&pcbEdit?.commitHeld(ids,at)||[])};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const pick={tolerance:gripRadius(),snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})};
-    const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),pick):null;
+    const segment=wire?wireSegment(hit,p,pick):null;
+    if(segment===false)return;
     if(wire&&!segment){info("Edit this wire in Properties → Vertices.");return;}
     beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:WaffleEditSelection.originOf(hit).slice(),segment,pick,before:null,shift:!!e.shiftKey});
   }

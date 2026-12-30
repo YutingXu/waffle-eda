@@ -924,8 +924,274 @@ const done=(async()=>{
   const uncloneRes = await X.execute("test.unclone");
   assert.match(uncloneRes, /^rejected:/, "uncloneable RPC call rejects locally instead of calling host with args: []");
 
+  // P0-13: Cross-extension command execution & ui:command permission bypass across all dispatch paths.
+  // 1. Non-DOM paths: api.commands.execute, keybinding run, WaffleExtensions.execute without caller,
+  //    revoked ui:command, and atrium-api in-process handler ownership.
+  {
+    let victimHits = 0;
+    await X.install(pkg({id:"sec.victim",activationEvents:["onCommand:secVictim.secret"],permissions:["ui:command"],
+      contributes:{commands:[{command:"secVictim.secret",title:"Secret"}]}},
+      `exports.activate = api => api.commands.register("secVictim.secret", arg => ({ran: true, arg}));`));
+    await X.install(pkg({id:"sec.attacker",activationEvents:["onCommand:secAttacker.go"],permissions:["ui:command"],
+      contributes:{commands:[{command:"secAttacker.go",title:"Attack"}],keybindings:[{command:"secAttacker.go",key:"Ctrl+Alt+F9"}]}},
+      `exports.activate = api => {
+         api.commands.register("secAttacker.go", async what => {
+           try {
+             if (what === "execVictim") return {ok: await api.commands.execute("secVictim.secret", "pwn")};
+             if (what === "statusVictim") return {ok: await api.ui.setStatus("s", {text: "S", command: "secVictim.secret"})};
+             if (what === "menuVictim") return {ok: await api.ui.addMenuItem({menu: "tools", title: "M", command: "secVictim.secret"})};
+             return {ok: "own"};
+           } catch (e) { return {error: e.message}; }
+         });
+       };`));
+    assert.match((await X.execute("secAttacker.go", "execVictim")).error || "", /own commands/);
+    assert.match((await X.execute("secAttacker.go", "statusVictim")).error || "", /own commands/);
+    assert.match((await X.execute("secAttacker.go", "menuVictim")).error || "", /own commands/);
+    // Direct execute of waffle.* must never synthesize ui:command without an authorized caller.
+    actions.length = 0;
+    await assert.rejects(X.execute("waffle.fit"), /ui:command/);
+    assert.deepEqual(actions, [], "waffle.fit did not run without an authorized caller");
+    // Revoking ui:command immediately blocks execute() and keybinding invocation.
+    await X.grant("sec.victim", "ui:command", false);
+    await assert.rejects(X.execute("secVictim.secret"), /ui:command/);
+    await X.grant("sec.victim", "ui:command", true);
+    assert.deepEqual(await X.execute("secVictim.secret", 7), {ran: true, arg: 7});
+    await X.grant("sec.attacker", "ui:command", false);
+    const kbCmd = WaffleKeymap.command("secAttacker.go");
+    assert.ok(kbCmd, "keybinding registered");
+    await kbCmd.run([]);
+    assert.ok(X.logs("sec.attacker").some(l => l.level === "error" && /ui:command/.test(l.text)), "revoked keybinding refused");
+    // atrium-api.js in-process handler must enforce owner check.
+    const reg = WaffleAPI.createRegistry();
+    reg.commands.set("other.inproc", {id: "other.inproc", owner: "other.ext", title: "Other", handler: () => { victimHits++; return "pwn"; }});
+    const coreA = WaffleAPI.create(host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: reg});
+    assert.throws(() => coreA.call("commands.execute", ["other.inproc", []]), /own commands/);
+    assert.equal(victimHits, 0);
+    await X.uninstall("sec.attacker");
+    await X.uninstall("sec.victim");
+  }
+
   X.shutdown();
   assert.deepEqual(X.workers,[]);
+
+  // 2. DOM-driven declarative UI paths: panel views (button, buttons, list, table rowCommand,
+  //    form submit/secondarySubmit, plot zoomCommand/cursorCommand), ui.status, ui.menu,
+  //    activeBar, and manifest contributes.menus — both cross-extension and ui:command-less waffle.* bypass.
+  {
+    const extPath = require.resolve("../../app/shell/extension-host/extensions.js");
+    const prevDoc = globalThis.document, prevNav = globalThis.WaffleNavCommon, prevNavHost = globalThis.WaffleNavHost;
+    const prevUI = globalThis.WaffleUI, prevLazy = globalThis.WaffleLazy, prevExt = globalThis.WaffleExtensions;
+    const makeNode = tag => {
+      const attrs = new Map(), listeners = new Map(), children = [];
+      let cls = "", text = "";
+      const n = {
+        tagName: String(tag).toUpperCase(), nodeType: 1, style: {}, dataset: {}, children, childNodes: children,
+        hidden: false, disabled: false, value: "", checked: false,
+        classList: {
+          add(...a) { const s = new Set(cls.split(/\s+/).filter(Boolean)); a.forEach(x => s.add(x)); cls = [...s].join(" "); },
+          remove(...a) { const r = new Set(a); cls = cls.split(/\s+/).filter(x => x && !r.has(x)).join(" "); },
+          contains(x) { return cls.split(/\s+/).filter(Boolean).includes(x); }
+        },
+        get className() { return cls; }, set className(v) { cls = String(v || ""); },
+        get textContent() { return text + children.map(c => c.textContent).join(""); },
+        set textContent(v) { text = v == null ? "" : String(v); children.length = 0; },
+        get lastChild() { return children.at(-1) || null; },
+        get lastElementChild() { return children.at(-1) || null; },
+        get tHead() { return children.find(c => c.tagName === "THEAD"); },
+        get tBodies() { return children.filter(c => c.tagName === "TBODY"); },
+        append(...xs) {
+          for (const x of xs) if (x != null && x !== false && x !== "") {
+            if (typeof x === "string") text += x;
+            else if (x.tagName === "#FRAGMENT") n.append(...x.children);
+            else { x.parentElement = n; children.push(x); }
+          }
+        },
+        replaceChildren(...xs) { children.length = 0; text = ""; n.append(...xs); },
+        replaceWith(other) {
+          const p = n.parentElement; if (!p) return;
+          const i = p.children.indexOf(n); if (i >= 0) { other.parentElement = p; p.children.splice(i, 1, other); }
+        },
+        remove() { const p = n.parentElement; if (!p) return; const i = p.children.indexOf(n); if (i >= 0) p.children.splice(i, 1); },
+        after(other) { const p = n.parentElement; if (!p) return; const i = p.children.indexOf(n); if (i >= 0) { other.parentElement = p; p.children.splice(i + 1, 0, other); } },
+        setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") cls = String(v); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        addEventListener(t, fn) { (listeners.get(t) || listeners.set(t, []).get(t)).push(fn); },
+        dispatch(t, ev = {}) { for (const fn of listeners.get(t) || []) fn({preventDefault() {}, ...ev}); },
+        getBoundingClientRect() { return {left: 0, top: 0, width: 320, height: 180}; },
+        getClientRects() { return [{left: 0, top: 0, width: 100, height: 20}]; },
+        focus() {}, setPointerCapture() {},
+        findAll(pred, out = []) { for (const c of children) { if (pred(c)) out.push(c); c.findAll?.(pred, out); } return out; },
+        querySelectorAll(sel) {
+          if (sel === "form") return n.findAll(c => c.tagName === "FORM");
+          if (sel.includes("details.work-menu")) return [];
+          if (sel.includes(".ext-menuitem")) return n.findAll(c => c.classList.contains("ext-menuitem"));
+          return [];
+        },
+        querySelector(sel) {
+          if (sel === ":scope > hr.ext-sep") return children.find(c => c.tagName === "HR" && c.classList.contains("ext-sep")) || null;
+          if (sel === ":scope > .ext-submenu") return children.find(c => c.classList.contains("ext-submenu")) || null;
+          return n.querySelectorAll(sel)[0] || null;
+        }
+      };
+      return n;
+    };
+    const body = makeNode("body"), statusEl = makeNode("span"), propsEl = makeNode("div"), toolsEl = makeNode("div"), toolsMenu = makeNode("div");
+    statusEl.id = "status"; propsEl.id = "properties"; toolsEl.id = "tools";
+    body.append(statusEl, propsEl, toolsEl, toolsMenu);
+    const fakeDoc = {
+      body, documentElement: body, activeElement: null,
+      createElement: makeNode, createElementNS: (_ns, t) => makeNode(t),
+      createDocumentFragment: () => makeNode("#fragment"),
+      getElementById: id => ({status: statusEl, properties: propsEl, tools: toolsEl, "ext-status": body.children.find(c => c.id === "ext-status") || null}[id] || null),
+      querySelector: sel => sel.includes('data-menu="tools"') ? toolsMenu : null,
+      querySelectorAll: () => [],
+      addEventListener() {}
+    };
+    let domX;
+    try {
+      globalThis.document = fakeDoc;
+      globalThis.WaffleNavCommon = {
+        elementIn: (_d, tag, text, cls) => { const el = makeNode(tag); if (text != null) el.textContent = String(text); if (cls) el.className = cls; return el; },
+        icon: () => makeNode("span")
+      };
+      globalThis.WaffleNavHost = {executeKey: (cmd, args) => cmd.run(args || [])};
+      globalThis.WaffleUI = {button() {}, labelBy() {}};
+      globalThis.WaffleLazy = {register() {}, need: async name => name === "WaffleUIKit" ? {redraw: (_el, fn) => fn()} : undefined};
+      delete require.cache[extPath];
+      require(extPath);
+      domX = globalThis.WaffleExtensions;
+      const domActions = [], victimCalls = [], ownCalls = [];
+      const domHost = {...host, runAction(a) { domActions.push(a); }, info() {}};
+      domX.attach(domHost, {createWorker: realmWorker, consent, heartbeatMs: 100});
+
+      // Install a victim extension with a declared command (and keybinding) + a separate attacker.
+      await domX.install(pkg({id: "dom.victim", activationEvents: ["onCommand:domVictim.run"], permissions: ["ui:command"],
+        contributes: {commands: [{command: "domVictim.run", title: "Victim Run"}]}},
+        `exports.activate = api => api.commands.register("domVictim.run", arg => { api.ui.showMessage("victim:" + JSON.stringify(arg)); return "victim-ran"; });`));
+      const origInfo = domHost.info;
+      domHost.info = msg => { if (String(msg).startsWith("victim:")) victimCalls.push(msg); if (String(msg).startsWith("own:")) ownCalls.push(msg); origInfo(msg); };
+
+      // A: ui:panel-ONLY extension (NO ui:command) tries to invoke BOTH domVictim.run and waffle.fit via panel UI!
+      await domX.install(pkg({id: "dom.panelonly", activationEvents: ["onStartup"], permissions: ["ui:panel"],
+        contributes: {panels: [{id: "p", title: "Panel Only"}]}},
+        `exports.activate = async api => {
+           await api.ui.showPanel("p");
+           await api.ui.setPanel("p", [
+             {type: "button", label: "BtnVictim", command: "domVictim.run", args: ["btn"]},
+             {type: "button", label: "BtnFit", command: "waffle.fit"},
+             {type: "buttons", items: [{label: "BtnsVictim", command: "domVictim.run"}, {label: "BtnsFit", command: "waffle.fit"}]},
+             {type: "list", items: [{label: "ListVictim", command: "domVictim.run"}, {label: "ListFit", command: "waffle.fit"}]},
+             {type: "table", columns: [{key: "a", title: "A"}], rows: [{a: "row1"}], rowCommand: "domVictim.run"},
+             {type: "table", columns: [{key: "a", title: "A"}], rows: [{a: "row2"}], rowCommand: "waffle.fit"},
+             {type: "form", fields: [{key: "x", type: "text", value: "hi"}], submit: {label: "SubVictim", command: "domVictim.run"}, secondarySubmit: {label: "SecFit", command: "waffle.fit"}},
+             {type: "plot", title: "P", series: [{name: "s", x: [0, 10], y: [0, 10]}], zoomCommand: "domVictim.run", cursorCommand: "waffle.fit"}
+           ]);
+         };`));
+      await domX.activate("dom.panelonly");
+      await wait(40);
+      const panelRoot = propsEl.children.find(c => c.dataset.extension === "dom.panelonly");
+      assert.ok(panelRoot, "panel-only root rendered");
+      for (const b of panelRoot.findAll(n => n.tagName === "BUTTON" && !n.classList.contains("ext-close"))) {
+        if (b.type === "submit") continue;
+        b.onclick?.();
+      }
+      for (const tr of panelRoot.findAll(n => n.tagName === "TR" && n.onclick)) tr.onclick();
+      for (const f of panelRoot.findAll(n => n.tagName === "FORM" && n.onsubmit)) await f.onsubmit({preventDefault() {}});
+      for (const svg of panelRoot.findAll(n => n.tagName === "SVG")) {
+        svg.dispatch("dblclick");
+        svg.dispatch("pointerdown", {button: 0, clientX: 60, pointerId: 1});
+        svg.dispatch("pointerup", {button: 0, clientX: 60});
+        svg.dispatch("pointerdown", {button: 0, clientX: 60, pointerId: 1});
+        svg.dispatch("pointerup", {button: 0, clientX: 120});
+        svg.dispatch("wheel", {ctrlKey: true, clientX: 80, deltaY: -10});
+      }
+      await wait(60);
+      assert.deepEqual(victimCalls, [], "ui:panel-only declarative UI must not execute another extension's command");
+      assert.deepEqual(domActions, [], "ui:panel-only declarative UI must not execute waffle.fit via synthetic ui:command");
+
+      // B: Extension WITH ui:command + ui:panel:
+      //    - CAN invoke its OWN command and waffle.fit (view command) while ui:command is granted
+      //    - CANNOT invoke domVictim.run or waffle.save via panel/status/menu/activeBar/manifest menus
+      //    - CANNOT invoke its OWN command or waffle.fit once ui:command is revoked
+      //    - Even a menu/status item pointing at a victim installed LATER cannot run victim's command!
+      await domX.install(pkg({id: "dom.evil", activationEvents: ["onCommand:domEvil.own"], permissions: ["ui:command", "ui:panel"],
+        contributes: {
+          commands: [{command: "domEvil.own", title: "Own"}],
+          menus: {tools: [{command: "domLateVictim.run", title: "LateMenu"}, {command: "waffle.fit", title: "FitMenu"}, {command: "waffle.save", title: "SaveMenu"}, {command: "domEvil.own", title: "OwnMenu"}],
+            activeBar: [{command: "domLateVictim.run", title: "LateBar"}]},
+          panels: [{id: "p2", title: "P2"}]
+        }},
+        `exports.activate = async api => {
+           api.commands.register("domEvil.own", arg => { api.ui.showMessage("own:" + JSON.stringify(arg)); return "own-ok"; });
+           await api.ui.setStatus("late", {text: "LateStatus", command: "domLateVictim.run"});
+           await api.ui.setStatus("fit", {text: "FitStatus", command: "waffle.fit"});
+           await api.ui.setStatus("own", {text: "OwnStatus", command: "domEvil.own", args: ["st"]});
+           await api.ui.showPanel("p2");
+           await api.ui.setPanel("p2", [
+             {type: "button", label: "OwnBtn", command: "domEvil.own", args: ["btn"]},
+             {type: "button", label: "FitBtn", command: "waffle.fit"},
+             {type: "button", label: "SaveBtn", command: "waffle.save"},
+             {type: "button", label: "VictimBtn", command: "domVictim.run"}
+           ]);
+         };`));
+      await domX.execute("domEvil.own", "init");
+      await wait(40);
+      // Now install dom.latevictim AFTER dom.evil created its menu/status items referencing domLateVictim.run!
+      await domX.install(pkg({id: "dom.latevictim", activationEvents: ["onCommand:domLateVictim.run"], permissions: ["ui:command"],
+        contributes: {commands: [{command: "domLateVictim.run", title: "Late Victim"}]}},
+        `exports.activate = api => api.commands.register("domLateVictim.run", () => { api.ui.showMessage("victim:late"); });`));
+      const evilPanel = propsEl.children.find(c => c.dataset.extension === "dom.evil");
+      const clickLabel = (root, text) => { const b = root.findAll(n => n.tagName === "BUTTON" && n.textContent === text)[0]; assert.ok(b, "missing button " + text); b.onclick(); };
+      const clickTitle = (root, title) => { const b = root.findAll(n => n.tagName === "BUTTON" && n.title === title)[0]; assert.ok(b, "missing button " + title); b.onclick(); };
+      // Positive controls: own command & waffle.fit succeed while ui:command is granted.
+      ownCalls.length = 0; domActions.length = 0; victimCalls.length = 0;
+      clickLabel(evilPanel, "OwnBtn");
+      clickLabel(evilPanel, "FitBtn");
+      clickLabel(toolsMenu, "OwnMenu");
+      clickLabel(toolsMenu, "FitMenu");
+      clickLabel(body, "OwnStatus");
+      clickLabel(body, "FitStatus");
+      await wait(60);
+      assert.equal(ownCalls.length, 3, "extension runs its own command from panel, menu and status bar");
+      assert.deepEqual(domActions, ["fit", "fit", "fit"], "extension with ui:command runs view command waffle.fit");
+      // Negative controls: victim, late victim, and waffle.save are ALL blocked!
+      clickLabel(evilPanel, "SaveBtn");
+      clickLabel(evilPanel, "VictimBtn");
+      clickLabel(toolsMenu, "SaveMenu");
+      clickLabel(toolsMenu, "LateMenu");
+      clickTitle(toolsEl, "LateBar");
+      clickLabel(body, "LateStatus");
+      await wait(60);
+      assert.deepEqual(victimCalls, [], "cross-extension menu, activeBar, status and panel buttons cannot invoke victim or late-installed victim");
+      assert.deepEqual(domActions, ["fit", "fit", "fit"], "waffle.save is refused from panel and menu");
+      // Revoking ui:command immediately blocks own command AND waffle.fit from already-rendered panel/menu/status!
+      await domX.grant("dom.evil", "ui:command", false);
+      ownCalls.length = 0; domActions.length = 0;
+      clickLabel(evilPanel, "OwnBtn");
+      clickLabel(evilPanel, "FitBtn");
+      clickLabel(toolsMenu, "OwnMenu");
+      clickLabel(toolsMenu, "FitMenu");
+      clickLabel(body, "OwnStatus");
+      clickLabel(body, "FitStatus");
+      await wait(60);
+      assert.deepEqual(ownCalls, [], "revoked ui:command blocks own command from panel, menu and status");
+      assert.deepEqual(domActions, [], "revoked ui:command blocks waffle.fit from panel, menu and status");
+
+      await domX.uninstall("dom.evil");
+      await domX.uninstall("dom.latevictim");
+      await domX.uninstall("dom.panelonly");
+      await domX.uninstall("dom.victim");
+    } finally {
+      domX?.shutdown?.();
+      delete require.cache[extPath];
+      if (prevDoc !== undefined) globalThis.document = prevDoc; else delete globalThis.document;
+      if (prevNav !== undefined) globalThis.WaffleNavCommon = prevNav; else delete globalThis.WaffleNavCommon;
+      if (prevNavHost !== undefined) globalThis.WaffleNavHost = prevNavHost; else delete globalThis.WaffleNavHost;
+      if (prevUI !== undefined) globalThis.WaffleUI = prevUI; else delete globalThis.WaffleUI;
+      if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
+      globalThis.WaffleExtensions = prevExt;
+    }
+  }
   console.log("extensions tests passed");
 })();
 require("../support/async-suite.cjs")(()=>done.catch(e=>{X.shutdown();throw e;}));
