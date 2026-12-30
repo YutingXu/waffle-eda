@@ -53,6 +53,10 @@ globalThis.WaffleImportScrub = (() => {
   function settleLands(o) {
     let left = 0;
     for (const k of ["maskExpansion", "pasteExpansion"]) if (o[k] != null && !fin(o[k])) { delete o[k]; left++; }
+    if (o.tent != null) {
+      if (typeof o.tent !== "object" || Array.isArray(o.tent)) { delete o.tent; left++; }
+      else for (const side of ["top", "bottom"]) if (o.tent[side] != null && typeof o.tent[side] !== "boolean") { delete o.tent[side]; left++; }
+    }
     if (o.padStack && typeof o.padStack === "object") for (const land of Object.values(o.padStack)) {
       if (!land) continue;
       const badDim = k => land[k] != null && (!fin(land[k]) || land[k] < 0);

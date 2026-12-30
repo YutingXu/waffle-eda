@@ -128,6 +128,22 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return saved;
   }
+  const footprintPadNet = (pinNets, p) => pinNets && p?.number != null && p.number !== ""
+    ? (Object.hasOwn(pinNets, p.number) ? pinNets[p.number] || "" : p.kind === "via" ? p.net || "" : "") : (p?.net || "");
+  function checkExactResiduals(M, separated, native, scope, owners, group, targetId, hasLegacyRows) {
+    const bad = () => { throw Error("The retained precision does not match the selected Altium source. No copy was written."); };
+    const badScope = () => scope.version !== 1 || !scope.scopeId || !scope.documents?.includes(targetId);
+    if (hasLegacyRows) { const has = native.residuals.some(r => owners.has(r.owner)); if (has && (badScope() || !sameProofs(native.residuals, scope.rows, owners, group.exactValues))) bad(); return has; }
+    const freshText = M.quantize(separated, globalThis.WaffleAltiumRecords?.TICK_GRID); if (!freshText) return false;
+    const U = globalThis.WaffleFormat2Units, fresh = U.exactReader(freshText), has = [...fresh.items.keys()].some(o => owners.has(o));
+    if (!has || !scope) return has; if (badScope() || !group.exactValues) bad(); if (freshText === group.exactValues) return true;
+    const saved = U.exactReader(group.exactValues), eq = (a, b) => BigInt(a.numerator) * BigInt(b.denominator) === BigInt(b.numerator) * BigInt(a.denominator);
+    for (const [owner, idMap] of fresh.items) if (owners.has(owner)) for (const id of idMap.keys()) {
+      const fv = fresh.item(owner, id), sv = saved.item(owner, id); if (!fv || !sv) bad();
+      for (const [prop, fh] of fv) { const sh = sv.get(prop); if (!fh || !sh || sh.recordKind !== fh.recordKind || sh.unit !== fh.unit || sh.nativeValue !== fh.nativeValue || !eq(fh, sh)) bad(); }
+    }
+    return true;
+  }
   function nativeSourceProjection(base, target, library, digest, groups, repoured, blockers=null) {
     const sources = Array.isArray(groups) ? groups : [groups];
     const candidates = sources.filter(group=>
@@ -200,7 +216,8 @@ globalThis.WaffleSourceCopy = (() => {
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
     const source = {...Waffle.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
     const provenance = {version:1}, separated = P.separate(Waffle.clone(source),provenance);
-    const native = M.fromEditor({model:separated,provenance},{encodeModel:raw=>raw});
+    const scope = group.precision, hasLegacyRows = !!(scope && Array.isArray(scope.rows) && scope.rows.length);
+    const native = M.fromEditor({model:separated,provenance},{encodeModel:raw=>raw,residuals:hasLegacyRows});
     // The writer adopted the verified source fill (links, signatures). Unchanged fields restore that adopted original.
     if (original.pcbDrawing?.sourceFill && globalThis.WafflePolygonPour) {
       original.pcbDrawing = Waffle.clone(original.pcbDrawing);
@@ -209,11 +226,7 @@ globalThis.WaffleSourceCopy = (() => {
       for (const key of ["pourSignatures","pourBoardSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
     }
     const owners = new Set([target.id,...defs.map(def=>def.id)]);
-    const scope = group.precision;
-    const hasResiduals = native.residuals.some(row=>owners.has(row.owner));
-    if (hasResiduals && scope && (scope.version !== 1 || !scope.scopeId ||
-        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group.exactValues)))
-      throw Error("The retained precision does not match the selected Altium source. No copy was written.");
+    const hasResiduals = checkExactResiduals(M, separated, native, scope, owners, group, target.id, hasLegacyRows);
     const {project, members} = M.manifest(native.manifest);
     const files = new Map(native.files.map(row=>[row.path,row.file]));
     for (const ref of members) {
@@ -291,7 +304,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(out.drill===0&&!Object.hasOwn(peer,"drill"))delete mut().drill;
       if(out.plotLand===true&&!Object.hasOwn(peer,"plotLand"))delete mut().plotLand;
       if(out.tent&&!Object.hasOwn(peer,"tent")&&!out.tent.top&&!out.tent.bottom)delete mut().tent;
-      if(pinNets&&peer.number!=null&&(out.net||"")===(pinNets[peer.number]||"")){
+      if(pinNets&&peer.number!=null&&peer.number!==""&&(out.net||"")===(pinNets[peer.number]||"")){
         if(!Object.hasOwn(peer,"net"))delete mut().net;
         else if(out.net!==peer.net)mut().net=peer.net;
       }else if(out.net===""&&!Object.hasOwn(peer,"net"))delete mut().net;
@@ -804,7 +817,7 @@ globalThis.WaffleSourceCopy = (() => {
       const a = actual[k], remapped = e && a && modelCheck ? modelCheck(e, a) : null;
       if (!e || !a || remapped === false) return false;
       // A body's turn on the board and its model's own turn about the same axis are one pose (WaffleAltiumRecords.bodyRotZ).
-      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), ...(remapped === true ? ["modelId"] : []), "angle", "rotation", "footprintModel"]);
+      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), ...(remapped === true ? ["modelId"] : []), ...(e.type === "extruded" ? ["at"] : []), "angle", "rotation", "footprintModel"]);
       const turn = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0);
       return normAng(turn(e), turn(a)) && [0, 1].every(n => (e.rotation?.[n] || 0) === (a.rotation?.[n] || 0)) && equal(without(e, skip), without(a, skip), tol);
     });
@@ -885,7 +898,7 @@ globalThis.WaffleSourceCopy = (() => {
     for (let k = 0; k < ep.length; k++) {
       const isVia = ep[k].kind === "via";
       const a = isVia ? via(op[k], op[k].net) : readPad(sourcePadProjection(op[k], ep[k], pinNets), ep[k]);
-      const b = isVia ? via(ep[k], pinNets ? pinNets[ep[k].number] : ep[k].net) : ep[k];
+      const b = isVia ? via(ep[k], footprintPadNet(pinNets, ep[k])) : ep[k];
       if (!equal(b, a, tol)) return false;
     }
     const es = normalizeAddedPcbShapes(expected.shapes, side, highLayers), os = normalizeAddedPcbShapes(observed.shapes, side);
@@ -1168,7 +1181,8 @@ globalThis.WaffleSourceCopy = (() => {
     if(doc.kind!=="pcb" || !base.doc.pcbDrawing?.pours?.some(r=>r.polygon!=null))return none;
     if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
     // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
-    if(!project)return {...none,stale:["the project's design rules were not given"]};
+    const fillBlocked = globalThis.WafflePCBPatch?.canWritePolygonFills?.(base.streams);
+    if (!project || fillBlocked) return {...none, stale: [fillBlocked || "the project's design rules were not given"]};
     // The stored fill was signed over the layer names of the file, which these definitions no longer have beside their keys.
     const names=new Map(project.library.map(d=>[d.id,d.layerSpellings]));
     defs=new Map([...defs].map(([id,d])=>[id,names.get(id)?{...d,layerSpellings:names.get(id)}:d]));
@@ -1232,11 +1246,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(doc.items[n].id!==identity.id || sourceKey(doc.items[n]) || !key || seen.has(key))throw Error("The document changed during review.");
       seen.add(key);
     }
-    for(let n=0;n<doc.items.length;n++){
-      const identity=binding.identities[n];
-      if(identity.sourceRecord)doc.items[n].sourceRecord=identity.sourceRecord;
-      else doc.items[n].schSource={...identity.schSource};
-    }
+    for(let n=0;n<doc.items.length;n++){ const id=binding.identities[n]; if(id.sourceRecord)doc.items[n].sourceRecord=id.sourceRecord; else doc.items[n].schSource={...id.schSource}; }
     if(binding.sourceRules)doc.sourceRules=binding.sourceRules.slice();
     doc.sourceSha256=binding.sha256;
   }
@@ -1275,8 +1285,7 @@ globalThis.WaffleSourceCopy = (() => {
     const unique = [...new Set(messages)];
     let text = unique[0] || "This document has edits that cannot be written to the Altium source format.";
     if (unique.length > 1) text += "\nAlso blocked: " + unique.slice(1).join(" ");
-    if (acceptedCount > 0) text += "\n" + acceptedCount + " accepted edit" + (acceptedCount === 1 ? "" : "s") + " can still be written separately.";
-    return text;
+    return acceptedCount > 0 ? text + "\n" + acceptedCount + " accepted edit" + (acceptedCount === 1 ? "" : "s") + " can still be written separately." : text;
   }
   function prepare(doc,library,originalBytes,{provenance = undefined,project = undefined,isolate = false} = {}) {
     const ext=doc.kind==="pcb"?"PcbDoc":"SchDoc", fileName=doc.sourceName;
@@ -1289,12 +1298,9 @@ globalThis.WaffleSourceCopy = (() => {
     if(!doc.sourceSha256){
       let legacyDoc = doc, legacyLib = normalizedLib;
       if (provenance) ({doc:legacyDoc,library:legacyLib}=nativeSourceProjection(base,doc,normalizedLib,digest,provenance,storedRepours));
-      const currentDefs=refs(legacyLib);
       const legacyBase = legacyDoc.kind==="pcb" ? alignMeanders(base.doc,legacyDoc) : base.doc;
       verifyDocument(legacyBase,legacyDoc.sourceRules===undefined?{...legacyDoc,sourceRules:legacyBase.sourceRules}:legacyDoc,undefined,undefined,undefined,undefined,project);
-      const binding = bindLegacy(legacyDoc,currentDefs,base,digest);
-      binding.documentFingerprint = bindingFingerprint(doc);
-      return {binding};
+      const binding = bindLegacy(legacyDoc,refs(legacyLib),base,digest); binding.documentFingerprint = bindingFingerprint(doc); return {binding};
     }
     function executeOnce(targetDoc, targetLib, collect) {
       let activeDoc = targetDoc, activeLib = targetLib, restoreMeta = null;
@@ -1302,9 +1308,7 @@ globalThis.WaffleSourceCopy = (() => {
       if (provenance) {
         const proj = nativeSourceProjection(base, activeDoc, activeLib, digest, provenance, storedRepours, collect ? projectionBlockers : null);
         if (projectionBlockers.length) return {ok:false,blockers:projectionBlockers};
-        activeDoc = proj.doc;
-        activeLib = proj.library;
-        restoreMeta = proj.restoreMeta || null;
+        activeDoc = proj.doc; activeLib = proj.library; restoreMeta = proj.restoreMeta || null;
       }
       const currentDefs=refs(activeLib), restoreIdFor = orig => restoreMeta?.missingBindings.get(sourceKey(orig));
       const restoreDefFor = (orig, after) => orig?.kind !== "part" ? undefined : after
@@ -1410,25 +1414,26 @@ globalThis.WaffleSourceCopy = (() => {
       const context={beforeDoc:base.doc,afterDoc:activeDoc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals,footprintPadEdits,fill:refill.fill,project};
       let plan={replacements:new Map(),changes:[],records:[]};
       if (written) {
-        try {
-          plan=adapter.plan(base.streams,edits,context);
-        } catch (planErr) {
-          if (!collect) throw planErr;
-          const baseAfterItems = activeDoc.items.map(it => originalById.has(it.id) ? {...originalById.get(it.id), id: it.id} : it);
-          const beforeItemsMap = new Map(base.doc.items.map(it => [sourceKey(it), it]));
-          const empty = {beforeDoc:base.doc, afterDoc:activeDoc, beforeDefs:base.defs, afterDefs:currentDefs, additions:[], removals:[], footprintPadEdits:[], fill:[], project};
-          const beforeCount = blockers.length;
-          for (const e of edits) try { adapter.plan(base.streams, [e], {...empty, afterDoc:{...activeDoc, items:baseAfterItems.map(it => it.id === e.after.id ? e.after : it)}}); } catch (err) {
-            const orig = beforeItemsMap.get(sourceKey(e.after));
-            blockers.push({kind:"revert-item", original:orig, after:e.after, ...(e.after?.kind==="part" ? {restoreDefId:restoreDefFor(orig, e.after)} : {}), message:err.message});
+        try { plan=adapter.plan(base.streams,edits,context); } catch (planErr) {
+          let ok = false;
+          if (refill.fill.length) try { plan = adapter.plan(base.streams, edits, {...context, fill: []}); refill.stale.push(planErr.message); refill.fill = []; refill.owners.clear(); ok = true; }
+            catch { /* silent: probe (edits themselves failed; handle planErr below) */ }
+          if (!ok) {
+            if (!collect) throw planErr;
+            const baseAfterItems = activeDoc.items.map(it => originalById.has(it.id) ? {...originalById.get(it.id), id: it.id} : it);
+            const beforeItemsMap = new Map(base.doc.items.map(it => [sourceKey(it), it]));
+            const empty = {beforeDoc:base.doc, afterDoc:activeDoc, beforeDefs:base.defs, afterDefs:currentDefs, additions:[], removals:[], footprintPadEdits:[], fill:[], project};
+            const beforeCount = blockers.length;
+            for (const e of edits) try { adapter.plan(base.streams, [e], {...empty, afterDoc:{...activeDoc, items:baseAfterItems.map(it => it.id === e.after.id ? e.after : it)}}); } catch (err) {
+              const orig = beforeItemsMap.get(sourceKey(e.after)); blockers.push({kind:"revert-item", original:orig, after:e.after, ...(e.after?.kind==="part" ? {restoreDefId:restoreDefFor(orig, e.after)} : {}), message:err.message});
+            }
+            for (const f of footprintPadEdits) try { adapter.plan(base.streams, [], {...empty, footprintPadEdits:[f]}); } catch (err) {
+              const orig = beforeItemsMap.get(f.componentSourceRecord); blockers.push(currentDefs.get(f.afterPart?.def)?.mirrorOf ? {kind:"revert-item", original:orig, after:f.afterPart, restoreDefId:restoreDefFor(orig, f.afterPart), message:err.message} : {kind:"revert-def", original:orig, after:f.afterPart, message:err.message});
+            }
+            for (const a of additions) try { adapter.plan(base.streams, [], {...empty, additions:[a]}); } catch (err) { blockers.push({kind:"drop-item", id:a.id, message:err.message}); }
+            for (const r of removals) try { adapter.plan(base.streams, [], {...empty, removals:[r]}); } catch (err) { blockers.push({kind:"restore-removal", original:r, restoreId:restoreIdFor(r), restoreDefId:restoreDefFor(r, null), message:err.message}); }
+            if (blockers.length === beforeCount) blockers.push({kind:"fatal", message:planErr.message});
           }
-          for (const f of footprintPadEdits) try { adapter.plan(base.streams, [], {...empty, footprintPadEdits:[f]}); } catch (err) {
-            const orig = beforeItemsMap.get(f.componentSourceRecord);
-            blockers.push(currentDefs.get(f.afterPart?.def)?.mirrorOf ? {kind:"revert-item", original:orig, after:f.afterPart, restoreDefId:restoreDefFor(orig, f.afterPart), message:err.message} : {kind:"revert-def", original:orig, after:f.afterPart, message:err.message});
-          }
-          for (const a of additions) try { adapter.plan(base.streams, [], {...empty, additions:[a]}); } catch (err) { blockers.push({kind:"drop-item", id:a.id, message:err.message}); }
-          for (const r of removals) try { adapter.plan(base.streams, [], {...empty, removals:[r]}); } catch (err) { blockers.push({kind:"restore-removal", original:r, restoreId:restoreIdFor(r), restoreDefId:restoreDefFor(r, null), message:err.message}); }
-          if (blockers.length === beforeCount) blockers.push({kind:"fatal", message:planErr.message});
         }
       }
       if (blockers.length) return {ok:false,blockers};

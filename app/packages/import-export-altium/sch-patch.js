@@ -202,7 +202,7 @@ globalThis.WaffleSchPatch = (() => {
       const allowed=kind==="wire"?/^(RECORD|INDEXINSHEET|OWNERINDEX|OWNERPARTID|UNIQUEID|LINEWIDTH|COLOR|AREACOLOR|LOCATIONCOUNT|[XY]\d+(_FRAC)?)$/:
         /^(RECORD|INDEXINSHEET|OWNERINDEX|OWNERPARTID|UNIQUEID|COLOR|LOCATION\.[XY](_FRAC)?)$/;
       if([...r.index.keys()].some(key=>!allowed.test(key)) || uid && !/^[A-Z]{8}$/.test(uid))continue;
-      if(kind==="wire" && (!uid || r.integer("IndexInSheet")<0) || kind==="junction" && r.integer("IndexInSheet")!==-1)continue;
+      if(kind==="wire" && r.integer("IndexInSheet")<0 || kind==="junction" && r.integer("IndexInSheet")!==-1)continue;
       templates[kind].push({r,paint:styleByRecord.get(n)});
     }
     function uniqueID(id){
@@ -216,7 +216,8 @@ globalThis.WaffleSchPatch = (() => {
       // A junction's auto mark (true) has no Altium field: the dot is written as an ordinary Altium Junction record.
       const w=item.kind==="wire",allowed=w?["id","kind","points","schPaint"]:["id","kind","x","y","schPaint","auto"];
       if(!templates[item.kind] || Object.keys(item).some(k=>!allowed.includes(k)) || "auto" in item && item.auto!==true)throw Error("New "+item.kind+" has a field that cannot be written to this Altium sheet.");
-      const template=templates[item.kind].find(t=>!item.schPaint || same(t.paint,item.schPaint));
+      const template=templates[item.kind].find(t=>(!item.schPaint || same(t.paint,item.schPaint)) && t.r.raw("UniqueID")!==undefined)
+        || templates[item.kind].find(t=>!item.schPaint || same(t.paint,item.schPaint));
       if(!template)throw Error("No compatible native "+item.kind+" template exists on this sheet.");
       const r=new Record(template.r.bytes,0);
       if(r.raw("UniqueID")!==undefined)r.set("UniqueID",uniqueID(item.id));
@@ -565,9 +566,12 @@ globalThis.WaffleSchPatch = (() => {
         const n=pending[cursor],r=records[n],type=Number(r.raw("RECORD"));
         if(visited.has(n))throw Error("Cyclic component ownership in source schematic.");visited.add(n);
         for(const child of children.get(n)||[])pending.push(child);
-        // Implementation model parameters (RECORD=41 owned by RECORD=48) carry no coordinates.
+        // Implementation model parameters (RECORD=41 owned by RECORD=48) and coordinate-less
+        // pin/implementation parameters (e.g. HiddenNetName owned by RECORD=2) carry no coordinates.
         const rawOwner=r.raw("OWNERINDEX");
-        if(type===41&&rawOwner!==undefined&&Number(rawOwner)>=0&&records[Number(rawOwner)]?.raw("RECORD")==="48")continue;
+        const ownerType=rawOwner!==undefined&&Number(rawOwner)>=0?records[Number(rawOwner)]?.raw("RECORD"):undefined;
+        const hasLoc=r.raw("Location.X")!==undefined||r.raw("Location.Y")!==undefined||r.raw("Location.X_Frac")!==undefined||r.raw("Location.Y_Frac")!==undefined;
+        if(type===41&&(ownerType==="48"||!hasLoc&&["2","45","46","47"].includes(ownerType)))continue;
         function movePair(x,y){
           if(r.raw(x)===undefined&&r.raw(y)===undefined&&r.raw(x+"_Frac")===undefined&&r.raw(y+"_Frac")===undefined)throw Error("A component child has no explicit coordinate pair for transformation.");
           const [tx,ty]=pt(r.ticks(x),r.ticks(y));
@@ -616,12 +620,17 @@ globalThis.WaffleSchPatch = (() => {
           }
         }else if(type===29){
           movePair("Location.X","Location.Y");
-        }else if([10,14].includes(type)){
+        }else if([10,14,28].includes(type)){
           const [x1,y1]=pt(r.ticks("Location.X"),r.ticks("Location.Y"));
           const [x2,y2]=pt(r.ticks("Corner.X"),r.ticks("Corner.Y"));
           if(qCCW||flip){
             r.coordinate("Location.X",Math.min(x1,x2));r.coordinate("Location.Y",Math.min(y1,y2));
             r.coordinate("Corner.X",Math.max(x1,x2));r.coordinate("Corner.Y",Math.max(y1,y2));
+            if(type===28&&flip){
+              const align=r.raw("Alignment");
+              if(align==="1")r.set("Alignment","2");
+              else if(align==="2")r.set("Alignment","1");
+            }
           }else{
             r.coordinate("Location.X",x1);r.coordinate("Location.Y",y1);
             r.coordinate("Corner.X",x2);r.coordinate("Corner.Y",y2);

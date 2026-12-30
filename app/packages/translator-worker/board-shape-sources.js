@@ -223,7 +223,15 @@ globalThis.WaffleBoardShapeSources = (() => {
     }
     for (let i = 0; i < dangling.length; i++) if (!taken[i]) gaps.push({from: roundPoint(dangling[i].p), to: null, at: roundPoint(dangling[i].p), distance: Infinity, ids: dangling[i].id != null ? [dangling[i].id] : []});
     gaps.sort((x, y) => x.distance - y.distance);
-    loops.sort((x, y) => y.area - x.area);
+    const qArea = v => Math.round(v * 1e6), qCoord = v => Math.round(v * 1e5);
+    const loopBounds = new Map(loops.map(l => [l, contourBounds(l.contour)]));
+    loops.sort((x, y) => {
+      const da = qArea(y.area) - qArea(x.area);
+      if (da) return da;
+      const bx = loopBounds.get(x), by = loopBounds.get(y);
+      return (qCoord(bx[0]) - qCoord(by[0])) || (qCoord(bx[1]) - qCoord(by[1])) ||
+        (qCoord(bx[2]) - qCoord(by[2])) || (qCoord(bx[3]) - qCoord(by[3])) || (y.area - x.area);
+    });
     return {loops, open, gaps, branches};
   }
   // Largest loop is the board; loops inside it are cutouts.

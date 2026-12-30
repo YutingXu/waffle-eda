@@ -113,8 +113,11 @@ globalThis.WaffleImportLink=(()=>{
         if(netScope) {
           // Retain both the source declaration and the imported electrical behavior.
           // A later manual edit must not reinterpret a source project under Automatic.
+          // Skip materialising a project rule book solely for Global when no rules exist yet,
+          // because Global is already the implicit scope (matching project-rules.js absorb).
           for(const d of docs)d.netScope=netScope;
-          P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
+          if(project.rules!=null||netScope!=="global")
+            P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
         }
       }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
       globalThis.WaffleSignals?.attach(project);
