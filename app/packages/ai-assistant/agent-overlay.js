@@ -1,12 +1,15 @@
 "use strict";
 // Spatial Bench Canvas Overlay for the Agent Workbench:
-//   1. Live Inspection Halo: crisp --accent corner brackets + --overlay micro-tag over the
-//      target component, net or bounding box that an agent tool is inspecting, without moving
-//      the user's camera unless followAgent is explicitly enabled.
-//   2. Tracing-Paper Ghost Proposals: translucent geometry for pending WaffleProposal ops
-//      (dashed --error for before/removed, translucent --accent/--success/--warning for
-//      after/added, plus move delta arrow & mm label). Toggling per-op checkboxes updates
-//      the ghost preview live; applying, cancelling or leaving clears it cleanly.
+//   1. Live Inspection Halo: corner brackets and a small tag on the component or the bounding box
+//      that an agent tool is inspecting, or a net's own copper lit, without moving the user's
+//      camera unless followAgent is explicitly enabled.
+//   2. Ghost Proposals for pending WaffleProposal ops. What stays in its place keeps its drawing in
+//      sight: a thin ring on its outline (or on the copper that a track gains) and a tag with the
+//      two values, one for a run of equal changes. What moves, comes or goes is drawn as a ghost
+//      (dashed for before and removed), with a move arrow and its length. Toggling per-op
+//      checkboxes updates it live; applying, cancelling or leaving clears it cleanly.
+//   3. The object that is pointed at in the panel: the same ring, with no tag.
+// Everything takes the drawing's own inks (--canvas-*, on a schematic --sheet-*).
 // Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, formatDelta) run headless.
 globalThis.WaffleAgentOverlay = (() => {
   const G = globalThis;
@@ -172,7 +175,7 @@ globalThis.WaffleAgentOverlay = (() => {
   // ------------------------------------------------------------------ canvas rendering
   let host = null, offRenderer = null, offDoc = null, offLeft = null;
   let halo = null, haloGuard = null;
-  let preview = null, previewGuard = null;
+  let preview = null, previewGuard = null, pointed = null;
   let previewBarEl = null, previewBarProposal = null, previewBarTitleEl = null, previewBarApplyEl = null;
 
   function removePreviewBar() {
@@ -193,7 +196,7 @@ globalThis.WaffleAgentOverlay = (() => {
     if (doc && !previewTargetsDoc(doc)) { removePreviewBar(); return; }
     const count = preview.enabledOpIds ? preview.enabledOpIds.size : (preview.proposal.ops?.length || 0);
     if (!count) { removePreviewBar(); return; }
-    const all = preview.proposal.ops?.length || 0, title = "Previewing " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
+    const all = preview.proposal.ops?.length || 0, title = "Preview of " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
     const applyLabel = "Apply " + (count === 1 ? "change" : count + " changes");
     // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
     if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
@@ -227,23 +230,20 @@ globalThis.WaffleAgentOverlay = (() => {
     previewBarTitleEl = notice.querySelector(".ui-notice-title");
   }
 
-  function readTokens() {
+  function readTokens(paper = false) {
     const css = G.document?.documentElement && G.getComputedStyle
       ? G.getComputedStyle(G.document.documentElement) : null;
     const get = (name, fallback) => css?.getPropertyValue(name)?.trim() || fallback;
+    const on = paper ? "--sheet-" : "--canvas-";
     return {
-      accent: get("--accent", "currentColor"),
-      // What stands on the canvas takes the canvas's own inks, so it reads on every board background.
-      mark: get("--canvas-ink", get("--accent", "currentColor")),
-      ground: get("--canvas-bg", "transparent"),
-      error: get("--error", "currentColor"),
-      success: get("--success", "currentColor"),
-      warning: get("--warning", "currentColor"),
+      mark: get(paper ? "--sheet-accent" : "--agent-mark", get("--accent", "currentColor")),
+      error: get(on + "danger", get("--error", "currentColor")),
+      success: get(on + "success", get("--success", "currentColor")),
+      warning: get(on + "warning", get("--warning", "currentColor")),
       overlay: get("--overlay", "transparent"),
       ink: get("--ink", "currentColor"),
       line: get("--line", "currentColor"),
       font: get("--font-ui", "sans-serif"),
-      mono: get("--mono", "monospace"),
       hc: G.document?.documentElement?.hasAttribute("data-hc") || G.document?.documentElement?.dataset?.theme === "hc"
     };
   }
@@ -306,42 +306,166 @@ globalThis.WaffleAgentOverlay = (() => {
     }
   }
 
+  const TAG_H = 18, tagFont = tokens => "500 11px " + tokens.font;
+  // The tag's box with its top left corner at the origin, in screen pixels.
+  function tagFace(ctx, text, w, tokens) {
+    ctx.fillStyle = tokens.overlay;
+    ctx.strokeStyle = tokens.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(.5, .5, w - 1, TAG_H - 1, TAG_H / 2);
+    else ctx.rect(.5, .5, w - 1, TAG_H - 1);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = tokens.ink;
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 7, TAG_H / 2 + .5);
+  }
+  const onScreen = env => typeof env?.worldToScreen === "function";
+  const dprOf = env => Number.isFinite(env.dpr) && env.dpr > 0 ? env.dpr : (Number.isFinite(G.devicePixelRatio) && G.devicePixelRatio > 0 ? G.devicePixelRatio : 1);
   function drawTag(ctx, worldX, worldY, text, px, env, tokens) {
     if (!text || !Number.isFinite(worldX) || !Number.isFinite(worldY) || !Number.isFinite(px) || px <= 0) return;
     ctx.save();
     try {
-      if (typeof env?.worldToScreen === "function" && typeof ctx.setTransform === "function") {
+      if (onScreen(env) && typeof ctx.setTransform === "function") {
         const sp = env.worldToScreen([worldX, worldY]);
         if (!finitePt(sp)) return;
-        const dpr = Number.isFinite(env.dpr) && env.dpr > 0 ? env.dpr : (Number.isFinite(G.devicePixelRatio) && G.devicePixelRatio > 0 ? G.devicePixelRatio : 1);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.translate(Math.round(sp[0]), Math.round(sp[1]));
+        ctx.setTransform(dprOf(env), 0, 0, dprOf(env), 0, 0);
+        ctx.translate(Math.round(sp[0]), Math.round(sp[1]) - TAG_H - 4);
       } else {
-        ctx.translate(worldX, worldY);
+        ctx.translate(worldX, worldY - (TAG_H + 4) * px);
         ctx.scale(px, px);
       }
-      ctx.font = "500 11px " + tokens.font;
-      const padX = 6, h = 18, w = Math.ceil(ctx.measureText(text).width) + padX * 2;
-      const top = -h - 4;
-      ctx.fillStyle = tokens.overlay;
-      ctx.strokeStyle = tokens.line;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(0, top, w, h, 4);
-      else ctx.rect(0, top, w, h);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = tokens.ink;
-      ctx.textBaseline = "middle";
-      ctx.fillText(text, padX, top + h / 2);
+      ctx.font = tagFont(tokens);
+      tagFace(ctx, text, Math.ceil(ctx.measureText(text).width) + 14, tokens);
     } finally {
       ctx.restore();
     }
   }
 
+  // What a tag must not cover: the parts, their names and what is written on the drawing. World boxes, kept until an edit.
+  const labelBox = (doc, item) => doc.kind === "pcb" ? G.WafflePCBText?.hitBox(item) : WaffleSchAppearance.labelBox(item, doc);
+  let written = null;
+  function writtenBoxes(doc, defs) {
+    const revision = host?.revision?.();
+    if (written && written.doc === doc && written.revision === revision) return written.boxes;
+    const boxes = [];
+    for (const item of doc.items || []) {
+      if (Array.isArray(item.points)) continue;
+      const box = (item.kind === "label" || item.kind === "netlabel") && labelBox(doc, item) || itemBox(doc, defs, item);
+      if (box) boxes.push(box);
+      if (item.kind !== "part") continue;
+      const def = defs?.get?.(item.def);
+      if (doc.kind === "pcb") for (const {text: t} of WafflePCBAppearance.partText(doc, item, def)) {
+        if (!t?.text || !Number.isFinite(t.x)) continue;
+        const w = t.text.length * (t.size || 1) * .7, center = /center/.test(t.justify || "");
+        boxes.push([t.x - (center ? w / 2 : 0), t.y - (t.size || 1), t.x + (center ? w / 2 : w), t.y]);
+      } else if (box) boxes.push([box[0], box[1] - 3, box[2], box[3] + 3]);
+    }
+    written = {doc, revision, boxes};
+    return boxes;
+  }
+  /** Draws a tag beside one of the boxes: at its right, left, under or over it, where it covers the least. */
+  function placeTag(ctx, boxes, text, px, env, tokens, blocked) {
+    const list = boxes.filter(b => b?.every?.(Number.isFinite));
+    if (!text || !list.length) return;
+    if (!onScreen(env) || typeof ctx.setTransform !== "function") { drawTag(ctx, list[0][2] + 6 * px, (list[0][1] + list[0][3]) / 2 + 13 * px, text, px, env, tokens); return; }
+    ctx.save();
+    try {
+      ctx.setTransform(dprOf(env), 0, 0, dprOf(env), 0, 0);
+      ctx.font = tagFont(tokens);
+      const w = Math.ceil(ctx.measureText(text).width) + 14, wide = (ctx.canvas?.width || Infinity) / dprOf(env), high = (ctx.canvas?.height || Infinity) / dprOf(env);
+      let best = null;
+      list.forEach((b, n) => {
+        const a = env.worldToScreen([b[0], b[1]]), c = env.worldToScreen([b[2], b[3]]);
+        if (!finitePt(a) || !finitePt(c)) return;
+        const x0 = Math.min(a[0], c[0]), x1 = Math.max(a[0], c[0]), y0 = Math.min(a[1], c[1]), y1 = Math.max(a[1], c[1]), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        for (const [far, gap] of [8, 20].entries()) [[x1 + gap, my - TAG_H / 2], [x0 - gap - w, my - TAG_H / 2], [mx - w / 2, y1 + gap], [mx - w / 2, y0 - gap - TAG_H]].forEach(([x, y], side) => {
+          let cost = side + n / 4 + far * 4;
+          if (x < 4 || y < 4 || x + w > wide - 4 || y + TAG_H > high - 4) cost += 1e6;
+          for (const o of blocked) cost += Math.max(0, Math.min(x + w + 3, o[2]) - Math.max(x - 3, o[0])) * Math.max(0, Math.min(y + TAG_H + 3, o[3]) - Math.max(y - 3, o[1]));
+          if (!best || cost < best.cost) best = {x: Math.round(x), y: Math.round(y), cost};
+        });
+      });
+      if (!best || best.cost >= 1e6) return;
+      blocked.push([best.x, best.y, best.x + w, best.y + TAG_H]);
+      ctx.translate(best.x, best.y);
+      tagFace(ctx, text, w, tokens);
+    } finally {
+      ctx.restore();
+    }
+  }
+  const screenBoxes = (env, boxes) => !onScreen(env) ? [] : boxes.map(b => {
+    const a = env.worldToScreen([b[0], b[1]]), c = env.worldToScreen([b[2], b[3]]);
+    return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])];
+  });
+
+  // A line on the outline of an object, which itself stays in sight. A track, a wire or a pour is followed; a part has its box.
+  function drawRing(ctx, item, doc, defs, px, tokens, {alpha = 1, tint = .2} = {}) {
+    const line = tokens.hc ? 2.5 : 1.5;
+    if (drawCopper(ctx, null, item, px, tokens.mark, {alpha, line, tint})) return;
+    if (item.points || item.kind === "via") { drawShape(ctx, item, doc, defs, px, tokens.mark, {alpha, fillAlpha: .12, lineW: line}); return; }
+    const box = itemBox(doc, defs, item);
+    if (!box) return;
+    ctx.save();
+    try {
+      ctx.strokeStyle = tokens.mark; ctx.globalAlpha = alpha; ctx.lineWidth = line * px;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 2 * px); else ctx.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+      ctx.stroke();
+    } finally { ctx.restore(); }
+  }
+  // A track as a line round its copper, with a tint on what it gains over `before` (all of it where there is no before), or
+  // on what it loses. Drawn on a layer of its own, since a canvas cuts a stroke out only there. False where it is no track.
+  let layer = null;
+  function drawCopper(ctx, before, after, px, color, {alpha = 1, line = 1.5, tint = .45} = {}) {
+    const pts = after?.kind === "track" || after?.kind === "wire" ? (after.points || []).filter(finitePt) : [], target = ctx.canvas;
+    if (pts.length < 2 || !target?.width || typeof ctx.getTransform !== "function") return false;
+    if (!layer) layer = target.ownerDocument?.createElement("canvas");
+    const g = layer?.getContext("2d");
+    if (!g) return false;
+    if (layer.width !== target.width || layer.height !== target.height) { layer.width = target.width; layer.height = target.height; }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    g.clearRect(0, 0, layer.width, layer.height);
+    g.setTransform(ctx.getTransform());
+    g.lineCap = g.lineJoin = "round"; g.strokeStyle = color;
+    const stroke = (width, mode, a) => {
+      g.globalCompositeOperation = mode; g.globalAlpha = a; g.lineWidth = width;
+      g.beginPath();
+      pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
+      g.stroke();
+    };
+    const now = Math.max(Number(after.width) || 0, px), old = before ? Math.max(Number(before.width) || 0, px) : 0, wide = Math.max(now, old);
+    stroke(wide + 2 * line * px, "source-over", 1);
+    stroke(wide, "destination-out", 1);
+    stroke(wide, "source-over", tint);
+    if (before) stroke(Math.min(now, old), "destination-out", 1);
+    ctx.save();
+    try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); } finally { ctx.restore(); }
+    return true;
+  }
+  const netOf = item => String(item.net || G.Waffle?.netTagName?.(item) || "").toLowerCase();
+  const runsOf = (doc, net) => doc.items.filter(i => (i.kind === "track" || i.kind === "wire") && netOf(i) === net.trim().toLowerCase());
+
+  function paintPointed(ctx, doc, defs, px, tokens) {
+    if (!pointed || pointed.docId && pointed.docId !== doc.id) return;
+    if (pointed.net) { for (const item of runsOf(doc, pointed.net)) drawRing(ctx, item, doc, defs, px, tokens); return; }
+    const ids = new Set(pointed.itemIds), hits = ids.size ? doc.items.filter(i => ids.has(i.id)) : [];
+    for (const item of hits) drawRing(ctx, item, doc, defs, px, tokens);
+    if (!hits.length && pointed.bounds) drawRing(ctx, {kind: "box", x: (pointed.bounds[0] + pointed.bounds[2]) / 2, y: (pointed.bounds[1] + pointed.bounds[3]) / 2, w: pointed.bounds[2] - pointed.bounds[0], h: pointed.bounds[3] - pointed.bounds[1]}, doc, defs, px, tokens);
+  }
+
   function paintHalo(ctx, doc, defs, px, env, tokens) {
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; return; }
     if (!halo || (halo.docId && halo.docId !== doc.id)) return;
+    // A net is its copper or its wires, not the box round them.
+    const runs = halo.net ? runsOf(doc, halo.net) : [];
+    if (runs.length) {
+      for (const item of runs) drawRing(ctx, item, doc, defs, px, tokens);
+      placeTag(ctx, runs.map(i => itemBox(doc, defs, i)), halo.label, px, env, tokens, screenBoxes(env, writtenBoxes(doc, defs)));
+      return;
+    }
     const box = resolveTargetBounds(doc, defs, halo);
     if (!box) return;
     const pad = 6 * px;
@@ -349,7 +473,7 @@ globalThis.WaffleAgentOverlay = (() => {
     const arm = Math.min(12 * px, Math.max(6 * px, Math.min(x1 - x0, y1 - y0) * 0.35));
     ctx.save();
     try {
-      ctx.strokeStyle = tokens.accent;
+      ctx.strokeStyle = tokens.mark;
       ctx.lineWidth = (tokens.hc ? 2.5 : 2) * px;
       ctx.lineCap = "square";
       ctx.beginPath();
@@ -377,37 +501,6 @@ globalThis.WaffleAgentOverlay = (() => {
     }
     return out;
   }
-  const changeText = (ops, indices) => indices.map(i => ops[i]).filter(op => typeof op?.after === "string" && op.after)
-    .map(op => (typeof op.before === "string" && op.before ? op.before + " → " : "") + op.after).join(", ");
-
-  // A width change keeps the copper in sight: only what is added (or taken away) at its edges is laid over it.
-  let layer = null;
-  function drawWidthChange(ctx, before, after, px, tokens, alpha) {
-    const pts = Array.isArray(after.points) ? after.points.filter(finitePt) : [], target = ctx.canvas;
-    const a = Number(before.width), b = Number(after.width);
-    if (pts.length < 2 || !(a >= 0) || !(b > 0) || !target?.width || typeof ctx.getTransform !== "function") return false;
-    if (!layer) layer = target.ownerDocument?.createElement("canvas");
-    const g = layer?.getContext("2d");
-    if (!g) return false;
-    if (layer.width !== target.width || layer.height !== target.height) { layer.width = target.width; layer.height = target.height; }
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, layer.width, layer.height);
-    g.setTransform(ctx.getTransform());
-    g.lineCap = g.lineJoin = "round";
-    const line = (width, color, mode = "source-over") => {
-      g.globalCompositeOperation = mode; g.strokeStyle = color; g.lineWidth = width;
-      g.beginPath();
-      pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
-      g.stroke();
-    };
-    const wide = Math.max(a, b), edge = (tokens.hc ? 2 : 1.5) * px;
-    line(wide + 2 * edge, b >= a ? tokens.mark : tokens.error);
-    line(Math.min(a, b), tokens.mark, "destination-out");
-    ctx.save();
-    try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); } finally { ctx.restore(); }
-    return true;
-  }
-
   function paintProposal(ctx, doc, defs, px, env, tokens) {
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
     if (!preview?.proposal) return;
@@ -416,34 +509,24 @@ globalThis.WaffleAgentOverlay = (() => {
     const projected = projectProposalGhosts(project, doc, defs, preview.proposal, preview.enabledOpIds, unit);
     if (!projected.ghosts.length) return;
     const afterColor = preview.tone === "success" ? tokens.success
-      : preview.tone === "warning" ? tokens.warning : tokens.accent;
+      : preview.tone === "warning" ? tokens.warning : tokens.mark;
     const lineW = tokens.hc ? 2.5 : 1.5;
-    const focused = preview.focusedIndex;
-    const pairs = pairGhosts(projected.ghosts);
-    for (const p of pairs) {
-      const isFocused = focused == null || p.opIndices.includes(focused), alpha = isFocused ? 0.92 : 0.3;
-      const line = Array.isArray(p.after?.item.points) && p.after.item.width > 0;
-      if ((p.same === "width" || p.same && line) && drawWidthChange(ctx, p.before.item, p.after.item, px, tokens, isFocused ? 0.85 : 0.3)) continue;
-      if (p.same === "place" && p.after.item.points) {
-        // The outline itself, on a dark edge so that it reads over copper of any colour.
-        drawShape(ctx, p.after.item, doc, defs, px, tokens.ground, {alpha, fillAlpha: 0, lineW: lineW + 2});
-        drawShape(ctx, p.after.item, doc, defs, px, tokens.mark, {alpha, fillAlpha: 0, lineW});
-        continue;
-      }
-      if (p.same === "place" && p.after.box) {
-        // Nothing moves: the object is framed and the new value stands beside it, off its reference.
-        const [x0, y0, x1, y1] = p.after.box, pad = 4 * px;
-        ctx.save();
-        try {
-          ctx.strokeStyle = tokens.mark; ctx.lineWidth = lineW * px; ctx.globalAlpha = alpha;
-          ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
-        } finally { ctx.restore(); }
-        const said = isFocused && changeText(preview.proposal.ops, p.opIndices);
-        if (said) drawTag(ctx, x1 + 2 * pad, (y0 + y1) / 2 + 13 * px, said, px, env, tokens);
+    const focused = preview.focusedIndex, tags = new Map();
+    for (const p of pairGhosts(projected.ghosts)) {
+      const isFocused = focused == null || p.opIndices.includes(focused), alpha = isFocused ? 1 : 0.35;
+      if (p.same) {
+        const {item, box} = p.after;
+        if (!(p.same === "width" && drawCopper(ctx, p.before.item, item, px, tokens.mark, {alpha, line: lineW}))) drawRing(ctx, item, doc, defs, px, tokens, {alpha, tint: 0});
+        const said = isFocused && p.opIndices.map(i => preview.tags?.[i]).filter(Boolean).join(", "), key = (item.points && item.net || item.id) + "\0" + said;
+        if (said && box) tags.set(key, {said, boxes: [...(tags.get(key)?.boxes || []), box]});
         continue;
       }
       if (p.before) drawShape(ctx, p.before.item, doc, defs, px, tokens.error, {dashed: true, alpha, lineW});
       if (p.after) drawShape(ctx, p.after.item, doc, defs, px, afterColor, {alpha, fillAlpha: 0.18, lineW});
+    }
+    if (tags.size) {
+      const blocked = screenBoxes(env, [...writtenBoxes(doc, defs), ...projected.ghosts.map(g => g.box).filter(Boolean)]);
+      for (const {said, boxes} of tags.values()) placeTag(ctx, boxes, said, px, env, tokens, blocked);
     }
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;
@@ -478,15 +561,17 @@ globalThis.WaffleAgentOverlay = (() => {
     if (!ctx || !doc || !Number.isFinite(scale) || scale <= 0) return;
     const px = 1 / scale;
     const defs = host?.defs?.() || new Map();
-    const tokens = readTokens();
+    const tokens = readTokens(doc.kind === "schematic");
     paintProposal(ctx, doc, defs, px, env, tokens);
     paintHalo(ctx, doc, defs, px, env, tokens);
+    paintPointed(ctx, doc, defs, px, tokens);
   }
 
   function hasWork(doc) {
     if (!doc) return false;
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; }
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); }
+    if (pointed && (!pointed.docId || pointed.docId === doc.id)) return true;
     if (halo && (!halo.docId || halo.docId === doc.id)) return true;
     if (preview?.proposal?.ops?.some(op => op.target === "item" && op.document === doc.id)) return true;
     return false;
@@ -510,6 +595,7 @@ globalThis.WaffleAgentOverlay = (() => {
     host = h;
     if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {overlay: (ctx, env) => paint(ctx, env, doc)} : null);
     offDoc = h.on?.("document", () => {
+      pointed = null;
       if (halo) clearInspectionHalo();
       if (preview && !previewTargetsDoc(h.doc?.())) removePreviewBar();
       else if (preview?.bar) mountPreviewBar();
@@ -521,7 +607,7 @@ globalThis.WaffleAgentOverlay = (() => {
     offRenderer?.(); offRenderer = null;
     offDoc?.(); offDoc = null;
     offLeft?.(); offLeft = null;
-    halo = null; haloGuard = null;
+    halo = null; haloGuard = null; pointed = null; written = null;
     preview = null; previewGuard = null;
     removePreviewBar();
     host = null;
@@ -554,7 +640,14 @@ globalThis.WaffleAgentOverlay = (() => {
     host?.redraw?.();
   }
 
-  function setProposalPreview(proposal, enabledOpIds, {focusedIndex = null, tone = "accent", bar = null} = {}) {
+  /** The object that is pointed at in the panel ({docId, itemIds, net, bounds}), or null: a ring and nothing else. */
+  function point(spec) {
+    if (!spec && !pointed) return;
+    pointed = spec ? {docId: spec.docId ?? null, itemIds: spec.itemIds || [], net: spec.net ?? null, bounds: spec.bounds ?? null} : null;
+    host?.redraw?.();
+  }
+
+  function setProposalPreview(proposal, enabledOpIds, {focusedIndex = null, tone = "accent", bar = null, tags = null} = {}) {
     if (!proposal || !Array.isArray(proposal.ops) || !proposal.ops.length) {
       clearProposalPreview();
       return null;
@@ -563,7 +656,7 @@ globalThis.WaffleAgentOverlay = (() => {
       proposal,
       enabledOpIds: enabledOpIds == null ? null : new Set(enabledOpIds),
       focusedIndex,
-      tone,
+      tone, tags,
       bar: bar || null
     };
     previewGuard = captureGuard();
@@ -582,8 +675,8 @@ globalThis.WaffleAgentOverlay = (() => {
 
   function clearAll() {
     removePreviewBar();
-    const dirty = !!(halo || preview);
-    halo = null; haloGuard = null;
+    const dirty = !!(halo || preview || pointed);
+    halo = null; haloGuard = null; pointed = null; written = null;
     preview = null; previewGuard = null;
     if (dirty) host?.redraw?.();
   }
@@ -596,7 +689,7 @@ globalThis.WaffleAgentOverlay = (() => {
 
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   return Object.freeze({
-    attach, detach, setInspectionHalo, clearInspectionHalo,
+    attach, detach, setInspectionHalo, clearInspectionHalo, point,
     setProposalPreview, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });

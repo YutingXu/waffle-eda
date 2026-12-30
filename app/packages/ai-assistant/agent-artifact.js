@@ -150,7 +150,7 @@ globalThis.WaffleAgentArtifact = (() => {
       "--primary": "#0974e0", "--on-primary": "#ffffff", "--button": "#3c3c3c", "--button-line": "#989898",
       "--focus": "#45a2ff", "--success": "#9fe0b0", "--warning": "#f0c46a", "--error": "#ffa29e",
       "--info": "#7cc2ff", "--insight": "#b7a2ff",
-      "--font-ui": "system-ui, -apple-system, sans-serif", "--mono": "ui-monospace, monospace"
+      "--font-ui": "system-ui, -apple-system, sans-serif", "--mono": "ui-monospace, monospace", "--r-lg": "6px", "--r-pill": "999px"
     };
     const root = targetDoc?.documentElement;
     const cs = root && G.getComputedStyle ? G.getComputedStyle(root) : null;
@@ -199,6 +199,7 @@ globalThis.WaffleAgentArtifact = (() => {
         "--chart-6": info,
         "--font-ui": fontUi,
         "--font-mono": mono,
+        "--r-lg": get("--r-lg"), "--r-pill": get("--r-pill"),
         "--app": app, "--panel": panel, "--soft": soft, "--raised": raised, "--line": line,
         "--ink": ink, "--muted": muted, "--mono": mono
       }
@@ -228,16 +229,16 @@ globalThis.WaffleAgentArtifact = (() => {
       "th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--card-border)}",
       "th{color:var(--muted-foreground);font-weight:600;font-size:12px}",
       "button,input,select{font:inherit;color:inherit}",
-      "button{background:var(--secondary);border:1px solid var(--button-line);border-radius:6px;padding:4px 9px;cursor:default}",
+      "button{background:var(--secondary);border:1px solid var(--button-line);border-radius:var(--r-lg);padding:4px 9px;cursor:default}",
       "button:hover{border-color:var(--accent)}",
       ":focus-visible{outline:2px solid var(--focus);outline-offset:1px}",
       "input[type=range]{accent-color:var(--primary);max-width:100%}",
-      ".wa-card{background:var(--card);border:1px solid var(--card-border);border-radius:6px;padding:10px 12px}",
+      ".wa-card{background:var(--card);border:1px solid var(--card-border);border-radius:var(--r-lg);padding:10px 12px}",
       ".wa-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}",
       ".wa-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}",
       ".wa-muted{color:var(--muted-foreground);font-size:12px}",
       ".wa-num{font-variant-numeric:tabular-nums}",
-      ".wa-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--surface)}",
+      ".wa-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:var(--r-pill);font-size:12px;border:1px solid var(--border);background:var(--surface)}",
       ".wa-probe,[data-waffle-probe],[data-probe-ref],[data-probe-net]{cursor:default;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}",
       ".wa-probe:hover,[data-waffle-probe]:hover,[data-probe-ref]:hover,[data-probe-net]:hover{color:var(--accent)}"
     ].join("\n");

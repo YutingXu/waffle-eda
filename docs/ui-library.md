@@ -617,7 +617,7 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 ![Diff](ui-library/diff.png)
 
-- **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`; with no before value (`null`, empty or "—") it shows the after value alone with its tint, never a struck "—". A removal with no after value shows only the struck original. In a list of many changes, `data-plain` drops the strike and the tint: the old value is muted and the new one medium. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source. Add `data-plain` for monospaced text without the fill or padding, such as a Gerber file extension.
+- **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`; with no before value (`null`, empty or "—") it shows the after value alone with its tint, never a struck "—". A removal with no after value shows only the struck original. In a list of many changes, `data-plain` drops the strike and the tint: the old value is muted and the new one medium, and a unit both values share stands once. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source. Add `data-plain` for monospaced text without the fill or padding, such as a Gerber file extension.
 - **Code and logs** `K.codeBlock(lines, {wrap})` (`pre.ui-code-block`): one `--soft` well with no border, 11 px mono, outdented 8 px so its text sits on the text edge. The surface fixes its height and it scrolls; `wrap` breaks long lines. It replaces read-only text areas and bordered `<pre>`. It keeps its face whatever legacy rule styles a dialog's `pre`, and in a property row's value its outdent is not clipped.
 
 <a id="mention"></a>
@@ -628,22 +628,26 @@ Inline `@reference` chips for design objects (`<button type="button" class="ui-m
 ![Mentions](ui-library/mention.png)
 
 - **Use** in review comments and text surfaces where `@part`, `@net`, `@sheet`, or `@person` appears inline. Resolved targets use `<button type="button" class="ui-mention">` so keyboard focus and jump actions work cleanly; unresolved handles stay a plain `<span>`.
+- **Quiet** `data-quiet` on the button is the variant for running text, where a paragraph can hold many names: the ink of its sentence with a faint dotted line, and the selection fill under the pointer. The surface marks the object while the name is pointed at or focused, and goes to it on a press. It is in `shell/ui/conversation.css`.
 
 <a id="transcript"></a>
 ### Transcript
 
 ![Transcript](ui-library/transcript.png)
 
-- **Use** for AI requests and answers. The family is in `shell/ui/conversation.css`, which a surface that holds a conversation loads. `.ui-transcript` contains one `section.ui-exchange` per question, with its `.ui-turn[data-role=user|assistant|tool]`. The question is 14 px semibold, the answer 13 px on a 20 px line, and everything beside them 11 px. Roles are read out, not shown. `K.turn(role, body)`, `K.cite(n, {run})`.
-- **Answer** `.ui-prose` sets paragraphs, lists, small headings, code and tables. `.ui-value` keeps a number and its unit on one line. `.ui-cite` is a raised source number that adds nothing to its line's height. `ol.ui-sources` names the sources on one line under the answer. The answer text is selectable.
-- **Tool evidence** goes in a `tool` turn as `details.ui-activity`: one muted sentence (`.ui-activity-head`) that opens to `K.steps` and a `.ui-activity-note`.
-- **First page** `.ui-opening` has a 20 px `.ui-opening-title`, a line of facts and `ul.ui-prompts` of first questions (`button.ui-prompt`), which fill the composer and send nothing.
+- **Use** for AI requests and answers. `.ui-transcript` contains `.ui-turn[data-role=user|assistant|tool]`. The answer text is selectable. `.ui-cite` is a numbered citation button that opens the source. Tool evidence goes in a muted `tool` turn. `K.turn(role, body)`, `K.cite(n, {run})`.
+- **Page** `data-page` on the transcript is the variant for a surface that is the conversation, such as the Agent view. Its parts are in `shell/ui/conversation.css`, which that surface loads. One `section.ui-exchange` holds a question with its turns. The question is 14 px semibold, the answer 13 px on a 20 px line (one token, `--ui-page-text`), and everything beside them 11 px. Roles are read out, not shown.
+- **Answer** `.ui-prose` sets paragraphs, lists, small headings, code and tables. `.ui-value` keeps a number and its unit on one line. A name of the design in the text is a [quiet mention](#mention). A source the text does not name is a raised `.ui-cite` that adds nothing to its line's height, and `ol.ui-sources` names those on one line under the answer.
+- **Tool evidence** goes in a `tool` turn as `details.ui-activity`: one muted sentence (`.ui-activity-head`) that opens to `K.steps` and a `.ui-activity-note`. The calls ran by themselves, so the steps have no numbers.
+- **First page** `.ui-opening` has a 16 px `.ui-opening-title`, a line of facts and `ul.ui-prompts` of first questions (`button.ui-prompt` with the icon of what it is about), which fill the composer and send nothing.
 - **Motion** a part marked `data-enter` comes in once with `atrium-rise`. Text that streams in, and parts already on the page, do not move.
 
 <a id="composer"></a>
 ### Composer
 
-- **Use** for a question to an agent. `.ui-composer` is one field: its `.ui-chips` (what is attached), its `textarea` (it grows to 13 lines) and its `.ui-composer-foot` with the controls that belong to the question; the action stands in `.ui-composer-end`. The box takes the focus line. Ask is the primary once there is something to ask, and Stop takes its place while an answer is on its way. `.ui-composer-note` is one muted line under it. Notices that hold the composer back stand over it in `.ui-composer-notice`, with their actions under the sentence.
+![Composer](ui-library/composer.png)
+
+- **Use** for a question to an agent. `.ui-composer` is one field: its `.ui-chips` (what is attached), its `textarea` (it grows to 13 lines) and its `.ui-composer-foot` with the controls that belong to the question; the action stands in `.ui-composer-end`. The box is the field, so it takes the standard focus ring. Ask is the primary once there is something to ask, and Stop takes its place while an answer is on its way. `.ui-composer-note` is one muted line under it that says what is shared. A `.ui-composer-status` stands above that line in ink, or with `data-tone=warning` in warning ink. Notices that hold the composer back stand over it in `.ui-composer-notice`, with their actions under the sentence.
 
 <a id="recording"></a>
 ### Recording indicator

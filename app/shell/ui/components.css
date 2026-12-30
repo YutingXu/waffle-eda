@@ -1350,6 +1350,16 @@ button:is(.ui-mention) {appearance:none;position:relative;display:inline;border:
 :where(:root:not([data-pointer=touch])) button:is(.ui-mention):hover {background:var(--selection);color:var(--selection-ink)}
 @media (any-pointer:coarse) {button:is(.ui-mention)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-4))}}
 
+/* ---- Transcript: AI requests and answers, tool evidence and citations --------------------------- */
+:is(.ui-transcript) {display:grid;gap:var(--s-12);align-content:start;min-inline-size:0}
+:is(.ui-turn) {display:grid;gap:var(--s-4);min-inline-size:0;font-size:var(--fs-12);line-height:var(--lh-loose)}
+:is(.ui-turn-role) {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium)}
+:is(.ui-turn)[data-role=user] > :is(.ui-turn-body) {justify-self:end;max-inline-size:85%;padding:var(--s-6) var(--s-8);border-radius:var(--r-lg);background:var(--button-face,var(--soft))}
+:is(.ui-turn)[data-role=tool] {color:var(--muted);font-size:var(--fs-11)}
+:is(.ui-cite) {display:inline-grid;place-items:center;min-inline-size:var(--s-16);block-size:var(--s-16);padding-inline:var(--s-2);vertical-align:text-top;
+  border:0;border-radius:var(--r-sm);background:var(--tint-accent);color:var(--accent-text);font:var(--fw-medium) var(--fs-10)/1 var(--font-ui)}
+:is(.ui-cite):hover {background:var(--selection);color:var(--selection-ink)}
+
 /* ---- Recording indicator (macros, capture): a dot and a short state, in the status bar ----------- */
 :is(.ui-recording) {display:inline-flex;align-items:center;gap:var(--s-6);color:var(--ink);font-size:var(--fs-11)}
 :is(.ui-recording) > :is(.ui-dot) {--ui-tone:var(--error)}

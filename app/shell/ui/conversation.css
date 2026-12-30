@@ -1,15 +1,18 @@
 /* A conversation with an agent, set as a page (docs/ui-library.md, Transcript and Composer). Loaded by the surfaces that
-   hold one, not at startup. Three sizes: the question 14 px, the answer 13 px on a 20 px line, everything beside it 11 px.
-   Nothing here has a box but the composer; space and one hairline tell the parts apart. */
-:is(.ui-transcript) {display:grid;gap:var(--s-24);align-content:start;min-inline-size:0}
+   hold one, not at startup. .ui-transcript[data-page] is the variant for a surface that is the conversation; without it a
+   transcript keeps the face of components.css. Three sizes: the question 14 px, the text 13 px on a 20 px line (one token,
+   --ui-page-text), everything beside it 11 px. Only the composer is a box; space and one hairline tell the parts apart. */
+:is(.ui-transcript[data-page],.ui-opening,.ui-composer) {--ui-page-text:var(--fs-13)}
+.ui-transcript[data-page] {gap:var(--s-24)}
 :is(.ui-exchange) {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-8);min-inline-size:0}
 .ui-exchange + .ui-exchange {padding-block-start:var(--s-24);border-block-start:1px solid var(--line)}
-:is(.ui-turn) {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);min-inline-size:0;font-size:var(--fs-13);line-height:round(1.54em,1px)}
+.ui-transcript[data-page] .ui-turn {grid-template-columns:minmax(0,1fr);font-size:var(--ui-page-text);line-height:round(1.54em,1px)}
 /* The roles are read out, not shown: a question looks like one. */
-:is(.ui-turn-role) {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-:is(.ui-turn)[data-role=user] > :is(.ui-turn-body) {font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:round(1.42em,1px);white-space:pre-line;overflow-wrap:anywhere;text-wrap:pretty}
-:is(.ui-turn)[data-role=user][data-long] > :is(.ui-turn-body) {font-size:var(--fs-13);font-weight:var(--fw-medium)}
-:is(.ui-turn)[data-role=tool] {color:var(--muted);font-size:var(--fs-11)}
+.ui-transcript[data-page] .ui-turn-role {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ui-transcript[data-page] .ui-turn[data-role=user] > .ui-turn-body {justify-self:stretch;max-inline-size:none;padding:0;border-radius:0;background:none;
+  font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:round(1.42em,1px);white-space:pre-line;overflow-wrap:anywhere;text-wrap:pretty}
+.ui-transcript[data-page] .ui-turn[data-role=user][data-long] > .ui-turn-body {font-size:var(--ui-page-text);font-weight:var(--fw-medium)}
+.ui-transcript[data-page] .ui-turn[data-role=tool] {font-size:var(--fs-11)}
 
 /* An answer's text: paragraphs, lists, small headings, code and tables. */
 :is(.ui-prose) {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-8);min-inline-size:0;overflow-wrap:break-word}
@@ -25,19 +28,29 @@
 .ui-prose th {color:var(--muted);font-weight:var(--fw-medium)}
 :is(.ui-value) {white-space:nowrap}
 
-/* A source mark: a raised numeral that adds nothing to its line's height. Its hit area is larger than its ink. */
-button.ui-cite.ui-cite[class] {position:relative;display:inline-block;min-block-size:0;min-inline-size:0;block-size:auto;margin:0;padding:0 .5px;border:0;border-radius:var(--r-sm);
-  background:none;color:var(--accent-text);font:var(--fw-semibold) var(--fs-10)/1 var(--font-ui);font-variant-numeric:tabular-nums;vertical-align:.42em;transition:background-color var(--motion-instant) linear}
-button:is(.ui-cite)::after {content:"";position:absolute;inset:calc(-1 * var(--s-6)) calc(-1 * var(--s-4))}
-@media (hover:hover) and (pointer:fine) {button:is(.ui-cite)[class]:hover {background:var(--selection);color:var(--selection-ink)}}
-@media (any-pointer:coarse) {button:is(.ui-cite)::after {inset:calc(50% - var(--ctl-h-touch) / 2)}}
+/* A name in running text (data-quiet): the ink of its sentence with a faint dotted line, so that a paragraph of names still
+   reads as text. It marks the object while it is pointed at or focused, and goes there when it is pressed. */
+button.ui-mention.ui-mention[data-quiet] {min-block-size:0;margin:0;padding:0;color:inherit;font-weight:inherit;
+  text-decoration:underline dotted 1px color-mix(in srgb,currentColor 55%,transparent);text-underline-offset:.24em}
+button.ui-mention[data-quiet]::after {content:"";position:absolute;inset:calc(-1 * var(--s-2)) calc(-1 * var(--s-4))}
+:where(:root:not([data-pointer=touch])) button.ui-mention.ui-mention[data-quiet]:hover {background:var(--selection);color:var(--selection-ink);text-decoration-color:transparent}
+/* A source that the text does not name: a raised numeral that adds nothing to its line's height. */
+.ui-prose button.ui-cite.ui-cite {position:relative;display:inline-block;min-block-size:0;min-inline-size:0;block-size:auto;margin:0;padding:0 .5px;
+  background:none;font:var(--fw-semibold) var(--fs-10)/1 var(--font-ui);font-variant-numeric:tabular-nums;vertical-align:.42em;transition:background-color var(--motion-instant) linear}
+.ui-prose button.ui-cite::after {content:"";position:absolute;inset:calc(-1 * var(--s-8))}
+@media (hover:hover) and (pointer:fine) {.ui-prose button.ui-cite.ui-cite:hover {background:var(--selection)}}
+@media (any-pointer:coarse) {
+  .ui-prose button.ui-cite::after {inset:calc(50% - var(--ctl-h-touch) / 2)}
+  button.ui-mention[data-quiet]::after {inset:calc(50% - var(--row-h-touch) / 2) calc(-1 * var(--s-8))}
+}
 /* The sources under an answer, on one line as footnotes are. */
 :is(.ui-sources) {display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-2) var(--s-12);margin:0;padding:0;list-style:none;color:var(--muted);font-size:var(--fs-11)}
 button:is(.ui-source)[class] {position:relative;display:inline-flex;align-items:baseline;gap:var(--s-4);min-block-size:var(--ctl-h-sm);padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:var(--fs-11)/var(--ctl-h-sm) var(--font-ui)}
+button:is(.ui-source)::after {content:"";position:absolute;inset:calc(-1 * var(--s-2)) calc(-1 * var(--s-6))}
 button:is(.ui-source) > :is(.ui-source-n) {color:var(--accent-text);font-size:var(--fs-10);font-weight:var(--fw-semibold);font-variant-numeric:tabular-nums}
 button:is(.ui-source):disabled {opacity:1;color:var(--muted)}
-@media (hover:hover) and (pointer:fine) {button:is(.ui-source):not(:disabled):hover {text-decoration:underline;text-underline-offset:var(--s-2)}}
-@media (any-pointer:coarse) {button:is(.ui-source)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-6))}}
+@media (hover:hover) and (pointer:fine) {button:is(.ui-source):not(:disabled):hover {text-decoration:underline dotted 1px;text-underline-offset:var(--s-2)}}
+@media (any-pointer:coarse) {button:is(.ui-source)::after {inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-6))}}
 
 /* What the agent looked at: one quiet line that opens to every call. */
 :is(.ui-activity) {min-inline-size:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
@@ -48,9 +61,12 @@ button:is(.ui-source):disabled {opacity:1;color:var(--muted)}
 :is(.ui-activity-head) > .icon {flex:none;inline-size:var(--s-12);block-size:var(--s-12);transition:transform calc(var(--motion-instant) * var(--motion-move)) linear}
 :is(.ui-activity)[open] > :is(.ui-activity-head) > .icon {transform:rotate(90deg)}
 @media (hover:hover) and (pointer:fine) {:is(.ui-activity-head):hover {color:var(--ink)}}
-:is(.ui-activity) > :is(.ui-steps) {margin-block:var(--s-4)}
-:is(.ui-activity) :is(.ui-step) {--ui-tone:var(--muted);font-size:var(--fs-11);color:var(--ink);padding-inline-start:0}
-:is(.ui-activity) :is(.ui-step)::before {justify-self:start}
+:is(.ui-activity) > :is(.ui-steps) {margin-block:var(--s-2)}
+/* The calls ran by themselves, so they have no numbers: every line starts on the text edge. */
+:is(.ui-activity) :is(.ui-step) {--ui-tone:var(--muted);grid-template-columns:minmax(0,1fr) auto;font-size:var(--fs-11);color:var(--ink);padding-inline:0}
+:is(.ui-activity) :is(.ui-step)::before {content:none}
+:is(.ui-activity) :is(.ui-step-disclosure) {grid-column:1 / -1}
+:is(.ui-activity) :is(.ui-step-chevron) {margin-inline-start:calc(-1 * var(--s-4))}
 :is(.ui-activity) :is(.ui-step)[data-state=failed] {--ui-tone:var(--error)}
 :is(.ui-activity) :is(.ui-step) .ui-row-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.ui-activity-note) {margin:0;padding-block:var(--s-4)}
@@ -58,39 +74,39 @@ button:is(.ui-source):disabled {opacity:1;color:var(--muted)}
 
 /* The first page of an empty conversation: a title, first questions and nothing else, at the foot of the view. */
 :is(.ui-opening) {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);min-inline-size:0}
-:is(.ui-opening-title) {margin:0;font-size:var(--fs-20);font-weight:var(--fw-semibold);line-height:round(var(--lh-tight) * 1em,1px);letter-spacing:-.01em;text-wrap:balance;overflow-wrap:anywhere}
-:is(.ui-opening-text) {margin:0;max-inline-size:52ch;color:var(--muted);font-size:var(--fs-13);line-height:round(1.54em,1px);text-wrap:pretty}
+:is(.ui-opening-title) {margin:0;font-size:var(--fs-16);font-weight:var(--fw-semibold);line-height:round(var(--lh-tight) * 1em,1px);text-wrap:balance;overflow-wrap:anywhere}
+:is(.ui-opening-text) {margin:0;max-inline-size:52ch;color:var(--muted);font-size:var(--ui-page-text);line-height:round(1.54em,1px);text-wrap:pretty}
 :is(.ui-opening-actions) {display:flex;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-16)}
 :is(.ui-opening-hint) {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
-:is(.ui-prompts) {display:grid;margin:var(--s-16) 0 var(--s-12);padding:0;list-style:none;border-block-start:1px solid var(--line)}
-:is(.ui-prompts) > li {border-block-end:1px solid var(--line)}
-button:is(.ui-prompt)[class] {display:block;inline-size:100%;min-block-size:0;padding:var(--s-8) 0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);text-align:start;white-space:normal;
-  font:var(--fw-regular) var(--fs-13)/round(1.54em,1px) var(--font-ui);transition:color var(--motion-instant) linear}
-@media (hover:hover) and (pointer:fine) {button:is(.ui-prompt)[class]:hover {color:var(--accent-text)}}
-@media (any-pointer:coarse) {button:is(.ui-prompt)[class] {min-block-size:var(--ctl-h-touch)}}
+:is(.ui-prompts) {display:grid;margin:var(--s-8) calc(-1 * var(--s-8)) var(--s-4);padding:0;list-style:none}
+button:is(.ui-prompt)[class] {display:grid;grid-template-columns:var(--s-16) minmax(0,1fr);align-items:start;column-gap:var(--s-8);inline-size:100%;min-block-size:0;padding:var(--s-6) var(--s-8);border:0;border-radius:var(--r-md);
+  background:none;color:var(--ink);text-align:start;white-space:normal;font:var(--fw-regular) var(--ui-page-text)/round(1.54em,1px) var(--font-ui);transition:background-color var(--motion-instant) linear}
+button:is(.ui-prompt) > .icon {inline-size:var(--s-16);block-size:1lh;color:var(--muted)}
+@media (hover:hover) and (pointer:fine) {button:is(.ui-prompt)[class]:hover {background:var(--hover)}}
+@media (any-pointer:coarse) {button:is(.ui-prompt)[class] {align-content:center;min-block-size:var(--ctl-h-touch)}}
 
 /* The composer: one field that holds what is attached, the question and the controls that belong to it. The box is the
    field, so it takes the focus ring; the text area in it has no face of its own. */
 :is(.ui-composer) {display:grid;grid-template-columns:minmax(0,1fr);min-inline-size:0;border:1px solid var(--input-line);border-radius:var(--r-lg);background:var(--field)}
-:is(.ui-composer):has(> textarea:focus) {border-color:var(--focus);outline:1px solid color-mix(in srgb,var(--focus) 35%,transparent)}
-:root:is([data-hc],[data-theme=hc]) :is(.ui-composer):has(> textarea:focus) {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
-@media (forced-colors:active) {:is(.ui-composer):has(> textarea:focus) {outline:var(--focus-w) solid}}
+:is(.ui-composer):has(> textarea:focus-visible) {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 :is(.ui-composer):has(> textarea:disabled) {border-color:var(--line);background:color-mix(in srgb,var(--field) 55%,var(--soft))}
 :is(.ui-composer) > :is(.ui-chips) {display:flex;flex-wrap:wrap;gap:var(--s-4);padding:var(--s-8) var(--s-8) 0}
 :is(.ui-composer) > :is(.ui-chips):empty {display:none}
 :is(.ui-composer) > textarea[class][class]:is(:enabled,:disabled) {display:block;box-sizing:border-box;inline-size:100%;min-block-size:0;max-block-size:13lh;margin:0;padding:var(--s-8) var(--s-12) var(--s-4);border:0;border-radius:var(--r-lg);
-  background:none;font-size:var(--fs-13);line-height:round(1.54em,1px);resize:none;overflow:auto;field-sizing:content}
+  background:none;font-size:var(--ui-page-text);line-height:round(1.54em,1px);resize:none;overflow:auto;field-sizing:content}
 :is(.ui-composer) > textarea[class]:focus {outline:0}
 :is(.ui-composer-foot) {display:flex;align-items:center;gap:var(--s-2);min-inline-size:0;padding:var(--s-4) var(--s-6) var(--s-6)}
 :is(.ui-composer-foot) > :is(.ui-composer-end) {display:flex;align-items:center;gap:var(--s-4);min-inline-size:0;margin-inline-start:auto}
 @media (any-pointer:coarse) {
-  :is(.ui-composer) > textarea[class][class]:is(:enabled,:disabled) {padding-block-start:var(--s-12);min-block-size:var(--ctl-h-touch)}
+  :is(.ui-composer) > textarea[class][class]:is(:enabled,:disabled) {padding-block-start:var(--s-12);min-block-size:var(--ctl-h-touch);font-size:var(--fs-16)}
   :is(.ui-composer-foot) {padding-inline-start:var(--s-12);column-gap:var(--s-8)}
   :is(.ui-composer-foot) > :is(.ui-icon-button) {position:relative;margin-inline-end:var(--s-16)}
   :is(.ui-composer-foot) > :is(.ui-icon-button)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
   :is(.ui-composer-end) > :is(.ui-button) {min-inline-size:var(--ctl-h-touch)}
 }
 :is(.ui-composer-note) {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
+:is(.ui-composer-status) {display:block;color:var(--ink)}
+:is(.ui-composer-status)[data-tone=warning] {color:var(--warning)}
 
 /* Notices in a conversation: the sentence has the full measure and its actions stand under it. */
 :is(.ui-exchange,.ui-composer-notice) :is(.ui-notice) {flex-wrap:wrap;column-gap:var(--s-8);row-gap:var(--s-6);padding:var(--s-8) var(--s-12);font-size:var(--fs-12);line-height:round(var(--lh-loose) * 1em,1px)}
@@ -105,5 +121,5 @@ button:is(.ui-prompt)[class] {display:block;inline-size:100%;min-block-size:0;pa
 :is(.ui-diff)[data-plain] > :is(.ui-diff-before) {text-decoration:none}
 :is(.ui-diff)[data-plain] > :is(.ui-diff-after) {padding:0;background:none;text-decoration:none;font-weight:var(--fw-medium)}
 
-/* What is new comes in once, by opacity and 4 px. What is already there never moves. */
+/* What is new comes in once, by opacity and 3 px. What is already there never moves. */
 :is(.ui-exchange) > [data-enter],:is(.ui-opening)[data-enter] {animation:atrium-rise var(--motion-base) var(--ease-decelerate)}

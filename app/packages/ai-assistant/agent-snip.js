@@ -185,6 +185,8 @@ globalThis.WaffleAgentSnip = (() => {
     const boxEl = d.createElement("div");
     boxEl.className = "agent-snip-box";
     boxEl.hidden = true;
+    const sizeEl = G.WaffleUIKit?.overlayLabel?.("");
+    if (sizeEl) { sizeEl.classList.add("agent-snip-size"); boxEl.append(sizeEl); }
     const pinEl = d.createElement("div");
     pinEl.className = "agent-snip-pin";
     pinEl.hidden = true;
@@ -218,10 +220,14 @@ globalThis.WaffleAgentSnip = (() => {
       boxEl.style.top = Math.round(y) + "px";
       boxEl.style.width = Math.round(w) + "px";
       boxEl.style.height = Math.round(h) + "px";
-      if (banner && view && w >= MIN_DRAG_PX && h >= MIN_DRAG_PX) {
-        const bnd = worldBoundsForRect(view, {x, y, w, h});
-        const t = banner.querySelector(".ui-notice-title");
-        if (t && bnd) t.textContent = formatBoundsLabel(bnd, host.units?.() || "mm") + ".";
+      // The size on the box itself, and in the bar what it holds.
+      const bnd = view && w >= MIN_DRAG_PX && h >= MIN_DRAG_PX ? worldBoundsForRect(view, {x, y, w, h}) : null;
+      if (sizeEl) { sizeEl.textContent = bnd ? formatBoundsLabel(bnd, host.units?.() || "mm").replace(/^Snip /, "").replace("×", " × ") : ""; sizeEl.toggleAttribute("data-inside", y < 28); }
+      const said = banner?.querySelector(".ui-notice-title"), doc = host.doc?.();
+      if (said && bnd && doc) {
+        const {parts} = intersectRegion(doc, host.defs?.(), bnd), shown = parts.slice(0, parts.length > 5 ? 4 : 5), more = parts.length - shown.length;
+        said.textContent = !parts.length ? "No parts here." : "Holds " + (more ? shown.join(", ") + " and " + more + " more" : shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown.at(-1) : shown[0]) + ".";
+        if (said.nextSibling?.nextSibling) said.nextSibling.nextSibling.textContent = "Release to attach the region.";
       }
       return {x, y, w, h};
     };
