@@ -57,6 +57,13 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     }
     static concat(list){const n=list.reduce((s,b)=>s+b.length,0),b=new Buffer(n);let o=0;for(const x of list){b.set(x,o);o+=x.length;}return b;}
     static isBuffer(b){return b instanceof Buffer;}
+    // (Text and bytes are found as in Node. An array finds single numbers only, so a text was never there.)
+    indexOf(value, start = 0, encoding) {
+      if (typeof value === "number") return super.indexOf(value, start);
+      const wanted = typeof value === "string" ? Buffer.from(value, encoding) : Buffer.from(value);
+      return this.toString("latin1").indexOf(wanted.toString("latin1"), start < 0 ? Math.max(0, this.length + start) : start);
+    }
+    includes(value, start, encoding) { return this.indexOf(value, start, encoding) >= 0; }
     static compare(a,b){
       const bytes=x=>{
         if(x instanceof Uint8Array)return x;
