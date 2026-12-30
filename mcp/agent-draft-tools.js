@@ -511,7 +511,7 @@ globalThis.WaffleDraftTools = (() => {
   /** The copper and the insulation of a board from the top, in mm: [{layer, thickness}, {material, thickness, er}]. */
   const stackOf = (doc, defs) => WaffleStackup.get(doc, defs).layers.filter(l => l.thickness > 0)
     .map(l => ({...(l.key ? {layer: l.key} : {material: l.material || l.type}), thickness: round(l.thickness), ...(l.er && !l.key && {er: l.er})}));
-  /** What the variants fit otherwise than the base design, which the sheets and the board show: Map(name, [{key, part, not_fitted | value, number, description}]). */
+  /** What the variants fit otherwise than the base design, which the documents hold: Map(name, [{key, part, not_fitted | value, number, description}]). */
   function otherwise(p) {
     const told = ({value, params}) => ({value, number: numbersOf({parameters: params}), description: Object.entries(params).find(([k]) => /^description$/i.test(k))?.[1]});
     return new Map((p.variants || []).map(v => [v.name, WaffleVariants.compare(p, null, v.id)
@@ -538,7 +538,7 @@ globalThis.WaffleDraftTools = (() => {
       ...(other.size && {variants: [...other].map(([name, rows]) => ({name,
         changes: more([...Map.groupBy(rows, ({key, part, ...r}) => JSON.stringify(r)).values()]
         .map(([{key, part, ...r}, ...same]) => ({parts: [part, ...same.map(x => x.part)].join(", "), ...r})), SHOWN)})),
-        variants_note: "The sheets, the board and the tools are of the base design. inspect_part also tells what a variant fits, and stress_check takes a variant."}), steps: list.map(brief)};
+        variants_note: "What you search, inspect and change is the base design. The pictures, decoupling and the analyses (signal integrity, power, temperature, stress) are of the variant that the user has chosen, or of the base design where none is. inspect_part also tells what each variant fits, and stress_check takes a variant."}), steps: list.map(brief)};
   }
   // What the steps change of the open design, without making the draft: it also tells of steps that no longer fit.
   function compare(steps, base) {
@@ -952,7 +952,7 @@ globalThis.WaffleDraftTools = (() => {
   const complete = ({compared}) => compared && !WaffleChecks.hasAssemblyRows(seen());
   function checkChanges(base, ops) {
     const found = changed(base, ops), named = Problems.names([seen(), D.base()]), on = v => x => (x.doc ?? v.doc) === v.doc;
-    return {introduced: {total: found.brought.length, items: Problems.worst(found.brought).slice(0, SHOWN).map(v => ({type: v.check, title: v.text, document_id: v.doc, at: v.at.find(on(v))?.point ?? null,
+    return {introduced: {total: found.brought.length, items: Problems.worst(found.brought).slice(0, SHOWN).map(v => ({type: v.check, severity: v.severity, title: v.text, document_id: v.doc, at: v.at.find(on(v))?.point ?? null,
         objects: v.objects.filter(on(v)).map(({id}) => ({id, ...pick(named.object(id) || {}, "name")}))}))},
       resolved: found.solved.length, complete: complete(found)};
   }

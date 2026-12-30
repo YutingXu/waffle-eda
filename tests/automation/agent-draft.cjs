@@ -25,7 +25,7 @@ require("../support/async-suite.cjs")(async () => {
   const png = Buffer.from(picture, "base64"), width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png.readUInt32BE(33);
   assert.equal(inflateSync(png.subarray(41, 41 + size)).length, (width * 4 + 1) * height);
   WaffleAgentDraft.rest(); assert.equal(page.alive(), 0, "no worker is left");
-  // What the user has open names the chosen variant, and get_context what it changes, since the draft is of the base design.
+  // What the user has open names the chosen variant, and get_context what it changes and which tools go by it. The draft itself is of the base design.
   for (const name of ["agent-brief", "variants"]) require(appFile(name + ".js"));
   const sees = () => { const said = WaffleAgentBrief.context({project, doc: front}).split("\n").find(l => l.startsWith("{")); return JSON.parse(said).variant; }, V = WaffleVariants;
   assert.equal(sees(), undefined);
@@ -34,7 +34,14 @@ require("../support/async-suite.cjs")(async () => {
   V.setActive(project, cheap.id);
   V.setParts(project, cheap.id, [key("C2")], {fitted: false}); V.setParts(project, cheap.id, [key("C1")], {alternate: {value: "22 nF"}}); epoch++;
   assert.deepEqual(sees(), {name: "Low cost", changes: "get_context lists them"});
-  const ask = WaffleAgentDraft.open(), [listed] = (await ask.run("get_context")).variants; ask.close();
+  const draw = async draft => (await draft.run("show_picture"))._mcpImage.data, ask = WaffleAgentDraft.open(), {variants: [listed], variants_note: note} = await ask.run("get_context"), drawn = await draw(ask);
+  const caps = (await ask.run("decoupling")).capacitors.total, analysed = [];
+  for (const [tool, args] of [["si_analysis", {}], ["pdn_analyze", {net: "VDD"}], ["thermal_analyze", {}], ["stress_check", {}]]) { const {variant} = await ask.run(tool, args); analysed.push(variant?.name ?? variant); }
+  const [{value}] = (await ask.run("inspect_part", {component_id: "C1"})).places; ask.close();
+  assert.match(note, /inspect and change is the base design\. The pictures, decoupling and the analyses .* are of the variant that the user has chosen/);
+  assert.deepEqual([caps, analysed, value], [0, Array(4).fill("Low cost"), "10 nF"]);
+  V.setActive(project, null); epoch++;
+  const base = WaffleAgentDraft.open(); assert.notEqual(drawn, await draw(base), "a picture shows what the variant fits"); base.close();
   assert.deepEqual([listed.name, listed.changes.map(({parts, value, not_fitted}) => [parts, value ?? not_fitted])], ["Low cost", [["C1", "22 nF"], ["C2", true]]]);
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
