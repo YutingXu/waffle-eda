@@ -47,16 +47,16 @@ globalThis.WaffleDesignReader = (() => {
     if (files.length > limits.files || files.some(f => f.size > limits.fileBytes) || files.reduce((sum, f) => sum + (f.size || 0), 0) > limits.totalBytes)
       throw Error("The selected files exceed the translator size or file count limit.");
     const altiumSheet = files.some(file => /\.schdoc$/i.test(file.name));
-    const dbLib = files.some(file => /\.(?:dblib|svndblib)$/i.test(file.name));
+    const dbLib = files.some(file => /\.(?:dblib|svndblib)$/i.test(file.name)), beside = files.some(file => !R.isUnread(file.name));
     for (const file of files) {
       work.check();
-      if (!file.slice || inspected.has(file)) continue;
+      if (!file.slice || inspected.has(file) || beside && R.isUnread(file.name)) continue;
       const bytes = new Uint8Array(await file.slice(0,limits.sniffBytes).arrayBuffer());
       work.check();
       if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name)) && !(dbLib && /\.(?:csv|tsv|txt|xlsx)$/i.test(file.name))) {
         const named = R.forName(file.name,null);
         if (named && !named.import) throw Error(named.label + " has no import translator.");
-        throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
+        throw R.unrecognised(file.name);
       }
       inspected.add(file);
     }
@@ -93,7 +93,11 @@ globalThis.WaffleDesignReader = (() => {
     const alternate = !hasDbLib && (!hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name));
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
     if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
-    const result = await client.import(input, {...options, signal: work.signal, onProgress(p) {
+    // The report tells of a board's own rules as they are once it has opened (prepare, WaffleImportRules).
+    const rules = files.some(f => /\.pcbdoc$/i.test(f.name)) && (globalThis.WaffleImportRules || await WaffleLazy.need("WaffleImportRules"));
+    const source_rules = rules && await rules.mode() === "use" ? "after" : "keep";
+    work.check();
+    const result = await client.import(input, {source_rules, ...options, signal: work.signal, onProgress(p) {
       if (work.cancelled) return;
       if (work.bar) work.bar.update(p);
       else info(p.total > 1 ? "Opening files… " + Math.min(p.done + 1, p.total) + " of " + p.total : "Opening " + (p.name || "files") + "…");

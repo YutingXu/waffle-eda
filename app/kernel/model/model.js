@@ -82,10 +82,21 @@ globalThis.Waffle = (() => {
     return dnpKeys.some(k => k in params && (truthy(params[k]) || dnpText.test(params[k]) || params[k] === "")) || fitKeys.some(k => k in params && (falsy(params[k]) || dnpText.test(params[k]))) || statusKeys.some(k => k in params && dnpText.test(params[k]));
   }
   const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Altium's Component Type (SchDoc COMPONENTKIND 0-6), of the part, else of its definition, as a name or Altium's number.
+  // Graphical parts are drawings (no netlist, ERC or BOM); mechanical parts go to the board but not into nets, ERC or the
+  // BOM; net ties join nets on purpose.
+  const COMPONENT_KINDS = Object.freeze(["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
+  const NO_BOM_KINDS = new Set(["mechanical", "graphical", "netTieNoBom", "standardNoBom"]);
+  function componentKind(item, def, other) {
+    const raw = item?.componentKind ?? def?.componentKind ?? other;
+    if (raw == null) return "standard";
+    const k = String(raw).replace(/[\s_()-]+/g, "").toLowerCase();
+    return COMPONENT_KINDS.find((c, n) => c.toLowerCase() === k || String(n) === k) || "standard";
+  }
+  const leftOutByKind = (item, def, other) => item?.excludeFromBOM === true || def?.excludeFromBOM === true || NO_BOM_KINDS.has(componentKind(item, def, other));
   function notInBOM(item, def, params = parameters(item, def)) {
-    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
-    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
-    return /^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind) || truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
+    if (item?.inBOM === false || def?.inBOM === false) return true;
+    return leftOutByKind(item, def, params.COMPONENTKIND ?? params["COMPONENT KIND"]) || truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
   }
   const occurrenceSource = Symbol("panel source part"), keyOf = item => item.link || item[occurrenceSource] || item.id;
   const samePart = (a, b) => a.link ? a.link === b.link : !b.link && keyOf(a) === keyOf(b);
@@ -128,7 +139,7 @@ globalThis.Waffle = (() => {
     if (links.size || ids.size) for (const item of leftOutByDesignator(proj, excluded, i => i.dnp === false || override?.(i) === false)) (item.link ? links : ids).add(keyOf(item));
     return links.size ? item => excluded(item) || links.has(channelSource(item)) && !direct.get(channelSource(item))?.has(item.link) : excluded;
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, leftOutByKind, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // ---- Numbers, via sizes, snap, units ----
   const TENS = Array.from({length: 23}, (_, p) => Number("1e" + p));
   function projectNumber(n) {
@@ -768,9 +779,13 @@ globalThis.Waffle = (() => {
     return {used, packages, reserve, finalize, freeUnit, findFit};
   }
   function nextRef(proj, prefix) { const base = String(prefix || "U").replace(/\?/g, "") || "U", used = new Set(everyDocument(proj).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref))); let n = 1; while (used.has(base + n)) n++; return base + n; }
+  /** A pad that takes the net of a pin: it has a number and is not one of the footprint's own vias. */
+  const isPinPad = p => p.number !== "" && p.number != null && !p.thermalVia && p.kind !== "via";
+  /** The nets of a new part from this footprint, which can name those of the part that it was read from: none of its pins has one yet. */
+  function newPinNets(fp) { const pads = fp?.pads || [], pins = new Set(pads.filter(isPinPad).map(p => String(p.number))); return Object.fromEntries(pads.filter(p => p.net && pins.has(String(p.number))).map(p => [p.number, ""])); }
   function instantiate(proj, def, p, angle = 0, other = null) {
     const fpName = other?.footprintName && footprintsOf(def).some(f => String(f.name || "").trim().toUpperCase() === String(other.footprintName).trim().toUpperCase()) ? other.footprintName : null;
-    return {id: id(), kind: "part", def: def.id, ref: other?.ref || nextRef(proj, def.prefix || "U"), value: other?.value ?? def.value ?? def.name, link: other?.link || id(), x: p[0], y: p[1], angle, pinNets: {}, ...(fpName ? {footprintName: fpName} : {})};
+    return {id: id(), kind: "part", def: def.id, ref: other?.ref || nextRef(proj, def.prefix || "U"), value: other?.value ?? def.value ?? def.name, link: other?.link || id(), x: p[0], y: p[1], angle, pinNets: newPinNets(resolveFootprint(def, {footprintName: fpName})), ...(fpName ? {footprintName: fpName} : {})};
   }
   function joinGate(item, pkg, /** @type {{value?: string, parameters?: Record<string, any>}} */ {value, parameters} = {}) {
     if (pkg.link) item.link = pkg.link; if ((value ?? pkg.value) != null) item.value = value ?? pkg.value;
@@ -1119,10 +1134,12 @@ globalThis.Waffle = (() => {
     const req = (proj, r, v) => { if (!v) throw Error("There is no assembly variant called " + (obj(r) ? r.name || r.id : r) + ". Variants: " + (list(proj).map(x => x.name).join(", ") || "none") + "."); return v; };
     const named = (proj, name) => req(proj, name, byName(proj, name));
     const current = (proj, r) => proj?.variantApplied !== undefined ? null : r === undefined ? (proj?.activeVariant ? find(proj, {id: proj.activeVariant}) : null) : (r === null || r === "" ? null : req(proj, r, find(proj, r)));
+    // The name of the variant a project is read as: the one applied to it, else the one asked for or active; null: base design.
+    const nameOf = (proj, r) => proj?.variantApplied?.name ?? current(proj, r)?.name ?? null;
     const lost = proj => proj?.activeVariant && proj.variantApplied === undefined && !current(proj) ? "The active assembly variant no longer exists. The base design was used." : "";
     const outputVariant = (proj, r) => { const v = current(proj, r); if (v && !Host.get("variants")) throw Error("Load assembly variants before generating this output."); return v; };
     const forOutput = (proj, r) => { outputVariant(proj, r); return Host.get("variants")?.forOutput(proj, r) ?? proj; };
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, lost, outputVariant, forOutput});
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, nameOf, lost, outputVariant, forOutput});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup", "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   const NOTEBOOK_TF = [["sticky", "sticky"], ["callout", "callout"], ["ink", "inkStroke"], ["widget", "widget"], ["calculation", "calculation"]];
@@ -1173,6 +1190,8 @@ globalThis.Waffle = (() => {
     }
     for (const a of v) if (a.assetId != null) { const t = byId.get(a.assetId); chk(t && (t.zlib != null || t.stepText != null)); }
   }
+  // A 3D body record of an Altium cylinder that stands upright: its outline between its heights, as an extruded body is.
+  const isUprightCylinder = b => b.modelType === "2" && !b.rotation[0] && !b.rotation[1];
   function* vBodies(v, c) {
     chk(Array.isArray(v)); const side = s => s === "Top" || s === "Bottom";
     for (const b of v) {
@@ -1452,7 +1471,7 @@ globalThis.Waffle = (() => {
     if (host.isCurrent?.() === false) throw Error("The project or document changed.");
     if (typeof host.edit !== "function") fn(); else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  const api = {locks, editOrThrow, isCoordinate: xy, registerValidator, provideRegionShape, provideSheetInstances, sheetInstances, sheetSubtree, readJSON, gate, gateLabel, parseGateRef, unitOf, unitCount, implicitPowerNet, canShareDesignator, designatorPrefix, named, setElsewhere, everyDocument, packageTracker, displayModesOf, itemDisplayMode, partDisplayMode, padsForPin, pinForPad, special, partText, fieldReference, projectText, id, withRevisionIds, clone, freeBuffer, padCornerRatio, padNumericSpec, padDimensions, partParameters, variants, projectNumber, pointKey, same, viaLimits, preferredViaSize, viaSize, snap, snapStep, units, rad, rotate, world, placement, drillCore, arcPoint, arcSweep, arcProjection, fileArc, transformArc, boardTransform, transformItem, transformRef, copiedDimension, alongAxis, pathArc, pathLength, PIN_DIR, pinArt, shownPinText, pinTextFor, pinTextShown, isPinText, nearSegment, offsetPoly, landWithin, triangulateRing, mergeConvex, pathBetween, sheet, projectSheet, documentMetadata, sameDocumentMetadata, isOffsheet, offsheetAngle, offsheetIO, project, findDocument, boardSelection, currentBoard, preferredDocument, findPart, boardScope, boardSheets, scopeSheets, partKeys, holdsPart, sharedBoards, boardExpects, coverage, childSheet, pristineImportPlaceholder, footprintsOf, resolveFootprint, placedFootprint, placedDefinition, retainedMirrorSource, geometries, pins, terminalId, terminalGeometry, similarProperties, definitionGeometry, sameGeometry, pcbMirror, footprintPadKeys, inFootprint, about, aboutKey, symbolPoints, itemPoints, bounds, docBounds, nextRef, instantiate, joinGate, packageRefs, wireVertices, NET_TAG_KINDS, isNetTag, netTagName, itemNet, connectivity, sheetEntry, sheetNets, autoNetName, keepoutBits, keepoutBlocks, moveItem, wireStretch, wireStretchState, restoreWireStretch, transformPart, pinTags, pinGroups, sameGroups, wireArms, wireTaps, isImplicitWire, implicitExclusive, implicitPinWires, schematicAttachments, validOutline, validate, validationSteps, validInfinitePdfOptions, notebookImage, notebookItemKind, isRichTextFrame, isNoteTextFrame, AUTO_NET_NAME, isAutoNetName, takeItems, backdrillsOf, packBackdrill, setBackdrillSide, pruneOrphanMeanders, settleMeanders, transformMeanders, lostMeanders, moveMeanders, terminalContacts, examined};
+  const api = {COMPONENT_KINDS, componentKind, locks, editOrThrow, isUprightCylinder, isCoordinate: xy, registerValidator, provideRegionShape, provideSheetInstances, sheetInstances, sheetSubtree, readJSON, gate, gateLabel, parseGateRef, unitOf, unitCount, implicitPowerNet, canShareDesignator, designatorPrefix, isPinPad, newPinNets, named, setElsewhere, everyDocument, packageTracker, displayModesOf, itemDisplayMode, partDisplayMode, padsForPin, pinForPad, special, partText, fieldReference, projectText, id, withRevisionIds, clone, freeBuffer, padCornerRatio, padNumericSpec, padDimensions, partParameters, variants, projectNumber, pointKey, same, viaLimits, preferredViaSize, viaSize, snap, snapStep, units, rad, rotate, world, placement, drillCore, arcPoint, arcSweep, arcProjection, fileArc, transformArc, boardTransform, transformItem, transformRef, copiedDimension, alongAxis, pathArc, pathLength, PIN_DIR, pinArt, shownPinText, pinTextFor, pinTextShown, isPinText, nearSegment, offsetPoly, landWithin, triangulateRing, mergeConvex, pathBetween, sheet, projectSheet, documentMetadata, sameDocumentMetadata, isOffsheet, offsheetAngle, offsheetIO, project, findDocument, boardSelection, currentBoard, preferredDocument, findPart, boardScope, boardSheets, scopeSheets, partKeys, holdsPart, sharedBoards, boardExpects, coverage, childSheet, pristineImportPlaceholder, footprintsOf, resolveFootprint, placedFootprint, placedDefinition, retainedMirrorSource, geometries, pins, terminalId, terminalGeometry, similarProperties, definitionGeometry, sameGeometry, pcbMirror, footprintPadKeys, inFootprint, about, aboutKey, symbolPoints, itemPoints, bounds, docBounds, nextRef, instantiate, joinGate, packageRefs, wireVertices, NET_TAG_KINDS, isNetTag, netTagName, itemNet, connectivity, sheetEntry, sheetNets, autoNetName, keepoutBits, keepoutBlocks, moveItem, wireStretch, wireStretchState, restoreWireStretch, transformPart, pinTags, pinGroups, sameGroups, wireArms, wireTaps, isImplicitWire, implicitExclusive, implicitPinWires, schematicAttachments, validOutline, validate, validationSteps, validInfinitePdfOptions, notebookImage, notebookItemKind, isRichTextFrame, isNoteTextFrame, AUTO_NET_NAME, isAutoNetName, takeItems, backdrillsOf, packBackdrill, setBackdrillSide, pruneOrphanMeanders, settleMeanders, transformMeanders, lostMeanders, moveMeanders, terminalContacts, examined};
   Host.provide("model", api);
   return api;
 })();

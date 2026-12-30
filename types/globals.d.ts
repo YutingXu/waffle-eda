@@ -167,6 +167,8 @@ interface WaffleModelAPI {
   isRichTextFrame(item: {kind?: string} | null | undefined): boolean;
   /** True when a schematic textframe is classified as a Note (plain note, sticky, callout or ink). */
   isNoteTextFrame(item: {kind?: string} | null | undefined): boolean;
+  /** True for the 3D body record of an Altium cylinder that stands upright. */
+  isUprightCylinder(body: {modelType?: string; rotation: number[]}): boolean;
   notebookImage: {
     readonly MEDIA: ReadonlySet<string>;
     valid(image: object): boolean;
@@ -176,6 +178,10 @@ interface WaffleModelAPI {
     displayName(name: unknown): boolean;
     refOK(reference: NotebookAssetRef | null | undefined, allowed: ReadonlySet<string>): boolean;
   };
+  /** Altium's component types, by their number. */
+  COMPONENT_KINDS: readonly string[];
+  /** The component type of a part, else of its definition. */
+  componentKind(item: {componentKind?: string | number} | null | undefined, def?: {componentKind?: string | number} | null, other?: unknown): string;
   partParameters: {
     clean(value: unknown): string;
     upper(value: unknown): string;
@@ -412,6 +418,8 @@ interface WaffleModelAPI {
     byName(project: Project, name: string): AssemblyVariant | null;
     find(project: Project, ref: VariantRef): AssemblyVariant | null;
     current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    /** The name of the variant a project is read as; null for the base design. */
+    nameOf(project: Project | null | undefined, requested?: VariantRef): string | null;
     /** What an output that follows the active variant says when that variant is gone, else "". */
     lost(project: Project): string;
     outputVariant(project: Project, requested?: VariantRef): AssemblyVariant | null;
@@ -451,6 +459,10 @@ interface WaffleModelAPI {
   unitOf(item?: {unit?: unknown; part?: unknown} | null): number | null;
   unitCount(def?: {unitCount?: unknown; symbol?: {parts?: number} | null} | null): number | null;
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
+  /** A pad that takes the net of a pin: numbered, and not one of the footprint's own vias. */
+  isPinPad(p: {number?: unknown; thermalVia?: unknown; kind?: unknown}): boolean;
+  /** The nets of a new part from this footprint: none of its pins has one yet. */
+  newPinNets(fp: FootprintDef | null | undefined): Record<string, string>;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
   parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
   /** A document as a detached window holds it when it is not the window's own: its parts' names and its ports. */

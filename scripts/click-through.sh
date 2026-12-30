@@ -41,7 +41,7 @@ fail=0
 gpuflag=--disable-gpu; [[ ${RENDERER:-} == gpu ]] && gpuflag=--ignore-gpu-blocklist
 wall=${CLICK_WALL_TIMEOUT:-300}
 cold_real=(save save-all save-as save-project-zip export-netlist-kicad export-netlist-protel export-netlist-csv export-idx-baseline export-idf
-  messages navigator-panel library-panel find-similar start-page)
+  messages navigator-panel library-panel find-similar start-page check-design)
 timeout_bin=${commands[timeout]:-${commands[gtimeout]:-}}
 for t in /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
   [[ -z $timeout_bin && -x $t ]] && timeout_bin=$t
@@ -288,6 +288,11 @@ async function runOne(a,loadWait){
     // The selection inspector-demand path does not write "Loading…" to the status.
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);
   }
+  // Check design says what it found once every check has run, some of them in workers (see tick).
+  const checked=()=>/^Check design/.test(st());
+  if(a==="check-design"){
+    for(let i=0;i<loadWait*100&&!checked()&&__errs.length===errs;i++)await(i%%100===99?wait(10):tick());
+  }
   if(a==="start-page"&&!startPageWasOpen){
     // Help > Start page opens through Preferences without setting a loading status.
     for(let i=0;i<loadWait&&!startPageVisible()&&__errs.length===errs;i++)await wait(10);
@@ -303,6 +308,7 @@ async function runOne(a,loadWait){
     panelId ? (panelStepped() ? (panelWas.front ? "panel closed" : "panel in front") : "") :
     insights ? (insightsInView() ? "Design Insights shown in the focused Messages dock" : "") :
     similar ? (similarReady() ? "selection hint or matching dialog shown" : "") :
+    a==="check-design" ? (checked() ? "design checked" : "") :
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :
     suffixes?exportOutcome(a,from,s,suffixes):null;
   const {errors:e,missing}=judge(errs,marks);

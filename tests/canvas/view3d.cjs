@@ -855,7 +855,7 @@ async function viewerLifetime(){
     const mesh=bytes=>({parts:[{...cube,indices:bytes?Object.defineProperty(cube.indices.slice(),"byteLength",{value:bytes}):cube.indices}],bbox:[0,0,0,1,1,1],stats:{},notes:[]});
     const boardOf=(defs,cover={})=>{
       const p=A.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[80,0],[80,80],[0,80]];
-      defs.forEach((def,i)=>{p.library.push({id:"d"+i,name:"D"+i,...def,footprint:{name:"D",pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[],...def.footprint}});
+      defs.forEach((def,i)=>{p.library.push({id:"d"+i,name:"D"+i,...def,footprint:{name:"D",pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[{kind:"circle",style:"package",x:0,y:0,r:1}],...def.footprint}});
         d.items.push({id:"u"+i,kind:"part",def:"d"+i,ref:"U"+i,value:"",x:4+i%10*7,y:4+Math.floor(i/10)*7,angle:0,layer:"Top",pinNets:{}});});
       U.reset();J.record(p);
       const said=[],view=V.open({doc:d,stage:elt(),project:p,revision:()=>revision,info:text=>said.push(text),...cover});
@@ -961,7 +961,7 @@ async function viewerLifetime(){
 
 // The kept meshes follow the definition that the active variant fits, which no part of the board names.
 {
-  const p=A.project("Alternate"),d=p.documents.find(d=>d.kind==="pcb"),def=(id,height)=>({id,name:id,prefix:"U",footprint:{name:id,height,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}});
+  const p=A.project("Alternate"),d=p.documents.find(d=>d.kind==="pcb"),def=(id,height)=>({id,name:id,prefix:"U",footprint:{name:id,height,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[{kind:"circle",style:"package",x:0,y:0,r:1}]}});
   d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push({id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}});
   p.library.push(def("base",1));p.variants=[{id:"v",name:"V",parts:{u:{alternate:{def:"other"}}}}];p.activeVariant="v";
   WaffleUndoStore.reset();WaffleJournal.record(p);let rev=0;

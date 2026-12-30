@@ -211,8 +211,7 @@ function compact() {
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
-  let gc = null;
-  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  const gc = process.versions?.node && globalThis.gc;
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   pass(); cache.delete(d);
   const before = gc && heap(), result = pass(), held = gc && heap() - before;
@@ -555,7 +554,11 @@ function joinedNet(count) {
   U.reset();
   console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
 }
-compact();
+// The heap is measured in a process of its own, started without compilation in the background: on a busy machine that
+// still holds the board of the pass before, and V8 does not take the flag once it runs.
+if (process.argv.includes("--compact")) return compact();
+if (process.versions?.node) require("node:child_process").execFileSync(process.execPath, ["--expose-gc", "--no-concurrent-recompilation", __filename, "--compact"], {stdio: "inherit"});
+else compact();
 joinedNet(3000);
 const verify = globalThis.ATRIUM_UNDO_VERIFY;
 globalThis.ATRIUM_UNDO_VERIFY = false; // These two leave changes unrecorded on purpose, which a strict run (scripts/test-undo-verified.py) throws.

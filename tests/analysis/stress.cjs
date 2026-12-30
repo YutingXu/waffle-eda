@@ -105,8 +105,12 @@ assert.ok(lite.notes.some(n => /not fitted/.test(n)));
   assert.ok(out.items.every(i => ["fail", "warn", "missing"].includes(i.status)));
   assert.ok(out.items.some(i => i.ref === "R1" && i.status === "fail"));
   assert.equal(out.net_voltages["+12V"].v, 12);
-  const one = T.headless({refs: ["c1"], voltages: {"+12V": 5}}, {project: () => project});
+  const ask = a => T.headless({refs: ["c1"], voltages: {"+12V": 5}, ...a}, {project: () => project}), one = ask();
   assert.equal(one.items.length, 1); assert.equal(one.items[0].status, "ok");
+  assert.deepEqual(one.counts, {fail: 0, warn: 0, missing: 0, unknown: 0, ok: 1}, "the counts are of what was asked for");
+  const failing = ask({failing_only: true});
+  assert.deepEqual([failing.items.length, failing.counts], [0, one.counts], "failing_only leaves out rows, not counts");
+  assert.ok(!out.items.some(i => /rating .* W rating/.test(i.detail)));
   JSON.stringify(out);
 }
 

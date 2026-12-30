@@ -6,7 +6,7 @@
 // watertightness, plus timings for a synthetic 500-part, 10k-hole board.
 const assert=require("node:assert/strict");
 const {checkStepShell}=require("../support/step-shell.cjs");
-for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","jobs","step-jobs","sexpr","import-formats","import-eagle"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","collision-3d","jobs","step-jobs","sexpr","import-formats","import-eagle"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const A=Waffle,S=WaffleSTEP;
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
@@ -258,7 +258,7 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
 // ---- What stands for each part, and why: one record for the notes and the report ----------------
 async function partStates(){
   const model=(w,h)=>{const p=A.project("Model",[]),d=p.documents.find(x=>x.kind==="pcb");d.outline=[[0,0],[w,0],[w,h],[0,h]];return S.export(p,d,{deterministic:true});};
-  const stepText=model(4,3),L=[[-3,-3],[3,-3],[3,-2.4],[-2.4,-2.4],[-2.4,3],[-3,3]],shapes=points=>[{kind:"path",closed:true,layer:"Mechanical",points}];
+  const stepText=model(4,3),L=[[-3,-3],[3,-3],[3,-2.4],[-2.4,-2.4],[-2.4,3],[-3,3]],shapes=points=>[{kind:"path",closed:true,layer:"Mechanical 13",points}];
   const footprint=points=>({name:"F",pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect"}],shapes:shapes(points)});
   const def=(id,model3d)=>({id,name:id,prefix:"U",pins:[],footprint:{...footprint([[-2,-2],[2,-2],[2,2],[-2,2]]),...(model3d&&{model3d})}});
   const part=(ref,def,x,more)=>({id:"id"+ref,kind:"part",def,ref,x,y:10,angle:0,layer:"Top",pinNets:{},...more});
@@ -269,7 +269,7 @@ async function partStates(){
   const states=m=>[...m.components.values()].map(c=>c.ref+" "+c.state).join(", "),notes=[
     "U4, U9: the 3D model soic8.step is not in the project. A body drawn from the footprint stands in for it.",
     "U6: the 3D model could not be read (The STEP text has no DATA section). A body drawn from the footprint stands in for it.",
-    "U7: the part has no 3D model, and its footprint has no pads or body outline to draw a body from.",
+    "U7: the part has no 3D model, and its footprint draws no body.",
     "U8: the part is mirrored, its 3D model is not."];
   const m=S.model(p,d,{});
   assert.equal(states(m),"U1 real, U2 missing, U3 real, U4 simplified, U5 simplified, U6 simplified, U7 missing, U8 approximated, U9 simplified");
@@ -306,7 +306,7 @@ async function partStates(){
   const lines=c.map((q,k)=>k===2?line(c[3],[1.953,2.449]):line(q,c[(k+1)%5]));
   const round=A.arcProjection({kind:"arc",c:[1.95,0],r:2.45,start:90,end:270,ccw:false},25),bowed=[line(c[0],c[1]),{kind:"path",layer:"F.Fab",width:.1,arc:{kind:"arc",c:[1.95,0],r:2.45,start:90,end:270,ccw:false},points:round},line(c[2],[-1.95,2.45]),line([-1.95,2.45],c[0])];
   const body=shapes=>{const p=A.project("Fab"),d=A.sheet("pcb","B");p.documents=[d];d.outline=[[0,0],[40,0],[40,30],[0,30],[0,0]];
-    p.library.push({id:"s",name:"SOIC-8",prefix:"U",value:"",symbol:{pins:[],shapes:[]},footprint:{name:"SOIC-8",height:1.75,pads:[{number:"1",x:-2.7,y:0,w:1.5,h:4,shape:"rect"}],shapes}});
+    p.library.push({id:"s",name:"SOIC-8",prefix:"U",value:"",symbol:{pins:[],shapes:[]},footprint:{name:"SOIC-8",height:1.75,pads:[-2.7,2.7].map((x,k)=>({number:String(k+1),x,y:0,w:1.5,h:4,shape:"rect"})),shapes}});
     d.items.push({id:"a",kind:"part",def:"s",ref:"U1",value:"",x:15,y:15,angle:0,layer:"Top"});return S.model(p,d,{}).parts[0];};
   assert.deepEqual(box(body([mark,court,...lines])),[-1.95,-2.45,1.95,2.45]);
   assert.equal(body([mark,court,...lines]).body.loops[0].length,5,"with its cut corner");
@@ -322,6 +322,23 @@ async function partStates(){
   assert.equal(joined,2,"once as drawn and once mirrored");
   const cut=q=>S.flattenLoop(q.body.loops[0],.01).reduce((sum,v,k)=>sum+(k%2?0:v),0);
   assert.ok(Math.abs(cut(parts[0])+cut(parts[1]))<1e-6&&Math.abs(cut(parts[1])-cut(parts[2]))<1e-9&&Math.abs(cut(parts[1]))>.1,"a mirrored part has the mirrored outline");
+}
+
+// A picture shows the body that a footprint draws. The room that a part takes (its pads with its Height, the courtyard round one
+// land) and a part that is none (left out of the bill of materials) are for the checks, as in Altium.
+{
+  const court={kind:"circle",layer:"F.CrtYd",x:0,y:0,r:2},fab={kind:"circle",layer:"F.Fab",x:0,y:0,r:1},land=n=>Array.from({length:n},(_,k)=>({number:String(k+1),x:k*2-1,y:0,w:1,h:1,shape:"rect"}));
+  const defs={drawn:[2,[fab]],header:[2,[court]],height:[2,[]],hole:[1,[court]],fiducial:[1,[fab],{excludeFromBOM:true}]},p=A.project("Pictures"),d=A.sheet("pcb","B");
+  d.outline=[[0,0],[60,0],[60,20],[0,20],[0,0]];p.documents=[d];
+  for(const [k,[id,[pads,shapes,more]]] of Object.entries(defs).entries()){p.library.push({id,name:id,prefix:"J",value:"",symbol:{pins:[],shapes:[]},footprint:{name:id,height:more?0:22,pads:land(pads),shapes},...more});
+    d.items.push({id,kind:"part",def:id,ref:id,value:"",x:5+k*12,y:10,angle:0,layer:"Top",pinNets:{}});}
+  const seen=o=>{const m=S.model(p,d,o);return [m.parts.map(q=>q.ref),m.notes];};
+  assert.deepEqual(seen({}),[["drawn","header"],["height, hole: the part has no 3D model, and its footprint draws no body."]]);
+  assert.deepEqual(seen({estimates:true})[0],Object.keys(defs));
+  assert.deepEqual(WaffleCollision3D.bodies(d,new Map(p.library.map(q=>[q.id,q])),{project:p}).list.map(b=>[b.ref,b.empty?"none":b.box[5]-b.box[2]]),Object.keys(defs).map(id=>[id,id==="fiducial"?"none":22]),"clearance measures the box and the Height");
+  // A copper region that the file has with all its corners on one line fills nothing, and is no fault of the layer.
+  const region=(id,points)=>({id,kind:"graphic",layer:"Top",net:"",closed:true,fill:true,width:0,points});d.items=[region("line",[[1,1],[1.3,1],[1.3,1],[1.3,1]]),region("square",[[5,5],[6,5],[6,6],[5,6]])];
+  const filled=S.model(p,d,{copper:true});assert.deepEqual([filled.layers.map(l=>l.prisms.length),filled.notes.filter(n=>/form a solid/.test(n))],[[1],[]]);
 }
 
 // ---- Mesh ------------------------------------------------------------------------
@@ -453,7 +470,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   st.substacks=[{id:"flex",name:"Flex",flex:true,layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))}];
   st.regions=[{id:"L",name:"L",stack:"main",points:[[0,0],[30,0],[30,20],[0,20]]},{id:"X",name:"X",stack:"flex",points:[[30,0],[60,0],[60,20],[30,20]]}];
   d.stackup=ST.normalize(JSON.parse(JSON.stringify(st)));RF.addStiffener(d,{name:"S",side:"Bottom",thickness:.3,material:"FR-4",points:[[50,1],[59,1],[59,19],[50,19]]});
-  const def={id:"r",name:"R",prefix:"R",footprint:{name:"R",height:1,pads:[{number:"1",x:-1,y:0,w:.8,h:1},{number:"2",x:1,y:0,w:.8,h:1}],shapes:[]}},p={name:"Heights",documents:[d],library:[def]};
+  const def={id:"r",name:"R",prefix:"R",footprint:{name:"R",height:1,pads:[{number:"1",x:-1,y:0,w:.8,h:1},{number:"2",x:1,y:0,w:.8,h:1}],shapes:[{kind:"circle",style:"package",x:0,y:0,r:.5}]}},p={name:"Heights",documents:[d],library:[def]};
   const part=(id,x,layer)=>({id,kind:"part",def:"r",ref:id,x,y:10,angle:0,layer});
   d.items.push(part("RT",10,"Top"),part("RB",10,"Bottom"),part("XT",40,"Top"),part("XB",40,"Bottom"),part("SB",55,"Bottom"),
     {id:"t",kind:"track",layer:"Top",net:"",width:.3,points:[[5,4],[55,4]]},{id:"b",kind:"track",layer:"Bottom",net:"",width:.3,points:[[5,4],[55,4]]});
@@ -599,14 +616,13 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
 {
   const box=(x0,y0,x1,y1,more)=>({kind:"path",layer:"Mechanical 13",closed:true,points:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]],...more}),line=(a,b)=>({kind:"path",layer:"Mechanical 13",points:[a,b],width:.1});
   const at=(...xs)=>xs.map((x,i)=>({number:String(i+1),x,y:0,w:.9,h:1,shape:"rect",layer:"Top"})),mark=box(.4,-.43,.85,.43,{fill:true});
-  const seen=(pads,shapes,mirror)=>{const p=Waffle.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[40,0],[40,20],[0,20]];
+  const seen=(pads,shapes,mirror,o={})=>{const p=Waffle.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[40,0],[40,20],[0,20]];
     p.library.push({id:"x",name:"X",prefix:"R",footprint:{name:"X",pads,shapes}});d.items.push({id:"p",kind:"part",def:"x",ref:"R1",x:10,y:10,angle:0,layer:"Top",mirror});
-    const [q]=S.model(p,d,{}).parts,xs=q.body.loops[0].flatMap(s=>[s.a[0]]),ys=q.body.loops[0].map(s=>s.a[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(3));};
+    const [q]=S.model(p,d,o).parts,xs=q.body.loops[0].flatMap(s=>[s.a[0]]),ys=q.body.loops[0].map(s=>s.a[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(3));};
   const chip=[mark,box(-.85,-.43,-.4,.43,{fill:true}),line([-.4,-.43],[.4,-.43]),line([-.4,.43],[.4,.43])];
   assert.deepEqual(seen(at(-.85,.85),chip),[-.85,-.43,.85,.43]);
   assert.deepEqual(seen(at(-2.5,0,2.5),[-2.5,0,2.5].map(x=>box(x-.25,-.25,x+.25,.25))),[-2.75,-.25,2.75,.25]);
-  assert.deepEqual(seen(at(-.85,.85),[mark]),[-1.35,-.5,1.35,.5]);
-  assert.deepEqual(seen(at(-.85,.85),[mark],true),[-1.35,-.5,1.35,.5]);
+  for(const mirror of [false,true])assert.deepEqual(seen(at(-.85,.85),[mark],mirror,{estimates:true}),[-1.35,-.5,1.35,.5]);
   assert.deepEqual(seen(at(-2.5,0,2.5),[box(-1,-1,1,1),mark]),[-1,-1,1,1]);
   assert.deepEqual(seen(at(-2.5,2.5),[box(-1.5,-1,1.6,1),line([-1.5,2],[1,2])]),[-1.5,-1,1.6,1]);
   // A body drawn as one, over pad 1 alone, stays where it is.

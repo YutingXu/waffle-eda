@@ -332,6 +332,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(s1.symbol.pins.find(q => q.number === "1").swapGroup, "IN", "binary pin SWAPIDPIN preserved");
   assert.equal(s1.symbol.pins.find(q => q.number === "4").hidden, true, "hidden pin flag preserved");
   assert.equal(s1.componentKind, "standardNoBom");
+  assert.ok([...schStreams.values()].some(b => Buffer.from(b).includes("|COMPONENTKIND=0|COMPONENTKINDVERSION2=5|")), "in the field Altium reads this type from");
   assert.equal(s1.footprintName, longFp);
   assert.deepEqual(s1.pinMap, {"1": ["1", "9"]});
   assert.equal(s1.models.length, 1, "SIM model preserved");

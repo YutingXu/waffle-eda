@@ -257,8 +257,9 @@ require("../support/async-suite.cjs")(async () => {
     await many.hover();
     await many.getByRole("button", {name: "Open project", exact: true}).click();
     await d.locator(".ui-notice").waitFor();
+    // (all of it but the part of a pixel that a scroll position, a whole number, cannot give)
     assert.equal(await d.locator(".ui-notice").evaluate(n => new Promise(resolve =>
-      new IntersectionObserver(([seen]) => resolve(seen.intersectionRatio === 1)).observe(n))), true);
+      new IntersectionObserver(([seen]) => resolve(seen.boundingClientRect.height - seen.intersectionRect.height < 1)).observe(n))), true);
 
     // A failure on the way is said: the recent projects cannot be read, and which drafts other windows write is not known.
     await plain.evaluate(() => { WaffleHost.linkRecentProjects = async () => { throw Error("The recent projects cannot be read."); }; });

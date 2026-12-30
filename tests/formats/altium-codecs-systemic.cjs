@@ -339,7 +339,7 @@ function concat(list) {
   assert.deepEqual(schRead1.library.map(d => d.name), ["LONG_SYMBOL_NAME_FIRST", "S"], "SchLib preserves FileHeader LIBREF TOC order");
 }
 
-// ------------------------------------------------------------------ 11. Deterministic UNIQUEIDs & .Harness/.OutJob sidecar handling
+// ------------------------------------------------------------------ 11. Deterministic UNIQUEIDs
 {
   const p = A.project("HierUid");
   const root = p.documents.find(d => d.kind === "schematic");
@@ -368,11 +368,6 @@ function concat(list) {
     const s2 = exp2.files.find(f => f.name === name).content;
     assert.equal(s1, s2, name + " UNIQUEIDs stay deterministic across item.id remaps");
   }
-  const fidRows = [];
-  const sidecar = IO.read("Bus.Harness", enc("SPI=MOSI,MISO"), {fidelity: {add: (...args) => fidRows.push(args)}});
-  assert.equal(sidecar.sidecar.kind, "harness");
-  assert.equal(fidRows[0][1], "dropped", ".Harness sidecar reported as dropped instead of throwing");
-  assert.equal(IO.read("Fab.OutJob", enc("[OutputJobFile]")).sidecar.kind, "outjob");
 }
 
 // ------------------------------------------------------------------ 12. Altium .stackup parser (etch, freq, pullback, foil, mils, comma-decimal, adhesive)

@@ -72,6 +72,17 @@ function checkDamagedBodies() {
   }
 }
 
+// An upright cylinder is drawn between its heights, as Altium's STEP export has it. One that lies down is named.
+function checkCylinders() {
+  const ring = Array.from({length: 48}, (_, k) => [5 + 2 * Math.cos(k * Math.PI / 24), 6 + 2 * Math.sin(k * Math.PI / 24)]);
+  const row = (id, extra) => "RECORD=ComponentBody|LAYER=MECHANICAL1|IDENTIFIER=" + id + "|MODEL.MODELTYPE=2|MODEL.CYLINDER.RADIUS=2mm|MODEL.CYLINDER.HEIGHT=3mm|STANDOFFHEIGHT=1mm|OVERALLHEIGHT=4mm" + extra +
+    ring.map(([x, y], k) => "|VX" + k + "=" + x + "mm|VY" + k + "=" + y + "mm").join("");
+  const read = WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row("Post", ""), row("Roll", "|MODEL.3D.ROTX=90")].join("\r\n")));
+  const drawn = S.model(projectFor(read), read.documents[0], {deterministic: true}).parts.filter(p => p.body);
+  assert.deepEqual(drawn.map(p => [p.body.z0, p.body.z1].map(z => +z.toFixed(3))), [[1, 4]]);
+  assert.equal(read.notes.filter(n => /^1 body record uses an unsupported 3D model type/.test(n)).length, 1, read.notes.join("\n"));
+}
+
 // Newer files end a flat body with its authored contour. It is the same body, drawn once.
 function checkAuthoredContour() {
   const tick = mm => Math.round(mm / .00000254), points = [[2, 2], [6, 2], [6, 5], [2, 5]];
@@ -207,7 +218,7 @@ function attachedModel(given) {
 }
 
 async function run() {
-  checkDamagedBodies();
+  checkDamagedBodies(); checkCylinders();
   checkBodyTurn();
   checkAuthoredContour();
   let inflations = 0;

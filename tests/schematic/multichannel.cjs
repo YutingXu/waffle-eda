@@ -5,11 +5,8 @@
 // Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-appearance", "pcb-draw", "board-edit", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-appearance", "pcb-draw", "board-edit", "connectivity", "atrium-api"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
-// The integration patch (multichannel-integration.py) wires these modules into the shared
-// files; without it only the module-level checks run.
-const integrated = /WaffleMultichannel/.test(H.instances.toString());
 
 function fourChannels() {
   const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
@@ -18,6 +15,7 @@ function fourChannels() {
   return {p, top, child, board, defs:new Map(p.library.map(d => [d.id, d]))};
 }
 const parts = d => d.items.filter(i => i.kind === "part");
+const netlist = p => WaffleAPI.headless(p, {extension: {id: "test", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.project.netlist();
 const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
 
 // 1. Channels, naming and designators.
@@ -32,7 +30,7 @@ const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
   assert.deepEqual(M.instances(p).instances.filter(i => i.doc === child).map(i => i.designator(r1)), ["R101", "R201", "R301", "R401"]);
   p.multichannel = {naming:"custom", template:"{prefix}{num}{alpha}"}; A.validate(p);
   assert.deepEqual(M.instances(p).instances.filter(i => i.doc === child).map(i => i.designator(r1)), ["R1A", "R1B", "R1C", "R1D"]);
-  if (integrated) assert.throws(() => A.validate({...p, multichannel:{naming:"custom", template:"no tokens"}}));
+  assert.throws(() => A.validate({...p, multichannel:{naming:"custom", template:"no tokens"}}));
   assert.throws(() => M.validate({naming:"custom", template:"no tokens"}));
   assert.equal(M.designator(M.settings(p), "R?", {suffix:"_CH1", ordinal:1}), "R?_CH1", "unannotated parts keep a suffix");
   // Several sheet symbols on one child: one channel each, named by the symbol.
@@ -45,7 +43,7 @@ const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
 }
 
 // 2. Per-channel nets: labels are local to a channel, power ports stay shared.
-if (integrated) {
+{
   const {p, child} = fourChannels();
   const h = H.compile(p), net = n => h.nets.find(x => x.name === n);
   for (const k of [1, 2, 3, 4]) assert.ok(net("VIN_CH" + k), "VIN_CH" + k);
@@ -61,15 +59,21 @@ if (integrated) {
   const view = {source:"schematic", groupBy:[], query:'part where ref = "R1_CH3"'};
   assert.deepEqual(WaffleBOM.prepareReport(p,view,bom).rows.map(row => row.refs), [["R1_CH3"]]);
   assert.equal(WaffleBOM.build(bom,{groupBy:[]}).length,28, "ungrouped channels keep their own lines");
-  const nl = M.netlist(p);
+  const nl = netlist(p);
   assert.equal(nl.components.length, 28);
   assert.deepEqual(nl.components.filter(c => c.ref.startsWith("U1_")).map(c => c.channel), ["CH1", "CH2", "CH3", "CH4"]);
   assert.ok(nl.nets.find(n => n.name === "VOUT_CH3").pins.includes("J2_CH3.1"));
+  // Two sheet symbols on one sheet are two channels as well: each has its own parts and its own local nets.
+  const q = WaffleParts.example(), top = A.sheet("schematic", "Top"), sheet = q.documents[0]; q.documents.unshift(top);
+  top.items.push(...["Left", "Right"].map((name, k) => S.make("sheetsymbol", [40 * k, 0], {name, sheet: sheet.id})));
+  const two = WaffleAPI.headless(q, {extension: {id: "test", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.project, pins = name => two.netlist().nets.find(n => n.name === name)?.pins.sort();
+  assert.equal(two.netlist().components.length, 14);
+  assert.deepEqual([pins("FILTER_Left"), pins("FILTER")], [["C1_Left.1", "R1_Left.2", "U1_Left.3"], undefined]);
+  assert.match(two.netlist({format: "spice"}).text, /^R1_Right VIN_Right FILTER_Right /m);
   void child;
 }
 
-// Sections 3–8 need the channel-aware hierarchy (per-channel nets) from the integration patch.
-if (integrated) {
+{
 // 3. Board sync: channel 1 adopts the existing layout; channels 2–4 are added with rooms.
 var world = fourChannels();
 {
@@ -95,7 +99,7 @@ var world = fourChannels();
   // New channel boards are placed beside the board, not on it.
   const outline = RM.bbox(board.outline);
   assert.ok(parts(board).filter(i => !/_CH1$/.test(i.ref)).every(i => i.x > outline[2]));
-  if (integrated) {
+  {
     // ECO compares every channel and sees nothing left to do.
     const pre = WaffleECO.preview(p, "*", board.id);
     assert.equal(pre.eco.rows.length, 0, JSON.stringify(pre.eco.rows.slice(0, 3)));
@@ -117,7 +121,7 @@ var world = fourChannels();
   const v = RM.check(board, defs);
   assert.equal(v.length, 1);
   assert.match(v[0].title, /C2_CH2 is outside room CH2/);
-  if (integrated) {
+  {
     const drc = WaffleRules.drc(board, defs);
     const room = drc.rules.find(r => r.type === "roomDefinition");
     assert.equal(room.count, 1);
@@ -257,7 +261,7 @@ var world = fourChannels();
   r1.ref = "R9";
   M.renameChannels(p, "*");
   assert.ok(byRef(board, "R9_CH2") && byRef(board, "R9_CH4") && !byRef(board, "R1_CH2"));
-  if (integrated) {
+  {
     r1.ref = "R?";
     const plan = WaffleAnnotate.plan(p, {action:"annotate"});
     assert.equal(plan.changes.length, 1);
@@ -371,7 +375,7 @@ var world = fourChannels();
   } finally {delete globalThis.WaffleComponentClasses;}
 }
 // 12. A hand-made room bound to a channel takes the channel's sheet, so Copy Room Formats sees it.
-if (integrated) {
+{
   const {p, board, defs} = fourChannels();
   M.applySync(p, M.syncPlan(p, board.id, defs));
   const ch1 = RM.list(board).find(r => r.name === "CH1");
@@ -386,7 +390,7 @@ if (integrated) {
 // 9. Validation of stored rooms.
 assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 1]]}]));
 assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 0], [1, 1]]}, {id:"a", name:"y", points:[[0, 0], [1, 0], [1, 1]]}]));
-if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d => d.kind === "schematic" ? {...d, rooms:[]} : d)}));
+assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d => d.kind === "schematic" ? {...d, rooms:[]} : d)}));
 
 // 10. Cross-probe and cross-select across multichannel designs (links, channel suffixes, index/custom naming, named channels, and power/port/offsheet nets).
 {
@@ -730,7 +734,7 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
 // 13. Copy Room Formats turned and mirrored: an L-shaped CH1 room on a four-layer board, its copies
 // turned 90° and 270° and mirrored onto the bottom; arcs, a blind via, inner-layer copper and a
 // curved pour come along. Detected from the room outlines, or given per room.
-if (integrated) {
+{
   const paths = require("../support/app-source-paths.cjs");
   for (const m of ["pcb-appearance", "pcb-edit", "board-shape", "impedance", "stackup", "connectivity"]) require(paths.appFile(m + ".js"));
   const BS = WaffleBoardShape, ST = WaffleStackup, C = WaffleConnectivity;
@@ -906,7 +910,7 @@ if (integrated) {
 }
 
 // 14. Regression (#11): syncPlan() does not throw when existing channel parts have empty geometry.
-if (integrated) {
+{
   const {p, board, defs} = fourChannels();
   M.applySync(p, M.syncPlan(p, board.id, defs));
   const ch1Parts = parts(board).filter(i => i.ref.endsWith("_CH1"));
@@ -924,7 +928,7 @@ if (integrated) {
 // 12. Inline channel groups (channels.js, repeated on one sheet) on the board: ECO rooms named after
 // the sheet, Copy Room Formats pairs the channels, PCB annotation back-annotates each copy, and a
 // channel's room outlives it as a reported, untargeted room and is found again by its channel.
-if (integrated) {
+{
   for (const m of ["placement", "component-match", "pcb-annotate", "channels"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const C = WaffleSchChannels, E = WaffleECO;
   const inline = (count = 3) => {
@@ -1035,7 +1039,7 @@ if (integrated) {
 // 15. A ground plane joins no island for room ownership (it is refilled after the copy): a GND pad-to-via fan-out inside a
 // room on a board with a poured board-wide GND plane is the room's and is copied; a GND via whose track leaves the room is not.
 // (CH1 is the room on the board; the other channels sit beside it, outside the plane.)
-if (integrated) {
+{
   require(require("../support/app-source-paths.cjs").appFile("polygon-pour.js"));
   const {p, board, defs} = fourChannels();
   M.applySync(p, M.syncPlan(p, board.id, defs));
@@ -1057,7 +1061,7 @@ if (integrated) {
 
 // Repeated sheet variants reach every synchronized occurrence. A channel can
 // override its source without changing the other copies or the saved schematic.
-if (integrated) {
+{
   for (const m of ["variants", "step-export", "mcad", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   // A missing footprint cannot hide a secondary gate's DNP marker in a schematic report.
   {
@@ -1179,7 +1183,7 @@ if (integrated) {
   assert.equal(vp.footprintName, undefined, "read after delete sees undefined");
 
   // Review 4 #6: all 5 synthetic keys are guarded in set/delete/defineProperty; getOwnPropertyDescriptor
-  // reports channel ref/link; defineProperty clears overlay shadow; netlist() uses channel-overlaid def/value/footprint.
+  // reports channel ref/link; defineProperty clears overlay shadow; the netlist uses channel-overlaid def/value/footprint.
   for (const k of ["ref", "link", "mcInstance", "mcSource", "channel"]) {
     vp[k] = "POISON";
     delete vp[k];
@@ -1199,7 +1203,7 @@ if (integrated) {
   assert.equal(vp2.dnp, false, "defineProperty unshadows variant overlay");
   delete realR1.dnp;
 
-  // netlist() uses channel-overlaid def, value, and placedFootprint(defs, v).
+  // The netlist uses channel-overlaid def, value, and placedFootprint(defs, v).
   const {p: pN, child: childN, defs: defsN} = fourChannels();
   const baseR1 = byRef(childN, "R1");
   const baseDef = defsN.get(baseR1.def);
@@ -1209,7 +1213,7 @@ if (integrated) {
   const instsN = M.instances(pN).instances.filter(i => i.doc === childN);
   const ch1N = instsN[0], ch1LinkN = M.chLink(baseR1.link, ch1N);
   pN.variantApplied = {id: "vN", name: "VN", channels: {[baseR1.id]: {[ch1LinkN]: {...baseR1, def: altDef.id, value: "47k_CH1"}}}};
-  const nl = M.netlist(pN, defsN);
+  const nl = netlist(pN);
   const c1 = nl.components.find(c => c.ref === "R1_CH1"), c2 = nl.components.find(c => c.ref === "R1_CH2");
   assert.equal(c1.value, "47k_CH1", "netlist uses channel-overlaid value");
   assert.equal(c1.definition, "AltResistor", "netlist uses channel-overlaid def");
@@ -1217,7 +1221,7 @@ if (integrated) {
   assert.notEqual(c2.value, "47k_CH1", "unoverlaid channel keeps base value");
   assert.equal(c2.definition, baseDef.name, "unoverlaid channel keeps base def");
 
-  // S3 #2 & #3: virtual() getOwnPropertyDescriptor("channel") + channelLimit throws in netlist() and BOM.collect().
+  // S3 #2 & #3: virtual() getOwnPropertyDescriptor("channel") + channelLimit throws in the netlist and BOM.collect().
   assert.equal(Object.getOwnPropertyDescriptor(vp, "channel")?.value, vp.channel, "getOwnPropertyDescriptor returns channelScope when absent on source");
   realR1.channel = "stale-inline";
   try {
@@ -1226,9 +1230,9 @@ if (integrated) {
   } finally { delete realR1.channel; }
   const {p: pLim, top: topLim} = fourChannels();
   topLim.items[0].name = "Repeat(CH,1,257)";
-  assert.throws(() => M.netlist(pLim), /256|channel/i, "WaffleMultichannel.netlist throws on channelLimit instead of truncating");
+  assert.throws(() => netlist(pLim), /256|channel/i, "the netlist throws on channelLimit instead of truncating");
   assert.throws(() => WaffleBOM.collect(pLim, {source: "schematic"}), /256|channel/i, "WaffleBOM.collect throws on channelLimit instead of truncating");
 }
 
-console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
+console.log("Multichannel tests passed" +
   ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation, inline channel groups on the board.");

@@ -370,13 +370,13 @@ MODULES = ModuleTable({
     "viastack": _app("packages/pcb-stackup/viastack", "stackup", optional=True),
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", "pcb-pours", optional=True),
-    "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
+    "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", "variants", optional=True),
     "trace": _app("kernel/trace/trace"),
     "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "land-contours", "stackup", "pcb-pours", optional=True),
     "peec": _app("packages/peec/peec", "model", "copper-solver", "land-contours", "stackup", optional=True),
-    "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", optional=True),
+    "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", "variants", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
@@ -451,7 +451,7 @@ MODULES = ModuleTable({
     # registered after the schematic checks, as the editor loads them.
     "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "variants", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "region-limits", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
@@ -483,7 +483,7 @@ MODULES = ModuleTable({
     # Each package's calls of WaffleAPI (api-calls.js). They load without their engine, which they name; a caller lists it.
     "api-calls": _app("kernel/runtime/api-calls", "model", "jobs", "proposal"),
     **{name: _app(path, "api-calls") for name, path in API_CALLS.items()},
-    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
+    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "hierarchy", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),

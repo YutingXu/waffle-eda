@@ -257,8 +257,6 @@ def main():
             with page.expect_file_chooser() as chooser:
                 home.get_by_role("button", name="Open…", exact=True).click()
             chooser.value.set_files(archive)
-            opening = page.get_by_role("dialog", name="Open project ZIP", exact=True)
-            opening.get_by_role("button", name="Open project", exact=True).click()
             page.wait_for_function("globalThis.WafflePrefs && WaffleNavHost.project().name === 'Fab test'")
             check(not home.is_visible() and not page.evaluate("WaffleNavHost.isDirty()"),
                   "Welcome opens the downloaded native project as a clean workspace")

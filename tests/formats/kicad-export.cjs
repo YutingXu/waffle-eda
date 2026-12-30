@@ -129,6 +129,8 @@ try{
     const attr=r=>r.all("attr").map(a=>a.slice(1).join(" "))[0];
     const smd=probe([part(20,20)],[{pads:[land("1",0),land("2",2),land("2",2,{drill:.4,layer:"Multi"})]}]);
     assert.equal(attr(smd),"smd");assert.equal(attr(probe([part(20,20,{excludeFromBOM:true})],[{pads:[land("1",0,{drill:.4,layer:"Multi"})]}])),"through_hole exclude_from_bom");
+    const typed=kind=>attr(probe([part(20,20,kind&&{componentKind:kind})],[{}],{},{library:[{id:"f0",name:"F0",prefix:"U",componentKind:"standardNoBom",symbol:{pins:[],shapes:[]},footprint:{name:"F0",pads:[land("1",0)],shapes:[]}}]}));
+    assert.deepEqual([typed(),typed("standard")],["smd exclude_from_bom","smd"],"the part's own type stands before its definition's");
     assert.equal(attr(probe([part(20,20)],[{pads:[land("",0,{drill:1,layer:"Multi",plated:false})]}])),undefined);
     const tie=probe([part(20,20,{pinNets:{1:"A",2:"B"}})],[{netTie:true,pads:[land("1",0),land("2",2)],shapes:[bridge]}]);
     assert.deepEqual(tie.all("net_tie_pad_groups").map(g=>g.slice(1)),[["1,2"]]);

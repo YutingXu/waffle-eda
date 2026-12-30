@@ -138,6 +138,17 @@ const up = s => String(s ?? "").trim().toUpperCase();
   assert.equal(bp.pinNets["1"], "NEW_BUS_1");
   assert.equal(bp.pinNets[String(PINS)], "NEW_BUS_" + PINS);
 
+  // An imported footprint names the nets of the part that it was read from: a new part takes its own at the first update.
+  // Two pads of one number can name different nets there.
+  for (const pad of fpPads) pad.net = "FOREIGN";
+  fpPads.push({...fpPads[0], y: fpPads[0].y - 1, net: "FOREIGN_2"});
+  sch.items.push({...u1, id: "s-u2", ref: "U2", x: 100, link: "L-u2"}, {id: "nl-u2", kind: "netlabel", x: 94.92, y: 2.54, text: "ONLY_U2"});
+  const plan3 = E.plan(proj, {board: pcb.id});
+  assert.equal(E.validate(proj, plan3).failed, 0);
+  E.execute(proj, plan3);
+  const {1: own, ...others} = pcb.items.find(i => i.kind === "part" && i.ref === "U2").pinNets;
+  assert.deepEqual([own, new Set(Object.values(others))], ["ONLY_U2", new Set([""])]);
+
   // 2b. padCopperCounts spatial oracle parity on rotated/mirrored/multi-pad/overlap edge cases.
   const projW = A.project("EcoWarn", WaffleParts.catalogue), [, boardW] = projW.documents;
   const defsW = new Map(projW.library.map(d => [d.id, d]));

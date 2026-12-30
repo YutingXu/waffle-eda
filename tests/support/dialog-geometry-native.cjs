@@ -270,24 +270,6 @@ function cases(page) {
       },manifest);
       try {
         await run("merge-files");
-        for (const stage of [0,1,2]) {
-          await page.waitForFunction(stage => {
-            const chooser = document.querySelector('dialog[open][aria-label="Open project ZIP"]');
-            return window.geometryMergePicks.length > stage + 1 ||
-              (window.geometryMergePicks.length === stage + 1 && !!chooser) || !!document.querySelector(".mg-dialog[open]");
-          },stage);
-          const picker = modal("Open project ZIP");
-          if (await picker.isVisible()) {
-            const select = picker.getByRole("combobox");
-            const selected = await select.evaluate((node,name) => [...node.options]
-              .find(option => option.label === name || option.label.endsWith("/" + name))?.value, manifest);
-            assert.ok(selected !== undefined, "The fixture archive exposes its native project manifest.");
-            await select.selectOption(selected);
-            const handle = await picker.elementHandle();
-            await button(picker,"Open project").click();
-            await handle.waitForElementState("hidden");
-          }
-        }
         const target = modal(/^Resolve merge conflicts · /);
         await target.waitFor();
         await target.getByRole("listbox",{name:"Conflicts",exact:true}).getByRole("option").first().waitFor();
@@ -312,8 +294,9 @@ function cases(page) {
       });
       await run("history-panel");
       const panel = page.locator('.ui-dock-panel[data-dock="history"]'), slider = panel.getByRole("slider",{name:"Session and Git history"});
-      // The commits come before the Undo steps on the slider, and arrive after them.
-      await page.waitForFunction(() => { const {history, future} = WaffleNavHost.undoSteps(); return Number(document.querySelector(".hist-scrub input")?.max) > history.length + future.length; });
+      // (one commit before the undo steps, which are there first)
+      await page.waitForFunction(() => document.querySelector(".hist-row") &&
+        Number(document.querySelector(".hist-scrub input").max) === document.querySelector(".hist-rail").offsetHeight / document.querySelector(".hist-row").offsetHeight);
       await slider.evaluate(input => {
         input.value = "0";
         input.dispatchEvent(new Event("input",{bubbles:true}));

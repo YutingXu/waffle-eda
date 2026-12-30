@@ -248,8 +248,11 @@ async function blocked(t, w) {
 async function closedThere(t, w, own) {
   // (The commands before left it in front there already.)
   await t.main.evaluate(id => WaffleNavHost.selectDocument(id), own);
+  t.log.length = 0;
   await w.page.evaluate(() => { const h = WaffleNavHost, label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -25.4, text: "UNSAVED"}; h.edit(() => h.doc().items.push(label), "Add label", [label]); h.act("sheet-overview"); });
   await later(t.main, id => WaffleNavHost.currentId() === id && WaffleDocTabs.modified(id) && WaffleNavHost.doc().items.some(i => i.text === "UNSAVED"), w.tab, "the main window shows the changed document");
+  // (The edit alone can show the change there. The command, which comes after it, shows the document again.)
+  assert.ok(await t.ran("sheet-overview"), "the command runs in the main window");
   await t.main.evaluate(() => { WaffleNavHost.act("close-document"); });
   await later(t.main, id => WaffleNavHost.currentId() !== id && !document.querySelector('#document-tabs [data-tab="' + id + '"]:not([hidden])'), w.tab, "the main window shows another document, without that tab and without a question");
   assert.ok(t.windows().includes(w));

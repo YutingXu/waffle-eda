@@ -196,7 +196,7 @@ globalThis.WaffleSCH = (() => {
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
   function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
-    const library=[],documents=[],notes=[], skipped=new Map(), simplified=new Set();
+    const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
     const lib=/\.schlib$/i.test(name);
     const doc=lib?null:A.sheet("schematic",name.replace(/\.schdoc$/i,""));
@@ -434,6 +434,7 @@ globalThis.WaffleSCH = (() => {
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),paramExact:Object.create(null),refExact:false,prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
+          if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
         ancestors[idx]=ancestor;
@@ -1077,7 +1078,7 @@ globalThis.WaffleSCH = (() => {
     if(pinSymbols)notes.push("Pin symbols such as a dot or a clock are not drawn ("+pinSymbols+" pin"+(pinSymbols>1?"s":"")+").");
     if(pinDescriptions)notes.push("Pin descriptions are not kept ("+pinDescriptions+" pin"+(pinDescriptions>1?"s":"")+").");
     if(doc)doc.notes=[...notes];
-    return {documents,library,notes,...(libGrid?{schLibGrid:libGrid}:{})};
+    return {documents,library,notes,placedFrom:[...placedFrom],...(libGrid?{schLibGrid:libGrid}:{})};
   }
   return {read,PIN_REACH};
 })();

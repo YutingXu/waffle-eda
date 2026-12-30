@@ -49,7 +49,7 @@ globalThis.WafflePCBList = (() => {
     {key: "drill", label: "Hole", pcb: true, length: true, read: i => i.kind === "via" || i.kind === "pad" ? i.drill ?? null : null, edit: ["via", "pad"], min: 0},
     {key: "rotation", label: "Rotation", read: (i, doc) => canRotate(i, doc) ? i.angle || 0 : null, edit: ROTATABLE},
     {key: "mirrored", label: "Mirrored", sch: true, bool: true, read: i => i.kind === "part" ? (i.mirror ? "Yes" : "No") : "", edit: ["part"]},
-    {key: "componentKind", label: "Type", sch: true, read: (i, _d, ctx) => i.kind === "part" ? (globalThis.WaffleSchObjects?.componentKind?.(i, ctx?.defs?.get?.(i.def)) || i.componentKind || "standard") : "", edit: ["part"]},
+    {key: "componentKind", label: "Type", sch: true, read: (i, _d, ctx) => i.kind === "part" ? Waffle.componentKind(i, ctx?.defs?.get?.(i.def)) : "", edit: ["part"]},
     {key: "netClass", label: "Net class", sch: true, read: i => i.netClass || "", edit: ["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]},
     {key: "locked", label: "Locked", sch: true, bool: true, read: i => i.locked ? "Yes" : "No", edit: ["part", "wire", "bus", "signalharness", "graphic", ...PLACED, "label"]},
     {key: "length", label: "Length", pcb: true, length: true, read: i => i.points && i.kind === "track" ? A().pathLength(i) : null}
@@ -121,7 +121,7 @@ globalThis.WafflePCBList = (() => {
       if (!validIO.includes(raw.toLowerCase())) return err("I/O type must be one of: " + validIO.join(", ") + ".");
     }
     if (field === "componentKind") {
-      const validCK = globalThis.WaffleSchObjects?.COMPONENT_KINDS || ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
+      const validCK = Waffle.COMPONENT_KINDS;
       if (!validCK.includes(raw)) return err("Component type must be one of: " + validCK.join(", ") + ".");
     }
     if ((field === "name" || field === "schNet") && !raw) return err(field === "schNet" ? "Enter a net name." : "Enter a designator or text.");

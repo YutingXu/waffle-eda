@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const zlib = require("node:zlib");
+const fs = require("node:fs"), path = require("node:path"), zlib = require("node:zlib");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
@@ -155,6 +155,17 @@ async function run() {
     const tr = WaffleTranslators.import([{name: "Synth.IntLib", bytes: intlibBytes}]);
     assert.equal(tr.model.library.length, 1);
     assert.deepEqual(tr.model.library[0].pinMap, {"1": ["2"], GND: ["3", "4"]});
+    // Beside a design it is where the parts came from: those that the design does not use stay out of the project, and are counted.
+    const sheet = {name: "PiDP11IOExpander.SchDoc", bytes: new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc")))};
+    const alone = WaffleTranslators.import([sheet]), beside = WaffleTranslators.import([sheet, {name: "Synth.IntLib", bytes: intlibBytes}]);
+    assert.deepEqual(beside.model.library.map(d => d.name), alone.model.library.map(d => d.name));
+    assert.deepEqual(beside.report.kinds.filter(k => k.kind === "Library part").map(k => [k.dropped, k.references[0].source.file]), [[1, "Synth.IntLib"]]);
+    // The part that a sheet names as placed from it joins the project, and the project's list of documents says that it was read.
+    const user = {name: "User.SchDoc", bytes: enc("|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=2\r\n|RECORD=31\r\n|RECORD=1|LIBREFERENCE=Dual_Pad_Amp|SOURCELIBRARYNAME=C:\\Libs\\SYNTH.IntLib|OWNERPARTID=-1|CURRENTPARTID=1|PARTCOUNT=2|LOCATION.X=10|LOCATION.Y=10\r\n")};
+    const used = WaffleTranslators.import([{name: "User.PrjPcb", bytes: enc("[Design]\r\n[Document1]\r\nDocumentPath=User.SchDoc\r\n[Document2]\r\nDocumentPath=Synth.IntLib\r\n")}, user, {name: "Synth.IntLib", bytes: intlibBytes}]);
+    const told = kind => { const k = used.report.kinds.find(k => k.kind === kind); return [k.kept, k.dropped]; };
+    assert.equal(used.model.library.filter(d => d.name === "DUAL_PAD_AMP" && d.footprint).length, 1);
+    assert.deepEqual([told("Library part"), told("Project member")], [[1, 0], [2, 0]]);
     const map = new Map([["Synth.IntLib", {data: intlibBytes, mtime: 10}]]);
     const scan = await WaffleLibrarySources.refresh({id: "int-f", name: "IntFolder"}, WaffleLibrarySources.providers.memory(map), {});
     assert.equal(scan.library.defs.length, 1);

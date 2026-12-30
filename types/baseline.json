@@ -428,7 +428,7 @@
       "TS2554": 1
     },
     "app/packages/import-export-altium/pcb-import.js": {
-      "TS2345": 2,
+      "TS2345": 1,
       "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
     },
     "app/packages/import-export-altium/sch-patch.js": {
