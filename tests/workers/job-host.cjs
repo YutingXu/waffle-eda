@@ -35,6 +35,7 @@ const SOURCES = {
       if (x === "hang") return;
       if (x === "slow") pause(150);
       if (x === "tells") for (let done = 1; done <= 6; done++) { pause(100); self.postMessage({type: "progress", id, value: {done}}); }
+      if (x === "locked") { self.postMessage({type: "refused", id, message: "R1 is locked."}); return; }
       self.postMessage(x < 0 ? {type: "error", id, message: "negative", code: "bad-number"} : {type: "result", id, value: typeof x === "string" ? x : x && {x: x + 1}}); };` + UP,
   silent: "0;", throws: "throw Error('no');",
   dies: at(2, "self.stopThread()") + UP, rubbish: at(2, "self.postMessage('?')") + UP, empty: at(2, `self.postMessage({type: "result", id})`) + UP, stranger: at(2, `self.postMessage({type: "result", id: 999, value: {x: 1}})`) + UP
@@ -190,6 +191,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await settled(moved.run("told", [1]))).error, "The design changed."); assert.equal(page.alive(), 0); moved.close();
     name = "a"; const last = s.run("told", [1, 2]); s.close(); assert.equal((await settled(last)).cancelled, true);
     assert.throws(() => s.run("told", [1]), /session is closed/); quiet("a session");
+    // A refusal is an answer: the worker is kept with what it holds, and is asked on.
+    J.kind({id: "refusing", owner: "test", name: "import", record: "import", run: function* (x) { return yield {work: "add", input: {x}}; }, worker: {source: () => SOURCES.line}});
+    const asked = H.open(), begun = page.started.length;
+    assert.deepEqual((await settled(asked.run("refusing", "locked"))).value, {refused: true, reason: "R1 is locked."});
+    assert.deepEqual((await settled(asked.run("refusing", 1))).value, {x: 2}); assert.equal(page.started.length - begun, 1); asked.close();
     const idle = H.open(); await settled(idle.run("good", [1])); assert.equal(page.alive(), 1); page.started.at(-1).onerror({}); assert.equal(page.alive(), 0, "a kept worker that dies is let go");
     assert.deepEqual((await settled(idle.run("good", [1]))).value, [2]); idle.close(); quiet("a kept worker's end");
   }

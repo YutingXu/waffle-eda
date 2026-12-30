@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import resolve
+import authoring, commands  # noqa: E401,F401  (they register the modules of their tools, which the agent's draft runs too)
 
 # The headless runner supplies the dependency order for the same serializers and readers.
 # Each worker loads the journal itself, before the modules that read it.
@@ -65,7 +66,7 @@ def packaged(scripts, generated=None):
     generated = generated or {}
     functions = []
     for name in scripts:
-        source = generated[name] if name in generated else (APP / name).read_text(encoding="utf-8")
+        source = generated[name] if name in generated else (ROOT if name.startswith("mcp/") else APP).joinpath(name).read_text(encoding="utf-8")
         if name == "shared/encoding-crypto/vendor/cfb.min.js":
             source += "\nglobalThis.CFB = CFB;\n"  # The classic vendor script declares a global var.
         functions.append(encoded(name) + ": function () {\n" + source + "\n}")
@@ -106,6 +107,9 @@ def build():
     # The workers of the design (a release, extensions' engine calls) and of the Assembly tab speak the page's language.
     for root, jobs in (("design", "design-jobs"), ("assembly-jobs", "assembly-jobs")):
         dependencies[root] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js", *dependencies.pop(jobs)]))
+    # The agent's draft: the MCP server's own dispatcher and what its tools need.
+    dependencies["agent-draft"] = [name for name in (path.relative_to(APP).as_posix() if APP in path.parents else "mcp/" + path.name
+                                                     for _, path in resolve(["agent-draft"])) if name not in OMIT]
     # PDF pages are drawn by the page (print.js needs its fonts and images), or not at all in the release of a product.
     for root in ("design", "assembly-release"):
         dependencies[root].remove("packages/fab-outputs/print.js")

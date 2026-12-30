@@ -7,6 +7,7 @@
 //   WaffleCanvas.create(r.canvas).render(doc, defs, options);
 //   r.rgba() -> Uint8Array (width * height * 4)
 //   r.rgbaBase64() -> base64 string of RGBA pixels
+//   r.pngBase64()  -> base64 string of a PNG file; this one needs WaffleZip and WaffleZipDeflate
 globalThis.WaffleRasterCanvas = (() => {
   const TAU = Math.PI * 2;
   const NAMED_COLORS = {
@@ -625,8 +626,30 @@ globalThis.WaffleRasterCanvas = (() => {
       canvas, ctx, width: W, height: H,
       get elements() { return elements; },
       rgba() { return buf; },
-      rgbaBase64() { return globalThis.WaffleBase64.encode(buf); }
+      rgbaBase64() { return globalThis.WaffleBase64.encode(buf); },
+      pngBase64() { return globalThis.WaffleBase64.encode(png(W, H, buf)); }
     };
+  }
+
+  // The pixels as a PNG file: one zlib stream of rows without a filter.
+  function png(width, height, rgba) {
+    const Z = globalThis.WaffleZip, row = width * 4, raw = new Uint8Array((row + 1) * height);
+    for (let y = 0; y < height; y++) raw.set(rgba.subarray(y * row, (y + 1) * row), y * (row + 1) + 1);
+    let a = 1, b = 0;
+    for (let i = 0; i < raw.length;) { for (const end = Math.min(i + 3800, raw.length); i < end; i++) { a += raw[i]; b += a; } a %= 65521; b %= 65521; }
+    const deflate = new globalThis.WaffleZipDeflate({level: 6}), head = deflate.append(raw), tail = deflate.flush();
+    const word = n => [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255], parts = [[137, 80, 78, 71, 13, 10, 26, 10]];
+    const chunk = (type, ...data) => {
+      const body = Uint8Array.from([...type].map(c => c.charCodeAt(0))), length = data.reduce((n, d) => n + d.length, 0);
+      parts.push(word(length), body, ...data, word(data.reduce((crc, d) => Z.crc32(d, crc), Z.crc32(body))));
+    };
+    chunk("IHDR", [...word(width), ...word(height), 8, 6, 0, 0, 0]);
+    chunk("IDAT", [0x78, 0x9c], head || [], tail, word((b << 16 | a) >>> 0));
+    chunk("IEND");
+    const file = new Uint8Array(parts.reduce((n, d) => n + d.length, 0));
+    let at = 0;
+    for (const part of parts) { file.set(part, at); at += part.length; }
+    return file;
   }
 
   return Object.freeze({create, parseColor, clipSegmentToBox, Path2D: RecordedPath});

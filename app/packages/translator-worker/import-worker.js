@@ -100,6 +100,8 @@
     if (defsOf !== project) { defs = WaffleAPICalls.defsOf(project); defsOf = project; }
     return journalled(project, () => WaffleAPICalls.compute(method, input, {project, defs}, progress), true);
   }
+  // The agent's draft (packages/ai-assistant/agent-draft.js): the MCP server's own dispatcher on this copy.
+  function agentWork(job, progress) { modules(["agent-draft"]); return globalThis.WaffleDraftTools.work(job, WaffleDesignCopy.project, progress); }
   // The worker of the Assembly tab holds the boards of a product (assembly-jobs.js). They are several designs, and only
   // read, so none of them is the journal's.
   function takeAssembly(part) { modules(["assembly-jobs"]); settings = part.settings; apply(); WaffleAssemblyJobs.take(part); }
@@ -151,11 +153,11 @@
       signed = data.signed; apply();
       if (type === "init") { if (part.assembly) takeAssembly(part); else take(part); self.postMessage({type: "more", id}); return; }
       const progress = value => self.postMessage({type: "progress", id, value});
-      answer(id, work === "translate" ? translate(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) :
+      answer(id, work === "translate" ? translate(job, progress) : work === "agent.draft" ? agentWork(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) :
         work.startsWith("assembly.") ? assemblyWork(work, job, progress) : releaseWork(work, job, progress));
     } catch (error) {
       const code = error?.code;
-      self.postMessage({type: "error", id, ...(typeof code === "string" && {code}),
+      self.postMessage({type: error?.refused ? "refused" : "error", id, ...(typeof code === "string" && {code}),
         message: String(error?.message || error || "The file could not be translated.").slice(0, 4096)});
     }
   };

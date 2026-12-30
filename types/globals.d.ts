@@ -700,6 +700,7 @@ declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packag
 declare var WaffleAgentArtifact: WaffleGen<"WaffleAgentArtifact">; // app/packages/ai-assistant/agent-artifact.js
 declare var WaffleAgentBridge: WaffleGen<"WaffleAgentBridge">; // app/packages/ai-assistant/agent-mcp-bridge.js
 declare var WaffleAgentBrief: WaffleGen<"WaffleAgentBrief">; // app/packages/ai-assistant/agent-brief.js
+declare var WaffleAgentDraft: WaffleGen<"WaffleAgentDraft">; // app/packages/ai-assistant/agent-draft.js
 declare var WaffleAgentOverlay: WaffleGen<"WaffleAgentOverlay">; // app/packages/ai-assistant/agent-overlay.js
 declare var WaffleAgentSnip: WaffleGen<"WaffleAgentSnip">; // app/packages/ai-assistant/agent-snip.js
 declare var WaffleAgentStore: WaffleGen<"WaffleAgentStore">; // app/packages/ai-assistant/agent-store.js
@@ -756,6 +757,7 @@ declare var WaffleDesignQueryWorker: WaffleGen<"WaffleDesignQueryWorker">; // ap
 declare var WaffleDesignWorker: WaffleGen<"WaffleDesignWorker">; // app/shell/loader-workers/design-worker-client.js
 declare var WaffleDesignWorkerSource: WaffleGen<"WaffleDesignWorkerSource">; // app/design-worker-source.js
 declare var WaffleDocsFamily: WaffleGen<"WaffleDocsFamily">; // app/shell/navigation/docs-family.js
+declare var WaffleDraftTitles: WaffleGen<"WaffleDraftTitles">; // app/packages/ai-assistant/draft-titles.js
 declare var WaffleDrawingFab: WaffleGen<"WaffleDrawingFab">; // app/packages/drawings/drawing-fab.js
 declare var WaffleDrawingTemplates: WaffleGen<"WaffleDrawingTemplates">; // app/packages/drawings/drawing-templates.js
 declare var WaffleDrawingTitleBlockUI: WaffleGen<"WaffleDrawingTitleBlockUI">; // app/packages/drawings/drawing-titleblock-ui.js

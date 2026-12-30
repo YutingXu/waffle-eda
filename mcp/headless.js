@@ -207,7 +207,7 @@ globalThis.WaffleHeadless = (() => {
   // changes, so a read never changes what is saved, proposed or released.
   function reading(p) {
     const imported = d => d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatureVersion === 3;
-    let view = S.views.get(p);
+    let view = S.views.get(p) || S.view?.(p, made => S.views.set(p, made));
     if (view || !p.documents.some(imported)) return view || p;
     view = {...p};
     view.documents = p.documents.map(d => {
@@ -1182,7 +1182,7 @@ globalThis.WaffleHeadless = (() => {
     const plan = engine === "v2"
       ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers, fanout: strategy.fanout ? undefined : false,
         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
-      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout,
+      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout, onProgress: S.tell,
         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
     const counts = applyPlan(doc, plan);
     touched();
@@ -1410,7 +1410,7 @@ globalThis.WaffleHeadless = (() => {
     view.render(doc, defs, {project: p, ...notebookProjection, grid: false, origin: false, hidden, showUnrouted: a.airwires !== false, selectedIds: new Set(a.highlight || []),
       overlay: nf.length ? [(ctx, o) => V.paint(ctx, nf, o.scale, doc.kind)] : undefined});
     if (fmt === "png") {
-      return [{name: name + (a.region ? "-region" : "") + ".png", format: "png", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: rec.elements, raw_rgba_base64: true}, rec.rgbaBase64()];
+      return [{name: name + (a.region ? "-region" : "") + ".png", format: "png", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: rec.elements, ...(!a.encoded && {raw_rgba_base64: true})}, a.encoded ? rec.pngBase64() : rec.rgbaBase64()];
     }
     return [{name: name + (a.region ? "-region" : "") + ".svg", format: "svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? WafflePDF.svg(width,height,rec.list) : rec.svg()];
   }
@@ -2595,7 +2595,15 @@ globalThis.WaffleHeadless = (() => {
     else if (h.op !== "settlement") owed = null;
     return raw == null ? Waffle.units.plain(head) : Waffle.units.plain(head) + "\n" + raw;
   }
-  return Object.assign(WaffleHeadless, {readOnly});
+  // The agent's draft (agent-draft-tools.js) keeps this session: base is its copy of the open design, work what it has
+  // changed. own: view, how its reads see the boards (reading), and tell, which hears how far a long route is.
+  const draft = {design, asSaved, base: () => S.base,
+    edit(change) { const out = dispatch(() => { change(mutable()); touched(); return {}; }, {}); left = {version: S.version}; return out; },
+    hold(base, work, own) {
+      if (S.base !== base) S.baseCache.clear();
+      Object.assign(S, {base, work, digest: null}, own); edit.start = work; touched(); left = {version: S.version};
+    }};
+  return Object.assign(WaffleHeadless, {readOnly, draft});
 })();
 
 // The stdio host serializes tools. Its control calls never carry command or design data.

@@ -104,6 +104,14 @@ globalThis.WaffleAgentBridge = (() => {
       inputSchema: {type: "object", properties: {id: {type: "string"}, page: {type: "number"}, region: {type: "array", items: {type: "number"}}, side: {type: "number"}}, required: ["id", "page"], additionalProperties: false}},
     {name: "render_artifact", readOnly: true, description: "Render an interactive offline HTML visual inline in the Agent transcript or in a side pane. Clicking elements with data-probe-ref / data-probe-net or calling window.waffleArtifact.probe({ref, net}) highlights objects live on the canvas.",
       inputSchema: {type: "object", properties: {title: {type: "string"}, html: {type: "string"}, placement: {type: "string", enum: ["inline", "pane"]}, summary: {type: "string"}, height: {type: "number"}}, required: ["html"], additionalProperties: false}},
+    {name: "move_parts", readOnly: false, description: "Move or turn parts in the draft, all in one step: x and y, or dx and dy, in mm; rotation in degrees; side Top or Bottom.",
+      inputSchema: {type: "object", properties: {parts: {type: "array", minItems: 1, items: {type: "object", properties: {component: {type: "string"}, x: {type: "number"}, y: {type: "number"}, dx: {type: "number"}, dy: {type: "number"}, rotation: {type: "number"}, side: {type: "string", enum: ["Top", "Bottom"]}}, required: ["component"], additionalProperties: false}}, document_id: {type: "string"}}, required: ["parts"], additionalProperties: false}},
+    {name: "route_connection", readOnly: false, description: "Route one connection in the draft with Waffle's router. from and to are {component, pad} or {x, y, layer}.",
+      inputSchema: {type: "object", properties: {from: {type: "object"}, to: {type: "object"}, net: {type: "string"}, layer: {type: "string"}, width: {type: "number"}, document_id: {type: "string"}}, required: ["from", "to"], additionalProperties: false}},
+    {name: "delete_objects", readOnly: false, description: "Delete objects of the draft by ID. Locked objects are refused.",
+      inputSchema: {type: "object", properties: {ids: {type: "array", items: {type: "string"}}, document_id: {type: "string"}}, required: ["ids"], additionalProperties: false}},
+    {name: "compare_draft", readOnly: true, description: "What the draft changes of the open design: its steps and the objects they add, change and remove.",
+      inputSchema: {type: "object", properties: {limit: {type: "number"}}, additionalProperties: false}},
     {name: "propose_edit", readOnly: false, description: "Stage a guarded edit operation into the current turn's WaffleProposal.",
       inputSchema: {type: "object", properties: {component_id: {type: "string"}, item_id: {type: "string"}, document_id: {type: "string"}, field: {type: "string"}, value: {}}, required: ["field", "value"], additionalProperties: false}}
   ]);
@@ -475,7 +483,28 @@ globalThis.WaffleAgentBridge = (() => {
     if (!guard()) throw rpcErr("The active project, draft, or revision changed. Stale result discarded.", -32001, "stale_source");
   }
 
+  // A tool on the draft (agent-draft.js). The steps of the draft are the turn's suggestion.
+  async function onDraft(rt, guard, tool, input) {
+    if (!TOOLS.find(t => t.name === tool).readOnly) { const lock = writeLockReason(rt.host.project(), rt.host); if (lock) throw rpcErr(lock.message, -32003, lock.code); }
+    const D = await needModule("WaffleAgentDraft"); ensureCurrent(guard);
+    // The draft follows an edit of the user (agent-draft.js applies its steps again), so only another project ends it.
+    rt.draftGuard ||= G.WaffleProjectSession.capture(rt.host, {object: false});
+    rt.draft ||= D.open();
+    const own = rt.draftGuard, before = rt.draft.steps(), answer = await rt.draft.run(tool, input), steps = rt.draft?.steps() || [];
+    ensureCurrent(own);
+    if (steps !== before) {
+      if (!rt.stagedOps.length) rt.stagedRevision = rt.host.revision?.() ?? 0;
+      rt.stagedOps.length = 0;
+      mergeStagedOps(rt.stagedOps, deepClone(steps.flatMap(s => s.ops)));
+      const proposal = rt.buildProposal();
+      if (proposal) rt.emit({type: "proposal_staged", proposal, opsCount: rt.stagedOps.length});
+    }
+    return answer;
+  }
+  const drafted = Object.fromEntries(["move_parts", "route_connection", "delete_objects", "compare_draft"].map(tool => [tool, ({rt, input, guard}) => onDraft(rt, guard, tool, input)]));
+
   const TOOL_HANDLERS = {
+    ...drafted,
     get_context({rt, project, doc}) {
       const {host, trustMode} = rt;
       return {
@@ -777,8 +806,8 @@ globalThis.WaffleAgentBridge = (() => {
       stagedRevision: host.revision?.() ?? 0,
       stagedGuard: null,
       artifactsInTurn: 0,
-      clearStaged() { rt.stagedOps.length = 0; rt.stagedGuard = null; rt.artifactsInTurn = 0; },
-      pruneStaleStaged() { if (rt.stagedGuard && !rt.stagedGuard()) rt.clearStaged(); },
+      clearStaged() { rt.draft?.close(); rt.draft = rt.draftGuard = null; rt.stagedOps.length = 0; rt.stagedGuard = null; rt.artifactsInTurn = 0; },
+      pruneStaleStaged() { const held = rt.draftGuard || rt.stagedGuard; if (held && !held()) rt.clearStaged(); },
       buildProposal({tool = "agent.turn", summary = "Proposed agent edits"} = {}) {
         rt.pruneStaleStaged();
         if (!rt.stagedOps.length) return null;
