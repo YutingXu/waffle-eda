@@ -930,6 +930,7 @@ class SandboxEnvTests(unittest.TestCase):
         with patch.object(extensions, "HERE", here), patch.object(board_runner, "HERE", here):
             self.assertGreater(compute("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5500);")["value"]["widthMm"], 0.2)
             for before, why in (("throw Error('no such drive');", "ended with exit code 1: Error: no such drive"),
+                                ("throw 'no such drive';", "ended with exit code 1."),
                                 ("process.exit(0);", "ended with exit code 0."), ("process.kill(process.pid, 'SIGKILL');", "ended ")):
                 with self.assertRaises(ToolError) as caught:
                     compute(before)

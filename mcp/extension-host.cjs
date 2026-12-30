@@ -94,9 +94,9 @@ function createWorkerProcess(source, config) {
   child.on("close", (code, signal) => {
     activeWorkers.delete(child);
     if (outer.terminated) return;
-    const why = said.split("\n").map(line => line.trim()).filter(Boolean);
+    const why = said.split("\n").map(line => line.trim()).find(line => /^(\w*Error|FATAL ERROR)\b/.test(line));   // (else a path or a stack)
     outer.onerror?.({message: "The extension process ended " + (signal ? "on " + signal : "with exit code " + code) +
-      (why.length ? ": " + (why.find(line => /^(\w*Error|FATAL ERROR)\b/.test(line)) || why[0]) : ".")});
+      (why ? ": " + why : ".")});
   });
 
   sendLine({t: "init", source: String(source || "")});
