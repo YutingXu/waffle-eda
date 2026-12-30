@@ -228,9 +228,12 @@ globalThis.WaffleSplitFollow = (() => {
     const current = () => !host || pane.docId == null || ownsPane(pane);
     if (!current()) return null;
     const w = pane.canvas?.clientWidth || 800, h = pane.canvas?.clientHeight || 600;
-    const from = view.camera();
+    const from = view.camera(), under = flights.get(view);
+    // A view on its way is judged by where it goes, and goes on there when that shows the box: a stop here would leave it half way.
+    const seen = !force && inView(box, under?.to ?? from, w, h, kind, near ? NEAR_PX : MIN_PX, size);
+    if (seen && under) {under.done = done; return "in-view";}
     cancelGlide(view);
-    if (!force && inView(box, from, w, h, kind, near ? NEAR_PX : MIN_PX, size)) {done?.("in-view"); return "in-view";}
+    if (seen) {done?.("in-view"); return "in-view";}
     const to = home ?? cameraFor(box, w, h, from, kind), L = level({level: lv});
     const paint = () => {try {if (repaint) repaint(view); else host?.repaintPane?.(pane);} catch (e) {G.console?.error?.(e);}};
     const Mo = M(), camera = G.WaffleCamera;
@@ -240,14 +243,14 @@ globalThis.WaffleSplitFollow = (() => {
     }
     const lf = Math.log(from.scale), lt = Math.log(to.scale);
     const ms = camera?.flightMs(from,to,pane.canvas) ?? Mo.duration("base");
-    const flight = {pane, handle:null};
+    const flight = {pane, handle:null, to, done};
     flight.handle = Mo.animate({ms, ease: "standard", camera:true, step(e) {
       if (!current()) {cancelGlide(view); return;}
       const cam = {...to, cx: from.cx + (to.cx - from.cx) * e, cy: from.cy + (to.cy - from.cy) * e, scale: Math.exp(lf + (lt - lf) * e)};
       view.restoreCamera(cam);
       if (e < 1) view.moving?.(); else view.settle?.();
       paint();
-    }, done() {if (flights.get(view) === flight) flights.delete(view); if (current()) done?.("moved");}});
+    }, done() {if (flights.get(view) === flight) flights.delete(view); if (current()) flight.done?.("moved");}});
     if (flight.handle?.running) flights.set(view,flight);
     return "moved";
   }
