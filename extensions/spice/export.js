@@ -306,10 +306,11 @@
       function legacy() {
         const model = get("model"), explicit = (get("prefix") || "").trim().toUpperCase()[0] || "";
         // A net tie is copper that joins its nets, so left out it would open them.
-        if (!model && !explicit && (alpha === "NT" || /^net ?tie/i.test(part.componentKind ?? def.componentKind ?? ""))) {
-          const nets = [...new Set(pins.map(p => node(p.net)))];
-          for (let i = 1; i < nets.length; i++) elements.push({ref, line: "R" + safeName(ref) + (nets.length > 2 ? "_" + i : "") + " " + nets[0] + " " + nets[i] + " 1u", rung: "Primitive"});
-          finish("Primitive", {model: "net tie, joined by 1 µΩ", pins: pins.length + "/" + pins.length, source: "designator " + alpha}); return;
+        if (!model && !explicit && (c.tied || alpha === "NT")) {
+          const joined = (c.tied || [pins.map(p => String(p.number))]).map(list => [...new Set(pins.filter(p => list.includes(String(p.number))).map(p => node(p.net)))]);
+          const links = joined.flatMap(nets => nets.slice(1).map(n => nets[0] + " " + n));
+          links.forEach((l, i) => elements.push({ref, line: "R" + safeName(ref) + (links.length > 1 ? "_" + (i + 1) : "") + " " + l + " 1u", rung: "Primitive"}));
+          finish("Primitive", {model: "net tie, joined by 1 µΩ", pins: pins.length + "/" + pins.length, source: c.tied ? "net tie" : "designator " + alpha}); return;
         }
         // A transistor is what its pins say: Q names a MOSFET as often as a bipolar one.
         const named = explicit || letterFromAlpha(alpha, true), letter = named === "Q" && !explicit && !rolePins("Q", 3) && rolePins("M", 3) ? "M" : named;

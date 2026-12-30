@@ -5,9 +5,8 @@ globalThis.WaffleNetTies = (() => {
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const COPPER = /^(Top|Bottom|Multi|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const addSet = (m, k, v) => { let s = m.get(k); if (!s) m.set(k, s = new Set()); s.add(v); };
-  // A net tie is one by the mark of its definition, or by its component type, as in Altium ("Net Tie" and "Net Tie (No
-  // BOM)", saved as a name or as Altium's number): that of the part, else of its definition.
-  const tieKind = (item, def) => /^(?:[34]$|net[ _]?tie)/i.test(String(item?.componentKind ?? def?.componentKind ?? ""));
+  // A net tie is one by the mark of its definition, or by its component type, as in Altium ("Net Tie", "Net Tie (No BOM)").
+  const tieKind = (item, def) => globalThis.Waffle.componentKind(item, def).startsWith("netTie");
   const flagged = g => !!g && g.netTie === true, marked = (g, d, item) => !!g && (flagged(g) || d.netTie === true || tieKind(item, d));
   const isTieDef = (d, item) => !!d && (d.netTie === true || flagged(d.footprint) || flagged(d.symbol) || tieKind(item, d));
   const tieFootprint = (d, item) => marked(d?.footprint, d, item), tieSymbol = (d, item) => marked(d?.symbol, d, item);

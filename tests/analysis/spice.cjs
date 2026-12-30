@@ -193,9 +193,10 @@ assert.ok(Number.isNaN(S.num("abc")));
   // A transistor is what its pins and its own words say; what they leave open is said, never guessed. A net tie joins its nets.
   const dgs = [pin("S", "S", "GND"), pin("G", "G", "GATE"), pin("D", "D", "SW")], cbe = [pin(1, "B", "A"), pin(2, "E", "GND"), pin(3, "C", "B")];
   const kinds = X.exportNetlist({netlist: {components: [comp("a", "Q1", "NTMFS4935NT1G", dgs), comp("b", "Q2", "AO3401 P-Channel", dgs), comp("c", "Q4", "XYZ123", dgs), comp("d", "Q5", "PNP", cbe), comp("e", "Q6", "XYZ124", cbe),
-    comp("f", "Q7", "", [pin(1, "1", "A"), pin(2, "2", "B"), pin(3, "3", "GND")]), comp("g", "NT1", "", [pin(1, "1", "GND"), pin(2, "2", "SENSE")])]},
+    comp("f", "Q7", "", [pin(1, "1", "A"), pin(2, "2", "B"), pin(3, "3", "GND")]), comp("g", "NT1", "", [pin(1, "1", "GND"), pin(2, "2", "SENSE")]),
+    {...comp("h", "T9", "", [pin(1, "1", "HI"), pin(2, "2", "KHI"), pin(3, "3", "LO"), pin(4, "4", "KLO")]), tied: [["1", "2"], ["3", "4"]]}]},
     parts: [{id: "a", ref: "Q1", def: "m"}], defs: [{id: "m", name: "NTMFS4935NT1G", description: "", parameters: {"FET Type": "N-Channel", Note: "drives a PNP"}}]});
-  assert.deepEqual(kinds.elements.map(e => e.line), ["MQ1 SW GATE 0 0 NMOS", "MQ2 SW GATE 0 0 PMOS", "Q5 B A 0 PNP", "RNT1 0 SENSE 1u"]);
+  assert.deepEqual(kinds.elements.map(e => e.line), ["MQ1 SW GATE 0 0 NMOS", "MQ2 SW GATE 0 0 PMOS", "Q5 B A 0 PNP", "RNT1 0 SENSE 1u", "RT9_1 HI KHI 1u", "RT9_2 LO KLO 1u"]);
   assert.deepEqual(kinds.omitted.map(o => [o.ref, o.rung, /N-channel or P-channel|NPN or PNP|which pin/.exec(o.reason)?.[0]]),
     [["Q4", "Missing", "N-channel or P-channel"], ["Q6", "Missing", "NPN or PNP"], ["Q7", "Missing", "which pin"]]);
   const roles = [{number: "1", name: "1", fn: "K", net: "GND"}, {number: "2", name: "2", fn: "A", net: "BIAS"}];
