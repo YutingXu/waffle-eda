@@ -2,6 +2,7 @@
 """Verify worker discovery in a clean tree and enforce generated asset Git rules."""
 from fnmatch import fnmatchcase
 import json
+import re
 from pathlib import Path
 from runpy import run_path
 import shutil
@@ -48,6 +49,18 @@ def check_tracking():
         subprocess.run(["git", "add", "--force", "--", *forced], cwd=checkout, check=True)
         result = subprocess.run(args, cwd=checkout, capture_output=True, text=True)
         assert result.returncode and all(name in result.stderr for name in forced), "tracked outputs were accepted"
+
+
+def check_folder_worker():
+    """A page from a file starts the folder worker from its packaged scripts, which must hold each one they load."""
+    sys.path.insert(0, str(ROOT / "scripts"))  # bundle-worker's own imports
+    packaged = run_path(str(ROOT / "scripts/bundle-worker.py"))["FOLDER_WORKER"]
+    loaded = {(name, script) for name in (*packaged, "shell/loader-workers/folder-project-worker.js")
+              for line in (ROOT / "app" / name).read_text(encoding="utf-8").splitlines() if "require(" not in line
+              for script in re.findall(r'"\.\./\.\./([a-z0-9/_.-]+\.js)"', line)}
+    # The copper scripts bring this list with them.
+    lost = {(name, script) for name, script in loaded if script not in (*packaged, "translator-worker-modules.js")}
+    assert not lost, f"FOLDER_WORKER leaves out scripts that its modules load: {sorted(lost)}"
 
 
 def check_first_build():
@@ -104,4 +117,5 @@ def check_first_build():
 
 if __name__ == "__main__":
     check_tracking()
+    check_folder_worker()
     check_first_build()
