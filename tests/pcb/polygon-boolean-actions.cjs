@@ -776,4 +776,59 @@ function validateProject(project) {
   }
 }
 
-console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");
+require("../support/async-suite.cjs")(async () => {
+  const layout = doc => (doc.pcbDrawing?.pours || []).map(r => r.polygon + " " + r.bounds.join(",") + " " + WafflePCBPours.contours(r).map(c => c.join(",")).join(";")).sort();
+  const pooled = async (doc, project) => layout({pcbDrawing: {pours: (await PP.repourParallel(doc, new Map(), {project, reuse: false}, null)).regions}});
+
+  // 9i. Two pours whose islands hold each other in a zigzag from one via: each comes back, however many there are, in both
+  // pour orders and in the pooled run, and refilling one pour alone changes nothing.
+  for (const rows of [3, 4, 9]) for (const [a, b] of [[0, 1], [1, 0]]) {
+    const top = 5 + 3 * rows, items = [via("v", 10, 6.5, "GND")];
+    // Walls of another net, by turns from the left past the middle and from the right past it.
+    for (let i = 1; i < rows; i++) items.push({id: "wall" + i, kind: "track", layer: "Top", net: "W" + i, width: .3, points: i % 2 ? [[2, 5 + 3 * i], [45, 5 + 3 * i]] : [[35, 5 + 3 * i], [78, 5 + 3 * i]]});
+    items.push(PP.make(rect(5, 5, 40.5, top), {id: "A", net: "GND", layer: "Top", pourIndex: a}), PP.make(rect(39.5, 5, 75, top), {id: "B", net: "GND", layer: "Top", pourIndex: b}));
+    const project = makeProject(items), doc = getBoard(project), what = "9i " + rows + " rows, order " + [a, b] + ": ";
+    doc.outline = rect(0, 0, 80, 60);
+    PP.apply(doc, new Map(), {project});
+    const full = layout(doc), islands = id => doc.pcbDrawing.pours.filter(r => r.polygon === id).length;
+    assert.deepEqual([islands("A"), islands("B")], [Math.floor(rows / 2) + 1, Math.ceil(rows / 2)], what + "every island of the chain is there");
+    assert.deepEqual(PP.stale(doc, new Map(), {project}), [], what + "fresh");
+    assert.deepEqual(await pooled(doc, project), full, what + "the pooled run pours the same");
+    for (const only of ["A", "B"]) { PP.apply(doc, new Map(), {project, only: [only]}); assert.deepEqual(layout(doc), full, what + "refilling " + only + " alone changes nothing"); }
+  }
+
+  // 9j. With "held" there, V is cut in two and its upper part goes, W then runs down through "holds" and cuts it off from
+  // "held"; without it, V cuts W and "holds" reaches "held" again. No copper is right: the pours fail and read stale.
+  {
+    const pour = (id, net, pourIndex, points) => PP.make(points, {id, net, layer: "Top", pourIndex});
+    const project = makeProject([via("v", 15, -6, "V"), via("w", 25, 27, "W"), via("g", 35, 5, "G"),
+      pour("held", "G", 0, rect(10, 0, 20, 10)), pour("v", "V", 1, [[13, -8], [17, -8], [17, 12], [30, 12], [30, 16], [13, 16]]),
+      pour("w", "W", 2, rect(24, -5, 26, 30)), pour("holds", "G", 3, rect(19.9, 0, 40, 10))]), doc = getBoard(project), all = ["held", "v", "w", "holds"];
+    doc.outline = rect(-20, -20, 60, 60);
+    const result = PP.apply(doc, new Map(), {project});
+    assert.deepEqual([result.failed.map(f => f.id), PP.stale(doc, new Map(), {project})], [all, all], "9j: pours that never agree fail, and read stale");
+    assert.deepEqual((await PP.repourParallel(doc, new Map(), {project, reuse: false}, null)).failed, result.failed, "9j: the pooled run says the same");
+    doc.items = doc.items.filter(i => i.kind !== "via" || i.id !== "v");
+    assert.deepEqual([PP.apply(doc, new Map(), {project}).failed, PP.stale(doc, new Map(), {project})], [[], []], "9j: they pour once they agree");
+  }
+
+  // 9k. A pour moved to where it holds an island that another dropped before: what was remembered of that one (the reuse
+  // book, the live refill's sessions) brings the island back.
+  for (const sessions of [null, new Map()]) {
+    const bridge = y => PP.make(rect(28, y, 42, y + 20), {id: "bridge", net: "GND", layer: "Top", pourIndex: 1});
+    const project = makeProject([via("v", 10, 8, "GND"), {id: "wall", kind: "track", layer: "Top", net: "W", width: .3, points: [[2, 15], [33, 15]]},
+      PP.make(rect(5, 5, 30, 25), {id: "cut", net: "GND", layer: "Top", pourIndex: 0}), bridge(-14)]), doc = getBoard(project), what = "9k " + (sessions ? "sessions: " : "reuse: ");
+    doc.outline = rect(0, -20, 60, 60);
+    let seq = 0;
+    const refill = (rows = []) => {
+      const boxes = rows.map(() => [0, -20, 60, 60]), ids = new Set(rows.map(r => r.id));
+      PP.apply(doc, new Map(), {project, ...(sessions ? {reuse: false, area: {sessions, seq: ++seq, narrowed: true, changedItems: ids, dirtyBoxes: boxes, since: () => ({ids, rows, boxes})}} : {})});
+      return doc.pcbDrawing.pours.filter(r => r.polygon === "cut").length;
+    };
+    assert.equal(refill(), 1, what + "the part beyond the wall is dead");
+    doc.items[3] = bridge(5);
+    assert.equal(refill([doc.items[3]]), 2, what + "the moved pour holds it");
+  }
+
+  console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");
+});

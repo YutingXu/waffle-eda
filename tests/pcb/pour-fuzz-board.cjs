@@ -6,7 +6,8 @@
 //   * copper keeps the polygon's clearance from every other-net track, pad (rectangles at odd
 //     angles, round pads, vias) and from earlier pours of other nets on the layer, and never covers
 //     one;
-//   * dead copper removal, island area threshold and minimum primitive length hold per region;
+//   * dead copper removal, island area threshold and minimum primitive length hold per region, and
+//     dead copper removal takes no island that is joined to the net;
 //   * the JS core, the Rust/WebAssembly core and the pooled run (repourParallel on a pool that
 //     answers in shuffled order) store identical copper.
 // Boards range from 10 mm to 1.4 m (the integer frame's resolution drops below 10 nm past about
@@ -73,6 +74,22 @@ function board(seed) {
   }
   return {d, defs, polys, size};
 }
+// Pours of one net side by side, cut across by walls that end short of one edge or the other: islands that hang on the net
+// only through each other, in chains of any length. Sometimes a pour of another net lies among them.
+function chain(seed) {
+  const R = rng(seed), size = 60, d = A.sheet("pcb", "Chain " + seed), walls = 4 + R.int(9), step = size / (walls + 1), count = 2 + R.int(2), polys = [];
+  d.outline = [[0, 0], [size, 0], [size, size], [0, size]];
+  for (let k = 1; k <= walls; k++) {
+    const x = size * R.range(.55, .95), y = k * step;
+    d.items.push({id: "w" + k, kind: "track", layer: "Top", net: "W" + k, width: .3, points: R() < .5 ? [[0, y], [x, y]] : [[size - x, y], [size, y]]});
+  }
+  for (let k = 1 + R.int(2); k > 0; k--) d.items.push({id: "v" + k, kind: "via", x: R.range(3, size - 3), y: (R.int(walls + 1) + .5) * step, diameter: .8, drill: .4, layer: "Multi", net: "N0"});
+  const order = Array.from({length: count + 1}, (_, k) => [R(), k]).sort((a, b) => a[0] - b[0]).map(e => e[1]);
+  const pour = (x0, y0, x1, y1, net, k) => { const p = PP.make([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], {id: "p" + k, layer: "Top", net, pourIndex: order[k], clearance: .2, removeDeadCopper: R() < .85}); polys.push(p); d.items.push(p); };
+  for (let k = 0; k < count; k++) pour(Math.max(1, size * k / count - .5), 1, Math.min(size - 1, size * (k + 1) / count + .5), size - 1, "N0", k);
+  if (R() < .5) { const x = R.range(5, 40), y = R.range(5, 40); pour(x, y, x + R.range(5, 15), y + R.range(5, 15), "N1", count); }
+  return {d, defs: new Map(), polys, size};
+}
 
 // ---------------------------------------------------------------- independent geometry
 function segSeg(ax, ay, bx, by, cx, cy, dx, dy) {
@@ -124,13 +141,14 @@ function obstacles(d, defs, P) {
 }
 const regionRings = r => WafflePCBPours.contours(r).map(x => Array.from(x));
 // The regions that hang together with a pad, via or track of their net: those with a link of their own, and those that
-// meet (cross, lie in, or come within 2 µm of) one that does, in the same pour or in another pour of the net.
+// meet (cross, lie in, or come within 2 µm of) one that does in another pour of the net. (Islands of one pour meet at
+// most in a corner, where a self-crossing outline has no width.)
 function live(pours) {
   const all = pours.map(r => ({r, rings: regionRings(r)})).map(x => ({...x, edges: edgesOf(x.rings)}));
   const meet = (a, b) => evenOdd(a.rings, b.rings[0][0], b.rings[0][1]) || evenOdd(b.rings, a.rings[0][0], a.rings[0][1]) ||
     a.edges.some(e => b.edges.some(f => segSeg(...e, ...f) <= .002));
   const reached = all.filter(x => x.r.links?.length), left = new Set(all.filter(x => !x.r.links?.length));
-  for (const a of reached) for (const b of left) if (a.r.net === b.r.net && a.r.layer === b.r.layer && meet(a, b)) { left.delete(b); reached.push(b); }
+  for (const a of reached) for (const b of left) if (a.r.polygon !== b.r.polygon && a.r.net === b.r.net && a.r.layer === b.r.layer && meet(a, b)) { left.delete(b); reached.push(b); }
   return new Set(reached.map(x => x.r));
 }
 // The failures of one board's stored copper.
@@ -190,9 +208,9 @@ const json = regions => JSON.stringify(regions);
 require("../support/async-suite.cjs")(async () => {
   const cases = +(env("ATRIUM_POUR_FUZZ_BOARDS") || 0) || 40, seed0 = +(env("ATRIUM_POUR_FUZZ_SEED") || 0) || 0xb0a2d;
   const failed = [], times = [];
-  let regions = 0, maxScale = 0, minScale = Infinity, shapedPours = 0;
-  for (let c = 0; c < cases; c++) {
-    const s = (seed0 + Math.imul(c, 0x9e3779b1)) >>> 0, b = board(s), errors = [];
+  let regions = 0, maxScale = 0, minScale = Infinity, shapedPours = 0, keptWhole = 0;
+  for (let c = 0; c < 2 * cases; c++) {
+    const s = (seed0 + Math.imul(c, 0x9e3779b1)) >>> 0, b = c < cases ? board(s) : chain(s), errors = [];
     const t0 = performance.now();
     let js;
     if (env("ATRIUM_POUR_FUZZ_VERBOSE")) console.log("board " + s.toString(16) + " " + b.size + " mm: " + b.polys.map(P => P.id.slice(-4) + (P.neckWidth ? " neck " + P.neckWidth.toFixed(3) : "") + (P.fillMode === "outline" ? " outline " + P.hatchWidth.toFixed(3) : "") + " arc " + P.arcApproximation).join(", "));
@@ -214,13 +232,23 @@ require("../support/async-suite.cjs")(async () => {
       if (area(shaped) > area(plain) * (1 + 1e-9) + 1e-9) errors.push(P.id + ": shaped copper " + area(shaped).toFixed(6) + " mm² exceeds the unshaped " + area(plain).toFixed(6));
       shapedPours++;
     }
+    // Remove Dead Copper takes nothing that is joined to the net: the pour alone, with its dead copper kept and beside the
+    // copper of every other pour as it is, has no such island that the board lacks.
+    for (const P of b.polys) {
+      if (!P.removeDeadCopper || !P.net) continue;
+      const others = js.regions.filter(r => r.polygon !== P.id), name = r => regionRings(r).join(";"), had = new Set(js.regions.filter(r => r.polygon === P.id).map(name));
+      let all; try { P.removeDeadCopper = false; all = withEngine(null, () => PP.repourAll({...b.d, pcbDrawing: {annotations: {}, pours: js.regions}}, b.defs, {reuse: false, only: [P.id]})).regions.filter(r => r.polygon === P.id); } finally { P.removeDeadCopper = true; }
+      const joined = live([...others, ...all]);
+      if (all.some(r => joined.has(r) && !had.has(name(r)))) errors.push(P.id + ": live island dropped");
+      keptWhole += all.length;
+    }
     const pooled = await withEngine(null, () => PP.repourParallel(b.d, b.defs, {}, pool));
     if (json(pooled.regions) !== json(js.regions)) errors.push("the pooled run's copper differs from the serial run's");
     if (env("ATRIUM_POUR_FUZZ_VERBOSE")) console.log("board " + s.toString(16) + " " + b.size + " mm: pour " + times[times.length - 1].toFixed(0) + " ms, total " + (performance.now() - t0).toFixed(0) + " ms, " + js.regions.length + " regions");
     if (errors.length) { failed.push(s); console.log("FAIL board " + s.toString(16) + " (" + b.size + " mm): " + errors.slice(0, 4).join("; ")); }
   }
   times.sort((a, b) => a - b);
-  console.log("pour-fuzz-board: " + cases + " boards from seed " + seed0.toString(16) + ", " + regions + " regions, scale " + minScale.toFixed(0) + ".." + maxScale.toFixed(0) +
-    " units/mm, per board median " + times[times.length >> 1].toFixed(1) + " ms (serial pour); " + shapedPours + " pours with necks removed or outlines only; " + failed.length + " failures");
+  console.log("pour-fuzz-board: " + 2 * cases + " boards (half with chains of islands) from seed " + seed0.toString(16) + ", " + regions + " regions, scale " + minScale.toFixed(0) + ".." + maxScale.toFixed(0) +
+    " units/mm, per board median " + times[times.length >> 1].toFixed(1) + " ms (serial pour); " + shapedPours + " pours with necks removed or outlines only; " + keptWhole + " islands before dead copper removal; " + failed.length + " failures");
   assert.equal(failed.length, 0, "failing boards: " + failed.map(s => s.toString(16)).join(", "));
 });
