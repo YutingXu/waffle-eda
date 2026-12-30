@@ -51,7 +51,9 @@ globalThis.WaffleExtensions = (() => {
   // exportBytes: a binary files.export payload (bytes, not text) may exceed messageChars up to this.
   const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, exportBytes: 128e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
   const MENUS = ["file", "edit", "view", "project", "place", "tools", "reports", "help", "panels", "activeBar"];
-  const RESERVED_COMMAND = /^(waffle|atrium|butter)\./i;
+  const keymap = () => globalThis.WaffleKeymap;
+  const keymapLookup = id => keymap()?.command?.(id) || null;
+  globalThis.WaffleKernelHost?.provide?.("keymapCommand", keymapLookup);
   const LONG_TIMEOUT = 600000, MAX_PACKAGE = 32e6, BUILTIN_STATE = "atrium.ext.builtin-state";
   const DEFAULT_TIMEOUT = 5000, ACTIVATE_TIMEOUT = 5000, MAX_TIMEOUT = 120000;
   // Background CPU: a worker beats every second with its busy time. Outside a running
@@ -189,16 +191,17 @@ globalThis.WaffleExtensions = (() => {
     const c = m.contributes ?? {};
     if (typeof c !== "object" || Array.isArray(c)) fail("contributes must be an object.");
     validateAIProviders(c.aiProviders, perms, files, fail);
-    if (!opts.parked && paletteDeclared(c) && globalThis.WaffleExtensionPaletteDeclarations) WaffleExtensionPaletteDeclarations.validate(m, files, fail);
+    if (!opts.parked && paletteDeclared(c) && globalThis.WaffleExtensionPaletteDeclarations) WaffleExtensionPaletteDeclarations.validate(m, files, fail, keymapLookup);
     if (!opts.parked && c.widgets !== undefined && globalThis.WaffleExtensionWidgetDeclarations) {
       WaffleExtensionWidgetDeclarations.validate(m);
     }
-    const KM = !opts.parked && globalThis.WaffleKeymap;
+    const KM = !opts.parked && keymap();
     if (c.commands != null && (!Array.isArray(c.commands) || c.commands.length > 128)) fail("contributes.commands must be a list of at most 128 commands.");
     for (const cmd of c.commands || []) {
       if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) fail("each contributed command needs command and title.");
-      if (typeof cmd.command !== "string" || !/^[\w.-]+$/.test(cmd.command) || typeof cmd.title !== "string") fail("each contributed command needs command and title.");
-      if (RESERVED_COMMAND.test(cmd.command)) fail("command " + cmd.command + ": reserved command prefix.");
+      if (typeof cmd.command !== "string" || typeof cmd.title !== "string") fail("each contributed command needs command and title.");
+      const reserved = WaffleAPI.reservedCommandReason(cmd.command, m.id, keymapLookup, {hostOnly: true});
+      if (reserved) fail("command " + cmd.command + ": " + reserved);
       if (cmd.description !== undefined && (typeof cmd.description !== "string" || cmd.description.length > 2000)) fail("command " + cmd.command + " description must be a string under 2000 characters.");
       if (cmd.argsSchema !== undefined && (!cmd.argsSchema || typeof cmd.argsSchema !== "object" || Array.isArray(cmd.argsSchema) || !boundedCommandMeta(cmd.argsSchema)))
         fail("command " + cmd.command + " argsSchema must be a bounded plain JSON object.");
@@ -957,6 +960,7 @@ globalThis.WaffleExtensions = (() => {
       storage: e ? storageOf(e) : extra.storage,
       settings: () => (e ? settingsOf(e) : {}),
       dispatch: (cmd, args) => executeFrom(e ?? {id, perms: permissions}, cmd, args),
+      keymapCommand: keymapLookup,
       subscribe: name => subscribe(id, name),
       approve: e ? info => approve(e, info) : undefined,
       assets: e ? path => readAsset(e, path) : undefined,
@@ -1511,7 +1515,7 @@ globalThis.WaffleExtensions = (() => {
   // ---------------------------------------------------------------- commands
   // Contexts are the key map's, read by it, in the editor's own state with the drawing in front (a menu or a button has the
   // keyboard while it is used). A host without that state says what it knows.
-  const nav = () => globalThis.WaffleNavHost, keymap = () => globalThis.WaffleKeymap;
+  const nav = () => globalThis.WaffleNavHost;
   function whenState() {
     if (nav()?.keyState) return nav().keyState({target: nav().canvas()});
     const d = host?.project().documents.find(x => x.id === host.documentId()), sel = host?.selection?.();
@@ -1541,23 +1545,28 @@ globalThis.WaffleExtensions = (() => {
   function commandOwner(id) {
     return registry?.commands.get(id)?.owner ?? activationOwner(id)?.id ?? null;
   }
-  const needsAck = (e, id) => !!e && e.origin !== "builtin" && e.status !== "blocked" && !grantOf(e)?.acknowledged && (e.manifest.permissions || []).includes("ui:command") && !isBuiltinCommand(id) && commandOwner(id) === e.id;
-  const hasCommandPerm = (e, id) => widgetCommand(e.manifest.contributes, id) ? e.perms["ui:widgets"] === true || e.perms["ui:command"] === true : e.perms["ui:command"] === true;
-  const commandPermError = (e, id) => e.id + " needs the " + (widgetCommand(e.manifest.contributes, id) ? "ui:widgets" : "ui:command") + " permission to run " + id + ".";
+  const isWidgetCmd = (e, id) => !isBuiltinCommand(id) && widgetCommand(e.manifest.contributes, id);
+  const declaresCommandPerm = (e, id) => {
+    const p = e.manifest.permissions || [];
+    return p.includes("ui:command") || isWidgetCmd(e, id) && p.includes("ui:widgets");
+  };
+  const needsAck = (e, id) => !!e && e.origin !== "builtin" && e.status !== "blocked" && !grantOf(e)?.acknowledged && declaresCommandPerm(e, id) && !isBuiltinCommand(id) && commandOwner(id) === e.id;
+  const hasCommandPerm = (e, id) => isWidgetCmd(e, id) ? e.perms["ui:widgets"] === true || e.perms["ui:command"] === true : e.perms["ui:command"] === true;
+  const commandPermError = (e, id) => e.id + " needs the " + (isWidgetCmd(e, id) ? "ui:widgets" : "ui:command") + " permission to run " + id + ".";
   // One central permission and ownership guard for every command dispatch path triggered by an extension
   // (api.commands.execute, declarative panels, status bar, menus, activeBar, and keybindings).
   function authorizeCommand(caller, id) {
     if (typeof id !== "string" || !id) throw Error("Command id expected.");
+    if (safeMode()) throw Error("Extensions are paused. Resume them in Tools › Extensions.");
     if (!caller) {
       if (isBuiltinCommand(id)) throw Error(id + " requires an authorized caller with ui:command.");
       return null;
     }
     const e = exts.get(caller.id);
     if (caller.origin != null ? e !== caller : (e || !caller.perms)) throw Error("Unknown extension " + caller.id + ".");
-    if (safeMode()) throw Error("Extensions are paused. Resume them in Tools › Extensions.");
-    const perms = e ? e.perms : caller.perms;
     if (e && (!e.enabled || e.status === "blocked")) throw Error((e.manifest?.name || e.id) + " is not available.");
-    if (perms?.["ui:command"] !== true && !(e && needsAck(e, id))) throw Error(caller.id + " needs the ui:command permission to run " + id + ".");
+    const permitted = e ? hasCommandPerm(e, id) || needsAck(e, id) : caller.perms?.["ui:command"] === true;
+    if (!permitted) throw Error(e ? commandPermError(e, id) : caller.id + " needs the ui:command permission to run " + id + ".");
     if (isBuiltinCommand(id)) return e || caller;
     const owner = commandOwner(id);
     if (owner !== caller.id) throw Error("Extensions can only run their own commands (" + id + " belongs to " + (owner || "no extension") + ").");
@@ -1566,7 +1575,11 @@ globalThis.WaffleExtensions = (() => {
   function checkContributionOwner(e, cmd) {
     if (typeof cmd !== "string" || !cmd) return "Command id expected.";
     if (isBuiltinCommand(cmd)) return WaffleAPI.VIEW_COMMANDS.has(cmd.slice(7)) ? null : cmd + " is not available to extensions.";
-    if (/^(power:|butter\.)/i.test(cmd) || keymap()?.command?.(cmd)?.builtin) return cmd + " is not available to extensions.";
+    const kmCmd = keymapLookup(cmd);
+    if (/^(?:power:|menu:|macro:|command:|bus:|butter\.|assist\.)/i.test(cmd) || (kmCmd && (kmCmd.builtin || !kmCmd.owner)) || WaffleAPI.reservedCommandReason(cmd, e.id, () => kmCmd, {hostOnly: true}))
+      return cmd + " is not available to extensions.";
+    if (kmCmd && kmCmd.owner !== e.id)
+      return "Extensions can only run their own commands (" + cmd + " belongs to " + kmCmd.owner + ").";
     const owner = commandOwner(cmd);
     return owner === e.id ? null : "Extensions can only run their own commands (" + cmd + " belongs to " + (owner || "no extension") + ").";
   }
@@ -1590,14 +1603,14 @@ globalThis.WaffleExtensions = (() => {
       if (c?.owner !== owner.id) throw Error(owner.manifest.name + " did not register " + id + ".");
     }
     if (c.when && !when(c.when)) { host?.info?.(c.title + " is not available here."); return undefined; }
+    const e = exts.get(c.owner);
+    if (e && (!e.enabled || e.status === "blocked")) throw Error((e.manifest?.name || e.id) + " is not available.");
     // Old scripts and the extension manager use the same editor view as Tools and Panels.
     if (c.owner === "waffle.calculators" && (id === "calculators.show" || id === "calculators.compute" && !args.length)) {
-      const calc = exts.get(c.owner);
-      if (calc && calc.perms["ui:command"] !== true) throw Error(calc.id + " needs the ui:command permission to run " + id + ".");
+      if (e && e.perms["ui:command"] !== true) throw Error(e.id + " needs the ui:command permission to run " + id + ".");
       if (globalThis.WaffleLazy) { (await WaffleLazy.need("WaffleCalc")).open(); return true; }
       return host?.runAction?.("calculators");
     }
-    const e = exts.get(c.owner);
     if (e && !hasCommandPerm(e, id) && !needsAck(e, id))
       throw Error(commandPermError(e, id));
     if (e && notebookCommand(e.manifest.contributes,id)) {
@@ -1662,22 +1675,16 @@ globalThis.WaffleExtensions = (() => {
   function registerContributions(e) {
     const c = e.manifest.contributes || {};
     if (notebookDeclared(c)) admitNotebook(e).catch(error=>log(e,"error",error.message));
+    const KM = keymap(), builtin = e.origin === "builtin";
     for (const cmd of c.commands || []) {
-      if (RESERVED_COMMAND.test(cmd.command)) { log(e, "error", "Command " + cmd.command + " uses a reserved prefix."); continue; }
+      const reserved = WaffleAPI.reservedCommandReason(cmd.command, e.id, keymapLookup);
+      if (reserved) { log(e, "error", "Command " + cmd.command + ": " + reserved); continue; }
       const prior = registry.commands.get(cmd.command);
       if (prior && prior.owner !== e.id) { log(e, "error", "Command " + cmd.command + " is already provided by " + prior.owner + "."); continue; }
       registry.commands.set(cmd.command, {id: cmd.command, owner: e.id, title: cmd.title, when: cmd.when || "", handler: null, contributed: true});
-    }
-    for (const [menu, list] of Object.entries(c.menus || {})) for (const item of list) ui.menu(e, {...item, menu}, true);
-    for (const p of c.panels || []) ui.panel(e, p.id, p, true);
-    if ((e.manifest.activationEvents || []).some(a => a.startsWith("onDocumentKind:"))) kindWatchers.add(e.id);
-    if ((c.themes || []).length) contributeThemes(e);
-    // Contributed commands appear in Keyboard Shortcuts and can be rebound.
-    const KM = globalThis.WaffleKeymap, builtin = e.origin === "builtin";
-    if (!KM) return;
-    for (const cmd of c.commands || []) {
+      // Contributed commands appear in Keyboard Shortcuts and can be rebound.
       // Legacy bindings of the calculators migrate to the native command.
-      if (e.id === "waffle.calculators" || registry.commands.get(cmd.command)?.owner !== e.id) continue;
+      if (!KM || e.id === "waffle.calculators") continue;
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
         const stated = {};
@@ -1688,8 +1695,16 @@ globalThis.WaffleExtensions = (() => {
         e.keymap.push(KM.registerCommand({...stated, id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "",
           run: (args = []) => runFrom(e, cmd.command, ...args), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
         registry.commands.get(cmd.command).keyed = KM.command(cmd.command);
-      } catch (err) { e.keyNotes.push(err.message); }
+      } catch (err) {
+        if (prior) registry.commands.set(cmd.command, prior); else registry.commands.delete(cmd.command);
+        e.keyNotes.push(err.message);
+      }
     }
+    for (const [menu, list] of Object.entries(c.menus || {})) for (const item of list) ui.menu(e, {...item, menu}, true);
+    for (const p of c.panels || []) ui.panel(e, p.id, p, true);
+    if ((e.manifest.activationEvents || []).some(a => a.startsWith("onDocumentKind:"))) kindWatchers.add(e.id);
+    if ((c.themes || []).length) contributeThemes(e);
+    if (!KM) return;
     for (const item of Object.values(c.menus || {}).flat()) e.keyNotes.push(KM.whenProblem(item.when));
     if (!builtin) Promise.resolve(KM.pendingPreset()).then(() => { for (const text of keyProblems(e)) log(e, "warn", text); });
   }

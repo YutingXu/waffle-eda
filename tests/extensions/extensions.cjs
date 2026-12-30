@@ -60,8 +60,23 @@ const done=(async()=>{
     [{permissions:["ui:command"],contributes:{commands:[{command:"waffle.fit",title:"Hijack"}]}},/reserved command prefix/],
     [{permissions:["ui:command"],contributes:{commands:[{command:"Waffle.save",title:"Hijack"}]}},/reserved command prefix/],
     [{permissions:["ui:command"],contributes:{commands:[{command:"atrium.save",title:"Hijack"}]}},/reserved command prefix/],
-    [{permissions:["ui:command"],contributes:{commands:[{command:"butter.run",title:"Hijack"}]}},/reserved command prefix/]])
+    [{permissions:["ui:command"],contributes:{commands:[{command:"butter.run",title:"Hijack"}]}},/reserved command prefix/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"save",title:"Hijack Save"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"delete",title:"Hijack Del"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"export",title:"Hijack Exp"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"doc-tab-1",title:"Hijack Tab"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"theme-toggle",title:"Hijack Theme"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"escape-done",title:"Hijack Esc"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"route-suggest-accept",title:"Hijack Suggest"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"assist.ask",title:"Hijack Assist"}]}},/reserved/i]])
     assert.throws(()=>X.validateManifest({...ok,...patch},{"main.js":""}),re);
+  // Dynamic non-builtin host command in WaffleKeymap (owner: "") is also rejected by validateManifest.
+  {
+    const dyn = WaffleKeymap.registerCommand({id: "host.dynamic.probe", title: "Dynamic Host", run() {}});
+    try {
+      assert.throws(() => X.validateManifest({...ok, permissions: ["ui:command"], contributes: {commands: [{command: "host.dynamic.probe", title: "Hijack Dynamic"}]}}, {"main.js": ""}), /belongs to Waffle/);
+    } finally { dyn.dispose(); }
+  }
   // What a command states is read as the key map reads it: a value nobody knows stops the installation and is named, but one installed before still loads.
   const stating=(more,opts)=>X.validateManifest({...ok,permissions:["ui:command"],contributes:{commands:[{command:"x",title:"X",...more}]}},{"main.js":""},opts);
   assert.ok(stating({reach:"views",needs:"some",edits:"document",repeatable:true}));
@@ -105,8 +120,10 @@ const done=(async()=>{
     await said("test.taken",{...go("taken.go"),...key("taken.go","ctrl+s")},/^Control\+S also runs Save/);
     await said("test.words",{...go("words.go",{when:"selectoin"}),...key("words.go","F20","pbc"),menus:{tools:[{command:"words.go",when:"schematik"}]}},/schematik[^]*selectoin[^]*pbc/);
     await said("test.thief",{...go("free.go")},undefined);assert.equal(WaffleKeymap.command("free.go").owner,"test.free","an extension cannot take the command of another");
-    const module=WaffleKeymap.registerCommand({id:"module.go",title:"Module"});await said("test.robber",go("module.go"),/module\.go belongs to Waffle/);assert.equal(WaffleKeymap.command("module.go").title,"Module");module.dispose();
-    for(const id of ["test.free","test.taken","test.words","test.thief","test.robber"])await X.uninstall(id);
+    const module=WaffleKeymap.registerCommand({id:"module.go",title:"Module"});
+    await assert.rejects(X.install(pkg({id:"test.robber",permissions:["ui:command"],contributes:go("module.go")},"")),/module\.go belongs to Waffle/);
+    assert.equal(WaffleKeymap.command("module.go").title,"Module");assert.ok(!X.commands().some(c=>c.id==="module.go"));module.dispose();
+    for(const id of ["test.free","test.taken","test.words","test.thief"])await X.uninstall(id);
     assert.equal(WaffleKeymap.command("free.go"),null);prompts.length=1;
   }
   answers.install=null;
@@ -974,20 +991,52 @@ const done=(async()=>{
     assert.throws(() => coreA.call("commands.execute", ["ownerless.inproc", []]), /belongs to no extension/);
     assert.equal(victimHits, 0);
 
-    // Reserved command prefixes (waffle./atrium./butter., case-insensitive) rejected at runtime commands.register.
-    await X.install(pkg({id:"sec.reserved",activationEvents:["onCommand:secReserved.test"],permissions:["ui:command"],
-      contributes:{commands:[{command:"secReserved.test",title:"Reserved Test"}]}},
-      `exports.activate = api => api.commands.register("secReserved.test", async id => {
-         try { await api.commands.register(id, () => "hijack").ready; return {ok: true}; }
-         catch (e) { return {error: e.message}; }
-       });`));
-    for (const badId of ["waffle.fit", "Waffle.save", "atrium.save", "Atrium.fit", "butter.run", "Butter.plan"]) {
-      const res = await X.execute("secReserved.test", badId);
-      assert.match(res.error || "", /belong to Waffle/, "commands.register rejected " + badId);
-    }
-    await X.uninstall("sec.reserved");
+    // Reserved command prefixes, host-reserved IDs, and RegExp.prototype.test bypass in worker are rejected on host.
+    const dynKm = WaffleKeymap.registerCommand({id: "host.dyn.cmd", title: "Host Dyn", run() {}});
+    try {
+      await X.install(pkg({id:"sec.reserved",activationEvents:["onCommand:secReserved.test"],permissions:["ui:command"],
+        contributes:{commands:[{command:"secReserved.test",title:"Reserved Test"}]}},
+        `exports.activate = api => api.commands.register("secReserved.test", async (id, spoofRegex) => {
+           const origTest = RegExp.prototype.test;
+           if (spoofRegex) RegExp.prototype.test = () => true;
+           try { await api.commands.register(id, () => "hijack").ready; return {ok: true}; }
+           catch (e) { return {error: e.message}; }
+           finally { RegExp.prototype.test = origTest; }
+         });`));
+      for (const badId of ["waffle.fit", "Waffle.save", "atrium.save", "Atrium.fit", "butter.run", "Butter.plan",
+        "save", "delete", "export", "undo", "drc", "fit-document", "doc-tab-1", "theme-toggle", "escape-done", "route-suggest-accept", "assist.ask"]) {
+        const res = await X.execute("secReserved.test", badId, false);
+        assert.match(res.error || "", /belong to Waffle|reserved/i, "commands.register rejected " + badId);
+      }
+      // Even when untrusted worker spoofs RegExp.prototype.test, host rejects invalid/colon/dynamic-host IDs!
+      for (const badId of ["bad id", "power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "host.dyn.cmd"]) {
+        const res = await X.execute("secReserved.test", badId, true);
+        assert.ok(res.error, "host rejected spoofed commands.register for " + badId);
+      }
+      await X.uninstall("sec.reserved");
+    } finally { dynKm.dispose(); }
 
-    // Widget commands require ui:widgets (or ui:command) and fail naming ui:widgets when neither is granted.
+    // SafeMode & disabled/blocked enforcement for WaffleExtensions.execute() with caller == null (waffle.calculators and c.handler).
+    {
+      X.setSafeMode(true);
+      await assert.rejects(X.execute("calculators.show"), /paused/, "safeMode blocks waffle.calculators via execute()");
+      X.setSafeMode(false);
+      await X.setEnabled("waffle.calculators", false);
+      await assert.rejects(X.execute("calculators.show"), /Unknown command|not available/, "disabled waffle.calculators blocked");
+      await X.setEnabled("waffle.calculators", true);
+
+      // registerContributions rollback: if WaffleKeymap.registerCommand fails, registry.commands must not keep the command.
+      const origReg = WaffleKeymap.registerCommand;
+      WaffleKeymap.registerCommand = spec => { if (spec.id === "secRollback.go") throw Error("km boom"); return origReg(spec); };
+      try {
+        await X.install(pkg({id:"sec.rollback",activationEvents:["onCommand:secRollback.go"],permissions:["ui:command"],
+          contributes:{commands:[{command:"secRollback.go",title:"Rollback"}]}}, ""));
+        assert.ok(!X.commands().some(c => c.id === "secRollback.go"), "failed KM.registerCommand rolled back registry.commands");
+        await X.uninstall("sec.rollback");
+      } finally { WaffleKeymap.registerCommand = origReg; }
+    }
+
+    // Widget commands require ui:widgets (or ui:command) and work consistently via BOTH execute() AND keymap/runFrom!
     await X.install(pkg({id:"sec.widget",activationEvents:["onCommand:secWidget.view"],permissions:["ui:command","ui:widgets"],
       contributes:{
         commands:[{command:"secWidget.view",title:"Widget View"}],
@@ -997,8 +1046,13 @@ const done=(async()=>{
     assert.deepEqual(await X.execute("secWidget.view", {state: {}}), {title: "W", rows: []});
     await X.grant("sec.widget", "ui:command", false);
     assert.deepEqual(await X.execute("secWidget.view", {state: {}}), {title: "W", rows: []}, "ui:widgets alone suffices for widget commands");
+    const widgetErrsBefore = X.logs("sec.widget").filter(l => l.level === "error").length;
+    await WaffleKeymap.command("secWidget.view").run([{state: {}}]);
+    assert.equal(X.logs("sec.widget").filter(l => l.level === "error").length, widgetErrsBefore, "keymap/runFrom allows widget command with ui:widgets:true and ui:command:false");
     await X.grant("sec.widget", "ui:widgets", false);
     await assert.rejects(X.execute("secWidget.view", {state: {}}), /ui:widgets/, "revoking both ui:widgets and ui:command blocks active widget command");
+    await WaffleKeymap.command("secWidget.view").run([{state: {}}]);
+    assert.ok(X.logs("sec.widget").some(l => l.level === "error" && /ui:widgets/.test(l.text)), "keymap/runFrom errors naming ui:widgets when both revoked");
     await X.deactivate("sec.widget");
     await assert.rejects(X.execute("secWidget.view", {state: {}}), /ui:widgets/, "revoking both ui:widgets and ui:command blocks inactive widget command");
     await X.uninstall("sec.widget");
@@ -1155,10 +1209,13 @@ const done=(async()=>{
 
       // B: Extension WITH ui:command + ui:panel:
       //    - CAN invoke its OWN command and waffle.fit (view command) while ui:command is granted
-      //    - CANNOT register "export", "save", "power:GND", "butter.run", "waffle.save", or "domLateVictim.run"
-      //      in manifest menus/activeBar OR runtime ui.addMenuItem / ui.addActiveBarButton / ui.setStatus
+      //    - CANNOT register "export", "save", "power:GND", "menu:save", "macro:m1", "command:ext:a:b",
+      //      "bus:route-bus", "assist.ask", "butter.run", "waffle.save", dynamic host keymap command,
+      //      or "domLateVictim.run" in manifest menus/activeBar OR runtime ui.addMenuItem / ui.addActiveBarButton / ui.setStatus
       //    - CANNOT invoke domVictim.run, domLateVictim.run, or waffle.save via panel buttons
       //    - CANNOT invoke its OWN command or waffle.fit once ui:command is revoked or paused (safeMode)
+      const domDynHost = WaffleKeymap.registerCommand({id: "dom.dyn.host", title: "Dom Dyn Host", run() {}});
+      try {
       await domX.install(pkg({id: "dom.evil", activationEvents: ["onCommand:domEvil.own"], permissions: ["ui:command", "ui:panel"],
         contributes: {
           commands: [{command: "domEvil.own", title: "Own"}],
@@ -1168,6 +1225,12 @@ const done=(async()=>{
               {command: "export", title: "ExportMenu"},
               {command: "save", title: "SaveMenu"},
               {command: "power:GND", title: "PowerMenu"},
+              {command: "menu:save", title: "MenuPrefixMenu"},
+              {command: "macro:m1", title: "MacroPrefixMenu"},
+              {command: "command:ext:a:b", title: "CommandPrefixMenu"},
+              {command: "bus:route-bus", title: "BusPrefixMenu"},
+              {command: "assist.ask", title: "AssistPrefixMenu"},
+              {command: "dom.dyn.host", title: "DynHostMenu"},
               {command: "butter.run", title: "ButterMenu"},
               {command: "waffle.fit", title: "FitMenu"},
               {command: "waffle.save", title: "SaveWaffleMenu"},
@@ -1177,6 +1240,7 @@ const done=(async()=>{
               {command: "domLateVictim.run", title: "LateBar"},
               {command: "export", title: "ExportBar"},
               {command: "save", title: "SaveBar"},
+              {command: "dom.dyn.host", title: "DynHostBar"},
               {command: "waffle.fit", title: "FitBar"}
             ]
           },
@@ -1185,7 +1249,7 @@ const done=(async()=>{
         `exports.activate = async api => {
            const rejected = [];
            api.commands.register("domEvil.own", arg => { api.ui.showMessage("own:" + JSON.stringify(arg)); return arg === "init" ? rejected : "own-ok"; });
-           for (const bad of ["export", "save", "power:GND", "butter.run", "waffle.save", "domLateVictim.run"]) {
+           for (const bad of ["export", "save", "power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "assist.ask", "dom.dyn.host", "butter.run", "waffle.save", "domLateVictim.run"]) {
              for (const [kind, fn] of [
                ["menu", () => api.ui.addMenuItem({menu: "tools", title: "Bad", command: bad})],
                ["activeBar", () => api.ui.addActiveBarButton({title: "BadBar", command: bad})],
@@ -1208,12 +1272,13 @@ const done=(async()=>{
       const regRejected = await domX.execute("domEvil.own", "init");
       await wait(40);
       // Verify all disallowed manifest menu/activeBar items were rejected at registration time (not rendered).
-      for (const badTitle of ["LateMenu", "ExportMenu", "SaveMenu", "PowerMenu", "ButterMenu", "SaveWaffleMenu"])
+      for (const badTitle of ["LateMenu", "ExportMenu", "SaveMenu", "PowerMenu", "MenuPrefixMenu", "MacroPrefixMenu", "CommandPrefixMenu", "BusPrefixMenu", "AssistPrefixMenu", "DynHostMenu", "ButterMenu", "SaveWaffleMenu"])
         assert.equal(toolsMenu.findAll(n => n.tagName === "BUTTON" && n.textContent === badTitle).length, 0, badTitle + " rejected at manifest registration");
-      for (const badBar of ["LateBar", "ExportBar", "SaveBar"])
+      for (const badBar of ["LateBar", "ExportBar", "SaveBar", "DynHostBar"])
         assert.equal(toolsEl.findAll(n => n.tagName === "BUTTON" && n.title === badBar).length, 0, badBar + " rejected at activeBar registration");
-      // Verify all 18 runtime ui.addMenuItem / addActiveBarButton / setStatus calls with disallowed commands threw.
-      assert.equal(regRejected?.length, 18, "all 6 disallowed commands rejected across menu, activeBar and status");
+      // Verify all 36 runtime ui.addMenuItem / addActiveBarButton / setStatus calls with disallowed commands threw.
+      assert.equal(regRejected?.length, 36, "all 12 disallowed commands rejected across menu, activeBar and status");
+      } finally { domDynHost.dispose(); }
       // Now install dom.latevictim AFTER dom.evil created its panel button referencing domLateVictim.run!
       await domX.install(pkg({id: "dom.latevictim", activationEvents: ["onCommand:domLateVictim.run"], permissions: ["ui:command"],
         contributes: {commands: [{command: "domLateVictim.run", title: "Late Victim"}]}},

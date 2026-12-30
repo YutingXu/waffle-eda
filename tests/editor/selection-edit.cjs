@@ -93,17 +93,34 @@ async function run(){
       assert.ok(splitXs.includes(30) && !splitXs.includes(10), "wire split at second click (30), not first (10): " + splitXs);
       WaffleNavHost.act("undo");
 
-      // 1b. Escape cancels pending click before resolve.
+      // 1b. Escape cancels pending click before resolve AND clears "Loading…" back to "Ready".
       d = deferred();
       action("split-wire");
       delete globalThis.WaffleWireEdit;
       stubNeed(d.p);
       click([20, 0]);
+      assert.equal(status(), "Loading…");
       keyEsc();
+      assert.equal(status(), "Ready", "Escape cleared Loading… immediately via dropWirePlaceWait");
       globalThis.WaffleWireEdit = realWE;
       d.resolve(realWE);
       await flush();
       assert.equal(WaffleNavHost.doc().items.filter(i => i.kind === "wire").length, 1, "Escape cancelled pending cold-start click");
+
+      // 1b2. Stale resolve (revision changed while loading) clears "Loading…" back to "Ready".
+      d = deferred();
+      action("split-wire");
+      delete globalThis.WaffleWireEdit;
+      stubNeed(d.p);
+      click([20, 0]);
+      assert.equal(status(), "Loading…");
+      WaffleNavHost.edit(() => { WaffleNavHost.doc().notes.push({id: "n1", text: "bump"}); }, "Bump");
+      assert.equal(status(), "Loading…");
+      globalThis.WaffleWireEdit = realWE;
+      d.resolve(realWE);
+      await flush();
+      assert.equal(status(), "Ready", "stale cold-start click resolve cleared Loading… back to Ready");
+      WaffleNavHost.act("undo");
 
       // 1c. Reject after Escape/document switch must not clobber status.
       d = deferred();
@@ -151,6 +168,39 @@ async function run(){
     } finally {
       globalThis.WaffleWireEdit = realWE;
       globalThis.WaffleLazy = realLazy;
+    }
+
+    // 3. Cold-start PCB route: useRouter requires WaffleRouteFeel and route-mode guards routeArm (no ReferenceError on Shift+Space).
+    const realRouter = globalThis.WaffleRouter, realRouteFeel = globalThis.WaffleRouteFeel;
+    const routeProj = Waffle.project("Cold Route", []), routeBoard = routeProj.documents[1];
+    routeProj.documents = [routeBoard, routeProj.documents[0]];
+    routeBoard.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    await folders.openModel(routeProj, "ColdRoute.waffle");
+    try {
+      // 3a. WaffleRouter loaded while WaffleRouteFeel is still undefined: route-mode (Shift+Space) must NOT throw ReferenceError.
+      globalThis.WaffleRouter = realRouter || {corners: ["45", "90"], modes: ["walkaround"], cornerNames: {"45": "45°", "90": "90°"}, modeNames: {walkaround: "Walkaround"}, world() {}};
+      delete globalThis.WaffleRouteFeel;
+      globalThis.WaffleLazy = {...realLazy, has: name => name === "WaffleRouter" ? true : realLazy.has(name)};
+      action("route");
+      assert.doesNotThrow(() => WaffleNavHost.executeKey("route-mode"), "route-mode does not throw when WaffleRouteFeel is not yet loaded");
+      keyEsc();
+      // 3b. While routeArm is loading (WaffleLazy.has("WaffleRouter") is false), route-mode preserves "Loading…" and does not fall through.
+      delete globalThis.WaffleRouter;
+      delete globalThis.WaffleRouteFeel;
+      const dr = deferred();
+      globalThis.WaffleLazy = {...realLazy, has: name => name === "WaffleRouter" ? false : realLazy.has(name), need: name => name === "WaffleRouter" ? dr.p : realLazy.need(name)};
+      action("route");
+      assert.equal(status(), "Loading…");
+      WaffleNavHost.executeKey("route-mode");
+      assert.equal(status(), "Loading…", "route-mode while routeArm is active keeps Loading…");
+      keyEsc();
+      assert.equal(status(), "Ready", "Escape drops routeArm and clears Loading…");
+      dr.resolve();
+      await flush();
+    } finally {
+      globalThis.WaffleLazy = realLazy;
+      if (realRouter !== undefined) globalThis.WaffleRouter = realRouter; else delete globalThis.WaffleRouter;
+      if (realRouteFeel !== undefined) globalThis.WaffleRouteFeel = realRouteFeel; else delete globalThis.WaffleRouteFeel;
     }
   }
   console.log("PASS marquee / shift selection, group drag, undo, duplicate, cut and paste identities, and a 3–4–5 board measurement with no project edits.");

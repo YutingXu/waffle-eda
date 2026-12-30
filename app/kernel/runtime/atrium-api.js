@@ -109,6 +109,23 @@ globalThis.WaffleAPI = (() => {
       emit(n, p) { for (const fn of [...(listeners.get(n) || [])]) { try { fn(p); } catch (e) { globalThis.console?.error?.(e); } /* silent: best-effort-cleanup */ } }};
   };
   const BUILTIN = "new open save undo redo copy cut paste duplicate select-all delete rotate fit fit-objects fit-document zoom-in zoom-out grid toggle-units library measure move-object select pan route via label junction split-wire layer-mode unrouted compare connectivity export symbols blocks eco rules mcp annotate bom drc erc fab-outputs stackup view-config add-schematic add-pcb rename-document split-right split-down split-close split-toggle toggle-left toggle-right shortcuts extensions scripting-console".split(" ");
+  const BUILTIN_SET = new Set(BUILTIN), COMMAND_ID = /^[\w.-]+$/;
+  const RESERVED_PREFIX = /^(?:power|menu|macro|command|bus):|^assist\./i;
+  const RESERVED_HOST_ID = /^(?:doc-tab-\d+|theme-[\w-]+|escape-[\w-]+|route-suggest-[\w-]+)$/i;
+  function reservedCommandReason(id, owner, lookup = Host.get("keymapCommand"), {hostOnly = false} = {}) {
+    if (typeof id !== "string" || !id) return "Command id expected.";
+    if (/^butter\./i.test(id)) return "Butter command IDs belong to Waffle (reserved command prefix).";
+    const ns = C.commandNamespace(id);
+    if (ns?.reservedMessage) return ns.reservedMessage;
+    if (/^(waffle|atrium)\./i.test(id)) return "Built-in command IDs belong to Waffle (reserved command prefix).";
+    if (RESERVED_PREFIX.test(id)) return "Reserved command prefix belongs to Waffle.";
+    if (!COMMAND_ID.test(id)) return "Command ids use letters, digits, dots, dashes and underscores.";
+    if (BUILTIN_SET.has(id) || RESERVED_HOST_ID.test(id)) return "Built-in command IDs belong to Waffle.";
+    const existing = typeof lookup === "function" ? lookup(id) : null;
+    if (existing && (existing.builtin || !existing.owner || (!hostOnly && (!owner || existing.owner !== owner))))
+      return "Command " + id + " belongs to " + (existing.owner || "Waffle") + ".";
+    return null;
+  }
   const VIEW_COMMANDS = new Set("fit fit-objects fit-document zoom-in zoom-out grid toggle-units select pan measure layer-mode unrouted split-right split-down split-close split-toggle toggle-left toggle-right".split(" "));
   const SCRIPT_PERMISSIONS = Object.freeze({"read:project": true, "write:edits": true, "outputs:write": true, "ui:dialog": true});
   const PERMISSION_DESCRIPTIONS = Object.freeze({
@@ -423,7 +440,7 @@ globalThis.WaffleAPI = (() => {
     const val = v => String(v).replace(/\s+/g, "").replace(/[Ωω]|ohms?$/gi, "").replace(/^(\d+)([kKmMuUnNpPgGrR])(\d+)$/, (_, a, u, b) => a + "." + b + (/[rR]/.test(u) ? "" : u)).replace(/µ|μ/g, "u").replace(/([\d.]|[pnumkKMG])[FH]$/, "$1") || "0";
     const byName = (pins, ord) => (ord.map(n => pins.find(q => q.name.toUpperCase() === n)).every(Boolean) ? ord.map(n => pins.find(q => q.name.toUpperCase() === n)) : pins);
     const lines = ["* " + p.name + " (Waffle netlist)"];
-    for (const c of comps) {
+    for (const c of json.components) {
       const k = (c.ref.match(/^[A-Za-z]+/)?.[0] || "X").toUpperCase(), nodes = l => l.map(q => node(q.net)).join(" ");
       if (/^(R|C|L)$/.test(k) && c.pins.length === 2) lines.push(c.ref + " " + nodes(c.pins) + " " + val(c.value));
       else if (k === "D" && c.pins.length === 2) lines.push(c.ref + " " + nodes(byName(c.pins, ["A", "K"])) + " " + (c.value || "D"));
@@ -724,7 +741,7 @@ globalThis.WaffleAPI = (() => {
       "proposals.discard": [N, id => S.forget(id)], "proposals.propose": [E, (edits, o = {}) => propose(S, edits, o)], "proposals.fields": [N, () => clone(PROPOSE_FIELDS)],
       "proposals.submit": [E, (proposal, label = "Proposal") => { if (!allowed(E)) throw Error(ext.id + " needs the propose:edits or write:edits permission to submit proposals."); if (!plain(proposal) || !jsonSafe(proposal)) throw Error("A proposal must be plain JSON data."); if (proposal.version !== 2) throw Error("Submit version 2 proposals."); return settle(S, JSON.parse(JSON.stringify(proposal)), String(label), {untrusted: true}); }],
       "motion.inspect": [MR, (action, args = {}) => (async () => { if (!options.inspectMotion) throw Error("Motion diagnostics need an interactive editor."); const r = await options.inspectMotion(action, args); if (!can(MR) || options.alive?.() === false) throw Error("The motion grant is no longer active."); return r; })()],
-      "commands.register": [UC, (id, meta = {}) => { const ns = C.commandNamespace(id); if (ns?.reservedMessage) throw Error(ns.reservedMessage); if (/^butter\./i.test(id)) throw Error("Butter command IDs belong to Waffle."); if (/^(waffle|atrium)\./i.test(id)) throw Error("Built-in command IDs belong to Waffle."); const prior = registry.commands.get(id); if (prior && prior.owner !== ext.id) throw Error("Command " + id + " belongs to " + prior.owner + "."); registry.commands.set(id, {...prior, id, owner: ext.id, title: String(meta.title || prior?.title || id), when: meta.when ?? prior?.when ?? "", handler: options.localCommands?.get(id) || null}); registry.emit("commandsChanged", id); return true; }],
+      "commands.register": [UC, (id, meta = {}) => { const problem = reservedCommandReason(id, ext.id, options.keymapCommand ?? Host.get("keymapCommand")); if (problem) throw Error(problem); const prior = registry.commands.get(id); if (prior && prior.owner !== ext.id) throw Error("Command " + id + " belongs to " + prior.owner + "."); registry.commands.set(id, {...prior, id, owner: ext.id, title: String(meta?.title || prior?.title || id), when: meta?.when ?? prior?.when ?? "", handler: options.localCommands?.get(id) || null}); registry.emit("commandsChanged", id); return true; }],
       "commands.unregister": [N, id => { if (registry.commands.get(id)?.owner === ext.id) registry.commands.delete(id); return true; }], "commands.execute": [UC, (id, args = []) => execCommand(S, id, args)],
       "events.subscribe": [N, name => { if (!["panelShown", "panelHidden", "settingsChanged"].includes(String(name)) && !can(R)) throw Error(ext.id + " needs the read:project permission for design events."); options.subscribe?.(String(name)); return true; }],
       "commands.list": [N, () => [...BUILTIN.map(b => ({id: "waffle." + b, title: b, owner: "waffle"})), ...C.commandNamespaces().flatMap(ns => ns.list?.({ext, can, allowed}) || []), ...[...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner}))]],
@@ -851,5 +868,5 @@ globalThis.WaffleAPI = (() => {
     for (const [m, spec] of C.methods()) table.set(m, spec.permission || "none");
     return [...table.entries()].map(([method, permission]) => ({method, permission}));
   }
-  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
+  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, reservedCommandReason, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
 })();

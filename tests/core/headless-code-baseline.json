@@ -453,7 +453,7 @@
   "shell/extension-host/extensions.js|WaffleExtensionPalette": 2,
   "shell/extension-host/extensions.js|WaffleExtensionRegistry": 2,
   "shell/extension-host/extensions.js|WaffleExternalTools": 3,
-  "shell/extension-host/extensions.js|WaffleKeymap": 5,
+  "shell/extension-host/extensions.js|WaffleKeymap": 3,
   "shell/extension-host/extensions.js|WaffleMessages": 6,
   "shell/extension-host/extensions.js|WaffleNavCommon": 3,
   "shell/extension-host/extensions.js|WaffleNavHost": 3,

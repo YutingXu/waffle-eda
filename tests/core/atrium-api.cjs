@@ -38,6 +38,18 @@ const nl = api.project.netlist(), spice = api.project.netlist({format: "spice"})
 assert.ok(nl.components.length === 7 && nl.components.every(c => c.pins.every(p => p.net)) && nl.nets.find(n => n.name === "FILTER").pins.includes("R1.2"));
 for (const re of [/^\* /, /\n\.end\n$/, /^R1 VIN FILTER \S+$/m, /^C1 FILTER 0 10n$/m]) assert.match(spice, re);
 assert.ok(!/GND/.test(spice.split("\n").filter(l => /^C\d/.test(l)).join(" ")));
+{ // Multichannel SPICE netlist must iterate expanded json.components (not empty comps).
+  load("hierarchy", "multichannel");
+  const mp = cl(), child = mp.documents[0], top = A.sheet("schematic", "Top");
+  mp.documents.unshift(top);
+  top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: child.id}));
+  const mcJson = scriptHost(mp).api.project.netlist();
+  const mcSpice = scriptHost(mp).api.project.netlist({format: "spice"});
+  assert.equal(mcJson.components.length, 14, "multichannel JSON netlist expands both channels");
+  assert.equal(mcSpice.components.length, 14);
+  for (const re of [/^\* /, /\n\.end\n$/, /^R1_CH1 \S+ \S+ \S+$/m, /^R1_CH2 \S+ \S+ \S+$/m, /^C1_CH1 \S+ 0 10n$/m, /^C1_CH2 \S+ 0 10n$/m])
+    assert.match(mcSpice.text, re, "multichannel SPICE netlist includes expanded components");
+}
 { // Alt footprint, full-diff oracle for repeated moves & stale approval check.
   const p = cl(), r1 = itemByRef(p, sheet, "R1"), def = p.library.find(d => d.id === r1.def);
   def.footprints = [def.footprint, {...def.footprint, name: "R_ALT"}]; r1.footprintName = "R_ALT";
@@ -134,7 +146,31 @@ eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][
     [() => api.commands.register("waffle.fit", () => {}), /belong to Waffle/], [() => api.commands.register("Waffle.save", () => {}), /belong to Waffle/],
     [() => api.commands.register("atrium.save", () => {}), /belong to Waffle/], [() => api.commands.register("butter.run", () => {}), /Butter command IDs/],
     [() => api.commands.register("Butter.plan", () => {}), /Butter command IDs/],
+    // Host-side commands.register validation (bypasses worker facade regex) & reserved/host command hijacking.
+    [() => h.call("commands.register", ["bad id", {}]), /letters/],
+    [() => h.call("commands.register", ["", {}]), /Command id/],
+    [() => h.call("commands.register", [123, {}]), /Command id/],
+    ...["save", "delete", "export", "undo", "drc", "fit-document", "doc-tab-1", "theme-toggle", "theme-picker", "escape-done", "route-suggest-accept"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle/]),
+    ...["power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "assist.ask"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle|reserved/i]),
     [() => api.storage.set("f", () => 1), /JSON/], [() => api.storage.set("big", "x".repeat(300000)), /256 KB/], [() => api.route(), /unavailable/]]);
+  { // Host-side keymap ownership check blocks builtin, dynamic host (owner:""), and other-extension commands, while allowing own.
+    const fakeKm = {
+      "km.builtin": {id: "km.builtin", builtin: true, owner: ""},
+      "km.dynamic": {id: "km.dynamic", builtin: false, owner: ""},
+      "km.other": {id: "km.other", builtin: false, owner: "other.ext"},
+      "km.mine": {id: "km.mine", builtin: false, owner: "caller.ext"}
+    };
+    const rKm = API.createRegistry();
+    const cKm = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: rKm, keymapCommand: id => fakeKm[id] || null});
+    throwsAll([
+      [() => cKm.call("commands.register", ["km.builtin", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.dynamic", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.other", {}]), /belongs to other\.ext/]
+    ]);
+    assert.equal(cKm.call("commands.register", ["km.mine", {title: "Mine"}]), true);
+  }
   { // In-process handler with falsy owner is still refused for untrusted callers.
     const r0 = API.createRegistry();
     let ran = 0;
