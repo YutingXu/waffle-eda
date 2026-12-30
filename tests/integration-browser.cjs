@@ -886,8 +886,6 @@ const groups={
     "./pcb/browser-bus-reroute.cjs",
     "./pcb/browser-route-corridor.js",
     "./pcb/browser-polygon-actions.cjs",
-    liveTools("One",1),
-    liveTools("Two",2),
     "./pcb/browser-board-cutouts.cjs",
     "./pcb/browser-pour-cutout.cjs",
     "./pcb/browser-waffle-icon.cjs",
@@ -897,6 +895,10 @@ const groups={
     "./pcb/browser-property-edits.cjs",
     "./pcb/browser-stackup-field-solver.cjs",
     "./pcb/browser-pcb-tool-dialogs.cjs",
+  ],
+  "live-tools":[
+    liveTools("One",1),
+    liveTools("Two",2),
   ],
   "editor-gpu":[
     ["./canvas/browser-zoom-geometry.js",()=>[["surfaces","settle"]]],
@@ -1002,12 +1004,14 @@ const groups={
     "./editor/browser-search-keys.js",
     "./project/browser-split-controls.js",
   ],
+  "late-openers":["./editor/browser-late-openers.js"],
   typing:[
-    "./editor/browser-late-openers.js",
     typedText("Properties","pcb properties","schematic properties","drawing properties"),
     typedText("Panels","panels","preferences"),
     typedText("Extensions","extension panels"),
     typedText("Fixtures","fixtures"),
+  ],
+  "typing-dialogs":[
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
     typedText("Numbers","numbers","units"),

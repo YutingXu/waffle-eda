@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/2', '2/2']
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,7 +229,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/3', '2/3', '3/3']
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -269,11 +269,9 @@ jobs:
           - label: projects
             groups: projects saveback resolved-geometry object-locks lock-scope
           - label: audits
-            groups: audits
-          - label: history
-            groups: history
-          - label: declared-edits
-            groups: declared-edits
+            groups: audits late-openers
+          - label: live-tools
+            groups: live-tools declared-edits
           - label: editor
             groups: editor-interaction editor-gpu
           - label: windows
@@ -281,7 +279,7 @@ jobs:
           - label: commands
             groups: editor-commands
           - label: board
-            groups: editor-board
+            groups: editor-board history
           - label: interface-palette
             groups: editor-interface
             palette: '1'
@@ -289,6 +287,8 @@ jobs:
             groups: titlebar
           - label: typing
             groups: typing
+          - label: typing-dialogs
+            groups: typing-dialogs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
