@@ -412,6 +412,8 @@ interface WaffleModelAPI {
     byName(project: Project, name: string): AssemblyVariant | null;
     find(project: Project, ref: VariantRef): AssemblyVariant | null;
     current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    /** The name of the variant a project is read as; null for the base design. */
+    nameOf(project: Project | null | undefined, requested?: VariantRef): string | null;
     /** What an output that follows the active variant says when that variant is gone, else "". */
     lost(project: Project): string;
     outputVariant(project: Project, requested?: VariantRef): AssemblyVariant | null;

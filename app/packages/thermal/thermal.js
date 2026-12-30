@@ -579,7 +579,7 @@ globalThis.WaffleThermal = (() => {
     const spiceOverrides = !!opts?.spiceOverrides;
     const manualSet = opts?.manualOverrideRefs instanceof Set ? opts.manualOverrideRefs : null;
     const matchedUpper = new Set(), matchedRefs = [], skippedDnpRefs = [];
-    let matchedTotalW = 0, fitted = 0;
+    let matchedTotalW = 0, fitted = 0, unknown = 0;
     for (const i of c.parts) {
       const ref = String(i.ref || i.id), uRef = ref.toUpperCase(), r = c.resolvedOf(i);
       const unfitted = r ? r.fitted === false : (i.dnp === true || i.fitted === false);
@@ -623,9 +623,9 @@ globalThis.WaffleThermal = (() => {
         hit = {ref, id: i.id, power: w, source: name + " " + k};
         break;
       }
-      if (hit && hit.power > 0) out.push(hit);
+      if (!hit) unknown++; else if (hit.power > 0) out.push(hit);
     }
-    out.ignored = ignored; out.fitted = fitted;
+    Object.assign(out, {ignored, fitted, unknown});
     if (spice) {
       const unmatchedRefs = [];
       for (const [uKey, rec] of spice.byUpperRef) if (!matchedUpper.has(uKey)) unmatchedRefs.push(rec.ref);
@@ -804,7 +804,9 @@ globalThis.WaffleThermal = (() => {
         }
         sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, ...(pw.spice ? {spice: pw.spice} : {}), pkg, pads: pads || null});
       }
-      if (list.length < list.fitted) notes.push((list.fitted - list.length) + " of " + list.fitted + " fitted parts have no known power: their own heat is not in this result.");
+      if (list.unknown) notes.push("The power of " + list.unknown + " of the " + list.fitted + " fitted parts is not known: their own heat is not in this result.");
+      const rated = list.filter(p => p.source.startsWith("library "));
+      if (rated.length) notes.push("The power of " + rated.slice(0, 8).map(p => p.ref).join(", ") + (rated.length > 8 ? " …" : "") + " is the library's: that is often the most a part may dissipate, not what it does here.");
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
     }
     addPDNSources(doc, defs, S, opts.pdn, q, G, index, opts.tempField, ctx, sources, tMap);

@@ -5037,6 +5037,7 @@
   "si.no_impedance_model_along_this_net_6db188": "No impedance model along this net.",
   "si.no_impedance_model_along_this_net_8cebcf": "No impedance model along this net",
   "si.no_layer_changes_to_check": "No layer changes to check",
+  "si.no_layer_stack_profiles_impedance_is_shown_not_j": "No layer stack profiles. Impedance is shown, not judged.",
   "si.no_layer_stack_profiles_using_fallback": "No layer stack profiles, using fallback",
   "si.no_model": "No model",
   "si.no_net_selected": "No net selected",
