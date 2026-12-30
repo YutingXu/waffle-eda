@@ -10,7 +10,16 @@ globalThis.WaffleBoardShape = (() => {
   const pt = p => Array.isArray(p) && p.length === 2 && fin(p[0]) && fin(p[1]);
   const at = (c, r, a) => [c[0] + r * Math.cos(a * D2R), c[1] - r * Math.sin(a * D2R)], angleOf = (c, p) => Math.atan2(c[1] - p[1], p[0] - c[0]) / D2R;
   const sweep = s => { if (s.kind !== "arc") return 0; const d = s.ccw ? n360(s.end - s.start) : -n360(s.start - s.end); return d === 0 ? (s.ccw ? 360 : -360) : d; };
-  const line = (a, b) => ({kind: "line", a: P(a), b: P(b)}), arc = (c, r, start, end, ccw) => ({kind: "arc", c: P(c), r: r6(r), start: +(+start).toFixed(9), end: +(+end).toFixed(9), ccw: !!ccw});
+  const line = (a, b) => ({kind: "line", a: P(a), b: P(b)});
+  function arc(c, r, start, end, ccw) {
+    const c1 = P(c), sw = sweep({kind: "arc", start, end, ccw: !!ccw});
+    if ((c1[0] !== c[0] || c1[1] !== c[1]) && Math.abs(sw) < 359.999 && r > 0) {
+      const a = at(c, r, start), m = at(c, r, start + sw / 2), b = at(c, r, end);
+      const rf = r6((dist(c1, a) + dist(c1, m) + dist(c1, b)) / 3);
+      if (rf > 0) return {kind: "arc", c: c1, r: rf, start: +angleOf(c1, a).toFixed(9), end: +angleOf(c1, b).toFixed(9), ccw: !!ccw};
+    }
+    return {kind: "arc", c: c1, r: r6(r), start: +(+start).toFixed(9), end: +(+end).toFixed(9), ccw: !!ccw};
+  }
   const ends = s => s.kind === "arc" ? [at(s.c, s.r, s.start), at(s.c, s.r, s.end)] : [s.a, s.b];
   const head = s => s.kind === "arc" ? at(s.c, s.r, s.start) : s.a, tail = s => s.kind === "arc" ? at(s.c, s.r, s.end) : s.b;
   const reverse = s => s.kind === "arc" ? {kind: "arc", c: s.c, r: s.r, start: s.end, end: s.start, ccw: !s.ccw} : {kind: "line", a: s.b, b: s.a};

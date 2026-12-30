@@ -354,8 +354,8 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         const a = args(get(r), "AXIS2_PLACEMENT_3D");
         if (!a) return {o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1]};
         const o = pointIn(a[1], factor) || [0, 0, 0], z = direction(a[2], [0, 0, 1]);
-        let x = direction(a[3], Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
-        x = norm(sub(x, [z[0] * dot(x, z), z[1] * dot(x, z), z[2] * dot(x, z)]));
+        const proj = v => { const d = dot(v, z), p = sub(v, [z[0] * d, z[1] * d, z[2] * d]); return Math.hypot(p[0], p[1], p[2]) > 1e-12 ? norm(p) : null; };
+        const ref = direction(a[3], null), x = (ref && proj(ref)) || proj(Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
         return {o, x, y: cross(z, x), z};
       }
       const matOf = f => [f.x[0], f.y[0], f.z[0], f.o[0], f.x[1], f.y[1], f.z[1], f.o[1], f.x[2], f.y[2], f.z[2], f.o[2]];
@@ -699,12 +699,17 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         }
         // The sweep keeps its triangles narrow the way it runs: the way round, or up a surface that is longer and bends that way.
         const [x0, y0, x1, y1] = rings[0].reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [Infinity, Infinity, -Infinity, -Infinity]);
-        const x = (x0 + x1) / 2, up = y1 - y0 > x1 - x0 && Math.hypot(...sub(scaled(add(at(x, y0), at(x, y1), 1), 0.5), at(x, (y0 + y1) / 2))) > tol;
+        const x = (x0 + x1) / 2, dy = y1 - y0, dx = x1 - x0, pa = at(x, y0), pb = at(x, y1);
+        const up = dy > dx && (
+          Math.hypot(...sub(scaled(add(pa, pb, 1), 0.5), at(x, (y0 + y1) / 2))) > tol ||
+          dy - Math.hypot(...sub(pb, pa)) > tol ||
+          Math.hypot(...sub(add(pa, sub(pb, pa), 1 / 3), at(x, y0 + dy / 3))) > tol
+        );
         const ids = [], coords = rings.map(ring => ring.flatMap(q => { ids.push(vert(q)); return up ? [q[0], q[1]] : [-q[1], q[0]]; }));
         let T;
         try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return null; }
-        // Well shaped triangles where the tolerance is fine, and on a long thin tube, where askew ones fold over.
-        return halve(T, XY, vert, at, off, off < tol || turn[0] && y1 - y0 > 8 * turn[0]);
+        // Well shaped triangles where the tolerance is fine, and on a long thin tube or curved strip, where askew ones fold over.
+        return halve(T, XY, vert, at, off, off < tol || turn[0] && dy > 8 * turn[0] || up && dy > 8 * dx);
       }
       // The region between two loops that go round, less the others, cut along a line of one x: rings that no longer go
       // round, [x, y, point] each. The line runs between the points, where it is furthest from any, and may cross loops.

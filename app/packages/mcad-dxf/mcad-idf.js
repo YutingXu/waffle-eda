@@ -20,7 +20,7 @@ globalThis.WaffleIDF = (() => {
   const sanitize = s => String(s ?? "").replace(/"/g, "'").replace(/[\r\n]/g, " ");
   const q = s => "\"" + sanitize(s) + "\"";
   const unitScale = u => { const s = String(u || "MM").toUpperCase(); return s === "THOU" || s === "MIL" ? 0.0254 : s === "TNM" ? 1e-5 : 1; };
-  const okCoord = v => Number.isFinite(v) && Math.abs(v) < 1e8;
+  const okCoord = v => Number.isFinite(v) && Math.abs(v) < 1e8, okHoleCoord = v => Number.isFinite(v) && Math.abs(v) < 1e100;
   const idfDate = d => { const t = d ? new Date(d) : new Date(), v = Number.isFinite(t.getTime()) ? t : new Date(), p = k => String(k).padStart(2, "0");
     return v.getUTCFullYear() + "/" + p(v.getUTCMonth() + 1) + "/" + p(v.getUTCDate()) + "." + p(v.getUTCHours()) + ":" + p(v.getUTCMinutes()) + ":" + p(v.getUTCSeconds()); };
   const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], r = P[(i + 1) % P.length]; a += p[0] * r[1] - r[0] * p[1]; } return a / 2; };
@@ -270,7 +270,7 @@ globalThis.WaffleIDF = (() => {
             trace?.omitted("Drilled hole", s.tag + "/" + (i + 1), "Component and via holes do not become mechanical change proposals."); continue;
           }
           const d = num(r[0], "diameter") * scale, x = num(r[1], "x") * scale, y = -num(r[2], "y") * scale;
-          if (!(d > 0) || !okCoord(d) || !Number.isFinite(x) || !Number.isFinite(y)) {
+          if (!(d > 0) || !okCoord(d) || !okHoleCoord(x) || !okHoleCoord(y)) {
             short++; trace?.omitted("Drilled hole", s.tag + "/" + (i + 1), "The hole diameter or coordinates are invalid."); continue;
           }
           design.holes.push({ident: null, x, y, d, plated: !v2 && /^PTH$/i.test(r[3])});
@@ -308,7 +308,7 @@ globalThis.WaffleIDF = (() => {
           if (/^UNPLACED$/i.test(b[turn + 2] || "")) { (design.unplaced ||= []).push(a[2]); trace?.omitted("Component placement", s.tag + "/" + i, "The component is not placed in the file."); continue; }
           const side = /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top";
           const x = num(b[0], "x") * scale, y = -num(b[1], "y") * scale, lift = v2 ? 0 : num(b[2], "mounting height") * scale;
-          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(lift)) { stray++; trace?.omitted("Component placement", s.tag + "/" + i, "The placement coordinates are out of range."); continue; }
+          if (!okCoord(x) || !okCoord(y) || !okCoord(lift)) { stray++; trace?.omitted("Component placement", s.tag + "/" + i, "The placement coordinates are out of range."); continue; }
           design.parts.push({ident: null, ref: a[2], x, y, angle: spin(num(b[turn], "rotation"), side, design.older), side,
             lift, height: heights.get(a[0] + "|" + a[1]) ?? null});
         }

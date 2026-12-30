@@ -158,21 +158,23 @@ globalThis.WaffleFormat2Model = (() => {
     for (let i = 0; i < keys.length; i++) { const k = keys[i]; if (!has(b, k) || !sameNativeValue(a[k], b[k])) return false; }
     return true;
   }
-  function retainedValue(raw, before, after) {
+  function retainedValue(raw, before, after, ctx = 0) {
     if (before === after) return raw;
     if (object(raw) && object(before) && object(after)) {
       const rawKeys = Object.keys(raw);
       if (rawKeys.length === 1 && rawKeys[0] === "$number" && has(before, "$number") && has(after, "$number") &&
           typeof raw.$number === "string" && typeof before.$number === "string" && typeof after.$number === "string" &&
           Object.keys(before).length === 1 && Object.keys(after).length === 1) return before.$number === after.$number ? raw : after;
-      const out = {}; let same = true, kept = 0;
+      const out = {}, dict = V.isDictContext(ctx), settingKey = ctx === 0 && raw.kind === "projectSetting" && typeof raw.key === "string" ? raw.key : null;
+      let same = true, kept = 0;
       for (const k of new Set([...rawKeys, ...Object.keys(before), ...Object.keys(after)])) {
         const prev = get(raw, k), req = get(after, k);
-        if (prev !== absent && k.startsWith("x-")) {
+        if (!dict && prev !== absent && k.startsWith("x-")) {
           if (req !== absent && !sameNativeValue(get(before, k), req)) throw new F.FormatError("read-only-format", "This extension value requires its own reader.");
           out[k] = prev; kept++;
         } else {
-          const v = retainedValue(prev, get(before, k), req);
+          const nextCtx = Array.isArray(prev) || Array.isArray(req) ? V.arrayItemContext(k, ctx) : (settingKey && k === "value" ? V.childContext(settingKey, 0) : V.childContext(k, ctx));
+          const v = retainedValue(prev, get(before, k), req, nextCtx);
           if (v !== absent) {
             if (k === "__proto__") Object.defineProperty(out, k, {value: v, writable: true, enumerable: true, configurable: true});
             else out[k] = v;
@@ -201,11 +203,11 @@ globalThis.WaffleFormat2Model = (() => {
       }
       if (allHaveId && after.every(x => typeof x?.id === "string")) {
         const idx = new Map(); for (let i = 0; i < len; i++) idx.set(before[i].id, i);
-        if (idx.size === len) return after.map(x => { const i = idx.get(x.id); return i === undefined ? x : retainedValue(raw[i], before[i], x); });
+        if (idx.size === len) return after.map(x => { const i = idx.get(x.id); return i === undefined ? x : retainedValue(raw[i], before[i], x, ctx); });
       }
       if (after.length === len) {
         let same = true; const out = new Array(len);
-        for (let i = 0; i < len; i++) { const v = retainedValue(raw[i], before[i], after[i]); out[i] = v; if (!Object.is(v, raw[i])) same = false; }
+        for (let i = 0; i < len; i++) { const v = retainedValue(raw[i], before[i], after[i], ctx); out[i] = v; if (!Object.is(v, raw[i])) same = false; }
         return same ? raw : out;
       }
     }
@@ -309,8 +311,9 @@ globalThis.WaffleFormat2Model = (() => {
     const report = (path, quantity, unit, value, number, physicalKind) => {
       if (quantity && U.sweepRounding(Array.isArray(path) ? path.at(-1) : path.slice(path.lastIndexOf("/") + 1), quantity)) return;
       if (state.exact) return state.exact.add(owner, id, recordKind, path, number, physicalKind);
-      const property = U.pointer(path);
-      state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity, fingerprint: residualFingerprint(owner, id, property, value)});
+      const property = U.pointer(path), row = {owner, id, recordKind, property, unit, nativeValue: value, ...quantity};
+      if (state.fingerprintResiduals !== false) row.fingerprint = residualFingerprint(owner, id, property, value);
+      state.residuals.push(row);
     };
     report.numberOnly = !!state.exact; return report;
   }
@@ -642,8 +645,8 @@ globalThis.WaffleFormat2Model = (() => {
       if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256 || prev.byteLength !== ref.byteLength || prev.mediaType !== ref.mediaType)) fail("Conflicting member data " + ref.path + ".");
       if (!prev) seen.set(ref.path, ref);
     };
-    function visit(v, optional = false) {
-      if (Array.isArray(v)) for (const x of v) visit(x, optional);
+    function visit(v, optional = false, ctx = 0) {
+      if (Array.isArray(v)) for (const x of v) visit(x, optional, ctx);
       else if (object(v)) {
         if (Object.hasOwn(v, "mediaType") && Object.hasOwn(v, "sha256") && Object.hasOwn(v, "byteLength")) {
           if (!optional) { register(binaryMember(v)); return; }
@@ -651,7 +654,12 @@ globalThis.WaffleFormat2Model = (() => {
           const prev = seen.get(ref.path); if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256)) return;
           if (prev?.optional && prev.byteLength !== ref.byteLength) { const {byteLength, ...rest} = prev; void byteLength; seen.set(ref.path, rest); return; }
           if (!prev) register({...ref, optional: true});
-        } else for (const [k, x] of Object.entries(v)) if (!k.startsWith("x-")) visit(x, optional);
+        } else {
+          const dict = V.isDictContext(ctx), settingKey = ctx === 0 && v.kind === "projectSetting" && typeof v.key === "string" ? v.key : null;
+          for (const [k, x] of Object.entries(v)) if (dict || !k.startsWith("x-")) {
+            visit(x, optional, Array.isArray(x) ? V.arrayItemContext(k, ctx) : (settingKey && k === "value" ? V.childContext(settingKey, 0) : V.childContext(k, ctx)));
+          }
+        }
       }
     }
     if (file.header.kind === "snapshot") { for (const ref of snapshot(file).members) register(ref); for (const row of file.records()) if (row.kind === "snapshotModel") visit(row); }
@@ -1181,7 +1189,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (provSvc) { provenance = provenance ? clone(provenance) : {version: 1, notes: []}; project = provSvc.separate(project, provenance); }
     for (const item of provenance?.fields || []) if (item.type === "library" && !credits.get(item.id)) credits.set(item.id, librarySource(item.values?.source));
     for (const d of project.library) { const c = credits.get(d.id); if (c) d.source = c; }
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false, owned: options.owned};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false || !!options.exact, fingerprintResiduals: options.residuals !== "unfingerprinted", exact: options.exact || null, owned: options.owned};
     const result = writeProject(project, options, state);
     if (provenance?.precision) { const {precision, ...rest} = provenance; void precision; provenance = rest; }
     const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
