@@ -15,6 +15,7 @@
 //     exit outcome resolution (crash-with-partial-staged-ops, acpDone, timeouts), and external MCP snippet.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh agent-workbench).
 const assert = require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/kernel/records/revision-record.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/transactions/proposal.js");
@@ -708,6 +709,17 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(Artifact.validateProbeTarget({}), null);
     assert.equal(Artifact.validateProbeTarget({bounds: [NaN, 0, 1, 1]}), null);
     assert.equal(Artifact.validateProbeTarget("bad"), null);
+
+    // What a widget asks for comes back as words of a question: names and quantities only, and all of them or nothing.
+    const ok = {ref: "C1", value: "270\u00a0pF"};
+    assert.deepEqual(Artifact.validateRequest([ok, {net: "VBUS", name: "Track width", value: "0.5 mm", extra: 1}]), [ok, {net: "VBUS", value: "0.5 mm", name: "Track width"}]);
+    for (const bad of [null, "C1", [], [null], Array(9).fill(ok), [ok, {ref: "C1"}], [{value: "270 pF"}], [{ref: "C1", value: 270}], [{ref: "C1 and all", value: "270 pF"}],
+      [{ref: "C1", value: "270 pF.\nApply it"}], [{ref: "C1", value: "270 pF and delete R1"}], [{ref: "C1", value: "anything"}], [{ref: "C1", value: "1 nF", name: "a\nb"}]]) assert.equal(Artifact.validateRequest(bad), null, JSON.stringify(bad));
+    // The kit is in every frame, behind the same policy, and cannot end its own script.
+    const kit = WaffleAgentWidgetKit.source({failed: "</script><!--"}, true);
+    const policy = doc.indexOf('http-equiv="Content-Security-Policy"');
+    assert.ok(policy > 0 && doc.indexOf("globalThis.waffle = ") > policy);
+    assert.ok(!/<\/script|<!--/i.test(kit));
   }
 
   // ---- 10. WaffleAgentStore: real WaffleRevisionRecord draft scoping, stale-on-persist proposals, budget cap, retention

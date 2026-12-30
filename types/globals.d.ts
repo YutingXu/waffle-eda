@@ -697,6 +697,7 @@ declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared
 declare var WaffleNDJSONStream: WaffleGen<"WaffleNDJSONStream">; // app/shared/parsers/ndjson-stream.js
 declare var WaffleCLIAdapters: WaffleGen<"WaffleCLIAdapters">; // app/packages/ai-assistant/cli-adapters.js
 declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packages/ai-assistant/agent-access-ui.js
+declare var WaffleAgentWidgetKit: WaffleGen<"WaffleAgentWidgetKit">; // app/packages/ai-assistant/agent-widget-kit.js
 declare var WaffleAgentArtifact: WaffleGen<"WaffleAgentArtifact">; // app/packages/ai-assistant/agent-artifact.js
 declare var WaffleAgentBridge: WaffleGen<"WaffleAgentBridge">; // app/packages/ai-assistant/agent-mcp-bridge.js
 declare var WaffleAgentBrief: WaffleGen<"WaffleAgentBrief">; // app/packages/ai-assistant/agent-brief.js

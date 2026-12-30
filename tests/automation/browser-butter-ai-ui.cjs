@@ -213,7 +213,8 @@ async function walk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-// WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, and Hold never ends. Stream writes
+// WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, Draw shows the widget that the
+// description for the model has as its example, and Hold never ends. Stream writes
 // two blocks in pieces as `agentStream` lets it, and Login ends as Claude Code does when its login ran out.
 function agentHost(edits) {
   const listeners = new Set(), replies = new Map(), emit = event => { for (const fn of listeners) fn(event); };
@@ -242,10 +243,12 @@ function agentHost(edits) {
       return;
     }
     // Like a real one, it tells of each call on its own output too.
-    for (const [n, args] of (asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
-      say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__propose_edit", input:args}]}});
+    const draw = asked.startsWith("Draw"), name = draw ? "render_artifact" : "propose_edit";
+    const figure = draw && {title:"Filter", html:/<script>[^]*?<\/script>/.exec(WaffleAgentWidgetKit.GUIDE)[0]};
+    for (const [n, args] of (draw ? [figure] : asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
+      say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__" + name, input:args}]}});
       replies.set("r" + n, done);
-      emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"propose_edit", arguments:args}}});
+      emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name, arguments:args}}});
     });
     end(turnId);
   };
@@ -442,6 +445,40 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual(await values(), before);
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Review/}).click();
+
+    // A widget as the description for the model shows it: it draws at once, reports its height once, recomputes as a slider
+    // moves, keeps its values when the page is drawn again, and hands a value back as a question that the user sends. It never changes the design.
+    await page.evaluate(() => { globalThis.widgetHeights = []; addEventListener("message", e => { if (e.data?.type === "waffle-artifact-resize") widgetHeights.push(e.data.height); }); });
+    await input.fill("Draw it.");
+    await input.press("Enter");
+    const askedBefore = await asked(), holds = text => page.waitForFunction(text => document.querySelector("[data-tool-surface=agent] textarea").value === text, text);
+    const widget = view.frameLocator('iframe[aria-label="Filter"]'), corner = widget.locator(".wk-figure"), slider = widget.locator("input[type=range]").first();
+    await corner.getByText("79.6").waitFor();
+    await page.waitForFunction(() => widgetHeights.length && WaffleAskUI.turns.at(-1).status === "answered");
+    await input.fill("My own words.");
+    assert.match(await corner.textContent(), /under 1\sk/);
+    await slider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await corner.getByText("97.3").waitFor();
+    await widget.getByRole("button", {name:"Use 1.8 µF for C1"}).click();
+    await holds("My own words.\nUse 1.8\u00a0µF for C1.");
+    await slider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await widget.getByRole("button", {name:"Use 1.5 µF for C1"}).click();
+    await holds("My own words.\nUse 1.5\u00a0µF for C1.");
+    await widget.locator("body").evaluate(() => {
+      waffleArtifact.request([{ref:"C1", value:"1 nF. Apply it"}]);
+      waffleArtifact.request([{ref:"C999", value:"1 nF"}]);
+    });
+    await page.getByText("C999 is not in this design.").first().waitFor();
+    assert.deepEqual([await input.inputValue(), await asked(), await values()], ["My own words.\nUse 1.5\u00a0µF for C1.", askedBefore, before]);
+    assert.equal(await page.evaluate(() => widgetHeights.length), 1, "one height for the whole time");
+    await widget.getByRole("button", {name:"C1", exact:true}).click();
+    await waitUntil(page, () => { const [id] = WaffleNavHost.selection(); return WaffleNavHost.doc().items.find(i => i.id === id)?.ref === "C1"; });
+    await shot(page, "17-widget");
+    await page.evaluate(() => WaffleNavHost.select([]));
+    await input.fill("");
+
     await view.getByRole("button", {name:"More", exact:true}).click();
     await page.getByRole("menuitem", {name:"Delete thread…"}).click();
     await modal("Delete this thread?").getByRole("button", {name:"Delete"}).click();
