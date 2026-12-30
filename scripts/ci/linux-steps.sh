@@ -253,7 +253,7 @@ case $step in
     # Together these measure what the suite measures without options.
     for part in "light --windows full" "light --windows small --part 1/2" "light --windows small --part 2/2" dark touch; do
       # shellcheck disable=SC2086
-      run "Dialog geometry in Chromium: $part" timeout "${NODE_TEST_TIMEOUT:-300}" env FONTCONFIG_FILE="$PWD/scripts/ci/interface-fonts.conf" node tests/editor/browser-dialog-geometry.cjs --jobs 8 --profile $part
+      run "Dialog geometry in Chromium: $part" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs --jobs 8 --profile $part
     done
     run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs

@@ -93,15 +93,14 @@ fi
 wrapper_dir="${RUNNER_TEMP:-$cache}"
 mkdir -p "$wrapper_dir"
 fontconfig_file=""
-if [ "$profile" = webkitgtk ] || [ "$profile" = browser ]; then
+if [ "$profile" = browser ]; then
+  fontconfig_file="$ci/interface-fonts.conf"
+elif [ "$profile" = webkitgtk ]; then
   fontconfig_file="$wrapper_dir/fonts-$profile.conf"
   fc_tmp=$(mktemp "$wrapper_dir/fonts-$profile.XXXXXX")
   {
     printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
     printf '  <dir>/usr/share/fonts/truetype/dejavu</dir>\n'
-    if [ "$profile" = browser ]; then
-      printf '  <dir>/usr/share/fonts/truetype/liberation</dir>\n'
-    fi
     wrapper_dir_xml=$(printf '%s' "$wrapper_dir" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
     printf '  <cachedir>%s/fc-cache</cachedir>\n' "$wrapper_dir_xml"
     printf '  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
@@ -130,6 +129,7 @@ if [ "$profile" = browser ]; then
   chmod 755 "$wrapper_tmp"
   mv -f "$wrapper_tmp" "$chrome_wrapper"
   "$chrome_wrapper" --version
+  FONTCONFIG_FILE="$fontconfig_file" NODE_PATH="$ci_node_dir/node_modules" "$node_dir/bin/node" "$ci/painted-font.cjs" "$chrome_wrapper" Inter
 fi
 
 # 6. Export paths and variables for subsequent workflow steps.

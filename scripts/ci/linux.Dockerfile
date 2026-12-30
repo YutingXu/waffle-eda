@@ -54,3 +54,5 @@ RUN cd /opt/ci-node && npm ci --ignore-scripts --no-audit --no-fund
 # Chromium's own sandbox needs privileges a container does not grant; the container is the sandbox.
 RUN printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"\n' > /usr/local/bin/chromium-ci \
     && chmod 755 /usr/local/bin/chromium-ci
+COPY interface-fonts.conf /etc/fonts/interface-fonts.conf
+ENV FONTCONFIG_FILE=/etc/fonts/interface-fonts.conf
