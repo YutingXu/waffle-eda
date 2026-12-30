@@ -246,7 +246,6 @@ globalThis.WaffleVisualHistory = (() => {
         if(!source?.current()||bound!==binding)return;
         const batch=data.commits.slice().reverse();
         commits=append?batch.concat(commits):batch;snapshot=data.snapshot;
-        if(append)slider.value=String(Number(slider.value)+batch.length);
         gitDone=true;older.hidden=!data.more;range();
       }catch(e){if(bound===binding){
         gitDone=true;
@@ -255,8 +254,15 @@ globalThis.WaffleVisualHistory = (() => {
       }}
       finally{gitLoading=false;older.disabled=false;if(binding!==bound&&visible())loadGit();}
     }
+    // Where the chosen step is on the slider: commits that arrive later move it. -1: a step of another branch has no place.
+    function position(){
+      if(!chosen)return commits.length+state.at;
+      if(chosen.commit)return commits.findIndex(c=>c.revision===chosen.commit.revision);
+      const step=state.list.findIndex((_,i)=>api.tree(state,i)?.id===chosen.state.id);
+      return step<0?-1:commits.length+step;
+    }
     function range(){if(!state)return;slider.max=String(Math.max(0,commits.length+state.list.length-1));slider.disabled=slider.max==="0";
-      if(!chosen)slider.value=String(commits.length+state.at);
+      const now=position();if(now>=0)slider.value=String(now);
       slider.setAttribute("aria-valuetext",place.textContent);syncPager();}
     function update(s){
       const p=host.project(), b=liveBinding(),id=host.fileSession?.();

@@ -312,7 +312,8 @@ function cases(page) {
       });
       await run("history-panel");
       const panel = page.locator('.ui-dock-panel[data-dock="history"]'), slider = panel.getByRole("slider",{name:"Session and Git history"});
-      await page.waitForFunction(() => Number(document.querySelector(".hist-scrub input")?.max) >= 1);
+      // The commits come before the Undo steps on the slider, and arrive after them.
+      await page.waitForFunction(() => { const {history, future} = WaffleNavHost.undoSteps(); return Number(document.querySelector(".hist-scrub input")?.max) > history.length + future.length; });
       await slider.evaluate(input => {
         input.value = "0";
         input.dispatchEvent(new Event("input",{bubbles:true}));
