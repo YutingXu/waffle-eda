@@ -159,13 +159,20 @@ globalThis.WaffleSchPatch = (() => {
       throw Error("A wire with more points than "+count+" is in two parts here. Move both parts together, and keep their number of points.");
     for(let k=1;k<=extra;k++)for(const a of ["X","Y"])wire.coordinate("E"+a+(count+k),rest.ticks(a+(k+1)));
   }
-  function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){
+  const isAdditionalOwner=r=>/^(?:t|true|1)$/i.test(String(r.raw("OWNERINDEXADDITIONALLIST")||"").trim());
+  function additionalFileHeaderOwner(r){
+    if(r.flags||isAdditionalOwner(r))return -1;
+    const raw=r.raw("OWNERINDEX");
+    if(raw===undefined)return -1;
+    if(!/^-?\d+$/.test(raw))throw Error("Invalid schematic owner index in Additional stream.");
+    return Number(raw);
+  }
+  function appendWiring(streams,header,records,context,changes,appended,oldToNew=null,addRecords=[]){
     const additions=(context.additions||[]).filter(i=>i.kind!=="part");
     if(!additions.length)return;
     if(header.raw("HEADER")!=="Protel for Windows - Schematic Capture Binary File Version 5.0" ||
         header.raw("Weight")===undefined || header.integer("Weight")!==records.length || records[0]?.raw("RECORD")!=="31" ||
-        records.some(r=>r.flags) || [...streams.keys()].some(path=>!["fileheader","storage","additional"].includes(path)) ||
-        (streams.get("additional")?.length && split(streams.get("additional")).records.length))
+        records.some(r=>r.flags) || [...streams.keys()].some(path=>!["fileheader","storage","additional"].includes(path)))
       throw Error("This sheet layout cannot append new or unlinked wires or junctions. Use a Waffle or KiCad export.");
     const styleByRecord=new Map();
     for(const i of context.beforeDoc.items){
@@ -176,6 +183,13 @@ globalThis.WaffleSchPatch = (() => {
     const templates={wire:[],junction:[]},uids=new Set();
     if(header.raw("UniqueID"))uids.add(header.raw("UniqueID").toUpperCase());
     let highestIndex=-1;
+    for(const r of addRecords){
+      if(r.flags)continue;
+      const uid=r.raw("UniqueID");
+      if(uid)uids.add(uid.toUpperCase());
+      if((r.raw("OwnerIndex")===undefined||r.raw("OwnerIndex")==="-1")&&r.raw("IndexInSheet")!==undefined)
+        highestIndex=Math.max(highestIndex,r.integer("IndexInSheet"));
+    }
     for(let n=0;n<records.length;n++){
       const r=records[n],uid=r.raw("UniqueID");
       if(uid)uids.add(uid.toUpperCase());
@@ -221,13 +235,11 @@ globalThis.WaffleSchPatch = (() => {
     }
     header.set("Weight",String(records.length));
   }
-  function deleteParts(streams,header,records,children,context,changes){
+  function deleteParts(streams,header,records,children,context,changes,addRecords=[]){
     const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
     const renamed=new Map();
     if(!removedParts.length)return {records,renamed,oldToNew:null,removedCount:0};
-    if(records.some(r=>r.flags))throw Error("Deleting a component requires all records to use the supported text layout.");
-    const additional=streams.get("additional");
-    if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component deletion cannot remap their owner indices.");
+    if(records.some(r=>r.flags)||addRecords.some(r=>r.flags))throw Error("Deleting a component requires all records to use the supported text layout.");
     const deleted=new Set();
     for(const item of removedParts){
       const src=item?.schSource;
@@ -258,27 +270,40 @@ globalThis.WaffleSchPatch = (() => {
       if(newOwner===undefined)throw Error("A surviving schematic record references a deleted owner.");
       if(newOwner!==oldOwner)r.set("OwnerIndex",String(newOwner));
     }
+    for(const r of addRecords){
+      const oldOwner=additionalFileHeaderOwner(r);
+      if(oldOwner<0)continue;
+      if(deleted.has(oldOwner))throw Error("An additional schematic record belongs to the deleted component.");
+      const newOwner=oldToNew.get(oldOwner);
+      if(newOwner===undefined)throw Error("A surviving additional schematic record references a deleted owner.");
+      if(newOwner!==oldOwner)r.set("OwnerIndex",String(newOwner));
+    }
     for(const item of context.beforeDoc?.items||[]){
       const src=item?.schSource;
-      if(!src||!Number.isInteger(src.record)||deleted.has(src.record))continue;
+      if(!src||!Number.isInteger(src.record)||src.record>=records.length||deleted.has(src.record))continue;
       const ni=oldToNew.get(src.record);
       if(ni!==undefined&&ni!==src.record)renamed.set(JSON.stringify([src.record,src.role]),JSON.stringify([ni,src.role]));
     }
     if(header.raw("Weight")!==undefined)header.set("Weight",String(kept.length));
     return {records:kept,renamed,oldToNew,removedCount:deleted.size};
   }
-  function appendParts(streams,header,records,context,changes,appended){
+  function appendParts(streams,header,records,context,changes,appended,addRecords=[]){
     const addedParts=(context.additions||[]).filter(i=>i.kind==="part");
     if(!addedParts.length)return;
     if(header.raw("HEADER")!=="Protel for Windows - Schematic Capture Binary File Version 5.0" ||
-        records[0]?.raw("RECORD")!=="31" || records.some(r=>r.flags) ||
-        (streams.get("additional")?.length && split(streams.get("additional")).records.length))
+        records[0]?.raw("RECORD")!=="31" || records.some(r=>r.flags))
       throw Error("This sheet layout cannot append new schematic components. Use a Waffle or KiCad export.");
     if(header.raw("Weight")!==undefined && header.integer("Weight")!==records.length)
       throw Error("Schematic FileHeader Weight does not match its record count.");
     const uids=new Set(),usedRefs=new Set();
     if(header.raw("UniqueID"))uids.add(header.raw("UniqueID").toUpperCase());
     let highestIndex=-1;
+    for(const r of addRecords){
+      if(r.flags)continue;
+      const uid=r.raw("UniqueID");if(uid)uids.add(uid.toUpperCase());
+      if((r.raw("OwnerIndex")===undefined||r.raw("OwnerIndex")==="-1")&&r.raw("IndexInSheet")!==undefined)
+        highestIndex=Math.max(highestIndex,r.integer("IndexInSheet"));
+    }
     for(const r of records){
       const uid=r.raw("UniqueID");if(uid)uids.add(uid.toUpperCase());
       if((r.raw("OwnerIndex")===undefined||r.raw("OwnerIndex")==="-1")&&r.raw("IndexInSheet")!==undefined)
@@ -499,6 +524,10 @@ globalThis.WaffleSchPatch = (() => {
   function plan(streams,edits,context={}){
     const source=streams.get("fileheader");if(!source)throw Error("Missing SchDoc FileHeader stream.");
     const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map(),longWires=[];
+    const initialLen=initialRecords.length;
+    const additionalBytes=streams.get("additional");
+    const additionalData=additionalBytes?.length?split(additionalBytes):null;
+    const addRecords=additionalData?.records||[];
     let records=initialRecords;
     for(let i=0;i<records.length;i++){
       const owner=records[i].raw("OWNERINDEX");
@@ -514,8 +543,6 @@ globalThis.WaffleSchPatch = (() => {
     }
     function transformOwned(index,before,after){
       if(records.some(r=>r.flags))throw Error("Component transformation requires all pin and child records to use the supported text layout.");
-      const additional=streams.get("additional");
-      if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component transformation cannot account for their positions.");
       const a0=R.mod(before.angle||0,360),a1=R.mod(after.angle||0,360);
       const qAfter=Math.round(a1/90)%4;
       if(Math.abs(a1-qAfter*90)>1e-6)throw Error((before.ref||"Component")+" · non-cardinal rotation ("+a1+"°) cannot be written to Altium SchDoc.");
@@ -606,6 +633,8 @@ globalThis.WaffleSchPatch = (() => {
           for(let k=1;k<=count;k++)movePair("X"+k,"Y"+k);
         }else if(![44,45,46,47,48].includes(type))throw Error("Component owns unsupported schematic record "+type+". Its placement cannot be transferred.");
       }
+      if(addRecords.some(r=>r.flags||visited.has(additionalFileHeaderOwner(r))))
+        throw Error("This component owns additional object records. Move or transform it in Altium.");
     }
     for(const {before,after} of edits){
       const sourceId=before?.schSource;
@@ -664,17 +693,30 @@ globalThis.WaffleSchPatch = (() => {
         used.set(name,n);
       }
     }
-    const del=deleteParts(streams,header,records,children,context,changes);
+    const del=deleteParts(streams,header,records,children,context,changes,addRecords);
     records=del.records;
     const preAppendLength=records.length,appended=new Map();
-    appendWiring(streams,header,records,context,changes,appended,del.oldToNew);
-    appendParts(streams,header,records,context,changes,appended);
+    appendWiring(streams,header,records,context,changes,appended,del.oldToNew,addRecords);
+    appendParts(streams,header,records,context,changes,appended,addRecords);
+    if(records.length!==initialLen){
+      for(const item of context.beforeDoc?.items||[]){
+        const src=item?.schSource;
+        if(src&&Number.isInteger(src.record)&&src.record>=initialLen)
+          del.renamed.set(JSON.stringify([src.record,src.role]),JSON.stringify([records.length+(src.record-initialLen),src.role]));
+      }
+    }
     const frames=[header,...records],parts=frames.map(r=>r.output()),touched=(appended.size||del.removedCount)?["FileHeader header"]:[];
     for(let i=0;i<records.length;i++){
       const record=records[i],bytes=parts[i+1];
       if(i>=preAppendLength||record.dirty&&(bytes.length!==record.bytes.length||bytes.some((value,n)=>value!==record.bytes[n])))touched.push(i);
     }
-    return {appended,renamed:del.renamed,records:touched,replacements:touched.length?new Map([["fileheader",join(frames,parts)]]):new Map(),changes};
+    const replacements=touched.length?new Map([["fileheader",join(frames,parts)]]):new Map();
+    if(additionalData&&addRecords.some(r=>r.dirty)){
+      const addFrames=[additionalData.header,...addRecords],addParts=addFrames.map(r=>r.output());
+      replacements.set("additional",join(addFrames,addParts));
+      touched.push("Additional");
+    }
+    return {appended,renamed:del.renamed,records:touched,replacements,changes};
   }
   // An item of the source with its net names spelled as the rest of the project spells them (import-link.js joinSpellings).
   function respelled(original,saved) {
