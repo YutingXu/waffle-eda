@@ -99,6 +99,7 @@ globalThis.WaffleAgentView = (() => {
     for (const event of ["pointerleave", "focusout"]) node.addEventListener(event, off);
     return node;
   }
+  const resting = () => !!at?.isConnected && went;
 
   // ------------------------------------------------------------------ an answer as text
   // The Markdown that agents write (paragraphs, lists, headings, bold, code, tables), built as nodes and never as HTML.
@@ -787,5 +788,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({locate, missing, leads, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, newProblems, change, failure, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, leads, resting, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, newProblems, change, failure, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

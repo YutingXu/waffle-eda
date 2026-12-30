@@ -16,7 +16,7 @@ globalThis.WaffleAgentChange = (() => {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
     let looking = null, soon = 0; // looking: {turn, stop}
-    function tell(turn, problems) { turn.problems = problems; keepEnd(() => lines.get(turn)?.(problems)); }
+    function tell(turn, problems) { turn.problems = problems; keepEnd(() => lines.get(turn)?.(problems), View.resting() ? false : undefined); } // no row slides away under the pointer
     function stop() { looking?.stop.abort(); looking = null; }
     /** What is known without a look: with no tick there is nothing to look for. */
     const unlooked = turn => turn.enabledOps?.size === 0 ? {nothing: true} : null;
@@ -67,7 +67,7 @@ globalThis.WaffleAgentChange = (() => {
   }
 
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
-   *   keepEnd:(grow:() => void) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
+   *   keepEnd:(grow:() => void, follow?:boolean) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
     const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 

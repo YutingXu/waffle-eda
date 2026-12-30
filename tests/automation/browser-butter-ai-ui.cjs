@@ -974,14 +974,12 @@ async function stepsWalk(browser, profile, shots) {
       return [d.kind, WaffleSplitFollow.inView(WaffleNavCommon.itemBox(d, h.defs(), item), p.view.camera(), p.canvas.clientWidth, p.canvas.clientHeight, d.kind, 0)].join(" "); }).sort()); }, refs);
     const parts = {pcb:"C1", schematic:"R2"}, none = ["pcb false", "schematic false"];
     await afar();
-    if (!profile.touch) { // a finger does not rest on a row
-      await row("Move C1").hover();
-      assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
-      await row("Set R2").hover();
-      assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
-      await input.hover();
-      assert.deepEqual(await sees(parts), none);
-    }
+    await row("Move C1").hover();
+    assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
+    await row("Set R2").hover();
+    assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
+    await input.hover();
+    assert.deepEqual(await sees(parts), none);
     // Focus that comes back moves nothing; Show on canvas goes to all of it, and stays.
     await row("Move C1").locator("input").focus();
     assert.deepEqual(await sees(parts), none);
