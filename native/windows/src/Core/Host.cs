@@ -369,8 +369,8 @@ namespace Waffle.Windows
 
         void ChooseAgent(int id, Dictionary<string, object> request) =>
             ChooseBinary(id, request, "agentId", AgentTools.AgentIdPattern, "Local CLI agents are not available in this build.",
-                "Invalid local CLI id.", AgentTools.Executable, "That local CLI binary was not found.",
-                l => "Pin local CLI binary for " + l + "?", "Pin", l => "Choose the " + l + " CLI binary", agentTools.Choose);
+                "Invalid local CLI id.", AgentTools.Executable, "That program was not found.",
+                l => "Connect " + l + "?", "Connect", l => "Choose the program of " + l, agentTools.Choose);
 
         void RunExternal(int id, object value)
         {

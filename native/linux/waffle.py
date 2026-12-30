@@ -2763,8 +2763,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     def choose_agent(request):
         return choose_binary(request, id_key="agentId", id_pattern=agent_tools.AGENT_ID,
             invalid_msg="Invalid local CLI id.", is_executable=agent_tools.executable,
-            not_found_msg="That local CLI binary was not found.", confirm_title=lambda l: "Pin local CLI binary for " + l + "?",
-            confirm_button="Pin", picker_title=lambda l: "Choose " + l + " CLI binary", save=agent_store.choose)
+            not_found_msg="That program was not found.", confirm_title=lambda l: "Connect " + l + "?",
+            confirm_button="Connect", picker_title=lambda l: "Choose the program of " + l, save=agent_store.choose)
 
     def run_external(request_id, run):
         req = external_tools.check_run(run)

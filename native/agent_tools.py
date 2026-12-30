@@ -97,13 +97,14 @@ def probe(paths):
     return out
 
 
-def safe_env(endpoint=None, token=None):
+def safe_env(path, endpoint=None, token=None):
     env = {
         k: v for k, v in os.environ.items()
         if not any(k.startswith(pref) for pref in ENV_STRIP_PREFIX)
         and (k in ENV_ALLOW_EXACT or any(k.startswith(pref) for pref in ENV_ALLOW_PREFIX))
     }
     env["NO_COLOR"] = "1"
+    env["PATH"] = path
     if endpoint and token:
         env["WAFFLE_LIVE_ENDPOINT"] = endpoint
         env["WAFFLE_LIVE_TOKEN"] = token
@@ -197,6 +198,13 @@ class Store:
         if not hmac.compare_digest(file_sha256(real), entry["sha256"]):
             raise AgentError("The pinned CLI binary changed on disk. Re-confirm it in Agent Access.")
         return real
+
+    def search_path(self, agent_id, binary):
+        """The folders in which a pinned program finds its helpers: its own first (npm and nvm keep node beside it)."""
+        with self.lock:
+            chosen = self._read()["tools"].get(agent_id, {}).get("path", binary)
+        return os.pathsep.join(dict.fromkeys([os.path.dirname(chosen), os.path.dirname(binary),
+                                              *os.environ.get("PATH", os.defpath).split(os.pathsep)]))
 
 
 def _check_timeout(spec, key, default, max_val, label):
@@ -472,7 +480,7 @@ class Runner:
                 write_private_json(cfg_path, _build_waffle_mcp_config(self.host_mcp_cmd, mcp_server.path, token, req["agent_id"]), indent=2, atomic=False)
             args = _expand_args(req["args"], self.host_mcp_cmd, cfg_path)
 
-            env = safe_env(mcp_server.path, token) if req["include_env"] else safe_env()
+            env = safe_env(self.store.search_path(req["agent_id"], binary), *([mcp_server.path, token] if req["include_env"] else []))
             proc = subprocess.Popen(
                 [binary] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 cwd=scratch, env=env, shell=False, close_fds=True, preexec_fn=_set_pdeathsig,
@@ -543,27 +551,25 @@ class Runner:
 
     @staticmethod
     def _kill_group(proc):
-        if not proc or proc.poll() is not None:
+        """Ends a program and all that it started: politely, and after two seconds for good. Its group (_set_pdeathsig made it)
+        outlives the first process, so the group itself is asked whether anything is left."""
+        if not proc:
             return
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except OSError:
+
+        def tell(sig):
+            proc.poll()
             try:
-                proc.terminate()
+                os.killpg(proc.pid, sig)
+                return True
             except OSError:
-                return
-        deadline = time.monotonic() + KILL_GRACE
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                return
+                return False
+
+        left, deadline = tell(signal.SIGTERM), time.monotonic() + KILL_GRACE
+        while left and time.monotonic() < deadline:
             time.sleep(0.05)
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except OSError:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            left = tell(0)
+        if left:
+            tell(signal.SIGKILL)
 
     def _pump(self, turn_id, kind, stream, cap, state):
         total = 0

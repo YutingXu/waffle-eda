@@ -4173,8 +4173,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func chooseAgent(_ id: Int, _ request: [String: Any]) {
         chooseBinary(id, request, idKey: "agentId", validId: { AgentTools.matches(AgentTools.agentIdPattern, $0) },
                      invalidIdError: "Invalid local CLI id.", isExecutable: { AgentTools.executable($0) != nil },
-                     notFoundError: "That local CLI binary was not found.", confirmTitle: { "Pin local CLI binary for " + $0 + "?" },
-                     confirmButton: "Pin", pickerMessage: { "Choose the " + $0 + " CLI binary" },
+                     notFoundError: "That program was not found.", confirmTitle: { "Connect " + $0 + "?" },
+                     confirmButton: "Connect", pickerMessage: { "Choose the program of " + $0 },
                      save: { try self.agentTools.choose($0, name: $1, path: $2) })
     }
 

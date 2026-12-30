@@ -9,7 +9,8 @@ Verifies:
   - Real end-to-end UDS (0o600 in 0o700 scratch) + 256-bit WAFFLE_LIVE_TOKEN authentication
     (including fast bad-token rejection), >64 KiB async stdin, 4 KiB UTF-8 chunk safety,
     bidirectional --mcp-stdio relay round-trip, and post-turn scratch directory cleanup.
-  - Persistent keepStdinOpen + send_stdin, process-group cancellation (child + grandchild), and idle timeout.
+  - Persistent keepStdinOpen + send_stdin, process-group cancellation (child + a grandchild that ignores SIGTERM), and idle timeout.
+  - A program finds the interpreter that lies beside it, whatever PATH the app was given (npm, nvm).
 """
 from contextlib import contextmanager
 import json
@@ -32,6 +33,32 @@ def make_script(path: Path, body: str) -> Path:
     path.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
     os.chmod(path, 0o755)
     return path
+
+
+def make_sleeper(folder: Path, pid_file: Path) -> Path:
+    """A CLI as npm installs one: its first line names an interpreter that lies beside it. It starts a child that ignores SIGTERM."""
+    folder.mkdir()
+    (folder / "node-beside").symlink_to(sys.executable)
+    cli = make_script(folder / "sleeper-cli", f"""
+import subprocess, sys, time
+child = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(30)"
+p = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+p.stdout.readline()
+with open({str(pid_file)!r}, "w", encoding="utf-8") as f:
+    f.write(str(p.pid))
+print("READY", flush=True)
+time.sleep(30)
+""")
+    cli.write_text(cli.read_text(encoding="utf-8").replace("env python3", "env node-beside", 1), encoding="utf-8")
+    return cli
+
+
+def ended(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
 
 
 def wait_for(pred, timeout=10.0):
@@ -206,10 +233,10 @@ def test_python_store_probe_env_and_args(tmp: Path):
         NODE_OPTIONS="--require /tmp/evil.js", PYTHONPATH="/tmp/evil_py",
         AWS_SECRET_ACCESS_KEY="super-secret", HTTP_PROXY="http://proxy.local:8080",
     ):
-        env = agent_tools.safe_env("/tmp/fake.sock", "a" * 64)
+        env = agent_tools.safe_env("/opt/x/bin:/usr/bin", "/tmp/fake.sock", "a" * 64)
         for bad in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "PYTHONPATH", "AWS_SECRET_ACCESS_KEY"):
             assert bad not in env, f"{bad} leaked into child env"
-        assert env["NO_COLOR"] == "1" and env["HTTP_PROXY"] == "http://proxy.local:8080"
+        assert env["PATH"] == "/opt/x/bin:/usr/bin" and env["NO_COLOR"] == "1" and env["HTTP_PROXY"] == "http://proxy.local:8080"
         assert env["WAFFLE_LIVE_ENDPOINT"] == "/tmp/fake.sock" and env["WAFFLE_LIVE_TOKEN"] == "a" * 64
 
 
@@ -288,16 +315,9 @@ def test_python_stdin_cancel_and_timeout(tmp: Path):
     assert echo_events.wait_exit(timeout=5.0)["code"] == 0
     assert "GOT:hello-acp" in echo_events.text("stdout")
 
-    # 2. Process-group cancellation kills both child and grandchild
+    # 2. Process-group cancellation ends the child, and the grandchild that ignores SIGTERM and outlives it
     pid_file = tmp / "grandchild.pid"
-    sleeper = make_script(tmp / "sleeper-cli", f"""
-import subprocess, sys, time
-p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-with open({str(pid_file)!r}, "w", encoding="utf-8") as f:
-    f.write(str(p.pid))
-print("READY", flush=True)
-time.sleep(30)
-""")
+    sleeper = make_sleeper(tmp / "beside", pid_file)
     store.choose("codex", "Codex", str(sleeper))
     events = EventCollector()
     runner = agent_tools.Runner(store, events, host_mcp_cmd=[sys.executable, str(ROOT / "native/agent_tools.py"), "--mcp-stdio"])
@@ -307,13 +327,7 @@ time.sleep(30)
     assert runner.cancel("turn-cancel") is True
     assert events.wait_exit(timeout=5.0)["cancelled"] is True
 
-    def gc_dead():
-        try:
-            os.kill(gc_pid, 0)
-            return False
-        except ProcessLookupError:
-            return True
-    assert wait_for(gc_dead, timeout=4.0), f"grandchild pid {gc_pid} survived process-group cancel"
+    assert wait_for(lambda: ended(gc_pid), timeout=4.0), f"grandchild pid {gc_pid} survived process-group cancel"
 
     # 3. Idle timeout enforcement
     idle_cli = make_script(tmp / "idle-cli", "import time; time.sleep(10)\n")
@@ -402,6 +416,13 @@ var drifted = false
 do { _ = try tools.verifyPinned("claude-code") } catch { drifted = true }
 precondition(drifted, "Swift AgentTools must refuse modified binary")
 
+// 4. An app opened from Finder has a short PATH, and Quit leaves nothing behind
+_ = try! tools.choose("codex", name: "Codex", path: CommandLine.arguments[3])
+_ = try! tools.start(["turnId": "swift-quit", "agentId": "codex", "args": []], hostMcpCmd: [exe, "--mcp-stdio"])
+for _ in 0..<500 where !lock.withLock({ stdoutAll.contains("READY") }) { usleep(10_000) }
+precondition(stdoutAll.contains("READY"), "The CLI did not find the interpreter beside it: \(stderrAll)")
+tools.stopAll(wait: true)
+
 print("SWIFT_AGENT_TOOLS_OK")
 ''', encoding="utf-8")
 
@@ -420,10 +441,14 @@ print("SWIFT_AGENT_TOOLS_OK")
     assert res.returncode == 0, f"swiftc failed:\n{res.stderr}"
 
     swift_cli = make_live_cli(tmp / "swift-live-cli", check_loader_env=True, check_nan_reply=False)
-    with temp_env(LD_PRELOAD="/tmp/should-not-leak.so", NODE_OPTIONS="--max-old-space-size=64"):
-        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli)], capture_output=True, text=True, timeout=20)
+    pid_file = tmp / "swift-grandchild.pid"
+    sleeper = make_sleeper(tmp / "swift-beside", pid_file)
+    with temp_env(LD_PRELOAD="/tmp/should-not-leak.so", NODE_OPTIONS="--max-old-space-size=64", PATH="/usr/bin:/bin:/usr/sbin:/sbin"):
+        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli), str(sleeper)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, f"Swift test failed:\nstdout={run.stdout}\nstderr={run.stderr}"
     assert "SWIFT_AGENT_TOOLS_OK" in run.stdout, run.stdout
+    pid = int(pid_file.read_text().strip())
+    assert wait_for(lambda: ended(pid), timeout=0.5), f"grandchild pid {pid} survived Quit"
 
 
 def main():
