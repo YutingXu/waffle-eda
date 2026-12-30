@@ -3,7 +3,8 @@
 // states, working and stopped, answered with citations that cross-probe, suggested change reviewed and
 // applied as one Undo step, out of date, failed, activity and its retention, and the "/" palette entry.
 // Then a local agent (a stub of the desktop host, no real program): some of its changes chosen, applied and undone from
-// the keyboard's place, a question stopped at once, and what marking a large net costs.
+// the keyboard's place, a question stopped at once, what marking a large net costs, at rest and
+// while a part is dragged, and tags that keep off the writing of a sheet.
 // node tests/automation/browser-butter-ai-ui.cjs [--shots OUTPUT_DIRECTORY]
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -301,8 +302,89 @@ async function agentWalk(browser, profile, shots) {
     });
     assert.ok(passes[0] > 0 && passes[0] < 20, "the net is marked, in " + passes[0] + " passes");
     assert.equal(passes[1], passes[0]);
+
+    // The drawing is read once for each document. What a drag holds is read again for each paint, and nothing else is; the
+    // marks are the ones that a new reading of the whole board gives.
+    const at = await page.evaluate(async () => {
+      const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb");
+      await h.selectDocument(doc.id);
+      const add = Array.from({length:40}, (_, k) => doc.items.filter(i => ["part", "track", "via"].includes(i.kind)).map(i => ({...structuredClone(i), id:i.id + "_" + k, ...(i.ref && {ref:i.ref + "_" + k}),
+        ...(i.x != null && {y:i.y + 30 * (k + 1)}), ...(i.points && {points:i.points.map(q => [q[0], q[1] + 30 * (k + 1)])})}))).flat();
+      h.edit(() => { doc.items.push(...add); }, "Add", [{doc, items:add.map(i => i.id), fields:[]}]);
+      const part = doc.items.find(i => i.ref === "C2"), r = h.canvas().getBoundingClientRect();
+      h.zoomTo([part.x - 15, part.y - 15, part.x + 15, part.y + 15]);
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const q = h.view().worldToScreen([part.x, part.y]);
+      return [r.left + q[0], r.top + q[1]];
+    });
+    const reading = () => page.evaluate(() => {
+      const h = WaffleNavHost, board = h.doc(), sheet = h.project().documents.find(d => d.kind === "schematic"), N = WaffleNavCommon, S = WaffleSchAppearance, {itemBox} = N, {labelBox} = S;
+      const part = board.items.find(i => i.ref === "C2"), change = {op:"set", target:"item", document:sheet.id, id:sheet.items.find(i => i.ref === "C2").id, path:["value"], after:"1 nF"};
+      const canvas = Object.assign(document.createElement("canvas"), {width:900, height:900}), ctx = canvas.getContext("2d", {willReadFrequently:true}), s = 20;
+      const paint = doc => {
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 900, 900);
+        const [x, y] = [450 - part.x * s, 450 - part.y * s];
+        ctx.setTransform(s, 0, 0, s, x, y);
+        WaffleAgentOverlay.paint(ctx, {scale:s, dpr:1, worldToScreen:q => [q[0] * s + x, q[1] * s + y]}, doc);
+        return ctx.getImageData(0, 0, 900, 900).data;
+      };
+      let count = 0;
+      // Every part, via and pad of a board is measured with the one, and every label of a sheet with the other.
+      N.itemBox = function (doc, ...args) { if (doc.kind === "pcb") count++; return itemBox.call(this, doc, ...args); };
+      S.labelBox = function (...args) { count++; return labelBox.apply(this, args); };
+      WaffleAgentOverlay.setInspectionHalo({docId:board.id, net:"VDD", label:"VDD"});
+      WaffleAgentOverlay.setProposalPreview({ops:[change]}, null, {tags:["100 → 1 nF"]});
+      try {
+        paint(board); paint(sheet);
+        count = 0;
+        for (let i = 0; i < 5; i++) { paint(board); paint(sheet); }
+        const again = count, marks = paint(board), whole = paint({...board});   // a copy of the document has not been read
+        let differs = 0;
+        for (let i = 0; i < marks.length; i++) if (marks[i] !== whole[i]) differs++;
+        return {again, differs, marked:marks.some(v => v), held:!!h.drag()?.before, items:board.items.length};
+      } finally { N.itemBox = itemBox; S.labelBox = labelBox; WaffleAgentOverlay.clearInspectionHalo(); WaffleAgentOverlay.clearProposalPreview(); }
+    });
+    const rest = await reading();
+    assert.deepEqual({...rest, items:0}, {again:0, differs:0, marked:true, held:false, items:0});
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await page.mouse.move(at[0] + 30, at[1] + 40, {steps:4});
+    const dragged = await reading();
+    await shot(page, "14-dragged");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.ok(dragged.held && dragged.marked && rest.items > 800);
+    assert.ok(dragged.again > 0 && dragged.again <= 5 * 2, "a drag reads what it holds, not the board: " + dragged.again);
+    assert.equal(dragged.differs, 0);
+
+    // No tag lies on the writing of a sheet, nor does its stem cross it.
+    const covered = await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleSchFields");
+      const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "schematic"), defs = h.defs(), part = doc.items.find(i => i.ref === "C1");
+      const words = doc.items.flatMap(i => i.kind === "part" ? WaffleSchFields.list(i, defs.get(i.def), WaffleCanvas.referencePositions(i, defs.get(i.def), "schematic"), doc).map(f => [f.text, Waffle.bounds(WaffleSchFields.quad(f))])
+        : i.kind === "netlabel" ? [[i.text, WaffleSchAppearance.labelBox(i, doc)]] : []);
+      const ctx = Object.assign(document.createElement("canvas"), {width:900, height:900}).getContext("2d"), P = CanvasRenderingContext2D.prototype, {fillText, moveTo, lineTo} = P, bad = [];
+      let boxes = [], from = null, tags = 0;
+      WaffleAgentOverlay.setProposalPreview({ops:[{op:"set", target:"item", document:doc.id, id:part.id, path:["value"], before:part.value, after:"100 nF"}]}, null, {tags:["10 → 100 nF"]});
+      P.fillText = function (text, ...rest) { const m = this.getTransform(); tags++; boxes.push([m.e, m.f, m.e + this.measureText(text).width + 14, m.f + 18]); return fillText.call(this, text, ...rest); };
+      P.moveTo = function (x, y) { from = [x, y]; return moveTo.call(this, x, y); };
+      P.lineTo = function (x, y) { if (this === ctx && this.getTransform().a === 1) boxes.push([Math.min(from[0], x), Math.min(from[1], y), Math.max(from[0], x), Math.max(from[1], y)]); return lineTo.call(this, x, y); };
+      try {
+        for (let s = 2; s < 40; s *= 1.06) {
+          boxes = [];
+          const [x, y] = [450 - part.x * s, 450 - part.y * s];
+          ctx.setTransform(s, 0, 0, s, x, y);
+          WaffleAgentOverlay.paint(ctx, {scale:s, dpr:1, worldToScreen:q => [q[0] * s + x, q[1] * s + y]}, doc);
+          for (const [l, t, r, b] of boxes) for (const [text, w] of words)
+            if (Math.min(r, w[2] * s + x) - Math.max(l, w[0] * s + x) > 0 && Math.min(b, w[3] * s + y) - Math.max(t, w[1] * s + y) > 0) bad.push(text + " at " + s.toFixed(1));
+        }
+      } finally { Object.assign(P, {fillText, moveTo, lineTo}); WaffleAgentOverlay.clearProposalPreview(); }
+      return {tags, bad};
+    });
+    assert.ok(covered.tags > 40, covered.tags + " tags");
+    assert.deepEqual(covered.bad, []);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once and the cost of marking a net.");
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");
