@@ -601,10 +601,16 @@ globalThis.WaffleAgentWidgetKit = (() => {
         new ResizeObserver(() => { if (root.clientWidth !== width) { width = root.clientWidth; draw(); } }).observe(root);
       } catch (e) { root.textContent = ""; fail(e); }
     }
-    // What stops a script of the figure before anything is drawn, such as a bracket that is missing, is said in its place.
-    const stopped = ({error}) => { if (error && !doc.querySelector(".wk")) doc.body.append(el("div", "wk", attrs(el("p", "wk-failed", say("failed", {reason: String(error)})), {role: "alert"}))); };
-    window.addEventListener("error", stopped);
-    window.addEventListener("load", () => window.removeEventListener("error", stopped));
+    // What stops a script of the figure, such as a bracket that is missing, is said in its place, or under what is drawn all the same.
+    let stopped = null;
+    const stop = ({error}) => { stopped ??= error; };
+    window.addEventListener("error", stop);
+    window.addEventListener("load", () => {
+      window.removeEventListener("error", stop);
+      if (stopped == null || doc.querySelector(".wk")) return;
+      const {body} = doc, drawn = body.querySelector("svg,canvas,img,input,button,select") || [...body.childNodes].some(n => !/^(script|style)$/i.test(n.nodeName) && n.textContent.trim()); // not innerText: a frame out of view has no layout
+      body.append(el("div", "wk", attrs(el("p", "wk-failed", say(drawn ? "partly" : "failed", {reason: String(stopped)})), {role: "alert"})));
+    });
     globalThis.waffle = Object.freeze({widget, format: (x, unit) => format(x, unit, {trim: true})});
   }
 

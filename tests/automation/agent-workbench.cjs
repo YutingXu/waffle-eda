@@ -598,6 +598,9 @@ require("../support/async-suite.cjs")(async () => {
 
     const framed = Artifact.buildDocument({title: "Frames", html: '<iframe srcdoc="x"></iframe><OBJECT data=x></OBJECT><div><template shadowrootmode="closed"></template></div>'}, {instanceId: "wa-f1"});
     assert.ok(!/<(iframe|object)\b|shadowrootmode/i.test(framed.slice(framed.indexOf("<body>"))), "a figure has no frame of its own");
+    const began = performance.now();
+    for (const open of ["<script src=http://a ", "<script ", "<meta "]) Artifact.buildDocument({title: "Long", html: open.repeat(Math.floor(240000 / open.length))}, {instanceId: "wa-l1"});
+    assert.ok(performance.now() - began < 1000, "a text of tags that never end is read once"); // took minutes
 
     assert.throws(() => Artifact.normalizeSpec({html: ""}), /required/i);
     assert.throws(() => Artifact.normalizeSpec({html: "x".repeat(Artifact.MAX_HTML_BYTES + 10)}), /limit/i);

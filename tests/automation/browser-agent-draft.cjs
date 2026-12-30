@@ -57,7 +57,8 @@ const FIGURES = [
   ["<p id=p>before</p>" + script("const nets = [1, 2, 3], frames = nets; let sum = 0; for (let i = 0; i<frames.length; i++) sum += frames[i]; const base = 4, v = 3; p.textContent = 'sum ' + sum + (v<base ? ' under' : ' over');"), "sum 6 under"],
   ["<p id=p></p>" + script("p.innerHTML = '<b>Status:linked</b>, bus:object';"), "Status:linked, bus:object"],
   ["<!doctype html><html><head><title>x</title><link rel=stylesheet href=x.css></head><body><button id=b onclick=\"this.textContent = 'pressed'\">b</button>" + script("b.click();") + "</body></html>", "pressed"],
-  [script("waffle.widget({view: [{figures: [{name: 'R'}]});"), "This figure could not be drawn: SyntaxError: Unexpected token ')'"]
+  [script("waffle.widget({view: [{figures: [{name: 'R'}]});"), "This figure could not be drawn: SyntaxError: Unexpected token ')'"],
+  ["<p>drawn</p>" + script("throw Error('late');"), "drawn\n\nA part of this figure did not run: Error: late"]
 ];
 // Playwright starts Chrome with some preloading off, so a way that is not heard here is only held against the sort of preloading that
 // the controls hear: a prerender from outside a figure, and WebRTC.
@@ -101,7 +102,13 @@ async function figures(browser, page) {
     const drawn = await page.evaluate(async all => Promise.all(all.map(([html], i) => { const told = WaffleAgentArtifact.outcome("figure-" + i); document.body.append(WaffleAgentArtifact.renderInline({id: "figure-" + i, html, title: "Figure"})); return told; })), FIGURES);
     const frames = await page.$$("iframe.agent-artifact-frame"), said = await Promise.all(frames.slice(-FIGURES.length).map(async el => (await (await el.contentFrame()).locator("body").innerText()).trim()));
     assert.deepEqual(said, FIGURES.map(([, text]) => text));
-    assert.deepEqual(drawn.map(d => !!d.error), [false, false, false, true], "and the agent hears of it");
+    assert.deepEqual(drawn.map(d => !!d.error), [false, false, false, true, true], "and the agent hears of it");
+    const panes = await page.evaluate(async () => {
+      const A = WaffleAgentArtifact, shown = () => document.querySelectorAll(".agent-artifact-frame-pane").length;
+      await A.openPane({id: "one", html: "<p>one</p>", title: "One"}); A.closePane("two"); const kept = shown(); A.closePane("one"); await new Promise(done => setTimeout(done, 300));
+      return [kept, shown()];
+    });
+    assert.deepEqual(panes, [1, 0], "a figure that failed closes no other");
     // The same ways from outside a figure are heard, so the ears are open.
     await page.evaluate(({call, href}) => { new Function(call)(); document.head.append(Object.assign(document.createElement("link"), {rel: "prerender", href})); }, {call: rtc(at("webrtc")), href: at("made")});
     for (const end = Date.now() + 10000; Date.now() < end && heard.size < 2;) await page.waitForTimeout(50);

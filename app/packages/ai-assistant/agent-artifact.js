@@ -46,7 +46,7 @@ globalThis.WaffleAgentArtifact = (() => {
     "agent.widget_start": "{value} at the start", "agent.widget_band": "Too fine to draw, shown as its range", "agent.widget_range": "{from} to {to}",
     "agent.widget_unknown": "not known", "agent.widget_over": "over {value}", "agent.widget_under": "under {value}",
     "agent.widget_max": "max {value}", "agent.widget_min": "min {value}", "agent.widget_on": "On", "agent.widget_off": "Off", "agent.widget_chart": "chart",
-    "agent.widget_against": "{y} against {x}", "agent.widget_number": "Enter a number, such as 4.7k", "agent.widget_failed": "This figure could not be drawn: {reason}"
+    "agent.widget_against": "{y} against {x}", "agent.widget_number": "Enter a number, such as 4.7k", "agent.widget_failed": "This figure could not be drawn: {reason}", "agent.widget_partly": "A part of this figure did not run: {reason}"
   });
   // What of a part or net a value is, in words. The kit's own list says which there are.
   const PROPERTY = {width: () => t("agent.widget_width"), gap: () => t("agent.widget_gap"), clearance: () => t("agent.widget_clearance"), length: () => t("agent.widget_length"), diameter: () => t("agent.widget_diameter"),
@@ -56,7 +56,7 @@ globalThis.WaffleAgentArtifact = (() => {
     const hole = {value: "{value}", x: "{x}", y: "{y}", reason: "{reason}", from: "{from}", to: "{to}"};
     return {start: t("agent.widget_start", hole), band: t("agent.widget_band"), range: t("agent.widget_range", hole), unknown: t("agent.widget_unknown"),
       over: t("agent.widget_over", hole), under: t("agent.widget_under", hole), max: t("agent.widget_max", hole), min: t("agent.widget_min", hole),
-      on: t("agent.widget_on"), off: t("agent.widget_off"), chart: t("agent.widget_chart"), against: t("agent.widget_against", hole), number: t("agent.widget_number"), failed: t("agent.widget_failed", hole)};
+      on: t("agent.widget_on"), off: t("agent.widget_off"), chart: t("agent.widget_chart"), against: t("agent.widget_against", hole), number: t("agent.widget_number"), failed: t("agent.widget_failed", hole), partly: t("agent.widget_partly", hole)};
   };
 
   const mounted = new Map();
@@ -104,13 +104,29 @@ globalThis.WaffleAgentArtifact = (() => {
     return String(val ?? "").replace(/[<>\\;{}]/g, "").replace(/\/\*|\*\//g, "").trim();
   }
 
+  /** A text in turns of markup and of a whole script, read once from front to back: a hostile text costs no more than a long one. */
+  function scriptsApart(text) {
+    const parts = [], open = /<script\b/gi, close = /<\/script\s*>/gi;
+    let from = 0;
+    for (let at; (at = open.exec(text)); from = open.lastIndex = close.lastIndex) {
+      close.lastIndex = at.index;
+      if (!close.exec(text)) break;
+      parts.push(text.slice(from, at.index), text.slice(at.index, close.lastIndex));
+    }
+    return [...parts, text.slice(from)];
+  }
+  const EXTERNAL = /^<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|wss?:)/i, UNSEEN = /<\/?(?:link|meta|html|head|body)\b[^>]*>|<!doctype\b[^>]*>/gi;
+
   /** A figure's own text without a link, frame or shadow root that the browser would read as one, and with the nonce on its scripts.
    *  What shows as nothing is taken out first, of the markup only. After that nothing is taken out, so no two halves of a tag join. */
   function sanitizeHtml(raw) {
     if (typeof raw !== "string") return "";
-    return raw
-      .replace(/<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|ws:|wss:)[^>]*>[\s\S]*?<\/script>/gi, "")
-      .split(/(<script\b[\s\S]*?<\/script\s*>)/i).map((part, i) => i % 2 ? part : part.replace(/<\/?(?:link|meta|html|head|body)\b[^>]*>|<!doctype\b[^>]*>/gi, "")).join("")
+    return scriptsApart(raw)
+      .map((part, i) => {
+        if (i % 2) return EXTERNAL.test(part) ? "" : part;
+        const end = part.lastIndexOf(">") + 1; // behind it no tag ends, and each try would read on to the end of the text
+        return part.slice(0, end).replace(UNSEEN, "") + part.slice(end);
+      }).join("")
       .replace(/<(?=\/?(?:link|iframe|frame|fencedframe|portal|object|embed|base|meta))/gi, "< ") // the same comparison in a script, and no tag
       .replace(/shadowrootmode/gi, "noshadow")
       .replace(/<script(?=[\s/>])/gi, "<script nonce=" + NONCE + " ");
@@ -292,13 +308,16 @@ globalThis.WaffleAgentArtifact = (() => {
   // A link or frame is made by a maker of elements or out of text, so each way to do either refuses them or goes.
   // sanitizeHtml does the same for the figure's own text, which the browser reads and not LOCK. The app's native bridge is in
   // reach of a frame of WebKit, and answers the main frame only (native/macos/main.swift).
-  // One way is left, and no page can close it. A browser may look up the name of an address that the frame tries to go to, and
-  // open an empty connection to it, before it is stopped. Nothing is asked over it, but the name can hold data. Chrome does so
-  // for every try of a script, about 200 in ten seconds: a figure can send thousands of characters without a click. WebKit
-  // does so where a link to a new window is clicked.
+  // A browser may also look up the name of an address that the frame tries to go to, and open an empty connection to it, before
+  // it is stopped. Nothing is asked over it, but the name can hold data. WebKit does so for a click on a link to a new window,
+  // also one that a script makes: links() follows none, and the macOS app turns the early connection off (native/macos/main.swift).
+  // One way is left, and no page can close it: Chrome does so for every address that a script goes to, about 200 in ten seconds,
+  // so there a figure can send thousands of characters without a click.
   const LOCK = `(function(){
   "use strict";
-  var own=function(f){return Function.prototype.call.bind(f);},lower=own(String.prototype.toLowerCase),has=own(String.prototype.includes),run=Reflect.apply,look=Object.getOwnPropertyDescriptor;
+  var own=function(f){return Function.prototype.call.bind(f);},lower=own(String.prototype.toLowerCase),has=own(String.prototype.includes),run=Reflect.apply,look=Object.getOwnPropertyDescriptor,getter=function(o,name){return own(look(o,name).get);};
+  var path=own(Event.prototype.composedPath),prevent=own(Event.prototype.preventDefault),typeOf=getter(Event.prototype,"type"),stops=getter(Event.prototype,"cancelable");
+  var holds=own(Node.prototype.contains),nameOf=getter(Element.prototype,"localName"),spaceOf=getter(Element.prototype,"namespaceURI");
   var names=["link","iframe","frame","fencedframe","portal","object","embed"];
   function check(text,tag){
     var small=lower(tag?"<"+text:text);
@@ -310,6 +329,19 @@ globalThis.WaffleAgentArtifact = (() => {
     d[key]=function(){var text=arguments[n]===null?"":""+arguments[n];check(text,tag);arguments[n]=text;return run(old,this,arguments);};
     Object.defineProperty(o,name,d);
   }
+  // No click in a figure reaches a link. This listener is the first on the way of every click that starts in the page, and only
+  // such a click that can be stopped is let out. "use" shows a link of the drawing without naming it; all of MathML can be one.
+  function links(e){
+    var way=path(e);
+    for(var i=0;i<way.length-2;i++){
+      var name=nameOf(way[i]);
+      if(name==="a"||name==="area"||name==="use"||spaceOf(way[i])==="http://www.w3.org/1998/Math/MathML"){prevent(e);return;}
+    }
+  }
+  function only(o,name,may){var d=look(o,name),old=d.value;d.value=function(){return may(this,arguments[0])?run(old,this,arguments):false;};Object.defineProperty(o,name,d);}
+  window.addEventListener("click",links,true);window.addEventListener("auxclick",links,true);
+  only(HTMLElement.prototype,"click",function(o){return holds(document,o);});
+  only(EventTarget.prototype,"dispatchEvent",function(o,e){var type=typeOf(e);return type!=="click"&&type!=="auxclick"||o===window||stops(e)&&holds(document,o);});
   forget(window,/RTC|^(DOMParser|XSLTProcessor)$/);
   forget(CustomElementRegistry.prototype,/^define$/);
   forget(DOMImplementation.prototype,/^createDocument$/);
@@ -743,7 +775,8 @@ globalThis.WaffleAgentArtifact = (() => {
     return next;
   }
 
-  function closePane() { paneHandle?.close?.(); }
+  /** Closes the pane, or only where it shows the figure of that id. */
+  function closePane(id = null) { if (id == null || paneArtifact?.id === id) paneHandle?.close?.(); }
 
   return Object.freeze({
     CSP_POLICY, MAX_HTML_BYTES, normalizeSpec, extractFencedArtifacts, buildDocument, pageOf,

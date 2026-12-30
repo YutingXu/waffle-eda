@@ -1684,8 +1684,10 @@ class ToolWindowGate:
         return uri is None or uri == "" or uri == "about:blank"
 
     @staticmethod
-    def is_allowed_child_uri(uri):
-        return uri == "about:blank"
+    def is_inline_document(uri):
+        """Documents that the page writes itself: the extension sandbox and a figure (about:srcdoc), print previews and a
+        new tool window (about:blank). The policy of the editor and of a tool window tells no frame from the page around it."""
+        return uri in ("about:srcdoc", "about:blank")
 
     @staticmethod
     def _finite_number(mapping, key):
@@ -3578,10 +3580,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return True
         if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
             uri = decision.get_navigation_action().get_request().get_uri()
-            # Inline subframe documents: the extension sandbox (about:srcdoc) and print previews
-            # (about:blank). Only the editor's own page script can create them; extension code has no DOM.
-            inline = uri in ("about:srcdoc", "about:blank")
-            if not inline and uri != PAGE.as_uri():
+            # Only the editor's own page script can create an inline document; extension code has no DOM.
+            if not ToolWindowGate.is_inline_document(uri) and uri != PAGE.as_uri():
                 decision.ignore()
                 return True
         return False
@@ -3790,7 +3790,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 req = nav.get_request() if nav is not None else None
                 target_uri = req.get_uri() if req is not None else None
                 frame_name = decision.get_frame_name() if hasattr(decision, "get_frame_name") else None
-                if (frame_name not in (None, "", spec.get("target_name"))) or not ToolWindowGate.is_allowed_child_uri(target_uri):
+                if (frame_name not in (None, "", spec.get("target_name"))) or not ToolWindowGate.is_inline_document(target_uri):
                     decision.ignore()
                     return True
             return False
