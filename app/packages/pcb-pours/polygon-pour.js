@@ -9575,7 +9575,15 @@ globalThis.WafflePolygonPour=(()=>{
     ctx.unavailable[j]=1;
     return {regions:ctx.copperOf(ctx.list[j].id),blocked:true};
   }
+  // A pour that is filled again only because it clears pours that are (settleIslandsSteps) stands where their copper came
+  // out as it was.
+  function* clearedAsBefore(ctx,j){
+    if(!ctx.due||ctx.due.has(j))return false;
+    while(!ctx.deps[j].every(i=>ctx.regionsOf[i]!==undefined))yield WAIT;
+    return !prerequisiteUnavailable(ctx,j)&&ctx.deps[j].every(i=>(ctx.list[i].net||"")===(ctx.list[j].net||"")||sameRows(ctx.rounds.at(-1)[i],ctx.regionsOf[i]));
+  }
   function* guardedPourSteps(ctx,j){
+    if(yield* clearedAsBefore(ctx,j))return ctx.took[j];
     ctx.dropped[j]=null;
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
     try{
@@ -9619,7 +9627,7 @@ globalThis.WafflePolygonPour=(()=>{
       list.forEach((p,j)=>{if(pending.has(p.id)&&!only.has(p.id))unavailable[j]=1;});
     }
     const deps=pourDependencies(doc,defs,list,options,unverified?.length?previous:null);
-    return {doc,defs,rc,list,only,onDone,reads:new Map(),deps,regionsOf,took:[],options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous),dropped:[],rounds:earlierRounds,held:null,boxes:null};
+    return {doc,defs,rc,list,only,onDone,reads:new Map(),deps,regionsOf,took:[],options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous),dropped:[],rounds:earlierRounds,due:null,held:null,boxes:null};
   }
   function takePour(ctx,j,r){ctx.regionsOf[j]=r.regions;ctx.took[j]=r;ctx.onDone?.(ctx.list[j].id,r.regions);}
   // A run: the pours asked for, then what settleIslandsSteps adds. fill(js) pours those, each as the pours before it are
@@ -9667,23 +9675,24 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return due;
   }
+  const sameRows=(a,b)=>a.length===b.length&&a.every((r,k)=>r===b[k]);
   // What each pour of a layer reads of the others' copper, in the words the stale check signs it with.
-  function copperReadSteps(ctx,layer,copper){
-    const o=ctx.options,at=ctx.list.map((p,j)=>j).filter(j=>ctx.list[j].layer===layer);
-    const rows=at.map(j=>{const p=ctx.list[j],P=settings(p);return {p,net:P.net,area:signatureArea(P,o.ruleReach),words:[0,0]};});
-    return regionSignatureSteps(Object.assign(rows,{ends:new Map(),beside:new Set(),holed:new Set()}),at.flatMap(copper),o.slices?SLICE_CHUNK:Infinity);
+  function copperReadSteps(ctx,layer,regions){
+    const o=ctx.options,rows=ctx.list.filter(p=>p.layer===layer).map(p=>{const P=settings(p);return {p,net:P.net,area:signatureArea(P,o.ruleReach),words:[0,0]};});
+    return regionSignatureSteps(Object.assign(rows,{ends:new Map(),beside:new Set(),holed:new Set()}),regions,o.slices?SLICE_CHUNK:Infinity);
   }
   // A run of some pours takes in each poured one that the new copper would leave stale: what the others dropped is known
-  // only of the pours in the run, and a chain of islands through them would else come back one island a run.
+  // only of the pours in the run, and a chain of islands through them would else come back one island a run. Stored and new
+  // copper are compared as the board holds them: in their order, and with what lies where a pour, moved or deleted, was.
   function* widenSteps(ctx){
-    const {list,regionsOf,only}=ctx;if(!only)return [];
-    const was=j=>ctx.copperOf(list[j].id),poured=WaffleCopper.evaluated(ctx.doc),added=[];
+    const {list,only}=ctx;if(!only||ctx.options.alone)return [];
+    const poured=WaffleCopper.evaluated(ctx.doc),added=[],now=ctx.regionsOf.flat(),of=new Map(list.map(p=>[p.id,p.layer]));
     const out=j=>!only.has(list[j].id)&&poured.has(list[j].id)&&!ctx.unavailable[j];
-    const layers=new Set(list.filter((p,j)=>only.has(p.id)&&(was(j).length!==regionsOf[j].length||regionsOf[j].some((r,k)=>r!==was(j)[k]))).map(p=>p.layer));
-    for(const layer of layers){
-      if(!list.some((p,j)=>p.layer===layer&&out(j)))continue;
+    for(const layer of new Set(list.filter((p,j)=>out(j)).map(p=>p.layer))){
+      const on=rows=>rows.filter(r=>r.polygon!=null&&(r.layer===layer||of.get(r.polygon)===layer)),was=on(ctx.previous),is=on(now);
+      if(sameRows(was,is))continue;
       if(!ctx.reads.has(layer))ctx.reads.set(layer,yield* copperReadSteps(ctx,layer,was));
-      const before=ctx.reads.get(layer),after=yield* copperReadSteps(ctx,layer,j=>regionsOf[j]);
+      const before=ctx.reads.get(layer),after=yield* copperReadSteps(ctx,layer,is);
       list.forEach((p,j)=>{if(p.layer===layer&&out(j)&&before[p.id]!==after[p.id])added.push(j);});
     }
     for(const j of added)only.add(list[j].id);
@@ -9694,7 +9703,7 @@ globalThis.WafflePolygonPour=(()=>{
   // tells: then no copper is right, and they fail (guardedPourSteps) with what their nets hold.
   function* settleIslandsSteps(ctx,fill){
     const {list,regionsOf,deps,rounds,only}=ctx,open=j=>!(only&&!only.has(list[j].id))&&!ctx.unavailable[j];
-    const next=()=>paced(ctx.options,unsettledSteps(ctx,open)),as=round=>round.open===only?.size&&round.every((rows,j)=>rows.length===regionsOf[j].length&&rows.every((r,k)=>r===regionsOf[j][k]));
+    const next=()=>paced(ctx.options,unsettledSteps(ctx,open)),as=round=>round.open===only?.size&&round.every((rows,j)=>sameRows(rows,regionsOf[j]));
     for(;;){
       const added=yield* paced(ctx.options,widenSteps(ctx));
       let due=yield* next();
@@ -9703,6 +9712,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(!due.size||rounds.length&&as(rounds.at(-1)))return;
       const islands=[...regionsOf,...ctx.dropped].reduce((n,rows)=>n+(rows?.length||0),0),endless=rounds.some(as)||rounds.length>2*(list.length+islands);
       if(!endless)rounds.push(Object.assign(regionsOf.slice(),{open:only?.size}));
+      ctx.due=new Set(due);
       list.forEach((p,j)=>{if(open(j)&&deps[j].some(i=>due.has(i)&&(list[i].net||"")!==(p.net||"")))due.add(j);});
       if(!endless){yield* fill([...due].sort((a,b)=>a-b));continue;}
       for(;due.size;due=yield* next())for(const j of due){
@@ -11083,9 +11093,9 @@ globalThis.WafflePolygonPour=(()=>{
     const result=apply(doc,defs,{...options,only:affected(doc,[item.id],defs)});
     return {item,result,why:pourOutcome(result).why,regions:result.regions.filter(r=>r.polygon===item.id)};
   }
-  // Repour one pour (context menu Repour, MCP): the pour and the poured pours
-  // after it on its layer, which clear around its new copper; every other pour
-  // keeps its copper. Call inside edit() for undo. Returns apply()'s result
+  // Repour one pour (context menu Repour, MCP): the pour, the poured pours after
+  // it on its layer, which clear around its new copper, and those whose islands
+  // its net may hold (affected). Call inside edit() for undo. Returns apply()'s result
   // plus `repoured` (the ids it filled, in pour order).
   function repourOne(doc,defs,id,options={}){
     const want=[].concat(id),byId=new Map((doc.items||[]).map(i=>[i.id,i]));
@@ -11644,6 +11654,9 @@ globalThis.WafflePolygonPour=(()=>{
     if(!ids.length)return {ids,all,next:[]};
     if(probe)return {engine:true};
     dropUnusable(doc,defs,ids,options);
+    // After an edit the pours it reaches are filled alone (widenSteps), to show their copper soon. A job for no more than
+    // what the last one left (area.next) takes in every pour it has to, and is the last.
+    const alone=!!area?.next&&!ids.every(id=>area.next.includes(id));
 
     // The board's own signature reads no pour: with solve workers it is hashed while every pour
     // waits on its solve (repourParallel's options.idle), and what is left of it after the last one.
@@ -11656,7 +11669,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(x.done)signed=x;
       return !x.done;
     };
-    const result=parallel?yield {repour:{...options,only:ids,idle:ahead}}:yield* repourSteps(doc,defs,{...options,only:ids});
+    const result=parallel?yield {repour:{...options,only:ids,alone,idle:ahead}}:yield* repourSteps(doc,defs,{...options,only:ids,alone});
     while(!signed){const x=board.next();if(x.done)signed=x;else yield;}
     const boardSig=signed.value;
     const plan=yield* pauses(commitPlanSteps(doc,defs,{...options,only:ids,result,boardSig},SLICE_CHUNK,basis));
@@ -12474,16 +12487,13 @@ globalThis.WafflePolygonPour=(()=>{
       ids=requested(publication.signatures?staleFromSignatures(view,publication.signatures):inspectCopper(view,defs,context).stale);
       if(!ids.length)return ready(WaffleCopper.regions(view));
     }
-    // Eagle has outlines only. Solve once here, within the exact output loop.
+    // Eagle has outlines only. Solve once here.
     if(report.source==="fill")delete drawing.sourceFill;
-    const filled=new Set();
-    for(let guard=active.length+1;ids.length;guard--){
-      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
-      const {signatures,failed,only}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
-      if(failed.length)throw Error("The copper pours could not be filled, so no outputs were made: "+failed[0].reason+".");
-      for(const id of only)filled.add(id);
-      ids=requested(staleFromSignatures(view,signatures));
-    }
+    // (The run takes in every pour its copper would leave stale: widenSteps.)
+    const {signatures,failed,only}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
+    if(failed.length)throw Error("The copper pours could not be filled, so no outputs were made: "+failed[0].reason+".");
+    if(requested(staleFromSignatures(view,signatures)).length)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
+    const filled=new Set(only);
     const regions=[...WaffleCopper.regions(view)];
     const order=active.map(p=>p.id).filter(id=>filled.has(id));
     const unpoured=new Set(report.unpoured);

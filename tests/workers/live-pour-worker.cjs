@@ -1285,6 +1285,36 @@ async function earlierCopper(how) {
 }
 // The worker's first job is overtaken before it looks at the board. The page looks, a track is mirrored, and the worker
 // goes on from the board it holds: what the page knows of the copper decides, there and here.
+// The pour an edit reaches is stored before the ones its copper changes, and pours that change each other's islands without
+// end (polygon-boolean-actions.cjs 9j) are given up after that, also when the board goes to the worker whole each time.
+async function editFirst(whole) {
+  P.live.reset();U.reset();
+  const project = Waffle.project("Edit first"), doc = project.documents.find(d => d.kind === "pcb"), told = hearing();
+  let defs = new Map(); // (Another map: the client sends the board whole.)
+  const via = (id, x, y, net) => ({id, kind:"via", layer:"Multi", net, x, y, diameter:.8, drill:.4}), pour = (id, net, pourIndex, points) => P.make(points, {id, net, layer:"Top", pourIndex});
+  doc.outline = rect(-20,-20,60,60);
+  doc.items = [via("w",25,27,"W"), via("g",35,5,"G"), pour("held","G",0,rect(10,0,20,10)), pour("v_","V",1,[[13,-8],[17,-8],[17,12],[30,12],[30,16],[13,16]]),
+    pour("w_","W",2,rect(24,-5,26,30)), pour("holds","G",3,rect(19.9,0,40,10))];
+  P.apply(doc,defs,{project,reuse:false});
+  let rev = 0, ended = 0;
+  const change = source => {J.record(project);rev++;told.get("change")?.({source});}, fills = [];
+  U.mark(project);P.live.setMode("live");
+  const H = {project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:told.on,
+    onEdit(f, o) {return this.on("change",f,o);}, derive(fn) {
+      const was = doc.pcbDrawing.pours;
+      fn();if (whole) queueMicrotask(() => {defs = new Map();});
+      fills.push([...new Set(doc.pcbDrawing.pours.filter(r => !was.includes(r)).map(r => r.polygon))].join());change("pours");
+    }};
+  WaffleFollowHost.attach(H); P.live.attach(H);
+  try {
+    doc.items.push(via("v",15,-6,"V"));change();
+    await until(() => {ended = fills.length && !P.live.busy ? ended + 1 : 0;return ended > 20;}, "the refill of an edit ends");
+    assert.deepEqual(fills,["v_",""],"the pour of the edit, then the failure of all four");
+    assert.deepEqual(Object.keys(P.failures(doc)).sort(),["held","holds","v_","w_"]);
+    console.log("the pour of an edit comes first, and a chain without end ends");
+  } finally {P.live.reset();}
+}
+
 async function lateLook() {
   U.reset();
   const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root);
@@ -1469,7 +1499,7 @@ const cases = [
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   ...["worker","page","unseen"].map(how => [earlierCopper, how]),
-  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta], [failedRefillRecovery],
+  [lateLook], [speculatePassing], [rejectedResult], [copperText], [editFirst], [editFirst, "whole"], [drcCopperDelta], [failedRefillRecovery],
   [outerKeysAndMeanderMirror]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
