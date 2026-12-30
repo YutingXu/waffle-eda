@@ -164,7 +164,9 @@ DRAFT_ARGUMENTS = {
     "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
     "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
 }
+DRAFT_MODULES = {"set_values": ("component-swap",)}  # what these arguments need of the app
 MM = {"type": "number", "minimum": 0.01, "maximum": 1000}
+LIKE = {"like": S(256, "Designator of another part, or a library part that find_parts lists as in the project: the part becomes that library part on its sheet and board, so value, description, ratings, parameters and order number change together. Alone in its row.", minLength=1)}
 OBJECT_VALUES = {"object_id": S(256, "ID of a track, via, pour, text or net label (find_objects gives it).", minLength=1), "layer": S(64, "Top or Bottom for a part, any layer of the board for another object."),
                  "net": S(256, "Net name."), "width": dict(MM, description="Width in mm."), "diameter": dict(MM, description="Diameter of a via in mm."), "drill": dict(MM, description="Hole of a via in mm."),
                  "size": dict(MM, description="Height of a text in mm."), "text": S(4096, "The text."), "name": S(200, "Its name.")}
@@ -308,7 +310,7 @@ def _agent_schema(name, props, required, hidden):
         required, needs = ["query"], {}
     elif name == "set_values":
         change = props["changes"]["items"]
-        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES}))
+        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES, **LIKE}))
     elif name == "pour_copper":  # a lock is the user's, and the draft fills by itself
         settings = props["settings"]
         props["settings"] = dict(settings, properties={k: v for k, v in settings["properties"].items() if k != "locked"})
@@ -357,6 +359,8 @@ def agent_tools():
                 engine = {"op": ENGINE[name].op, "modules": ENGINE[name].modules, **({"set": {"format": "png"}} if name == "show_picture" else {})}
             else:
                 engine = None  # the page answers
+            if engine and name in DRAFT_MODULES:
+                engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *DRAFT_MODULES[name])))
             if engine and "where" in props:
                 engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *WHERE_MODULES)))
             out.append(_row(name, mode, DRAFT_ABOUT.get(name, ABOUT[name]), object_schema(props, [*required, *([needs] if needs else [])]), published, engine))

@@ -17,7 +17,7 @@ globalThis.WaffleQueryFields=(()=>{
   }
   add("value","polymorphic",null,"Value",["value"],["part","resistor","capacitor","inductor"]);
   add("power","quantity","W","Power",["power","power rating","rated power"],["part","resistor","capacitor","inductor"]);
-  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating"],["part","resistor","capacitor","inductor","signal","net"]);
+  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating","voltage - rated"],["part","resistor","capacitor","inductor","signal","net"]);
   add("tolerance","quantity","%","Tolerance",["tolerance"],["part","resistor","capacitor","inductor"]);
   add("tcr","quantity","ppm/K","Temperature coefficient",["tcr","temperature coefficient","tempco"],["part","resistor","capacitor","inductor"]);
   const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","power","port","offsheet","junction","busentry","graphic","textframe","note","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];

@@ -268,6 +268,7 @@ globalThis.WaffleDesignQueryContext = (() => {
       case "x1": case "y1": case "x2": case "y2": return row[key] ?? item[key] ?? item.points?.at(folded(key)[1] === "1" ? 0 : -1)?.[folded(key)[0] === "x" ? 0 : 1];
       // A part's pad: its world angle as the board draws it (WaffleResolvedLand), with width and height its own size, as Altium reports a pad.
       case "rotation": return row.sub && row.docKind === "pcb" ? (G.WaffleResolvedLand.place(item, row.part).angle % 360 + 360) % 360 : row.rotation ?? row.angle ?? item.angle;
+      case "description": return row.description ?? item.description ?? def?.description;
       case "comment": return row.comment ?? item.comment ?? item.value;
       case "name": return row.name ?? item.name ?? item.text ?? row.pin;
       case "pincount": return kind(row) === "part" ?

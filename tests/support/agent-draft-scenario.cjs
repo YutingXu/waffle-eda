@@ -46,6 +46,12 @@ module.exports = async function agentDraftScenario() {
     await ask("undo_step", {step_id: "s4"});
     same([note(), draft.steps().at(-1).id], ["Part number stays GRM-10N", "s5"], "it is told again, and the move stays");
     draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a part becomes the library part of another, on its sheet and its board
+    await change("set_values", {changes: [{designator: "C1", like: "C2"}]}, "Set C1 to 100 nF", []);
+    const libraryOf = async id => (await ask("inspect_part", {component_id: id})).places.map(x => [x.document_kind, x.value, x.library_part]);
+    same(await libraryOf("C1"), await libraryOf("C2"), "its value and its library part change together");
+    await refusal("set_values", {changes: [{designator: "C1", like: "U1"}]}, /different pin count/);
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");

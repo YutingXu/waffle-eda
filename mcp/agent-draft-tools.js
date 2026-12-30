@@ -242,7 +242,7 @@ globalThis.WaffleDraftTools = (() => {
   function pinsOf(doc, part, defs, graph, all) {
     return A.pins(part, defs.get(part.def), doc.kind).filter(x => all || !x.thermalVia).map(x => ({at: point(x.at), ...(doc.kind === "pcb" && {size: [round(x.w || x.diameter || 0), round(x.h || x.diameter || 0)]}), number: String(x.number), ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : part.pinNets?.[x.number]) || null}));
   }
-  const pickFull = ({mpn, parameters}) => ({...(mpn && {mpn}), ...(Object.keys(parameters).length && {parameters})});
+  const pickFull = ({mpn, parameters}, description) => ({...(description && {description}), ...(mpn && {mpn}), ...(Object.keys(parameters).length && {parameters})});
   /** What a part is ordered by and its parameters, its own before those of its library part. A part of an imported board can have them on its sheet alone. */
   function data(p, part, defs) {
     const of = i => { const all = Object.entries(A.partParameters.parameters(i, defs.get(i.def))).filter(([, v]) => v != null && v !== ""); return {mpn: numbersOf(i, defs.get(i.def)), parameters: Object.fromEntries(all)}; };
@@ -259,7 +259,7 @@ globalThis.WaffleDraftTools = (() => {
       const def = defs.get(part.def), rows = pinsOf(d, part, defs, graphOf(d, defs));
       const usual = [...Map.groupBy(rows, x => String(x.size)).values()].sort((a, b) => b.length - a.length)[0]?.[0].size;   // what most of its pads measure
       return {...facts(d, part), document_kind: d.kind, ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0, ...(d.kind === "pcb" && {side: part.layer || "Top"}),
-        library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs))), ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
+        library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs), def?.description)), ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
         pins: rows.map(({at, size, ...pin}) => ({...pin, ...(size && {at}), ...(size && String(size) !== String(usual) && {size})}))};
     }))};
   }
@@ -514,6 +514,28 @@ globalThis.WaffleDraftTools = (() => {
     if (kinds.length > 1) refuse("The where query finds " + kinds.map(k => WaffleDraftTitles.kind(k)).join(" and ") + ". Change one kind at a time.");
     return ids.map(id => kinds[0] === "part" ? {component_id: id, ...row} : {object_id: id, ...row});
   }
+  /** Makes a part the library part of another, on its sheets and boards: value, description, ratings, parameters and order number are then those of like. */
+  function become(q, key, like, notes) {
+    const {doc, part} = partOf(q, key, q.documents.find(d => d.kind === "schematic" && holds(d, key))?.id), defs = defsOf(q);
+    const source = q.documents.filter(d => d.kind === doc.kind).flatMap(d => holds(d, like) ? [A.findPart(d, like)] : [])[0], def = source ? defs.get(source.def) : q.library.find(d => [d.id, d.name].includes(like) && !d.mirrorOf);
+    if (!def) refuse("No part or library part of the project is called " + like + ".");
+    if (def.id !== part.def) {
+      const plan = WaffleSwap.planLibrary(doc, defs, part.id, def.id, {project: q, keepValue: true});
+      if (!plan.ok) refuse(plan.message);
+      WaffleSwap.apply(q, plan);
+    }
+    const each = q.documents.flatMap(d => d.items.filter(i => i.id === part.id || i.kind === "part" && part.link && i.link === part.link && d.kind === "pcb").map(i => [d, i])), value = source?.value ?? def.value ?? def.name;
+    for (const [, i] of each) {
+      i.value = value;
+      if (source?.parameters) i.parameters = structuredClone(source.parameters); else delete i.parameters;
+    }
+    // The land pattern of a board from another program is a library part of its own, which stays.
+    for (const [d, i] of each) if (d.kind === "pcb" && i.def !== def.id) {
+      const at = d.items.find(x => x.kind === "part" && x.link && x.link === source?.link), [has, wants] = [i, at].map(x => x && A.placedFootprint(defsOf(q), x, d)?.name);
+      if (at && has !== wants) notes.push(i.ref + " keeps its footprint " + has + " on " + d.name + ". " + source.ref + " has " + wants + ".");
+    }
+    return {ids: each.map(([, i]) => i.id), ref: part.ref, value};
+  }
   // Parts go through the MCP server's command. Tracks, vias, pours and texts through the Properties panel's writer.
   function setValues({changes: asked, document_id, all_documents = false}) {
     const p = seen(), rows = [], others = [], names = [], objects = [], ids = [], named = document_id != null, stale = new Map(), ordered = {};
@@ -524,7 +546,12 @@ globalThis.WaffleDraftTools = (() => {
       if (on.length > 1 && !all_documents) refuse(key + " is on " + on.map(called_).join(" and on ") + ". Say which one with document_id, or all_documents for each.");
       return on.map(doc => ({doc, item: doc.items.find(i => i.id === key) || A.findPart(doc, key)}));
     };
-    for (const {object_id, ...row} of changes) for (const {doc, item} of targets({object_id, ...row})) {
+    const notes = [], alike = [];
+    for (const {object_id, like, ...row} of changes) if (like != null) {
+      const key = row.component_id ?? row.designator, more = Object.keys(row).find(k => !["component_id", "designator"].includes(k));
+      if (key == null || more) refuse("like takes the whole library part. Name the part with it, and change " + (more || "values") + " in a row of its own after it.");
+      edit(q => { const made = become(q, key, like, notes); names.push(made.ref); ids.push(...made.ids); alike.push(made.value); });
+    } else for (const {doc, item} of targets({object_id, ...row})) {
       const wrong = object_id == null && OBJECT_FIELDS.find(k => k in row);
       if (wrong) refuse("A part has no " + wrong + ". Name another object with object_id.");
       if (object_id == null) { const {component_id, designator, ...fields} = row; rows.push({component_id: item.id, ...fields}); continue; }
@@ -535,7 +562,6 @@ globalThis.WaffleDraftTools = (() => {
       const layer = row.layer && (WaffleLayers.key(row.layer) ?? refuse("No layer is called " + row.layer + "."));
       objects.push(item); ids.push(item.id); others.push({doc: doc.id, id: item.id, fields: {...row, ...(layer && {layer})}});
     }
-    const notes = [];
     if (rows.length) {
       const orders = new Map(rows.filter(row => row.value != null).map(row => [row.component_id, partNumbers(p, row.component_id)]));
       const {updated, warnings} = command("set_values", {changes: rows, ...(document_id != null && {document_id})}), were = new Map(p.documents.flatMap(d => d.items.map(i => [i.id, i])));
@@ -554,6 +580,7 @@ globalThis.WaffleDraftTools = (() => {
     });
     // One value for all of them is in the title.
     const [{component_id: _, designator: __, object_id: ___, ...first}] = changes, [[field, value] = [], ...rest] = Object.entries(first), same = ["value", "width"].includes(field) && !rest.length && changes.every(row => row[field] === value);
+    if (alike.length && alike.length === changes.length && new Set(alike).size === 1) return {parts: names, ids, notes, value: alike[0]};
     return {parts: all_documents ? [...new Set(names)] : names, objects: objects.map(titled), ids, notes, ...(stale.size && {ordered}), ...(same && {value: field === "width" ? value + " mm" : value})};
   }
   /** What a part is ordered by, its own before that of its library part. */
