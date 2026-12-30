@@ -229,6 +229,10 @@ globalThis.WaffleDraftTools = (() => {
   const facts = (doc, i) => ({id: i.id, document_id: docOf(doc), kind: i.kind, name: nameOf(i), ...(netOf(i) && {net: netOf(i)}), ...(i.layer ? {layer: i.layer} : i.kind === "part" && doc.kind === "pcb" && {layer: "Top"}), ...(i.value && {value: i.value}),
     ...(Number.isFinite(i.x) ? {at: point([i.x, i.y])} : i.points?.length && {from: point(i.points[0]), to: point(i.points.at(-1)), ...course(i)}), ...(i.width && {width: i.width}), ...(i.locked && {locked: true})});
   // The answer of an analysis, short enough to read: a longer list ends with how many more there are, and a document goes by its name.
+  // What tells how the solver ran, and what was asked, says nothing of the design. Nor does a via or series part without current.
+  const ASIDE = new Set(["stats", "setup", "ms", "phases", "iterations", "nodes", "balance", "document_ids", "spice"]);
+  const idle = x => x?.current === 0 && x.status === "ok";
+  const bare = v => Array.isArray(v) ? v.filter(x => !idle(x)).map(bare) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !ASIDE.has(k)).map(([k, x]) => [k, bare(x)])) : v;
   function readable(answer) {
     const docs = new Map(seen().documents.map(d => [d.id, docOf(d)])), shown = (k, x) => (k === "document_id" || k === "board") && docs.get(x) || x;
     const cut = (v, n) => Array.isArray(v) ? more(v, n).map(x => cut(x, n)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(shown(k, x), n)])) : v;
@@ -254,11 +258,12 @@ globalThis.WaffleDraftTools = (() => {
   function inspectPart({component_id, document_id}) {
     const p = seen(), docs = document_id != null ? [documentOf(p, document_id)] : p.documents.filter(d => holds(d, component_id));
     if (!docs.length) partOf(p, component_id);
-    const defs = defsOf(p);
+    const defs = defsOf(p), other = [...otherwise(p)];
     return {places: docs.flatMap(d => called(d, component_id).map(part => {   // each gate of a part that a sheet draws in pieces
       const def = defs.get(part.def), rows = pinsOf(d, part, defs, graphOf(d, defs));
       const usual = [...Map.groupBy(rows, x => String(x.size)).values()].sort((a, b) => b.length - a.length)[0]?.[0].size;   // what most of its pads measure
-      return {...facts(d, part), document_kind: d.kind, ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0, ...(d.kind === "pcb" && {side: part.layer || "Top"}),
+      const fits = other.flatMap(([variant, rows]) => rows.filter(r => r.key === A.partParameters.keyOf(part)).map(({key, part: _, ...r}) => ({variant, ...r})));
+      return {...facts(d, part), document_kind: d.kind, ...(fits.length && {variants: fits}), ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0, ...(d.kind === "pcb" && {side: part.layer || "Top"}),
         library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs), def?.description)), ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
         pins: rows.map(({at, size, ...pin}) => ({...pin, ...(size && {at}), ...(size && String(size) !== String(usual) && {size})}))};
     }))};
@@ -335,7 +340,10 @@ globalThis.WaffleDraftTools = (() => {
     // A layer, net or part that the design does not have finds nothing, and that must not read as an answer.
     const unknown = WaffleQueryLint.lint(query, {project: p, doc, context: "read"}).issues.filter(i => ["unknown-reference", "case-mismatch", "part-net"].includes(i.code)).map(i => i.message);
     if (unknown.length && !total) refuse("query: " + unknown.join(" "));
-    if (!total) await testable(query, doc, ask);
+    if (!total) {
+      await testable(query, doc, ask);
+      if (/=\s*"[^"]*[*?]/.test(query)) notes.push("= takes * and ? as they are written. like finds a pattern: designator like \"C*\".");
+    }
     const docs = new Map(p.documents.map(d => [d.id, d])), shown = new Set(result.rows.map(row => row.id)), items = new Map(p.documents.flatMap(d => d.items.filter(i => shown.has(i.id)).map(i => [i.id, i])));
     // A quantity by its magnitude and unit, and a pad with the part it belongs to.
     const told = v => v?.unit != null && Number.isFinite(v.magnitude) ? quantity(v.magnitude, v.unit) : v, defs = defsOf(p), pads = new Map();
@@ -467,10 +475,29 @@ globalThis.WaffleDraftTools = (() => {
     const {body, ...head} = call("render", {document_id: doc.id, format: "png", encoded: true, width: a.width || 1200, highlight: marked, ...(region && {region}), ...pick(a, "side", "hidden_layers", "airwires")});
     return {document_id: docOf(doc), ...pick(head, "kind", "width", "height", "region"), ...(a.side === "Bottom" && {note: "Seen from below, so left and right are exchanged. region is in the coordinates of the board."}), _mcpImage: {mimeType: "image/png", data: body}};
   }
+  /** The copper and the insulation of a board from the top, in mm: [{layer, thickness}, {material, thickness, er}]. */
+  const stackOf = (doc, defs) => WaffleStackup.get(doc, defs).layers.filter(l => l.thickness > 0).map(l => ({...(l.key ? {layer: l.key} : {material: l.material || l.type}), thickness: round(l.thickness), ...(l.er && !l.key && {er: l.er})}));
+  /** What the variants fit otherwise than the base design, which the sheets and the board show: Map(name, [{key, part, not_fitted | value, number, description}]). */
+  function otherwise(p) {
+    const told = ({value, params}) => ({value, number: numbersOf({parameters: params}), description: Object.entries(params).find(([k]) => /^description$/i.test(k))?.[1]});
+    return new Map((p.variants || []).map(v => [v.name, WaffleVariants.compare(p, null, v.id).map(({key, ref, b}) => ({key, part: ref, ...(b.fitted ? Object.fromEntries(Object.entries(told(b)).filter(([, x]) => x)) : {not_fitted: true})}))]));
+  }
+  /** The supply pins of the ICs with the nearest capacitor to ground, and the capacitors with their nearest supply pin, the farthest first. */
+  function decoupling({component, document_id, limit = ROWS}) {
+    const p = seen(), doc = document_id != null ? documentOf(p, document_id) : p.documents.find(d => d.kind === "pcb");
+    if (doc?.kind !== "pcb") refuse(document_id != null ? doc.name + " is not a board." : "The project has no board.");
+    const only = component != null && partOf(p, component, doc.id).part, {supplies, limit: far, pins, caps} = WaffleInsightsPCB.decoupling(p, doc, defsOf(p)), side = i => i.layer || "Top";
+    const list = rows => { const mine = rows.filter(r => !only || r.part.id === only.id); return {total: mine.length, too_far: mine.filter(r => !(r.d <= far)).length, items: mine.slice(0, limit)}; };
+    const of = (rows, row) => { const out = list(rows); return {...out, items: out.items.map(row)}; };
+    if (only && ![...pins, ...caps].some(r => r.part.id === only.id)) refuse(only.ref + " is not between a supply net and ground, nor an IC with a supply pin. Supply nets: " + (supplies.join(", ") || "none") + ".");
+    return {document_id: docOf(doc), advised_mm: far, supply_nets: supplies, capacitors: of(caps, r => ({part: r.part.ref, value: r.part.value, net: r.net, side: side(r.part), ...(r.to ? {nearest: r.to.ref + "-" + r.pin.number, distance: round(r.d)} : {nearest: null})})),
+      supply_pins: of(pins, r => ({part: r.part.ref, pin: String(r.pin.number), net: r.net, at: point(r.pin.at), side: side(r.part), ...(r.cap ? {nearest: r.cap.ref, distance: round(r.d)} : {nearest: null})}))};
+  }
   function getContext() {
-    const p = seen();
-    return {project: p.name, released: WaffleRevisionRecord.locked(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, parts: d.items.filter(i => i.kind === "part").length, objects: d.items.length})),
-      ...(p.variants?.length && {variants: p.variants.map(v => v.name), variants_note: "The tools read the base design. A variant can leave parts out or fit others."}), steps: list.map(brief)};
+    const p = seen(), defs = defsOf(p), other = otherwise(p);
+    return {project: p.name, released: WaffleRevisionRecord.locked(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, parts: d.items.filter(i => i.kind === "part").length, objects: d.items.length, ...(d.kind === "pcb" && {stack: stackOf(d, defs)})})),
+      ...(other.size && {variants: [...other].map(([name, rows]) => ({name, changes: more([...Map.groupBy(rows, ({key, part, ...r}) => JSON.stringify(r)).values()].map(([{key, part, ...r}, ...same]) => ({parts: [part, ...same.map(x => x.part)].join(", "), ...r})), SHOWN)})),
+        variants_note: "The sheets, the board and the tools are of the base design. inspect_part also tells what a variant fits, and stress_check takes a variant."}), steps: list.map(brief)};
   }
   // What the steps change of the open design, without making the draft: it also tells of steps that no longer fit.
   function compare(steps, base) {
@@ -483,7 +510,7 @@ globalThis.WaffleDraftTools = (() => {
     const {documents, ...summary} = P.summarize(ops);
     return {steps: steps.map(s => ({...brief(s), needs: s.needs})), summary: {...summary, documents: Object.fromEntries(Object.entries(documents).map(([id, x]) => [names.get(id) ?? id, x]))}, objects: page([...rows.values()].sort((a, b) => (b.kind === "part") - (a.kind === "part")), {limit: 200})};   // parts first: a list can be cut
   }
-  const READS = {get_context: getContext, find_objects: findObjects, inspect_part: inspectPart, inspect_net: inspectNet, run_drc: runDrc, run_erc: runErc, show_picture: showPicture};
+  const READS = {get_context: getContext, find_objects: findObjects, inspect_part: inspectPart, inspect_net: inspectNet, decoupling, run_drc: runDrc, run_erc: runErc, show_picture: showPicture};
 
   // ---------------------------------------------------------------- changes
   // Each answers {parts, nets} for the title (action: which, where the tool has several), ids: the parts it was
@@ -605,7 +632,7 @@ globalThis.WaffleDraftTools = (() => {
     // One value for all of them is in the title.
     const [{component_id: _, designator: __, object_id: ___, ...first}] = changes, [[field, value] = [], ...rest] = Object.entries(first), same = ["value", "width"].includes(field) && !rest.length && changes.every(row => row[field] === value);
     if (alike.length && alike.length === changes.length && new Set(alike).size === 1) return {parts: names, ids, notes, value: alike[0]};
-    return {parts: all_documents ? [...new Set(names)] : names, objects: objects.map(titled), ids, notes, ...(stale.size && {ordered}), ...(same && {value: field === "width" ? value + " mm" : value})};
+    return {parts: names, objects: objects.map(titled), ids, notes, ...(stale.size && {ordered}), ...(same && {value: field === "width" ? value + " mm" : value})};
   }
   /** What a part is ordered by, its own before that of its library part. */
   function partNumbers(p, id) {
@@ -907,7 +934,7 @@ globalThis.WaffleDraftTools = (() => {
         try { out.steps = list = noted(settle(project(), left), seen()); held = next; } catch (error) { if (!plain(error)) throw error; out.answer.notes = [worded(error)]; }
         return out;
       }
-      const changes = Object.hasOwn(CHANGES, tool), read = Object.hasOwn(READS, tool) ? READS[tool] : engine && (() => readable(call(engine.op, engine.args)));
+      const changes = Object.hasOwn(CHANGES, tool), read = Object.hasOwn(READS, tool) ? READS[tool] : engine && (() => readable(bare(call(engine.op, engine.args))));
       if (!changes && !read) refuse("The draft has no tool " + tool + ".");
       // Once the design is released, the steps fit it no more. It can still be read, as it is.
       const past = !changes && list.length && WaffleRevisionRecord.locked(project()) && {note: WaffleRevisionRecord.message(project()) + " This answer is about the released design, without the steps of the draft."};

@@ -87,12 +87,13 @@ ABOUT = {
     "si_analysis": "Check the routed nets of a board for signal integrity: impedance of each piece against its target, breaks in the reference plane, missing return vias at "
         "layer changes, estimated crosstalk, and the skew and uncoupled length of differential pairs. Lengths in mm. nets gives the detail of those nets.",
     "pdn_analyze": "Work out the DC voltage drop and current density of the power nets of a board, in V and A/mm². Uses the setups saved with the board unless setups is given; "
-        "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the voltage at each load, its drop against the limit, the densest "
+        "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the thickness of the copper, the voltage at each load, its drop against the limit, the densest "
         "place on each layer and the current of each via.",
     "thermal_analyze": "Estimate how warm a board gets, in °C, from the power of its parts (the parameters Power Dissipation, Pd or Power, or power in W by designator) "
-        "and the losses in its copper. Answers with the peak, the warmest places with the nearest part, the temperature of each part and the assumptions.",
+        "and the losses in its copper, for which setups gives the currents. Answers with the peak, the warmest places with the nearest part, the temperature of each part and the assumptions.",
     "stress_check": "Check the parts against their ratings: the voltage across capacitors, the power of resistors, the current and reverse voltage of LEDs and diodes, "
-        "and missing ratings. Net voltages come from voltages, or from power net names such as +3V3 and GND.",
+        "and missing ratings. Net voltages come from voltages, or from power net names such as +3V3 and GND. unknown counts what could not be checked, for want of a voltage above all. "
+        "Without variant it checks the variant that is active.",
 }
 
 # ---------------------------------------------------------------- the engine call of each shared tool
@@ -202,8 +203,8 @@ SAYS = {
     "target": "Impedance of a single track, in ohm.", "diff_target": "Impedance of a pair, in ohm.", "tolerance": "In %.", "rise_time_ns": "Rise time of the signals, in ns.",
     "return_radius": "How far a return via may be, in mm.", "cap_radius": "How far a return capacitor may be, in mm.", "max_gap": "Longest break in the reference plane, in mm.",
     "max_crosstalk_pct": "Limit of the crosstalk, in %.", "detail": "true adds each piece of each net.", "h_top": "Heat transfer from the top, in W/m²K.", "h_bottom": "Heat transfer from the bottom, in W/m²K.",
-    "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
-    "setups": "One for each power net: its voltage in V, its source and its loads in A.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
+    "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets. Needs setups, or those that are saved with the board.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
+    "setups": "One for each power net: its voltage in V, its source and its loads in A. pdn_analyze and thermal_analyze take the same.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
     "resistor_margin": "Highest share of the rated power, in %.", "supply_margin": "How far a supply may be off, in %.", "worst_case": "Use the tolerance limits.",
     "action": "What to do.", "kind": "What the fence follows.", "settings": "Settings of the pours. Lengths in mm, island_area in mm².", "changes": "One entry for each part, or for each query.",
     "show_ref": "Show the designator.", "show_value": "Show the value.", "designator_height": "Height of the designator on the board, in mm.", "stamp": "stamp from component_review.", "targetStamp": "The target's stamp from component_review.",
@@ -263,6 +264,10 @@ APP_ONLY = [
     ("inspect_net", "read", "Read one net by name, on every sheet and board that has it: its pins with the value of their part and the net at its other end, the length, width and layers of its tracks, its vias and pours, "
         "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
         {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
+    ("decoupling", "read", "Read how far the decoupling of a board is from the ICs, in mm between the centres of the pads, the farthest first: each capacitor from a supply net to ground with the nearest supply pin of an IC, "
+        "and each supply pin with the nearest such capacitor. too_far counts what is farther than advised_mm, or has none at all.",
+        {"document_id": S(256, DOCUMENT + " Default: the first board."), "component": S(256, "Only this capacitor or IC, by its designator or ID.", minLength=1),
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Rows of each list. Default 20."}}, []),
     ("compare_draft", "read", "Compare your draft with the open design: your steps so far, and the objects they add, change and delete. "
         "problems lists the new problems that the user sees beside it, by every check of the app. Call it before you hand over.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",

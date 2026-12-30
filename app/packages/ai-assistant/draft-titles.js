@@ -22,13 +22,14 @@ globalThis.WaffleDraftTitles = (() => {
   const kind = k => t("draft.kind", {kind: k}) || WaffleI18n.text(WaffleSchObjects.kindLabel(k, "lower")) || k;
   const COUNTED = {track: "draft.tracks", arc: "draft.tracks", via: "draft.viasCount"};
   const listed = names => names.length > NAMES ? t("draft.more", {names: names.slice(0, NAMES).join(", "), count: names.length - NAMES}) : names.join(", ");
-  function what({parts = [], objects = [], nets = [], count}) {
-    const all = [...parts, ...objects.map(o => o.name)].filter(Boolean), names = [...new Set([...all, ...nets].filter(Boolean).map(short))];
+  function what({parts: named = [], objects = [], nets = [], count}) {
+    const parts = [...new Set(named)], all = [...parts, ...objects.map(o => o.name)].filter(Boolean), names = [...new Set([...all, ...nets].filter(Boolean).map(short))];
     if (names.length && new Set(all).size === all.length && (objects.length < 2 || parts.length)) return listed(names);
+    if (parts.length) return t("draft.more", {names: parts.slice(0, NAMES).map(short).join(", "), count: parts.length + objects.length - Math.min(parts.length, NAMES)});
     // Many objects are told by their number, their kind and their nets.
-    const kinds = new Set(objects.map(o => COUNTED[o.kind])), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))], n = all.length || count;
-    const said = t(!parts.length && kinds.size === 1 && [...kinds][0] || "draft.objects", {count: n});
-    return !parts.length && on.length ? t("draft.onNet", {what: said, net: listed(on)}) : said;
+    const kinds = new Set(objects.map(o => COUNTED[o.kind])), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))];
+    const said = t(kinds.size === 1 && [...kinds][0] || "draft.objects", {count: all.length || count});
+    return on.length ? t("draft.onNet", {what: said, net: listed(on)}) : said;
   }
   const TITLES = {
     move_parts: "draft.move", set_values: "draft.change", delete_objects: "draft.delete", place_part: "draft.place", route_connection: "draft.route", autoroute_nets: "draft.route",

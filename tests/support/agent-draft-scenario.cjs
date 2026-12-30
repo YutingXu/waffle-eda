@@ -70,6 +70,14 @@ module.exports = async function agentDraftScenario() {
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
+    same(context.documents[1].stack.filter(l => l.layer), [{layer: "Top", thickness: .035}, {layer: "Bottom", thickness: .035}], "how thick the copper is");
+    const caught = await ask("decoupling");
+    same([caught.capacitors.items, caught.supply_pins.items.map(r => [r.part, r.pin, r.nearest])], [[{part: "C2", value: "100 nF", net: "VDD", side: "Top", nearest: "U1-5", distance: 4.0181}], [["U1", "5", "C2"]]], "a capacitor and the supply pin it serves");
+    await refusal("decoupling", {component: "R1"}, /Supply nets: VDD/);
+    const load = {setups: [{net: "VDD", voltage: 3.3, source: {ref: "J1"}, loads: [{ref: "U1", current: .5}], return_net: "GND"}]};
+    const {copper_mm, results: [{power_w: lost, ...rail}]} = await ask("pdn_analyze", load), warm = (await ask("thermal_analyze", load)).summary;
+    same([copper_mm.Top, rail.stats, rail.setup, rail.vias.every(v => v.current)], [.035, undefined, undefined, true], "the answer without what it was asked and how it was solved");
+    ok(Math.abs(warm.pdnPower - lost.supply - lost.ret) < 1e-4 && warm.maxRise > 0, "the same setups heat the board");
     const caps = (await ask("find_objects", {query: "capacitor where value < 50nF", fields: ["designator", "value"], document_id: board().id})).rows;
     same(caps.map(r => r.fields), [{designator: "C1", value: "10 nF"}], "a quantity is told as an engineer writes it");
     await refusal("find_objects", {query: "capacitor where value = \"10nF\""}, /without quotes/);

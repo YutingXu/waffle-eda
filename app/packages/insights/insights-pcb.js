@@ -885,41 +885,70 @@ globalThis.WaffleInsightsPCB = (() => {
   // Per supply net: each IC (U…, IC…, three pads or more) with pins on it, and the capacitors (C…, two
   // pads) between it and a ground. An edit of a part or pad concerns the nets of its pins, as they
   // were and as they are; only those nets' pads are placed.
+  function decouplingOf(ctx, net, supply = ctx.isPower(net)) {
+    const caps = [], ics = [];
+    if (supply) for (const part of ctx.netItemsOf(net).filter(i => i.kind === "part")) {
+      const ref = part.ref || "", ic = /^(U|IC)\d/i.test(ref);
+      if (!ic && !/^C\d/i.test(ref)) continue;
+      const all = ctx.partPads(part);
+      if (ic ? all.length < 3 : all.length !== 2) continue;
+      const mine = all.filter(p => p.net === net);
+      if (!mine.length) continue;
+      if (ic) { ics.push({part, pins: mine}); continue; }
+      // A capacitor between this supply and a ground: its pad on the supply.
+      const [a, b] = all;
+      for (const [x, y] of [[a, b], [b, a]]) if (x.net === net && ctx.isGround(y.net)) caps.push({part, pad: x});
+    }
+    // The capacitor nearest to a pin: {d, c}, or null.
+    const tree = caps.length > 16 && caps.every(c => Number.isFinite(c.pad.at[0]) && Number.isFinite(c.pad.at[1]))
+      ? kdBuild(caps.map((c, idx) => ({0: c.pad.at[0], 1: c.pad.at[1], idx, c})), 0, caps.length - 1, 0) : null;
+    const nearest = pin => {
+      if (tree && Number.isFinite(pin.at[0]) && Number.isFinite(pin.at[1])) return kdNearest(tree, pin.at, ctx.dist);
+      let best = null;
+      for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
+      return best;
+    };
+    return {caps, ics, nearest};
+  }
   function decapCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const net of scope?.nets ?? ctx.netNames()) {
-      if (!ctx.isPower(net)) continue;
-      const parts = ctx.netItemsOf(net).filter(i => i.kind === "part");
-      const caps = [], ics = [];
-      for (const part of parts) {
-        const ref = part.ref || "", ic = /^(U|IC)\d/i.test(ref);
-        if (!ic && !/^C\d/i.test(ref)) continue;
-        const all = ctx.partPads(part);
-        if (ic ? all.length < 3 : all.length !== 2) continue;
-        const mine = all.filter(p => p.net === net);
-        if (!mine.length) continue;
-        if (ic) { ics.push({part, pins: mine}); continue; }
-        // A capacitor between this supply and a ground: its pad on the supply.
-        const [a, b] = all;
-        for (const [x, y] of [[a, b], [b, a]]) if (x.net === net && ctx.isGround(y.net)) caps.push({part, pad: x});
-      }
-      if (!caps.length || !ics.length) continue;
-      const tree = caps.length > 16 && caps.every(c => Number.isFinite(c.pad.at[0]) && Number.isFinite(c.pad.at[1]))
-        ? kdBuild(caps.map((c, idx) => ({0: c.pad.at[0], 1: c.pad.at[1], idx, c})), 0, caps.length - 1, 0) : null;
+      const {caps, ics, nearest} = decouplingOf(ctx, net);
+      if (!caps.length) continue;
       for (const {part, pins} of ics) {
         let worst = null;
-        for (const pin of pins) {
-          let best = null;
-          if (tree && Number.isFinite(pin.at[0]) && Number.isFinite(pin.at[1])) best = kdNearest(tree, pin.at, ctx.dist);
-          else for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
-          if (best && (!worst || best.d > worst.d)) worst = {...best, pin};
-        }
+        for (const pin of pins) { const best = nearest(pin); if (best && (!worst || best.d > worst.d)) worst = {...best, pin}; }
         if (!worst || worst.d <= s.distance) continue;
         out.push({objects: [part.id, worst.c.part.id], at: worst.pin.at.slice(), net, value: worst.d, line: [worst.pin.at, worst.c.pad.at],
           message: say("insights.decap.message", {net, cap: worst.c.part.ref, distance: mm(worst.d), ref: part.ref, pin: worst.pin.number}), sig: ["decap", worst.pin.number, Math.round(worst.d / 2)].join("|")});
       }
     }
     return out;
+  }
+  /** The supply nets of a board: by their name, and those that a pin of an IC names or marks as its supply on the sheet (PVDD on DCBUS). */
+  function suppliesOf(ctx) {
+    const out = new Set(ctx.netNames().filter(ctx.isPower)), POWER = 7;
+    const sheet = new Map(ctx.project.documents.flatMap(d => d.kind === "schematic" ? d.items : []).filter(i => i.kind === "part" && /^(U|IC)\d/i.test(i.ref || "")).map(i => [i.link || i.id, i]));
+    for (const part of ctx.doc.items) for (const pin of part.kind === "part" && ctx.defs.get(sheet.get(part.link)?.def)?.symbol?.pins || []) {
+      const net = part.pinNets?.[pin.number];
+      if (net && !ctx.isGround(net) && !ctx.isGround(pin.name) && (pin.electrical === POWER || ctx.isPower(pin.name))) out.add(net);
+    }
+    return [...out].sort();
+  }
+  /** The decoupling of a board, the farthest first: each supply pin of an IC with its nearest capacitor, and each capacitor
+   *  with its nearest supply pin. {supplies, limit, pins: [{part, pin, net, d?, cap?}], caps: [{part, pad, net, d?, to?, pin?}]}; no d: there is none on that net. */
+  function decoupling(project, doc, defs) {
+    const ctx = I().context(project, doc, defs), supplies = suppliesOf(ctx), pins = [], caps = [], first = (a, b) => (b.d ?? Infinity) - (a.d ?? Infinity) || 0;
+    for (const net of supplies) {
+      const found = decouplingOf(ctx, net, true);
+      for (const {part, pins: own} of found.ics) for (const pin of own) { const best = found.nearest(pin); pins.push({part, pin, net, ...(best && {d: best.d, cap: best.c.part})}); }
+      for (const {part, pad} of found.caps) {
+        let best = null;
+        for (const ic of found.ics) for (const pin of ic.pins) { const d = ctx.dist(pin.at, pad.at); if (!best || d < best.d) best = {d, to: ic.part, pin}; }
+        caps.push({part, pad, net, ...best});
+      }
+    }
+    return {supplies, limit: I().settingsFor(I().check("decap")).distance, pins: pins.sort(first), caps: caps.sort(first)};
   }
 
   // ---------------------------------------------------------------- differential pairs and crosstalk (si.js)
@@ -1200,5 +1229,5 @@ globalThis.WaffleInsightsPCB = (() => {
     return true;
   }
   install();
-  return Object.freeze({necksOf, install, releaseSI});
+  return Object.freeze({necksOf, decoupling, install, releaseSI});
 })();
