@@ -489,13 +489,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         ["OWNERPARTID", part], ...(mode ? [["OWNERPARTDISPLAYMODE", mode]] : []), ...fields.slice(1)
       ]);
 
-      const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
+      const kind = def.componentKind || (sym.netTie ? "netTie" : null);
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
         ...(def.description ? [["COMPONENTDESCRIPTION", String(def.description)]] : []),
         ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", modeCount],
         ["OWNERPARTID", -1], ["CURRENTPARTID", 1], ["SHOWHIDDENFIELDS", "F"], ["SHOWHIDDENPINS", "F"],
-        ...(kindCode ? [["COMPONENTKIND", kindCode]] : []),
+        ...AR.componentKindFields(kind),
         ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", ref]
       ]);
       counts.components++;
@@ -795,7 +795,6 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (!layerByte || !layerName) { report("Footprint graphics on unsupported layer (" + raw + ") omitted."); continue; }
         const keepOpts = {keepout: keep, keepoutRestrictions: s.keepoutRestrictions};
         if (s.kind === "text" || s.kind === "label") {
-          if (!s.text && s.kind === "text") continue;
           const wIdx = addWide(s.text || "");
           primitives.push(AR.textRecord(s, layerByte, wIdx, null, {}, AR.ticks, globalThis.WafflePCBText));
           counts.texts++;

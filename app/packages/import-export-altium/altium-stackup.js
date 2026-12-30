@@ -11,7 +11,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // `ruleLayers` for Altium per-layer rules (MIDLAYER1_MAXWIDTH, etc.).
 globalThis.WaffleAltiumStackup = (() => {
   const OZ = 0.035;
-  const TO_MM = {mm: 1, mil: 0.0254, in: 25.4, inch: 25.4, um: 0.001, "\u00b5m": 0.001, "\u03bcm": 0.001, oz: OZ};
+  const TO_MM = {mm: 1, mil: 0.0254, mils: 0.0254, in: 25.4, inch: 25.4, inches: 25.4, um: 0.001, "\u00b5m": 0.001, "\u03bcm": 0.001, oz: OZ};
   const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
   const isCopperType = t => t === "Signal" || t === "Plane";
   const keyAt = (i, n) => i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i;
@@ -69,9 +69,11 @@ globalThis.WaffleAltiumStackup = (() => {
     return fields;
   }
 
+  const decimalComma = s => String(s).trim().replace(/^([+-]?\d*),(\d)/, "$1.$2");
+
   function parseLengthMm(text) {
     if (text == null || text === "") return null;
-    const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mil|inch|in|um|\u00b5m|\u03bcm|oz)?\s*$/i.exec(String(text));
+    const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|inch(?:es)?|in|um|\u00b5m|\u03bcm|oz)?\s*$/i.exec(decimalComma(text));
     if (!m) return null;
     const val = Number(m[1]);
     if (!Number.isFinite(val) || val < 0) return null;
@@ -82,7 +84,7 @@ globalThis.WaffleAltiumStackup = (() => {
 
   function parseNumber(text, suffixRe) {
     if (text == null || text === "") return null;
-    const cleaned = suffixRe ? String(text).replace(suffixRe, "").trim() : String(text).trim();
+    const cleaned = decimalComma(suffixRe ? String(text).replace(suffixRe, "") : text);
     const n = Number(cleaned);
     return cleaned !== "" && Number.isFinite(n) ? n : null;
   }
@@ -132,11 +134,18 @@ globalThis.WaffleAltiumStackup = (() => {
   // polyimide between its copper layers alike, so its place in the stack (`between` copper) tells them apart.
   function mapLayerType(layer, warnings, between = false) {
     if (parseBool(layer.ISSTIFFENER)) return {type: "Stiffener"};
-    const typeId = (layer.TYPEID || "").toUpperCase();
-    if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return {...TYPE_GUIDS[typeId]};
-
     const name = layer.NAME || "";
     const dielType = layer.DIELTYPE;
+    const typeId = (layer.TYPEID || "").toUpperCase();
+    if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) {
+      const mapped = TYPE_GUIDS[typeId];
+      if (mapped.type === "Dielectric") {
+        if (/adhesive/i.test(name) || dielType === "5") return {type: "Adhesive"};
+        if (/coverlay/i.test(name)) return {type: "Coverlay"};
+      }
+      return {...mapped};
+    }
+
     const mat = layer.$LSM$MATERIAL || layer.DIELMATERIAL || "";
     const lid = Number(layer.LAYERID);
 
@@ -188,9 +197,9 @@ globalThis.WaffleAltiumStackup = (() => {
     if (hasDf(type)) {
       const df = parseNumber(raw.$LSM$LOSSTANGENT);
       if (df != null && df >= 0 && df <= 1) out.df = df;
-      const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY;
+      const freqRaw = raw.$LSM$FREQUENCY ?? raw.$LSM$DKFREQUENCY ?? raw["$LSM$MATERIAL.FREQUENCY"];
       if (freqRaw != null && freqRaw !== "") {
-        const fm = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(ghz|mhz|khz|hz)?\s*$/i.exec(String(freqRaw));
+        const fm = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(ghz|mhz|khz|hz)?\s*$/i.exec(decimalComma(freqRaw));
         if (fm) {
           const mul = fm[2] ? ({ghz:1, mhz:1e-3, khz:1e-6, hz:1e-9}[fm[2].toLowerCase()] || 1) : 1;
           const fg = Number(fm[1]) * mul;
@@ -204,7 +213,13 @@ globalThis.WaffleAltiumStackup = (() => {
       const rc = parseNumber(raw.$LSM$RESINCONTENT, /%$/);
       if (rc != null && rc >= 10 && rc <= 95) out.resinPct = round(rc, 2);
     }
+    if (type === "Plane") {
+      const pb = parseLengthMm(raw.PULLBACKDISTANCE ?? raw.$LSM$PULLBACKDISTANCE);
+      if (pb != null && pb >= 0 && pb < 100) out.pullback = pb;
+    }
     if (isCopperType(type)) {
+      const foil = String(raw.$LSM$PROCESS || "").trim();
+      if (foil) out.foil = foil.slice(0, 32);
       const hrRaw = raw.$LSM$HURAYRADIUS ?? raw.$LSM$SNOWBALLRADIUS;
       const hrMm = hrRaw != null ? parseLengthMm(hrRaw) : null;
       const rqRaw = raw.$LSM$ROUGHNESS ?? raw.$LSM$ROUGHNESSFACTOR ?? raw.COPPERROUGHNESS;
@@ -437,7 +452,9 @@ globalThis.WaffleAltiumStackup = (() => {
       const clearanceToPlane = parseLengthMm(tr.CLEARANCETOPLANE);
       const isDiff = parseBool(tr.DIFFERENTIAL) || profile.type === "diff" || profile.type === "cpw-diff";
 
-      const entry = {enabled: true, etch: 0};
+      const rawEtch = parseNumber(tr.ETCH);
+      const etch = rawEtch != null && rawEtch >= 0 && rawEtch <= 100 ? round(rawEtch, 4) : 0;
+      const entry = {enabled: true, etch};
       if (hasRef) entry.reference = [topRef, botRef];
       if (width != null && width > 0) entry.width = width;
       if (isDiff && gap != null && gap > 0) entry.gap = gap;
@@ -523,15 +540,19 @@ globalThis.WaffleAltiumStackup = (() => {
       const xs = points.map(q => q[0]), ys = points.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       const onRegion = ([x, y]) => x >= x0 - .1 && x <= x1 + .1 && y >= y0 - .1 && y <= y1 + .1;
       for (const key of keys) {
-        const parts = p[key].split(";"), [angle, r, fold, ax, ay, bx, by] = parts.map(v => v.trim() ? Number(v) : NaN);
-        const radius = round(mm(r), 4), at = (x, y) => [round(x0 + mm(x)), round(y1 - mm(y))], a = at(ax, ay), b = at(bx, by);
+        const parts = p[key].split(";");
+        const bendNum = v => { const s = decimalComma(v); return s ? Number(s) : NaN; };
+        const bendLen = v => /(?:mm|mils?|inch(?:es)?|in|um|\u00b5m|\u03bcm|oz)\s*$/i.test(v) ? (parseLengthMm(v) ?? NaN) : mm(bendNum(v));
+        const angle = bendNum(parts[0] ?? ""), fold = bendNum(parts[2] ?? "");
+        const radius = round(bendLen(parts[1] ?? ""), 4);
+        const at = (x, y) => [round(x0 + bendLen(x)), round(y1 - bendLen(y))], a = at(parts[3] ?? "", parts[4] ?? ""), b = at(parts[5] ?? "", parts[6] ?? "");
         if (parts.length !== 7 || !(Math.abs(angle) <= 180) || !(radius > 0 && radius <= 1000) || !onRegion(a) || !onRegion(b) || Math.hypot(a[0] - b[0], a[1] - b[1]) < .01) {
           unread.push("a bending line of region " + name + " (" + key + "=" + String(p[key]).slice(0, 80) + ")");
           continue;
         }
         if (!(Number.isInteger(fold) && fold >= 0 && fold <= 99)) unread.push("the fold index of " + key + " of region " + name + " (" + parts[2].trim().slice(0, 20) + ")");
         const n = bends.length + 1;
-        bends.push({id: "bend-" + n, name: "Bend " + n, a, b, angle, radius, width: 0, dynamic: false, order: fold});
+        bends.push({id: "bend-" + n, name: "Bend " + n, a, b, angle, radius, width: 0, dynamic: false, ...(fold > 0 ? {order: fold} : {})});
       }
     });
     // One region on the main stack is what a board without regions already means.
@@ -540,7 +561,12 @@ globalThis.WaffleAltiumStackup = (() => {
     let stackup;
     try {
       stackup = globalThis.WaffleStackup.normalize({...legacy, main: parsed.stackup.main, substacks: parsed.stackup.substacks, regions, bends,
-        layers: parsed.stackup.layers.map(l => ({...l, ...(l.key ? {planeNet: plane.get(l.key).planeNet, pullback: plane.get(l.key).pullback} : {})}))});
+        ...(parsed.stackup.drillPairs?.length && !legacy.drillPairs?.length ? {drillPairs: parsed.stackup.drillPairs} : {}),
+        layers: parsed.stackup.layers.map(l => {
+          if (!l.key) return l;
+          const oldL = plane.get(l.key), pb = oldL?.pullback ?? l.pullback;
+          return {...l, ...(oldL?.planeNet != null ? {planeNet: oldL.planeNet} : {}), ...(pb != null ? {pullback: pb} : {})};
+        })});
     } catch (error) { return fail(error.message.replace(/\.$/, "")); }
     const rowsOf = layerRows(fields).filter(l => !isNonStackupLayer(l)), quotedNames = list => list.map(l => quoted(l.NAME)).join(", ");
     const context = rowsOf.filter(l => members.some(s => !["", "0", "1"].includes(contextOf(l, id(s.ID)))));
