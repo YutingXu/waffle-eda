@@ -405,10 +405,12 @@ async function main() {
     await settle("the board's first edit after a sheet was added");
 
     // The refill stops when its board is left, and starts again when the board is back, with no edit between.
-    const asked = requests;
+    holdResult = true; // (it cannot end before its board is left)
     move(11.3);
-    await until(() => requests > asked, "the refill is under way");
+    await until(() => held, "the refill is under way");
     host.show(sheet);
+    holdResult = false;
+    held(); held = null;
     await until(() => !P.live.busy, "the refill stops when its board is left");
     assert.ok(P.stale(board,defs,{project}).length, "and leaves the board stale");
     host.show(board);
