@@ -212,24 +212,11 @@ globalThis.WaffleAgentView = (() => {
       return null;
     }
   }
-  /** One entry per call. A local agent reports a call twice, on its own output and over MCP, and both are kept. */
-  function calls(reads) {
-    const out = [], open = new Map();
-    for (const r of reads || []) {
-      const name = String(r.tool || "").replace(/^mcp__[a-z0-9-]+__/i, ""), waiting = open.get(name) || [];
-      const pair = !r.id && r.detail ? waiting.shift() : null, args = parse(r.detail);
-      if (pair) {
-        pair.args = args || pair.args;
-        if (r.state === "failed" || pair.state === "failed") pair.state = "failed";
-        else if (r.state === "running" || pair.state === "running") pair.state = "running";
-        continue;
-      }
-      const call = {name, args: args && !Array.isArray(args) ? args : {}, state: r.state || "done", rows: r.rows, fields: r.fields, result: r.id && r.state !== "running" ? r.detail : ""};
-      out.push(call);
-      if (r.id) { waiting.push(call); open.set(name, waiting); }
-    }
-    return out;
-  }
+  /** The calls of a turn, with what each was asked and what it returned. */
+  const calls = reads => (reads || []).map(r => {
+    const args = parse(r.args);
+    return {name: String(r.tool || ""), args: args && !Array.isArray(args) ? args : {}, state: r.state || "done", rows: r.rows, fields: r.fields, result: r.detail || ""};
+  });
   const refOf = (project, id) => {
     for (const d of project?.documents || []) { const hit = d.items?.find(i => i.id === id); if (hit) return hit.ref || hit.net || hit.name || hit.text; }
     return id;
@@ -377,9 +364,10 @@ globalThis.WaffleAgentView = (() => {
     d.dataset.plain = "";
     return d;
   }
+  /** Whether its changes only apply together. */
+  const isWhole = proposal => !!proposal.editor_source || (proposal.ops || []).some(op => op.op !== "set" || op.path?.[0] === "points");
   function changeRows(turn, about, {pending, act, onChange}) {
-    const ops = turn.result.proposal.ops || [], box = K.el("div", "agent-change-list");
-    const whole = !!turn.result.proposal.editor_source || ops.some(op => op.op !== "set" || op.path?.[0] === "points");
+    const ops = turn.result.proposal.ops || [], box = K.el("div", "agent-change-list"), whole = isWhole(turn.result.proposal);
     for (const group of about.groups) {
       if (about.groups.length > 1) box.append(K.el("p", "agent-change-doc", group.name));
       for (const r of group.rows) {
@@ -415,7 +403,7 @@ globalThis.WaffleAgentView = (() => {
       done.append(slot, fold(about.title, changeRows(turn, about, {act})));
       if (turn.proposal === "stale") slot.append(K.notice({tone: "warning", title: "Out of date.",
         text: turn.proposalError ?? "The design or permission changed after this suggestion.", actions: [K.button("Ask again", {size: "sm", run: () => act.again(turn)})]}));
-      else if (turn.proposal === "applied") U.receipt(slot, {count: turn.applied, revision: turn.appliedRevision}, () => act.undone(turn));
+      else if (turn.proposal === "applied") U.receipt(slot, {count: turn.applied, revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
       else slot.append(K.notice({text: "Undone."}));
       return done;
     }
@@ -429,23 +417,32 @@ globalThis.WaffleAgentView = (() => {
       block.querySelector(".ui-section-title").textContent = title();
       count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
       apply.textContent = !on ? "Apply" : "Apply " + (on === 1 ? "change" : plural(on, "change"));
-      apply.disabled = !on || !!turn.applying;
+      apply.disabled = review.disabled = !on || !!turn.applying;
     };
     const preview = K.button(turn.ghostHidden || act.covered() ? "Show on canvas" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});
     preview.classList.add("agent-change-preview");
     state.append(count, preview);
-    foot.append(K.button("Review…", {variant: "quiet", run: () => act.review(turn)}), apply);
+    const review = K.button("Review…", {variant: "quiet", run: () => act.review(turn)});
+    foot.append(review, apply);
     block.append(state, changeRows(turn, about, {pending, act, onChange: sync}), foot);
     sync();
     return block;
   }
 
-  // ------------------------------------------------------------------ a question that got no answer
+  // ------------------------------------------------------------------ a question that waits, or got no answer
+  /** A question that is asked when the answer before it ends. */
+  function queued(text, onRemove) {
+    const box = K.el("section", "ui-exchange agent-queued"), line = K.statusLine("Asked when this answer ends.");
+    line.classList.add("agent-progress");
+    line.append(K.iconButton("close", "Remove this question", {size: "sm", run: onRemove}));
+    box.append(question(text), line);
+    return box;
+  }
   const agentName = label => String(label || "The agent").replace(/ \(Local\)$/, "");
   const FAILURES = {
     permission_denied: {title: "This project or tool is not allowed.", text: "Check Access.", tone: "danger", action: "access"},
     stale_source: {title: "The selection, project or permission changed while asking.", text: "Nothing from this request was kept.", tone: "warning", action: "retry"},
-    cancelled: {title: "Stopped.", text: "The provider's answer, if it arrives, is discarded.", tone: undefined, action: "retry"},
+    cancelled: {title: "Stopped.", text: turn => turn.result?.text ? "The answer so far is kept." : turn.kind === "local" ? "" : "The provider's answer, if it arrives, is discarded.", tone: undefined, action: "retry"},
     credential_missing: {title: "No key is saved for this provider.", text: "Add one in Access.", tone: "danger", action: null},
     credential_unavailable: {title: "The system keychain is unavailable.", text: "Add the key again or check the keychain.", tone: "danger", action: null},
     invalid_provider_result: {title: "The provider's reply could not be used.", text: "", tone: "danger", action: null},
@@ -462,7 +459,7 @@ globalThis.WaffleAgentView = (() => {
     if (turn.code === "auth_required" && turn.loginCmd) actions.push(K.button("Copy sign-in command", {size: "sm", run: () => copy(turn.loginCmd)}));
     if (info.action === "retry") actions.push(K.button("Ask again", {size: "sm", variant: actions.length ? "quiet" : "secondary", run: () => again(turn)}));
     else if (info.action === "access") actions.push(K.button("Access", {size: "sm", run: access}));
-    const text = K.el("span", null, info.text), detail = turn.errorDetail && turn.errorDetail !== info.text ? K.el("span", "ui-notice-code", turn.errorDetail) : null;
+    const text = K.el("span", null, typeof info.text === "function" ? info.text(turn) : info.text), detail = turn.errorDetail && turn.errorDetail !== info.text ? K.el("span", "ui-notice-code", turn.errorDetail) : null;
     if (detail) text.append(detail);
     return K.notice({tone: info.tone, title: typeof info.title === "function" ? info.title(agentName(turn.providerLabel)) : info.title, text, actions});
   }
@@ -562,6 +559,7 @@ globalThis.WaffleAgentView = (() => {
     stopButton.hidden = true;
     const foot = K.el("div", "ui-composer-foot", null, d), end = K.el("div", "ui-composer-end", null, d);
     const context = K.el("div", "ui-composer-note", null, d), status = K.el("span", "ui-composer-status", null, d), shares = K.el("span", "agent-shares", null, d);
+    status.dataset.tone = "warning";
     status.setAttribute("role", "status");
     context.append(status, shares);
     end.append(providerPick.b, askButton, stopButton);
@@ -598,11 +596,10 @@ globalThis.WaffleAgentView = (() => {
   // ------------------------------------------------------------------ mentions
   const GROUP = {part: "Parts", net: "Nets", sheet: "Sheets", datasheet: "Datasheets", finding: "Open problems", query: "Design queries"};
   const ICON = {part: "chip", net: "netlabel", sheet: "schematic", datasheet: "book", finding: "checklist", query: "search"};
-  // A problem reads as its sentence, with the word of its severity; several of one kind are one entry.
-  function problem(item) {
-    const f = item.finding || {}, same = v => (v.key || v.id || v.check) === f.key;
-    const text = f.text || (G.WaffleChecks?.violations?.({docs: [f.documentId]}) || []).find(same)?.text, grade = G.WaffleFindings.SEVERITY[f.severity];
-    return {name: text || item.label, mark: grade && G.WaffleMessages.mark(f.severity), detail: [grade?.word, item.more ? "and " + item.more + " more" : ""].filter(Boolean).join(" ")};
+  // A problem reads as its sentence, with the word of its severity.
+  function problem({finding: f = {}, label}) {
+    const grade = G.WaffleFindings.SEVERITY[f.severity];
+    return {name: f.text || label, mark: grade && G.WaffleMessages.mark(f.severity), detail: grade?.word || ""};
   }
   function mentionRows(menu, items, active, {doc, onPick}) {
     let last = null;
@@ -631,5 +628,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({question, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

@@ -152,6 +152,12 @@ globalThis.WaffleChecks = (() => {
   }
   // f.merge: one finding per object for the questions DRC, DFM and the insights share (Problems, MCP check).
   // Waived findings (meta.waived) are left out unless f.waived or f.source asks for them; f.waived "only": those alone.
+  /** A finding as another surface is told it. `source` names the engine whose own record `v` is; without it `v` is a finding. */
+  function brief(v, {source, doc = v.doc, unit} = {}) {
+    const f = source && F.engine(source)?.finding(v, doc) || v;
+    return {key: f.key, kind: f.source, severity: f.severity, title: F.title(f.check), text: F.text(f, unit), objects: f.objects,
+      documentId: doc, at: (f.at.find(p => p.doc === doc) || f.at[0])?.point || null};
+  }
   function violations(f = {}) {
     let out = [];
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
@@ -988,7 +994,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, brief, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

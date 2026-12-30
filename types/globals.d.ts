@@ -700,6 +700,7 @@ declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packag
 declare var WaffleAgentArtifact: WaffleGen<"WaffleAgentArtifact">; // app/packages/ai-assistant/agent-artifact.js
 declare var WaffleAgentBridge: WaffleGen<"WaffleAgentBridge">; // app/packages/ai-assistant/agent-mcp-bridge.js
 declare var WaffleAgentBrief: WaffleGen<"WaffleAgentBrief">; // app/packages/ai-assistant/agent-brief.js
+declare var WaffleAgentChange: WaffleGen<"WaffleAgentChange">; // app/packages/ai-assistant/agent-change.js
 declare var WaffleAgentOverlay: WaffleGen<"WaffleAgentOverlay">; // app/packages/ai-assistant/agent-overlay.js
 declare var WaffleAgentSnip: WaffleGen<"WaffleAgentSnip">; // app/packages/ai-assistant/agent-snip.js
 declare var WaffleAgentStore: WaffleGen<"WaffleAgentStore">; // app/packages/ai-assistant/agent-store.js

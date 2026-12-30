@@ -100,9 +100,8 @@ Safety
 
   // ------------------------------------------------------------------ the record and the question
   function entryOf(turn, find) {
-    const answered = turn.status === "answered";
-    return known({question: turn.prompt, answer: answered ? turn.result?.text : null,
-      no_answer: answered ? null : turn.code === "cancelled" ? "stopped by the user" : turn.code || "failed",
+    const answer = turn.result?.text, ended = turn.status === "answered" ? null : turn.code === "cancelled" ? "stopped by the user" : turn.code || "failed";
+    return known({question: turn.prompt, answer, [answer ? "unfinished" : "no_answer"]: ended,
       widgets: (turn.artifacts || []).map(a => a.title), suggested: changeOf(turn, find)});
   }
   const few = rows => rows?.length > 7 ? [...rows.slice(0, 6), rows.length - 6 + " more"] : rows;
@@ -127,7 +126,7 @@ Safety
 
   function attached(a) {
     if (a.kind === "snip") return known({region: a.label || a.token, bounds: a.bounds, parts: a.parts?.slice(0, 40), nets: a.nets?.slice(0, 40), document_id: a.docId});
-    if (a.kind === "finding") return known({problem: a.finding?.title || a.label, text: a.finding?.text, severity: a.finding?.severity, at: a.finding?.at, document_id: a.docId});
+    if (a.kind === "finding") return known({problem: a.finding?.title || a.label, mention: a.token, text: a.finding?.text, severity: a.finding?.severity, at: a.finding?.at, document_id: a.docId});
     return known({[a.kind || "object"]: a.token, about: a.summary || a.detail, net: a.net, item_id: a.itemId, datasheet_id: a.datasheetId, page: a.page, document_id: a.docId});
   }
   const selected = i => known({name: i.ref || i.net, kind: i.kind, value: i.value, layer: i.layer, item_id: i.id});

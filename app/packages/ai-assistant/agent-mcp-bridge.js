@@ -134,9 +134,10 @@ globalThis.WaffleAgentBridge = (() => {
   // ------------------------------------------------------------------ @mention & #query context extraction
   const MENTION_RE = /(^|[^\w@])@([a-zA-Z0-9_.:/-]{1,80})/g;
 
+  // The key of a finding names its check and, at its end, the objects: a long one keeps both.
   function findingToken(finding, fallback = "finding") {
-    const code = finding?.key || finding?.id || finding?.title || fallback;
-    return "@finding:" + String(code).replace(/\s+/g, "_").slice(0, 48);
+    const code = String(finding?.key || finding?.id || finding?.title || fallback).replace(/[^\w.:/-]+/g, "_");
+    return "@finding:" + (code.length > 71 ? code.slice(0, 50) + "-" + code.slice(-20) : code);
   }
 
   function datasheetList(project) {
@@ -213,7 +214,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (!match(token.slice(1), f.title, f.text, f.severity, "finding")) continue;
       out.push({
         kind: "finding", token, label: f.title || token.slice("@finding:".length),
-        detail: [f.severity, f.text].filter(Boolean).join(" · "),
+        detail: [f.severity, f.text].filter(Boolean).join(" · "), summary: f.text,
         icon: "bolt", docId: f.documentId ?? doc?.id ?? null, finding: f
       });
     }

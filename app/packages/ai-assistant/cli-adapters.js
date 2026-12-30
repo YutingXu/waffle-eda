@@ -261,7 +261,7 @@ globalThis.WaffleCLIAdapters = (() => {
     if (/(?:not (?:logged|signed) in|please (?:log|sign) ?in|(?:log|sign) ?in again|run \/login|auth login|authentication[ _](?:required|failed)|failed to authenticate|unauthorized|invalid (?:api key|authentication)|expired token|token (?:has )?(?:expired|been revoked|revoked)|(?:login|session)(?: has)? (?:expired|reached its time limit)|\b401\b|login required)/i.test(s)) {
       return "auth_required";
     }
-    if (/(?:rate limit|too many requests|quota exceeded|\b429\b|overloaded)/i.test(s)) {
+    if (/(?:rate limit|usage limit|too many requests|quota exceeded|\b429\b|overloaded)/i.test(s)) {
       return "rate_limited";
     }
     if (/(?:changed on disk|moved or changed target|not configured)/i.test(s)) {
@@ -270,10 +270,27 @@ globalThis.WaffleCLIAdapters = (() => {
     return null;
   }
 
+  /** Notes a tool call in a turn. A local agent reports a call twice, on its own output (from "cli", with an id) and over
+   *  MCP (from "mcp"), in either order: the second report joins the first, so a call is stored once. */
+  function noteCall(reads, from, {id, name, input}) {
+    const tool = String(name || "").replace(/^mcp__[a-z0-9-]+__/i, ""), args = JSON.stringify(input || {}, null, 2);
+    const waiting = reads.filter(r => r.tool === tool && r.from && r.from !== from), had = waiting.find(r => r.args === args) || waiting[0];
+    if (had) { had.from = null; if (id) had.id = id; if (input && args !== "{}") had.args = args; return had; }
+    const call = {...(id ? {id} : {}), tool, from, state: "running", summary: "running", args};
+    reads.push(call);
+    return call;
+  }
+  /** How a noted call ended: refused on either side is refused. */
+  function endCall(call, failed, result) {
+    call.state = call.summary = failed || call.state === "failed" ? "failed" : "done";
+    if (result) call.detail = String(result).slice(0, 1024);
+  }
+
   function detectStderrIssue(text) {
     const code = classifyMessage(text);
     if (!code) return null;
-    const line = String(text || "").split(/\r?\n/).map(s => s.trim()).find(Boolean) || "";
+    // The line that says it, not a warning that a CLI printed before it.
+    const lines = String(text).split(/\r?\n/).map(s => s.trim()).filter(Boolean), line = lines.find(classifyMessage) || lines[0];
     return {code, message: line.slice(0, 240)};
   }
 
@@ -320,6 +337,6 @@ globalThis.WaffleCLIAdapters = (() => {
   return Object.freeze({
     list, get, candidatePaths, composePrompt, buildTurnSpec,
     buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
-    parseLine, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
+    parseLine, noteCall, endCall, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
   });
 })();

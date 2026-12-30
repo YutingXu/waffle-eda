@@ -213,17 +213,26 @@ globalThis.WaffleIntelUI = (() => {
     return G.WaffleNavCommon.actionMenu(K.iconButton("chevron", label, {size:"sm"}),
       commands.map(c => c === "-" ? c : {enabled:true, ...c}));
   }
-  // After an apply: one quiet receipt in the surface with Undo, then "Undone".
-  function receipt(slot, {count, what = "change", revision = host()?.revision?.()}, onUndo) {
-    const h = host(), session = G.WaffleProjectSession.hold(h);
-    const current = () => session()?.id === h.activeProjectId();
+  const authored = (h = host()) => h?.authoredRevision?.() ?? h?.revision?.();
+  // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. Undone, here or in the
+  // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply.
+  function receipt(slot, {count, what = "change", revision = authored()}, onUndo) {
+    const h = host(), session = G.WaffleProjectSession.hold(h), last = () => session()?.id === h.activeProjectId() && authored(h) === revision;
     const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
-    const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
-      if (!current() || h.revision() !== revision) { h.info("Other edits followed. Use Edit › Undo to step back."); return; }
-      await h.act("undo");
-      if (!current() || h.revision() === revision) return;
+    const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + " Other edits followed: step back with Edit › Undo."}));
+    if (!last()) { followed(); return; }
+    let pressed = false;
+    const off = h.onEdit(edit => {
+      if (last()) return;
+      off();
+      if (!slot.isConnected) return;
+      if (!pressed && edit?.source !== "undo") { followed(); return; }
       slot.replaceChildren(K.notice({text:"Undone."}));
-      onUndo?.();
+      onUndo?.(pressed);
+    });
+    const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
+      pressed = true;
+      try { await h.act("undo"); } finally { pressed = false; }
     }});
     slot.replaceChildren(K.notice({tone:"success", text, actions:[undo], live:true}));
   }
@@ -392,6 +401,6 @@ globalThis.WaffleIntelUI = (() => {
   }
 
   async function install(feature) { await kit(); sync(feature); }
-  return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, applyOps, changeRows,
+  return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, authored, applyOps, changeRows,
     queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, opDiff, describe, quantity, more});
 })();

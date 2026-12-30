@@ -122,7 +122,8 @@ function cases(page) {
       await openAsk("access");
       const row = ask.locator(".ui-row", {hasText:"Hosted provider"});
       await row.getByText("Key in keychain").waitFor();
-      await button(row, "Forget").click();
+      await row.getByRole("button").last().click();
+      await page.getByRole("menuitem", {name:"Forget key…", exact:true}).click();
       await button(modal("Forget this key?"), "Forget").waitFor();
     }, async finish() {
       await page.evaluate(async () => {
@@ -131,6 +132,18 @@ function cases(page) {
         delete globalThis.geometryLentHost;
         await WaffleExtensions.uninstall("waffle.hosted-ai-example");
       });
+    }},
+    {name:"Turn on Write mode of the agent", async open() {
+      await openAsk("ask");
+      await page.evaluate(() => { void WaffleAskUI.setTrustMode("write"); });
+      await button(modal("Enable Write mode?"), "Enable Write").waitFor();
+    }},
+    {name:"Delete an agent thread that has questions", async open() {
+      await openAsk("ask");
+      await page.evaluate(() => { WaffleAskUI.turns.push({prompt:"Question", status:"failed", code:"cancelled", reads:[], artifacts:[]}); return WaffleAskUI.refresh(); });
+      await button(ask, "More").click();
+      await page.getByRole("menuitem", {name:"Delete thread…", exact:true}).click();
+      await button(modal("Delete this thread?"), "Delete").waitFor();
     }},
     {name:"Import a portable macro record", async open() {
       await openMacros();

@@ -204,7 +204,7 @@ globalThis.WaffleAgentSnip = (() => {
       parent.append(banner);
     }
 
-    let startPt = null, dragging = false, tapFirst = null, done = false;
+    let startPt = null, stopDrag = null, tapFirst = null, done = false;
     const rel = ev => {
       const r = canvas.getBoundingClientRect();
       return [
@@ -244,6 +244,7 @@ globalThis.WaffleAgentSnip = (() => {
       if (done) return;
       done = true;
       if (activeCancel === stopFn) activeCancel = null;
+      stopDrag?.();
       offLeft?.();
       d.removeEventListener("keydown", onKey, true);
       win.removeEventListener?.("blur", onBlur);
@@ -280,17 +281,14 @@ globalThis.WaffleAgentSnip = (() => {
         if (rect.w >= MIN_DRAG_PX && rect.h >= MIN_DRAG_PX) { finishRect(rect); return; }
       }
       startPt = pt;
-      dragging = true;
-      try { shield.setPointerCapture?.(ev.pointerId); } catch { /* silent: probe */ }
       paintBox(pt, pt);
+      stopDrag = G.WafflePointerDrag.follow(shield, ev, {move: e => paintBox(startPt, rel(e)), end: released});
     });
-    shield.addEventListener("pointermove", ev => {
-      if (!dragging || !startPt) return;
-      paintBox(startPt, rel(ev));
-    });
-    shield.addEventListener("pointerup", ev => {
-      if (!dragging || !startPt) return;
-      dragging = false;
+    // A press that ends without a release (cancelled, or the pointer lost) ends the snip.
+    function released(ev) {
+      stopDrag = null;
+      if (done) return;
+      if (ev?.type !== "pointerup") { cleanup(true); return; }
       const pt = rel(ev);
       const rect = paintBox(startPt, pt);
       if (rect.w >= MIN_DRAG_PX && rect.h >= MIN_DRAG_PX) {
@@ -306,8 +304,7 @@ globalThis.WaffleAgentSnip = (() => {
         boxEl.hidden = true;
         startPt = null;
       }
-    });
-    shield.addEventListener("pointercancel", () => cleanup(true));
+    }
 
     return stopFn;
   }

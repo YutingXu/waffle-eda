@@ -297,6 +297,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(extracted.map(m => [m.kind, m.resolved]), [
       ["part", true], ["net", true], ["sheet", true], ["finding", true], ["unresolved", false]
     ], "extractMentions resolves part #40, net, sheet, and finding beyond the 32-item UI cap");
+
+    // Problems of one check are told apart, however long their keys are, and each brings its sentence.
+    const many = ["a".repeat(60) + ":00000001", "a".repeat(60) + ":00000002", "layout.clearance:3"].map((key, i) => ({key, severity: "error", title: "Clearance", text: "Gap " + i, documentId: "doc-pcb-1"}));
+    const told = Bridge.mentionCandidates("finding", {project, doc: project.documents[0], findings: many});
+    assert.equal(new Set(told.map(x => x.token)).size, 3);
+    assert.deepEqual(Bridge.extractMentions(told.map(x => x.token).join(" "), {project, doc: project.documents[0], findings: many}).map(m => [m.resolved, m.summary]),
+      many.map(f => [true, f.text]));
   }
 
   // ---- 5. Overlay: prototype pollution block, Waffle.itemPoints/bounds, polygons, screen-space tags, NaN safety
@@ -584,6 +591,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(Adapters.detectStderrIssue("Error: Not logged in. Run claude login")?.code, "auth_required");
     assert.equal(Adapters.detectStderrIssue("HTTP 429 Too Many Requests")?.code, "rate_limited");
     assert.equal(Adapters.classifyMessage("The pinned CLI binary changed on disk."), "binary_drift");
+    assert.equal(Adapters.classifyMessage("Please run /login"), "auth_required");
+    assert.equal(Adapters.classifyMessage("Part R401 was not found, nor R429."), null, "a designator is not a status code");
+    assert.deepEqual(Adapters.detectStderrIssue("Warning: old config\nError: 401 Unauthorized"), {code: "auth_required", message: "Error: 401 Unauthorized"});
+
+    // A local agent reports a call on its output and over MCP, in either order: it is stored once, with what it was asked and what it returned.
+    const reads = [], cli = (id, ref) => Adapters.noteCall(reads, "cli", {id, name: "mcp__waffle-eda__inspect_component", input: {ref}}), mcp = ref => Adapters.noteCall(reads, "mcp", {name: "inspect_component", input: {ref}});
+    const [one, two] = [cli("u1", "C1"), cli("u2", "C2")];
+    assert.equal(mcp("C2"), two);
+    assert.equal(mcp("C1"), one);
+    assert.equal(cli("u3", "C1"), mcp("C1"));
+    assert.equal(mcp("C4"), cli("u4", "C4"));
+    Adapters.endCall(two, true);
+    Adapters.endCall(two, false, "refused");
+    Adapters.endCall(one, false, "10 nF");
+    assert.deepEqual(reads.map(r => [r.id, r.tool, r.state, JSON.parse(r.args).ref, r.detail]), [["u1", "inspect_component", "done", "C1", "10 nF"], ["u2", "inspect_component", "failed", "C2", "refused"],
+      ["u3", "inspect_component", "running", "C1", undefined], ["u4", "inspect_component", "running", "C4", undefined]]);
     assert.equal(Bridge.findingToken({id: "f-42", title: "Clearance"}), "@finding:f-42");
     const snip = JSON.parse(Adapters.mcpSnippet({platform: "macos", mcpServerPath: "/opt/waffle/mcp/server.py"}));
     assert.equal(snip.mcpServers.waffle.command, "python3");
@@ -619,6 +642,8 @@ require("../support/async-suite.cjs")(async () => {
     // A question that is running is not part of it, and one without an answer says why.
     assert.equal(Brief.record([{prompt: "Now", status: "working"}], project), "");
     assert.deepEqual(line(Brief.record([{prompt: "Stop", status: "failed", code: "cancelled"}], project)), [{question: "Stop", no_answer: "stopped by the user"}]);
+    assert.deepEqual(line(Brief.record([Store.hydrateTurn(Store.serializeTurn({prompt: "Stop", status: "failed", code: "cancelled", result: {text: "R1 is"}}))], project)),
+      [{question: "Stop", answer: "R1 is", unfinished: "stopped by the user"}]);
     // The newest whole, older ones shortened, the oldest left out and counted.
     const many = Array.from({length: 90}, (_, i) => turn("Q" + i + " " + "q".repeat(700), "A" + i + " " + "a".repeat(3000))), told = Brief.record(many, project), rows = line(told);
     assert.ok(told.length < Brief.MAX_RECORD + 300 && rows.length > 10);

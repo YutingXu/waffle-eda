@@ -150,8 +150,23 @@ async function walk(browser, profile, shots) {
       });
     });
     await dialog.getByRole("button", {name:"Apply change"}).click();
-    await page.locator(".panel-ask .ui-notice", {hasText:"applied as one step"}).getByRole("button", {name:"Undo"}).click();
-    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit", "suggestion Undo preserves the later edit");
+    const followed = page.locator(".panel-ask .ui-notice", {hasText:"applied as one step. Other edits followed: step back with Edit › Undo."});
+    await followed.waitFor();
+    assert.equal(await followed.getByRole("button").count(), 0, "a receipt has no Undo once another edit followed");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit");
+    await page.evaluate(async () => { await WaffleNavHost.act("undo"); await WaffleNavHost.act("undo"); });
+    assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).value, part.id), part.value);
+
+    // A suggestion that arrives once the panel is closed stays off the canvas until the panel is open again.
+    const preview = () => page.evaluate(() => [WaffleAskUI.turns.at(-1).proposal, !!WaffleAgentOverlay.state().preview]);
+    await page.evaluate(id => WaffleNavHost.select([id]), part.id);
+    await input.fill("Rename with tolerance, once closed.");
+    await input.press("Enter");
+    await page.evaluate(() => WaffleAskUI.close());
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status === "answered");
+    assert.deepEqual(await preview(), ["pending", false]);
+    await page.evaluate(() => WaffleAskUI.open());
+    assert.deepEqual(await preview(), ["pending", true]);
 
     // Out of date: the selection changes while the provider works.
     await input.fill("Hold this one too.");
@@ -204,9 +219,17 @@ function agentHost(edits) {
   const listeners = new Set(), replies = new Map(), emit = event => { for (const fn of listeners) fn(event); };
   const say = (turnId, ...rows) => emit({type:"stdout", turnId, text:rows.map(row => JSON.stringify(row) + "\n").join("")});
   const piece = text => ({type:"stream_event", event:{type:"content_block_delta", delta:{type:"text_delta", text}}}), block = text => ({type:"assistant", message:{content:[{type:"text", text}]}});
+  const end = turnId => {
+    say(turnId, block("Done."));
+    emit({type:"exit", turnId, code:0, signal:null});
+  };
   const play = async (turnId, input) => {
     const asked = input.split("\nThe user's question:\n").at(-1);
+    globalThis.agentAsked = [...(globalThis.agentAsked ?? []), asked];
+    globalThis.agentFound = WaffleAskUI.turns.at(-2)?.proposal;
+    globalThis.endAgentTurn = () => end(turnId);
     await new Promise(r => setTimeout(r, 0));
+    if (asked.includes("Half")) say(turnId, piece("The first half"));
     if (asked.startsWith("Hold")) return;
     if (asked.startsWith("Login")) {
       const said = "Failed to authenticate: this login reached its time limit";
@@ -218,12 +241,13 @@ function agentHost(edits) {
         end:text => { say(turnId, {type:"result", result:text}); emit({type:"exit", turnId, code:0, signal:null}); }};
       return;
     }
+    // Like a real one, it tells of each call on its own output too.
     for (const [n, args] of (asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
+      say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__propose_edit", input:args}]}});
       replies.set("r" + n, done);
       emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"propose_edit", arguments:args}}});
     });
-    emit({type:"stdout", turnId, text:JSON.stringify({type:"assistant", message:{content:[{type:"text", text:"Done."}]}}) + "\n"});
-    emit({type:"exit", turnId, code:0, signal:null});
+    end(turnId);
   };
   const tool = {path:"/bin/claude", resolvedPath:"/bin/claude", sha256:"0".repeat(64)};
   globalThis.WaffleHost = Object.assign(globalThis.WaffleHost ?? {}, {agentAvailable:true, agentList:async () => ({platform:"macos", tools:{"claude-code":tool}}),
@@ -248,6 +272,7 @@ async function agentWalk(browser, profile, shots) {
     const view = page.locator('[data-tool-surface="agent"]'), input = view.locator("textarea"), change = view.locator(".agent-change"), bar = page.locator(".agent-preview-bar");
     const words = async at => (await at.textContent()).replaceAll("\u00a0", " "); // a value and its unit have a no-break space
     const status = () => page.evaluate(() => WaffleAskUI.turns.at(-1)?.status), focused = () => words(page.locator("*:focus"));
+    const told = spec => spec.stdinText.split("\n").filter(l => l.startsWith('{"question"')).map(l => JSON.parse(l));
     const primaries = () => view.locator("[data-variant=primary]").allTextContents();
 
     // Every place that names the changes names the chosen ones, and what was applied.
@@ -284,12 +309,158 @@ async function agentWalk(browser, profile, shots) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
     assert.equal(await focused(), some);
+    assert.equal(await page.evaluate(() => WaffleAskUI.turns.at(-1).reads.length), edits.length, "each call is stored once");
+
+    // Review shows and applies the ticked changes, and leaves the ticks as they were. Undone in the editor, the receipt says so.
+    const values = () => page.evaluate(edits => edits.map(e => {
+      const item = WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === (e.item_id ?? e.component_id));
+      return item[e.field];
+    }), edits);
+    const before = await values(), last = change.last(), review = page.locator("dialog[open].intel-review-dialog");
+    await input.fill("Change them again.");
+    await input.press("Enter");
+    await last.getByRole("button", {name:"Apply 5 changes"}).waitFor();
+    const boxes = last.locator(".agent-change-row input");
+    for (let i = 0; i < 5; i++) await boxes.nth(i).uncheck();
+    assert.ok(await last.getByRole("button", {name:"Review…"}).isDisabled());
+    await boxes.nth(1).check();
+    await boxes.nth(4).check();
+    await last.getByRole("button", {name:"Review…"}).click();
+    await review.waitFor();
+    assert.equal(await review.getByRole("listitem").count(), 2);
+    await review.getByRole("button", {name:"Cancel"}).click();
+    assert.deepEqual(await boxes.evaluateAll(all => all.map(b => b.checked)), [false, true, false, false, true]);
+    await last.getByRole("button", {name:"Review…"}).click();
+    await review.getByRole("button", {name:"Apply 2 changes"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    // (The rows are grouped by document, so the ticked ones are the first track and the part of the sheet.)
+    const chosen = await page.evaluate(() => [...WaffleAskUI.turns.at(-1).enabledOps].sort());
+    assert.equal(chosen.length, 2);
+    assert.deepEqual((await values()).map((v, i) => v !== before[i]), before.map((_, i) => chosen.includes(i)));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
+    assert.deepEqual(await values(), before);
+
+    // A question that is asked while the agent works waits in sight, and is asked when the answer has ended.
+    const half = () => view.locator(".ui-exchange:last-child", {hasText:"The first half"}).waitFor();
+    const waits = view.locator(".agent-queued"), asked = () => page.evaluate(() => agentAsked.length);
+    await input.fill("Hold it, Half way.");
+    await input.press("Enter");
+    await view.getByText("The first half").waitFor();
+    await input.fill("Not this one.");
+    await input.press("Enter");
+    await input.fill("Hold the next one.");
+    await input.press("Enter");
+    assert.deepEqual([await waits.count(), await input.inputValue()], [2, ""]);
+    await waits.first().getByRole("button", {name:"Remove this question"}).click();
+    await shot(page, "15-waits");
+    const count = await asked();
+    await page.evaluate(() => endAgentTurn());
+    await page.waitForFunction(n => agentAsked.length === n + 1, count);
+    assert.deepEqual([await page.evaluate(() => agentAsked.at(-1)), told(await page.evaluate(() => agentSpec)).at(-1)],
+      ["Hold the next one.", {question:"Hold it, Half way.", answer:"Done."}], "with the answer before it in its record");
+    assert.deepEqual([await waits.count(), await status(), await page.evaluate(() => WaffleAskUI.turns.at(-2).status)], [0, "working", "answered"]);
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board and this thread, Review mode/);
+    // Escape stops the agent, says so, keeps what it wrote and gives back what waited.
+    await input.press("Escape");
+    await input.fill("Hold, Half again.");
+    await input.press("Enter");
+    await half();
+    await input.fill("What about R1?");
+    await input.press("Enter");
+    await input.press("Escape");
+    const stopped = view.locator(".ui-exchange").last();
+    assert.equal(await status(), "failed");
+    assert.match(await stopped.textContent(), /The first half.*Stopped\. *The answer so far is kept\./s);
+    assert.deepEqual([await waits.count(), await input.inputValue()], [0, "What about R1?"]);
+    await shot(page, "16-stopped");
+
+    // Closed, the panel takes its preview off the canvas. Open again, it goes on where it was.
+    await input.fill("Change them once more.");
+    await input.press("Enter");
+    await last.getByRole("button", {name:"Apply 5 changes"}).waitFor();
+    await input.fill("Not asked yet");
+    const previews = () => page.evaluate(() => [!!WaffleAgentOverlay.state().preview, document.querySelectorAll(".agent-preview-bar").length]);
+    const shown = await previews(), turnsBefore = await page.evaluate(() => WaffleAskUI.turns.length);
+    assert.equal(shown[0], true);
+    await page.evaluate(() => WaffleAskUI.close());
+    assert.deepEqual(await previews(), [false, 0]);
+    await page.evaluate(async () => { await WaffleAskUI.refresh(); await WaffleAskUI.open(); });
+    await last.getByRole("button", {name:"Apply 5 changes"}).waitFor();
+    assert.deepEqual([await previews(), await input.inputValue(), await page.evaluate(() => WaffleAskUI.turns.length)], [shown, "Not asked yet", turnsBefore]);
+    // A change that went out of date while the panel was closed says so.
+    await page.evaluate(() => WaffleAskUI.close());
+    await page.evaluate(() => { const h = WaffleNavHost, doc = h.doc(); h.edit(() => { doc.name += "."; }, "Rename", [{doc, items:[], fields:["name"]}]); });
+    await page.evaluate(() => WaffleAskUI.open());
+    await last.getByText("Out of date.").waitFor();
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await input.fill("");
+
+    // A region is attached by a drag on the canvas. Escape during the drag ends it, and the release that follows attaches nothing.
+    const chips = view.locator(".ui-composer .ui-chips .ui-chip"), region = async finish => {
+      const n = await chips.count();
+      await view.getByRole("button", {name:"Snip a region of the canvas", exact:true}).click();
+      const box = await page.evaluate(() => { const c = WaffleNavHost.canvas().getBoundingClientRect(), v = WaffleNavHost.view(); return [[15, 4.2], [24, 14.2]].map(q => { const s = v.worldToScreen(q); return [c.left + s[0], c.top + s[1]]; }); });
+      await page.mouse.move(...box[0]);
+      await page.mouse.down();
+      await page.mouse.move(...box[1], {steps:4});
+      await finish();
+      await page.mouse.up();
+      assert.equal(await page.locator(".agent-snip-shield").count(), 0);
+      return await chips.count() - n;
+    };
+    assert.equal(await region(() => page.keyboard.press("Escape")), 0);
+    assert.equal(await region(() => {}), 1);
+    await chips.last().getByRole("button").last().click();
+
+    // Write mode asks first and then is on, and a thread with questions asks before it goes.
+    const modal = name => page.getByRole("dialog", {name, exact:true}), trust = view.locator(".agent-trust");
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Write/}).click();
+    await modal("Enable Write mode?").getByRole("button", {name:"Cancel"}).click();
+    assert.equal(await trust.textContent(), "Review");
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Write/}).click();
+    await modal("Enable Write mode?").getByRole("button", {name:"Enable Write"}).click();
+    assert.equal(await trust.textContent(), "Write");
+    // In Write mode a waiting question is asked once the changes of the answer are in, however long that takes.
+    await page.evaluate(() => { const AI = globalThis.agentAI = WaffleAI; globalThis.WaffleAI = {...AI, apply:async (...args) => { await new Promise(r => setTimeout(r, 50)); return AI.apply(...args); }}; });
+    await input.fill("Change them, and apply.");
+    await input.press("Enter");
+    await input.fill("Hold after that.");
+    await input.press("Enter");
+    await page.waitForFunction(() => /Hold after that/.test(agentAsked.at(-1)));
+    assert.equal(await page.evaluate(() => { globalThis.WaffleAI = agentAI; return agentFound; }), "applied");
+    assert.notDeepEqual(await values(), before);
+    await input.press("Escape");
+    // The receipt has its Undo until another edit follows.
+    const receipt = last.locator(".ui-notice");
+    assert.equal(await receipt.getByRole("button", {name:"Undo"}).count(), 1);
+    await page.evaluate(() => { const h = WaffleNavHost, doc = h.doc(); h.edit(() => { doc.name += "."; }, "Rename", [{doc, items:[], fields:["name"]}]); });
+    assert.deepEqual([await receipt.textContent(), await receipt.getByRole("button").count()], ["5 changes applied as one step. Other edits followed: step back with Edit › Undo.", 0]);
+    await page.evaluate(async () => { await WaffleNavHost.act("undo"); await WaffleNavHost.act("undo"); });
+    assert.deepEqual(await values(), before);
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Review/}).click();
+    await view.getByRole("button", {name:"More", exact:true}).click();
+    await page.getByRole("menuitem", {name:"Delete thread…"}).click();
+    await modal("Delete this thread?").getByRole("button", {name:"Delete"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.length === 0);
+
+    // The problems reach the agent as Messages tells them: by sentence, each with a token of its own.
+    const problems = await page.evaluate(async () => {
+      const id = WaffleNavHost.doc().id, reply = await WaffleAskUI.bridge().handleRequest({jsonrpc:"2.0", id:1, method:"tools/call", params:{name:"list_findings", arguments:{}}}), rows = JSON.parse(reply.result.content[0].text).findings;
+      return {rows, told:WaffleChecks.violations({docs:[id], merge:true}).map(v => WaffleFindings.text(v, WaffleNavHost.units())), tokens:new Set(rows.map(WaffleAgentBridge.findingToken)).size};
+    });
+    assert.ok(problems.rows.length > 1 && problems.rows.every(r => r.text));
+    assert.deepEqual(problems.rows.map(r => r.text).sort(), problems.told.sort());
+    assert.equal(problems.tokens, problems.rows.length);
 
     // Each question keeps what it shared and its mode. A double click on Ask is one question, and Stop never waits.
     const hold = async () => { await input.fill("Hold on."); const b = await view.getByRole("button", {name:"Ask", exact:true}).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
     await page.mouse.dblclick(...await hold());
     assert.equal(await status(), "working", "the second click of a double click is not a Stop");
-    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board and this thread, Review mode/);
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board, Review mode/);
     await view.getByRole("button", {name:"Stop"}).click();
     assert.equal(await status(), "failed");
     const [x, y] = await hold();
@@ -335,21 +506,51 @@ async function agentWalk(browser, profile, shots) {
     assert.match(streamed.second, /w39Then more$/, "the first block stays");
     assert.match(streamed.last, /^w0 .*w39Then more\.A long line/);
     assert.deepEqual([streamed.status, streamed.top], ["answered", 0]);
+    // Nor does the question that waited take the reader away when it goes out.
+    await page.evaluate(() => { agentStream = null; });
+    await input.fill("Stream it again.");
+    await input.press("Enter");
+    await page.waitForFunction(() => agentStream);
+    await input.fill("Hold after it.");
+    await input.press("Enter");
+    const top = await page.evaluate(async () => {
+      const body = document.querySelector(".agent-body"), frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      agentStream.pieces(["A long line. ".repeat(200)]);
+      await frame();
+      body.scrollTop = 0; body.dispatchEvent(new Event("scroll"));
+      agentStream.end("");
+      await frame();
+      return [WaffleAskUI.turns.at(-1).prompt, WaffleAskUI.turns.at(-1).status, body.scrollTop];
+    });
+    assert.deepEqual(top, ["Hold after it.", "working", 0]);
+    await input.press("Escape");
 
     // The next question tells the thread as it is now: what was applied, and what Edit › Undo took back.
     const ask = async text => { await input.fill(text); await input.press("Enter"); await page.waitForFunction(q => WaffleAskUI.turns.at(-1).prompt === q && WaffleAskUI.turns.at(-1).status !== "working", text); return page.evaluate(() => agentSpec); };
-    const told = spec => spec.stdinText.split("\n").filter(l => l.startsWith('{"question"')).map(l => JSON.parse(l));
-    await ask("Change them again.");
-    await change.last().getByRole("button", {name:"Apply 5 changes"}).click();
+    await ask("Change them for good.");
+    for (const n of [3, 4]) await boxes.nth(n).uncheck();
+    await change.last().getByRole("button", {name:"Apply 3 changes"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
     let rows = told(await ask("What did you do?"));
     assert.equal(rows.length, await page.evaluate(() => WaffleAskUI.turns.length - 1), "every earlier question is in it");
-    assert.deepEqual([rows[0].suggested.state, rows[0].suggested.changes.length, rows[0].suggested.left_out.length], ["applied, then undone", 3, 2]);
-    assert.deepEqual([rows.at(-1).question, rows.at(-1).suggested.state, rows[1].no_answer], ["Change them again.", "applied", "stopped by the user"]);
+    const {suggested, question} = rows.at(-1);
+    assert.deepEqual([question, suggested.state, suggested.changes.length, suggested.left_out.length, rows[0].no_answer], ["Change them for good.", "applied", 3, 2, "stopped by the user"]);
     await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.match(await words(receipt), /Undone\./);
+    await page.evaluate(() => WaffleNavHost.act("redo"));
+    await receipt.getByRole("button", {name:"Undo"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-2).proposal === "undone");
+    // Two steps back take back two answers.
+    for (const [q, n] of [["Change three of them.", 3], ["Change the other two.", 2]]) {
+      await ask(q);
+      if (n === 3) for (const i of [3, 4]) await boxes.nth(i).uncheck();
+      await last.getByRole("button", {name:"Apply " + n + " changes"}).click();
+      await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    }
+    await page.evaluate(async () => { await WaffleNavHost.act("undo"); await WaffleNavHost.act("undo"); });
     const spec = await ask("And now?");
     rows = told(spec);
-    assert.equal(rows.at(-2).suggested.state, "applied, then undone");
+    assert.deepEqual(rows.slice(-2).map(r => r.suggested.state), ["applied, then undone", "applied, then undone"]);
     assert.match(await words(change.last()), /Undone\./, "the page says the same");
     assert.ok(spec.args.includes("--system-prompt") && !spec.args.some(a => a.includes("And now?")) && spec.stdinText.endsWith("\nAnd now?"));
     assert.match(spec.stdinText, /"open_document":\{"name":"Sensor board"/);
@@ -360,21 +561,61 @@ async function agentWalk(browser, profile, shots) {
     assert.match(await words(out), /Claude Code is signed out\./);
     assert.equal(await page.evaluate(() => WaffleAskUI.turns.at(-1).loginCmd), "claude auth login");
     await out.getByRole("button", {name:"Copy sign-in command"}).waitFor();
+    assert.equal(await out.locator(".intel-answer").count(), 0, "what a program says of its failure is not an answer");
 
     // A question over the limit stays whole in the field, with words for it, and does not go out.
-    const count = await page.evaluate(() => WaffleAskUI.turns.length);
+    const asks = await page.evaluate(() => WaffleAskUI.turns.length);
     await input.fill("x".repeat(8012));
     assert.match(await view.locator(".ui-composer-status").textContent(), /12 characters too long/);
     assert.equal(await view.getByRole("button", {name:"Ask", exact:true}).isDisabled(), true);
     await input.press("Enter");
-    assert.deepEqual([await page.evaluate(() => WaffleAskUI.turns.length), (await input.inputValue()).length], [count, 8012]);
+    assert.deepEqual([await page.evaluate(() => WaffleAskUI.turns.length), (await input.inputValue()).length], [asks, 8012]);
     await input.fill("");
+    // The same while the agent works, when a question would wait.
+    await input.fill("Hold, Half of it.");
+    await input.press("Enter");
+    await half();
+    await input.fill("x".repeat(8001));
+    await input.press("Enter");
+    assert.deepEqual([await waits.count(), (await input.inputValue()).length], [0, 8001]);
+    await input.fill("");
+    await input.press("Escape");
+    const kept = told(await ask("Go on.")).at(-1);
+    assert.deepEqual(kept, {question:"Hold, Half of it.", answer:"The first half", unfinished:"stopped by the user"}, "the answer so far is in the record, as unfinished");
 
     // A new thread starts with nothing of the old one, and the old one comes back whole.
     await page.evaluate(() => WaffleAskUI.newThread());
     assert.deepEqual(told(await ask("Fresh start.")), []);
     await page.evaluate(() => { const old = [...document.querySelectorAll("[data-thread-id]")].at(-1); return WaffleAskUI.selectThread(old.dataset.threadId); });
-    assert.equal(told(await ask("Back again.")).length, count);
+    assert.equal(told(await ask("Back again.")).length, asks + 2);
+
+    // Another project takes nothing of this thread, and Write is asked for again. Back here, the thread has its answer so
+    // far, and what waited is in the field.
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Write/}).click();
+    await input.fill("Hold, Half more.");
+    await input.press("Enter");
+    await half();
+    await input.fill("Not lost.");
+    await input.press("Enter");
+    const other = () => page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); return id; });
+    const back = id => page.evaluate(async id => { await WaffleNavHost.activateProject(id); await WaffleAskUI.open(); }, id), home = await other();
+    await page.waitForFunction(() => WaffleAskUI.turns.length === 0 && !document.querySelector(".agent-queued"));
+    assert.deepEqual([await input.inputValue(), await trust.textContent()], ["", "Review"]);
+    await back(home);
+    await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Not lost.");
+    assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.prompt, t.code, t.result.text]; }), ["Hold, Half more.", "cancelled", "The first half"]);
+    // The same when the panel is closed before the switch.
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Write/}).click();
+    await modal("Enable Write mode?").getByRole("button", {name:"Enable Write"}).click();
+    await input.fill("Kept too.");
+    await page.evaluate(() => WaffleAskUI.close());
+    await other();
+    assert.deepEqual([await input.inputValue(), await trust.textContent()], ["", "Review"]);
+    await back(home);
+    await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Kept too.");
+    await input.fill("");
 
     // Access says plainly which agents Waffle cannot confine.
     await page.evaluate(() => WaffleAskUI.setTab("access"));
@@ -388,7 +629,8 @@ async function agentWalk(browser, profile, shots) {
       return [100, 1500].map(n => {
         const at = i => [i % 50, Math.floor(i / 50)], items = Array.from({length:n}, (_, i) => [
           {id:"t" + i, kind:"track", net:"GND", layer:"F.Cu", width:.2, points:[at(i), [at(i)[0] + .8, at(i)[1] + .4]]},
-          {id:"v" + i, kind:"via", net:"GND", x:at(i)[0], y:at(i)[1], diameter:.6, drill:.3}]).flat();
+          {id:"v" + i, kind:"via", net:"GND", x:at(i)[0], y:at(i)[1], diameter:.6, drill:.3},
+          ...(i % 10 ? [] : [{id:"p" + i, kind:"polygon", net:"GND", layer:"F.Cu", points:[[0, 0], [1, 0], [1, 1], [0, 1]].map(q => [at(i)[0] + q[0], at(i)[1] + q[1]])}])]).flat();
         const doc = {...WaffleNavHost.doc(), id:"net-" + n, items}, proto = CanvasRenderingContext2D.prototype, names = ["stroke", "fill", "drawImage", "clearRect"];
         const real = names.map(name => proto[name]);
         let count = 0;
@@ -403,6 +645,26 @@ async function agentWalk(browser, profile, shots) {
     });
     assert.ok(passes[0] > 0 && passes[0] < 20, "the net is marked, in " + passes[0] + " passes");
     assert.equal(passes[1], passes[0]);
+
+    // A pour is marked by its outline only, and the tag of a net stands on the longest of its tracks that is in view.
+    const net = await page.evaluate(() => {
+      const box = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], s = 10, items = [
+        {id:"pour", kind:"polygon", net:"GND", layer:"F.Cu", points:box(5, 5, 20, 20)}, {id:"cut", kind:"polygon", net:"GND", cutout:true, layer:"F.Cu", points:box(30, 5, 8, 8)},
+        ...Array.from({length:80}, (_, i) => ({id:"far" + i, kind:"track", net:"GND", layer:"F.Cu", width:.2, points:[[200, i], [260, i]]})),
+        {id:"short", kind:"track", net:"GND", layer:"F.Cu", width:.2, points:[[30, 30], [32, 30]]}, {id:"near", kind:"track", net:"GND", layer:"F.Cu", width:.2, points:[[10, 40], [30, 40]]}];
+      const doc = {...WaffleNavHost.doc(), id:"pours", items}, canvas = Object.assign(document.createElement("canvas"), {width:450, height:450}), ctx = canvas.getContext("2d", {willReadFrequently:true});
+      ctx.setTransform(s, 0, 0, s, 0, 0);
+      const {fillText} = CanvasRenderingContext2D.prototype;
+      let tag = null;
+      CanvasRenderingContext2D.prototype.fillText = function (...a) { const m = this.getTransform(); tag = [m.e / s, m.f / s]; return fillText.apply(this, a); };
+      WaffleAgentOverlay.setInspectionHalo({docId:doc.id, net:"GND", label:"GND"});
+      try { WaffleAgentOverlay.paint(ctx, {scale:s, dpr:1, worldToScreen:q => [q[0] * s, q[1] * s], worldViewport:() => [0, 0, 45, 45]}, doc); }
+      finally { CanvasRenderingContext2D.prototype.fillText = fillText; WaffleAgentOverlay.clearInspectionHalo(); }
+      const on = (x, y) => ctx.getImageData(x * s - 1, y * s - 1, 3, 3).data.some((v, i) => i % 4 === 3 && v);
+      return {edge:on(5, 12), middle:on(15, 15), cutout:on(30, 9), tag};
+    });
+    assert.deepEqual({...net, tag:null}, {edge:true, middle:false, cutout:false, tag:null});
+    assert.ok(net.tag && Math.abs(net.tag[1] - 40) < 5 && net.tag[0] > 5 && net.tag[0] < 35, "the tag of the net is at " + net.tag);
 
     // The drawing is read once for each document. What a drag holds is read again for each paint, and nothing else is; the
     // marks are the ones that a new reading of the whole board gives.
@@ -501,4 +763,4 @@ async function agentWalk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once, a streamed answer, the record of the thread, an expired login, a question over the limit, the cost of marking a net at rest and in a drag, and tags off the writing.");
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");

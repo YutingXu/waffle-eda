@@ -77,6 +77,7 @@ globalThis.WaffleAgentStore = (() => {
         state: cleanStr(r?.state, 24) || "done",
         summary: cleanStr(r?.summary, 120),
         rows: Number.isFinite(r?.rows) ? r.rows : undefined,
+        ...(r?.args ? {args: cleanStr(r.args, 1024)} : {}),
         detail: cleanStr(r?.detail, 1024)
       })) : [],
       artifacts: Array.isArray(turn.artifacts)
@@ -103,7 +104,6 @@ globalThis.WaffleAgentStore = (() => {
         ? "Session reloaded — ask again for a fresh suggestion."
         : cleanStr(turn.proposalError, 320) || undefined;
       if (turn.applied != null) out.applied = turn.applied;
-      if (turn.appliedRevision != null) out.appliedRevision = turn.appliedRevision;
       if (turn.enabledOps) out.enabledOps = Array.from(turn.enabledOps);
       if (turn.ghostHidden) out.ghostHidden = true;
     }
