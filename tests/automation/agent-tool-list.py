@@ -47,10 +47,9 @@ def app(calls):
         const T = require(%s), A = globalThis.WaffleAgentTools, calls = %s;
         process.stdout.write(JSON.stringify({lists: Object.fromEntries(["read", "review", "write"].map(m => [m, A.list(m)])),
           answers: calls.map(([name, args, mode]) => { const refusal = A.check(name, args, mode); return [refusal, refusal ? null : A.request(name, args, "revision")]; }),
-          step: A.changed({id: "s1", title: "Move R2", documents: ["b"], ops: [{}, {}]}, {problems: {introduced: [], resolved: [], open: 0}}),
-          empty: A.changed({id: "s1", title: "", documents: [], ops: []}), large: A.changed({id: "s1", title: "", documents: [], ops: [{}]}, {before: A.MAX_OPS}),
+          now: ["query", "list_findings", "edit_components", "move_parts", "no_such_tool"].map(A.current),
           looks: [["update_board", {dry_run: true}], ["update_board", {dry_run: false}], ["stitch_vias", {action: "status"}], ["stitch_vias", {action: "remove"}], ["move_parts", {}]].map(c => A.looks(...c)),
-          reasons: [A.refused("locked_object", "R2"), A.refused(Object.assign(Error("R2 is locked."), {code: "tool_failed"})), A.refused({read_only_revision: "Rev A is released. Use run_command new_revision.", reason: "Rev A is released"})]}));
+          reasons: [A.refused("not_found", "ds-1"), A.refused(Object.assign(Error("R2 is locked."), {code: "tool_failed"})), A.refused({read_only_revision: "Rev A is released. Use run_command new_revision.", reason: "Rev A is released"})]}));
     """ % (json.dumps(str(ROOT / "app/packages/ai-assistant/agent-tools.js")), json.dumps(calls))
     return node(script)
 
@@ -173,12 +172,10 @@ class AgentToolList(unittest.TestCase):
 
     def test_answers_have_one_shape(self):
         said = app([])
-        self.assertEqual(said["step"], {"step": {"id": "s1", "title": "Move R2", "documents": ["b"], "ops": 2}, "problems": {"introduced": [], "resolved": [], "open": 0}})
-        self.assertTrue(said["empty"]["refused"] and said["large"]["refused"])
-        self.assertIn("5000", said["large"]["reason"])
+        self.assertEqual(said["now"], ["find_objects", "run_drc", "set_values", "move_parts", "no_such_tool"], "an old name reaches the same tool")
         self.assertEqual(said["looks"], [True, False, True, False, False])
         self.assertEqual([set(r) for r in said["reasons"]], [{"refused", "reason"}] * 3)
-        self.assertEqual([r["reason"] for r in said["reasons"]], ["R2 is locked. Only the user can unlock it.", "R2 is locked.", "Rev A is released"])
+        self.assertEqual([r["reason"] for r in said["reasons"]], ["ds-1 is not in this design.", "R2 is locked.", "Rev A is released"])
 
     def test_a_refusal_of_the_engine_names_only_what_the_agent_has(self):
         design = json.loads(self.server.saved_bytes(require=True))

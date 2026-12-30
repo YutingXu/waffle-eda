@@ -450,7 +450,7 @@ final class AgentTools {
             let w = waitpid(state.pid, &status, WNOHANG)
             if w == state.pid || w < 0 { state.markReaped(); break }
             let now = ProcessInfo.processInfo.systemUptime
-            if let reason = (now - start >= wallSec ? "wall" : (now - state.lastActivity >= idleSec ? "idle" : nil)) {
+            if let reason = (now - start >= wallSec ? "wall" : (now - state.lastActivity >= idleSec && state.mcpServer?.waiting != true ? "idle" : nil)) {
                 state.setTimedOut(reason)
                 Self.killGroup(state.pid, state: state)
                 _ = waitpid(state.pid, &status, 0)
@@ -583,6 +583,9 @@ final class AgentTools {
                 buf.append(contentsOf: tmp[0..<n])
             }
         }
+
+        /// The CLI waits for an answer of Waffle: a long tool is no silence of the CLI.
+        var waiting: Bool { lock.withLock { !pending.isEmpty } }
 
         func reply(requestId: String, response: Any?) -> Bool {
             guard let conn = lock.withLock({ pending.removeValue(forKey: requestId) }) else { return false }

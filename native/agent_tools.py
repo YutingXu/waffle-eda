@@ -368,6 +368,11 @@ class _McpSocketServer:
             except OSError:
                 pass
 
+    def waiting(self):
+        """The CLI waits for an answer of Waffle: a long tool is no silence of the CLI."""
+        with self.lock:
+            return bool(self.pending)
+
     def reply(self, request_id, response):
         with self.lock:
             slot = self.pending.pop(request_id, None)
@@ -605,7 +610,7 @@ class Runner:
         start = time.monotonic()
         while proc.poll() is None:
             now = time.monotonic()
-            reason = "wall" if now - start >= req["wall_sec"] else ("idle" if now - state["last_activity"] >= req["idle_sec"] else None)
+            reason = "wall" if now - start >= req["wall_sec"] else ("idle" if now - state["last_activity"] >= req["idle_sec"] and not state["mcp"].waiting() else None)
             if reason:
                 state["timed_out"] = reason
                 self._kill_group(proc)

@@ -8,8 +8,8 @@ module.exports = async function agentDraftScenario() {
   const board = () => H.project().documents.find(d => d.kind === "pcb"), sheet = () => H.project().documents.find(d => d.kind === "schematic"), part = ref => board().items.find(i => i.ref === ref);
   const user = (change, items) => H.edit(() => change(board()), "Edit", [{doc: board(), items, fields: []}]);
   const pages = () => JSON.stringify(H.project().documents.map(d => d.items));
-  const draft = WaffleAgentDraft.open({progress: e => heard.push(e)});
-  const ask = async (tool, args) => { used.add(tool); const a = await draft.run(tool, args); if (a.refused) throw Error(tool + " was refused: " + a.reason); return a; };
+  const draft = WaffleAgentDraft.open();
+  const ask = async (tool, args) => { used.add(tool); const a = await draft.run(tool, args, e => heard.push({tool, ...e})); if (a.refused) throw Error(tool + " was refused: " + a.reason); return a; };
   const refusal = async (tool, args, words) => {
     const before = draft.steps(), a = await draft.run(tool, args);
     ok(a.refused === true && words.test(a.reason), tool + " should be refused with " + words + ": " + JSON.stringify(a).slice(0, 400));
@@ -46,6 +46,12 @@ module.exports = async function agentDraftScenario() {
     const picture = await ask("show_picture", {net: "GND"});
     same([picture._mcpImage.mimeType, picture._mcpImage.data.slice(0, 11)], ["image/png", "iVBORw0KGgo"], "a picture");
     ok((await ask("show_picture", {part: "R2", document_id: sheet().id})).kind === "schematic", "and one of a sheet");
+    // ---- the ticked steps alone, against the open design: all of them, or the deletion without the new route
+    const ticked = steps => WaffleAgentDraft.check(steps.flatMap(s => s.ops)), whole = await ticked(draft.steps()), alone = await ticked(draft.steps().slice(0, 1));
+    same([whole.introduced.items.some(v => v.type === "unrouted"), whole.complete], [false, true], "the route closes what the deletion opened");
+    const opened = alone.introduced.items.find(v => v.type === "unrouted");
+    ok(alone.introduced.total > 0 && opened.title && opened.at && opened.document_id === board().id && opened.objects.every(o => o.id && o.name), "a problem that can be pointed at: " + JSON.stringify(opened));
+    same((await ask("get_context")).steps.length, 6, "and the draft goes on");
     // ---- a part from the library, through the sheet to the board
     ok((await ask("find_parts", {query: "100 nF"})).items.some(p => p.def_id === "std-c"), "a part is found");
     await change("place_part", {def: "std-c", sheet: sheet().id, x: 180, y: 100}, "Place C3", []);
@@ -91,11 +97,19 @@ module.exports = async function agentDraftScenario() {
     const stopped = [draft.run("autoroute_nets"), draft.run("run_drc")];
     draft.stop();
     for (const a of await Promise.all(stopped)) ok(a.refused && /^Stopped\./.test(a.reason), "Stop ends what runs and what waits");
-    await change("set_values", {changes: [{designator: "R1", value: "13 kΩ"}], document_id: board().id}, "Change R1", []);
+    await change("set_values", {changes: [{designator: "R1", value: "13 kΩ"}], document_id: board().id}, "Set R1 to 13 kΩ", []);
     same(draft.steps().map(s => s.id), ["s1", "s5", "s18"], "the draft is as it was, and an ID is not used twice");
+    // ---- a new track ends on a part that the user moves before Apply
+    await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1"]);
+    const bring = async () => (await ticked(draft.steps())).introduced.items.map(v => [v.type, v.objects.map(o => o.name)]), stood = part("J2").x;
+    same(await bring(), [], "the route brings no problem");
+    user(d => { d.items.find(i => i.ref === "J2").x += 3; }, [part("J2")]);
+    same(await bring(), [["netAntennae", ["track VOUT"]]], "its open end is one");
+    user(d => { d.items.find(i => i.ref === "J2").x = stood; }, [part("J2")]);
+    same((await ask("undo_step")).step.id, "s19", "taken back as the first call after an edit");
     // ---- what is refused
     user(d => { d.items.find(i => i.ref === "J1").locked = true; }, [part("J1")]);
-    await refusal("move_parts", {component: "J1", dx: 1}, /^J1 is locked\. Only the user can unlock it\.$/);
+    await refusal("move_parts", {component: "J1", dx: 1}, /^J1 is locked\. Only the user can unlock an object\.$/);
     await refusal("delete_objects", {designators: ["J1"], document_id: board().id}, /locked/i);
     await refusal("pour_copper", {polygon_ids: [pour.id], settings: {locked: false}}, /locked/);
     await refusal("move_parts", {component: "R1", dx: "1"}, /dx/);
@@ -107,9 +121,10 @@ module.exports = async function agentDraftScenario() {
     const many = Array.from({length: 5100}, (_, k) => ({id: "many-" + k, kind: "via", x: 1 + k % 100 * .3, y: 30 + Math.floor(k / 100) * .3, diameter: .2, drill: .1, net: "", layer: "Multi"}));
     user(d => { d.items.push(...many); }, many);
     await refusal("delete_objects", {ids: many.slice(0, 5000).map(v => v.id), document_id: board().id}, /at most 5000 changes/);
-    ok((await ask("find_objects", {query: "via"})).count >= many.length, "and they are still in the draft");
+    ok((await ask("find_objects", {query: "via"})).total >= many.length, "and they are still in the draft");
     same((await ask("delete_objects", {ids: many.slice(0, 20).map(v => v.id), document_id: board().id})).step.title, "Delete 20 objects", "many of one name are counted");
     H.project().revision = {...H.project().revision, id: "rev-a", letter: "A", status: "released"};
+    WaffleAgentDraft.rest();   // (set past the editor, which would have told of an edit)
     const late = WaffleAgentDraft.open();
     try {
       same((await late.run("get_context")).released, true, "a released board is read");

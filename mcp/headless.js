@@ -439,7 +439,7 @@ globalThis.WaffleHeadless = (() => {
     const engineTypes = filter?.filter(type => !isAntennaRule(type));
     const onlyTypes = engineTypes?.every(type => Object.hasOwn(WaffleRules.types, type)) ? [...new Set(engineTypes)].sort() : undefined;
     const checkMode = a.all_checks || filter || a.rule_set ? "all" : undefined;
-    const out = drcOf(doc, {types:onlyTypes, ruleSet:a.rule_set, antennae:!!filter?.some(isAntennaRule), checkMode}, p);
+    const out = drcOf(doc, {types:onlyTypes, ruleSet:a.rule_set, antennae:a.antennae || !!filter?.some(isAntennaRule), checkMode}, p);
     // Waivers saved with the board (drc-waivers.js): waived violations are listed, marked, and not counted.
     const W = doc.drcWaivers?.length ? globalThis.WaffleDRCWaivers : null, waived = new Map();
     if (W) for (const {violation, waiver} of W.split(doc, out.violations).waived) waived.set(violation, waiver);
@@ -455,9 +455,9 @@ globalThis.WaffleHeadless = (() => {
     return {doc, out, rows, diagnostics, unassessed, waived, open: rows.filter(v => !waived.has(v))};
   }
   // A working copy's open findings against the saved project's, counted per finding identity (WaffleDRCFixes.findingKey):
-  // those it adds (introduced) and those it clears (resolved). When the saved project cannot be checked with the same
+  // those it adds (introduced) and those it clears (resolved), and more_unassessed where it leaves more unchecked. When the saved project cannot be checked with the same
   // arguments (a new board, a new rule set), comparison says why and the working copy's own result stands.
-  function drcChange(a, doc, open) {
+  function drcChange(a, doc, open, gaps) {
     if (!S.base.documents.some(d => d.id === doc.id)) return {comparison: "The saved project has no board " + doc.id + " to compare with."};
     let base;
     try {
@@ -474,9 +474,10 @@ globalThis.WaffleHeadless = (() => {
         const n = left.get(key(v)) || 0;
         if (n) left.set(key(v), n - 1); else rows.push(v);
       }
-      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, id: v.id ?? null, other_id: v.otherId ?? null, ...(v.at ? {at: point(v.at)} : {})}))};
+      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.at ? {at: point(v.at)} : {})}))};
     };
-    return {introduced: minus(open, base.open), resolved: minus(base.open, open)};
+    const text = g => g.type + (g.text || g.message), known = new Set([...base.diagnostics, ...base.unassessed].map(text)), more = gaps.filter(g => !known.has(text(g))).length;
+    return {introduced: minus(open, base.open), resolved: minus(base.open, open), ...(more && {more_unassessed: more})};
   }
   function drc(a) {
     const p = project(), filter = a.rules;
@@ -520,7 +521,7 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, passed: !diagnostics.length && !unassessed.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
       ...(diagnostics.length || unassessed.length ? {complete:false, ...(diagnostics.length && {diagnostics:diagnostics.slice(0, a.limit ?? 50)}), ...(unassessed.length && {unassessed})} : {}),
-      ...(S.work ? drcChange(a, doc, open) : {}),
+      ...(S.work ? drcChange(a, doc, open, [...diagnostics, ...unassessed]) : {}),
       ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).

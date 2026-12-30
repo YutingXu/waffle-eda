@@ -77,6 +77,7 @@ globalThis.WaffleAgentStore = (() => {
         state: cleanStr(r?.state, 24) || "done",
         summary: cleanStr(r?.summary, 120),
         rows: Number.isFinite(r?.rows) ? r.rows : undefined,
+        ...(r?.did ? {did: cleanStr(r.did, 160)} : {}),
         ...(r?.args ? {args: cleanStr(r.args, 1024)} : {}),
         detail: cleanStr(r?.detail, 1024)
       })) : [],

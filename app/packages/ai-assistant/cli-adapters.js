@@ -1,10 +1,10 @@
 "use strict";
 // Headless Local CLI Agent Adapter Registry, Protocol Normalizer & Outcome Resolver (DOM-free).
-// Single owner of CLI candidate paths, turn specs, ACP permission gating (via WaffleAgentBridge),
+// Single owner of CLI candidate paths, turn specs, ACP permission gating (via WaffleAgentTools),
 // NDJSON event normalization, and exit outcome classification. Zero external config mutation.
 // An agent reaches Waffle's tools and nothing else: its arguments turn off its own tools, the user's settings, hooks, plugins,
 // memory and other MCP servers. confined: false marks one whose documentation has no way to do that; Access says so.
-if (!globalThis.WaffleAgentBridge && typeof require === "function") require("./agent-mcp-bridge.js");
+if (!globalThis.WaffleAgentTools && typeof require === "function") require("./agent-tools.js");
 if (!globalThis.WaffleAgentBrief && typeof require === "function") require("./agent-brief.js");
 globalThis.WaffleCLIAdapters = (() => {
   const G = globalThis;
@@ -142,7 +142,7 @@ globalThis.WaffleCLIAdapters = (() => {
     const rawName = own ? own.server_name + ":" + own.tool_name : typeof tc.name === "string" ? tc.name.trim()
       : (typeof tc.rawInput?.tool === "string" ? tc.rawInput.tool.trim() : "");
     const m = /^(?:mcp__waffle__|waffle[:/])([a-z0-9_]+)$/.exec(rawName);
-    if (!m || !G.WaffleAgentBridge.isToolAllowed(m[1], trustMode)) return {allow: false, optionId: null};
+    if (!m || !G.WaffleAgentTools.allowed(G.WaffleAgentTools.current(m[1]), trustMode)) return {allow: false, optionId: null};
     const opt = Array.isArray(params?.options)
       ? params.options.find(o => o && o.kind === "allow_once" && typeof o.optionId === "string" && o.optionId)
       : null;
@@ -283,6 +283,7 @@ globalThis.WaffleCLIAdapters = (() => {
   /** How a noted call ended: refused on either side is refused. */
   function endCall(call, failed, result) {
     call.state = call.summary = failed || call.state === "failed" ? "failed" : "done";
+    delete call.progress;
     if (result) call.detail = String(result).slice(0, 1024);
   }
 

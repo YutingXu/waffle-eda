@@ -242,10 +242,11 @@ function agentHost(edits) {
       return;
     }
     // Like a real one, it tells of each call on its own output too.
-    for (const [n, args] of (asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
-      say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__propose_edit", input:args}]}});
+    for (const [n, {document_id, id, field, value, part}] of (asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
+      const args = {document_id, changes:[{[part ? "component_id" : "object_id"]:id, [field]:value}]};
+      say(turnId, {type:"assistant", message:{content:[{type:"tool_use", id:"u" + n, name:"mcp__waffle__set_values", input:args}]}});
       replies.set("r" + n, done);
-      emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"propose_edit", arguments:args}}});
+      emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"set_values", arguments:args}}});
     });
     end(turnId);
   };
@@ -264,8 +265,8 @@ async function agentWalk(browser, profile, shots) {
     const edits = await page.evaluate(() => {
       const docs = WaffleNavHost.project().documents, board = docs.find(d => d.kind === "pcb"), sheet = docs.find(d => d.kind === "schematic");
       const part = doc => doc.items.find(i => i.kind === "part" && i.ref === "C1").id;
-      return [{component_id:part(board), field:"value", value:"100 nF"}, {document_id:sheet.id, component_id:part(sheet), field:"value", value:"100 nF"},
-        ...board.items.filter(i => i.kind === "track" && i.net === "VDD").slice(0, 3).map(i => ({item_id:i.id, field:"width", value:.6}))];
+      return [...[board, sheet].map(d => ({document_id:d.id, id:part(d), field:"value", value:"100 nF", part:true})),
+        ...board.items.filter(i => i.kind === "track" && i.net === "VDD").slice(0, 3).map(i => ({document_id:board.id, id:i.id, field:"width", value:.6}))];
     });
     await page.evaluate(agentHost, edits);
     await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
@@ -279,10 +280,10 @@ async function agentWalk(browser, profile, shots) {
     await input.fill("Change them.");
     await input.press("Enter");
     await change.waitFor();
-    assert.equal(await words(change.locator(".ui-section-title")), "C1 to 100 nF, 3 VDD tracks to 0.60 mm");
-    await change.locator(".agent-change-row", {hasText:"VDD track"}).first().locator("input").uncheck();
+    assert.equal(await words(change.locator(".ui-section-title")), "Set C1 to 100 nF, Change track VDD");
+    await change.locator(".agent-change-row", {hasText:"track VDD"}).first().locator("input").uncheck();
     await change.locator(".agent-change-row", {hasText:"C1"}).last().locator("input").uncheck();
-    const some = "C1 to 100 nF, 2 VDD tracks to 0.60 mm in Sensor board";
+    const some = "Set C1 to 100 nF, Change track VDD";
     assert.equal(await words(change.locator(".ui-section-title")), some);
     if (await bar.count()) {
       assert.match(await words(bar), new RegExp("Preview of 3 of 5 changes\\. " + some));
@@ -313,7 +314,7 @@ async function agentWalk(browser, profile, shots) {
 
     // Review shows and applies the ticked changes, and leaves the ticks as they were. Undone in the editor, the receipt says so.
     const values = () => page.evaluate(edits => edits.map(e => {
-      const item = WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === (e.item_id ?? e.component_id));
+      const item = WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === e.id);
       return item[e.field];
     }), edits);
     const before = await values(), last = change.last(), review = page.locator("dialog[open].intel-review-dialog");
@@ -334,9 +335,9 @@ async function agentWalk(browser, profile, shots) {
     await review.getByRole("button", {name:"Apply 2 changes"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
     // (The rows are grouped by document, so the ticked ones are the first track and the part of the sheet.)
-    const chosen = await page.evaluate(() => [...WaffleAskUI.turns.at(-1).enabledOps].sort());
+    const chosen = await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [...t.enabledOps].map(n => t.result.proposal.ops[n].id); });
     assert.equal(chosen.length, 2);
-    assert.deepEqual((await values()).map((v, i) => v !== before[i]), before.map((_, i) => chosen.includes(i)));
+    assert.deepEqual((await values()).map((v, i) => v !== before[i]), edits.map(e => chosen.includes(e.id)));
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
     assert.deepEqual(await values(), before);
@@ -390,7 +391,7 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual([await previews(), await input.inputValue(), await page.evaluate(() => WaffleAskUI.turns.length)], [shown, "Not asked yet", turnsBefore]);
     // A change that went out of date while the panel was closed says so.
     await page.evaluate(() => WaffleAskUI.close());
-    await page.evaluate(edits => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items); h.edit(() => { for (const e of edits) all.find(i => i.id === (e.item_id ?? e.component_id))[e.field] = e.field === "width" ? .7 : "1 nF"; }, "Set values"); }, edits);
+    await page.evaluate(edits => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items); h.edit(() => { for (const e of edits) all.find(i => i.id === e.id)[e.field] = e.field === "width" ? .7 : "1 nF"; }, "Set values"); }, edits);
     await page.evaluate(() => WaffleAskUI.open());
     await last.getByText("Out of date.").waitFor();
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -436,7 +437,7 @@ async function agentWalk(browser, profile, shots) {
     // The receipt has its Undo until another edit follows.
     const receipt = last.locator(".ui-notice");
     assert.equal(await receipt.getByRole("button", {name:"Undo"}).count(), 1);
-    await page.evaluate(edits => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items); h.edit(() => { for (const e of edits) all.find(i => i.id === (e.item_id ?? e.component_id))[e.field] = e.field === "width" ? .7 : "1 nF"; }, "Set values"); }, edits);
+    await page.evaluate(edits => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items); h.edit(() => { for (const e of edits) all.find(i => i.id === e.id)[e.field] = e.field === "width" ? .7 : "1 nF"; }, "Set values"); }, edits);
     assert.deepEqual([await receipt.textContent(), await receipt.getByRole("button").count()], ["5 changes applied as one step. Other edits followed: step back with Edit › Undo.", 0]);
     await page.evaluate(async () => { await WaffleNavHost.act("undo"); await WaffleNavHost.act("undo"); });
     assert.deepEqual(await values(), before);
@@ -447,14 +448,9 @@ async function agentWalk(browser, profile, shots) {
     await modal("Delete this thread?").getByRole("button", {name:"Delete"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.length === 0);
 
-    // The problems reach the agent as Messages tells them: by sentence, each with a token of its own.
-    const problems = await page.evaluate(async () => {
-      const id = WaffleNavHost.doc().id, reply = await WaffleAskUI.bridge().handleRequest({jsonrpc:"2.0", id:1, method:"tools/call", params:{name:"list_findings", arguments:{}}}), rows = JSON.parse(reply.result.content[0].text).findings;
-      return {rows, told:WaffleChecks.violations({docs:[id], merge:true}).map(v => WaffleFindings.text(v, WaffleNavHost.units())), tokens:new Set(rows.map(WaffleAgentBridge.findingToken)).size};
-    });
-    assert.ok(problems.rows.length > 1 && problems.rows.every(r => r.text));
-    assert.deepEqual(problems.rows.map(r => r.text).sort(), problems.told.sort());
-    assert.equal(problems.tokens, problems.rows.length);
+    // Between questions the tools answer too, under their older names.
+    const checks = await page.evaluate(() => Promise.all(["list_findings", "run_erc"].map(async name => JSON.parse((await WaffleAskUI.bridge().handleRequest({jsonrpc:"2.0", id:name, method:"tools/call", params:{name, arguments:{}}})).result.content[0].text))));
+    assert.deepEqual(checks.map(c => [c.passed, c.open.total]), [[true, 0], [true, 0]]);
 
     // Each question keeps what it shared and its mode. A double click on Ask is one question, and Stop never waits.
     const hold = async () => { await input.fill("Hold on."); const b = await view.getByRole("button", {name:"Ask", exact:true}).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
@@ -795,12 +791,19 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await words(change.locator(".ui-section-title")), "Move C1, Route FILTER, 2 more changes");
     assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["1111", ["Moved", "Changed"]]);
     assert.equal(await row("Route FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 removed");
+    // The rules are checked for exactly the ticked steps, on the design as it is.
+    const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
+    assert.match(await checked(), /^\d+ new problems: C1 and U1, C1 and via GND/);
+    await problems.getByRole("button", {name:"C1 and U1"}).click();
+    await page.waitForFunction(() => WaffleNavHost.selection().length === 2);
+    await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.act("fit"); });
     await shot(page, "14-steps");
     // Taking a step away takes what was built on it, on the card and on the canvas.
     await row("Move C1").locator("input").uncheck();
     assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0011", ["Left out", "Needs Move C1"]]);
     assert.match(await words(bar), /Preview of 2 of 4 changes\. Widen VDD, Set R2/);
     assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0011");
+    await problems.getByText("No new problems.").waitFor();
     await shot(page, "15-steps-left-out");
     await row("Route FILTER").locator("input").check();
     assert.equal(await ticks(), "1111");

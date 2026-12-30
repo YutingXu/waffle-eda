@@ -156,9 +156,9 @@
       answer(id, work === "translate" ? translate(job, progress) : work === "agent.draft" ? await agentWork(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) :
         work.startsWith("assembly.") ? assemblyWork(work, job, progress) : releaseWork(work, job, progress));
     } catch (error) {
-      const code = error?.code;
-      self.postMessage({type: error?.refused ? "refused" : "error", id, ...(typeof code === "string" && {code}),
-        message: String(error?.message || error || "The file could not be translated.").slice(0, 4096)});
+      const {code, refused, reason, help} = error || {};
+      self.postMessage({type: refused ? "refused" : "error", id, ...(typeof code === "string" && {code}), ...(refused && help && {help}),
+        message: String(refused && reason || error?.message || error || "The file could not be translated.").slice(0, 4096)});
     }
   };
   self.postMessage({type: "ready"});

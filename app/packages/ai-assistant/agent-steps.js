@@ -48,18 +48,17 @@ globalThis.WaffleAgentSteps = (() => {
   }
 
   /** What each step leaves for later ones (gives) and what it builds on (wants), as keys. A piece of copper builds on what
-   *  was done to its net or to a part on it, a wire on the pins it meets, and an update of the board on the sheets. */
+   *  was done to its net or to a part on it (not on a new value or width: those stay in place), a wire on the pins it meets, and an update of the board on the sheets. */
   function ties(steps, project) {
     const kinds = new Map(project.documents.map(d => [d.id, d.kind])), defs = new Map((project.library || []).map(d => [d.id, d]));
     const items = itemsOf(steps.flatMap(step => step.ops), project);
     return steps.map(step => {
-      const tie = {gives: new Set(), wants: new Set()}, own = step.ops.filter(op => op.target === "item");
+      const tie = {gives: new Set(), wants: new Set()}, own = step.ops.filter(op => op.target === "item" && !P().inPlace(op));
       const meet = (document, item) => {
         const sheet = kinds.get(document) === "schematic";
         for (const at of contacts(item, sheet, defs)) { tie.gives.add(document + "\0" + at); if (item.kind !== "part") tie.wants.add(document + "\0" + at); }
-        if (sheet) tie.gives.add("sheet");
       };
-      for (const op of step.ops) { if (op.target === "library" && op.op === "add") defs.set(op.value.id, op.value); names(op, tie); }
+      for (const op of step.ops) { if (op.target === "library" && op.op === "add") defs.set(op.value.id, op.value); names(op, tie); if (kinds.get(op.document) === "schematic") tie.gives.add("sheet"); }
       if (step.tool === "update_board") tie.wants.add("sheet");
       // The objects of the step before it and after it, which is where the next one finds them.
       const before = new Map(own.filter(op => items.has(op.id)).map(op => [op.id, {op: "add", target: "item", document: op.document, after_id: null, value: items.get(op.id)}]));

@@ -223,6 +223,8 @@ globalThis.WaffleProposal = (() => {
     return select => { check(proposal, p, 0, lookup, 0, new Set(select)); }; };
   const memberOwner = op => (op.target === "item" ? op.document : op.target === "document" || op.target === "library" ? (op.op === "add" ? op.value.id : op.id) : undefined);
   const memberOwners = proposal => [...new Set((proposal.version === 1 ? proposal.changes.map(r => r.document) : proposal.ops.map(memberOwner)).filter(id => id !== undefined))];
+  /** An operation that leaves an object in its place and on its net: its value, its width, a text. What meets it stays as it was. */
+  const inPlace = op => op.op === "set" && op.target === "item" && ["value", "parameters", "dnp", "width", "diameter", "drill", "name", "text", "size"].includes(op.path[0]);
   function footprint(proposal, select) {
     const documents = new Set(), items = new Set(), chosen = select && new Set(select); let project = false, library = false, unknownItems = false;
     if (proposal.version === 1) { for (const r of proposal.changes) { documents.add(r.document); items.add(r.id); if (!V1_TEXT.has(r.field)) unknownItems = true; } }
@@ -505,5 +507,5 @@ globalThis.WaffleProposal = (() => {
     const accepted = edit(() => committed(p, proposal, () => { count = once(p, touch); if (validate) validate(p); }), undefined, () => (unknown ? undefined : hintsOf(p, byDoc, fs, library)), scope);
     return accepted === false ? 0 : count;
   }
-  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, designator, inspect, inspector, compose, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inPlace, designator, inspect, inspector, compose, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

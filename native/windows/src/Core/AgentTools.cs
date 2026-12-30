@@ -220,6 +220,8 @@ namespace Waffle.Windows
             public readonly Dictionary<string, PipeConn> Pending = new Dictionary<string, PipeConn>();
             public readonly List<PipeConn> Conns = new List<PipeConn>();
             public void Touch() => Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
+            /// <summary>The CLI waits for an answer of Waffle: a long tool is no silence of the CLI.</summary>
+            public bool Waiting() { lock (PipeLock) return Pending.Count > 0; }
             public double IdleMs() => (DateTime.UtcNow - new DateTime(Interlocked.Read(ref lastActivityTicks), DateTimeKind.Utc)).TotalMilliseconds;
         }
 
@@ -615,7 +617,7 @@ namespace Waffle.Windows
             var start = DateTime.UtcNow;
             while (!state.Proc.WaitForExit(100))
             {
-                var reason = (DateTime.UtcNow - start).TotalMilliseconds >= wallMs ? "wall" : (state.IdleMs() >= idleMs ? "idle" : null);
+                var reason = (DateTime.UtcNow - start).TotalMilliseconds >= wallMs ? "wall" : (state.IdleMs() >= idleMs && !state.Waiting() ? "idle" : null);
                 if (reason != null) { state.TimedOut = reason; ExternalTools.KillProcessTree(state.Proc, 2000); break; }
             }
             tOut.Join(2000); tErr.Join(2000);

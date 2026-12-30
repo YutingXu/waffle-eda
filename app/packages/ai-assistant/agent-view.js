@@ -3,7 +3,12 @@
 // told by what it does, and the pieces of the page and the composer. Presentation only: it holds no state of the
 // session, asks nothing and changes nothing; ai-ui.js owns all of that and passes callbacks in.
 globalThis.WaffleAgentView = (() => {
-  const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI, Steps = G.WaffleAgentSteps;
+  const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI, Steps = G.WaffleAgentSteps, Tools = G.WaffleAgentTools;
+  const t = G.WaffleI18n.define({
+    "agentView.checking": "Looking for new problems…", "agentView.unchecked": "Not checked for new problems.", "agentView.partly": "Not everything could be checked.",
+    "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved",
+    "agentView.and": "and", "agentView.more": "and more"
+  });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
   function listed(words, max = 4) {
@@ -215,74 +220,65 @@ globalThis.WaffleAgentView = (() => {
   /** The calls of a turn, with what each was asked and what it returned. */
   const calls = reads => (reads || []).map(r => {
     const args = parse(r.args);
-    return {name: String(r.tool || ""), args: args && !Array.isArray(args) ? args : {}, state: r.state || "done", rows: r.rows, fields: r.fields, result: r.detail || ""};
+    return {name: Tools.current(String(r.tool || "")), did: r.did, progress: r.progress, args: args && !Array.isArray(args) ? args : {}, state: r.state || "done", rows: r.rows, fields: r.fields, result: r.detail || ""};
   });
   const refOf = (project, id) => {
     for (const d of project?.documents || []) { const hit = d.items?.find(i => i.id === id); if (hit) return hit.ref || hit.net || hit.name || hit.text; }
     return id;
   };
+  // What a tool did, and what it is doing. A changing tool has the title of its step instead, once it has made one.
   const DEEDS = {
-    query: ["searched the design", "Searching the design"], list_findings: ["read the open problems", "Reading the open problems"],
+    get_context: ["read the open document", "Reading the open document"], find_objects: ["searched the design", "Searching the design"],
+    find_parts: ["searched the library", "Searching the library"], list_library: ["searched the library", "Searching the library"],
     run_drc: ["checked the design rules", "Checking the design rules"], run_erc: ["checked the electrical rules", "Checking the electrical rules"],
+    show_picture: ["looked at a picture", "Drawing a picture"], compare_draft: ["compared its draft", "Comparing its draft"],
     si_analysis: ["analysed signal integrity", "Analysing signal integrity"], pdn_analyze: ["analysed the power network", "Analysing the power network"],
     thermal_analyze: ["estimated temperatures", "Estimating temperatures"], stress_check: ["checked component stress", "Checking component stress"],
-    spice_sim: ["ran a simulation", "Running a simulation"], get_context: ["read the open document", "Reading the open document"],
-    get_selection: ["read the selection", "Reading the selection"], evaluate_calculation: ["read the selected calculations", "Reading the calculations"],
-    compare_revisions: ["compared revisions", "Comparing revisions"], list_library: ["searched the library", "Searching the library"],
-    project_history: ["read the project history", "Reading the project history"], render_artifact: ["drew a figure", "Drawing a figure"]
+    spice_sim: ["ran a simulation", "Running a simulation"], evaluate_calculation: ["read the selected calculations", "Reading the calculations"],
+    compare_revisions: ["compared revisions", "Comparing revisions"], project_history: ["read the project history", "Reading the project history"],
+    render_artifact: ["drew a figure", "Drawing a figure"], move_parts: ["moved parts", "Moving parts"], set_values: ["changed values", "Changing values"],
+    delete_objects: ["deleted objects", "Deleting objects"], route_connection: ["routed a connection", "Routing"], autoroute_nets: ["routed connections", "Routing"],
+    place_part: ["placed a part", "Placing a part"], connect_pins: ["connected pins", "Connecting pins"], update_board: ["compared the board and the schematic", "Updating the board"],
+    pour_copper: ["poured copper", "Pouring copper"], stitch_vias: ["looked at the stitching vias", "Placing stitching vias"], undo_step: ["took back a step", "Taking back a step"]
   };
-  const isLook = c => c.name === "inspect_component" || c.name === "inspect_net";
-  const isDraft = c => c.name === "propose_edit";
+  const isLook = c => c.name === "inspect_part" || c.name === "inspect_net";
   const isSheet = c => c.name.startsWith("datasheet_");
-  const lookedAt = (c, project) => isLook(c) ? c.args.net || refOf(project, c.args.component_id || c.args.item_id || c.args.id) : null;
+  const lookedAt = (c, project) => isLook(c) ? c.args.net || refOf(project, c.args.component_id || c.args.id) : null;
   const other = c => (DEEDS[c.name] || (isSheet(c) ? ["read the datasheet", "Reading the datasheet"] : ["used " + c.name.replaceAll("_", " "), "Using " + c.name.replaceAll("_", " ")]));
-  /** The finished calls as one sentence: "Looked at C1 and VDD, drafted 5 changes". names: what was read, where the calls do not say. */
+  /** The finished calls as one sentence: "Looked at C1 and VDD, drafted 5 changes". names: what was read, where the calls do
+   *  not say. What was refused is told only where nothing else was done. */
   function sentence(all, {project, names = []} = {}) {
-    const looks = all.filter(isLook), drafts = all.filter(c => isDraft(c) && c.state !== "failed"), parts = [];
+    const good = all.filter(c => c.state !== "failed"), done = good.length ? good : all, looks = done.filter(isLook), drafts = done.filter(c => c.did), parts = [];
     if (looks.length) {
       const known = looks.map(c => lookedAt(c, project)).filter(Boolean);
       parts.push("looked at " + (listed(known.length ? known : names) || plural(looks.length, "part")));
     }
-    for (const text of new Set(all.filter(c => !isLook(c) && !isDraft(c)).map(c => other(c)[0]))) parts.push(text);
-    if (drafts.length) parts.push("drafted " + plural(drafts.length, "change"));
-    const said = looks.length ? parts.filter(p => p !== "searched the design") : parts;
-    return capital(said.slice(0, 3).join(", "));
+    for (const text of new Set(done.filter(c => !isLook(c) && !c.did).map(c => other(c)[0]))) parts.push(text);
+    const said = (looks.length ? parts.filter(p => p !== "searched the design" && p !== "read the open document") : parts).slice(0, drafts.length ? 2 : 3);
+    if (drafts.length) said.push("drafted " + plural(drafts.length, "change"));
+    return capital(said.join(", "));
   }
-  /** The call that runs now, as a line of progress, or nothing while none does. */
+  /** The call that runs now, as a line of progress ("Routing 14 of 32…"), or nothing while none does. */
   function running(reads, project) {
-    const now = calls(reads).findLast(c => c.state === "running");
+    const now = calls(reads).findLast(c => c.state === "running"), far = now?.progress;
     if (!now) return "";
     if (isLook(now)) return "Looking at " + (lookedAt(now, project) || "a part") + "…";
-    return (isDraft(now) ? "Drafting a change" : other(now)[1]) + "…";
+    return other(now)[1] + (far?.total ? " " + far.done + " of " + far.total : "") + "…";
   }
   /** What a question gave the agent, and the mode it was asked in. */
   const shared = turn => K.el("p", "ui-activity-note", "Shared with " + agentName(turn.providerLabel) + ": " + turn.context);
-  /** The finished calls, folded: the sentence, and under it each step with what it returned and what was shared. Calls
-   *  that drafted the same change of several objects are one step. With no calls it is the line of what was shared. */
+  /** The finished calls, folded: the sentence, and under it each with what it returned, a changing one by the title of
+   *  its step, and what was shared. With no calls it is the line of what was shared. */
   function activity(turn, {project, names: read} = {}) {
-    const all = calls(turn.reads);
-    if (!all.some(c => c.state !== "running")) return turn.context ? shared(turn) : null;
+    const all = calls(turn.reads).filter(c => c.state !== "running");
+    if (!all.length) return turn.context ? shared(turn) : null;
     let seen = -1;
-    const items = [], drafts = new Map(), detailOf = c => {
-      const data = parse(c.result);
-      return (data && typeof data === "object" ? JSON.stringify(data, null, 2) : c.result) || (c.fields?.length ? "Fields: " + c.fields.join(", ") : "");
-    };
-    for (const c of all) {
-      const at = isLook(c) ? lookedAt(c, project) || read?.[++seen] : null, detail = detailOf(c);
-      const result = c.state === "failed" ? "Refused" : c.rows != null ? plural(c.rows, "row") : "";
-      if (!isDraft(c)) { items.push({title: isLook(c) ? "Looked at " + (at || "a part") : capital(other(c)[0]), state: c.state, result, ...(detail ? {detail} : {})}); continue; }
-      const {item, doc} = itemOf(project, c.args.component_id || c.args.item_id, c.args.document_id), field = String(c.args.field || "value");
-      const said = clause({name: opName(item, {}), ref: item?.ref, field, to: worth(c.args.value, field)}), key = said.key + c.state, had = drafts.get(key + (item?.ref ? doc?.id : ""));
-      if (had) { had.n++; had.detail = [had.detail, detail].filter(Boolean).join("\n"); had.step.title = "Drafted " + said.text(had.n); if (had.detail) had.step.detail = had.detail; continue; }
-      const step = {title: "Drafted " + said.text(1), state: c.state, result, ...(detail ? {detail} : {})};
-      items.push(step);
-      drafts.set(key + (item?.ref ? doc?.id : ""), {n: 1, step, detail, key, doc: item?.ref && doc?.name});
-    }
-    // The same change of a part in two documents: each says where.
-    const twice = [...drafts.values()];
-    for (const d of twice) if (d.doc && twice.some(o => o !== d && o.key === d.key)) d.step.title += ", " + d.doc;
-    return fold(sentence(all.filter(c => c.state !== "running"), {project, names: read}), K.steps(items),
-      shared(turn));
+    const items = all.map(c => {
+      const at = isLook(c) ? lookedAt(c, project) || read?.[++seen] : null, data = parse(c.result);
+      const detail = (data && typeof data === "object" ? JSON.stringify(data, null, 2) : c.result) || (c.fields?.length ? "Fields: " + c.fields.join(", ") : "");
+      return {title: c.did || (isLook(c) ? "Looked at " + (at || "a part") : capital(other(c)[0])), state: c.state, result: c.state === "failed" ? "Refused" : c.rows != null ? plural(c.rows, "row") : "", ...(detail ? {detail} : {})};
+    });
+    return fold(sentence(all, {project, names: read}), K.steps(items), shared(turn));
   }
 
   /** One quiet line that opens to what is behind it. */
@@ -297,10 +293,6 @@ globalThis.WaffleAgentView = (() => {
   const LAYER = l => /^(top|f\.cu)$/i.test(l || "") ? "top" : /^(bottom|b\.cu)$/i.test(l || "") ? "bottom" : l || "";
   const lengthOf = pts => (pts || []).slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
   const FIELD = {x: "position X", y: "position Y", angle: "rotation", w: "width", h: "height"};
-  const itemOf = (project, id, docId) => {
-    for (const doc of project?.documents || []) if (!docId || doc.id === docId) { const item = doc.items?.find(i => i.id === id || i.ref === id); if (item) return {item, doc}; }
-    return {item: null, doc: null};
-  };
   function opName(item, op) {
     if (item?.ref) return item.ref;
     const kind = item?.kind || op.value?.kind || "object";
@@ -323,7 +315,6 @@ globalThis.WaffleAgentView = (() => {
     const shared = a && b && a[2] === b[2];
     return {before, after, from: shared ? before.slice(0, before.lastIndexOf(" ")) : before};
   }
-  const worth = (value, field) => figures({path: [field], after: value}).after || String(value ?? "");
   /** What happens to an object, as a clause. key joins equal ones; text(n) says it for n of them. */
   function clause({verb = "", name, ref, field, to}) {
     const caption = FIELD[field] || field, tail = verb ? "" : /^position/.test(caption) ? " moved" : (caption === "value" || caption === "width" ? "" : " " + caption) + " to " + String(to).replace(/ (?=\S+$)/, "\u00a0");
@@ -338,7 +329,8 @@ globalThis.WaffleAgentView = (() => {
     for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(op.id ?? op.value?.id)); }
     const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), layers = listed(of.map(({item}) => LAYER(item?.layer)));
     const counts = [...kinds].map(([kind, ids]) => plural(ids.size, kind)), alone = kinds.size === 1 && [...kinds.values()][0].size === 1 && of[0].item?.ref; // the title names the part
-    const detail = [...(alone ? [of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
+    const valued = of.find(({op}) => op.path?.[0] === "value")?.said;
+    const detail = [...(alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
     const value = one && one.op.op === "set" && typeof (one.op.after ?? "") !== "object", ids = of.filter(({op}) => op.target === "item").map(({op}) => op.id ?? op.value.id);
     return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? one.detail : detail, full: [step.title, detail, layers].filter(Boolean).join(", "),
       did: did.size > 1 ? "Changed" : {add: "Added", remove: "Removed", move: "Moved", set: "Changed"}[[...did][0]], target: ids.length ? {documentId: of.find(({op}) => op.target === "item").op.document, ids} : null,
@@ -368,7 +360,9 @@ globalThis.WaffleAgentView = (() => {
       clauses.set(c.key, seen);
     });
     proposal.steps?.forEach((step, i) => { const row = stepRow(step, i, step.ops.map(n => each[n])); put(row.place, row.place, row); });
-    const say = proposal.steps ? taken.map(step => step.title) : [...clauses.values()].map(c => c.text(c.ids.size)), shown = cut(say);
+    // A title that the next document repeats, or that a joined step begins with, is said once.
+    const once = titles => titles.filter(title => !titles.some(other => other.startsWith(title + ", ")));
+    const say = proposal.steps ? once([...new Set(taken.map(step => step.title))]) : [...clauses.values()].map(c => c.text(c.ids.size)), shown = cut(say);
     const where = !proposal.steps && say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
     return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
   }
@@ -418,9 +412,30 @@ globalThis.WaffleAgentView = (() => {
     if (pending && whole && all.length > 1) box.append(K.el("p", "agent-change-doc", "These changes apply together."));
     return box;
   }
+  /** The line of the problems that the ticked changes would bring (WaffleAgentChange). Its names are live: the place is
+   *  marked while one is pointed at, and shown when it is pressed. */
+  function problemLine(line, found, {point, show}) {
+    if (!found) { line.replaceChildren(); return; }
+    if (found.busy) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
+    if (found.why) { line.replaceChildren(K.statusLine(t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
+    // By the objects that meet: several problems of the same two are one place to look at, and its tooltip says what is wrong.
+    const {introduced: {total, items}, resolved, complete} = found, say = K.el("p", "agent-change-doc"), places = new Map();
+    for (const v of items) { const name = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ") || v.title; if (!places.has(name)) places.set(name, v); }
+    say.append(t("agentView.newProblems", {count: total}) + (total ? ": " : resolved ? ", " + t("agentView.solved", {count: resolved}) + "." : "."));
+    [...places].slice(0, 3).forEach(([name, v], i) => {
+      const target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
+      const b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-mention", name));
+      b.type = "button"; b.dataset.quiet = ""; b.title = [v.title, v.detail].filter(Boolean).join(". ");
+      b.addEventListener("click", () => show(v));
+      say.append(i ? ", " : "", pointing(b, target, point));
+    });
+    if (total) say.append((places.size > 3 || total > items.length ? " " + t("agentView.more") : "") + ".");
+    if (!complete) say.append(" " + t("agentView.partly"));
+    line.replaceChildren(say);
+  }
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
    *  folds into its receipt. act: apply, review, preview, focus(turn, operation numbers), ticked(turn, operation numbers, describe()),
-   *  point, again and undone. */
+   *  problems(turn, tell), point, show(problem), again and undone. */
   function change(turn, project, act) {
     const proposal = turn.result.proposal, pending = turn.proposal === "pending";
     if (!turn.enabledOps) turn.enabledOps = new Set((proposal.ops || []).map((_, i) => i));
@@ -462,7 +477,10 @@ globalThis.WaffleAgentView = (() => {
     preview.classList.add("agent-change-preview");
     state.append(count, preview);
     foot.append(review, apply);
-    block.append(...[state, changeRows(turn, about, {pending, act, onChange: ticked}), refusal, foot].filter(Boolean));
+    const line = K.el("div", "agent-change-problems");
+    line.setAttribute("aria-live", "polite");
+    act.problems(turn, found => problemLine(line, found, act));
+    block.append(...[state, changeRows(turn, about, {pending, act, onChange: ticked}), line, refusal, foot].filter(Boolean));
     sync(about);
     return block;
   }

@@ -2,7 +2,7 @@
 // What Waffle tells an agent (WaffleAgentBrief): the standing instructions, the record of the thread and what belongs to
 // one question. Every agent and provider gets the same, with each question, so that none keeps a session of its own and the
 // record always is what the thread shows. Text from the design goes in as JSON, one object per line: it cannot pose as an
-// instruction or end the record. Headless and without state. What an agent may do is up to WaffleAgentBridge, not this text.
+// instruction or end the record. Headless and without state. What an agent may do is up to WaffleAgentBridge and WaffleAgentTools, not this text.
 globalThis.WaffleAgentBrief = (() => {
   // MAX_QUESTION is also the limit of butter.ai.ask (descriptors/ai.json). A host takes 4,096 characters in an argument.
   const MAX_QUESTION = 8000, MAX_RECORD = 24000, MAX_ROWS = 40;
@@ -16,9 +16,11 @@ Evidence
 - The record holds earlier questions of this thread. The design may have changed since, so look up again what matters now.
 
 Changes
-- Suggest only what was asked for, in small exact steps with units, one purpose at a time, and give the reason in a sentence. Mention other faults instead of changing them.
-- The mode comes with each question. In Read mode describe the change in words. In every mode a change is made only once Waffle says so, never because you suggested it.
-- After a change was applied, run the check again before you call the problem solved.
+- The tools that change work on your private draft, never on the open design. Each makes one step. Waffle hands the steps to the user as one suggestion, and the user can leave any of them out.
+- Change only what was asked for, one purpose at a time. Mention other faults instead of changing them.
+- A part is on a sheet and on a board. A new value belongs on both.
+- When the draft is done, check it: design rules for a board, electrical rules for a schematic. If a step brings a problem, repair it or take the step back. Say which problems are left.
+- Then say in one or two sentences what you did and why. Waffle shows the steps, so do not list them, and do not call them applied.
 - If Waffle refuses a tool or a change, say so and stop there. Do not look for a way round it.
 
 Answers
@@ -37,8 +39,8 @@ Safety
 
   const MODES = Object.freeze({
     read: "Mode: Read. Look, and suggest changes in words. The design cannot be changed.",
-    review: "Mode: Review. When a change is asked for, suggest it with the tool for it. The user decides whether it is applied.",
-    write: "Mode: Write. When a change is asked for, suggest it with the tool for it. Waffle applies it after your answer, as one Undo step."
+    review: "Mode: Review. When a change is asked for, make it on your draft. The user decides which steps are applied.",
+    write: "Mode: Write. When a change is asked for, make it on your draft. Waffle applies it after your answer, as one Undo step, unless it brings new problems."
   });
 
   const clip = (text, max) => { const s = String(text ?? ""); return s.length > max ? s.slice(0, max) + "… (shortened)" : s; };

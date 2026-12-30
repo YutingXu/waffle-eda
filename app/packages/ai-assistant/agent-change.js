@@ -1,16 +1,68 @@
 "use strict";
 // A suggested change of the Agent view, from its preview on the canvas to its receipt (WaffleAgentChange): the ghosts that
-// follow the ticks, Review, Apply as one Undo step, and out of date once the design has moved on. agent-view.js draws the
-// change; `page` is the conversation it belongs to (ai-ui.js), which owns the turns and renders them.
+// follow the ticks, the problems that the ticked steps would bring, Review, Apply as one Undo step, and out of date once the
+// design has moved on. agent-view.js draws the change; `page` is the conversation it belongs to (ai-ui.js), which owns the
+// turns and renders them.
 globalThis.WaffleAgentChange = (() => {
   const G = globalThis, U = G.WaffleIntelUI, Overlay = G.WaffleAgentOverlay, View = G.WaffleAgentView, Steps = G.WaffleAgentSteps;
   const CHANGED = "The design changed. Look at the suggestion again.";
   const host = () => G.WaffleNavHost;
 
+  /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads.
+   *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, or nothing. */
+  function problemsOf({turns, point}) {
+    const lines = new WeakMap(); // where the drawn card of a turn shows them
+    const notice = why => ({why}); // the card says it
+    let looking = null, soon = 0;
+    function tell(turn, problems) { turn.problems = problems; lines.get(turn)?.(problems); }
+    async function check(turn) {
+      clearTimeout(soon); looking?.abort();
+      const {signal} = looking = new AbortController(), project = host()?.project();
+      if (!project || turn.proposal !== "pending" || !turn.result?.proposal?.ops?.length) return;
+      const {proposal, select} = Steps.picked(turn, project), ops = select ? select.map(n => proposal.ops[n]) : proposal.ops;
+      if (!ops.length) { tell(turn, null); return; }
+      tell(turn, {busy: true});
+      let found;
+      try { const answer = await (await G.WaffleLazy.need("WaffleAgentDraft")).check(ops, {signal}); found = answer.refused ? notice(answer.reason) : answer; }
+      catch (error) { found = notice(error.message); }
+      if (!signal.aborted) tell(turn, found);
+    }
+    // Once the ticks or the design stand still. Only the newest suggestion is checked again after an edit.
+    function checkSoon(turn = turns.findLast(t => t.proposal === "pending")) {
+      clearTimeout(soon); looking?.abort();
+      if (turn) soon = setTimeout(check, 400, turn);
+    }
+    /** The place of a problem on its document, with what is there already selected: the rest is still a suggestion. */
+    async function show({document_id, objects, at}) {
+      const h = host(), current = G.WaffleProjectSession.capture(h, {object: false}), doc = h.project().documents.find(d => d.id === document_id), ids = new Set(objects.map(o => o.id));
+      point(null);
+      if (!doc) return;
+      if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
+      if (!current() || h.currentId() !== doc.id) return;
+      h.select(doc.items.filter(i => ids.has(i.id)).map(i => i.id));
+      if (at) { const m = doc.kind === "pcb" ? 3 : 10; h.zoomTo([at[0] - m, at[1] - m, at[0] + m, at[1] + m]); }
+    }
+    return {check, checkSoon, show, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) checkSoon(turn); }};
+  }
+
+  /** What applying a turn's change needs, or null where the design moved on meanwhile. */
+  async function prepare(turn) {
+    const h = host();
+    h.putMoveBack?.();
+    const owner = G.WaffleProjectSession.capture(h, {document: true, revision: true});
+    const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), project = h.project();
+    const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit, live: true};
+    if (owner() && ctx.folderProject) await AI.prepareFolderProposal(ctx, turn.result.proposal);
+    if (!owner()) return null;
+    let sealing = [];
+    try { sealing = G.WaffleProposal.releasesAdded(project, turn.result.proposal) ?? []; } catch { /* silent: probe */ }
+    return {h, owner, AI, project, sealing, ctx};
+  }
+
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
    *   mine:() => boolean, point:(target:any) => void, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
-    const {turns, render, focusIn} = page;
+    const {turns, render, focusIn} = page, {check, checkSoon, show, draw} = problemsOf(page);
 
     /** The canvas shows the newest change that waits, while the conversation is open. focused: the operations that stand
      *  out; told: View.describe() of it, where the caller has it. */
@@ -32,9 +84,19 @@ globalThis.WaffleAgentChange = (() => {
       });
     }
 
+    /** A new suggestion. unasked: it is applied by itself, unless it brings problems or cannot be checked. */
+    async function arrived(turn, unasked) {
+      if (turn.proposal !== "pending") return;
+      if (!unasked) { void check(turn); return; }
+      turn.applying = true; render(); // what is asked next waits for it
+      do await check(turn); while (turn.problems?.busy && turn.proposal === "pending"); // again where an edit came between
+      turn.applying = false;
+      if (turn.problems?.introduced?.total === 0 && turn.problems.complete) await apply(turn); else { page.save(); render(); }
+    }
+
     // What waits is held against the design as it is now (WaffleAgentSteps): once a run of edits is over, and before it is applied.
     let refitting = 0;
-    function refitLater() { clearTimeout(refitting); refitting = setTimeout(() => refit(), 120); }
+    function refitLater() { clearTimeout(refitting); refitting = setTimeout(() => { refit(); checkSoon(); }, 120); }
     function refit(of = turns) {
       const h = host();
       if (!h) return false;
@@ -51,19 +113,6 @@ globalThis.WaffleAgentChange = (() => {
       focusIn(".agent-change-preview");
     }
 
-    async function prepare(turn) {
-      const h = host();
-      h.putMoveBack?.();
-      const owner = G.WaffleProjectSession.capture(h, {document: true, revision: true});
-      const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), project = h.project();
-      const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit, live: true};
-      if (owner() && ctx.folderProject) await AI.prepareFolderProposal(ctx, turn.result.proposal);
-      if (!owner()) return null;
-      let sealing = [];
-      try { sealing = G.WaffleProposal.releasesAdded(project, turn.result.proposal) ?? []; } catch { /* silent: probe */ }
-      return {h, owner, AI, project, sealing, ctx};
-    }
-
     async function commit({h, AI, ctx}, turn, {proposal, select}) {
       let appliedRev = null, count;
       const offRev = h.onEdit(() => { appliedRev ??= U.authored(h); });
@@ -72,12 +121,12 @@ globalThis.WaffleAgentChange = (() => {
         if (typeof raw?.then !== "function") appliedRev = U.authored(h);
         count = await raw;
       } finally { offRev(); }
-      if (count) Object.assign(turn, {proposal: "applied", applied: count, appliedRevision: appliedRev ?? U.authored(h)});
+      if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, appliedRevision: appliedRev ?? U.authored(h)});
       return count;
     }
 
     // A refusal leaves the suggestion as it is, with the reason: other ticks may apply. Only one whose source is gone is out of date.
-    function refuse(turn, error) {
+    function report(turn, error) {
       if (error.code === "stale_source") Object.assign(turn, {proposal: "stale", proposalError: error.message}); else turn.refused = error.message;
       preview();
       host()?.info?.(error.message);
@@ -103,7 +152,7 @@ globalThis.WaffleAgentChange = (() => {
         if (!await commit(prep, turn, chosen)) throw Error("The edit was blocked. Check edit locks and released revisions.");
         preview();
       } catch (error) {
-        refuse(turn, error);
+        report(turn, error);
       } finally {
         turn.applying = false;
         page.save();
@@ -120,7 +169,7 @@ globalThis.WaffleAgentChange = (() => {
       const lockMsg = page.locked();
       if (lockMsg) { h.info?.(lockMsg); return; }
       let prep;
-      try { prep = await prepare(turn); } catch (error) { refuse(turn, error); render(); return; }
+      try { prep = await prepare(turn); } catch (error) { report(turn, error); render(); return; }
       const warning = prep?.sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(prep.sealing) : undefined;
       refit([turn]);
       if (!prep?.owner()) { h.info?.(CHANGED); return; }
@@ -129,7 +178,7 @@ globalThis.WaffleAgentChange = (() => {
       const outcome = await U.review({title: "Review suggested change", warning,
         source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
         rows: () => sorted(prep.AI.inspect(proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
-        note: !steps && select ? select.length + " of " + all + " suggested changes are chosen. The others are left out."
+        note: !steps && select ? "Chosen: " + select.length + " of " + View.plural(all, "suggested change") + ". The others are left out."
           : all > 1 && Steps.whole(proposal) ? "Connected wires move with the component, so the changes apply together." : undefined,
         apply: async () => {
           if (!prep.owner() || page.locked()) throw Object.assign(Error("The design changed during review."), {code: "stale_source"});
@@ -143,12 +192,13 @@ globalThis.WaffleAgentChange = (() => {
 
     // What the drawn change can do.
     const acts = {
-      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point,
+      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, show,
       focus: (turn, ops) => { if (turn.proposal === "pending" && !Overlay.focusProposal(turn.result.proposal, ops)) preview(turn, ops); },
-      ticked: preview,
+      ticked: (turn, ...about) => { preview(turn, ...about); checkSoon(turn); },
+      problems: draw,
       undone: (turn, pressed) => { turn.proposal = "undone"; page.save(); render(); if (pressed) focusIn(".agent-change summary"); }
     };
-    return {preview, refit, refitLater, apply, acts};
+    return {preview, refit, refitLater, arrived, acts};
   }
 
   return Object.freeze({create});

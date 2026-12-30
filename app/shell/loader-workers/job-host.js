@@ -22,8 +22,8 @@ if (!globalThis.WaffleHoldingsHost && typeof require === "function") require("./
 //               again, because it would most likely hang again
 // The worker posts {type: "ready"} once it runs, then answers {type: "solve", id, work, job} with {type: "progress",
 // id, value} messages and one {type: "result", id, value} or {type: "error", id, message, code}. A work that refuses what it was
-// asked, with nothing wrong in the worker, posts {type: "refused", id, message}: the job's value is then {refused: true,
-// reason}, and the worker is kept with what it holds. It answers each {type: "init",
+// asked, with nothing wrong in the worker, posts {type: "refused", id, message, help}: the job's value is then {refused: true,
+// reason, help} (help as Waffle.refuse has it), and the worker is kept with what it holds. It answers each {type: "init",
 // id, part} with {type: "more", id}, so the page has a turn between two parts, or with an error, which ends the job. Two
 // parts are on their way at a time: the worker unpacks one while the page has other work. The request goes once it has all.
 // Anything else is a broken worker. A lost request is asked again, so its input is cloned, and the page keeps its own. For
@@ -140,7 +140,7 @@ globalThis.WaffleJobHost = (() => {
     else if (type === "more" && run.parts) { run.sent--; feed(run); }
     else if (type === "progress") { listen(run); follow(run, J.progress(run.id, id, value)); }
     else if (type === "result" && value !== undefined) { heardAll(run); follow(run, J.answer(run.id, id, {value})); }
-    else if (type === "refused" && !run.parts) { heardAll(run); follow(run, J.answer(run.id, id, {value: {refused: true, reason: message}})); }
+    else if (type === "refused" && !run.parts) { heardAll(run); follow(run, J.answer(run.id, id, {value: {refused: true, reason: message, ...(data.help && {help: data.help})}})); }
     else if (type === "error") {
       const error = Object.assign(Error(message), data.code && {code: data.code});
       heardAll(run); run.failed = true;

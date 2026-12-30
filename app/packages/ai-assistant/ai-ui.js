@@ -13,15 +13,12 @@ globalThis.WaffleAskUI = (() => {
   const host = () => G.WaffleNavHost;
   const isMirrorWindow = () => G.WaffleProjectWindowClient?.isMirror?.() === true;
   const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
-  const hasButter = () => !!G.WaffleButter && !!G.WaffleButterEditor && G.WaffleButter.state?.("ai")?.enabled === true;
+  const hasButter = () => !!G.WaffleButterEditor && G.WaffleButter.state("ai")?.enabled === true;
   const applyCmd = (id, args) => {
     if (!G.WaffleButterEditor) throw Object.assign(Error("AI provider bridge is not active."), {code: "unsupported_command"});
     return G.WaffleButterEditor.apply(id, args);
   };
-  const readCmd = async (id, args = {}) => {
-    if (!G.WaffleButter) throw Object.assign(Error("AI provider bridge is not active."), {code: "unsupported_command"});
-    return (await G.WaffleButter.run(id, args, {mode: "read"})).result;
-  };
+  const readCmd = async (id, args = {}) => (await G.WaffleButter.run(id, args, {mode: "read"})).result;
   const findingBounds = at => [at[0] - 1, at[1] - 1, at[0] + 1, at[1] + 1];
   const TOOLS = [["query", "Design queries"], ["inspect_component", "Selected components"], ["run_erc", "ERC findings"],
     ["run_drc", "DRC findings"], ["evaluate_calculation", "Selected calculations"], ["compare_revisions", "Revision comparison"],
@@ -245,8 +242,9 @@ globalThis.WaffleAskUI = (() => {
   // ------------------------------------------------------------------ bridge & overlay coupling
   function resetBridge() {
     offBridge?.(); offBridge = null;
-    bridgeSession?.clearStaged?.();
+    bridgeSession?.clear();
     bridgeSession = null;
+    G.WaffleAgentDraft?.rest();
   }
 
   function ensureBridge() {
@@ -254,7 +252,7 @@ globalThis.WaffleAskUI = (() => {
     if (!h) return null;
     Overlay.attach(h);
     if (bridgeSession) return bridgeSession;
-    bridgeSession = Bridge.createSession(h, {trustMode: () => trust, findings: doc => activeFindings(doc)});
+    bridgeSession = Bridge.createSession(h, {trustMode: () => trust});
     offBridge = bridgeSession.on(ev => {
       if (ev.type === "canvas_highlight") {
         Overlay.setInspectionHalo({docId: ev.docId, itemIds: ev.itemIds, net: ev.net, bounds: ev.bounds, label: ev.label, followAgent});
@@ -763,7 +761,7 @@ globalThis.WaffleAskUI = (() => {
     if (!turnId) return;
     activeLocalTurns.delete(turnId);
     G.WaffleHost?.agentCancel?.(turnId);
-    bridgeSession?.clearStaged?.();
+    bridgeSession?.clear();
   }
 
   function cancelAllLocalTurns() {
@@ -820,7 +818,7 @@ globalThis.WaffleAskUI = (() => {
       }
       if (outcome.partial) turn.partial = outcome.partial;
     } else {
-      bridgeSession?.clearStaged?.();
+      bridgeSession?.clear();
       failTurn(turn, outcome.code || "provider_failed", outcome.detail);
       if (outcome.detail) turn.errorDetail = outcome.detail;
       if (outcome.loginCmd) turn.loginCmd = outcome.loginCmd;
@@ -830,7 +828,7 @@ globalThis.WaffleAskUI = (() => {
     scheduleSaveThread();
     render();
     if (!wasAway) reveal(turn); // who has scrolled to read something else stays there
-    queueMicrotask(sendQueued); // in Write mode the changes are applied first
+    void Change.arrived(turn, trust === "write" && turn.kind === "local" && !writeLockMessage()).then(sendQueued);
   }
 
   const isLiveLocalTurn = (turnId, entry) => !!(entry && activeLocalTurns.has(turnId) && entry.turn.status === "working" && entry.owner());
@@ -852,7 +850,7 @@ globalThis.WaffleAskUI = (() => {
       const toolCallName = ev.message?.method === "tools/call" ? String(ev.message?.params?.name || "mcp") : null;
       const call = toolCallName && Adapters.noteCall(entry.turn.reads, "mcp", {name: toolCallName, input: ev.message.params.arguments});
       if (call) scheduleStreamRender();
-      const reply = bridge ? await bridge.handleRequest(ev.message) : {
+      const reply = bridge ? await bridge.handleRequest(ev.message, now => { if (call) { Object.assign(call, now); scheduleStreamRender(); } }) : {
         jsonrpc: "2.0", id: ev.message?.id ?? null, error: {code: -32603, message: "Live editor bridge unavailable."}
       };
       if (!isLiveLocalTurn(ev.turnId, entry)) { replyStaleMcp(ev); return; }
@@ -935,22 +933,20 @@ globalThis.WaffleAskUI = (() => {
     const turn = entry.turn, h = host();
     if (turn.status !== "working") { Overlay.clearInspectionHalo(); render(); return; }
     if (!entry.owner()) { settleTurn(turn, {ok: false, code: "stale_source"}); return; }
-    const hasStaged = !!bridgeSession?.stagedCount?.();
+    const hasStaged = !!bridgeSession?.hasSteps();
     const outcome = Adapters.resolveLocalTurnOutcome({
       exitEv, streamError: entry.streamError, stderrBuf: entry.stderrBuf,
       text: turn.streamText, hasStaged, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
-    const staged = hasStaged ? bridgeSession.finalizeProposal({tool: "agent." + entry.adapter.id, summary: "Agent workbench: " + entry.adapter.label}) : null;
     settleTurn(turn, {
       ok: true,
       result: {
-        status: "answered", text: outcome.text, citations: [],
-        ...(staged ? {proposal: staged, proposalRevision: h?.authoredRevision?.() ?? h?.revision?.()} : {})
+        status: "answered", text: outcome.text, citations: [], proposalRevision: h?.authoredRevision?.() ?? h?.revision?.(),
+        ...bridgeSession?.finish({tool: "agent." + entry.adapter.id, summary: "Suggested by " + entry.adapter.label})
       },
       partial: outcome.truncated ? "CLI output exceeded size cap and was truncated." : null
     });
-    if (turn.proposal === "pending" && trust === "write" && !writeLockMessage()) Change.apply(turn);
   }
 
   async function sendLocal(turn, provider, promptToSend, owner) {
@@ -958,7 +954,7 @@ globalThis.WaffleAskUI = (() => {
     turn.turnId = turnId;
     turn.reads = [];
     turn.streamText = "";
-    ensureBridge()?.clearStaged?.();
+    ensureBridge()?.begin();
     ensureAgentEventListener();
     const spec = Adapters.buildTurnSpec({agentId: provider.agentId, turnId, prompt: promptToSend});
     const entry = {

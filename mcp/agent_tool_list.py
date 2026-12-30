@@ -11,6 +11,7 @@ OLD_NAMES = {"query": "find_objects", "inspect_component": "inspect_part", "rend
              "delete_items": "delete_objects", "autoroute": "autoroute_nets", "connect": "connect_pins", "update_pcb": "update_board",
              "pour_polygons": "pour_copper", "thermal_map": "thermal_analyze"}
 OLD_COMMANDS = {"edit_components": "set_values", "via_fence": "stitch_vias"}  # commands of run_command
+OLD_IN_APP = {"get_selection": "get_context", "list_findings": "run_drc"}  # tools that only the app had
 
 
 def current(name, old=OLD_NAMES):
@@ -118,7 +119,7 @@ ENGINE = {
 
 # ---------------------------------------------------------------- the agent's list
 S = lambda n, text, **k: dict({"type": "string", "maxLength": n, "description": text}, **k)  # noqa: E731
-DOCUMENT = "ID of a board or sheet (get_context lists them)."
+DOCUMENT = "Name or ID of a board or sheet (get_context lists them)."
 SERVER_ONLY = {"mode", "source_sha256", "output_dir", "date"}
 # The shared tools the agent reads with and changes with, each with the arguments it does not get.
 READS = {"find_objects": ("action", "saved_query_id", "context", "count_only", "rule_id", "id", "name", "columns", "instance_id"),
@@ -137,6 +138,12 @@ UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "ref
 # What the agent's tool does besides, on its draft (mcp/agent-draft-tools.js): its own words, and arguments that the server's lacks.
 POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
 DRAFT_ABOUT = {
+    "find_objects": ABOUT["find_objects"] + " total counts all matches; ask for fields or the next page only when you need them.",
+    "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
+    "run_drc": "Run the design rule check on a board. open counts all violations by type and lists the first few of each, with what was found and what the rule asks for; "
+        "introduced and resolved are those that your draft brought or solved. Without rules, all of them; rules narrows it to rule types, names or IDs, and offset pages on.",
+    "run_erc": "Run the electrical rules check on the schematics. open counts all messages by type and lists the first few of each; introduced and resolved are those that your draft brought or solved. "
+        "checks or limit gives more.",
     "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text).",
     "show_picture": ABOUT["show_picture"] + " part or net frames that part, or all of that net, and brings it out.",
     "pour_copper": "Pour copper on a board, or change its polygon pours. action add makes a pour on the net and layer in settings, inside points or on the whole board. "
@@ -187,8 +194,9 @@ PAGE_NO = {"type": "integer", "minimum": 1, "maximum": 100000, "description": "P
 APP_ONLY = [
     ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
         "Call it first.", {}, []),
-    ("inspect_net", "read", "Read one net of a board or sheet: its pins or pads, its tracks and vias with layer and width in mm, and what is not connected yet.",
-        {"net": S(256, "Net name, exactly as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
+    ("inspect_net", "read", "Read one net by name, on every sheet and board that has it: its pins with the value of their part and the net at its other end, the length, width and layers of its tracks, its vias and pours, "
+        "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
+        {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
     ("compare_draft", "read", "Compare your draft with the open design: your steps so far, and the objects they add, change and delete. "
         "Call it before you hand over. run_drc and run_erc say which problems they solve and bring.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
@@ -259,7 +267,7 @@ def _agent_schema(name, props, required, hidden):
 
 
 def agent_tools():
-    """The agent's tools: [{name, mode, description, schema, needs?, looks?, engine?}]. engine is the call of headless.js: its op, its
+    """The agent's tools: [{name, was?, mode, description, schema, needs?, looks?, engine?}]. was: its older names. engine is the call of headless.js: its op, its
     modules (names of board_runner.MODULES), and how the arguments go in: set (fixed fields), under (the field that takes
     the arguments) and names (an argument by the name the engine has for it)."""
     import butter_commands
@@ -301,7 +309,8 @@ def agent_tools():
 def _row(name, mode, about, schema, published, engine):
     description, shown = published(about, schema)
     needs = {k: v for k, v in schema.items() if k not in shown}
-    return {"name": name, "mode": mode, "description": description, "schema": shown, **({"needs": needs} if needs else {}), **({"looks": LOOKS[name]} if name in LOOKS else {}), **({"engine": engine} if engine else {})}
+    was = [old for old, now in {**OLD_NAMES, **OLD_COMMANDS, **OLD_IN_APP}.items() if now == name]
+    return {"name": name, **({"was": was} if was else {}), "mode": mode, "description": description, "schema": shown, **({"needs": needs} if needs else {}), **({"looks": LOOKS[name]} if name in LOOKS else {}), **({"engine": engine} if engine else {})}
 
 
 def engine_modules():

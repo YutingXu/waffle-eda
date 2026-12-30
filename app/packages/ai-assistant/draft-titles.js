@@ -1,11 +1,11 @@
 "use strict";
 // The title of a step of the agent's draft (mcp/agent-draft-tools.js), in the app's words: "Route VOUT", "Move R2, C1".
-//   title(tool, {action, parts, nets, count})   action: which of the tool's actions. parts, nets: the names it is about; else
-//                                               count, how many objects
+//   title(tool, {action, parts, nets, count, value})   action: which of the tool's actions. parts, nets: the names it is
+//                                               about; else count, how many objects. value: the one value that they all get
 //   kind(kind)                                  an object's kind, inside a sentence: "pour", "net label"
 globalThis.WaffleDraftTitles = (() => {
   const t = WaffleI18n.define({
-    "draft.move": "Move {what}", "draft.change": "Change {what}", "draft.delete": "Delete {what}", "draft.place": "Place {what}",
+    "draft.move": "Move {what}", "draft.change": "Change {what}", "draft.set": "Set {what} to {value}", "draft.delete": "Delete {what}", "draft.place": "Place {what}",
     "draft.route": "Route {what}", "draft.routeAll": "Route the open connections", "draft.connect": "Connect {what}",
     "draft.board": "Update the board from the schematic", "draft.sheets": "Update the schematic from the board",
     "draft.pour": "Pour {what}", "draft.shelve": "Shelve {what}", "draft.restore": "Restore {what}", "draft.pourOrder": "Change the pour order",
@@ -30,6 +30,7 @@ globalThis.WaffleDraftTitles = (() => {
   function title(tool, about) {
     const row = TITLES[tool];
     if (tool === "autoroute_nets" && !about.nets.length && !about.parts.length) return t("draft.routeAll");
+    if (tool === "set_values" && about.value) return t("draft.set", {what: what(about), value: short(about.value)});
     return t(typeof row === "string" ? row : row[about.action], {what: what(about)});
   }
   return Object.freeze({title, kind});

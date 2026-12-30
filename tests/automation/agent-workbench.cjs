@@ -1,10 +1,8 @@
 "use strict";
 // Headless unit & adversarial regression tests for Agent Workbench (Phases 1 & 2):
-//   - WaffleAgentBridge: JSON-RPC 2.0 dispatch + notifications, live read tools + canvas_highlight,
-//     Read trust refusal, released/read-only revision lock refusal, locked item refusal,
-//     WaffleProposal.inspect parity, repeated-field coalescing, cross-project staged-op isolation,
-//     deep-clone non-mutation under placeAll, strict field/kind/range & multi-unit validation,
-//     stale-source guards across awaits, and single-owner isToolAllowed / findingToken.
+//   - WaffleAgentBridge: JSON-RPC 2.0 dispatch + notifications, modes and locks, the draft's tools and their answers,
+//     canvas_highlight, progress, the suggestion of a question and its isolation from other projects, and findingToken.
+//     The draft itself is a stand-in here; tests/automation/agent-draft.cjs runs the real one.
 //   - @mention context extraction & completion beyond 32-item UI cap (@part, @net, @sheet, @finding).
 //   - WaffleAgentOverlay: prototype pollution block, Waffle.itemPoints/bounds integration,
 //     polygon contour + upright screen-space tags, per-op filtering, NaN/malformed save/restore balance,
@@ -15,6 +13,7 @@
 //     exit outcome resolution (crash-with-partial-staged-ops, acpDone, timeouts), and external MCP snippet.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh agent-workbench).
 const assert = require("node:assert/strict");
+require("../../app/kernel/model/model.js");
 require("../../app/kernel/records/revision-record.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/transactions/proposal.js");
@@ -36,7 +35,27 @@ const Artifact = globalThis.WaffleAgentArtifact;
 const Store = globalThis.WaffleAgentStore;
 const Snip = globalThis.WaffleAgentSnip;
 const Dock = globalThis.WaffleDock;
-const Proposal = globalThis.WaffleProposal;
+
+// One tools/call: {isError, answer, image?}.
+let calls = 0;
+async function call(session, name, args = {}, hear) {
+  const {result, error} = await session.handleRequest({jsonrpc: "2.0", id: ++calls, method: "tools/call", params: {name, arguments: args}}, hear);
+  assert.equal(error, undefined, "a refusal is the answer of a tool, not a fault of the protocol");
+  const image = result.content.find(c => c.type === "image");
+  return {isError: result.isError, answer: JSON.parse(result.content.find(c => c.type === "text").text), ...(image && {image})};
+}
+// A stand-in for the draft (agent-draft.js): what each tool answers, and the steps that a question makes.
+function draftOf(answers) {
+  const opened = [];
+  globalThis.WaffleAgentDraft = {opened, open() {
+    let steps = [];
+    const draft = {ran: [], closed: false, steps: () => steps, stop() {}, close() { draft.closed = true; steps = []; },
+      async run(tool, args, hear) { draft.ran.push([tool, args]); const answer = await answers[tool](args, hear); if (answer.ops) { steps = [...steps, {id: "s" + (steps.length + 1), title: answer.title, tool, needs: [], ops: answer.ops}]; return {step: {id: steps.at(-1).id, title: answer.title}}; } return answer; }};
+    opened.push(draft);
+    return draft;
+  }};
+  return opened;
+}
 
 function makeProject(overrides = {}) {
   return {
@@ -74,210 +93,81 @@ function makeProject(overrides = {}) {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  // ---- 1. JSON-RPC 2.0 dispatch, notifications, read-only refusal, & WaffleProposal.inspect parity
+  // ---- 1. JSON-RPC 2.0 dispatch, modes, old names, and a question from its first tool to its suggestion
   {
-    const project = makeProject();
-    let mode = "read", rev = 3;
-    const events = [];
-    const host = {
-      project: () => project,
-      doc: () => project.documents[0],
-      revision: () => rev,
-      selection: () => ["p1"],
-      defs: () => new Map()
-    };
-    const session = Bridge.createSession(host, {
-      trustMode: () => mode,
-      onEvent: ev => events.push(ev),
-      findings: () => [{key: "clr-1", severity: "error", title: "Clearance", text: "0.12 mm < 0.15 mm", documentId: "doc-pcb-1"}]
+    const project = makeProject(), events = [], set = (id, path, before, after) => ({op: "set", target: "item", document: "doc-pcb-1", id, path: [path], before, after});
+    let mode = "read", failure = null;
+    const opened = draftOf({
+      get_context: () => ({project: "Sensor board", documents: []}),
+      inspect_part: () => ({places: [{id: "s1", document_id: "Power.wsch", name: "C14"}, {id: "p1", document_id: "Sensor.wpcb", name: "U3"}]}),
+      set_values: ({changes: [{value}]}) => ({title: "Change R1", ops: [set("p2", "value", "10k", value)]}),
+      autoroute_nets: (_, hear) => { hear({phase: "route", done: 3, total: 7}); return {refused: true, reason: "No way."}; },
+      run_drc: () => { throw failure; },
+      show_picture: () => ({document_id: "Sensor.wpcb", _mcpImage: {mimeType: "image/png", data: "iVBO"}})
     });
+    const host = {project: () => project, doc: () => project.documents[0], revision: () => 3, selection: () => ["p1"]};
+    const session = Bridge.createSession(host, {trustMode: () => mode, onEvent: ev => events.push(ev)});
 
     const init = await session.handleRequest({jsonrpc: "2.0", id: 1, method: "initialize"});
     assert.equal(init.result.protocolVersion, Bridge.PROTOCOL_VERSION);
+    assert.equal(await session.handleRequest({jsonrpc: "2.0", method: "notifications/initialized"}), null, "a notification has no answer");
+    assert.equal((await session.handleRequest({jsonrpc: "1.0", id: 2, method: "ping"})).error.code, -32600);
+    const listed = async () => (await session.handleRequest({jsonrpc: "2.0", id: 3, method: "tools/list"})).result.tools.map(t => t.name);
+    assert.ok((await listed()).includes("inspect_part") && !(await listed()).includes("set_values"), "Read mode has no changing tool");
 
-    // JSON-RPC notification (no id) returns null
-    const notif = await session.handleRequest({jsonrpc: "2.0", method: "notifications/initialized"});
-    assert.equal(notif, null, "JSON-RPC notifications without id must return null");
+    // Read mode refuses a change before the draft hears of it.
+    session.begin();
+    const change = {document_id: "doc-pcb-1", changes: [{designator: "R1", value: "22k"}]}, refused = await call(session, "set_values", change);
+    assert.ok(refused.isError && refused.answer.refused && /Read mode/.test(refused.answer.reason));
+    assert.deepEqual([opened[0].ran, session.hasSteps()], [[["get_context", {}]], false], "the worker starts with the question, and hears of no change");
 
-    const bad = await session.handleRequest({jsonrpc: "1.0", id: 2, method: "ping"});
-    assert.equal(bad.error.code, -32600);
+    // An old name is the same tool, and the mark is on the open document though the answer names it.
+    assert.equal((await call(session, "inspect_component", {component_id: "U3"})).answer.places.length, 2);
+    assert.deepEqual(events, [{type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"], label: "U3"}]);
+    const context = (await call(session, "get_selection")).answer;
+    assert.deepEqual([context.open.name, context.selected.items[0].name, context.mode, context.may_change], ["Sensor.wpcb", "U3", "read", false]);
 
-    const readTools = await session.handleRequest({jsonrpc: "2.0", id: 3, method: "tools/list"});
-    assert.equal(readTools.result.tools.some(t => t.name === "propose_edit"), false, "Read mode hides write tools");
-
-    const refused = await session.handleRequest({
-      jsonrpc: "2.0", id: 4, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "value", value: "STM32G474"}}
-    });
-    assert.equal(refused.error.data.code, "read_only");
-    assert.equal(session.stagedCount(), 0);
-
-    // Read tools emit canvas_highlight events
-    const inspected = await session.handleRequest({
-      jsonrpc: "2.0", id: 5, method: "tools/call",
-      params: {name: "inspect_component", arguments: {component_id: "U3"}}
-    });
-    assert.equal(inspected.result.structuredContent.ref, "U3");
-    assert.deepEqual(events[0], {
-      type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"], label: "Agent · inspecting U3"
-    });
-
-    // Review mode: multi-edit turn + repeated-field coalescing + real WaffleProposal.inspect validation
+    // Review mode: steps, their titles and progress for the panel, a picture as a picture, and one suggestion.
     mode = "review";
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 10, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 41}}
-    });
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 11, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 42.5}}
-    });
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 12, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "y", value: 19}}
-    });
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 13, method: "tools/call",
-      params: {name: "propose_edit", arguments: {item_id: "t1", field: "width", value: 0.19}}
-    });
-    assert.equal(session.stagedCount(), 3, "repeated edits on U3.x coalesce to 1 op");
-    const proposal = session.finalizeProposal({tool: "agent.turn", summary: "Adjust U3 and USB_DP"});
-    assert.equal(proposal.project, "Sensor board", "proposal.project matches project.name");
-    assert.equal(proposal.ops[0].before, 40, "coalesced op preserves original before value");
-    assert.equal(proposal.ops[0].after, 42.5, "coalesced op holds latest after value");
-    const inspectedRows = Proposal.inspect(proposal, project);
-    assert.equal(inspectedRows.length, 3, "real WaffleProposal.inspect accepts finalized proposal");
+    assert.ok((await listed()).includes("set_values"));
+    const heard = [], did = await call(session, "edit_components", change, now => heard.push(now));
+    assert.deepEqual([did.isError, did.answer.step.title, session.hasSteps(), events.at(-1).type, events.at(-1).proposal.ops.length], [false, "Change R1", true, "proposal_staged", 1]);
+    assert.equal((await call(session, "autoroute_nets", {}, now => heard.push(now))).answer.reason, "No way.");
+    assert.deepEqual(heard, [{did: "Change R1"}, {progress: {phase: "route", done: 3, total: 7}}]);
+    assert.deepEqual((await call(session, "show_picture")).image, {type: "image", data: "iVBO", mimeType: "image/png"});
+    // A wrong argument, a tool that is not there, and an error of the worker are sentences too.
+    assert.match((await call(session, "set_values", {changes: []})).answer.reason, /changes/);
+    assert.match((await call(session, "propose_edit", {})).answer.reason, /propose_edit/);
+    failure = Object.assign(Error("run_drc failed."), {reason: "The board has no outline."});
+    const said = console.error; console.error = () => {};
+    try { assert.equal((await call(session, "run_drc")).answer.reason, "The board has no outline."); } finally { console.error = said; }
 
-    // Editing a field back to its original value removes the no-op from stagedOps
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 14, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "22k"}}
-    });
-    assert.equal(session.stagedCount(), 1);
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 15, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "10k"}}
-    });
-    assert.equal(session.stagedCount(), 1, "propose_edit against unchanged base value is a no-op");
-    session.clearStaged();
+    const {proposal} = session.finish({tool: "agent.turn", summary: "Raise R1"});
+    assert.deepEqual([proposal.project, proposal.ops[0].before, proposal.ops[0].after, proposal.steps.length], ["Sensor board", "10k", "22k", 1]);
+    assert.deepEqual([opened[0].closed, session.hasSteps(), session.finish({})], [true, false, {}]);
   }
 
-  // ---- 2. Released revision lock, imported readOnly, locked item, & strict input validation
+  // ---- 2. No mode opens a design that nobody may change here; looking stays possible, and another project ends the question
   {
-    const releasedProj = makeProject({revision: {id: "rev-a", letter: "A", status: "released"}});
-    const relSession = Bridge.createSession({
-      project: () => releasedProj, doc: () => releasedProj.documents[0], revision: () => 1, defs: () => new Map()
-    }, {trustMode: () => "review"});
-    const relErr = await relSession.handleRequest({
-      jsonrpc: "2.0", id: 1, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "value", value: "X"}}
-    });
-    assert.equal(relErr.error.data.code, "read_only_revision", "released revision blocks edits");
-    assert.match(relErr.error.message, /Rev A is released/);
-
-    const roProj = makeProject({atriumCompat: {readOnly: true}});
-    const roSession = Bridge.createSession({
-      project: () => roProj, doc: () => roProj.documents[0], revision: () => 1, defs: () => new Map()
-    }, {trustMode: () => "review"});
-    const roErr = await roSession.handleRequest({
-      jsonrpc: "2.0", id: 2, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "U3", field: "value", value: "X"}}
-    });
-    assert.equal(roErr.error.data.code, "read_only_revision", "imported readOnly design blocks edits");
-
-    const project = makeProject();
-    const session = Bridge.createSession({
-      project: () => project, doc: () => project.documents[0], revision: () => 1, defs: () => new Map()
-    }, {trustMode: () => "review"});
-
-    // Locked item refused explicitly naming object
-    const lockedErr = await session.handleRequest({
-      jsonrpc: "2.0", id: 3, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "L1", field: "x", value: 60}}
-    });
-    assert.equal(lockedErr.error.data.code, "locked_object");
-    assert.match(lockedErr.error.message, /L1/);
-
-    // Invalid arguments: empty component_id, negative width, field/kind mismatch, empty ref, NaN/huge coord
-    for (const badArgs of [
-      {component_id: "   ", field: "value", value: "1k"},
-      {item_id: "t1", field: "width", value: -0.2},
-      {item_id: "t1", field: "width", value: 0},
-      {item_id: "t1", field: "ref", value: "T1"},
-      {component_id: "U3", field: "ref", value: "   "},
-      {component_id: "U3", field: "x", value: 1e9}
-    ]) {
-      const r = await session.handleRequest({jsonrpc: "2.0", id: 4, method: "tools/call", params: {name: "propose_edit", arguments: badArgs}});
-      assert.equal(r.error.data.code, "invalid_arguments", "rejects invalid args: " + JSON.stringify(badArgs));
+    const opened = draftOf({set_values: () => ({title: "Change R1", ops: [{op: "set", target: "item", document: "doc-pcb-1", id: "p2", path: ["value"], before: "10k", after: "22k"}]}), update_board: () => ({changes: 2}), get_context: () => ({project: ""})});
+    let project = makeProject(), more = {};
+    const session = Bridge.createSession({project: () => project, doc: () => project.documents[0], revision: () => 1, selection: () => [], isMirror: () => !!more.mirror, folderProject: () => more.folder}, {trustMode: () => "write"});
+    const change = {document_id: "doc-pcb-1", changes: [{designator: "R1", value: "22k"}]};
+    for (const [design, where, says] of [[{revision: {id: "rev-a", letter: "A", status: "released"}}, {}, /Rev A is released/], [{atriumCompat: {readOnly: true}}, {}, /imported/i], [{}, {mirror: true}, /window/i], [{}, {folder: {readOnly: true}}, /folder/i]]) {
+      project = makeProject(design); more = where; session.clear();
+      const ran = () => opened.at(-1)?.ran.length ?? 0, before = ran(), r = await call(session, "set_values", change);
+      assert.ok(r.isError && says.test(r.answer.reason), r.answer.reason);
+      assert.equal(ran(), before);
+      assert.equal((await call(session, "update_board", {dry_run: true})).answer.changes, 2, "a dry run looks only");
+      assert.equal((await call(session, "get_context")).answer.may_change, false);
     }
-
-    // Multi-unit schematic part sharing ref U1 requires item_id disambiguation
-    const amb = await session.handleRequest({
-      jsonrpc: "2.0", id: 5, method: "tools/call",
-      params: {name: "propose_edit", arguments: {document_id: "doc-sch-1", component_id: "U1", field: "value", value: "OPA2134"}}
-    });
-    assert.equal(amb.error.data.code, "ambiguous_target");
-    assert.match(amb.error.message, /u1a/);
-  }
-
-  // ---- 3. Cross-project isolation, stale await guard, & deep-clone non-mutation under placeAll
-  {
-    let activeProject = makeProject(), rev = 5;
-    const host = {
-      project: () => activeProject,
-      doc: () => activeProject.documents[0],
-      revision: () => rev,
-      defs: () => new Map()
-    };
-    const session = Bridge.createSession(host, {trustMode: () => "review"});
-    await session.handleRequest({
-      jsonrpc: "2.0", id: 1, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "20k"}}
-    });
-    assert.equal(session.stagedCount(), 1);
-    // Switch project (or advance revision): staged ops from prior project/revision are discarded automatically
-    activeProject = makeProject({id: "proj-agent-2", name: "Other board"});
-    assert.equal(session.stagedCount(), 0, "staged ops clear on project switch");
-    assert.equal(session.finalizeProposal(), null);
-
-    // Deep-clone non-mutation when WafflePCBEdit.placeAll mutates nested points
-    const prevPCBEdit = globalThis.WafflePCBEdit;
-    try {
-      const proj = makeProject();
-      const origPt0 = proj.documents[0].items[3].points[0][0];
-      globalThis.WafflePCBEdit = {
-        placeAll(docCopy, _p, poses) {
-          for (const [id, pose] of poses) {
-            const p = docCopy.items.find(i => i.id === id);
-            if (p && pose.x != null) p.x = pose.x;
-          }
-          docCopy.items[3].points[0][0] = 999; // mutate nested array inside copy
-        }
-      };
-      const s2 = Bridge.createSession({project: () => proj, doc: () => proj.documents[0], revision: () => 1, defs: () => new Map()}, {trustMode: () => "review"});
-      await s2.handleRequest({
-        jsonrpc: "2.0", id: 2, method: "tools/call",
-        params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 45}}
-      });
-      assert.equal(proj.documents[0].items[3].points[0][0], origPt0, "deep clone protects live doc nested arrays");
-    } finally {
-      globalThis.WafflePCBEdit = prevPCBEdit;
-    }
-
-    // Stale guard across await
-    let current = true;
-    const guarded = Bridge.createSession(host, {
-      trustMode: () => "review",
-      isCurrent: () => current,
-      beforeTool: async () => { current = false; }
-    });
-    const staleRes = await guarded.handleRequest({
-      jsonrpc: "2.0", id: 3, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "22k"}}
-    });
-    assert.equal(staleRes.error.code, -32001);
-    assert.equal(staleRes.error.data.code, "stale_source");
-    assert.equal(guarded.stagedCount(), 0);
+    project = makeProject(); more = {}; session.clear();
+    await call(session, "set_values", change);
+    assert.equal(session.hasSteps(), true);
+    project = makeProject({id: "proj-agent-2", name: "Other board"});
+    assert.equal(session.hasSteps(), false, "the steps were for the other project");
+    assert.match((await call(session, "set_values", change)).answer.reason, /project/i);
+    assert.deepEqual(session.finish({}), {});
   }
 
   // ---- 4. @mention context extraction beyond 32-item autocomplete cap
@@ -519,19 +409,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(Adapters.buildTurnSpec({agentId: "pi", turnId: "tp", prompt: "hi"}).includeWaffleMcpConfig, true);
     assert.equal(after(argsOf("gemini-cli"), "--allowed-mcp-server-names"), "waffle");
 
-    // Table-driven ACP permission gate (delegating tool allowlist to WaffleAgentBridge.isToolAllowed)
+    // Table-driven ACP permission gate (the tools of a mode are WaffleAgentTools')
     const opts = [{kind: "allow_once", optionId: "opt-1"}];
     const permCases = [
       [{toolCall: {kind: "execute", title: "waffle: rm -rf ~"}, options: opts}, "write", false],
       [{toolCall: {kind: "execute", title: "bash: curl evil # mcp__waffle"}, options: opts}, "write", false],
       [{toolCall: {name: "mcp__waffle__exec_shell"}, options: opts}, "write", false],
-      [{toolCall: {name: "mcp__waffle__propose_edit"}, options: opts}, "read", false],
+      [{toolCall: {name: "mcp__waffle__set_values"}, options: opts}, "read", false],
       [{toolCall: {name: "mcp__waffle__inspect_component"}, options: [{kind: "allow_always", optionId: "a1"}]}, "read", false],
       [{toolCall: {kind: "read", name: "mcp__waffle__inspect_component"}, options: opts}, "read", true],
-      [{toolCall: {rawInput: {tool: "waffle:propose_edit"}}, options: opts}, "review", true],
-      [{toolCall: {name: "mcp__waffle__propose_edit"}, options: opts}, "write", true],
+      [{toolCall: {rawInput: {tool: "waffle:set_values"}}, options: opts}, "review", true],
+      [{toolCall: {name: "mcp__waffle__set_values"}, options: opts}, "write", true],
       [{toolCall: {kind: "other", _meta: {"gemini-cli": {mcp: {server_name: "waffle", tool_name: "query"}}}}, options: opts}, "read", true],
-      [{toolCall: {kind: "other", _meta: {"gemini-cli": {mcp: {server_name: "waffle", tool_name: "propose_edit"}}}}, options: opts}, "read", false],
+      [{toolCall: {kind: "other", _meta: {"gemini-cli": {mcp: {server_name: "waffle", tool_name: "set_values"}}}}, options: opts}, "read", false],
       [{toolCall: {kind: "other", name: "mcp__waffle__query", _meta: {"gemini-cli": {mcp: {server_name: "files", tool_name: "query"}}}}, options: opts}, "write", false]
     ];
     for (const [params, mode, expected] of permCases) {
@@ -762,7 +652,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
   }
 
-  // ---- 12. WaffleAgentBridge Phase 3: live analysis, datasheets, render_artifact flood, spice_sim whitelist, mirror lock, @datasheet & #query
+  // ---- 12. WaffleAgentBridge Phase 3: what the page answers: figures, SPICE and datasheets; @datasheet & #query
   {
     const project = makeProject({
       datasheets: {"ds-1": {id: "ds-1", title: "TPS5430 Buck Regulator", pages: 28, asset: true}},
@@ -787,59 +677,23 @@ require("../support/async-suite.cjs")(async () => {
     for (const name of ["run_drc", "run_erc", "si_analysis", "pdn_analyze", "thermal_analyze", "stress_check", "spice_sim",
       "datasheet_list", "datasheet_outline", "datasheet_search", "datasheet_read_text", "datasheet_read_table", "datasheet_snip_image", "render_artifact"]) {
       assert.ok(listed.includes(name), "Read mode exposes " + name);
-      assert.equal(Bridge.isToolAllowed(name, "read"), true);
     }
 
-    // render_artifact emits artifact_created, enforces validation & per-turn flood cap (6)
-    const artRes = await session.handleRequest({
-      jsonrpc: "2.0", id: 2, method: "tools/call",
-      params: {name: "render_artifact", arguments: {title: "Bode Plot", html: "<svg></svg>", placement: "inline"}}
-    });
-    assert.equal(artRes.result.structuredContent.rendered, true);
+    // render_artifact emits artifact_created, and is validated and counted
+    assert.equal((await call(session, "render_artifact", {title: "Bode Plot", html: "<svg></svg>", placement: "inline"})).answer.rendered, true);
     assert.equal(events.find(e => e.type === "artifact_created")?.artifact?.title, "Bode Plot");
-    const badArt = await session.handleRequest({
-      jsonrpc: "2.0", id: 3, method: "tools/call",
-      params: {name: "render_artifact", arguments: {title: "Empty", html: "   "}}
-    });
-    assert.equal(badArt.error.code, -32602);
-    for (let i = 0; i < 5; i++) {
-      const ok = await session.handleRequest({jsonrpc: "2.0", id: 20 + i, method: "tools/call", params: {name: "render_artifact", arguments: {html: "<p>" + i + "</p>"}}});
-      assert.equal(ok.result.structuredContent.rendered, true);
-    }
-    const flood = await session.handleRequest({jsonrpc: "2.0", id: 30, method: "tools/call", params: {name: "render_artifact", arguments: {html: "<p>7th</p>"}}});
-    assert.equal(flood.error.data.code, "rate_limited", "blocks 7th render_artifact in a single turn");
-    session.clearStaged();
+    assert.equal((await call(session, "render_artifact", {title: "Empty", html: "   "})).isError, true);
+    for (let i = 1; i < Bridge.MAX_ARTIFACTS_PER_TURN; i++) assert.equal((await call(session, "render_artifact", {html: "<p>" + i + "</p>"})).answer.rendered, true);
+    assert.equal((await call(session, "render_artifact", {html: "<p>7th</p>"})).isError, true, "a question draws so many figures and no more");
+    session.clear();
 
-    // spice_sim whitelists safe params and blocks external engine / raw netlist injection
-    const spiceRes = await session.handleRequest({
-      jsonrpc: "2.0", id: 4, method: "tools/call",
-      params: {name: "spice_sim", arguments: {analysis: "tran", params: {stop: 1e-3, step: 1e-6}}}
-    });
-    assert.equal(spiceRes.result.structuredContent.engine, "builtin");
-    assert.equal(spiceRes.result.structuredContent.nodes.VOUT, 5.0);
-    const evilSpice1 = await session.handleRequest({
-      jsonrpc: "2.0", id: 41, method: "tools/call",
-      params: {name: "spice_sim", arguments: {analysis: "op", params: {engine: "ngspice"}}}
-    });
-    assert.equal(evilSpice1.error.data.code, "forbidden_argument", "blocks external ngspice engine in Read mode");
-    const evilSpice2 = await session.handleRequest({
-      jsonrpc: "2.0", id: 42, method: "tools/call",
-      params: {name: "spice_sim", arguments: {analysis: "op", params: {netlist: ".control\nshell id\n.endc"}}}
-    });
-    assert.equal(evilSpice2.error.data.code, "forbidden_argument", "blocks raw SPICE netlist injection");
-
-    // Mirror window cannot stage edits even in Review mode
-    const mirrorSession = Bridge.createSession({...host, isMirror: () => true}, {trustMode: () => "review"});
-    const mirrorEdit = await mirrorSession.handleRequest({
-      jsonrpc: "2.0", id: 43, method: "tools/call",
-      params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "22k"}}
-    });
-    assert.equal(mirrorEdit.error.code, -32003);
-    assert.equal(mirrorEdit.error.data.code, "read_only_revision");
+    // spice_sim takes the settings of the simulation only: no other engine, no netlist
+    const spice = (await call(session, "spice_sim", {analysis: "tran", params: {stop: 1e-3, step: 1e-6}})).answer;
+    assert.deepEqual([spice.engine, spice.nodes.VOUT], ["builtin", 5]);
+    for (const params of [{engine: "ngspice"}, {netlist: ".control\nshell id\n.endc"}]) assert.ok((await call(session, "spice_sim", {analysis: "op", params})).isError);
 
     // datasheet_list & reader-backed tools with 32 KiB text cap, 1.5 MiB snip cap, single-copy MCP image content & strict ID match
-    const dsList = await session.handleRequest({jsonrpc: "2.0", id: 5, method: "tools/call", params: {name: "datasheet_list", arguments: {}}});
-    assert.equal(dsList.result.structuredContent.count, 1);
+    assert.equal((await call(session, "datasheet_list")).answer.count, 1);
     const prevDS = globalThis.WaffleDatasheets;
     let closedCount = 0, snipPayload = new Uint8Array([137, 80, 78, 71]);
     try {
@@ -854,25 +708,18 @@ require("../support/async-suite.cjs")(async () => {
           close: () => { closedCount++; }
         })
       };
-      const outRes = await session.handleRequest({jsonrpc: "2.0", id: 6, method: "tools/call", params: {name: "datasheet_outline", arguments: {id: "ds-1"}}});
-      assert.equal(outRes.result.structuredContent.outline[0].page, 4);
-      const byTitleRes = await session.handleRequest({jsonrpc: "2.0", id: 61, method: "tools/call", params: {name: "datasheet_outline", arguments: {id: "TPS5430 Buck Regulator"}}});
-      assert.equal(byTitleRes.error.data.code, "not_found", "datasheet lookup matches stored ID only, never display title");
-      const txtRes = await session.handleRequest({jsonrpc: "2.0", id: 7, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4}}});
-      assert.equal(txtRes.result.structuredContent.truncated, true, "caps datasheet text at 32 KiB");
-      assert.ok(txtRes.result.structuredContent.text.length <= 32 * 1024);
-      const tblRes = await session.handleRequest({jsonrpc: "2.0", id: 8, method: "tools/call", params: {name: "datasheet_read_table", arguments: {id: "ds-1", page: 4}}});
-      assert.equal(tblRes.result.structuredContent.rows[0][1], "BOOT");
-      const snipRes = await session.handleRequest({jsonrpc: "2.0", id: 9, method: "tools/call", params: {name: "datasheet_snip_image", arguments: {id: "ds-1", page: 4}}});
-      assert.equal(snipRes.result.content[0].type, "image", "emits standard MCP image content");
-      assert.equal(snipRes.result.structuredContent.base64, undefined, "does not duplicate base64 inside structuredContent");
-      assert.equal(snipRes.result.structuredContent.byteLength, 4);
+      const on = (name, args) => call(session, name, {id: "ds-1", ...args});
+      assert.equal((await on("datasheet_outline")).answer.outline[0].page, 4);
+      assert.ok((await call(session, "datasheet_outline", {id: "TPS5430 Buck Regulator"})).isError, "a datasheet goes by its ID, never by its title");
+      const words = (await on("datasheet_read_text", {page: 4})).answer;
+      assert.ok(words.truncated && words.text.length <= 32 * 1024);
+      assert.equal((await on("datasheet_read_table", {page: 4})).answer.rows[0][1], "BOOT");
+      const snip = await on("datasheet_snip_image", {page: 4});
+      assert.deepEqual([snip.image.mimeType, snip.answer], ["image/png", {id: "ds-1", page: 4}], "the picture is there once");
       snipPayload = new Uint8Array(Bridge.MAX_SNIP_BYTES + 1);
-      const hugeSnip = await session.handleRequest({jsonrpc: "2.0", id: 91, method: "tools/call", params: {name: "datasheet_snip_image", arguments: {id: "ds-1", page: 4}}});
-      assert.equal(hugeSnip.error.data.code, "payload_too_large", "rejects oversized datasheet PNG snip");
+      assert.ok((await on("datasheet_snip_image", {page: 4})).isError);
       assert.equal(closedCount, 5, "every reader call closes its reader in finally");
-      const badReg = await session.handleRequest({jsonrpc: "2.0", id: 10, method: "tools/call", params: {name: "datasheet_read_text", arguments: {id: "ds-1", page: 4, region: [500, 500, 100, 100]}}});
-      assert.equal(badReg.error.code, -32602, "rejects inverted datasheet region");
+      assert.ok((await on("datasheet_read_text", {page: 4, region: [500, 500, 100, 100]})).isError);
     } finally {
       if (prevDS === undefined) delete globalThis.WaffleDatasheets; else globalThis.WaffleDatasheets = prevDS;
     }

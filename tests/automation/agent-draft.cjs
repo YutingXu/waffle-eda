@@ -24,7 +24,7 @@ require("../support/async-suite.cjs")(async () => {
   // The picture is a whole PNG file: its one block of pixels opens, with a row for each line.
   const png = Buffer.from(picture, "base64"), width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png.readUInt32BE(33);
   assert.equal(inflateSync(png.subarray(41, 41 + size)).length, (width * 4 + 1) * height);
-  assert.equal(page.alive(), 0, "no worker is left");
+  WaffleAgentDraft.rest(); assert.equal(page.alive(), 0, "no worker is left");
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;
