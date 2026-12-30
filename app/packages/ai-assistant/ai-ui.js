@@ -627,7 +627,7 @@ globalThis.WaffleAskUI = (() => {
     /** @type {HTMLElement | undefined} */ ([...(root?.querySelectorAll(selector) || [])].at(-1))?.focus({preventScroll: true});
   }
   const mine = () => !!G.document.activeElement?.closest?.(".agent-page,.agent-preview-bar");
-  const Change = G.WaffleAgentChange.create({turns, isOpen, render, save: () => scheduleSaveThread(), settled: () => sendQueued(), locked: writeLockMessage, focusIn, mine, follows: () => followAgent, point, go, askAgain, drawer, covered, showView});
+  const Change = G.WaffleAgentChange.create({turns, isOpen, render, keepEnd, save: () => scheduleSaveThread(), settled: () => sendQueued(), locked: writeLockMessage, focusIn, mine, follows: () => followAgent, point, go, askAgain, drawer, covered, showView});
 
   function firstPage() {
     const h = host();
@@ -1114,11 +1114,11 @@ globalThis.WaffleAskUI = (() => {
   }
 
   // The conversation follows what arrives while its end is in view.
-  function renderPage() {
-    const follow = isWorking() && atEnd();
-    K.keepFocus(ui.ask, renderAsk);
+  function keepEnd(grow, follow = !!ui && atEnd()) {
+    grow();
     if (follow) reveal(turns.at(-1)); else syncEdge();
   }
+  const renderPage = () => keepEnd(() => K.keepFocus(ui.ask, renderAsk), isWorking() && atEnd());
 
   async function render() {
     if (!ui || !isOpen()) return;

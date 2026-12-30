@@ -3,7 +3,7 @@
    and the column keeps a reading measure in the middle, the composer with it. */
 /* What the agent marks on the canvas: the drawing's accent, taken most of the way to white (to black on a light canvas), so
    that a thin line reads over copper of any colour. */
-@property --agent-mark {syntax:"<color>";inherits:true;initial-value:#fff}
+@property --agent-mark {syntax:"<color>";inherits:true;initial-value:currentcolor}
 :root {--agent-mark:color-mix(in srgb,var(--canvas-accent) 45%,oklch(from var(--canvas-bg) clamp(0,(.6 - l) * 1000,1) 0 0))}
 .agent-workbench {position:relative;container-type:inline-size;container-name:agent-wb;--agent-edge:var(--s-12)}
 .agent-workbench > .ui-tool-content {display:flex;flex-direction:column;min-block-size:0;padding:0;overflow:hidden}

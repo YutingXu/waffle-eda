@@ -47,7 +47,8 @@
     else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
     viewsLater();
   }
-  function navRender(d,info){let o=null;for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}return o;}
+  // What the renderers add to a frame. overlay: drawn in turn; over: drawn after all of those, so that no veil lies on it.
+  function navRender(d,info){let o=null,over=[];for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="over")over.push(r.over);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}if(over.length)o.overlay=[...o.overlay||[],...over];return o;}
   function assignSelection(ids,primary=null,keepHighlight=false){
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
     selectedIds=new Set(ids);selectionVersion++;selectedFrom=inputPanel;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;

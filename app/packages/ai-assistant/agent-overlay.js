@@ -839,7 +839,7 @@ globalThis.WaffleAgentOverlay = (() => {
     if (!h || host === h) return;
     detach();
     host = h;
-    if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {overlay: (ctx, env) => paint(ctx, env, doc)} : null);
+    if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {over: (ctx, env) => paint(ctx, env, doc)} : null);
     offDoc = h.on?.("document", () => {
       if (preview && !previewTargetsDoc(h.doc?.())) removePreviewBar();
       else if (preview?.bar) mountPreviewBar();
@@ -914,11 +914,11 @@ globalThis.WaffleAgentOverlay = (() => {
     repaint();
     return true;
   }
-  /** The views go to what the preview changes. */
-  function goToProposal() {
+  /** The views go to what the preview changes. near: the user asked for it, so also closer than it needs to be seen at all. */
+  function goToProposal(near = false) {
     if (!preview) return;
     stay();
-    bring({proposal: preview.proposal, ops: preview.enabledOpIds});
+    bring({proposal: preview.proposal, ops: preview.enabledOpIds}, (pane, box, how) => G.WaffleSplitFollow.glide(pane, box, {...how, near}));
   }
 
   function clearProposalPreview() {

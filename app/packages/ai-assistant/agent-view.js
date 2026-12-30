@@ -119,7 +119,12 @@ globalThis.WaffleAgentView = (() => {
       rest = rest.slice(m.index + all.length);
       if (ticket) before = before.replace(/\s+$/, "");
       if (before) plain(parent, before, x);
-      if (code) parent.append(K.el("code", "ui-code", code.slice(1, -1)));
+      if (code) {
+        // Agents often write a net as code. A name of the design is a name there, too.
+        const name = code.slice(1, -1), node = x?.link && !x.seen.has(name) && x.link(name);
+        if (node) x.seen.set(name, node);
+        parent.append(node || (x?.seen.has(name) ? name : K.el("code", "ui-code", name)));
+      }
       else if (bold) { const n = K.el("strong"); inline(n, bold.slice(2, -2), x && {...x, bold: true}); parent.append(n); }
       else if (em) { const n = K.el("em"); inline(n, em.slice(1, -1), x); parent.append(n); }
       else if (value) parent.append(K.el("span", "ui-value", value));

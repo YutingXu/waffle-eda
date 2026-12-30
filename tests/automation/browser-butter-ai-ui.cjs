@@ -1068,7 +1068,9 @@ async function folderWalk(browser) {
     await input.fill("Stream it");
     await input.press("Enter");
     await page.waitForFunction(() => globalThis.agentStream && agentAsked.at(-1) === "Stream it");
-    await page.evaluate(() => { agentStream.block("C1 filters the supply."); agentStream.end("C1 filters the supply."); });
+    await page.evaluate(() => { const said = "C1 filters `VDD`, not `C999`."; agentStream.block(said); agentStream.end(said); });
+    await view.getByRole("button", {name:"VDD", exact:true}).last().waitFor(); // a name written as code is a name, too
+    assert.deepEqual(await view.locator(".ui-exchange").last().locator(".ui-code").allTextContents(), ["C999"]);
     const name = view.getByRole("button", {name:"C1", exact:true}).last(), camera = () => page.evaluate(() => { const {cx, cy, scale} = WaffleNavHost.panes().find(p => p.active).view.camera(); return [cx, cy, scale].map(n => +n.toFixed(4)); });
     const seen = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), p = h.panes().find(o => o.active), r = p.canvas.getBoundingClientRect(); return WaffleSplitFollow.inView(WaffleNavCommon.itemBox(d, h.defs(), d.items.find(i => i.ref === "C1")), p.view.camera(), r.width, r.height, d.kind); });
     await page.evaluate(() => { const v = WaffleNavHost.panes().find(p => p.active).view, c = v.camera(); v.restoreCamera({...c, cx:c.cx + 4000}); });

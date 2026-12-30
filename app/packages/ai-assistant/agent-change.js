@@ -10,11 +10,11 @@ globalThis.WaffleAgentChange = (() => {
 
   /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads.
    *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, or nothing. */
-  function problemsOf({turns}) {
+  function problemsOf({turns, keepEnd}) {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
     let looking = null, soon = 0;
-    function tell(turn, problems) { turn.problems = problems; lines.get(turn)?.(problems); }
+    function tell(turn, problems) { turn.problems = problems; keepEnd(() => lines.get(turn)?.(problems)); }
     async function check(turn) {
       clearTimeout(soon); looking?.abort();
       const {signal} = looking = new AbortController(), project = host()?.project();
@@ -50,7 +50,7 @@ globalThis.WaffleAgentChange = (() => {
   }
 
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
-   *   mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
+   *   keepEnd:(grow:() => void) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
     const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 
@@ -105,7 +105,7 @@ globalThis.WaffleAgentChange = (() => {
       if (turn.ghostHidden) return;
       const places = turn.result.proposal.ops.filter(op => op.target === "item").map(op => op.document);
       if (places.length && !h.panes().some(pane => !pane.covered && places.includes(pane.docId))) await h.selectDocument(places[0]);
-      Overlay.goToProposal();
+      Overlay.goToProposal(true);
     }
 
     async function commit({h, AI, ctx}, turn, {proposal, select}) {
