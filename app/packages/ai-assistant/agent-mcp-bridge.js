@@ -2,9 +2,11 @@
 // Live-Editor MCP / Agent Bridge Foundation (DOM-free, headless-safe).
 // Single owner of live MCP tool metadata, permission gating, @mention/finding tokens,
 // WaffleProjectSession guards, canvas_highlight events, and revision-guarded WaffleProposal v2.
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 if (!globalThis.WaffleProposal && typeof require === "function") require("../../kernel/transactions/proposal.js");
+if (!globalThis.WafflePCBEdit && typeof require === "function") require("../pcb-editing/pcb-edit.js");
 globalThis.WaffleAgentBridge = (() => {
   const G = globalThis;
   const PROTOCOL_VERSION = "2025-03-26";
@@ -204,6 +206,7 @@ globalThis.WaffleAgentBridge = (() => {
     if (field === "ref" && !value.trim()) throw rpcErr("Component designator ref cannot be empty.", -32602, "invalid_arguments");
   }
 
+  const opDocId = op => op.target === "document" ? op.id : op.document;
   const MOVE_FIELDS = Object.freeze(new Set(["x", "y", "angle", "points", "mirror", "layer", "refAt", "valueAt", "boardLabels"]));
   function isWholeOnlyProposal(proposal) {
     if (proposal?.editor_source) return true;
@@ -228,6 +231,7 @@ globalThis.WaffleAgentBridge = (() => {
     validateFieldEdit(stagedItem, field, value);
     if (stagedItem[field] === value) return {unchanged: true, ops: docStagedOps};
     if (stagedItem.kind === "part" && (field === "x" || field === "y" || field === "angle")) {
+      if (!G.WafflePCBEdit?.placeAll) throw rpcErr("Part placement engine is unavailable.", -32000, "unavailable");
       const lib = defs instanceof Map ? defs : new Map((project.library || []).map(d => [d.id, d]));
       try { G.WafflePCBEdit.placeAll(after, project, new Map([[stagedItem.id, {[field]: value}]]), lib); }
       catch (error) { throw rpcErr(error.message || "Move refused.", -32602, "invalid_arguments"); }
@@ -304,9 +308,13 @@ globalThis.WaffleAgentBridge = (() => {
       if (item.locked === true || G.Waffle?.locks?.is?.(item)) {
         throw rpcErr((item.ref || item.id) + " is locked and cannot be edited.", -32003, "locked_object");
       }
+      if (["x", "y", "angle"].includes(input.field)) {
+        const refusal = G.Waffle?.locks?.group?.(doc.items || [], {moves: new Set([item.id])})?.refusal;
+        if (refusal) throw rpcErr(refusal, -32003, "locked_object");
+      }
       rt.pruneStaleStaged();
-      const docStagedOps = rt.stagedOps.filter(op => op.document === doc.id);
-      const otherOps = rt.stagedOps.filter(op => op.document !== doc.id);
+      const docStagedOps = rt.stagedOps.filter(op => opDocId(op) === doc.id);
+      const otherOps = rt.stagedOps.filter(op => opDocId(op) !== doc.id);
       const {unchanged, ops: nextDocOps} = stageCumulativeOps(project, doc, docStagedOps, item.id, input.field, input.value, rt.host.defs?.());
       ensureCurrent(guard);
       if (unchanged) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
@@ -411,7 +419,7 @@ globalThis.WaffleAgentBridge = (() => {
           format: "atrium-ai",
           version: 2,
           project: host.project()?.name ?? "",
-          document_ids: [...new Set(rt.stagedOps.map(op => op.document).filter(Boolean))],
+          document_ids: [...new Set(rt.stagedOps.map(opDocId).filter(Boolean))],
           tool,
           summary,
           revision: rt.stagedRevision,

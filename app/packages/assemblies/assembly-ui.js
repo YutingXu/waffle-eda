@@ -215,7 +215,8 @@ globalThis.WaffleAssemblyUI = (() => {
       const needsLoad = forceLoad || !!state.reading || loadedSources !== srcKey; // a reading that this one overtakes is not finished
       if (needsLoad) invalidate();
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
-        ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""}} : {})});
+        ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""},
+          quantities: null, jobs: null, fit: null, poses: null, variants: null, before: null} : {})});
       if (!model.sources.size && !model.instances.size && !model.parts.size) {
         loadedSources = srcKey;
         put({reading: null, ...DUE, variants: null, before: null, readAt: Date.now(), findings: findingsOf(host)});

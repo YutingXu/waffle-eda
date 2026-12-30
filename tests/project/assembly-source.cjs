@@ -963,16 +963,27 @@ require("../support/async-suite.cjs")(async () => {
         const uiHost = {...createEditorHost(demo.product), on: () => () => {}, info() {}, invalidate() {}};
         await globalThis.WaffleAssemblyUI.open(uiHost);
         await uiTab.refresh({compare: true});
-        await uiTab.ensure("before");
+        const prevQuantities = await uiTab.ensure("quantities");
+        const prevJobs = await uiTab.ensure("jobs");
+        const prevBefore = await uiTab.ensure("before");
+        assert.ok(prevQuantities && prevJobs && prevBefore, "derived caches populated before refresh");
         // Modify Host on disk after it was already loaded with compare: true!
         hostCopy.name = "Host Modified On Disk";
         childMap.set("Host/Host.waffle", serializeFolder(hostCopy));
         loadCalls.length = 0;
-        const ans = await uiTab.refresh({compare: true});
+        const refreshPromise = uiTab.refresh({compare: true});
+        // As soon as refresh starts with needsLoad = true, stale derived caches must be cleared to null.
+        for (const k of ["quantities", "jobs", "fit", "poses", "variants", "before"]) {
+          assert.equal(uiTab.state[k], null, "refresh(needsLoad) clears stale cached " + k);
+        }
+        const ans = await refreshPromise;
         assert.ok(loadCalls.length >= 1, "refresh({compare: true}) triggers reader.load");
         assert.equal(loadCalls[0].opts.fresh, true, "refresh({forceLoad: true}) passes fresh: true to reader.load");
         assert.ok(loadCalls[0].read > 0, "refresh actually re-reads modified children from disk instead of reading 0 files");
         assert.ok(ans, "refresh produces updated report");
+        assert.equal(uiTab.state.quantities, null, "non-active view cache stays null until re-fetched");
+        const nextQuantities = await uiTab.ensure("quantities");
+        assert.ok(nextQuantities && nextQuantities !== prevQuantities, "ensure('quantities') after refresh fetches fresh data instead of stale cache");
       } finally {
         globalThis.WaffleLazy = origLazy;
         globalThis.WaffleAssemblySource = SRC;

@@ -250,6 +250,10 @@ globalThis.WaffleAIProviders = (() => {
     if (!part) fail("not_found", "The selected component is no longer present.");
     if (part.locked === true || G.Waffle?.locks?.is?.(part))
       fail("permission_denied", (part.ref || part.id) + " is locked and cannot be edited.");
+    if (["x","y","angle"].includes(field)) {
+      const refusal = G.Waffle?.locks?.group?.(doc.items || [], {moves: new Set([part.id])})?.refusal;
+      if (refusal) fail("permission_denied", refusal);
+    }
     if (!["x","y","angle","ref","value"].includes(field) ||
         (["x","y","angle"].includes(field) ? !Number.isFinite(value) : typeof value !== "string" || value.length > 160))
       fail("invalid_arguments", "The proposed value has the wrong type.");

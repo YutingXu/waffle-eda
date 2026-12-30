@@ -193,6 +193,37 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(lockedErr.error.data.code, "locked_object");
     assert.match(lockedErr.error.message, /L1/);
 
+    // Union/group lock: unlocked part sharing unionId or groupId with a locked sibling refuses geometric edits, allows non-geometric value edit
+    for (const key of ["unionId", "groupId"]) {
+      const grpProj = makeProject();
+      grpProj.documents[0].items[0][key] = "grp-1"; // U3 (unlocked)
+      grpProj.documents[0].items[2][key] = "grp-1"; // L1 (locked)
+      const grpSession = Bridge.createSession({
+        project: () => grpProj, doc: () => grpProj.documents[0], revision: () => 1, defs: () => new Map()
+      }, {trustMode: () => "review"});
+      for (const [field, value] of [["x", 45], ["y", 25], ["angle", 90]]) {
+        const gErr = await grpSession.handleRequest({
+          jsonrpc: "2.0", id: 31, method: "tools/call",
+          params: {name: "propose_edit", arguments: {component_id: "U3", field, value}}
+        });
+        assert.equal(gErr.error.code, -32003, key + " blocks geometric " + field);
+        assert.equal(gErr.error.data.code, "locked_object");
+        assert.match(gErr.error.message, /Grouped objects stay together/);
+        assert.match(gErr.error.message, /L1/);
+      }
+      const valOk = await grpSession.handleRequest({
+        jsonrpc: "2.0", id: 32, method: "tools/call",
+        params: {name: "propose_edit", arguments: {component_id: "U3", field: "value", value: "STM32H7"}}
+      });
+      assert.equal(valOk.error, undefined, key + " allows non-geometric value edit");
+      const freeOk = await grpSession.handleRequest({
+        jsonrpc: "2.0", id: 33, method: "tools/call",
+        params: {name: "propose_edit", arguments: {component_id: "R1", field: "x", value: 15}}
+      });
+      assert.equal(freeOk.error, undefined, "unrelated unlocked part R1 is not blocked by L1's " + key);
+      grpSession.clearStaged();
+    }
+
     // Invalid arguments: empty component_id, negative width, field/kind mismatch, empty ref, NaN/huge coord
     for (const badArgs of [
       {component_id: "   ", field: "value", value: "1k"},
@@ -286,6 +317,40 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["x"]}, {op: "set", path: ["y"]}]}), true, "multi-op x/y move is whole-only");
       assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["x"]}, {op: "set", path: ["value"]}]}), true, "mixed move + value is whole-only");
       assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["points"]}]}), true, "points edit is whole-only");
+
+      // target:"document" ops (e.g. doc.lengthTuning) must be replayed cumulatively, included in document_ids, never duplicated, and cleared on revert.
+      const ltProj = makeProject();
+      const seenLengthTuning = [];
+      globalThis.WafflePCBEdit = {
+        placeAll(docCopy, _p, poses) {
+          seenLengthTuning.push(docCopy.lengthTuning ? JSON.parse(JSON.stringify(docCopy.lengthTuning)) : null);
+          for (const [id, pose] of poses) {
+            const p = docCopy.items.find(i => i.id === id);
+            if (!p) continue;
+            if (pose.x != null) p.x = pose.x;
+            if (p.x === 40) delete docCopy.lengthTuning;
+            else docCopy.lengthTuning = {meanders: [{id: "m1", x: p.x}]};
+          }
+        }
+      };
+      const sLt = Bridge.createSession({project: () => ltProj, doc: () => ltProj.documents[0], revision: () => 1, defs: () => new Map()}, {trustMode: () => "review"});
+      await sLt.handleRequest({jsonrpc: "2.0", id: 20, method: "tools/call", params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 45}}});
+      await sLt.handleRequest({jsonrpc: "2.0", id: 21, method: "tools/call", params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 50}}});
+      assert.deepEqual(seenLengthTuning[1], {meanders: [{id: "m1", x: 45}]}, "second edit sees replayed target:document lengthTuning op");
+      const ltProp = sLt.peekProposal({tool: "agent.turn", summary: "Move U3 with lengthTuning"});
+      const docOps = ltProp.ops.filter(op => op.target === "document");
+      assert.equal(docOps.length, 1, "target:document ops are never duplicated across cumulative edits");
+      assert.deepEqual(docOps[0].after, {meanders: [{id: "m1", x: 50}]});
+      assert.deepEqual(ltProp.document_ids, ["doc-pcb-1"], "document_ids includes target:document ops");
+      assert.equal(Proposal.inspect(ltProp, ltProj).length, ltProp.ops.length, "lengthTuning proposal passes WaffleProposal.inspect");
+      await sLt.handleRequest({jsonrpc: "2.0", id: 22, method: "tools/call", params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 40}}});
+      assert.equal(sLt.stagedCount(), 0, "reverting back to base value clears target:document ops instead of stranding them");
+
+      // Missing WafflePCBEdit.placeAll returns clean JSON-RPC error instead of TypeError.
+      globalThis.WafflePCBEdit = undefined;
+      const noEditRes = await sLt.handleRequest({jsonrpc: "2.0", id: 23, method: "tools/call", params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 46}}});
+      assert.equal(noEditRes.error.code, -32000);
+      assert.equal(noEditRes.error.data.code, "unavailable");
     } finally {
       globalThis.WafflePCBEdit = prevPCBEdit;
     }

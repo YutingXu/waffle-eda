@@ -81,7 +81,7 @@ for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eage
   [L.files("WaffleImportFormats"), P + "drc/rules.js", P + "import-export-kicad/import-kicad.js"],
   [L.files("WaffleImportFormats"), K + "format2/source-file.js", P + "import-export-eagle-easyeda/import-easyeda.js"],
   [L.files("WaffleKiCad"), P + "import-export-kicad/kicad-copper.js", P + "import-export-kicad/kicad-export.js"],
-  [L.files("WaffleKiCad"), P + "translator-worker/import-formats.js", P + "import-export-kicad/kicad-export.js"],
+  [L.files("WaffleKiCad"), S + "parsers/kicad-records.js", P + "import-export-kicad/kicad-export.js"],
   [L.files("WaffleAgentBridge"), P + "pcb-editing/pcb-edit.js", P + "ai-assistant/agent-mcp-bridge.js"],
   [L.files("WaffleAgentBridge"), P + "schematic-authoring/sch-place.js", P + "ai-assistant/agent-mcp-bridge.js"],
   ...[...pref(P, "pcb-routing/router.js", "drc/drc.js", "fab-outputs/fab-outputs.js", "pcb-routing/length-tuning.js", "pcb-stackup/rigid-flex.js", "import-export-kicad/kicad-export.js",
@@ -94,6 +94,7 @@ for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eage
   ...pref(P, "bom/bom.js", "fab-outputs/fab-outputs.js", "mcad-dxf/step-export.js", "stress/stress.js").map(x => [P + "editor-tools/variants.js", x]),
   ...[...pref(P, "eco-netlist/eco.js", "erc/erc.js", "bom/bom.js", "pcb-editing/rooms.js", "annotate/annotate.js"), K + "runtime/atrium-api.js"]
     .map(x => [P + "schematic-authoring/multichannel.js", x])].map(([a, b]) => [allFiles, a, b])]) before(list, a, b);
+assert.ok(!L.files("WaffleKiCad").includes(P + "translator-worker/import-formats.js"), "WaffleKiCad must not pull in WaffleImportFormats");
 const scopeBook = (scope, ex = {}) => ({version: 3, list: [{id: "rule", type: "ercUnconnectedPins", enabled: true, scope, ...ex}]});
 const allSc = {languageVersion: 1, source: "object"}, scoped = {languageVersion: 1, source: 'object where component.designator = "J1"'};
 const bRd = ["WaffleRules", "WaffleGeometryCurves", "WaffleConnectivity"], doc = (kind, ex) => ({documents: [{kind, ...ex}]});

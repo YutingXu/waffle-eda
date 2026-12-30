@@ -448,11 +448,16 @@ try{
       R.make("clearance", "CaseWild", {id: "r-wild", priority: 2, gap: 0.25, scope: SC.selector("net", "net*1")}),
       R.make("clearance", "CaseExact", {id: "r-case", priority: 3, gap: 0.22, scope: SC.selector("net", "GND")})
     ]};
-    const t0 = Date.now();
-    const dru = K.designRules(redosDoc, redosBoard, [redosPat, "a".repeat(28) + "c", "net*1", "NET_ALPHA_1", "GND", "gnd"], "redos");
-    const elapsed = Date.now() - t0;
+    const savedImportFormats = globalThis.WaffleImportFormats;
+    globalThis.WaffleImportFormats = undefined;
+    let dru, elapsed;
+    try {
+      const t0 = Date.now();
+      dru = K.designRules(redosDoc, redosBoard, [redosPat, "a".repeat(28) + "c", "net*1", "NET_ALPHA_1", "GND", "gnd"], "redos");
+      elapsed = Date.now() - t0;
+    } finally { globalThis.WaffleImportFormats = savedImportFormats; }
     assert.ok(elapsed < 100, "isNet wildcard matching must be linear, not exponential ReDoS (took " + elapsed + " ms)");
-    assert.ok(dru.notes.some(s => s.includes("nets net*1 and NET_ALPHA_1")), "wildcard matching remains case-insensitive");
+    assert.ok(dru.notes.some(s => s.includes("nets net*1 and NET_ALPHA_1")), "wildcard matching remains case-insensitive without WaffleImportFormats");
     assert.ok(dru.notes.some(s => s.includes("nets GND and gnd")), "case-only net ambiguity still noted");
 
     // WaffleRules.resolver error must surface a diagnostic note instead of being silently swallowed.
