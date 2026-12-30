@@ -6,7 +6,7 @@ globalThis.WaffleAgentView = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI, Steps = G.WaffleAgentSteps, Tools = G.WaffleAgentTools;
   const t = G.WaffleI18n.define({
     "agentView.checking": "Looking for new problems…", "agentView.unchecked": "Not checked for new problems.", "agentView.partly": "Not everything could be checked.",
-    "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved",
+    "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved.",
     "agentView.short": "a short between {names}", "agentView.waits": "Not applied by itself.", "agentView.needs": "Needs “{title}”", "agentView.message": "A new answer is below.", "agentView.show": "Show", "agentView.kept": "What it had drafted until then is suggested below.",
     "agentView.refused": "{count, plural, one {# request was refused} other {# requests were refused}}", "agentView.drafted": "{count, plural, one {drafted a change} other {drafted changes}}",
     "agentView.and": "and", "agentView.more": "and {count} more", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
@@ -389,8 +389,13 @@ globalThis.WaffleAgentView = (() => {
   /** What happens to an object, as a clause. key joins equal ones; text(n) says it for n of them. */
   function clause({verb = "", name, ref, field, to}) {
     const caption = FIELD[field] || field, tail = verb ? "" : /^position/.test(caption) ? " moved" : (caption === "value" || caption === "width" ? "" : " " + caption) + " to " + String(to).replace(/ (?=\S+$)/, "\u00a0");
-    return {key: verb + name + tail, text: n => verb + (ref || n === 1 ? name : n + " " + name + "s") + tail};
+    return {key: verb + name + tail, text: n => verb + (n === 1 ? name : n + " " + name + (ref ? "" : "s")) + tail};
   }
+  /** What tells the objects of a change apart: a part with a designator is one on its sheet and its board. */
+  const oneOf = (item, op) => G.WaffleProposal.designator(item) ?? op.id ?? op.value?.id;
+  /** The parameters that an operation changes, each with its values: a part number is one. */
+  const parametersOf = ({op: {path, before, after}}) => path?.[0] !== "parameters" ? [] : (path.length > 1 ? [[path.at(-1), before, after]] : Object.keys({...before, ...after}).map(key => [key, before?.[key], after?.[key]]))
+    .filter(([, was, now]) => was !== now).map(([key, was, now]) => key + " " + [was, now ?? "—"].filter(Boolean).join(" → "));
   const cut = say => say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
   const KIND = {netlabel: "label", polygon: "pour", item: "object", library: "library part", document: "setting", project: "setting"};
   /** How far operations take the one part that they move, or "". */
@@ -402,11 +407,11 @@ globalThis.WaffleAgentView = (() => {
   function stepRow(step, index, of) {
     const left = of.filter(({op}) => op.op !== "remove"), gone = of.length - left.length, kinds = new Map(), one = of.length === 1 && of[0];
     const did = new Set(of.map(({op}) => op.op !== "set" ? op.op : /^(x|y|angle|points)$/.test(op.path[0]) ? "move" : "set"));
-    for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(item?.kind === "part" && item.ref || op.id || op.value?.id)); }
+    for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(oneOf(item, op))); }
     const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), moved = did.size === 1 && did.has("move") && kinds.size === 1 && [...kinds.values()][0].size === 1 && distance(of.map(({op}) => op));
     const counts = [...kinds].map(([kind, ids]) => plural(ids.size, kind)), alone = kinds.size === 1 && [...kinds.values()][0].size === 1 && of[0].item?.ref; // the title names the part
     const valued = of.find(({op}) => op.path?.[0] === "value")?.said;
-    const detail = [...(moved ? [moved] : alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
+    const detail = [...(moved ? [moved] : alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value, ...new Set(of.flatMap(parametersOf))] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
     const value = one && one.op.op === "set" && typeof (one.op.after ?? "") !== "object", ids = of.filter(({op}) => op.target === "item").map(({op}) => op.id ?? op.value.id);
     return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: [value ? [one.detail, moved].filter(Boolean).join(", ") : detail, step.note].filter(Boolean).join(". "),
       did: did.size > 1 ? "Changed" : {add: "Added", remove: "Removed", move: "Moved", set: "Changed"}[[...did][0]], target: ids.length ? {documentId: of.find(({op}) => op.target === "item").op.document, ids} : null,
@@ -432,7 +437,7 @@ globalThis.WaffleAgentView = (() => {
       places.add(op.document);
       const c = clause({verb: op.op === "add" ? "add " : op.op === "remove" ? "remove " : "", name, ref: item?.ref, field, to: said.after});
       const seen = clauses.get(c.key) || {...c, ids: new Set()};
-      seen.ids.add(item?.ref ? name : op.id ?? index);
+      seen.ids.add(oneOf(item, op) ?? index);
       clauses.set(c.key, seen);
     });
     proposal.steps?.forEach((step, i) => { const row = stepRow(step, i, step.ops.map(n => each[n])); put(row.place, row.place, row); });
@@ -492,24 +497,34 @@ globalThis.WaffleAgentView = (() => {
     if (pending && whole && all.length > 1) box.append(K.el("p", "agent-change-doc", "These changes apply together."));
     return box;
   }
+  /** Whether a change is known to bring no problem: then it may be applied by itself. */
+  const clean = found => found?.introduced?.total === 0 && !!found.complete;
+  /** Problems by the objects that meet, told by the worst of each: [[name, problems]]. Several of the same two are one place to look at. */
+  function placesOf(items) {
+    const places = new Map();
+    for (const v of items) {
+      const names = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " "), at = places.get(names || v.title);
+      if (at) at.of.push(v); else places.set(names || v.title, {name: !names ? v.title.replace(/\.$/, "") : v.type === "layout.short" ? t("agentView.short", {names}) : names, of: [v]});
+    }
+    return [...places.values()].map(({name, of}) => /** @type {[string, any[]]} */ ([name, of]));
+  }
+  const SHOWN = 3, unnamed = (total, shown) => total - shown.reduce((n, [, here]) => n + here.length, 0);
+  /** What is said after the new problems: how many the change solves, and whether everything was looked at. */
+  const besides = ({resolved, complete}) => [resolved && t("agentView.solved", {count: resolved}), !complete && t("agentView.partly")].filter(Boolean).map(text => " " + text).join("");
   /** The new problems of a change as a sentence, for its review. */
-  const newProblems = ({introduced: {total, items}}) => t("agentView.newProblems", {count: total}) + ": " + listed(items.map(v => v.title.replace(/\.$/, ""))) + ".";
+  function newProblems(found) {
+    const {total, items} = found.introduced, shown = placesOf(items).slice(0, SHOWN), rest = unnamed(total, shown);
+    return t("agentView.newProblems", {count: total}) + ": " + shown.map(([name, here]) => name + (here.length > 1 ? " (" + here.length + ")" : "")).join(", ") + (rest ? " " + t("agentView.more", {count: rest}) : "") + "." + besides(found);
+  }
   /** The line of the problems that the ticked changes would bring (WaffleAgentChange), the worst first. Its names are live: the
    *  place is marked while one is pointed at, and shown when it is pressed. act: point, go, waits (it was not applied by itself). */
   function problemLine(line, found, act, all = false) {
     if (found?.nothing) { line.replaceChildren(); return; }
     if (!found) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
-    const waits = act.waits && found.introduced?.total !== 0 ? t("agentView.waits") + " " : "";
+    const waits = act.waits && !clean(found) ? t("agentView.waits") + " " : "";
     if (found.why) { line.replaceChildren(K.statusLine(waits + t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
-    // By the objects that meet: several problems of the same two are one place to look at, and its tooltip says each of them.
-    const {introduced: {total, items}, resolved, complete} = found, say = K.el("p", "agent-change-doc"), places = new Map();
-    for (const v of items) {
-      const names = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ");
-      const name = !names ? v.title : v.type === "layout.short" ? t("agentView.short", {names}) : names;
-      places.set(name, [...places.get(name) || [], v]);
-    }
-    say.append(waits + t("agentView.newProblems", {count: total}) + (resolved ? ", " + t("agentView.solved", {count: resolved}) : "") + (total ? ": " : "."));
-    const shown = [...places].slice(0, all ? places.size : 3);
+    const {total, items} = found.introduced, say = K.el("p", "agent-change-doc"), places = placesOf(items), shown = places.slice(0, all ? places.length : SHOWN);
+    say.append(waits + t("agentView.newProblems", {count: total}) + (total ? ": " : "."));
     shown.forEach(([name, here], i) => {
       const [v] = here, target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
       const b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-mention", name));
@@ -517,15 +532,14 @@ globalThis.WaffleAgentView = (() => {
       b.addEventListener("click", () => act.go(target));
       say.append(i ? ", " : "", pointing(b, target, act.point), here.length > 1 ? " (" + here.length + ")" : "");
     });
-    const rest = total - shown.reduce((n, [, here]) => n + here.length, 0);
-    if (places.size > shown.length) {
+    const rest = unnamed(total, shown);
+    if (places.length > shown.length) {
       const more = K.el("button", "ui-mention", t("agentView.more", {count: rest}));
       more.type = "button"; more.dataset.quiet = "";
       more.addEventListener("click", () => { problemLine(line, found, act, true); line.querySelectorAll("button")[shown.length].focus(); });
       say.append(" ", more);
     } else if (rest) say.append(" " + t("agentView.more", {count: rest}));
-    if (total) say.append(".");
-    if (!complete) say.append(" " + t("agentView.partly"));
+    say.append((total ? "." : "") + besides(found));
     line.replaceChildren(say);
   }
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
@@ -787,5 +801,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({locate, missing, leads, resting, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, newProblems, change, failure, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, leads, resting, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, clean, newProblems, change, failure, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

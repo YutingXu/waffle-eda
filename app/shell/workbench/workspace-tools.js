@@ -134,7 +134,12 @@ globalThis.WaffleIntelUI = (() => {
       Waffle.units.sentence([Array.isArray(value) ? Waffle.units.point(value) : value], host().units()) :
     typeof value === "number" ? String(Math.round(value * 1e4) / 1e4) :
     Array.isArray(value) ? (value.length && value.every(Array.isArray) ? WaffleI18n.plural(value.length, "point") : JSON.stringify(value).slice(0, 48)) :
-    value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
+    value && typeof value === "object" ? (value.kind ? "New " + value.kind : told(value)) : String(value);
+  /** A few plain fields in words ("MPN GRM188R71H104KA93D"), else that it is a record. */
+  function told(record) {
+    const fields = Object.entries(record);
+    return fields.length && fields.length < 4 && fields.every(([, v]) => v !== null && typeof v !== "object") ? fields.map(field => field.join(" ")).join(", ") : "Record";
+  }
   /** The before and after values of one operation, a length in the project's unit. */
   const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
   function changeRows(rows, all = rows) {
@@ -283,7 +288,7 @@ globalThis.WaffleIntelUI = (() => {
       run:() => probe({url}, {focus:true})});
     if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Agent",
       label:"Ask agent: " + text.slice(0, 120), detail:"Opens Agent with this question. Nothing is sent until you choose Ask.",
-      run:() => open("ai", {prompt:text})});
+      run:() => G.WaffleNavCommon.askAgent(host(), {prompt:text})});
     return rows;
   }
   // The palette's design-query results end with one row that opens the same query in the panel.

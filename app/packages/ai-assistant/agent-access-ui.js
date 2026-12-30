@@ -16,13 +16,14 @@ globalThis.WaffleAgentAccessUI = (() => {
     }
   }
 
+  const changed = new Set(); // agents whose program was not the one that the user connected, until it is chosen again or forgotten
   async function runLocalCliAction(host, refresh, adapter, fn) {
     if (!hasDesktopAgent() || !adapter) return;
     const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
     try {
       const result = await fn();
-      if (owner && !owner()) return;
-      if (result === null) return;
+      if (result !== null) changed.delete(adapter.id);
+      if (result === null || owner && !owner()) return;
       await refresh();
       return true;
     } catch (error) {
@@ -160,7 +161,7 @@ globalThis.WaffleAgentAccessUI = (() => {
   }
 
   // What is connected first, then what this computer has, then the rest by name.
-  function renderLocalCliSection({state, adapters, host, refresh, changed, connectAgain}) {
+  function renderLocalCliSection({state, adapters, host, refresh, connectAgain}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
     const copyBtn = K.button("Copy MCP configuration", {size: "sm", run: () => copyText(host, snippet, "Copied the MCP configuration.")});
     if (!state?.desktopAgent) {
@@ -262,5 +263,5 @@ globalThis.WaffleAgentAccessUI = (() => {
     return out;
   }
 
-  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, localReadiness, connectPage, copyText, hasDesktopAgent});
+  return Object.freeze({renderActivity, renderAccess, configure, changed, pinLocalCli, localReadiness, connectPage, copyText, hasDesktopAgent});
 })();

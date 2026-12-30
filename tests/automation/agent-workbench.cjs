@@ -187,6 +187,10 @@ require("../support/async-suite.cjs")(async () => {
     // The part that is named comes first: R2 before R20, and before a part whose value holds the letters or a word for its kind.
     const named = Bridge.mentionCandidates("r2", {project: {documents: [{id: "s", name: "Sheet", kind: "schematic", items: [["C1", "r2 cap"], ["CR20", ""], ["R20", "1k"], ["R2", "1k"], ["R3", "1k"]].map(([ref, value]) => ({id: ref, kind: "part", ref, value}))}]}});
     assert.deepEqual(named.map(m => m.label), ["R2", "R20", "CR20", "C1"]);
+    // Numbers count as numbers, and a supply is found by its name without the sign.
+    const listed = (q, items) => Bridge.mentionCandidates(q, {project: {documents: [{id: "s", name: "Sheet", kind: "schematic", items}]}}).map(m => m.label);
+    assert.deepEqual(listed("r", ["R10", "R9", "R1"].map(ref => ({id: ref, kind: "part", ref}))), ["R1", "R9", "R10"]);
+    assert.deepEqual(listed("3v3", ["3V3_AUX", "U1_3V3", "+3V3"].map(net => ({id: net, kind: "wire", net}))), ["+3V3", "3V3_AUX", "U1_3V3"]);
 
     // Problems of one check are told apart, however long their keys are, and each brings its sentence.
     const many = ["a".repeat(60) + ":00000001", "a".repeat(60) + ":00000002", "layout.clearance:3"].map((key, i) => ({key, severity: "error", title: "Clearance", text: "Gap " + i, documentId: "doc-pcb-1"}));
@@ -720,10 +724,11 @@ require("../support/async-suite.cjs")(async () => {
     }
 
     // render_artifact emits artifact_created, and is validated and counted
-    assert.equal((await call(session, "render_artifact", {title: "Bode Plot", html: "<svg></svg>", placement: "inline"})).answer.rendered, true);
+    const {answer: unseen} = await call(session, "render_artifact", {title: "Bode Plot", html: "<svg></svg>", placement: "inline"});
+    assert.equal(unseen.rendered, false); assert.match(unseen.notes[0], /^No window shows the figure yet/);
     assert.equal(events.find(e => e.type === "artifact_created")?.artifact?.title, "Bode Plot");
     assert.equal((await call(session, "render_artifact", {title: "Empty", html: "   "})).isError, true);
-    for (let i = 1; i < Bridge.MAX_ARTIFACTS_PER_TURN; i++) assert.equal((await call(session, "render_artifact", {html: "<p>" + i + "</p>"})).answer.rendered, true);
+    for (let i = 1; i < Bridge.MAX_ARTIFACTS_PER_TURN; i++) assert.equal((await call(session, "render_artifact", {html: "<p>" + i + "</p>"})).isError, false);
     assert.equal((await call(session, "render_artifact", {html: "<p>7th</p>"})).isError, true, "a question draws so many figures and no more");
     session.clear();
 

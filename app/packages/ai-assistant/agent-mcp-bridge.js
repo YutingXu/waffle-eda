@@ -72,6 +72,7 @@ globalThis.WaffleAgentBridge = (() => {
     return Array.isArray(map) ? map : Object.values(map);
   }
 
+  const inOrder = new Intl.Collator("en", {numeric: true}); // R2 before R10
   function collectNetNames(project, doc) {
     const nets = new Map();
     for (const d of docOrder(project, doc)) {
@@ -83,22 +84,21 @@ globalThis.WaffleAgentBridge = (() => {
         else nets.get(key).itemIds.push(item.id);
       }
     }
-    return [...nets.values()];
+    return [...nets.values()].sort((a, b) => inOrder.compare(a.name, b.name));
   }
 
-  /** What "@" and the typed letters may mean: the name itself first, then names that start so, names that hold it, and what else is known of a thing. */
+  /** What "@" and the typed letters may mean: the name itself first (3V3 is also +3V3), then names that start so, names that hold it, and what else is known of a thing. */
   function mentionCandidates(query, {project, doc, findings = []} = {}, limit = 32) {
     const q = String(query || "").replace(/^@/, "").trim().toLowerCase();
     const ranked = [[], [], [], []];
     const put = (names, words, row) => {
-      const has = names.filter(Boolean).map(name => String(name).toLowerCase());
+      const has = names.filter(Boolean).map(name => String(name).toLowerCase()).flatMap(name => /^[+~/]./.test(name) ? [name, name.slice(1)] : name);
       const rank = has.includes(q) ? 0 : has.some(name => name.startsWith(q)) ? 1 : has.some(name => name.includes(q)) ? 2 : words.some(word => String(word || "").toLowerCase().includes(q)) ? 3 : -1;
       if (rank >= 0) ranked[rank].push(row);
     };
     const seenParts = new Set();
     for (const d of docOrder(project, doc)) {
-      for (const item of d.items || []) {
-        if (item.kind !== "part" || !item.ref) continue;
+      for (const item of (d.items || []).filter(i => i.kind === "part" && i.ref).sort((a, b) => inOrder.compare(a.ref, b.ref))) {
         const key = d.id + ":" + item.ref.toLowerCase();
         if (seenParts.has(key)) continue;
         seenParts.add(key);
@@ -265,7 +265,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (seen?.error) { rt.emit({type: "artifact_failed", artifact}); fail("The figure could not be drawn and was taken out: " + seen.error); }
       const notes = [!seen && "No window shows the figure yet, so it is not known whether it can be drawn.", seen?.cut && "It is too tall for the conversation: only its top shows, and the rest in a pane. Leave a block out.",
         seen?.missing.length && "Not in this project: " + seen.missing.join(", ") + "."].filter(Boolean);
-      return {rendered: true, title: artifact.title, placement: artifact.placement, ...(notes.length && {notes})};
+      return {rendered: !!seen, title: artifact.title, placement: artifact.placement, ...(notes.length && {notes})};
     }
   };
 

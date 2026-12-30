@@ -412,8 +412,7 @@ globalThis.WaffleStress = (() => {
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
       actions: [{label: "Ask agent", role: "utility", run: async () => {
         const c = rep?.counts, summary = c ? " (" + c.fail + " over rating, " + c.warn + " over derated limit, " + c.missing + " missing rating)" : "";
-        await WaffleNavCommon.askAgent(host, {prompt: "Review the component stress analysis" + summary + " and recommend derating or part changes."});
-        return false;
+        void d.done.then(() => WaffleNavCommon.askAgent(host, {prompt: "Review the component stress analysis" + summary + " and recommend derating or part changes."})); // the dialog would cover the answer
       }}, {label: "Export CSV…", role: "utility", run: async () => {
         if (!rep) return false;
         // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).

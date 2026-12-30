@@ -114,7 +114,7 @@ globalThis.WaffleAgentChange = (() => {
       turn.applying = true; render(); // what is asked next waits for it
       do await check(turn); while (turn.proposal === "pending" && !turn.problems && unasked()); // again where an edit came between
       turn.applying = false;
-      if (turn.problems?.introduced?.total === 0 && turn.problems.complete && unasked()) { await apply(turn); return; }
+      if (View.clean(turn.problems) && unasked()) { await apply(turn); return; }
       turn.waits = turn.proposal === "pending" && unasked(); // the card says why
       page.save(); render();
     }

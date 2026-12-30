@@ -941,7 +941,7 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await row("Route FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 removed");
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
-    assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1, C1 and U1 \(\d+\) and \d+ more\./);
+    assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), C1 and U1 \(\d+\) and \d+ more\./);
     await problems.getByRole("button", {name:"C1 and U1"}).click();
     await page.waitForFunction(() => WaffleNavHost.selection().length === 2);
     await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.act("fit"); });

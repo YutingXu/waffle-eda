@@ -12,11 +12,9 @@ globalThis.WaffleAskUI = (() => {
   const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView;
   G.WaffleI18n.scope('[data-tool-surface="agent"], .agent-preview-bar, .agent-dialog', ["agent"]);
   const host = () => G.WaffleNavHost;
-  const changedPrograms = new Set(); // agents whose program was not the one that the user connected
   /** The user looks at the program as it is now and connects it again; the question that it held up goes out once more. */
   async function connectAgain(adapter, turn) {
     if (!await AccessUI.pinLocalCli(host, refresh, adapter, state?.localTools?.[adapter.id]?.path)) return;
-    changedPrograms.delete(adapter.id);
     if (turn && turns.at(-1) === turn) askAgain(turn); else void render();
   }
   const isMirrorWindow = () => G.WaffleProjectWindowClient?.isMirror?.() === true;
@@ -56,7 +54,7 @@ globalThis.WaffleAskUI = (() => {
   const isBusy = () => isWorking() || turns.some(t => t.applying);
   const writeLockMessage = () => Bridge.writeLockReason(host()?.project?.(), host())?.message || null;
   const accessCtx = () => ({hasButter, state, tools: TOOLS, maxSelection: MAX_SELECTION, adapters: Adapters, applyCmd, host, refresh, credential, getState: () => state, render,
-    trust, trustModes: TRUST, setTrustMode, setTab, changed: changedPrograms, connectAgain});
+    trust, trustModes: TRUST, setTrustMode, setTab, connectAgain});
 
   function syncAppBarButton() {
     const btn = G.document?.getElementById("agent-open");
@@ -514,7 +512,7 @@ globalThis.WaffleAskUI = (() => {
     if (!ui?.input || ui.input.disabled) { closeMentionMenu(); return; }
     const val = ui.input.value, pos = ui.input.selectionStart ?? val.length;
     const prefix = val.slice(0, pos);
-    const atHit = /(?:^|[^\w@])@([a-zA-Z0-9_.:/-]*)$/.exec(prefix);
+    const atHit = /(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.:/+~#$[\](){}\-]*)$/u.exec(prefix);
     const hashHit = !atHit ? /(?:^|\s)#([^\s]{0,60})$/.exec(prefix) : null;
     if (!atHit && !hashHit) { closeMentionMenu(); return; }
     const h = host();
@@ -634,10 +632,10 @@ globalThis.WaffleAskUI = (() => {
     const text = working ? turn.streamText : turn.result?.text; // of a question that was stopped, the answer so far
     if (text) add("answer", turn.status + text.length, () => View.answer(text.slice(0, MAX_ANSWER), sources, {host: host(), go, point, live: working, label: agentName(turn.providerLabel)}));
     for (const art of turn.artifacts || []) add("figure " + art.id, "", () => figure(art));
-    if (turn.status === "answered") answerParts(turn, sources, add);
-    else if (!working) {
-      add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
-      if (turn.result?.proposal) changePart(turn, add);
+    if (!working) {
+      if (turn.status === "answered") answerParts(turn, sources, add);
+      else add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
+      changePart(turn, add);
     } else {
       const now = turn.loading ? "Loading the project…" : steady(turn, View.running(turn.reads, project)) || (turn.streamText ? "Writing…" : "Asking " + agentName(turn.providerLabel) + "…");
       add("progress", now + followAgent, () => progressLine(turn, now));
@@ -650,8 +648,8 @@ globalThis.WaffleAskUI = (() => {
   function steady(turn, now) {
     if (now) { lastCall.set(turn, {now, at: Date.now()}); return now; }
     const last = lastCall.get(turn);
-    if (!last || Date.now() - last.at > 300) return "";
-    setTimeout(scheduleStreamRender, 320);
+    if (!last || Date.now() - last.at > 800) return "";
+    setTimeout(scheduleStreamRender, 820);
     return last.now;
   }
   function progressLine(turn, text) {
@@ -689,11 +687,14 @@ globalThis.WaffleAskUI = (() => {
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
     if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (r.proposal) changePart(turn, add);
-    if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
 
-  const changePart = (turn, add) => add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits], () => View.change(turn, host()?.project?.(), Change.acts));
+  /** What a question suggests, whether or not it was answered to the end. */
+  function changePart(turn, add) {
+    const {proposal, suggestionRefused: refused} = turn.result || {};
+    if (proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits], () => View.change(turn, host()?.project?.(), Change.acts));
+    if (refused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: refused})));
+  }
 
   // ------------------------------------------------------------------ unified turn settlement & local CLI runtime
   // What arrives is shown once a frame of the window that the view is in, and only the conversation is brought up to date.
@@ -744,8 +745,10 @@ globalThis.WaffleAskUI = (() => {
   // What is typed and not asked: the questions that wait, then the field.
   const unsent = () => [...queue.map(q => q.text), ui?.input.value].filter(Boolean).join("\n");
   function returnQueue() {
-    const text = unsent();
-    if (queue.splice(0).length) setDraft(text);
+    const text = unsent(), waiting = queue.splice(0);
+    if (!waiting.length) return;
+    setDraft(text);
+    for (const att of waiting.flatMap(q => q.about)) addAttachment(att);
   }
   /** Asks the next question that waits, once the answer before it has ended and its changes are in. */
   function sendQueued() {
@@ -778,7 +781,7 @@ globalThis.WaffleAskUI = (() => {
     scheduleSaveThread();
     render();
     if (!wasAway) reveal(turn); else { unseen = turn; render(); } // who has scrolled to read something else stays there
-    if (outcome.code === "binary_drift") changedPrograms.add(turn.provider.slice("local:".length));
+    if (outcome.code === "binary_drift") AccessUI.changed.add(turn.provider.slice("local:".length));
     void Change.arrived(turn, () => outcome.ok && trust === "write" && turn.kind === "local" && isOpen() && turns.includes(turn) && !writeLockMessage()).then(sendQueued);
   }
 
@@ -939,9 +942,8 @@ globalThis.WaffleAskUI = (() => {
     } catch (error) {
       abortLocalTurn(turnId);
       if (turn.status !== "working") return;
-      const msg = String(error?.message || "Failed to launch local CLI.");
-      host()?.info?.(msg);
-      settleTurn(turn, {ok: false, code: Adapters.classifyMessage(msg) || "provider_failed", detail: msg, loginCmd: provider.adapter.loginCmd});
+      const msg = String(error?.message || "Failed to launch local CLI."), code = Adapters.classifyMessage(msg) || "provider_failed";
+      settleTurn(turn, {ok: false, code, ...(code !== "binary_drift" && {detail: msg}), loginCmd: provider.adapter.loginCmd}); // (the card says all of a changed program itself)
     }
   }
 
@@ -1032,14 +1034,10 @@ globalThis.WaffleAskUI = (() => {
   }
 
   function stopTurn(turn) {
-    failTurn(turn, "cancelled");
-    if (turn.kind === "local") takeDraft(turn, turn.result ?? {status: "failed", text: "", citations: []});
+    settleTurn(turn, {ok: false, code: "cancelled"});
     if (turn.kind === "local") abortLocalTurn(turn.turnId);
-    Overlay.clearInspectionHalo();
     const p = state?.policy;
     if (turn.kind !== "local" && p?.allowed && hasButter()) applyCmd("butter.ai.set-policy", {allowed: true, tools: p.tools, proposeEdits: p.proposeEdits}).catch(() => { /* silent: cancelled */ });
-    scheduleSaveThread();
-    render();
     reveal(turn);
     ui?.input?.focus();
   }
@@ -1212,7 +1210,7 @@ globalThis.WaffleAskUI = (() => {
     ask.addEventListener("change", syncComposer); // with nothing chosen, Apply gives up the accent
     body.addEventListener("toggle", syncEdge, true);
     // A view that shows the end of the conversation still does in another size.
-    const sizes = G.ResizeObserver && new G.ResizeObserver(all => { if (ui?.ended && tab === "ask" && all.some(e => e.target === body)) body.scrollTop = body.scrollHeight; syncEdge(); });
+    const sizes = G.ResizeObserver && new G.ResizeObserver(all => { if (ui?.ended && tab === "ask" && !View.resting() && all.some(e => e.target === body)) body.scrollTop = body.scrollHeight; syncEdge(); });
     for (const n of [body, ask, sub]) sizes?.observe(n);
     const content = K.el("div", "agent-root", null, d);
     content.append(threadsRail, head, subHead, body);

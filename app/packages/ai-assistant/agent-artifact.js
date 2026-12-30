@@ -590,8 +590,7 @@ globalThis.WaffleAgentArtifact = (() => {
     if (!rec.asked.length) return;
     const text = rec.asked.map(c => wordsOf(c) + ".").join("\n"), instead = kept(rec.id).asked;
     kept(rec.id).asked = text;
-    const Ask = G.WaffleAskUI ?? await G.WaffleLazy.need("WaffleAskUI");
-    if (!rec.guard || rec.guard()) await Ask.open({request: {text, instead}});
+    await G.WaffleNavCommon.askAgent(G.WaffleNavHost, {request: {text, instead}}, rec.guard ?? undefined);
   }
 
   function handleWindowMessage(ev) {
