@@ -37,11 +37,12 @@ const cpuNow = typeof process.threadCpuUsage === "function" ? () => {
 
 // `measure` keeps within its budget, and its time does not grow as the square of its input: `small` is the same measure of
 // an input `scale` times smaller, and the limit is twice what linear growth takes. The two are taken in turns, so a slow or
-// busy machine changes both alike. The budget needs a clock of the thread's own work. JavaScriptCore has a wall
-// clock only, on which a slower machine reads like slower code, so there the growth alone is checked.
+// busy machine changes both alike. The budget itself needs a clock of the thread's own work. JavaScriptCore has a wall
+// clock only, on which a slower machine reads like slower code, so there it is three times as long: for code that became
+// slower throughout.
 function checkThroughput(measure, label, budget, small, scale = 8) {
-  const result = cpuNow === now ? measure(now) : retryTiming(() => measure(cpuNow), ({ms}) =>
-    ms < budget ? "" : label + " " + ms.toFixed(1) + " ms (budget < " + budget + " ms)");
+  const limit = cpuNow === now ? 3 * budget : budget;
+  const result = retryTiming(() => measure(cpuNow), ({ms}) => ms < limit ? "" : label + " " + ms.toFixed(1) + " ms (limit " + limit + " ms)");
   let least = Infinity, most = Infinity;
   for (let k = 0, start = now(); k < 4 || now() - start < 1500; k++) {
     least = Math.min(least, small(cpuNow).ms);
