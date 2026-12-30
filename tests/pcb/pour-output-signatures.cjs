@@ -66,6 +66,18 @@ const replacement = P.encode([box(11, 25, 19, 33).flat()], stored.layer, stored.
 stored.data = replacement.data;
 assert.deepEqual(P.outputCopper(restored, null, {solve: false}).pending, ["untouched"]);
 assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pours);
+// A board with rules of its own: the drawing copy is filled and signed by them.
+{
+  const project = {...Waffle.project("Own rules"), documents: []}, b = clone(initial), rules = WaffleRules.migrate(WaffleRules.defaults());
+  rules.list.find(r => r.type === "clearance").gap = .25;
+  b.rules = rules; project.documents.push(b);
+  fill(b, {project});
+  b.items.find(i => i.id === "track").points[2][1] += 1;
+  assert.deepEqual(P.stale(b, null, {project}), ["upstream"]);
+  const out = P.outputCopper(b, null, {project});
+  fill(b, {project});
+  assert.deepEqual(out.regions.map(r => [r.polygon, r.data]), b.pcbDrawing.pours.map(r => [r.polygon, r.data]));
+}
 // A board that came with its copper: the output takes the stamp the state just checked. It still fills what an edit
 // changed and a pour whose last refill failed.
 {
