@@ -217,6 +217,12 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
   });
   if (onlyTable) return;
 
+  await check("beside another document the tools of the 3D view stand below the tabs", async () => {
+    await open(...BOARDS["one part"]); await act("split-counterpart"); await page.locator(".pane-tabs").nth(1).waitFor(); await open3D();
+    assert.ok(await page.locator(".v3d-bar").evaluate(bar => { const r = bar.getBoundingClientRect(); return r.height > 0 && [r.top + 1, r.bottom - 1].every(y => bar.contains(document.elementFromPoint(r.left + r.width / 2, y))); }));
+    await act("split-close");
+  });
+
   // ---- selection
   await check("a click in 3D takes the whole union, and nothing the selection filter leaves out", async () => {
     await open([...BOARDS["a part of a union"][0], part("c", 45, 20)]); await open3D();
