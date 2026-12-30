@@ -306,7 +306,7 @@ globalThis.WaffleCollision3D = (() => {
     const S = globalThis.WaffleSTEP, t0 = now();
     if (!S) throw Error("Component clearance needs the 3D geometry module.");
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && hasBends(doc);
-    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant, items: o.items, include: o.include});
+    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, estimates: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant, items: o.items, include: o.include});
     const list = [], gaps = new Map(), items = new Map((o.items || doc.items || []).map(i => [i.id, i]));
     const gap = (p, reason) => { if (!gaps.has(p.id)) gaps.set(p.id, {id: p.id, ref: p.ref, side: p.side, ...at(p, items.get(p.id)), reason}); };
     const at = (p, item) => ({item, xy: item ? [item.x, item.y] : [p.matrix?.[12] || 0, -(p.matrix?.[13] || 0)]});
