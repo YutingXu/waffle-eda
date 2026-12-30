@@ -919,7 +919,8 @@ async function run(browser, options = {}) {
     options.dialogsOnly ? "dialogs" : "all", context:options.context || null, fixtureGroup:options.fixtureGroup || null,
     actionStart:options.actionStart || 0, actionCount:options.actionCount ?? null};
   const receipt = {request, inventory:manifest, platformPanels, profiles:reports};
-  const checkpointOutput = (complete = false) => checkpoint(options.output, receipt, complete);
+  let saved = Promise.resolve();   // one after another: units that end together write the same file
+  const checkpointOutput = (complete = false) => saved = saved.then(() => checkpoint(options.output, receipt, complete));
   let replay;
   for (const profile of profiles.filter(profile => !options.profile || profile.id === options.profile)) {
     const report = {profile:profile.id, timings:{}};
