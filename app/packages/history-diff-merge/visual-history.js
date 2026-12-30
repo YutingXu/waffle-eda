@@ -245,9 +245,10 @@ globalThis.WaffleVisualHistory = (() => {
         const data=await source.query("projectLog",{limit:500,skip:append?commits.length:0,...(append?{snapshot}:{})});
         if(!source?.current()||bound!==binding)return;
         const batch=data.commits.slice().reverse();
+        const at=Number(slider.value)-commits.length;
         commits=append?batch.concat(commits):batch;snapshot=data.snapshot;
-        if(append)slider.value=String(Number(slider.value)+batch.length);
         gitDone=true;older.hidden=!data.more;range();
+        if(chosen){slider.value=String(at+commits.length);syncPager();} // (the commits came in before the state it shows)
       }catch(e){if(bound===binding){
         gitDone=true;
         const retry=K().button("Try again",{size:"sm",run:()=>{gitDone=false;loadGit(append);}});

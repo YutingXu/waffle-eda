@@ -44,6 +44,22 @@ module.exports = async function visualHistoryUI(browser) {
     await panel.locator(".hist-preview").waitFor({state:"hidden"});
     assert.equal(await panel.locator(".hist-position").textContent(), "Current design");
 
+    // Git commits that arrive while a step is previewed come in before it: the pager stays with that step.
+    await page.evaluate(() => {
+      window.WaffleHost = {folderGitGrant:"visual-history", projectGeneration:1, gitQuery:op => op === "projectLog" && new Promise(resolve => { window.answerLog = () =>
+        resolve({commits:[{revision:"1234567890".repeat(4), subject:"Edit labels", author:"Fixture Author", date:"2026-11-20T12:00:00Z", parents:[]}], more:false}); })};
+      WaffleNavHost.act("undo");
+    });
+    await page.waitForFunction(() => window.answerLog);
+    await panel.locator('.hist-row[data-index="2"]').click();
+    assert.equal(await pager.locator(".ui-pager-position").textContent(), "3 of 6");
+    await page.evaluate(() => answerLog());
+    await page.waitForFunction(() => document.querySelector(".hist-scrub input").max === "6");
+    assert.equal(await pager.locator(".ui-pager-position").textContent(), "4 of 7");
+    assert.equal(await panel.locator(".hist-position").textContent(), "Place net label N1");
+    await page.evaluate(() => { delete window.WaffleHost; WaffleNavHost.act("redo"); });
+    await page.waitForFunction(() => document.querySelector(".hist-scrub input").max === "5");
+
     // Restore applies as one more undoable edit.
     const before = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     await panel.locator('.hist-row[data-index="1"]').click();

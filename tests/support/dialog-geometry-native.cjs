@@ -294,7 +294,9 @@ function cases(page) {
       });
       await run("history-panel");
       const panel = page.locator('.ui-dock-panel[data-dock="history"]'), slider = panel.getByRole("slider",{name:"Session and Git history"});
-      await page.waitForFunction(() => Number(document.querySelector(".hist-scrub input")?.max) >= 1);
+      // (one commit before the undo steps, which are there first)
+      await page.waitForFunction(() => document.querySelector(".hist-row") &&
+        Number(document.querySelector(".hist-scrub input").max) === document.querySelector(".hist-rail").offsetHeight / document.querySelector(".hist-row").offsetHeight);
       await slider.evaluate(input => {
         input.value = "0";
         input.dispatchEvent(new Event("input",{bubbles:true}));

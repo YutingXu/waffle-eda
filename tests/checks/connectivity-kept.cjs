@@ -208,7 +208,8 @@ function compact() {
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
   let gc = null;
-  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  // (on a busy machine a compilation in the background still holds the board of the pass before)
+  try { require("v8").setFlagsFromString("--expose-gc"); require("v8").setFlagsFromString("--no-concurrent-recompilation"); gc = require("vm").runInNewContext("gc"); } catch {}
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   pass(); cache.delete(d);
   const before = gc && heap(), result = pass(), held = gc && heap() - before;
