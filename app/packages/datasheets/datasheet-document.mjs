@@ -396,7 +396,8 @@ async function searchText(pdf, page, signal) {
       cursor = end;
     }
     const text = parts.join(" ");
-    entry = {text,ranges,partial,size:text.length+ranges.length*32};
+    const plain = folded(text);
+    entry = {text,plain,ranges,partial,size:text.length+ranges.length*32+(plain.at ? plain.text.length*9 : 0)};
     if (entry.size > SEARCH_TEXT) return entry;
     cache.size -= cache.pages.get(page)?.size || 0;
     cache.pages.delete(page);
@@ -431,10 +432,24 @@ function matchRects(ranges, matchStart, matchEnd) {
   return rects;
 }
 
+// Compatibility characters are read as what they stand for, in the page and in the question alike: "mm²" is "mm2", "™" is "TM". at: where each
+// character comes from in the text, as [start, end] after another, or null where nothing changed.
+const LETTER = /\P{M}\p{M}*|\p{M}+/gu;
+function folded(text) {
+  if (text.normalize("NFKC") === text) return {text,at:null};
+  const parts = [], at = [];
+  for (const {0: letter,index} of text.matchAll(LETTER)) {
+    const plain = letter.normalize("NFKC");
+    parts.push(plain);
+    for (let i = 0; i < plain.length; i++) at.push(index,index+letter.length);
+  }
+  return {text:parts.join(""),at:Uint32Array.from(at)};
+}
+
 // Words are found however the page sets them: in capitals, with a hyphen or a space between them, or broken at the end of a line.
 const GAP = /[\s\u00ad\-\u2010-\u2015\u2212]+/;
 function wordsOf(query) {
-  const plain = query.normalize("NFKC").trim(), escape = c => c.replace(/[\\^$.*+?()[\]{}|/]/g,"\\$&"), words = plain.split(GAP).filter(Boolean);
+  const plain = folded(query).text.trim(), escape = c => c.replace(/[\\^$.*+?()[\]{}|/]/g,"\\$&"), words = plain.split(GAP).filter(Boolean);
   const inWord = word => [...word].map(escape).join("(?:[\\u00ad\\u2010-]\\s)?");
   return new RegExp(words.length ? words.map(inWord).join(GAP.source) : [...plain].map(escape).join(""),"giu");
 }
@@ -452,14 +467,14 @@ export async function search(pdf,{query,start=1,offset=0,maxPages=16,limit=64},s
   let page = start, partial = false, nextOffset = 0;
   for (; page <= pdf.numPages && page < start+maxPages; page++) {
     check(signal);
-    const {text,ranges,partial: incomplete} = await searchText(pdf,page,signal);
+    const {text,plain,ranges,partial: incomplete} = await searchText(pdf,page,signal);
     partial ||= incomplete;
     let seen = 0;
     const skip = page === start ? offset : 0;
-    for (const found of text.matchAll(words)) {
+    for (const found of plain.text.matchAll(words)) {
       if (matches.length >= limit) { nextOffset = seen; break; }
       if (seen++ < skip) continue;
-      const at = found.index, end = at + found[0].length;
+      const last = found.index+found[0].length, at = plain.at ? plain.at[2*found.index] : found.index, end = plain.at ? plain.at[2*last-1] : last;
       matches.push({page, excerpt:text.slice(Math.max(0,at-48),end+48), rects:matchRects(ranges,at,end)});
     }
     if (nextOffset) break;
