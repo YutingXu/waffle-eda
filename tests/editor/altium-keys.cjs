@@ -246,4 +246,33 @@ require("../support/async-suite.cjs")(async () => {
     if (loading) globalThis.WaffleLazy = lazy;
     assert.deepEqual(effects, change === "none" ? expected : [], name + " " + change + ": " + messages.join());
   }
+
+  // stickyMove (M S / M D) must not overwrite status info when beginStickyMove aborts (returns false).
+  {
+    let allowMove = false;
+    const wire = {id: "w1", kind: "wire", points: [[0, 0], [10, 0]]};
+    const schDoc = {id: "sch", kind: "schematic", items: [wire]};
+    const stickyMessages = [];
+    const stickyActions = {};
+    const stickyHost = {
+      watchFocus: () => () => false,
+      registerAction: (key, run) => { stickyActions[key] = run; }, addRenderer() {}, highlight: () => "",
+      project: () => ({id: "p", documents: [schDoc], library: []}), doc: () => schDoc, defs: () => defs, revision: () => 0,
+      selection: () => ["w1"], pickAt: () => wire, picked: () => ["w1"], select() {},
+      pickPoint: async () => [5, 0], info: text => stickyMessages.push(text),
+      beginStickyMove: () => allowMove
+    };
+    K.attach(stickyHost);
+    await stickyActions["drag-object"]();
+    assert.deepEqual(stickyMessages, [], "aborted beginStickyMove does not print 'Drag ...'");
+    await stickyActions["move-selection"]();
+    assert.deepEqual(stickyMessages, [], "aborted move-selection does not print 'Move without wires ...'");
+    allowMove = true;
+    await stickyActions["drag-object"]();
+    assert.equal(stickyMessages.length, 1);
+    assert.match(stickyMessages[0], /Drag wire/);
+    await stickyActions["move-selection"]();
+    assert.equal(stickyMessages.length, 2);
+    assert.match(stickyMessages[1], /Move without wires/);
+  }
 });

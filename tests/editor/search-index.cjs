@@ -869,5 +869,41 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   S.runNow(cx.prepareLibrary());
   S.runNow(cx.prepareWideLibrary());
   checkMatches("after rebuilding preparedLibrary and wideLibrary post-compact()");
+
+  // Triggering compact() mid-yield of prepareWideLibrary() (both in the libraryPost scan loop
+  // and in the inner postings loop) and mid-yield of prepareLibrary() must abort cleanly without
+  // throwing or corrupting the rebuilt caches.
+  for (const stage of ["library", "wide-scan", "wide-posts"]) {
+    const mid = S.create();
+    for (let n = 0; n < 5000; n++) mid.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+    S.runNow(mid.sync(cmpProj, cmpDefs, {library: libDefs}));
+    // Force a fresh build pass so the generators actually run and yield.
+    mid.remove("lib:cmp-0");
+    mid.put({key: "lib:cmp-0", kind: "library", def: libDefs[0], label: libDefs[0].name, detail: libDefs[0].description,
+      libraryMask: (libDefs[0].symbol ? 1 : 0) | (libDefs[0].footprint ? 2 : 0)});
+    const gen = stage === "library" ? mid.prepareLibrary(true) : mid.prepareWideLibrary();
+    let step = gen.next();
+    assert.equal(step.done, false, stage + " generator yielded");
+    if (stage === "wide-posts") {
+      // Advance past the libraryPost scan yields (id % 4096 === 4095) into the inner posts loop.
+      for (let k = 0; k < 4 && !step.done; k++) step = gen.next();
+      assert.equal(step.done, false, "wide-posts generator yielded inside inner loop");
+    }
+    // Now remove all 5000 temp records to trigger compact() while the generator is suspended.
+    for (let n = 0; n < 5000; n++) mid.remove("tmp:" + n);
+    assert.ok(mid.stats().stale < 1000, stage + " triggered compact() mid-yield");
+    // Resuming the stale generator must return immediately without throwing.
+    const next = gen.next();
+    assert.equal(next.done, true, stage + " stale generator aborted immediately after compact()");
+    S.runNow(mid.prepareLibrary());
+    S.runNow(mid.prepareWideLibrary());
+    for (const view of [1, 2]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || !!(r.libraryMask & view)};
+      const got = mid.search("resistor", opts), ref = freshCx.search("resistor", opts);
+      assert.equal(got.total, ref.total, stage + " total after mid-yield compact()");
+      assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), stage + " hits after mid-yield compact()");
+    }
+  }
 }
 console.log("PASS search-index");

@@ -217,6 +217,14 @@ async function test() {
       const switchedAfterBind = await E.exportImported({session: bindSession, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
       duringReview = null; sessOpen = true;
       assert.equal(switchedAfterBind.status, 'stale', 'project switch after bindSource aborts as stale');
+
+      // 5. Session without a revision getter must not falsely abort as stale after bindSource.
+      rememberUnlinked();
+      const bindSessionNoRev = {sourceKey: 'binary-bind-norev', sourceFile: source, sourceFiles: [source], entry: unlinked,
+        translator: unlinked.report.translator, current: () => sessOpen};
+      const noRevBind = await E.exportImported({session: bindSessionNoRev, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      assert.equal(noRevBind.status, 'exported', 'session without revision getter succeeds after bindSource');
+      assert.equal(noRevBind.binaryCopy, true);
     } finally {
       if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
       delete globalThis.WaffleImportReports;

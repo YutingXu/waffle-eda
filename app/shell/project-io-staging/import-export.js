@@ -406,7 +406,7 @@ globalThis.WaffleImportExport = (() => {
           let boundRevision;
           try { boundRevision = await reports.bindSource(activeProject, binaryDoc, plan.details.binding); }
           catch (error) { if (!reviewed()) return stale(); throw error; }
-          if (boundRevision !== undefined) revision = boundRevision;
+          if (boundRevision !== undefined && session.revision) revision = boundRevision;
         }
         if (!reviewed()) return stale();
         groups = reports?.provenance?.() ?? session.entry.provenance;

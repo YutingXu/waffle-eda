@@ -1154,7 +1154,7 @@
   // views and tool surfaces are (followTools), and the channel picker and cards follow (channels.js cancel). The two
   // signals answer two questions: "replace" says whether the project shown is still this one (what belongs to it
   // stays); the "change" after it says whether this window edited it (SHOWN when it did not).
-  function resetTools(replaced){if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;picking=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}dropRouteArm();routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
+  function resetTools(replaced){wirePlaceWait=null;if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;picking=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}dropRouteArm();routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
   // What a same-project replace keeps: positions (a wire's corners, measure points, the pointer, the ghost's angle),
   // names and options (the route net, an object being placed). What the tool reads from the document is read again
   // by id, and it ends when that is gone: the definition being placed, the linked part, a rubber stamp's next copy.
@@ -1636,7 +1636,7 @@
     else info("Add a schematic sheet first.");
   }
   function placeLinked(def,part=focusedPart||swapFootprint){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const board=A.currentBoard(project,current);if(!board){if(!readFirst("pcb",()=>placeLinked(def,part)))sayMissing("pcb");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
-  let schPlacementClicks=null;
+  let schPlacementClicks=null,wirePlaceWait=null;
   // Whether the definition being placed is new to the library: the first part of it brings it in, in the same edit.
   let bringing=false;
   const brings=()=>bringing&&!defs.has(pending.id);
@@ -2095,7 +2095,7 @@
       const at=pointer||p;
       if(drag?.sticky){dropSticky(at,view.worldToScreen(at));return;}
       const item=pickAt(at),ids=picked(item);if(!ids.length||!unlocked(ids))return;
-      assignSelection(ids,item.id);chromeLater("selection");beginStickyMove(item,at,{detach:true});
+      assignSelection(ids,item.id);chromeLater("selection");if(!beginStickyMove(item,at,{detach:true}))return;
       if(pcb())info("Move without tracks: click to place. Escape cancels the move.");else info("Move without wires: click to place. Escape cancels the move.");return;
     }
     if(tool==="paste"&&paste){
@@ -2112,9 +2112,10 @@
     if(tool==="split-wire"||tool==="junction"){
       const WE=globalThis.WaffleWireEdit;
       if(!WE){
-        const current=PS.capture(navHost,{document:true,revision:true}),at=p.slice(),mode=tool;
+        const current=PS.capture(navHost,{document:true,revision:true}),at=p.slice(),mode=tool,token={};
+        wirePlaceWait=token;
         info("Loading…");
-        WaffleLazy.need("WaffleWireEdit").then(loaded=>{if(current()&&tool===mode&&loaded)clickTool(at);},e=>info(e.message));
+        WaffleLazy.need("WaffleWireEdit").then(loaded=>{if(wirePlaceWait!==token)return;wirePlaceWait=null;if(current()&&tool===mode&&loaded)clickTool(at);},e=>{if(wirePlaceWait===token){wirePlaceWait=null;if(current())info(e.message);}});
         return;
       }
       const plan=WE.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);
@@ -2954,20 +2955,23 @@
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click. detach leaves the
   // attached wires or tracks where they are.
   function beginStickyMove(item,p,opts={}){
-    if(drag?.finishing||readOnly())return;
+    if(drag?.finishing||readOnly())return false;
     globalThis.WaffleCollabLive?.flush?.();
-    beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
+    return beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
   }
   function wireSegment(item,p,pick){
     const WE=globalThis.WaffleWireEdit;
     if(WE)return WE.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),pick);
-    WaffleLazy.need("WaffleWireEdit").then(null,e=>info(e.message));info("Loading…");
+    const current=PS.capture(navHost,{document:true});
+    info("Loading…");
+    WaffleLazy.need("WaffleWireEdit").then(()=>{if(current()&&!lazyWaiting.size&&!routeArm&&!wirePlaceWait&&loadingStatus())info("Ready");},e=>{if(current())info(e.message);});
     return false;
   }
   function beginHeld(item,p,how){
     const wire=!how.detach&&item.kind==="wire"&&(how.ids||selectedIds).size===1,segment=wire?wireSegment(item,p,how.pick):null;
-    if(segment===false)return;
+    if(segment===false)return false;
     beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,...how});draw();
+    return true;
   }
   function beginResize(item,resize,id,start){
     drag={kind:"resize",id,item,start,resize,before:null,beforePolys:schSnapshot(doc(),[item])};

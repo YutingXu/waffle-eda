@@ -131,7 +131,20 @@ eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][
   assert.ok(api.commands.list().some(c => c.id === "waffle.undo") && api.commands.list().some(c => c.id === "test.echo" && c.owner === "script"));
   throwsAll([[() => api.commands.execute("waffle.save"), /not available to extensions/], [() => api.commands.execute("waffle.fit"), /headless/],
     [() => api.commands.execute("nope.nothing"), /Unknown command/], [() => api.commands.register("bad id", () => {}), /letters/],
+    [() => api.commands.register("waffle.fit", () => {}), /belong to Waffle/], [() => api.commands.register("Waffle.save", () => {}), /belong to Waffle/],
+    [() => api.commands.register("atrium.save", () => {}), /belong to Waffle/], [() => api.commands.register("butter.run", () => {}), /Butter command IDs/],
+    [() => api.commands.register("Butter.plan", () => {}), /Butter command IDs/],
     [() => api.storage.set("f", () => 1), /JSON/], [() => api.storage.set("big", "x".repeat(300000)), /256 KB/], [() => api.route(), /unavailable/]]);
+  { // In-process handler with falsy owner is still refused for untrusted callers.
+    const r0 = API.createRegistry();
+    let ran = 0;
+    r0.commands.set("noowner.empty", {id: "noowner.empty", owner: "", handler: () => ++ran});
+    r0.commands.set("noowner.undef", {id: "noowner.undef", handler: () => ++ran});
+    const c0 = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: r0});
+    throwsAll([[() => c0.call("commands.execute", ["noowner.empty", []]), /belongs to no extension/],
+      [() => c0.call("commands.execute", ["noowner.undef", []]), /belongs to no extension/]]);
+    assert.equal(ran, 0);
+  }
   reg.dispose(); h.registry.emit("documentChanged", {revision: 7}); ev.dispose(); h.registry.emit("documentChanged", {revision: 8}); api.storage.set("k", {a: [1, 2]});
   eq([api.commands.list().some(c => c.id === "test.echo"), seen, api.storage.get("k"), api.storage.keys()], [false, [{revision: 7}], {a: [1, 2]}, ["k"]]);
   api.storage.delete("k"); eq([api.storage.get("k"), api.ui.showMessage("hello"), api.ui.showInputBox({value: "d"})], [null, true, "d"]);
