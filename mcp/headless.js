@@ -474,7 +474,7 @@ globalThis.WaffleHeadless = (() => {
         const n = left.get(key(v)) || 0;
         if (n) left.set(key(v), n - 1); else rows.push(v);
       }
-      return {total: rows.length, items: rows.slice(0, a.limit ?? 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
+      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
     };
     const text = g => g.type + (g.text || g.message), known = new Set([...base.diagnostics, ...base.unassessed].map(text)), more = gaps.filter(g => !known.has(text(g))).length;
     return {introduced: minus(open, base.open), resolved: minus(base.open, open), ...(more && {more_unassessed: more})};
