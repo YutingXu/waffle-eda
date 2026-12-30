@@ -514,6 +514,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(rep.report.rows.length, 12, "recovers transparently from a single worker loss");
     assert.equal(stats().openGrants, 0);
 
+    // Lost while a load for a newer product is asked for: that load stays the last, and the worker has its boards.
+    const newer = structuredClone(demo.product), older = structuredClone(newer);
+    for (const [key, row] of Object.entries(older)) if (key.startsWith("assembly.") && row?.project) delete older[key];
+    pool.loseLoad = 1;
+    const asked = reader.ask("assembly.quantities", {product: J.given(older), build: 1});
+    while (pool.loseLoad) await Promise.resolve();
+    const latest = reader.load(J.given(newer), {fresh: true});
+    await Promise.all([asked, latest]);
+    assert.equal((await reader.ask("assembly.report", {product: J.given(newer)})).missing.length, 0, "every board of the newer product is read");
+
     // Persistent loss (fails again after reload): rejects with code "worker-lost".
     pool.loseLoad = 2;
     await assert.rejects(reader.ask("assembly.report", {product: given}), err => err.code === "worker-lost");

@@ -613,6 +613,7 @@ globalThis.WaffleAssemblySource = (() => {
       }
     }
     const send = () => ctx.jobs.ask(work, {...input, load: ctx.currentLoad}, {signal, progress});
+    const chain = ctx.loadChain;
     try {
       const result = await send();
       checkAlive();
@@ -620,6 +621,8 @@ globalThis.WaffleAssemblySource = (() => {
     } catch (error) {
       if (error?.code !== "not-loaded" || !ctx.lastProduct) throw error;
       checkAlive();
+      // Another load was asked for meanwhile. It is waited for: one more, for the older product of this ask, would take its children away.
+      if (ctx.loadChain !== chain) return askWorker(ctx, work, input, {signal, progress});
       // Worker was lost: reload children once (and re-hydrate STEP models/enclosures if previously loaded), then retry once.
       const product = input.product || ctx.lastProduct;
       await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
