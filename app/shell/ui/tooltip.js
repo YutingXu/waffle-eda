@@ -96,9 +96,17 @@ globalThis.WaffleTooltip = (() => {
       const parent = node.parentElement;
       let cut = null;
       for (let clip = parent; !cut && element.contains(clip); clip = clip.parentElement) {
-        if (css(clip).overflowX === "visible" || !clip.clientWidth) continue;
-        const bounds = clip.getBoundingClientRect(), left = bounds.left+clip.clientLeft, right = left+clip.clientWidth;
-        if (rects.some(rect=>rect.left < left-1 || rect.right > right+1)) cut = clip;
+        const style = css(clip);
+        if (style.overflowX === "visible" || !clip.clientWidth) continue;
+        const bounds = clip.getBoundingClientRect();
+        let left = bounds.left+clip.clientLeft, right = left+clip.clientWidth, spare = 1;
+        // An ellipsis takes the last letters as soon as the text is a fraction of a pixel wider than the box's own room.
+        if (style.textOverflow === "ellipsis" && !/flex|grid/.test(style.display)) {
+          left = bounds.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft);
+          right = bounds.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
+          spare = .02;
+        }
+        if (rects.some(rect=>rect.left < left-spare || rect.right > right+spare)) cut = clip;
       }
       found.push(cut);
     }
