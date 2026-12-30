@@ -217,7 +217,7 @@ require("../support/async-suite.cjs")(async () => {
   const draftSpec = {id: "draft", kind: "edit", contract: {surfaces: ["editor", "mcp"], modes: ["plan"], schema: {type: "object", properties: {componentId: {type: "string"}, documentId: {type: "string"}, field: {type: "string"}, value: {}}, required: ["componentId", "field", "value"]}}};
   assert.throws(
     () => WaffleButter.invoke("ai", draftSpec, {componentId, documentId, field: "value", value: "20k"}, {project: lockedProject, documentId, selection: [componentId], source: "editor", mode: "plan", revision: 1, scope: {}}, r => r),
-    err => err.code === "permission_denied" && /read-only/i.test(err.message),
+    err => err.code === "read_only_revision" && /read-only/i.test(err.message),
     "butter.ai.draft refuses locked revision"
   );
   console.log("AI provider consent, scoped citations, stale/refused calls, redaction and idle termination passed.");
