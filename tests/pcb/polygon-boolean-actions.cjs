@@ -9,7 +9,7 @@
 // locked/shelved), and Waffle.validate(project) on every mutated board.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "pcb-import", "rules", "polygon-pour", "connectivity"]) {
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "pcb-import", "rules", "polygon-pour", "connectivity", "connectivity-live", "undo-store"]) {
   require(appFile(m + ".js"));
 }
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
@@ -470,6 +470,9 @@ function validateProject(project) {
   assert.equal(res.cutouts.length, 0, "slice must not emit layer-wide cutout over unrelated overlapping pour");
   near(totalCopper(doc, "inner"), innerBefore, 1e-2, "unrelated overlapping +3V3 pour keeps 100% of its copper");
   ok(res.created.length >= 1, "holed sliced polygon split into hole-free pieces");
+  assert.equal(WaffleConnectivity.inspectFull(doc, new Map(), {project: proj}).airwires.length, 0, "Test 6a: 0 airwires in inspectFull across touching split pieces");
+  assert.equal(WaffleConnectivity.inspect(doc, new Map(), undefined, {project: proj}).airwires.length, 0, "Test 6a: 0 airwires in live inspect across touching split pieces");
+  assert.equal(WaffleRules.checkBoard(doc, new Map(), WaffleRules.defaults(), {project: proj}).violations.filter(v => v.type === "unrouted").length, 0, "Test 6a: 0 UnRoutedNet violations in DRC");
   validateProject(proj);
 
   // 6b. Locked overlapping pour on the same layer is skipped and must NOT be erased by a cutout from slicing outer
@@ -538,6 +541,189 @@ function validateProject(project) {
   assert.equal(res.ok, false, "unsplit holed result must not silently drop remaining holes");
   assert.equal(res.reason, "split-failed");
   assert.equal(JSON.stringify(doc.items), snap, "document untouched on split-failed");
+}
+
+// ------------------------------------------------------------ 9. Same-net pour anchoring, touching connectivity, regionShape & shelved drop
+{
+  const checkConnected = (doc, proj, label) => {
+    const full = WaffleConnectivity.inspectFull(doc, new Map(), {project: proj});
+    const live = WaffleConnectivity.inspect(doc, new Map(), undefined, {project: proj});
+    assert.equal(full.airwires.length, 0, label + ": 0 airwires in inspectFull");
+    assert.equal(live.airwires.length, 0, label + ": 0 airwires in live inspect");
+    // Also exercise connectivity-live overlay path with WaffleJournal
+    const U = WaffleUndoStore, J = WaffleJournal;
+    U.reset();
+    U.mark(proj);
+    J.touch(proj);
+    const liveJ = WaffleConnectivity.inspect(doc, new Map(), J, {project: proj});
+    assert.equal(liveJ.airwires.length, 0, label + ": 0 airwires in live overlay with journal");
+    U.reset();
+    const unrouted = WaffleRules.checkBoard(doc, new Map(), WaffleRules.defaults(), {project: proj}).violations.filter(v => v.type === "unrouted");
+    assert.equal(unrouted.length, 0, label + ": 0 UnRoutedNet DRC violations");
+  };
+
+  // 9a. 1-anchor slicePolygons over overlapping pour (anchor in EITHER half) keeps ~100% connected GND copper
+  for (const [label, vx, vy] of [["bottom-left", 8, 8], ["top-right", 52, 52]]) {
+    const outer = PP.make(rect(5, 5, 55, 55), {id: "outer", name: "GND", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const inner = PP.make(rect(20, 20, 40, 40), {id: "inner", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const proj = makeProject([via("v1", vx, vy, "GND"), via("v3", 30, 30, "+3V3"), outer, inner]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    const gndBefore = totalCopper(doc, "outer");
+    const res = PP.slicePolygons(doc, new Map(), [[22, 30], [38, 30]], {ids: ["outer"], gap: 2, project: proj});
+    assert.equal(res.ok, true, "9a " + label + " slice ok");
+    const gndAfter = res.resultIds.reduce((s, id) => s + totalCopper(doc, id), 0);
+    ok(gndAfter > gndBefore * 0.95, `9a ${label}: 1-anchor slice keeps ~100% GND copper (got ${gndAfter.toFixed(1)} vs before ${gndBefore.toFixed(1)})`);
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], "9a " + label + ": fresh after slice");
+    validateProject(proj);
+  }
+
+  // 9b. 1-anchor combinePolygons over overlapping pour (anchor in EITHER half) keeps ~100% copper + 2-anchor connectivity
+  for (const [label, vx, vy] of [["bottom-left", 8, 8], ["top-right", 32, 32]]) {
+    const cShape = PP.make([[5, 5], [35, 5], [35, 12], [12, 12], [12, 28], [35, 28], [35, 35], [5, 35]], {id: "c2", name: "GND", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const bar = PP.make(rect(28, 5, 35, 35), {id: "bar2", net: "GND", layer: "Top", pourIndex: 2, removeDeadCopper: true});
+    const inner = PP.make(rect(15, 15, 25, 25), {id: "in3v3", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const proj = makeProject([via("v1", vx, vy, "GND"), via("v3", 20, 20, "+3V3"), cShape, bar, inner]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    const res = PP.combinePolygons(doc, new Map(), ["c2", "bar2"], {project: proj});
+    assert.equal(res.ok, true, "9b " + label + " combine ok");
+    const gndAfter = res.resultIds.reduce((s, id) => s + totalCopper(doc, id), 0);
+    // Outer 30x30=900 minus inner 16x16=256 -> ~644 mm²
+    ok(gndAfter > 600, `9b ${label}: 1-anchor combine keeps ~100% GND copper (got ${gndAfter.toFixed(1)})`);
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], "9b " + label + ": fresh after combine");
+    validateProject(proj);
+  }
+  {
+    const cShape = PP.make([[5, 5], [35, 5], [35, 12], [12, 12], [12, 28], [35, 28], [35, 35], [5, 35]], {id: "c2", name: "GND", net: "GND", layer: "Top", pourIndex: 1});
+    const bar = PP.make(rect(28, 5, 35, 35), {id: "bar2", net: "GND", layer: "Top", pourIndex: 2});
+    const inner = PP.make(rect(15, 15, 25, 25), {id: "in3v3", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 0});
+    const proj = makeProject([via("v1", 8, 8, "GND"), via("v2", 32, 32, "GND"), via("v3", 20, 20, "+3V3"), cShape, bar, inner]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    const res = PP.combinePolygons(doc, new Map(), ["c2", "bar2"], {project: proj});
+    assert.equal(res.ok, true);
+    checkConnected(doc, proj, "9b combinePolygons 2-anchor");
+  }
+
+  // 9c. 1-anchor subtractPolygons over interior cutter (anchor in smaller OR larger half) + 2-anchor connectivity
+  for (const [label, vx, vy] of [["smaller-half", 8, 8], ["larger-half", 38, 38]]) {
+    const target = PP.make(rect(5, 5, 45, 45), {id: "outer", name: "GND", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const cutter = PP.make(rect(15, 15, 25, 25), {id: "inner", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const proj = makeProject([via("v1", vx, vy, "GND"), via("v3", 20, 20, "+3V3"), target, cutter]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    const res = PP.subtractPolygons(doc, new Map(), "outer", ["inner"], {project: proj});
+    assert.equal(res.ok, true, "9c " + label + " subtract ok");
+    const gndAfter = res.resultIds.reduce((s, id) => s + totalCopper(doc, id), 0);
+    // 40x40 - 10x10 = 1500 mm²
+    ok(gndAfter > 1450, `9c ${label}: 1-anchor subtract keeps ~100% GND copper (got ${gndAfter.toFixed(1)})`);
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], "9c " + label + ": fresh after subtract");
+    validateProject(proj);
+  }
+  {
+    const target = PP.make(rect(5, 5, 45, 45), {id: "outer", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+    const cutter = PP.make(rect(15, 15, 25, 25), {id: "inner", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 1});
+    const proj = makeProject([via("v1", 8, 8, "GND"), via("v2", 38, 38, "GND"), via("v3", 20, 20, "+3V3"), target, cutter]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    const res = PP.subtractPolygons(doc, new Map(), "outer", ["inner"], {project: proj});
+    assert.equal(res.ok, true);
+    checkConnected(doc, proj, "9c subtractPolygons 2-anchor");
+  }
+
+  // 9d. Manually drawn touching/overlapping same-net pours: 1-anchor (both orders), 3-pour bridge, isolated dead copper still removed
+  for (const [label, vx, vy] of [["anchor-in-first", 10, 15], ["anchor-in-second", 30, 15]]) {
+    const pA = PP.make(rect(5, 5, 22, 25), {id: "pA", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const pB = PP.make(rect(18, 5, 35, 25), {id: "pB", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const pIso = PP.make(rect(50, 5, 65, 25), {id: "pIso", net: "GND", layer: "Top", pourIndex: 2, removeDeadCopper: true});
+    const proj = makeProject([via("v1", vx, vy, "GND"), pA, pB, pIso]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    ok(totalCopper(doc, "pA") > 300, "9d " + label + ": pA keeps copper");
+    ok(totalCopper(doc, "pB") > 300, "9d " + label + ": pB keeps copper");
+    assert.equal(totalCopper(doc, "pIso"), 0, "9d " + label + ": genuinely isolated dead pour still removed");
+    assert.deepEqual(PP.stale(doc, new Map(), {project: proj}), [], "9d " + label + ": fresh");
+    // Delete the sole anchor via -> repouring the anchored pour makes the dependent same-net pour stale too!
+    doc.items = doc.items.filter(i => i.id !== "v1");
+    const anchoredId = vx < 20 ? "pA" : "pB", otherId = vx < 20 ? "pB" : "pA";
+    PP.apply(doc, new Map(), {project: proj, only: [anchoredId]});
+    assert.equal(totalCopper(doc, anchoredId), 0, "9d " + label + ": anchored pour empties after via deleted");
+    ok(PP.stale(doc, new Map(), {project: proj}).includes(otherId), "9d " + label + ": dependent same-net pour becomes stale when anchor copper disappears");
+    PP.apply(doc, new Map(), {project: proj});
+    assert.equal(totalCopper(doc, otherId), 0, "9d " + label + ": dependent pour also empties on repour");
+  }
+  {
+    // 3-pour touching chain: p1 (via v1) touches p2 (no via) touches p3 (via v2) -> 0 airwires & 0 DRC unrouted!
+    const p1 = PP.make(rect(5, 5, 20, 20), {id: "p1", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const p2 = PP.make(rect(20, 5, 35, 20), {id: "p2", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const p3 = PP.make(rect(35, 5, 50, 20), {id: "p3", net: "GND", layer: "Top", pourIndex: 2, removeDeadCopper: true});
+    const proj = makeProject([via("v1", 10, 12, "GND"), via("v2", 45, 12, "GND"), p1, p2, p3]);
+    const doc = getBoard(proj);
+    PP.apply(doc, new Map(), {project: proj});
+    ok(totalCopper(doc, "p2") > 200, "9d chain: middle 0-via bridging pour keeps copper");
+    checkConnected(doc, proj, "9d 3-pour touching chain");
+    // Separate p3 by 0.5 mm -> now disconnected (1 airwire)
+    p3.points = rect(35.5, 5, 50, 20);
+    PP.apply(doc, new Map(), {project: proj});
+    assert.equal(WaffleConnectivity.inspectFull(doc, new Map(), {project: proj}).airwires.length, 1, "9d separated same-net pours keep 1 airwire");
+    assert.equal(WaffleConnectivity.inspect(doc, new Map(), undefined, {project: proj}).airwires.length, 1, "9d separated same-net pours keep 1 airwire (live)");
+  }
+  {
+    // Island sitting strictly inside a cutout/hole of an earlier same-net pour must NOT be falsely anchored!
+    const outer = PP.make(rect(5, 5, 45, 45), {id: "holed", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: true});
+    const cut = {id: "cut", kind: "polygon", cutout: true, layer: "Top", points: rect(15, 15, 35, 35), closed: true, width: 0};
+    const trapped = PP.make(rect(20, 20, 30, 30), {id: "trapped", net: "GND", layer: "Top", pourIndex: 1, removeDeadCopper: true});
+    const proj = makeProject([via("v1", 8, 8, "GND"), outer, cut, trapped]);
+    const doc = getBoard(proj);
+    // Remove cutout from trapped test by using an other-net blocker ring instead: a cutout cuts trapped too.
+    // Instead, make outer have a hole by clearing a +3V3 ring or use a track box around trapped!
+    doc.items = [
+      via("v1", 8, 8, "GND"),
+      {id: "ring", kind: "track", layer: "Top", net: "OTHER", width: 1, closed: true, points: rect(16, 16, 34, 34)},
+      outer, trapped
+    ];
+    PP.apply(doc, new Map(), {project: proj});
+    ok(totalCopper(doc, "holed") > 1000, "9d holed outer keeps its copper");
+    assert.equal(totalCopper(doc, "trapped"), 0, "9d isolated same-net pour inside hole of outer pour is still removed as dead copper");
+  }
+
+  // 9e. Stale regionShape deleted on slice/combine/subtract & shelved primary combine drops removed pour copper
+  {
+    const fakeShape = {contour: [{kind: "line", a: [5, 5], b: [25, 5]}], cutouts: []};
+    const p1 = PP.make(rect(5, 5, 25, 25), {id: "rs1", net: "GND", layer: "Top", pourIndex: 0});
+    p1.regionShape = fakeShape;
+    const proj = makeProject([via("v1", 10, 15, "GND"), via("v2", 20, 15, "GND"), p1]);
+    const doc = getBoard(proj);
+    const sRes = PP.slicePolygons(doc, new Map(), [[15, 0], [15, 30]], {project: proj});
+    assert.equal(sRes.ok, true);
+    assert.equal(p1.regionShape, undefined, "slicePolygons clears stale regionShape on primary");
+    assert.equal(doc.items.find(i => i.id === sRes.created[0]).regionShape, undefined, "slicePolygons clears regionShape on clone");
+
+    // Shelved primary + unshelved poured secondary in combinePolygons must drop secondary's copper from pcbDrawing.pours
+    const shPrimary = PP.make(rect(5, 5, 25, 25), {id: "shP", net: "GND", layer: "Top", pourIndex: 0, shelved: true});
+    shPrimary.regionShape = fakeShape;
+    const unshelved = PP.make(rect(15, 5, 35, 25), {id: "unS", net: "GND", layer: "Top", pourIndex: 1, shelved: false});
+    const proj2 = makeProject([via("v1", 25, 15, "GND"), shPrimary, unshelved]);
+    const doc2 = getBoard(proj2);
+    PP.apply(doc2, new Map(), {project: proj2});
+    ok((doc2.pcbDrawing?.pours || []).some(r => r.polygon === "unS"), "unshelved secondary has copper before combine");
+    const cRes = PP.combinePolygons(doc2, new Map(), ["shP", "unS"], {primaryId: "shP", project: proj2});
+    assert.equal(cRes.ok, true);
+    assert.equal(shPrimary.regionShape, undefined, "combinePolygons clears stale regionShape on primary");
+    assert.ok(!(doc2.pcbDrawing?.pours || []).some(r => r.polygon === "unS"), "combinePolygons with shelved primary drops removed unshelved pour copper");
+    assert.equal(doc2.pcbDrawing?.pourSignatures?.unS, undefined, "combinePolygons with shelved primary drops removed pour signature");
+
+    // subtractPolygons clears stale regionShape
+    const subT = PP.make(rect(5, 5, 35, 35), {id: "subT", net: "GND", layer: "Top", pourIndex: 0});
+    subT.regionShape = fakeShape;
+    const subC = PP.make(rect(20, 10, 40, 20), {id: "subC", net: "+3V3", layer: "Top", pourIndex: 1});
+    const proj3 = makeProject([via("v1", 10, 10, "GND"), via("v2", 30, 15, "+3V3"), subT, subC]);
+    const doc3 = getBoard(proj3);
+    const subRes = PP.subtractPolygons(doc3, new Map(), "subT", ["subC"], {project: proj3});
+    assert.equal(subRes.ok, true);
+    assert.equal(subT.regionShape, undefined, "subtractPolygons clears stale regionShape on target");
+  }
 }
 
 console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");

@@ -15,7 +15,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // components above the islands: an edit answers again the ties that read what it changed, at the cost
 // of their contacts.
 globalThis.WaffleConnectivityLive = (() => {
-  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate,terminals}=WaffleConnectivity.kit;
+  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,sameNetRegionComponents,order,witness,lessPair,shortKey,pairKey,shortState,restate,terminals}=WaffleConnectivity.kit;
+  const hasLinkedPours=pours=>globalThis.WafflePCBPours?.hasLinkedPours?WafflePCBPours.hasLinkedPours(pours):!!pours?.some(r=>r.links?.length>1);
   // (an entity's own features, and where two entities in contact meet: a short's marker)
   const featuresOf=e=>e.fs?e.fs.map(f=>f.shape):[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
   const caches=new WeakMap(),BIG=24,FACTOR=8,MAX_LEVEL=5,OFF=16384,MASK=32767,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
@@ -1476,10 +1477,11 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const i of doc.items){const r=c.items.get(i);if(r)for(const e of r.ents)if(want.has(e.key))want.set(e.key,e);}
     // The islands each region joins, as disjoint sets of islands.
     const up=new Map(),find=g=>{let r=g;for(let n=up.get(r);n!==r;n=up.get(r))r=n;for(let n=up.get(g);n!==r;n=up.get(g)){up.set(g,r);g=n;}return r;};
+    const rep=new Array(copper.length).fill(null);
     let joins=0;
-    for(const r of copper){
+    for(let i=0;i<copper.length;i++){
       let first=null;
-      for(const k of keysOf(r)){
+      for(const k of keysOf(copper[i])){
         const e=want.get(k);
         if(!e)continue;
         const g=e.g;
@@ -1489,7 +1491,17 @@ globalThis.WaffleConnectivityLive = (() => {
         const x=find(g);
         if(x!==first){up.set(x,first);joins++;}
       }
+      rep[i]=first;
     }
+    sameNetRegionComponents(copper,group=>{
+      let first=null;
+      for(const idx of group){
+        const g=rep[idx];if(!g)continue;
+        if(first===null){first=find(g);continue;}
+        const x=find(g);
+        if(x!==first){up.set(x,first);joins++;}
+      }
+    });
     if(!joins)return base;
     // The joined islands (two or more), and the nets on them.
     const members=new Map(),names=new Set();
@@ -1647,7 +1659,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // (contactRegions): such a board is assembled whole. While the journal counts no change to the
     // pours, nor to anything else outside the objects, the last pass's reading of them stands.
     const pourVersion=docv?.pours??null;
-    const linked=pourVersion!=null&&stands&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
+    const linked=pourVersion!=null&&stands&&c.pourVersion===pourVersion?c.linked:hasLinkedPours(doc.pcbDrawing?.pours);
     // Nothing the islands read changed since the last pass published (the journal names no object since it, the
     // pours, the library, the project and its rules and the other documents read the same, the board's
     // list of objects is the same array (a document replaced whole brings another), no feature waits): its result stands. (A
@@ -1655,7 +1667,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // takes it as it is instead of assembling every island again.)
     // (and the pours' contacts are what they were: their state can come to current, or leave it, with nothing
     // edited, as the modules they read load)
-    const P=globalThis.WafflePolygonPour,readsPours=()=>!!(P?.contactRegions&&doc.pcbDrawing?.pours?.some(r=>r.links?.length>1));
+    const P=globalThis.WafflePolygonPour,readsPours=()=>!!(P?.contactRegions&&hasLinkedPours(doc.pcbDrawing?.pours));
     let copper=NO_COPPER;
     if(c.result&&local&&!touched.length&&!went?.length&&!libraryParts?.size&&!c.pend.size&&delta?.seq!=null){
       if(readsPours()){

@@ -279,16 +279,64 @@ test("itemBox covers mirrored offset padStack and custom polygon pads, and mirro
         `angle=${angle} itemBox ${JSON.stringify(box)} must contain mirrored offset point ${JSON.stringify(pt)}`);
     }
     fill({project, doc, defs});
+    // Custom-poly pad must NOT be culled short by pc.w/pc.h: other-net copper must clear Pad 2's custom polygon!
+    for (const loc of [[6.5, 0], [6, 0]]) {
+      const polyInside = Waffle.world(loc, partRef); // at angle=0: [18.5, 25] and [19, 25]
+      assert.equal(covered({doc}, polyInside), false, `angle=${angle} custom-poly pad point ${JSON.stringify(polyInside)} must be cleared by other-net pour`);
+    }
+    const drcViolations = WaffleDRCPours.verify(doc, defs, WaffleRules.defaults(), {project}).violations;
+    assert.deepEqual(drcViolations.map(v => v.title), [], `angle=${angle} 0 WaffleDRCPours violations over offset custom-poly pad`);
     assert.ok(P.affected(doc, ["part"], defs, {project}).includes("pour"), `angle=${angle} affected() must include pour over mirrored offset padStack`);
     partRef.mirror = false;
     assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} toggling mirror must stale pour over mirrored offset padStack`);
   }
 
-  // 3. Standalone pad with custom poly and offset padStack
-  const lonePad = {id: "lp", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top",
+  // 3. Standalone pad with custom poly and offset padStack: itemBox, clearance (no cull short), and pour signature / stale invalidation
+  const lonePad = {id: "lp", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top", net: "A",
     poly: [[5, -1], [8, -1], [8, 1], [5, 1]],
     padStack: {Top: {x: 22, y: 10, w: 2, h: 2, shape: "rect"}}};
   const lBox = I.itemBox(lonePad, new Map());
   assert.ok(lBox[0] <= 2 && lBox[2] >= 23, `standalone pad itemBox ${JSON.stringify(lBox)} must cover custom poly and offset padStack`);
+
+  // Standalone custom-poly pad WITHOUT padStack override: other-net pour over poly reach [15..18, 9..11] must clear it
+  {
+    const project = Waffle.project("StandaloneCustomPoly"), doc = project.documents.find(d => d.kind === "pcb");
+    doc.outline = rect(0, 0, 40, 40);
+    const padOnly = {id: "lp2", kind: "pad", x: 10, y: 10, w: 1, h: 1, shape: "custom", layer: "Top", net: "A",
+      poly: [[5, -1], [8, -1], [8, 1], [5, 1]]};
+    doc.items = [
+      Object.assign(P.make(rect(14, 7, 24, 13), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      padOnly
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map();
+    fill({project, doc, defs});
+    assert.equal(covered({doc}, [16.5, 10]), false, "standalone custom-poly pad must not be culled short by other-net pour");
+    assert.deepEqual(WaffleDRCPours.verify(doc, defs, WaffleRules.defaults(), {project}).violations.map(v => v.title), [], "0 WaffleDRCPours violations on standalone custom-poly pad");
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "fresh after fill");
+
+    // Mutating lonePad.poly in place must invalidate both WafflePCBPours.signature and WafflePolygonPour.stale()
+    const sig1 = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly[1][0] = 9;
+    padOnly.poly[2][0] = 9;
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sig1, "in-place mutation of standalone pad poly must change WafflePCBPours.signature");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], "in-place mutation of standalone pad poly must stale pour");
+
+    // Refill, then replace padOnly.poly with a new array -> must also invalidate signature & stale()
+    fill({project, doc, defs});
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "fresh after refill");
+    const sig2 = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly = [[5, -1], [7, -1], [7, 1], [5, 1]];
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sig2, "replacing standalone pad poly must change WafflePCBPours.signature");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], "replacing standalone pad poly must stale pour");
+
+    // Format-2 compat: standalone pad without poly (undefined vs null) keeps identical signatures
+    delete padOnly.poly;
+    padOnly.shape = "rect";
+    fill({project, doc, defs});
+    const sigNoPoly = WafflePCBPours.signature(doc, defs, project);
+    padOnly.poly = null;
+    assert.equal(WafflePCBPours.signature(doc, defs, project), sigNoPoly, "poly:null matches poly:undefined in WafflePCBPours.signature");
+  }
 });
 console.log(passed + " pour-footprint-copper tests passed");
