@@ -381,7 +381,7 @@ globalThis.WaffleAgentArtifact = (() => {
       "}",
       "window.waffleArtifact=Object.freeze({",
       "  probe:function(target){if(target&&typeof target==='object')post({type:'waffle-artifact-probe',instanceId:ID,target:target});},",
-      "  values:function(values){if(Array.isArray(values))post({type:'waffle-artifact-values',instanceId:ID,values:values});},",
+      "  values:function(values,moved){if(Array.isArray(values))post({type:'waffle-artifact-values',instanceId:ID,values:values,moved:moved===true});},",
       "  resize:schedule",
       "});",
       "window.addEventListener('message',function(ev){",
@@ -571,7 +571,7 @@ globalThis.WaffleAgentArtifact = (() => {
     const names = [...new Set((unread.length ? unread : tried).map(({c}) => name(c)))].join(", ");
     if (!said.length && !moved.length) said.push(unread.length ? t("agent.widget_unchecked", {names}) : t("agent.widget_same", {names}));
     bar.note.textContent = said.join(" ");
-    bar.reset.hidden = !moved.length;
+    bar.reset.hidden = !moved.length && !rec.moved; // it puts back every control of the figure
     bar.use.hidden = !rec.asked.length;
     if (rec.asked.length) bar.use.textContent = rec.asked.length > 1 ? t("agent.widget_use_all") : t("agent.widget_use", {value: Num.full(rec.asked[0].value, rec.asked[0].unit), name: name(rec.asked[0])});
   }
@@ -611,7 +611,7 @@ globalThis.WaffleAgentArtifact = (() => {
     } else if (data.type === "waffle-artifact-drawn") {
       drawn(rec, data);
     } else if (data.type === "waffle-artifact-values") {
-      rec.values = validateValues(data.values);
+      Object.assign(rec, {values: validateValues(data.values), moved: data.moved === true});
       paintValues(rec);
     }
   }

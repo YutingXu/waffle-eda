@@ -45,6 +45,17 @@ module.exports = async function agentDraftScenario() {
     await change("move_parts", {component: "C1", dy: .1}, "Move C1", []);
     await ask("undo_step", {step_id: "s4"});
     same([note(), draft.steps().at(-1).id], ["Part number stays GRM-10N", "s5"], "it is told again, and the move stays");
+    // ---- the next question goes on from the steps of a suggestion that waits, until the user has it in the design
+    const started = draft.steps();
+    let waits = true;
+    draft.close(); draft = WaffleAgentDraft.open({steps: started, serial: 5, waits: () => waits});
+    const value = async () => (await ask("find_objects", {query: "capacitor where designator = \"C1\"", fields: ["value"], document_id: board().id})).rows[0].fields.value;
+    same([await value(), draft.changed()], ["12 nF", false], "it reads the design with them, and has done nothing");
+    await change("move_parts", {component: "R2", dy: .1}, "Move R2", []);
+    same([draft.steps().map(s => s.id), draft.changed()], [["s1", "s2", "s3", "s5", "s6"], true], "its own step comes after them");
+    await ask("undo_step", {step_id: "s3"});
+    waits = false;
+    same([await value(), draft.steps().map(s => s.id), draft.changed()], ["10 nF", ["s6"], true], "what was applied or undone is left to the design");
     draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part becomes the library part of another, on its sheet and its board
     await change("set_values", {changes: [{designator: "C1", like: "C2"}]}, "Set C1 to 100 nF", []);

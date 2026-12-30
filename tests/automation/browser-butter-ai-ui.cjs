@@ -280,7 +280,7 @@ async function agentWalk(browser, profile, shots) {
     });
     // A resonance of 80 between two pixels of the chart, and a log axis that starts at 0.
     const figures = [
-      {title:"Peak", html:`<script>waffle.widget({params:{w:{net:"VDD",name:"Width",of:"width",unit:"mm",value:.1524,min:.1,max:.2,step:.0002}},
+      {title:"Peak", html:`<script>waffle.widget({params:{w:{net:"VDD",name:"Width",of:"width",unit:"mm",value:.1524,min:.1,max:.2,step:.0002},load:{name:"Load",options:["Light","Heavy"]}},
         view:[{note:"{net:VDD}"},{chart:{x:{name:"Frequency",unit:"Hz",min:1,max:1e6,log:true},y:{name:"Gain",min:0},lines:[{y:f=>1/Math.hypot(1-(f/1040)**2,f/1040/80)}]}}]})</script>`},
       {title:"Zero", html:`<script>waffle.widget({view:[{chart:{x:{min:0,max:1},y:{min:0,max:10,log:true},lines:[{y:x=>x+1}]}}]});
         waffleArtifact.values([{ref:"C1", unit:"F", start:1e-8, value:2e-8}]);
@@ -411,7 +411,31 @@ async function agentWalk(browser, profile, shots) {
     await page.evaluate(() => WaffleAskUI.open());
     await last.getByText("Out of date.").waitFor();
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await input.fill("");
+    // The next question goes on from what waits: an answer that changes nothing leaves it, one that does takes its place.
+    await last.getByRole("button", {name:"Apply 5 changes"}).waitFor();
+    await last.locator(".agent-change-row input").first().uncheck();
+    const waiting = await page.evaluate(() => WaffleAskUI.turns.length), nth = n => page.evaluate(n => WaffleAskUI.turns[n].proposal, n);
+    await input.fill("And is it good?");
+    await input.press("Enter");
+    await page.waitForFunction(n => WaffleAskUI.turns[n]?.status === "answered", waiting);
+    const open = told(await page.evaluate(() => agentSpec)).at(-1).suggested;
+    assert.deepEqual([open.state, open.changes.length, open.left_out.length, await nth(waiting - 1), await nth(waiting)], ["still open", 6, 2, "pending", undefined]);
+    await input.fill("Change what is missing.");
+    await input.press("Enter");
+    await last.getByRole("button", {name:"Apply 5 changes"}).waitFor();
+    assert.deepEqual([await nth(waiting - 1), await nth(waiting + 1), await view.locator(".agent-apply").count()], ["replaced", "pending", 1]);
+    assert.deepEqual(await page.evaluate(() => { const ids = WaffleAskUI.turns.at(-1).result.draft.map(s => s.id); return [ids.length, ids.at(-1)]; }), [8, "s10"], "six of the steps are the old ones");
+    await view.getByText("A later answer went on from this suggestion.").waitFor();
+    await shot(page, "17-replaced");
+    // Applied and undone it waits no more, so the question after it starts with an empty draft.
+    const settle = async () => {
+      await last.getByRole("button", {name:"Apply 5 changes"}).click();
+      await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      assert.deepEqual(await values(), before);
+      await input.fill("");
+    };
+    await settle();
 
     // A region is attached by a drag on the canvas. Escape during the drag ends it, and the release that follows attaches nothing.
     const chips = view.locator(".ui-composer .ui-chips .ui-chip"), region = async finish => {
@@ -527,6 +551,17 @@ async function agentWalk(browser, profile, shots) {
       for (let i = +plot.getAttribute("aria-valuemax"); i >= 0; i--) { top = Math.max(top, parseFloat(plot.querySelector(".wk-tip b").textContent)); plot.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight"})); }
       return top;
     }), 80);
+    // A choice that names no value starts with its first option. Reset puts every control back, and is there for each of them.
+    const load = name => peak.in.getByRole("radio", {name}), reset = peak.row.getByRole("button", {name:"Reset"});
+    const light = () => peak.in.locator("label:has(input:checked)").filter({hasText:"Light"}).waitFor();
+    await light();
+    for (const uses of [1, 0]) { // with the width that was tried above, and with the load alone
+      await load("Heavy").check();
+      assert.equal(await peak.row.getByRole("button", {name:/^Use/}).count(), uses);
+      await reset.click();
+      await reset.waitFor({state:"hidden"});
+      await light();
+    }
     // The names lead to the design, a net as well as a part, also on a sheet that has it only as a label.
     await look(filter);
     await filter.in.getByRole("button", {name:"C1", exact:true}).click();
@@ -688,6 +723,7 @@ async function agentWalk(browser, profile, shots) {
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status !== "working");
     assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.status, t.proposal, t.result.proposal.steps.length]; }), ["answered", "pending", 5]);
     await page.evaluate(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id); });
+    await settle();
     // Write mode asks again before it applies: who went back to Review during the check decides.
     const mode = async name => { await trust.click(); await page.getByRole("menuitemradio", {name}).click(); };
     await mode(/^Write/);
@@ -1131,6 +1167,14 @@ async function stepsWalk(browser, profile, shots) {
     });
     console.log("  a row of " + cost.ops + " operations on 50,000 tracks: " + ["enter", "leave", "tick"].map(k => k + " " + cost[k].toFixed(1) + " ms").join(", "));
     assert.ok(cost.ops === 5000 && cost.enter < 50 && cost.leave < 50 && cost.tick < 150, JSON.stringify(cost));
+    // A long thread says from where on the agent gets the answers too.
+    await page.evaluate(() => { WaffleAskUI.turns.push(...Array.from({length:50}, (_, i) => ({prompt:"Question " + i, kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", context:"Sensor board", reads:[], artifacts:[],
+      result:{status:"answered", text:"The long answer. ".repeat(200), citations:[]}}))); return WaffleAskUI.refresh(); });
+    const edge = view.locator(".ui-exchange", {hasText:"Of what is above, the agent gets your questions, but no longer its answers."});
+    await edge.waitFor();
+    assert.deepEqual([await edge.count(), (await edge.innerText()).match(/Question \d+/)?.length], [1, 1]);
+    await edge.getByText(/^Of what is above/).evaluate(line => line.scrollIntoView({block:"center"}));
+    await shot(page, "21-record");
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

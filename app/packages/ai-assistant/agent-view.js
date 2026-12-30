@@ -10,7 +10,9 @@ globalThis.WaffleAgentView = (() => {
     "agentView.short": "a short between {names}", "agentView.waits": "Not applied by itself.", "agentView.needs": "Needs “{title}”", "agentView.message": "A new answer is below.", "agentView.show": "Show", "agentView.kept": "What it had drafted until then is suggested below.",
     "agentView.refused": "{count, plural, one {# request was refused} other {# requests were refused}}", "agentView.drafted": "{count, plural, one {drafted a change} other {drafted changes}}",
     "agentView.and": "and", "agentView.on": "on {nets}", "agentView.left": "Stopped because another project or draft was opened.", "agentView.openPage": "Open page {page} of the datasheet", "agentView.thinking": "Thinking…",
-    "agentView.moving": "Moving {what}", "agentView.changing": "Changing {what}", "agentView.placing": "Placing {what}", "agentView.connecting": "Connecting {what}", "agentView.routing": "Routing {what}", "agentView.pouring": "Pouring {what}", "agentView.more": "and {count} more", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
+    "agentView.moving": "Moving {what}", "agentView.changing": "Changing {what}", "agentView.placing": "Placing {what}", "agentView.connecting": "Connecting {what}", "agentView.routing": "Routing {what}", "agentView.pouring": "Pouring {what}", "agentView.more": "and {count} more", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object",
+    "agentView.replaced": "A later answer went on from this suggestion.",
+    "agentView.questionsOnly": "Of what is above, the agent gets your questions, but no longer its answers.", "agentView.forgotten": "The agent no longer gets what is above."
   });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -589,7 +591,7 @@ globalThis.WaffleAgentView = (() => {
       if (turn.proposal === "stale") slot.append(K.notice({tone: "warning", title: "Out of date.",
         text: turn.proposalError ?? "The design or permission changed after this suggestion.", actions: [K.button("Ask again", {size: "sm", run: () => act.again(turn)})]}));
       else if (turn.proposal === "applied") U.receipt(slot, {count: proposal.steps ? about.chosen : turn.applied, rest: [turn.brought && t("agentView.newProblems", {count: turn.brought}) + ".", left.length && "Left out: " + listed(left) + "."].filter(Boolean).join(" "), revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
-      else slot.append(K.notice({text: "Undone."}));
+      else slot.append(K.notice({text: turn.proposal === "replaced" ? t("agentView.replaced") : "Undone."}));
       return done;
     }
     const block = K.section(about.title, {quiet: true}), state = K.el("div", "agent-change-state"), count = K.el("span", "agent-change-count"), foot = K.el("div", "agent-change-foot");
@@ -626,6 +628,8 @@ globalThis.WaffleAgentView = (() => {
   }
 
   // ------------------------------------------------------------------ a question that waits, or got no answer
+  /** Said over the first turn that the agent still gets whole, or gets at all. */
+  const edge = key => K.el("p", "ui-section-note", t(key));
   /** A question that is asked when the answer before it ends. */
   function queued(text, onRemove) {
     const box = K.el("section", "ui-exchange agent-queued"), line = K.statusLine("Asked when this answer ends.");
@@ -835,5 +839,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({locate, missing, leads, resting, question, queued, answer, sourcesOf, sourceLine, calls, progress, activity, describe, clean, newProblems, change, failure, left, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, leads, resting, question, edge, queued, answer, sourcesOf, sourceLine, calls, progress, activity, describe, clean, newProblems, change, failure, left, agentName, unread, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

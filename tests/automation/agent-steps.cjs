@@ -62,6 +62,7 @@ function restricted(project, steps, draft, ticked) {
   for (const d of out.documents) for (const op of steps.flatMap(s => s.ops)) if (op.target === "document" && op.id === d.id && ticked.has(keyOf(op))) d[op.path[0]] = draft.documents.find(x => x.id === d.id)[op.path[0]];
   return JSON.parse(JSON.stringify(out));
 }
+const sorted = p => ({...JSON.parse(JSON.stringify(p)), library: Object.fromEntries(p.library.map(d => [d.id, JSON.stringify(d)])), documents: p.documents.map(({items, ...d}) => [JSON.stringify(d), Object.fromEntries(items.map(i => [i.id, JSON.stringify(i)]))])});
 const ctxOf = project => ({project, defs: new Map(project.library.map(d => [d.id, d])), edit: fn => { fn(); }});
 
 let subsets = 0, partly = 0;
@@ -80,6 +81,10 @@ for (let round = 0; round < 60; round++) {
     const live = A.clone(base), before = JSON.stringify(live), history = [], future = [], mark = U.mark(live), told = () => "round " + round + ", ticks " + rows.filter(r => S.isOn(r, on)).map(r => r.title) + " of " + rows.map((r, i) => i + " " + r.title + " needs [" + r.needs + "]").join("; ");
     try { assert.equal(WaffleAI.apply(ctxOf(live), proposal, on.size === proposal.ops.length ? undefined : [...on]), on.size); } catch (e) { e.message = told() + ": " + e.message; throw e; }
     assert.deepEqual(JSON.parse(JSON.stringify(live)), restricted(base, steps, draft, new Set([...on].map(i => tickOf(proposal.ops[i], steps)))), told());
+    // The draft of the next question, which goes on from these ticks, is the same design.
+    const next = A.clone(base);
+    for (const {ops} of S.goOn({from: {enabledOps: on, result: {proposal, draft: steps}}}).steps) P.apply(next, P.guarded(next, "test", S.placed(ops, next)));
+    assert.deepEqual(sorted(next), sorted(live), told());
     U.checkpoint(history, future, mark); WaffleJournal.record(live);
     assert.equal(history.length, 1);
     U.jump(history, future, U.mark(live), -1);
@@ -109,6 +114,18 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   S.tick(proposal, on, 0, true); assert.equal(ticks(), "1111", "and is back with it");
   S.tick(proposal, on, 3, false); S.tick(proposal, on, 0, false); S.tick(proposal, on, 0, true); assert.equal(ticks(), "1110", "but not what the user had left out");
   S.tick(proposal, on, 0, false); S.tick(proposal, on, 3, true); assert.equal(ticks(), "1111", "what the row needs comes with it");
+  // The next question goes on from what is ticked, under the same step IDs, and what it makes takes the place of this suggestion: what the user
+  // unticks while it works stays out, what was left out before and is made again does not. Once the design has the steps, they are none of the draft.
+  turn.result.draft = steps;
+  S.tick(proposal, on, 3, false);
+  const next = {from: turn}, from = S.goOn(next), waiting = () => ({proposal: "pending", enabledOps: new Set(on), result: {proposal, draft: steps}});
+  assert.deepEqual([from.steps.map(s => s.id), from.serial, from.waits(), S.waiting([turn, {proposal: "applied", result: {draft: steps}}])], [["s0", "s2", "s4", "s5", "s6"], 6, true, turn]);
+  for (const made of [null, {suggestionRefused: "No."}]) { const old = waiting(); S.replace({from: old, took: next.took, result: {}}, made); assert.equal(old.proposal, "pending", "an answer that changed nothing leaves it"); }
+  const old = waiting(), later = {from: old, took: next.took, result: {proposal: S.suggestion({steps: [...from.steps, steps[1], steps[3]]}, live)}};
+  S.tick(proposal, old.enabledOps, 1, false); S.replace(later, {proposal: later.result.proposal});
+  assert.deepEqual([old.proposal, S.rows(later.result.proposal).filter(r => !S.isOn(r, later.enabledOps)).map(r => r.title)], ["replaced", [rows[1].title]]);
+  assert.equal(S.goOn({from: {...turn, proposal: "applied"}}).waits(), false);
+  S.tick(proposal, on, 3, true); delete turn.result.draft;
   // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood
   // behind: that one goes to the end, and to its own place again after Undo.
   const order = () => { const out = A.clone(live), {proposal: placed, select} = S.picked(turn, live); P.apply(out, placed, {select}); return of(out, "pcb").items.map(i => i.id); };

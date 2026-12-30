@@ -3,11 +3,14 @@
 // where the MCP server's dispatcher works on it (mcp/agent-draft-tools.js). The truth is here: the steps that lead from the
 // open design to it. The worker is a cache of them, so a stop, a lost worker or an edit of the user costs a new copy, on
 // which the steps are applied again under their own guard.
-//   open() -> {run(tool, args, hear), steps(), project(), stop(), close()}   calls run one after another
+//   open({steps, serial, waits}) -> {run(tool, args, hear), steps(), changed(), project(), stop(), close()}   calls run one after another
+//     given     what it goes on from: the steps of a suggestion that still waits (WaffleAgentSteps.goOn) and the number of its
+//               last one. Once waits() is false the design has them, or the user put them back, and they leave the draft
 //     run       a read answers what it found, a changing tool {step, notes?, problems?}, and a refusal is the answer
 //               {refused: true, reason}. Only a fault of the program is an error. hear({phase, done, total}): how far a long one is
 //     steps     [{id, title, tool, needs: [step IDs], ops: [WaffleProposal operations]}]: their operations, in order,
 //               lead from the open design to the draft
+//     changed   whether the steps are other ones than those that it started from
 //     project   the draft as a design, for what the page itself runs on it: the open one where there is no step. To read only
 //     stop      ends the call that runs and those that wait. The draft stays as it was before them
 //   check(ops, {signal}) -> {introduced: {total, items: [finding]}, resolved, complete}   the problems that these operations bring to the
@@ -56,15 +59,20 @@ globalThis.WaffleAgentDraft = (() => {
       return value;
     }
   }
-  function open() {
-    let steps = [], stamp = ++stamps, serial = 0, stopping = new AbortController(), closed = false;
+  function open({steps: from = [], serial = 0, waits = () => true} = {}) {
+    let steps = from, stamp = ++stamps, stopping = new AbortController(), closed = false;
+    const started = new Set(from.map(s => s.id));
+    function now() {
+      if (!waits() && steps.some(s => started.has(s.id))) { steps = steps.filter(s => !started.has(s.id)); stamp = ++stamps; }
+      return steps;
+    }
     async function run(tool, args = {}, hear = null) {
       const wrong = T.check(tool, args, "write");   // (the bridge judges the mode)
       if (wrong) return wrong;
       if (closed) return T.refused("stopped");
       const {signal} = stopping, next = ++stamps;
       return queue(signal, async ask => {
-        const value = await ask({stamp, next, serial, tool, args, engine: T.request(tool, args, "draft"), hints: hints(), steps}, hear);
+        const sent = now(), value = await ask({stamp, next, serial, tool, args, engine: T.request(tool, args, "draft"), hints: hints(), steps: sent}, hear);
         if (value.refused) return value;
         if (value.steps) { steps = value.steps; stamp = next; }
         if (value.answer.step && !value.answer.undone) serial++;
@@ -72,13 +80,14 @@ globalThis.WaffleAgentDraft = (() => {
       });
     }
     function project() {
-      const open = G.WaffleNavHost.project(), P = G.WaffleProposal;
+      const open = G.WaffleNavHost.project(), P = G.WaffleProposal, steps = now();
       if (!steps.length) return open;
       const made = G.Waffle.clone(open);
       for (const {ops} of steps) P.apply(made, P.guarded(made, WORK, ops));
       return made;
     }
-    return Object.freeze({run, steps: () => steps, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
+    const changed = () => now().map(s => s.id).join() !== (waits() ? [...started].join() : "");
+    return Object.freeze({run, steps: now, changed, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
   }
   const hints = () => G.WafflePref.get("insights.enabled", true) !== false;
   const check = async (ops, {signal = new AbortController().signal} = {}) => {

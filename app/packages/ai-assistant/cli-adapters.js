@@ -4,6 +4,7 @@
 // NDJSON event normalization, and exit outcome classification. Zero external config mutation.
 // An agent reaches Waffle's tools and nothing else: its arguments turn off its own tools, the user's settings, hooks, plugins,
 // memory and other MCP servers. confined: false marks one whose documentation has no way to do that; Access says so.
+// tellsAccount: true marks one that tells its model the address of the account, with no documented way to leave that out.
 if (!globalThis.WaffleAgentTools && typeof require === "function") require("./agent-tools.js");
 if (!globalThis.WaffleAgentBrief && typeof require === "function") require("./agent-brief.js");
 globalThis.WaffleCLIAdapters = (() => {
@@ -36,7 +37,7 @@ globalThis.WaffleCLIAdapters = (() => {
     // code.claude.com/docs/en/cli-reference, /settings-reference
     Object.freeze({
       id: "claude-code", label: "Claude Code", protocol: "claude-stream-json",
-      loginCmd: "claude auth login", interactive: false, mcpConfig: true, confined: true,
+      loginCmd: "claude auth login", interactive: false, mcpConfig: true, confined: true, tellsAccount: true,
       args: Object.freeze(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence",
         "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__waffle__*", "--permission-mode", "dontAsk",
         "--setting-sources", "", "--settings", JSON.stringify({autoMemoryEnabled: false, disableAllHooks: true, disableClaudeAiConnectors: true, enableArtifact: false}),

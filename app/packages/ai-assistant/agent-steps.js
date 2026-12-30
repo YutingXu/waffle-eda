@@ -208,6 +208,35 @@ globalThis.WaffleAgentSteps = (() => {
     }
   }
 
+  // ------------------------------------------------------------------ the question after it
+
+  /** The suggestion that the next question goes on from: the newest that waits and came from a draft (turn.result.draft: its steps). */
+  const waiting = turns => turns.findLast(turn => turn.proposal === "pending" && turn.result?.draft);
+  const landed = turn => turn.proposal === "applied" || turn.proposal === "undone";
+  /** Where the draft of a question starts (WaffleAgentDraft.open), which goes on from the suggestion of turn.from: its steps under their
+   *  own IDs, each with those of its operations whose objects are ticked. A step can have a share in several rows. */
+  function goOn(turn) {
+    const old = turn.from, {proposal, draft} = old.result, object = objectOf(draft.flatMap(step => step.ops));
+    turn.took = new Set(old.enabledOps ?? proposal.ops.keys());
+    const on = new Set([...turn.took].map(n => object(proposal.ops[n]))), left = draft.map(step => ({...step, ops: step.ops.filter(op => on.has(object(op)))})).filter(step => step.ops.length), ids = new Set(left.map(step => step.id));
+    return {steps: left.map(step => ({...step, needs: step.needs.filter(id => ids.has(id))})), serial: Math.max(...draft.map(step => Number(step.id.slice(1)))), waits: () => !landed(old)};
+  }
+  /** What a question made of the suggestion that it went on from takes its place, also when it took all of it back. made: how
+   *  its draft ended, or nothing where it left it as it was. What the user left out meanwhile stays out. */
+  function replace(turn, made) {
+    const {from: old, took, result: {proposal}} = turn;
+    delete turn.from; delete turn.took;
+    if (!old || landed(old) || !made || made.suggestionRefused) return;
+    if (proposal) {
+      const {ops} = old.result.proposal, held = new Set(rows(old.result.proposal).flatMap((row, i) => old.held?.has(i) ? row.ops : [])), common = op => isRecord(op) || op.target === "library" && op.op === "add"; // of several rows
+      const object = objectOf(ops), out = new Set(ops.filter((op, n) => took.has(n) && !old.enabledOps.has(n) && !held.has(n) && !common(op)).map(object)), now = objectOf(proposal.ops);
+      turn.enabledOps = new Set(proposal.ops.keys());
+      proposal.steps.forEach((row, n) => { if (row.ops.some(i => out.has(now(proposal.ops[i])))) tick(proposal, turn.enabledOps, n, false); });
+    }
+    old.proposal = "replaced";
+    delete old.result.draft;
+  }
+
   /** The operations with a place in this design for each new object. The one that it stands behind can be gone since: a step taken
    *  back, or an edit of the user. Then it goes to the end of its list: an order that no one saw is no clash. The suggestion keeps
    *  its own places, which are good again after Undo. */
@@ -312,5 +341,5 @@ globalThis.WaffleAgentSteps = (() => {
     return true;
   }
 
-  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, placed, picked, refresh});
+  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, waiting, goOn, replace, placed, picked, refresh});
 })();

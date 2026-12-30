@@ -561,13 +561,16 @@ globalThis.WaffleAgentWidgetKit = (() => {
       const fail = e => { put(failed, say("failed", {reason: e?.message || String(e)})); root.prepend(failed); console.error(e); window.dispatchEvent(new ErrorEvent("error", {error: e, message: String(e)})); };
       try {
         need(Array.isArray(spec?.view), "waffle.widget needs view, a list of blocks");
-        const params = Object.entries(spec.params || {}), start = Object.fromEntries(params.map(([k, p]) => [k, p.value])), now = {...start}, controls = new Map(), blocks = [];
+        // A choice that names no value starts with its first option.
+        const chosen = p => p?.options?.length && p.value == null ? {...p, value: p.options[0]?.value ?? p.options[0]} : p;
+        const params = Object.entries(spec.params || {}).map(([k, p]) => [k, chosen(p)]), start = Object.fromEntries(params.map(([k, p]) => [k, p.value])), now = {...start}, controls = new Map(), blocks = [];
         const all = p => ({...p, ...spec.calc?.({...p})}), before = all(start);
         // What can be handed back: a quantity of a part or a net. The app writes the words and the button for it, under the figure.
         const bound = params.filter(([, p]) => (p.ref || p.net) && known(p.value) && unitOf(p.unit).known);
         for (const [k, p] of bound) need(!p.of || K.properties.includes(p.of), `${k}: of is one of ${K.properties.join(", ")}`);
         need(bound.length < 9, "at most 8 params with ref or net");
-        const tell = () => { if (bound.length) window.waffleArtifact.values(bound.map(([k, p]) => ({ref: p.ref, net: p.net, of: p.of, unit: p.unit, start: start[k], value: now[k]}))); };
+        const moved = () => params.filter(([k]) => !same(now[k], start[k])); // known numbers within rounding, the rest as they are
+        const tell = () => { if (bound.length) window.waffleArtifact.values(bound.map(([k, p]) => ({ref: p.ref, net: p.net, of: p.of, unit: p.unit, start: start[k], value: now[k]})), moved().length > 0); };
         K.given = x => Object.values(now).includes(x);
         let frame = 0, held = false;
         function draw() {
@@ -593,8 +596,8 @@ globalThis.WaffleAgentWidgetKit = (() => {
           blocks.push(make(b[kind])); root.append(blocks.at(-1).node);
         }
         window.addEventListener("widgetreset", () => {
-          const [first] = bound.filter(([k]) => !same(now[k], start[k]));
-          for (const [k] of bound) set(k, start[k], true);
+          const [first] = moved();
+          for (const [k] of params) set(k, start[k], true); // all of them: a what-if that stays would be read as the design
           if (first) controls.get(first[0])?.row.querySelector("input,select").focus({preventScroll: true});
         });
         root.append(heard);
