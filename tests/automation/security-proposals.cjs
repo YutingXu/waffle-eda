@@ -153,9 +153,11 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
     assert.equal(a.width, .2);
     assert.deepEqual(pcb.items, [a]);
   }
-  const chain = [add("c", a.id), add("d", "c")];
-  assert.throws(() => apply(chain, {select: [1]}), /insertion predecessor/);
+  const chain = [add("c", a.id), add("d", "c")], lost = [add("c", "missing"), add("d", "c")];
+  // A chosen addition whose predecessor is left out goes where the whole proposal has it; one with no place there is refused.
+  assert.throws(() => apply(lost, {select: [1]}), /insertion predecessor/);
   assert.deepEqual(pcb.items, [a]);
+  assert.equal(P.apply(A.clone(p), P.guarded(p, "add tracks", chain), {select: [1]}), 1);
   assert.equal(apply(chain), 2);
   assert.deepEqual(pcb.items.map(i => i.id), ["a", "c", "d"]);
 }

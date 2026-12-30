@@ -150,7 +150,7 @@ globalThis.WaffleAskUI = (() => {
     attachments.length = 0;
     Overlay.clearAll();
     setDraft(thr.draftText || "");
-    Change.invalidateStale();
+    Change.refit();
     restate();
     render();
   }
@@ -627,7 +627,7 @@ globalThis.WaffleAskUI = (() => {
   const trustName = () => TRUST.find(([id]) => id === trust)[1];
   /** Marks an object on the canvas while it is pointed at in the view; it selects nothing and moves nothing. */
   function point(target) {
-    Overlay.point(target && {docId: target.documentId, itemIds: target.id ? [target.ownerId ?? target.id] : [], net: target.net, bounds: target.bounds});
+    Overlay.point(target && {docId: target.documentId, itemIds: target.ids ?? (target.id ? [target.ownerId ?? target.id] : []), net: target.net, bounds: target.bounds});
   }
   /** Goes to an object that the text names: the document opens, the object is selected and framed. */
   function go(target, source) {
@@ -735,7 +735,7 @@ globalThis.WaffleAskUI = (() => {
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
     if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError], () => View.change(turn, host()?.project?.(), Change.acts));
+    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit], () => View.change(turn, host()?.project?.(), Change.acts));
     if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
 
@@ -1273,7 +1273,7 @@ globalThis.WaffleAskUI = (() => {
         }
         if (event === "document") { cancelAllLocalTurns(); Snip.cancel(); Overlay.clearInspectionHalo(); }
         if (event === "change") {
-          Change.invalidateStale();
+          Change.refitLater();
           if (detail?.source === "undo" && turns.some(t => t.proposal === "undone")) { restate(U.authored(h)); render(); }
           return;
         }
@@ -1316,7 +1316,7 @@ globalThis.WaffleAskUI = (() => {
     if (tab !== "ask") setTab("ask");
     await loadThreadsForScope();
     if (!owner() || !isOpen()) return null;
-    if (shut) { Change.invalidateStale(); restate(); }
+    if (shut) { Change.refit(); restate(); }
     if (finding) attachFinding(finding);
     if (attachment) addAttachment(attachment);
     if (Array.isArray(moreAttachments)) for (const a of moreAttachments) addAttachment(a);

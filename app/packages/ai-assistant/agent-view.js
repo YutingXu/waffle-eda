@@ -3,7 +3,7 @@
 // told by what it does, and the pieces of the page and the composer. Presentation only: it holds no state of the
 // session, asks nothing and changes nothing; ai-ui.js owns all of that and passes callbacks in.
 globalThis.WaffleAgentView = (() => {
-  const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
+  const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI, Steps = G.WaffleAgentSteps;
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
   function listed(words, max = 4) {
@@ -329,21 +329,37 @@ globalThis.WaffleAgentView = (() => {
     const caption = FIELD[field] || field, tail = verb ? "" : /^position/.test(caption) ? " moved" : (caption === "value" || caption === "width" ? "" : " " + caption) + " to " + String(to).replace(/ (?=\S+$)/, "\u00a0");
     return {key: verb + name + tail, text: n => verb + (ref || n === 1 ? name : n + " " + name + "s") + tail};
   }
-  /** What a proposal does: title ("C1 to 100 nF, 3 VDD tracks to 0.60 mm"), its rows grouped by document, and the words
-   *  that stand beside each object on the canvas. The title tells the changes in `chosen` (every one without it), and says
-   *  where they are when they leave out a document. */
+  const cut = say => say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
+  const KIND = {netlabel: "label", polygon: "pour", item: "object", library: "library part", document: "setting", project: "setting"};
+  /** A step of several operations as one row: how many objects of which kind, and what happened to them. */
+  function stepRow(step, index, of) {
+    const left = of.filter(({op}) => op.op !== "remove"), gone = of.length - left.length, kinds = new Map(), one = of.length === 1 && of[0];
+    const did = new Set(of.map(({op}) => op.op !== "set" ? op.op : /^(x|y|angle|points)$/.test(op.path[0]) ? "move" : "set"));
+    for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(op.id ?? op.value?.id)); }
+    const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), layers = listed(of.map(({item}) => LAYER(item?.layer)));
+    const counts = [...kinds].map(([kind, ids]) => plural(ids.size, kind)), alone = kinds.size === 1 && [...kinds.values()][0].size === 1 && of[0].item?.ref; // the title names the part
+    const detail = [...(alone ? [of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
+    const value = one && one.op.op === "set" && typeof (one.op.after ?? "") !== "object", ids = of.filter(({op}) => op.target === "item").map(({op}) => op.id ?? op.value.id);
+    return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? one.detail : detail, full: [step.title, detail, layers].filter(Boolean).join(", "),
+      did: did.size > 1 ? "Changed" : {add: "Added", remove: "Removed", move: "Moved", set: "Changed"}[[...did][0]], target: ids.length ? {documentId: of.find(({op}) => op.target === "item").op.document, ids} : null,
+      place: listed(of.map(({doc}) => doc?.name))};
+  }
+  /** What a proposal does: title ("C1 to 100 nF, 3 VDD tracks to 0.60 mm"), its rows (WaffleAgentSteps.rows) grouped by document,
+   *  how many there are and how many of them are `chosen` (every one without it), and the words that stand beside each object
+   *  on the canvas. The title tells the chosen ones, and says where they are when they leave out a document. */
   function describe(proposal, project, chosen = null) {
-    const groups = new Map(), clauses = new Map(), tags = [], places = new Set();
+    const groups = new Map(), clauses = new Map(), tags = [], places = new Set(), each = [], items = Steps.itemsOf(proposal.ops || [], project), all = Steps.rows(proposal), taken = chosen ? all.filter(row => Steps.isOn(row, chosen)) : all;
+    const put = (key, name, row) => { if (!groups.has(key)) groups.set(key, {name, rows: []}); groups.get(key).rows.push(row); };
     (proposal.ops || []).forEach((op, index) => {
-      const doc = project?.documents?.find(d => d.id === op.document);
-      const item = op.op === "add" ? op.value : doc?.items?.find(i => i.id === op.id) || op.before;
+      const doc = project?.documents?.find(d => d.id === (op.document ?? op.id));
+      const item = op.op === "add" ? op.value : items.get(op.id) || op.before;
       const field = String(op.path?.[0] || ""), caption = FIELD[field] || field, said = figures(op), name = opName(item, op);
       const track = item?.kind === "track" && item.points, length = track ? Math.round(lengthOf(item.points) * 10) / 10 + " mm long" : "";
-      const row = {index, op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
+      const row = {index, ops: [index], needs: [], op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
         detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption), full: [name, capital(caption), track && LAYER(item.layer), length].filter(Boolean).join(", ")};
-      if (!groups.has(op.document)) groups.set(op.document, {name: doc?.name || "", rows: []});
-      groups.get(op.document).rows.push(row);
-      if (op.op === "set" && !/^position/.test(caption)) tags[index] = (said.from ? said.from + " → " : "") + said.after;
+      each.push({...row, item, doc});
+      if (!proposal.steps) put(op.document, doc?.name || "", row);
+      if (op.op === "set" && !/^position/.test(caption) && !(proposal.steps && typeof op.after === "object")) tags[index] = (said.from ? said.from + " → " : "") + said.after;
       if (chosen && !chosen.has(index)) return;
       places.add(op.document);
       const c = clause({verb: op.op === "add" ? "add " : op.op === "remove" ? "remove " : "", name, ref: item?.ref, field, to: said.after});
@@ -351,59 +367,73 @@ globalThis.WaffleAgentView = (() => {
       seen.ids.add(item?.ref ? name : op.id ?? index);
       clauses.set(c.key, seen);
     });
-    const say = [...clauses.values()].map(c => c.text(c.ids.size)), shown = say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
-    const where = say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
-    return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: proposal.ops?.length || 0, groups: [...groups.values()], tags};
+    proposal.steps?.forEach((step, i) => { const row = stepRow(step, i, step.ops.map(n => each[n])); put(row.place, row.place, row); });
+    const say = proposal.steps ? taken.map(step => step.title) : [...clauses.values()].map(c => c.text(c.ids.size)), shown = cut(say);
+    const where = !proposal.steps && say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
+    return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
   }
-  // The end of a row: the two values, or what stays when the change is left out.
-  function valueCell(row, on) {
-    if (!on) return K.el("span", "agent-change-out", row.op.op === "set" ? "Stays " + (row.said.before || "as it is") : "Left out");
+  // The end of a row: the two values, or what stays when the change is left out and why it is.
+  function valueCell(row, on, unfit, missing) {
+    if (!on) return K.el("span", "agent-change-out", unfit ? unfit.short : missing ? "Needs " + missing.title : row.op?.op === "set" ? "Stays " + (row.said.before || "as it is") : "Left out");
+    if (!row.op) return K.badge(row.did, {Added: "success", Removed: "danger"}[row.did]);
     if (row.op.op === "add") return K.badge("Added", "success");
     if (row.op.op === "remove") return K.badge("Removed", "danger");
     const d = K.diff(row.said.from, row.said.after);
     d.dataset.plain = "";
     return d;
   }
-  /** Whether its changes only apply together. */
-  const isWhole = proposal => !!proposal.editor_source || (proposal.ops || []).some(op => op.op !== "set" || op.path?.[0] === "points");
   function changeRows(turn, about, {pending, act, onChange}) {
-    const ops = turn.result.proposal.ops || [], box = K.el("div", "agent-change-list"), whole = isWhole(turn.result.proposal);
+    const {proposal} = turn.result, box = K.el("div", "agent-change-list"), whole = Steps.whole(proposal), all = Steps.rows(proposal), shown = [];
     for (const group of about.groups) {
       if (about.groups.length > 1) box.append(K.el("p", "agent-change-doc", group.name));
       for (const r of group.rows) {
-        let cell = valueCell(r, turn.enabledOps.has(r.index));
-        const row = pending && !whole ? K.checkbox(r.name, {checked: turn.enabledOps.has(r.index), onChange: on => {
-          if (on) turn.enabledOps.add(r.index); else turn.enabledOps.delete(r.index);
-          const next = valueCell(r, on); cell.replaceWith(next); cell = next;
-          act.focus(turn, on ? r.index : null);
-          onChange();
+        const isOn = () => Steps.isOn(all[r.index], turn.enabledOps), unfit = turn.unfit?.[r.index];
+        const missing = () => pending ? r.needs.find(i => !Steps.isOn(all[i], turn.enabledOps)) : undefined;
+        const row = pending && !whole ? K.checkbox(r.name, {checked: isOn(), disabled: !!unfit, onChange: on => {
+          Steps.tick(proposal, turn.enabledOps, r.index, on);
+          for (const other of shown) other();
+          mark(true);
+          onChange(isOn() ? r.ops : null);
         }}) : K.el("div", null, null);
+        // A chosen row is seen among the others on the canvas; of one that is left out, the objects as they are.
+        const mark = on => { act.focus(turn, on && isOn() ? r.ops : null); if (proposal.steps) act.point(on && !isOn() ? r.target : null); };
+        let cell, was;
+        const show = () => {
+          const on = isOn(), needed = missing(), now = on + " " + needed, box = row.querySelector("input");
+          if (box) box.checked = on;
+          if (now === was) return;
+          const next = valueCell(r, on, unfit, all[needed]);
+          cell?.replaceWith(next); cell = next; was = now;
+        };
+        show(); shown.push(show);
         if (!row.firstChild) row.append(K.el("span", null, r.name));
         row.classList.add("agent-change-row");
-        row.title = r.full;
+        row.title = [r.full, unfit?.text.replace(/\.$/, "") || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
         row.append(K.el("span", "ui-row-detail", r.detail), cell);
-        if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => act.focus(turn, on && turn.enabledOps.has(r.index) ? r.index : null));
+        if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => mark(on));
         else pointing(row, r.target, act.point);
         box.append(row);
       }
     }
-    if (pending && whole && ops.length > 1) box.append(K.el("p", "agent-change-doc", "These changes apply together."));
+    if (pending && whole && all.length > 1) box.append(K.el("p", "agent-change-doc", "These changes apply together."));
     return box;
   }
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
-   *  folds into its receipt. act: apply, review, preview, focus(turn, index), point, again and undone. */
+   *  folds into its receipt. act: apply, review, preview, focus(turn, operation numbers), ticked(turn, operation numbers, describe()),
+   *  point, again and undone. */
   function change(turn, project, act) {
-    const proposal = turn.result.proposal, all = proposal.ops?.length || 0, pending = turn.proposal === "pending";
+    const proposal = turn.result.proposal, pending = turn.proposal === "pending";
     if (!turn.enabledOps) turn.enabledOps = new Set((proposal.ops || []).map((_, i) => i));
-    const about = describe(proposal, project, turn.enabledOps), title = () => describe(proposal, project, turn.enabledOps).title;
+    const about = describe(proposal, project, turn.proposal === "stale" && !turn.enabledOps.size ? null : turn.enabledOps), all = about.count;
     if (!pending) {
+      const left = Steps.rows(proposal).filter(row => !Steps.isOn(row, turn.enabledOps)).map(row => row.title);
       const done = K.el("section", "ui-section agent-change"), slot = K.el("div", "intel-proposal-state");
       done.setAttribute("aria-label", "Suggested change");
       done.dataset.state = turn.proposal;
       done.append(slot, fold(about.title, changeRows(turn, about, {act})));
       if (turn.proposal === "stale") slot.append(K.notice({tone: "warning", title: "Out of date.",
         text: turn.proposalError ?? "The design or permission changed after this suggestion.", actions: [K.button("Ask again", {size: "sm", run: () => act.again(turn)})]}));
-      else if (turn.proposal === "applied") U.receipt(slot, {count: turn.applied, revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
+      else if (turn.proposal === "applied") U.receipt(slot, {...(proposal.steps ? {count: about.chosen, rest: left.length ? "Left out: " + listed(left) + "." : ""} : {count: turn.applied}), revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
       else slot.append(K.notice({text: "Undone."}));
       return done;
     }
@@ -412,20 +442,28 @@ globalThis.WaffleAgentView = (() => {
     block.dataset.state = turn.proposal;
     const apply = K.button("Apply", {run: () => act.apply(turn)}); // ai-ui.js gives the accent to the one next step of the view
     apply.classList.add("agent-apply");
-    const sync = () => {
-      const on = turn.enabledOps.size;
-      block.querySelector(".ui-section-title").textContent = title();
+    const review = K.button("Review…", {variant: "quiet", run: () => act.review(turn)});
+    const refusal = turn.refused ? K.notice({tone: "danger", title: "Not applied.", text: turn.refused, live: true}) : null;
+    const sync = ({title, chosen: on}) => {
+      block.querySelector(".ui-section-title").textContent = title;
       count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
       apply.textContent = !on ? "Apply" : "Apply " + (on === 1 ? "change" : plural(on, "change"));
-      apply.disabled = review.disabled = !on || !!turn.applying;
+      apply.disabled = !on || !!turn.applying;
+      review.disabled = !on;
+    };
+    const ticked = ops => {
+      const now = describe(proposal, project, turn.enabledOps);
+      turn.refused = null;
+      refusal?.remove();
+      sync(now);
+      act.ticked(turn, ops, now);
     };
     const preview = K.button(turn.ghostHidden || act.covered() ? "Show on canvas" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});
     preview.classList.add("agent-change-preview");
     state.append(count, preview);
-    const review = K.button("Review…", {variant: "quiet", run: () => act.review(turn)});
     foot.append(review, apply);
-    block.append(state, changeRows(turn, about, {pending, act, onChange: sync}), foot);
-    sync();
+    block.append(...[state, changeRows(turn, about, {pending, act, onChange: ticked}), refusal, foot].filter(Boolean));
+    sync(about);
     return block;
   }
 
@@ -628,5 +666,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

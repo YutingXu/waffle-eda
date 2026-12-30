@@ -194,9 +194,9 @@ globalThis.WaffleAgentOverlay = (() => {
     }
     const doc = host?.doc?.();
     if (doc && !previewTargetsDoc(doc)) { removePreviewBar(); return; }
-    const count = preview.enabledOpIds ? preview.enabledOpIds.size : (preview.proposal.ops?.length || 0);
+    const ops = preview.proposal.ops?.length || 0, {count = preview.enabledOpIds ? preview.enabledOpIds.size : ops, all = ops} = preview.bar;
     if (!count) { removePreviewBar(); return; }
-    const all = preview.proposal.ops?.length || 0, title = "Preview of " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
+    const title = "Preview of " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
     const applyLabel = "Apply " + (count === 1 ? "change" : count + " changes");
     // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
     if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
@@ -674,9 +674,9 @@ globalThis.WaffleAgentOverlay = (() => {
     const afterColor = preview.tone === "success" ? tokens.success
       : preview.tone === "warning" ? tokens.warning : tokens.mark;
     const lineW = tokens.hc ? 2.5 : 1.5;
-    const focused = preview.focusedIndex, tags = new Map(), marks = {1: [], .35: []};
+    const focused = preview.focused && new Set(preview.focused), inFocus = p => !focused || p.opIndices.some(i => focused.has(i)), tags = new Map(), marks = {1: [], .35: []};
     for (const p of pairGhosts(projected.ghosts)) {
-      const isFocused = focused == null || p.opIndices.includes(focused), alpha = isFocused ? 1 : 0.35;
+      const isFocused = inFocus(p), alpha = isFocused ? 1 : 0.35;
       if (p.same) {
         const {item, box} = p.after;
         marks[alpha].push({item, before: p.same === "width" ? p.before.item : null});
@@ -692,7 +692,7 @@ globalThis.WaffleAgentOverlay = (() => {
     for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? longest(shapeOf(list.filter(m => isRun(m.item))).sides, env) : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed);
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;
-      const isFocused = focused == null || v.opIndices.includes(focused);
+      const isFocused = inFocus(v);
       ctx.save();
       try {
         ctx.strokeStyle = afterColor;
@@ -814,7 +814,7 @@ globalThis.WaffleAgentOverlay = (() => {
     host?.redraw?.();
   }
 
-  function setProposalPreview(proposal, enabledOpIds, {focusedIndex = null, tone = "accent", bar = null, tags = null} = {}) {
+  function setProposalPreview(proposal, enabledOpIds, {focused = null, tone = "accent", bar = null, tags = null} = {}) {
     if (!proposal || !Array.isArray(proposal.ops) || !proposal.ops.length) {
       clearProposalPreview();
       return null;
@@ -822,7 +822,7 @@ globalThis.WaffleAgentOverlay = (() => {
     preview = {
       proposal,
       enabledOpIds: enabledOpIds == null ? null : new Set(enabledOpIds),
-      focusedIndex,
+      focused,
       tone, tags,
       bar: bar || null
     };
@@ -831,6 +831,14 @@ globalThis.WaffleAgentOverlay = (() => {
     mountPreviewBar();
     host?.redraw?.();
     return preview;
+  }
+
+  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of another proposal. */
+  function focusProposal(proposal, focused) {
+    if (preview?.proposal !== proposal) return false;
+    preview.focused = focused;
+    host?.redraw?.();
+    return true;
   }
 
   function clearProposalPreview() {
@@ -857,7 +865,7 @@ globalThis.WaffleAgentOverlay = (() => {
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   return Object.freeze({
     attach, detach, setInspectionHalo, clearInspectionHalo, point,
-    setProposalPreview, clearProposalPreview, clearAll, state,
+    setProposalPreview, focusProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });
 })();

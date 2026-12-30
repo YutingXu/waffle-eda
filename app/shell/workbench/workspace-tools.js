@@ -214,11 +214,11 @@ globalThis.WaffleIntelUI = (() => {
       commands.map(c => c === "-" ? c : {enabled:true, ...c}));
   }
   const authored = (h = host()) => h?.authoredRevision?.() ?? h?.revision?.();
-  // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. Undone, here or in the
+  // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. rest: a sentence on what was left out. Undone, here or in the
   // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply.
-  function receipt(slot, {count, what = "change", revision = authored()}, onUndo) {
+  function receipt(slot, {count, what = "change", rest = "", revision = authored()}, onUndo) {
     const h = host(), session = G.WaffleProjectSession.hold(h), last = () => session()?.id === h.activeProjectId() && authored(h) === revision;
-    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
+    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step." + (rest && " " + rest);
     const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + " Other edits followed: step back with Edit › Undo."}));
     if (!last()) { followed(); return; }
     let pressed = false;
