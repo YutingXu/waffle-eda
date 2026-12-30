@@ -13,7 +13,7 @@ const {openProjectZIP, saveProjectZIP} = require("../support/browser-native-proj
 const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
   {number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
-  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}]}};
+  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}, {kind: "circle", style: "package", x: .25, y: 0, r: 1.65}]}}; // only a drawn package has a body
 // The same with a body that can be raised, a little off the middle of its pads' origin.
 const BODY = {...DEF, footprint: {...DEF.footprint, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ: 2, rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]}]}};
 const part = (id, x, y, extra) => ({id, kind: "part", def: "d1", ref: id, value: "", x, y, angle: 0, showRef: false, pinNets: {1: "A", 2: "B"}, ...extra});
