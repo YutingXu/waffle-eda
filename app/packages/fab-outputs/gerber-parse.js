@@ -84,7 +84,20 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     const CHORD = 0.0005;
     // Repetition (step and repeat, block flashes, drill repeat codes) stops past this many objects, so
     // a damaged count cannot exhaust memory. The largest corpus film holds about 2e4.
-    const MAX_OBJECTS = 5e6;
+    const MAX_OBJECTS = 5e6, MAX_MOIRE_RINGS = 256, MAX_MOIRE_VERTS = 65536;
+    const IMG_MI_RE = /^MI(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
+    const IMG_OF_RE = /^OF(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
+    const IMG_SF_RE = /^SF(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
+    const IMG_IR_RE = /^IR([+-]?(?:\d+\.?\d*|\.\d+))$/;
+    function isIdentityImageCmd(head) {
+      if (/^(?:IN|LN)/.test(head) || head === "IPPOS" || head === "ASAXBY") return true;
+      let m;
+      if ((m = IMG_MI_RE.exec(head))) return (m[1] == null || +m[1] === 0) && (m[2] == null || +m[2] === 0);
+      if ((m = IMG_OF_RE.exec(head))) return (m[1] == null || +m[1] === 0) && (m[2] == null || +m[2] === 0);
+      if ((m = IMG_SF_RE.exec(head))) return (m[1] == null || +m[1] === 1) && (m[2] == null || +m[2] === 1);
+      if ((m = IMG_IR_RE.exec(head))) return +m[1] === 0;
+      return false;
+    }
     // The arc as the capsule chain the parser emitted before arcs were kept whole: the same
     // flattener and default chord as parseGerber.
     function arcChords(s, chord = CHORD) {
@@ -98,11 +111,146 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       return out;
     }
-    // A group's primitives become layer shapes, so its exposure-off parts also clear what lies
-    // beneath: such a renderer shows the flash but not the transparency of its holes.
+    function ringBox(ring) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of ring) {
+        if (p[0] < b[0]) b[0] = p[0]; if (p[1] < b[1]) b[1] = p[1];
+        if (p[0] > b[2]) b[2] = p[0]; if (p[1] > b[3]) b[3] = p[1];
+      }
+      return b;
+    }
+    const boxesOverlap = (a, b) => a[0] <= b[2] + 1e-11 && a[2] >= b[0] - 1e-11 && a[1] <= b[3] + 1e-11 && a[3] >= b[1] - 1e-11;
+    function segsTouch(a, b, c, d) {
+      const eps = 1e-11;
+      if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) - eps || Math.max(c[0], d[0]) < Math.min(a[0], b[0]) - eps ||
+          Math.max(a[1], b[1]) < Math.min(c[1], d[1]) - eps || Math.max(c[1], d[1]) < Math.min(a[1], b[1]) - eps) return false;
+      const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      const d1 = cr(a, b, c), d2 = cr(a, b, d), d3 = cr(c, d, a), d4 = cr(c, d, b);
+      if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
+      const on = (p, q, r) => Math.abs(cr(p, q, r)) <= eps * (Math.hypot(q[0] - p[0], q[1] - p[1]) + 1) &&
+        r[0] >= Math.min(p[0], q[0]) - eps && r[0] <= Math.max(p[0], q[0]) + eps &&
+        r[1] >= Math.min(p[1], q[1]) - eps && r[1] <= Math.max(p[1], q[1]) + eps;
+      return on(a, b, c) || on(a, b, d) || on(c, d, a) || on(c, d, b);
+    }
+    function ringsTouch(r1, r2) {
+      for (let i = 0; i < r1.length; i++) {
+        const a = r1[i], b = r1[(i + 1) % r1.length];
+        for (let j = 0; j < r2.length; j++) if (segsTouch(a, b, r2[j], r2[(j + 1) % r2.length])) return true;
+      }
+      return false;
+    }
+    const ringStrictlyInside = (inner, outer) => !ringsTouch(inner, outer) && inner.every(p => pointInRing(p, outer));
+    function clipHalfPlane(ring, ax, ay, bx, by, keepLeft) {
+      const dx = bx - ax, dy = by - ay, out = [];
+      const side = p => (keepLeft ? 1 : -1) * (dx * (p[1] - ay) - dy * (p[0] - ax));
+      const push = p => { const last = out.at(-1); if (!last || Math.abs(last[0] - p[0]) > 1e-12 || Math.abs(last[1] - p[1]) > 1e-12) out.push(p); };
+      for (let i = 0, n = ring.length; i < n; i++) {
+        const a = ring[i], b = ring[(i + 1) % n], sa = side(a), sb = side(b);
+        const ina = sa >= 0, inb = sb >= 0;
+        if (ina) push(a);
+        if (ina !== inb) { const t = sa / (sa - sb); push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }
+      }
+      if (out.length > 1 && Math.abs(out[0][0] - out.at(-1)[0]) <= 1e-12 && Math.abs(out[0][1] - out.at(-1)[1]) <= 1e-12) out.pop();
+      return out.length >= 3 && Math.abs(ringArea2(out)) > 1e-11 ? out : null;
+    }
+    function isConvexCCW(ring) {
+      for (let i = 0, n = ring.length; i < n; i++) {
+        const a = ring[i], b = ring[(i + 1) % n], c = ring[(i + 2) % n];
+        if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-9) return false;
+      }
+      return true;
+    }
+    function triangulateCCW(ring) {
+      const pts = ring.slice(), tris = [];
+      const cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      const inTri = (p, a, b, c) => cr(a, b, p) >= -1e-11 && cr(b, c, p) >= -1e-11 && cr(c, a, p) >= -1e-11;
+      let guard = pts.length * pts.length + 10;
+      while (pts.length > 3 && guard-- > 0) {
+        let cut = false;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[(i + pts.length - 1) % pts.length], b = pts[i], c = pts[(i + 1) % pts.length];
+          if (cr(a, b, c) <= 1e-11) continue;
+          if (pts.some((p, k) => k !== i && p !== a && p !== c && inTri(p, a, b, c))) continue;
+          tris.push([a, b, c]); pts.splice(i, 1); cut = true; break;
+        }
+        if (!cut) break;
+      }
+      if (pts.length === 3 && cr(pts[0], pts[1], pts[2]) > 1e-11) tris.push(pts);
+      return tris;
+    }
+    function subtractConvexFromRing(subject, cutter) {
+      let rem = subject;
+      const out = [];
+      for (let i = 0, n = cutter.length; i < n && rem; i++) {
+        const a = cutter[i], b = cutter[(i + 1) % n];
+        const outside = clipHalfPlane(rem, a[0], a[1], b[0], b[1], false);
+        if (outside) out.push(outside);
+        rem = clipHalfPlane(rem, a[0], a[1], b[0], b[1], true);
+      }
+      return out;
+    }
+    function subtractRingFromPiece(piece, cutter, cBox, depth = 0) {
+      if (!(Math.abs(ringArea2(cutter)) > 1e-11) || !boxesOverlap(piece.box, cBox)) return [piece];
+      const [outer, ...holes] = piece.rings;
+      if (ringStrictlyInside(outer, cutter)) return [];
+      if (ringStrictlyInside(cutter, outer)) {
+        const kept = [];
+        let crossesHole = false;
+        for (const h of holes) {
+          const hCCW = h.slice().reverse();
+          if (ringStrictlyInside(cutter, hCCW)) return [piece];
+          if (ringStrictlyInside(hCCW, cutter)) continue;
+          if (ringsTouch(cutter, hCCW)) { crossesHole = true; break; }
+          kept.push(h);
+        }
+        if (!crossesHole) return [{rings: [outer, ...kept, cutter.slice().reverse()], box: piece.box}];
+      }
+      if (depth > 8) return [piece];
+      const parts = isConvexCCW(cutter) ? [cutter] : triangulateCCW(cutter);
+      let rings = [outer];
+      for (const cvx of parts) {
+        const next = [];
+        for (const r of rings) next.push(...subtractConvexFromRing(r, cvx));
+        rings = next;
+        if (!rings.length || rings.length > 2048) break;
+      }
+      let out = rings.map(r => ({rings: [r], box: ringBox(r)}));
+      for (const h of holes) {
+        const hCCW = h.slice().reverse(), hBox = ringBox(hCCW), next = [];
+        for (const p of out) next.push(...subtractRingFromPiece(p, hCCW, hBox, depth + 1));
+        out = next;
+        if (!out.length || out.length > 2048) break;
+      }
+      return out;
+    }
+    // Flatten a macro group by compositing exposure-on and exposure-off primitives into hole-punched
+    // polygons carrying s.dark, so %LPC*% flashes never paint phantom dark ink and holes stay transparent.
+    function flattenGroup(s) {
+      let pieces = [];
+      for (const p of s.shapes) {
+        let rings;
+        if (p.k === "circle") {
+          if (!(p.r > 0)) continue;
+          rings = [circlePoly(p.x, p.y, p.r, CHORD)];
+        } else if (p.k === "poly" && p.rings?.length) {
+          const norm = p.rings.map((r, idx) => (idx === 0 ? ringArea2(r) < 0 : ringArea2(r) > 0) ? r.slice().reverse() : r);
+          if (!(Math.abs(ringArea2(norm[0])) > 1e-11)) continue;
+          rings = [norm[0], ...norm.slice(1).filter(r => Math.abs(ringArea2(r)) > 1e-11)];
+        } else continue;
+        if (p.dark) {
+          pieces.push({rings, box: ringBox(rings[0])});
+        } else if (pieces.length) {
+          const cutter = rings[0], cBox = ringBox(cutter), next = [];
+          for (const piece of pieces) next.push(...subtractRingFromPiece(piece, cutter, cBox));
+          pieces = next;
+        }
+      }
+      const meta = {...(s.apCode ? {apCode: s.apCode} : {}), ...(s.attrs ? {attrs: s.attrs} : {})};
+      return pieces.map(p => ({k: "poly", rings: p.rings, dark: s.dark, ...meta}));
+    }
     function flatShape(s) {
       if (s.k === "arc") return arcChords(s);
-      if (s.k === "group") return s.shapes.map(p => ({...p, dark: p.dark ? s.dark : !s.dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(s.attrs ? {attrs: s.attrs} : {})}));
+      if (s.k === "group") return flattenGroup(s);
       return [s];
     }
     // The shape list in the kinds a capsule, circle and polygon renderer draws (the GPU CAM canvas),
@@ -132,10 +280,21 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (!m) throw Error("macro expression: unexpected '" + (peek() ?? "end") + "' in " + src);
         i += m[0].length; return +m[1];
       }
-      function product() { let v = atom(); while (peek() === "x" || peek() === "X" || peek() === "/") { const op = s[i++]; const w = atom(); v = op === "/" ? v / w : v * w; } return v; }
+      function product() {
+        let v = atom();
+        while (peek() === "x" || peek() === "X" || peek() === "/") {
+          const op = s[i++], w = atom();
+          if (op === "/") {
+            if (w === 0) throw Error("macro expression: division by zero in " + src);
+            v /= w;
+          } else v *= w;
+        }
+        return v;
+      }
       function sum() { let v = product(); while (peek() === "+" || peek() === "-") { const op = s[i++]; const w = product(); v = op === "+" ? v + w : v - w; } return v; }
       const v = sum();
       if (i !== s.length) throw Error("macro expression: trailing text in " + src);
+      if (!Number.isFinite(v)) throw Error("macro expression: non-finite result in " + src);
       return v;
     }
 
@@ -245,7 +404,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     function parseGerber(text, options = {}) {
       const chord = options.chord ?? 0.0005;
       const warnings = [], attributes = {file: {}, apertureFunctions: {}};
-      const apertures = new Map(), macros = new Map(), warned = new Set();
+      const apertures = new Map(), invalidApertures = new Set(), macros = new Map(), warned = new Set();
       // Reports a defect once, however many flashes of the same aperture repeat it.
       const report = (key, message) => { if (!warned.has(key)) { warned.add(key); warnings.push(message); } };
       // File-wide interpreter state; the graphics state of the file and of each %AB block is a context.
@@ -257,7 +416,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         blockCode,
         shapes: [], flashes: [], draws: [], regions: [],
         srStack: [],
-        cur: [0, 0], ap: null, interp: "G01", quadrant: "G75",
+        cur: [0, 0], ap: null, apInvalid: false, lastD: 1, interp: "G01", quadrant: "G75",
         incremental: st.fmt?.mode === "I",
         region: false, contour: null, contours: [], dark: true,
         lm: "N", lr: 0, ls: 1,
@@ -282,10 +441,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (str == null) return null;
         if (!st.fmt) { warnings.push("coordinate before %FS; assuming 2:6 leading-zero omission"); st.fmt = {zeros: "L", mode: "A", x: [2, 6], y: [2, 6]}; }
         if (!st.toMM) { warnings.push("coordinate before %MO; assuming mm"); setUnits("mm"); }
-        if (str.includes(".")) return +str * st.toMM;
-        const [ip, dp] = st.fmt[axis], neg = str.startsWith("-"), digits = str.replace(/^[+-]/, "");
-        const v = st.fmt.zeros === "T" ? +(digits.padEnd(ip + dp, "0")) / 10 ** dp : +digits / 10 ** dp;
-        return (neg ? -v : v) * st.toMM;
+        let out;
+        if (str.includes(".")) out = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(str) ? +str * st.toMM : NaN;
+        else {
+          const [ip, dp] = st.fmt[axis], neg = str.startsWith("-"), digits = str.replace(/^[+-]/, "");
+          if (!/^\d+$/.test(digits)) return NaN;
+          const v = st.fmt.zeros === "T" ? +(digits.padEnd(ip + dp, "0")) / 10 ** dp : +digits / 10 ** dp;
+          out = (neg ? -v : v) * st.toMM;
+        }
+        return Number.isFinite(out) ? out : NaN;
       }
 
       // A regular polygon has 3 to 12 vertices (Gerber 2024.05, 4.4.5 and 4.5.1.6); other counts are
@@ -297,22 +461,26 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         report("P" + value, "polygon with " + value + " vertices drawn with " + clamped);
         return clamped;
       }
-      // Aperture macro primitives (Gerber 2024.05, 4.5.1): code -> (modifiers, place, exposure, scale) -> shapes.
+      // Aperture macro primitives (Gerber 2024.05, 4.5.1): code -> (modifiers, place, exposure, scale, unitScale, aperture) -> shapes.
       const PRIMITIVES = {
-        1(v, T, exp, ls) {
+        1(v, T, exp, ls, unitScale) {
+          if (v.length < 4 || !(v[1] >= 0)) throw Error("invalid circle diameter " + v[1]);
           const c = T([v[2], v[3]], v[4] || 0);
-          return [{k: "circle", x: c[0], y: c[1], r: v[1] * st.toMM / 2 * ls, dark: exp}];
+          return [{k: "circle", x: c[0], y: c[1], r: v[1] * unitScale / 2 * ls, dark: exp}];
         },
         2(v, T, exp) {
-          const [, w, xs, ys, xe, ye, r] = v, dx = xe - xs, dy = ye - ys, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
+          if (v.length < 6 || !(v[1] >= 0)) throw Error("invalid vector line width " + v[1]);
+          const [, w, xs, ys, xe, ye, r = 0] = v, dx = xe - xs, dy = ye - ys, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
           return [{k: "poly", rings: [[T([xs + nx, ys + ny], r), T([xe + nx, ye + ny], r), T([xe - nx, ye - ny], r), T([xs - nx, ys - ny], r)]], dark: exp}];
         },
         21(v, T, exp) {
-          const [, w, h, cx, cy, r] = v;
+          if (v.length < 5 || !(v[1] >= 0 && v[2] >= 0)) throw Error("invalid rectangle dimensions");
+          const [, w, h, cx, cy, r = 0] = v;
           return [{k: "poly", rings: [[T([cx - w / 2, cy - h / 2], r), T([cx + w / 2, cy - h / 2], r), T([cx + w / 2, cy + h / 2], r), T([cx - w / 2, cy + h / 2], r)]], dark: exp}];
         },
         22(v, T, exp) {
-          const [, w, h, lx, ly, r] = v;
+          if (v.length < 5 || !(v[1] >= 0 && v[2] >= 0)) throw Error("invalid rectangle dimensions");
+          const [, w, h, lx, ly, r = 0] = v;
           return [{k: "poly", rings: [[T([lx, ly], r), T([lx + w, ly], r), T([lx + w, ly + h], r), T([lx, ly + h], r)]], dark: exp}];
         },
         4(v, T, exp) {
@@ -322,23 +490,39 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           return [{k: "poly", rings: [ring.slice(0, -1)], dark: exp}];
         },
         5(v, T, exp) {
+          if (v.length < 5 || !(v[4] >= 0)) throw Error("invalid polygon diameter " + v[4]);
           const n = polygonVertices(v[1]), ring = [];
           for (let k = 0; k < n; k++) { const ang = 2 * Math.PI * k / n; ring.push(T([v[2] + v[4] / 2 * Math.cos(ang), v[3] + v[4] / 2 * Math.sin(ang)], v[5] || 0)); }
           return [{k: "poly", rings: [ring], dark: exp}];
         },
-        6(v, T, exp, ls) {
+        6(v, T, exp, ls, unitScale, ap) {
+          if (v.length < 8 || !(v[2] >= 0 && v[3] >= 0 && v[4] >= 0 && v[5] >= 0 && v[6] >= 0 && v[7] >= 0))
+            throw Error("invalid moire parameters");
           const [cx, cy, od, rw, gap, maxRings, ct, cl, r = 0] = v, out = [];
           // No ring past the centre: a ring step of zero would otherwise repeat the first ring forever.
-          const cnt = Math.min(Math.max(0, Math.floor(maxRings || 0)), rw + gap > 0 ? Math.ceil(od / 2 / (rw + gap)) : 1);
+          const rawCnt = Math.min(Math.max(0, Math.floor(maxRings || 0)), rw + gap > 0 ? Math.ceil(od / 2 / (rw + gap)) : 1);
+          const cnt = Math.min(rawCnt, MAX_MOIRE_RINGS);
+          if (rawCnt > MAX_MOIRE_RINGS)
+            report(ap.code + ":6", "aperture D" + ap.code + " (" + ap.name + "): moire ring count " + rawCnt + " clamped to " + MAX_MOIRE_RINGS);
+          let verts = 0;
           for (let k = 0; k < cnt; k++) {
             const ro = od / 2 - k * (rw + gap), ri = ro - rw;
             if (ro <= 0) break;
             if (ri <= 0) {
               const c = T([cx, cy], r);
-              out.push({k: "circle", x: c[0], y: c[1], r: ro * st.toMM * ls, dark: exp});
+              out.push({k: "circle", x: c[0], y: c[1], r: ro * unitScale * ls, dark: exp});
               break;
             }
-            const steps = Math.max(24, arcSteps(ro * st.toMM, 2 * Math.PI, chord));
+            const maxRingSteps = Math.floor(MAX_MOIRE_VERTS / 4);
+            const rawSteps = Math.max(24, arcSteps(ro * unitScale, 2 * Math.PI, chord));
+            const steps = Math.min(rawSteps, maxRingSteps);
+            if (rawSteps > maxRingSteps)
+              report(ap.code + ":6s", "aperture D" + ap.code + " (" + ap.name + "): moire ring steps " + rawSteps + " clamped to " + maxRingSteps);
+            if (verts + 2 * steps > MAX_MOIRE_VERTS) {
+              report(ap.code + ":6v", "aperture D" + ap.code + " (" + ap.name + "): moire exceeded vertex budget; truncated at " + k + " rings");
+              break;
+            }
+            verts += 2 * steps;
             const outer = [], inner = [];
             for (let j = 0; j < steps; j++) { const ang = 2 * Math.PI * j / steps; outer.push(T([cx + ro * Math.cos(ang), cy + ro * Math.sin(ang)], r)); }
             for (let j = steps - 1; j >= 0; j--) { const ang = 2 * Math.PI * j / steps; inner.push(T([cx + ri * Math.cos(ang), cy + ri * Math.sin(ang)], r)); }
@@ -351,13 +535,16 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           }
           return out;
         },
-        7(v, T, exp, ls) {
-          const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2, out = [];
+        7(v, T, exp, ls, unitScale) {
+          if (v.length < 5 || !(v[2] > 0 && v[3] >= 0 && v[4] >= 0 && v[2] > v[3]))
+            throw Error("invalid thermal parameters");
+          const [cx, cy, od, id, gap, r = 0] = v, ro = od / 2, ri = id / 2, g = gap / 2, out = [];
+          if (g * Math.SQRT2 >= ro) return out;
           // Each quadrant is the annulus outside the gap's cross. When the gap's corner lies outside
           // the inner circle (g√2 ≥ ri) the inner edge is that corner, not an arc.
           const corner = g * Math.SQRT2 >= ri;
           const ao = Math.asin(Math.min(1, g / ro)), ai = corner ? 0 : Math.asin(g / ri);
-          const no = arcSteps(ro * st.toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = corner ? 0 : arcSteps(ri * st.toMM * ls, Math.PI / 2 - 2 * ai, chord);
+          const no = arcSteps(ro * unitScale * ls, Math.PI / 2 - 2 * ao, chord), ni = corner ? 0 : arcSteps(ri * unitScale * ls, Math.PI / 2 - 2 * ai, chord);
           for (let q = 0; q < 4; q++) {
             const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
             for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
@@ -370,8 +557,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       };
       PRIMITIVES[20] = PRIMITIVES[2];
 
+      const apertureUnit = a => a.toMM ?? (st.toMM || 1);
       function apertureShapes(a, at, isDark, lm, lr, ls, attrs) {
-        const [x, y] = at, p = a.params.map(v => v * st.toMM), out = [];
+        const [x, y] = at, unitScale = apertureUnit(a), p = a.params.map(v => v * unitScale), out = [];
         const hasXf = lm !== "N" || lr !== 0 || ls !== 1;
         const Tloc = q => hasXf ? transformPt(q, x, y, lm, lr, ls) : [x + q[0], y + q[1]];
         const pushShape = sh => {
@@ -408,14 +596,14 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         } else if (a.type === "P") {
           const R = p[0] / 2, n = polygonVertices(a.params[1]), r0 = a.params[2] || 0, ring = [];
           for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
-          if (!holed(() => ring, (a.params[3] || 0) * st.toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
+          if (!holed(() => ring, (a.params[3] || 0) * unitScale, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
         } else if (a.type === "M") {
           // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
           // such primitive the flash is one group whose primitives keep their exposure as `dark`.
           const vars = [0, ...a.params], parts = [];
           const T = (q, r) => {
             const t = rot(q, r);
-            return Tloc([t[0] * st.toMM, t[1] * st.toMM]);
+            return Tloc([t[0] * unitScale, t[1] * unitScale]);
           };
           for (const prim of a.macro || []) {
             // A malformed primitive is left out of the flash; the rest of the file still reads.
@@ -426,9 +614,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
               // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
               const exp = code === 6 || code === 7 || v[0] !== 0;
               const make = PRIMITIVES[code];
-              if (make) parts.push(...make(v, T, exp, ls));
+              if (make) parts.push(...make(v, T, exp, ls, unitScale, a));
               else warnings.push("macro primitive " + code + " is not supported");
             } catch (e) {
+              if (prim.assign) vars[prim.assign] = NaN;
               report(a.code + ":" + (prim.code ?? "$" + prim.assign), "aperture D" + a.code + " (" + a.name + "): " +
                 (e instanceof RangeError ? "macro expression is too deeply nested" : e.message) + "; that primitive is not drawn");
             }
@@ -448,14 +637,14 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       // The swept outline depends only on the aperture and the object transformation.
       const sweeps = new WeakMap();
       function sweepOf(a, c) {
-        const key = c.lm + " " + c.lr + " " + c.ls;
+        const key = c.lm + " " + c.lr + " " + c.ls + " " + apertureUnit(a);
         let byXf = sweeps.get(a);
         if (!byXf) sweeps.set(a, byXf = new Map());
         if (!byXf.has(key)) byXf.set(key, sweepShape(a, c));
         return byXf.get(key);
       }
       function sweepShape(a, c) {
-        const p = a.params.map(v => v * st.toMM);
+        const p = a.params.map(v => v * apertureUnit(a));
         const hasXf = c.lm !== "N" || c.lr !== 0 || c.ls !== 1;
         const T = q => hasXf ? transformPt(q, 0, 0, c.lm, c.lr, c.ls) : q;
         if (a.type === "C") return {r: p[0] / 2 * c.ls};
@@ -468,7 +657,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         warnings.push("drawing with a non-circular, non-rectangular aperture: swept as its bounding circle");
         return {r: Math.max(p[0] || 0, p[1] || 0) / 2 * c.ls};
       }
-      const sweepWidth = (a, c) => (a.type === "C" ? a.params[0] * st.toMM : Math.min(a.params[0] || 0, a.params[1] ?? a.params[0] ?? 0) * st.toMM) * (c?.ls ?? 1);
+      const sweepWidth = (a, c) => (a.type === "C" ? a.params[0] : Math.min(a.params[0] || 0, a.params[1] ?? a.params[0] ?? 0)) * apertureUnit(a) * (c?.ls ?? 1);
       function segment(a, b, c) {
         if (!c.ap) { warnings.push("draw without an aperture"); return; }
         const s = sweepOf(c.ap, c);
@@ -543,8 +732,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
             if (!t || t.startsWith("0 ") || t === "0") continue;
             const asg = /^\$(\d+)=(.*)$/.exec(t);
             if (asg) { prims.push({assign: +asg[1], expr: asg[2]}); continue; }
-            const parts = t.split(",");
-            prims.push({code: +parts[0], args: parts.slice(1)});
+            const parts = t.split(","), rawCode = parts[0].trim();
+            const code = /^\d+$/.test(rawCode) ? +rawCode : NaN;
+            if (!Number.isInteger(code)) {
+              warnings.push("aperture macro " + head.slice(2) + " has invalid primitive code " + rawCode);
+              continue;
+            }
+            prims.push({code, args: parts.slice(1)});
           }
           macros.set(head.slice(2), prims);
           return true;
@@ -559,12 +753,22 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         [h => h.startsWith("AD"), head => {
           const m = /^ADD(\d+)([^,]+)(?:,(.*))?$/.exec(head);
           if (!m) { warnings.push("bad AD " + head); return; }
-          const name = m[2], params = m[3] ? m[3].split("X").map(Number) : [];
+          const code = +m[1], name = m[2];
+          const params = m[3] ? m[3].split("X").map(s => s === "" ? NaN : Number(s)) : [];
           const std = /^[CROP]$/.test(name), need = name === "C" ? 1 : 2;
+          const holeIdx = name === "C" ? 1 : name === "P" ? 3 : 2;
           // C, R, O and P need their sizes (Gerber 2024.05, 4.4): without them nothing can be drawn.
-          if (std && !(params.length >= need && params.slice(0, need).every(v => Number.isFinite(v) && v >= 0)))
+          const badStd = std && !(params.length >= need && params.every(Number.isFinite) &&
+            params.slice(0, need).every(v => v >= 0) && (params.length <= holeIdx || params[holeIdx] >= 0));
+          const badMacro = !std && !params.every(Number.isFinite);
+          if (badStd || badMacro) {
             warnings.push("aperture D" + m[1] + " " + name + " has invalid sizes " + (m[3] ?? "(none)"));
-          apertures.set(+m[1], {code: +m[1], type: std ? name : "M", name, params, macro: std ? null : macros.get(name), fn: st.apFn, attrs: Object.keys(apAttrs).length ? {...apAttrs} : null});
+            apertures.delete(code);
+            invalidApertures.add(code);
+            return;
+          }
+          invalidApertures.delete(code);
+          apertures.set(code, {code, type: std ? name : "M", name, params, toMM: st.toMM, macro: std ? null : macros.get(name), fn: st.apFn, attrs: Object.keys(apAttrs).length ? {...apAttrs} : null});
           if (!std && !macros.has(name)) warnings.push("aperture macro " + name + " is not defined");
         }],
         [h => h.startsWith("AB"), (head, c) => {
@@ -573,7 +777,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
               flushAllSR(c);
               if (c.region) warnings.push("aperture block ended inside a region");
               ctxStack.pop();
-              apertures.set(c.blockCode, {code: c.blockCode, type: "B", name: "AB" + c.blockCode, params: [], block: c, fn: st.apFn});
+              invalidApertures.delete(c.blockCode);
+              apertures.set(c.blockCode, {code: c.blockCode, type: "B", name: "AB" + c.blockCode, params: [], toMM: st.toMM, block: c, fn: st.apFn});
             } else warnings.push("unexpected %AB*% outside aperture block");
             return;
           }
@@ -583,14 +788,21 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }],
         [h => h.startsWith("LP"), (head, c) => { c.dark = head[2] !== "C"; }],
         [h => h === "LMN" || h === "LMX" || h === "LMY" || h === "LMXY", (head, c) => { c.lm = head.slice(2); }],
-        [h => /^LR[+-]?[\d.]+$/.test(h), (head, c) => { c.lr = +head.slice(2); }],
+        [h => /^LR[+-]?(?:\d+\.?\d*|\.\d+)$/.test(h), (head, c) => { const v = +head.slice(2); if (Number.isFinite(v)) c.lr = v; else warnings.push("bad LR " + head); }],
         [h => /^LS[\d.]+$/.test(h), (head, c) => { const v = +head.slice(2); if (v > 0 && Number.isFinite(v)) c.ls = v; else warnings.push("bad LS " + head); }],
         [h => h.startsWith("SR"), (head, c) => {
-          const m = /^SR(?:X(\d+)Y(\d+)I([\d.+-]+)J([\d.+-]+))?$/.exec(head);
-          if (!m || !m[1]) endSR(c);
-          else if (+m[1] < 1 || +m[2] < 1) warnings.push("bad SR repeat " + head);
-          else if (+m[1] === 1 && +m[2] === 1) endSR(c);
-          else c.srStack.push({x: +m[1], y: +m[2], i: +m[3] * (st.toMM || 1), j: +m[4] * (st.toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
+          if (head === "SR") { endSR(c); return; }
+          const m = /^SRX(\d+)Y(\d+)(?:I([+-]?(?:\d+\.?\d*|\.\d+)))?(?:J([+-]?(?:\d+\.?\d*|\.\d+)))?$/.exec(head);
+          if (!m) { warnings.push("bad SR " + head); return; }
+          const rx = +m[1], ry = +m[2], si = m[3] != null ? +m[3] : 0, sj = m[4] != null ? +m[4] : 0;
+          if (!(rx >= 1 && ry >= 1 && Number.isFinite(si) && Number.isFinite(sj) && (rx === 1 || m[3] != null) && (ry === 1 || m[4] != null))) {
+            warnings.push("bad SR repeat " + head);
+            return;
+          }
+          // Per Gerber 2024.05 4.10.2, %SR blocks never nest: a new %SR closes the previous one first.
+          endSR(c);
+          if (rx === 1 && ry === 1) return;
+          c.srStack.push({x: rx, y: ry, i: si * (st.toMM || 1), j: sj * (st.toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
         }],
         [h => h.startsWith("TF"), head => { const [k, ...v] = head.slice(2).split(","); attributes.file[k] = v.join(","); }],
         [h => h.startsWith("TA"), head => {
@@ -617,8 +829,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           syncObjAttrs();
         }],
         [h => /^(IP|MI|OF|SF|IR|AS|IN|LN)/.test(h), head => {
-          if (!/^(IN|LN)/.test(head) && !/^(IPPOS|MIA0B0|OFA0B0|SFA1B1|IR0|ASAXBY)$/.test(head))
-            warnings.push("deprecated image command " + head + " is ignored");
+          if (!isIdentityImageCmd(head)) warnings.push("deprecated image command " + head + " is ignored");
         }],
         [h => /^L[MRS]/.test(h), head => warnings.push("bad object transformation " + head)],
         [() => true, head => warnings.push("unknown extended command " + head.slice(0, 12))]
@@ -661,6 +872,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           else { c.arcRegionCount++; c.contour.push(...arcTo(to, ij, c).points); }
           return;
         }
+        if (c.apInvalid) return;
         c.drawCount++;
         const attrs = st.objAttrs;
         if (c.interp === "G01") {
@@ -684,6 +896,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       // D03: flash the current aperture; a block aperture also records its flashes, draws and regions.
       function flash(to, c) {
+        if (c.apInvalid) return;
         if (!c.ap) { warnings.push("flash without an aperture"); return; }
         if (c.ap.type === "B" && c.shapes.length + c.ap.block.shapes.length > MAX_OBJECTS) {
           report("B" + c.ap.code, "block aperture D" + c.ap.code + " flashed too often to expand; later flashes are not drawn");
@@ -691,6 +904,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         const attrs = st.objAttrs;
         const s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
+        if (c.shapes.length + s.length > MAX_OBJECTS) {
+          report("O" + c.ap.code, "aperture D" + c.ap.code + " exceeded maximum object count; later flashes are not drawn");
+          return;
+        }
         c.shapes.push(...s);
         c.flashCount++;
         c.flashes.push({x: to[0], y: to[1], ap: c.ap, shapes: s, dark: c.dark, fn: c.ap.fn, ...(attrs ? {attrs} : {})});
@@ -718,13 +935,25 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         while ((g = /^G(\d+)/.exec(w))) { gCode(+g[1], c); w = w.slice(g[0].length); }
         if (!w) return;
         const dm = /^D(\d+)$/.exec(w);
-        if (dm && +dm[1] >= 10) { c.ap = apertures.get(+dm[1]) || null; if (!c.ap) warnings.push("D" + dm[1] + " selected but not defined"); return; }
+        if (dm && +dm[1] >= 10) {
+          const code = +dm[1];
+          c.ap = apertures.get(code) || null;
+          c.apInvalid = !c.ap && invalidApertures.has(code);
+          if (!c.ap && !c.apInvalid) warnings.push("D" + dm[1] + " selected but not defined");
+          return;
+        }
         const m = /^(?:X([+-]?[\d.]+))?(?:Y([+-]?[\d.]+))?(?:I([+-]?[\d.]+))?(?:J([+-]?[\d.]+))?(?:D0*([123]))?$/.exec(w);
         if (!m) { warnings.push("unparsed block " + w.slice(0, 20)); return; }
         const dx = m[1] != null ? coord(m[1], "x") : null, dy = m[2] != null ? coord(m[2], "y") : null;
+        const ix = m[3] != null ? coord(m[3], "x") : 0, iy = m[4] != null ? coord(m[4], "y") : 0;
+        if ((dx != null && !Number.isFinite(dx)) || (dy != null && !Number.isFinite(dy)) || !Number.isFinite(ix) || !Number.isFinite(iy)) {
+          warnings.push("invalid coordinate in " + w.slice(0, 20));
+          return;
+        }
         const to = c.incremental ? [c.cur[0] + (dx ?? 0), c.cur[1] + (dy ?? 0)] : [dx ?? c.cur[0], dy ?? c.cur[1]];
-        const ij = [m[3] != null ? coord(m[3], "x") : 0, m[4] != null ? coord(m[4], "y") : 0];
-        const d = m[5] ? +m[5] : (m[1] != null || m[2] != null ? 1 : 0);
+        const ij = [ix, iy];
+        if (m[5]) c.lastD = +m[5];
+        const d = m[5] ? +m[5] : (m[1] != null || m[2] != null ? c.lastD : 0);
         if (d === 2 && c.region) { closeRegion(c); c.contour = [to.slice()]; }
         if (d === 1) interpolate(to, ij, c);
         if (d) c.cur = to;
@@ -1308,11 +1537,16 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // Layer mapping from a file name (Altium / Protel extensions, Altium GerberX2, KiCad names) or X2 file function.
     const EXT_LAYERS = {GTL: "Copper,Top", GBL: "Copper,Bot", GTO: "Legend,Top", GBO: "Legend,Bot", GTS: "Soldermask,Top", GBS: "Soldermask,Bot",
       GTP: "Paste,Top", GBP: "Paste,Bot", GKO: "Profile", GM1: "Profile", GML: "Profile", GD1: "Drillmap"};
+    const INNER_NAME_RE = /(?:^|[_.-])(?:In(\d+)[_.-]?Cu|Copper[_.-]?Inner[_.-]?L(\d+)|Inner[_.-]?(\d+))(?:[_.-]|\.)/i;
     function layerOf(name, parsed) {
-      const ext = (/\.([A-Za-z0-9]+)$/.exec(name || "")?.[1] || "").toUpperCase();
+      const base = String(name || "").split(/[\\/]/).pop();
+      const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
       if (EXT_LAYERS[ext]) return EXT_LAYERS[ext];
-      if (/^G\d+$/.test(ext)) return "Copper,Inner" + ext.slice(1);
-      if (/^GP(\d+)$/.test(ext)) return "Copper,Inner" + ext.slice(2);
+      if (/^GP(\d+)$/.test(ext)) return "Copper,Plane" + ext.slice(2);
+      if (/^G\d+$/.test(ext)) {
+        const mInr = INNER_NAME_RE.exec(base);
+        return "Copper,Inner" + (mInr ? (mInr[1] || mInr[2] || mInr[3]) : ext.slice(1));
+      }
       if (/^GD\d+$/.test(ext)) return "Drillmap";
       if (/^GM\d+$/.test(ext)) return "Mechanical" + ext.slice(2);
       const ff = parsed?.attributes?.file?.[".FileFunction"];
@@ -1333,7 +1567,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // The film of each side for the X2 file functions that name one. No board layer holds a component file.
     const SIDED = {Soldermask: ["Top mask", "Bottom mask"], Legend: ["Silk", "Bottom silk"], Paste: ["Top paste", "Bottom paste"], Component: ["Top components", "Bottom components"]};
     function classifyLayer(name, parsed, kind) {
-      const base = String(name || "").split("/").pop();
+      const base = String(name || "").split(/[\\/]/).pop();
       const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
       const negPlaneExt = /^GP\d+$/.test(ext);
       const ff = parsed?.attributes?.file?.[".FileFunction"];
@@ -1356,14 +1590,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       const l = layerOf(base, parsed);
       if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
+      if (/^Copper,Plane(\d+)$/.test(l)) return {layer: l, pcbLayer: "Plane " + l.slice(12), group: "Copper", polarity: filePol || "Negative"};
       if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
       if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: mechanical(l.slice(10)), group: "Mechanical", polarity: filePol || "Positive"};
       // KiCad / Altium GerberX2 / generic filename heuristics when FileFunction isn't standard
       if (/F[_.-]?Cu|Copper_Signal_Top|Top[_.-]?Copper/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
       if (/B[_.-]?Cu|Copper_Signal_Bot|Bottom[_.-]?Copper/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: filePol || "Positive"};
-      const mInr = /(?:^|[_.-])(?:In(\d+)[_.-]?Cu|Inner[_.-]?(\d+))(?:[_.-]|\.)/i.exec(base);
+      const mInr = INNER_NAME_RE.exec(base);
       if (mInr) {
-        const num = mInr[1] || mInr[2];
+        const num = mInr[1] || mInr[2] || mInr[3];
         return {layer: "Copper,Inner" + num, pcbLayer: "Inner " + num, group: "Copper", polarity: filePol || "Positive"};
       }
       if (/F[_.-]?Silk|Legend_Top|Top[_.-]?Silk/i.test(base)) return {layer: "Legend,Top", pcbLayer: "Silk", group: "Legend", polarity: filePol || "Positive"};
@@ -1437,11 +1672,37 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         regions: {ref: rr.length, out: ro.length, refToOut: one(rr, ro), outToRef: one(ro, rr)}};
     }
 
+    function isNegativeCopperFilm(parsed, explicit) {
+      if (typeof explicit === "boolean") return explicit;
+      if (parsed?.attributes?.file?.[".FilePolarity"] !== "Negative") return false;
+      const ff = parsed?.attributes?.file?.[".FileFunction"] || "";
+      return !/^Soldermask(?:,|$)/i.test(ff);
+    }
+    function domainShapesFor(options, boxes) {
+      if (options.profile) return Array.isArray(options.profile) ? options.profile : [options.profile];
+      let b = options.bounds || null;
+      if (!b) for (const q of boxes) if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q.slice();
+      if (!b) return null;
+      return [{k: "poly", rings: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]], dark: true}];
+    }
+    function invertFilm(img, g, domainShapes) {
+      const bound = rasterize(domainShapes, g);
+      for (let k = 0; k < img.length; k++) img[k] = bound[k] ? (img[k] ? 0 : 1) : 0;
+    }
     function compareLayer(refText, outText, options = {}) {
       const s = options.pixel ?? .005;
       const ref = typeof refText === "string" ? parseGerber(refText) : refText, out = typeof outText === "string" ? parseGerber(outText) : outText;
-      const g = options.grid || gridFor([ref.bbox, out.bbox, options.box], s, .2, options.phase || 0);
+      const refNeg = isNegativeCopperFilm(ref, options.refNegative), outNeg = isNegativeCopperFilm(out, options.outNegative);
+      const boxes = [ref.bbox || ref.contentBox, out.bbox || out.contentBox, options.box, options.bounds];
+      const g = options.grid || gridFor(boxes, s, .2, options.phase || 0);
       const a = rasterize(ref.shapes, g), b = rasterize(out.shapes, g);
+      if (refNeg || outNeg) {
+        const domain = domainShapesFor(options, boxes);
+        if (domain) {
+          if (refNeg) invertFilm(a, g, domain);
+          if (outNeg) invertFilm(b, g, domain);
+        }
+      }
       const mask = options.mask ? rasterize(options.mask, g) : null;
       const masked = mask ? compareImages(a, b, g, mask, {keepDiff: options.keepDiff}) : null;
       const raw = compareImages(a, b, g, null, {distance: !masked || !!options.rawDistance, keepDiff: options.keepDiff});
@@ -1452,9 +1713,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 
     // -----------------------------------------------------------------------
     // Unified file detection, parsing, hit-inspection, archive loading, and worker offload.
-    const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
-    const GERBER_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+)$/i;
-    const CAM_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
+    const CAM_ACCEPT = ".gbr,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
+    const GERBER_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+)$/i;
+    const CAM_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
     const CAM_DOC_IGNORE_RE = /(?:^|[\s._-])(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)(?:[\s._-]|\.txt$|$)/i;
     const EXCELLON_M48_RE = /^\s*M48\s*$/m;
     const EXCELLON_UNIT_RE = /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?(?:,\d+\.\d+)?\s*(?:;.*)?$/m;
@@ -1468,7 +1729,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(name);
     }
     function isCamFilename(name) {
-      const base = String(name || "").split("/").pop();
+      const base = String(name || "").split(/[\\/]/).pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
       if (CAM_EXT_RE.test(base)) return true;
       if (CAM_DOC_IGNORE_RE.test(base)) return false;
@@ -1627,7 +1888,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     function isCamContent(name, content) {
       if (isCamFilename(name)) return true;
-      const base = String(name || "").split("/").pop();
+      const base = String(name || "").split(/[\\/]/).pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
       if (!/\.txt$/i.test(base)) return false;
       if (CAM_DOC_IGNORE_RE.test(base)) return false;
@@ -1653,12 +1914,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
 
     // Compares two files of one kind, each given as its text or parsed.
-    function compareFiles(ref, out, {kind, pixel}) {
+    function compareFiles(ref, out, options = {}) {
+      const {kind, pixel, refNegative, outNegative, bounds, profile, box} = options;
       if (kind === "excellon") {
         const holes = file => typeof file === "string" ? parseExcellon(file) : file;
         return {kind, drills: compareDrills(holes(ref), holes(out))};
       }
-      const {ref: refFile, out: outFile, ...result} = compareLayer(ref, out, {pixel, keepDiff: true});
+      const {ref: refFile, out: outFile, ...result} = compareLayer(ref, out, {pixel, keepDiff: true, refNegative, outNegative, bounds, profile, box});
       return {kind, ...result};
     }
 

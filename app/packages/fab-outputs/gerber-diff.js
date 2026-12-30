@@ -48,6 +48,8 @@ globalThis.WaffleGerberDiff = (() => {
       (x, y) => x.layer && x.layer === y.layer,
       (x, y) => normName(x.name) === normName(y.name),
       (x, y) => x.group && x.group === y.group && normBase(x.name) === normBase(y.name)
+        && !(x.pcbLayer && y.pcbLayer && x.pcbLayer !== y.pcbLayer)
+        && !(x.layer && y.layer && x.layer !== y.layer)
     ];
     for (const pred of passes) {
       for (let i = 0; i < beforeEntries.length; i++) {
@@ -402,6 +404,15 @@ globalThis.WaffleGerberDiff = (() => {
       return { bw, bh, dpr };
     }
 
+    const isNegativeCopper = entry => entry?.group === "Copper" && entry?.polarity === "Negative";
+
+    function negativeBoundsFor(pair) {
+      const profile = state.beforeEntries.find(e => e?.group === "Profile" && U().entryBox(e))
+        || state.afterEntries.find(e => e?.group === "Profile" && U().entryBox(e));
+      const boxes = [profile ? U().entryBox(profile) : null, U().entryBox(pair?.a), U().entryBox(pair?.b)].filter(Boolean);
+      return U().unionBoxes(boxes);
+    }
+
     function paintSingleCanvas(canvas, view, gpu, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -409,7 +420,11 @@ globalThis.WaffleGerberDiff = (() => {
       const bg = tokenColor("--canvas-bg", stage) || "#000000";
       const layerColor = color || colorFor(entry, 0);
       const alpha = transparent ? state.onion : 0.92;
-      const layers = entry?.shapes?.length ? [{ visible: true, shapes: parser.flatShapes(entry.shapes), color: layerColor, opacity: 1 }] : [];
+      const negative = isNegativeCopper(entry);
+      const negBounds = negative ? negativeBoundsFor(currentPair()) : null;
+      const layers = (entry?.shapes?.length || negative)
+        ? [{ visible: true, shapes: parser.flatShapes(entry?.shapes || []), color: layerColor, opacity: 1, negative, bounds: negBounds }]
+        : [];
       const gpuDrawn = !!gpu?.render?.(layers, { ...cam, dpr }, { bg, transparent, alpha });
 
       ctx.save();
@@ -423,11 +438,13 @@ globalThis.WaffleGerberDiff = (() => {
 
       const mat = view.matrix(dpr);
 
-      if (!gpuDrawn && entry?.shapes?.length) {
+      if (!gpuDrawn && (entry?.shapes?.length || negative)) {
         const viewport = parser.camViewportFor(bw, bh, mat);
-        const drawn = parser.paintLayerBuffer(offACtx, bw, bh, mat, entry.shapes, {
+        const drawn = parser.paintLayerBuffer(offACtx, bw, bh, mat, entry?.shapes || [], {
           viewport,
-          color: layerColor
+          color: layerColor,
+          negative,
+          bounds: negBounds
         });
         if (drawn) {
           ctx.globalAlpha = alpha;
@@ -454,8 +471,10 @@ globalThis.WaffleGerberDiff = (() => {
       const colorA = tokenColor("--danger", root) || "#f0706a";
       const colorB = tokenColor("--ok-ink", root) || "#9fe0b0";
       const colorMatch = tokenColor("--muted", root) || "#b9b9b9";
+      const negA = isNegativeCopper(pair?.a), negB = isNegativeCopper(pair?.b);
+      const negBounds = (negA || negB) ? negativeBoundsFor(pair) : null;
       const gpuPair = { a: { shapes: parser.flatShapes(pair?.a?.shapes) }, b: { shapes: parser.flatShapes(pair?.b?.shapes) } };
-      const gpuDrawn = !!gpu?.renderDiff?.(gpuPair, { ...cam, dpr }, {
+      const gpuDrawn = !(negA || negB) && !!gpu?.renderDiff?.(gpuPair, { ...cam, dpr }, {
         bg, colorA, colorB, colorMatch, matchAlpha: 0.28, diffAlpha: 0.95
       });
 
@@ -472,8 +491,12 @@ globalThis.WaffleGerberDiff = (() => {
 
       if (!gpuDrawn) {
         const viewport = parser.camViewportFor(bw, bh, mat);
-        const hasA = !!(pair?.a?.shapes?.length) && parser.paintLayerBuffer(offACtx, bw, bh, mat, pair.a.shapes, { viewport, monochrome: true });
-        const hasB = !!(pair?.b?.shapes?.length) && parser.paintLayerBuffer(offBCtx, bw, bh, mat, pair.b.shapes, { viewport, monochrome: true });
+        const hasA = !!(pair?.a?.shapes?.length || negA) && parser.paintLayerBuffer(offACtx, bw, bh, mat, pair?.a?.shapes || [], {
+          viewport, monochrome: true, negative: negA, bounds: negA ? negBounds : null
+        });
+        const hasB = !!(pair?.b?.shapes?.length || negB) && parser.paintLayerBuffer(offBCtx, bw, bh, mat, pair?.b?.shapes || [], {
+          viewport, monochrome: true, negative: negB, bounds: negB ? negBounds : null
+        });
 
         // Matched region (dimmed reference context)
         if (hasA && hasB) {
@@ -788,7 +811,9 @@ globalThis.WaffleGerberDiff = (() => {
         const box = pairBox(pair);
         const span = box ? Math.max(box[2] - box[0], box[3] - box[1]) : 10;
         const pixel = Math.max(0.01, Math.min(0.05, +(span / 1200).toFixed(4)));
-        pair.result = await G.WaffleGerberJobs.compare(pair.a, pair.b, { kind: pair.kind, pixel }, { signal: work.pairs.signal });
+        const refNegative = isNegativeCopper(pair.a), outNegative = isNegativeCopper(pair.b);
+        const bounds = (refNegative || outNegative) ? negativeBoundsFor(pair) : null;
+        pair.result = await G.WaffleGerberJobs.compare(pair.a, pair.b, { kind: pair.kind, pixel, refNegative, outNegative, bounds }, { signal: work.pairs.signal });
       } catch (e) {
         pair.error = e?.message || String(e);
       } finally {
