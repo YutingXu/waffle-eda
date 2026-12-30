@@ -807,6 +807,14 @@ globalThis.WaffleAgentOverlay = (() => {
     return preview;
   }
 
+  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of another proposal. */
+  function focusProposal(proposal, focused) {
+    if (preview?.proposal !== proposal) return false;
+    preview.focused = focused;
+    host?.redraw?.();
+    return true;
+  }
+
   function clearProposalPreview() {
     removePreviewBar();
     if (!preview) return;
@@ -831,7 +839,7 @@ globalThis.WaffleAgentOverlay = (() => {
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   return Object.freeze({
     attach, detach, setInspectionHalo, clearInspectionHalo, point,
-    setProposalPreview, clearProposalPreview, clearAll, state,
+    setProposalPreview, focusProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });
 })();

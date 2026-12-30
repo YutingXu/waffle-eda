@@ -21,7 +21,7 @@ const COMMANDS = {
   route_connection: p => { const d = of(p, "pcb"), net = pick(tracks(d))?.net ?? "VDD", add = [track(net), track(net), {id: A.id(), kind: "via", net, x: 3, y: 3, diameter: .6, drill: .3}];
     d.items.splice(random() < .4 ? d.items.length : 3, 0, ...add); return "Route " + net; },
   set_values: p => { const d = of(p, pick(["pcb", "schematic"])), list = d.kind === "pcb" && random() < .5 ? tracks(d) : parts(d), one = pick(list); if (one.kind === "track") one.width = .2 + random(); else if (random() < .5) one.value = "v" + Math.floor(random() * 99);
-    else { const free = ["R1", "R2", "R7", "C1", "C9"].find(ref => !parts(d).some(i => i.ref === ref)); if (free) one.ref = free; } return "Set " + (one.ref ?? one.net); },
+    else { const free = ["R1", "R2", "R7", "C1", "C9"].find(ref => !parts(d).some(i => P.designator(i) === ref)); if (free) one.ref = pick([free, free.toLowerCase(), " " + free]); } return "Set " + (one.ref ?? one.net); },
   place_part: p => { const lib = random() < .4 && {...A.clone(pick(p.library)), id: A.id(), name: "New part"}; if (lib) p.library.push(lib);
     const def = lib || random() < .5 && p.library.findLast(d => d.symbol) || pick(p.library.filter(d => d.symbol)), n = Math.floor(random() * 40); W.placePart(p, {sheet: of(p, "schematic").id, def: def.id, x: 200 + 20 * n, y: 200}); return "Place " + parts(of(p, "schematic")).at(-1).ref; },
   connect_pins: p => { const d = of(p, "schematic"), part = parts(d).at(-1), [x, y] = A.pins(part, p.library.find(l => l.id === part.def), "schematic")[0].at; W.addWire(p, {sheet: d.id, points: [[x, y], [x, y - 10]]}); W.addNetLabel(p, {sheet: d.id, x, y: y - 10, text: "N" + Math.floor(random() * 9)}); return "Connect " + part.ref; },
@@ -97,14 +97,45 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move the part", []], ["Route VDD, Widen the new track", [0]], ["Widen the track", []], ["Place a part", []], ["Wire it", [3]], ["Update the board", [3, 4]]]);
   S.tick(proposal, on, 0, false); assert.equal(ticks(), "001111", "what needs the row goes with it");
   S.tick(proposal, on, 1, true); assert.equal(ticks(), "111111", "what the row needs comes with it");
-  // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood behind.
-  board.items.splice(board.items.length - 1, 1); parts(sheet)[0].value = "mine";
+  // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood
+  // behind: that one goes to the end, and to its own place again after Undo.
+  const order = () => { const out = A.clone(live), {proposal: placed, select} = S.picked(turn, live); P.apply(out, placed, {select}); return of(out, "pcb").items.map(i => i.id); };
+  const [neighbour] = board.items.splice(-1), value = parts(sheet)[0].value;
+  parts(sheet)[0].value = "mine";
   assert.equal(S.refresh(turn, live, 1), false); assert.equal(ticks(), "111111"); assert.equal(turn.proposal, "pending");
+  assert.equal(order().filter(id => id === "new-1").length, 1);
+  board.items.push(neighbour); parts(sheet)[0].value = value;
+  assert.deepEqual(order(), of(now, "pcb").items.map(i => i.id), "the draft's order");
   // One on the same object takes only its row away, and gives the tick back with Undo.
   const track0 = tracks(board).find(i => i.id === other.id), was = track0.width; track0.width = 1.5;
-  assert.equal(S.refresh(turn, live, 2), true); assert.equal(ticks(), "110111"); assert.match(turn.unfit[2], /has changed/);
-  assert.equal(P.apply(A.clone(live), proposal, {select: [...on]}), on.size, "the rest applies");
+  assert.equal(S.refresh(turn, live, 2), true); assert.equal(ticks(), "110111"); assert.match(turn.unfit[2].text, /has changed/);
+  assert.equal(P.apply(A.clone(live), S.picked(turn, live).proposal, {select: [...on]}), on.size, "the rest applies");
   track0.width = was; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "111111"); assert.equal(turn.unfit, null);
+  // What the user has locked since is not changed: its row does not fit while the lock is there, and neither does one that needs it. What the
+  // locks let through (Waffle.locks) still goes: a text about the part, a wire on its pins, a net that the schematic renames.
+  part.locked = true; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "001111"); assert.deepEqual([turn.unfit[0].text, turn.unfit[1].short], [part.ref + " is locked.", part.ref + " is locked"]);
+  delete part.locked; S.refresh(turn, live, 3); assert.equal(ticks(), "111111");
+  const board0 = p => of(p, "pcb").items, sheet0 = p => of(p, "schematic").items, named = (list, id) => list.find(i => i.id === id);
+  const r1 = parts(sheet).find(i => i.ref === "R1"), pins = A.pins(r1, live.library.find(l => l.id === r1.def), "schematic").map(pin => String(pin.at));
+  const lead = sheet.items.find(i => i.kind === "wire" && i.points.some(at => pins.includes(String(at)))), shift = w => { w.points = w.points.map(([x, y]) => [x + 10, y]); };
+  for (const [what, tool, list, id, change, fits] of [
+    ["the value of a locked part", "set_values", board0, part.id, i => { i.value = "x"; }, true],
+    ["a turn of a locked part", "move_parts", board0, part.id, i => { i.angle = 90; }, false],
+    ["a part that an update would move", "update_board", board0, part.id, i => { i.x += 1; }, false],
+    ["a locked track that is removed", "delete_objects", board0, other.id, (i, p) => { W.deleteItems(p, {document: board.id, ids: [i.id]}); }, false],
+    ["a net that the schematic renames", "update_board", board0, other.id, i => { i.net = "NEW"; }, true],
+    ["another net for a locked track", "set_values", board0, other.id, i => { i.net = "NEW"; }, false],
+    ["a locked wire that follows its part", "move_parts", sheet0, lead.id, (i, p) => { named(sheet0(p), r1.id).x += 10; shift(i); }, true],
+    ["a locked wire on its own", "move_parts", sheet0, lead.id, shift, false]
+  ]) {
+    const open = A.clone(live), next = A.clone(live);
+    change(named(list(next), id), next);
+    const alone = {proposal: "pending", result: {proposal: S.suggestion({steps: [{id: "s", tool, title: what, needs: [], ops: P.diff(open, next)}]}, open)}};
+    named(list(open), id).locked = true; S.refresh(alone, open, 1);
+    assert.equal(alone.proposal, fits ? "pending" : "stale", what);
+  }
+  const added = {...live, documents: [...live.documents, {id: "sheet-2", kind: "schematic", name: "Two", items: []}]};
+  assert.throws(() => S.suggestion({steps: [{id: "s", tool: "any", title: "Add a sheet", needs: [], ops: P.diff(live, added)}]}, live), /cannot add or remove a whole sheet/);
   // A row goes with one that it needs; with none left the suggestion is out of date, and a proposal without steps always goes as a whole.
   board.items.splice(board.items.findIndex(i => i.id === part.id), 1); S.refresh(turn, live, 4); assert.equal(ticks(), "001111");
   const wires = {proposal: "pending", result: {proposal: {...proposal, steps: undefined}}}; S.refresh(wires, live, 4);

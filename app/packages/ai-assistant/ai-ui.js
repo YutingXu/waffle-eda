@@ -645,13 +645,13 @@ globalThis.WaffleAskUI = (() => {
     if (source) probeCitation(target, source.citation); else void U.probe({documentId: target.documentId, id: target.id, net: target.net}, {});
   }
 
-  function syncActiveProposalPreview(focusedTurn = null, focused = null) {
+  function syncActiveProposalPreview(focusedTurn = null, focused = null, told = null) {
     const active = focusedTurn || [...turns].reverse().find(t => t.proposal === "pending" && !t.ghostHidden && t.result?.proposal);
     if (!active || active.proposal !== "pending" || active.ghostHidden || !active.result?.proposal) {
       Overlay.clearProposalPreview();
       return;
     }
-    const about = View.describe(active.result.proposal, host()?.project?.(), active.enabledOps);
+    const about = told ?? View.describe(active.result.proposal, host()?.project?.(), active.enabledOps);
     Overlay.setProposalPreview(active.result.proposal, active.enabledOps, {
       focused, tone: "accent", tags: about.tags,
       bar: {
@@ -777,13 +777,14 @@ globalThis.WaffleAskUI = (() => {
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
     if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.unfit], () => View.change(turn, host()?.project?.(), changeActs));
+    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit], () => View.change(turn, host()?.project?.(), changeActs));
     if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
 
   const changeActs = {
     apply: turn => applyInlineProposal(turn), review: turn => reviewProposal(turn), preview: showPreview, covered: () => !!drawer(), again: turn => askAgain(turn), point,
-    focus: (turn, ops) => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, ops); },
+    focus: (turn, ops) => { if (turn.proposal === "pending" && !Overlay.focusProposal(turn.result.proposal, ops)) syncActiveProposalPreview(turn, ops); },
+    ticked: (turn, ops, about) => syncActiveProposalPreview(turn, ops, about),
     undone: turn => { turn.proposal = "undone"; scheduleSaveThread(); render(); focusIn(".agent-change summary"); }
   };
   // The question goes out again as it was; what is being typed stays in the field.
@@ -801,12 +802,12 @@ globalThis.WaffleAskUI = (() => {
     const h = host();
     h.putMoveBack?.();
     const owner = G.WaffleProjectSession.capture(h, {document: true, revision: true});
-    const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI");
+    const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), project = h.project();
+    const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit, live: true};
+    if (owner() && ctx.folderProject) await AI.prepareFolderProposal(ctx, turn.result.proposal);
     if (!owner()) return null;
-    const project = h.project();
     let sealing = [];
     try { sealing = G.WaffleProposal.releasesAdded(project, turn.result.proposal) ?? []; } catch { /* silent: probe */ }
-    const ctx = {project, folderProject: h.folderProject?.(), currentProject: h.project, defs: h.defs(), edit: h.edit};
     return {h, owner, AI, project, sealing, ctx};
   }
 
@@ -821,45 +822,44 @@ globalThis.WaffleAskUI = (() => {
     return {count, revision: appliedRev ?? h.revision()};
   }
 
+  const CHANGED = "The design changed. Look at the suggestion again.";
   async function applyInlineProposal(turn) {
     const h = host();
     if (!h || turn.proposal !== "pending" || turn.applying) return;
     const lockMsg = writeLockMessage();
     if (lockMsg) { h.info?.(lockMsg); return; }
     const held = mine();
-    turn.applying = true;
+    Object.assign(turn, {applying: true, refused: null});
     render();
     try {
       const prep = await prepareProposal(turn);
-      if (!prep) { turn.proposal = "stale"; syncActiveProposalPreview(); return; }
-      if (prep.sealing.length) { turn.applying = false; await reviewProposal(turn); return; }
-      if (prep.ctx.folderProject || turn.result.proposal.format2_base) {
-        await prep.AI.prepareFolderProposal(prep.ctx, turn.result.proposal);
-        if (!prep.owner()) { turn.proposal = "stale"; syncActiveProposalPreview(); return; }
-      }
-      // Where a step fell away since it was ticked, what is left is for the user to see first.
+      // Where the design changed, or a step fell away since it was ticked, what is left is for the user to see first.
       turn.applying = false;
-      if (refitProposals([turn])) { h.info?.("The design changed. Look at the suggestion again."); return; }
+      if (refitProposals([turn]) || !prep) { h.info?.(CHANGED); return; }
+      if (prep.sealing.length) { await reviewProposal(turn); return; }
       turn.applying = true;
-      const {select} = Steps.picked(turn);
-      prep.AI.inspect(turn.result.proposal, prep.project, {select});
-      const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal, select);
+      const {proposal, select} = Steps.picked(turn, prep.project);
+      prep.AI.inspect(proposal, prep.project, {select});
+      const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, proposal, select);
       if (!count) throw Error("The edit was blocked. Check edit locks and released revisions.");
       turn.proposal = "applied";
       turn.applied = count;
       turn.appliedRevision = revision;
       syncActiveProposalPreview();
     } catch (error) {
-      turn.proposal = "stale";
-      turn.proposalError = error.message;
-      syncActiveProposalPreview();
+      failProposal(turn, error);
       h.info?.(error.message);
     } finally {
       turn.applying = false;
       scheduleSaveThread();
       render();
-      if (held && turn.proposal !== "pending") focusIn(".agent-change .ui-notice-actions button");
+      if (held) focusIn(turn.proposal === "pending" ? ".agent-apply" : ".agent-change .ui-notice-actions button");
     }
+  }
+  // A refusal leaves the suggestion as it is, with the reason: other ticks may apply. Only one whose source is gone is out of date.
+  function failProposal(turn, error) {
+    if (error.code === "stale_source") Object.assign(turn, {proposal: "stale", proposalError: error.message}); else turn.refused = error.message;
+    syncActiveProposalPreview();
   }
 
   async function reviewProposal(turn) {
@@ -867,20 +867,20 @@ globalThis.WaffleAskUI = (() => {
     if (!h || turn.applying) return;
     const lockMsg = writeLockMessage();
     if (lockMsg) { h.info?.(lockMsg); return; }
-    const prep = await prepareProposal(turn);
-    if (!prep) { turn.proposal = "stale"; syncActiveProposalPreview(); render(); return; }
-    const warning = prep.sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(prep.sealing) : undefined;
-    if (!prep.owner()) { turn.proposal = "stale"; syncActiveProposalPreview(); render(); return; }
+    let prep;
+    try { prep = await prepareProposal(turn); } catch (error) { failProposal(turn, error); h.info?.(error.message); render(); return; }
+    const warning = prep?.sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(prep.sealing) : undefined;
     refitProposals([turn]);
-    if (turn.proposal !== "pending") return;
-    const {select, steps, sorted} = Steps.picked(turn), whole = Steps.whole(turn.result.proposal);
+    if (!prep?.owner()) { h.info?.(CHANGED); return; }
+    if (turn.proposal !== "pending" || !turn.enabledOps.size) return;
+    const {proposal, select, steps, sorted} = Steps.picked(turn, prep.project), whole = Steps.whole(proposal);
     const outcome = await U.review({title: "Review suggested change", warning,
       source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
-      rows: () => sorted(prep.AI.inspect(turn.result.proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
-      note: whole && turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,
+      rows: () => sorted(prep.AI.inspect(proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
+      note: whole && proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,
       apply: async () => {
         if (!prep.owner() || writeLockMessage()) throw Object.assign(Error("The design changed during review."), {code: "stale_source"});
-        const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal, select);
+        const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, proposal, select);
         turn.appliedRevision = revision;
         return count;
       }});

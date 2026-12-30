@@ -561,6 +561,21 @@ async function stepsWalk(browser, profile, shots) {
     await review.getByRole("button", {name:"Cancel"}).click();
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
+    // What the user locks is not moved, and the card says so: a while before Apply, right before it, and until it is unlocked.
+    const lock = (refs, on, apply) => page.evaluate(([refs, on, apply]) => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items).filter(i => refs.includes(i.ref));
+      h.edit(() => { for (const i of all) if (on) i.locked = true; else delete i.locked; }, "Lock"); if (apply) document.querySelector(".agent-apply").click(); return all.map(i => [i.id, i.x]); }, [refs, on, apply]);
+    const places = () => page.evaluate(() => WaffleNavHost.project().documents.flatMap(d => d.items).filter(i => i.ref === "C1").map(i => [i.id, i.x]));
+    await lock(["C1"], true);
+    await row("Move C1").getByText("C1 is locked").waitFor();
+    assert.deepEqual([await ticks(), await row("Move C1").locator("input").isDisabled(), await change.locator(".agent-apply").textContent()], ["0011", true, "Apply 2 changes"]);
+    await shot(page, "17-step-locked");
+    await lock(["C1"], false);
+    await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
+    const stood = await lock(["C1"], true, true);
+    await row("Move C1").getByText("C1 is locked").waitFor();
+    assert.deepEqual([await places(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], [stood, "pending"], "a locked part stays where it is");
+    await lock(["C1"], false);
+    await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
     // An edit right before Apply is seen, too: nothing is applied that the card did not show.
     const before = await page.evaluate(() => { const h = WaffleNavHost, item = h.project().documents.find(d => d.kind === "pcb").items.find(i => i.net === "VDD" && i.kind === "track");
       h.edit(() => { item.width = .8; }, "Set width"); document.querySelector(".agent-apply").click(); return JSON.stringify(h.project()); });
@@ -576,8 +591,52 @@ async function stepsWalk(browser, profile, shots) {
     await change.getByRole("button", {name:"Undo"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
     assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(WaffleNavHost.project()))), JSON.parse(before), "one Undo takes it back");
+
+    // Another suggestion. What only the design itself can refuse leaves it as it is, with the reason, until other ticks are tried.
+    const suggest = make => page.evaluate(async source => {
+      const h = WaffleNavHost, live = h.project(), steps = [];
+      let now = Waffle.clone(live);
+      new Function("step", source)((title, change) => { const next = Waffle.clone(now); change(next.documents.flatMap(d => d.items), next); steps.push({id:"s" + steps.length, tool:"set_values", title, needs:[], ops:WaffleProposal.diff(now, next)}); now = next; });
+      const proposal = WaffleAgentSteps.suggestion({steps}, live, {tool:"agent.claude-code", summary:"Agent"});
+      WaffleAskUI.turns.push({prompt:"Again.", kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", context:"Sensor board", reads:[], artifacts:[],
+        result:{status:"answered", text:"Here it is.", citations:[], proposal, proposalRevision:h.revision()}, proposal:"pending", proposalBaseRevision:h.revision()});
+      await WaffleAskUI.refresh();
+      return proposal.steps.map(s => s.needs);
+    }, make);
+    const last = view.locator(".agent-change").last(), box = n => last.locator(".agent-change-row input").nth(n);
+    assert.deepEqual(await suggest(`for (const [from, to] of [["R1", "R9"], ["R2", "r1"]]) step("Rename " + from, all => { for (const i of all) if (i.ref === from) i.ref = to; });`), [[], [0]], "a name is free once the step that gives it up is in");
+    await box(0).uncheck();
+    assert.deepEqual([await box(1).isChecked(), await last.getByRole("button", {name:"Review…"}).isDisabled(), await last.locator(".agent-apply").isDisabled()], [false, true, true]);
+    await page.evaluate(() => { WaffleAskUI.turns.at(-1).result.proposal.steps[1].needs.length = 0; return WaffleAskUI.refresh(); });
+    await box(1).check();
+    await last.locator(".agent-apply").click();
+    await last.locator(".ui-notice", {hasText:"Not applied."}).getByText("Designator r1 is already used").waitFor();
+    assert.equal(await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal + document.activeElement.classList.contains("agent-apply")), "pendingtrue");
+    await shot(page, "19-step-refused");
+    await box(0).check();
+    assert.equal(await last.getByText("Not applied.").count(), 0);
+    // With nothing left that fits it still says what it was, and it comes back with the last lock.
+    const everything = await words(last.locator(".ui-section-title"));
+    await page.evaluate(() => { const h = WaffleNavHost, all = h.project().documents.flatMap(d => d.items).filter(i => ["R1", "R2"].includes(i.ref)); h.edit(() => { all.forEach((i, n) => { i.ref = "X" + n; }); }, "Rename"); });
+    await last.getByText("Out of date.").waitFor();
+    assert.equal(await words(last.locator("summary")), everything);
+    await shot(page, "20-steps-all-out-of-date");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await last.locator(".agent-apply").waitFor();
+
+    // A large suggestion on a large board: a row that is pointed at or ticked answers at once.
+    await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG", layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));
+      h.edit(() => { doc.items.push(...items); }, "Add", [{doc, items:items.map(i => i.id), fields:[]}]); });
+    await suggest(`for (let n = 0; n < 20; n++) step("Widen " + n, all => { for (const i of all) if (i.id.startsWith("big-") && Number(i.id.slice(4)) % 200 === n * 10) i.width = .3; });`);
+    const cost = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".agent-change")].at(-1).querySelectorAll(".agent-change-row"), box = rows[3].querySelector("input");
+      const time = run => { const at = performance.now(); run(); return performance.now() - at; };
+      return {ops:WaffleAskUI.turns.at(-1).result.proposal.ops.length, enter:time(() => rows[3].dispatchEvent(new PointerEvent("pointerenter"))), leave:time(() => rows[3].dispatchEvent(new PointerEvent("pointerleave"))), tick:time(() => box.click())};
+    });
+    console.log("  a row of " + cost.ops + " operations on 50,000 tracks: " + ["enter", "leave", "tick"].map(k => k + " " + cost[k].toFixed(1) + " ms").join(", "));
+    assert.ok(cost.ops === 5000 && cost.enter < 50 && cost.leave < 50 && cost.tick < 150, JSON.stringify(cost));
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, a suggestion in steps, focus after Apply and Undo, Stop at once, a streamed answer, the record of the thread, an expired login, a question over the limit, the cost of marking a net at rest and in a drag, and tags off the writing.");
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, a suggestion in steps, with locks, a refusal and a large one, focus after Apply and Undo, Stop at once, a streamed answer, the record of the thread, an expired login, a question over the limit, the cost of marking a net at rest and in a drag, and tags off the writing.");

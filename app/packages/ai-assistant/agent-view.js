@@ -361,11 +361,11 @@ globalThis.WaffleAgentView = (() => {
    *  how many there are and how many of them are `chosen` (every one without it), and the words that stand beside each object
    *  on the canvas. The title tells the chosen ones, and says where they are when they leave out a document. */
   function describe(proposal, project, chosen = null) {
-    const groups = new Map(), clauses = new Map(), tags = [], places = new Set(), each = [], all = Steps.rows(proposal), taken = chosen ? all.filter(row => Steps.isOn(row, chosen)) : all;
+    const groups = new Map(), clauses = new Map(), tags = [], places = new Set(), each = [], items = Steps.itemsOf(proposal.ops || [], project), all = Steps.rows(proposal), taken = chosen ? all.filter(row => Steps.isOn(row, chosen)) : all;
     const put = (key, name, row) => { if (!groups.has(key)) groups.set(key, {name, rows: []}); groups.get(key).rows.push(row); };
     (proposal.ops || []).forEach((op, index) => {
       const doc = project?.documents?.find(d => d.id === (op.document ?? op.id));
-      const item = op.op === "add" ? op.value : doc?.items?.find(i => i.id === op.id) || op.before;
+      const item = op.op === "add" ? op.value : items.get(op.id) || op.before;
       const field = String(op.path?.[0] || ""), caption = FIELD[field] || field, said = figures(op), name = opName(item, op);
       const track = item?.kind === "track" && item.points, length = track ? Math.round(lengthOf(item.points) * 10) / 10 + " mm long" : "";
       const row = {index, ops: [index], needs: [], op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
@@ -386,9 +386,8 @@ globalThis.WaffleAgentView = (() => {
     return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
   }
   // The end of a row: the two values, or what stays when the change is left out and why it is.
-  function valueCell(row, turn) {
-    const all = Steps.rows(turn.result.proposal), is = i => Steps.isOn(all[i], turn.enabledOps), pending = turn.proposal === "pending", missing = pending ? all[row.needs.find(i => !is(i))] : null;
-    if (!is(row.index)) return K.el("span", "agent-change-out", pending && turn.unfit?.[row.index] ? "No longer fits" : missing ? "Needs " + missing.title : row.op?.op === "set" ? "Stays " + (row.said.before || "as it is") : "Left out");
+  function valueCell(row, on, unfit, missing) {
+    if (!on) return K.el("span", "agent-change-out", unfit ? unfit.short : missing ? "Needs " + missing.title : row.op?.op === "set" ? "Stays " + (row.said.before || "as it is") : "Left out");
     if (!row.op) return K.badge(row.did, {Added: "success", Removed: "danger"}[row.did]);
     if (row.op.op === "add") return K.badge("Added", "success");
     if (row.op.op === "remove") return K.badge("Removed", "danger");
@@ -401,20 +400,28 @@ globalThis.WaffleAgentView = (() => {
     for (const group of about.groups) {
       if (about.groups.length > 1) box.append(K.el("p", "agent-change-doc", group.name));
       for (const r of group.rows) {
-        const isOn = () => Steps.isOn(all[r.index], turn.enabledOps), unfit = pending && turn.unfit?.[r.index];
+        const isOn = () => Steps.isOn(all[r.index], turn.enabledOps), unfit = turn.unfit?.[r.index];
+        const missing = () => pending ? r.needs.find(i => !Steps.isOn(all[i], turn.enabledOps)) : undefined;
         const row = pending && !whole ? K.checkbox(r.name, {checked: isOn(), disabled: !!unfit, onChange: on => {
           Steps.tick(proposal, turn.enabledOps, r.index, on);
           for (const other of shown) other();
           mark(true);
-          onChange();
+          onChange(isOn() ? r.ops : null);
         }}) : K.el("div", null, null);
         // A chosen row is seen among the others on the canvas; of one that is left out, the objects as they are.
         const mark = on => { act.focus(turn, on && isOn() ? r.ops : null); if (proposal.steps) act.point(on && !isOn() ? r.target : null); };
-        let cell = valueCell(r, turn);
-        shown.push(() => { const next = valueCell(r, turn), box = row.querySelector("input"); cell.replaceWith(next); cell = next; if (box) box.checked = isOn(); });
+        let cell, was;
+        const show = () => {
+          const on = isOn(), needed = missing(), now = on + " " + needed, box = row.querySelector("input");
+          if (box) box.checked = on;
+          if (now === was) return;
+          const next = valueCell(r, on, unfit, all[needed]);
+          cell?.replaceWith(next); cell = next; was = now;
+        };
+        show(); shown.push(show);
         if (!row.firstChild) row.append(K.el("span", null, r.name));
         row.classList.add("agent-change-row");
-        row.title = [r.full, unfit || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
+        row.title = [r.full, unfit?.text.replace(/\.$/, "") || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
         row.append(K.el("span", "ui-row-detail", r.detail), cell);
         if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => mark(on));
         else pointing(row, r.target, act.point);
@@ -425,11 +432,12 @@ globalThis.WaffleAgentView = (() => {
     return box;
   }
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
-   *  folds into its receipt. act: apply, review, preview, focus(turn, operation numbers), point, again and undone. */
+   *  folds into its receipt. act: apply, review, preview, focus(turn, operation numbers), ticked(turn, operation numbers, describe()),
+   *  point, again and undone. */
   function change(turn, project, act) {
     const proposal = turn.result.proposal, pending = turn.proposal === "pending";
     if (!turn.enabledOps) turn.enabledOps = new Set((proposal.ops || []).map((_, i) => i));
-    const about = describe(proposal, project, turn.enabledOps), all = about.count;
+    const about = describe(proposal, project, turn.proposal === "stale" && !turn.enabledOps.size ? null : turn.enabledOps), all = about.count;
     if (!pending) {
       const left = Steps.rows(proposal).filter(row => !Steps.isOn(row, turn.enabledOps)).map(row => row.title);
       const done = K.el("section", "ui-section agent-change"), slot = K.el("div", "intel-proposal-state");
@@ -447,19 +455,28 @@ globalThis.WaffleAgentView = (() => {
     block.dataset.state = turn.proposal;
     const apply = K.button("Apply", {run: () => act.apply(turn)}); // ai-ui.js gives the accent to the one next step of the view
     apply.classList.add("agent-apply");
-    const sync = () => {
-      const {title, chosen: on} = describe(proposal, project, turn.enabledOps);
+    const review = K.button("Review…", {variant: "quiet", run: () => act.review(turn)});
+    const refusal = turn.refused ? K.notice({tone: "danger", title: "Not applied.", text: turn.refused, live: true}) : null;
+    const sync = ({title, chosen: on}) => {
       block.querySelector(".ui-section-title").textContent = title;
       count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
       apply.textContent = !on ? "Apply" : "Apply " + (on === 1 ? "change" : plural(on, "change"));
       apply.disabled = !on || !!turn.applying;
+      review.disabled = !on;
+    };
+    const ticked = ops => {
+      const now = describe(proposal, project, turn.enabledOps);
+      turn.refused = null;
+      refusal?.remove();
+      sync(now);
+      act.ticked(turn, ops, now);
     };
     const preview = K.button(turn.ghostHidden || act.covered() ? "Show on canvas" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});
     preview.classList.add("agent-change-preview");
     state.append(count, preview);
-    foot.append(K.button("Review…", {variant: "quiet", run: () => act.review(turn)}), apply);
-    block.append(state, changeRows(turn, about, {pending, act, onChange: sync}), foot);
-    sync();
+    foot.append(review, apply);
+    block.append(...[state, changeRows(turn, about, {pending, act, onChange: ticked}), refusal, foot].filter(Boolean));
+    sync(about);
     return block;
   }
 

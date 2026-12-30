@@ -84,6 +84,7 @@ globalThis.WaffleProposal = (() => {
     const view = {...owner}, copied = new Set(); for (const op of ops) { const k = op.path[0];
       if (!keys.has(k)) continue; if (op.path.length > 1 && !copied.has(k)) { copied.add(k);
       view[k] = clone(view[k]); } write(view, op.path, op); } return view; };
+  // The form in which two designators are the same one, or null where a part has none yet.
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?"), designator = i => (i?.kind !== "part" || unannotated(i.ref) ? null : i.ref.trim().toUpperCase());
   const gateCount = def => globalThis.Waffle?.unitCount?.(def) || (Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
   const gateOf = i => globalThis.Waffle?.unitOf?.(i) ?? (i.unit == null && i.part == null ? 1 : (i.unit ?? i.part)), inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
@@ -504,5 +505,5 @@ globalThis.WaffleProposal = (() => {
     const accepted = edit(() => committed(p, proposal, () => { count = once(p, touch); if (validate) validate(p); }), undefined, () => (unknown ? undefined : hintsOf(p, byDoc, fs, library)), scope);
     return accepted === false ? 0 : count;
   }
-  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, inspector, compose, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, designator, inspect, inspector, compose, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();
