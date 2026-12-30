@@ -7,8 +7,8 @@ const family = fs.readFileSync(path.join(__dirname, "../../app/style.css"), "utf
 (async () => {
   const browser = await chromium.launch({executablePath});
   const page = await browser.newPage(), cdp = await page.context().newCDPSession(page);
-  await page.setContent("<p>Waffle</p>");
-  await page.addStyleTag({content:`p {font-family:${family}}`});
+  // (In one document: a style added afterwards may not be laid out yet when the font is asked for.)
+  await page.setContent(`<style>p {font-family:${family}}</style><p>Waffle</p>`);
   await cdp.send("DOM.enable"); await cdp.send("CSS.enable");
   const {root} = await cdp.send("DOM.getDocument"), {nodeId} = await cdp.send("DOM.querySelector", {nodeId:root.nodeId, selector:"p"});
   const painted = (await cdp.send("CSS.getPlatformFontsForNode", {nodeId})).fonts.map(font => font.familyName).join(", ");
