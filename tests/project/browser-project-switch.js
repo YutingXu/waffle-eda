@@ -267,6 +267,15 @@ async function views(browser) {
     const manager = page.locator(".cm-tool:has(.cm-search)"), cell = manager.locator("td.editable").first();
     await manager.waitFor();
     const column = await cell.getAttribute("data-c"), row = await cell.evaluate(td => td.parentElement.dataset.key);
+    // A key that comes right after the second click opens the field, and the double-click does not start it again.
+    assert.equal(await cell.evaluate(async td => {
+      const grid = td.closest(".ui-sheet-wrap");
+      td.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 2}));
+      grid.dispatchEvent(new KeyboardEvent("keydown", {key: "7", bubbles: true}));
+      await new Promise(r => setTimeout(r, 50));
+      return grid.querySelector("[data-grid-editing]")?.value;
+    }), "7", "the typed value stays in its field");
+    await page.keyboard.press("Escape");
     await cell.dblclick();
     await page.keyboard.type("0.33");
     assert.equal(await manager.locator("[data-grid-editing]").inputValue(), "0.33", "a cell is being edited");
