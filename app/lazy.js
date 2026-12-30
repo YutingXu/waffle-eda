@@ -320,7 +320,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLibraryEditor: {scripts: ["packages/library/library-editor.js"], css: ["packages/library/library-editor.css"], deps: ["WafflePCBText"]},
     // Recovery prompt and File › Recover… (autosave.js keeps the storage side eager).
     WaffleRecover: {scripts: ["shell/project-io-staging/recover.js"], css: ["shell/project-io-staging/recover.css"], deps: ["WaffleUIKit"]},
-    WaffleRouter: {scripts: ["packages/pcb-routing/router.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js"], css: ["packages/pcb-routing/route-feel.css"], deps: ["WaffleRules", "WaffleRegionLimits"]},
+    WaffleRouter: {scripts: ["packages/pcb-routing/router.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js"], css: ["packages/pcb-routing/route-feel.css"], deps: ["WaffleRules", "WaffleRegionLimits", "WafflePCBPours"]},
     WaffleViewConfig: {scripts: ["shell/navigation/view-config.js"], css: ["shell/navigation/view-config.css"]},
     WaffleComponentMatch: {scripts: ["packages/library/component-match.js"], deps: ["WaffleWorkerPool"]},
     WaffleECO: {scripts: ["packages/eco-netlist/eco.js"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch", "WaffleBoardEdit"]},

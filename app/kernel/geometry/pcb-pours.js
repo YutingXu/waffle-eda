@@ -831,7 +831,46 @@ globalThis.WafflePCBPours = (() => {
   const cached = r => { const e = decoded.get(r); return !!e && sameGeometry(e, r) || cachedShare(r) === 1; };
   const pourIndexOf = p => Number.isFinite(+p.pourIndex) ? +p.pourIndex : Number.isFinite(+p.priority) ? +p.priority : 0;
   const pourOrder = doc => globalThis.WafflePackedBoard.ofKind(doc.items || [], "polygon").filter(i => !i.cutout).sort((a, b) => pourIndexOf(a) - pourIndexOf(b));
-  const api = {regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
+  // -------------------------------------------------------------- settings of a pour
+  const DEFAULTS=Object.freeze({
+    name:"",layer:"Top",net:"",clearance:null,pourOverSameNet:true,removeDeadCopper:true,
+    connectStyle:"relief",viaConnectStyle:"direct",reliefConductorWidth:.254,reliefEntries:4,
+    reliefAirGap:.254,reliefAngle:90,minPrimLength:.0762,arcApproximation:.0127,
+    islandAreaThreshold:0,boardClearance:0,pourIndex:0,cutout:false,shelved:false,
+    fillMode:"solid",hatchPitch:.5,hatchWidth:.15,hatchAngle:45
+  });
+  const SETTINGS=Object.keys(DEFAULTS);
+  const STYLES=["relief","direct","none","auto"],FIXED=["relief","direct","none"];
+  const outlineOf=p=>{const points=p?.points;return Array.isArray(points)?points:Array.isArray(p?.outline)?p.outline:[];};
+  function settings(p){
+    const s={id:p.id,kind:"polygon"};
+    for(const k of SETTINGS)s[k]=p[k]??DEFAULTS[k];
+    s.pourIndex=pourIndexOf(p);
+    s.net=typeof s.net==="string"?s.net:"";
+    s.connectStyle=STYLES.includes(s.connectStyle)?s.connectStyle:"relief";
+    s.viaConnectStyle=STYLES.includes(s.viaConnectStyle)?s.viaConnectStyle:"direct";
+    s.connectOverrides={};
+    if(p.connectOverrides&&typeof p.connectOverrides==="object")for(const [k,v] of Object.entries(p.connectOverrides))if(FIXED.includes(v))s.connectOverrides[k]=v;
+    s.reliefEntries=+s.reliefEntries===2?2:4;
+    s.reliefAngle=+s.reliefAngle===45?45:90;
+    s.fillMode=s.fillMode==="hatched"||s.fillMode==="outline"?s.fillMode:"solid";
+    // Remove Necks When Copper Width Less Than (Altium): mm, absent when off. Only set values enter
+    // the settings (and so the pour signature), so pours without it keep their signatures.
+    if(Number.isFinite(+p.neckWidth)&&+p.neckWidth>0)s.neckWidth=Math.min(5,+p.neckWidth);
+    s.hatchPitch=Number.isFinite(+s.hatchPitch)&&+s.hatchPitch>0?+s.hatchPitch:DEFAULTS.hatchPitch;
+    s.hatchWidth=Number.isFinite(+s.hatchWidth)&&+s.hatchWidth>0&&+s.hatchWidth<s.hatchPitch?+s.hatchWidth:Math.min(DEFAULTS.hatchWidth,s.hatchPitch/2);
+    s.hatchAngle=+s.hatchAngle===0?0:+s.hatchAngle===90?90:45;
+    for(const k of ["reliefConductorWidth","reliefAirGap","minPrimLength","islandAreaThreshold","boardClearance"])
+      s[k]=Number.isFinite(+s[k])&&+s[k]>=0?+s[k]:DEFAULTS[k];
+    s.arcApproximation=Number.isFinite(+s.arcApproximation)&&+s.arcApproximation>0?Math.max(.0005,+s.arcApproximation):DEFAULTS.arcApproximation;
+    s.clearance=s.clearance!=null&&Number.isFinite(+s.clearance)&&+s.clearance>=0?+s.clearance:null;
+    // (as neckWidth: only a set value enters the pour signature)
+    if(s.clearance!=null&&p.clearanceMode==="minimum")s.clearanceMode="minimum";
+    if(p.powerPlane)s.powerPlane=p.powerPlane;
+    s.outline=outlineOf(p);
+    return s;
+  }
+  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
     table, runsOf, ringBoxes, eachRing, holdsAny, cached, copperOf, withCopper, isCopper, heldField, heldFields, dataKey, sameData, dataLength, hasData, fieldsOf, runLookup, runIds, fromRuns, runMessage, runRecord, copperRuns, copperArcs, copperBytes, copperRunSizes, copperDelta, copperText, arcsText,
     runEntries, ringsOf, sameGeometry, verticesOf, listCopy, unedited, forEachCachedRun, onRunDrop, onRelease, setWarm, setPainter, painter, setProjectProvider, setSourceScopeProvider, setDisplaySlot, displaySlot, setPaintStats,
     runStats: () => ({runs: runCache.size, vertices: runVertices, ...(paintStatsHook ? paintStatsHook() : {pathVertices: 0, lodVertices: 0, regionPaths: 0})})};
