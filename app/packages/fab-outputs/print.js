@@ -643,7 +643,7 @@ globalThis.WafflePrint = (() => {
     const outline = doc.outline?.length >= 3 ? doc.outline : model.outline; let box = Ah.bounds(outline.length ? outline : model.drills.map(h => h.at)) || [0, 0, 50, 40];
     const m = Math.max(1, (box[2] - box[0]) * .03); box = [box[0] - m, box[1] - m, box[2] + m, box[3] + m];
     const [W, H] = pageSize(o, (box[2] - box[0]) / (box[3] - box[1]) * 1.3), area = areaOf(W, H, o, false);
-    const table = Math.min((showPair ? 245 : 195) + (showDetails ? 95 : 0) + Math.max(0, symColW - 22), Math.max(195, (area[2] - area[0]) * .48));
+    const table = Math.min((showPair ? 245 : 190) + (showDetails ? 95 : 0) + Math.max(0, symColW - 22), Math.max(190, (area[2] - area[0]) * .48));
     const ar = [area[0], area[1] + 22, area[2] - table - 12, area[3]], s = fit(box, ar, o);
     const ox = (ar[0] + ar[2]) / 2 - (box[0] + box[2]) / 2 * s, oy = (ar[1] + ar[3]) / 2 - (box[1] + box[3]) / 2 * s, P = p => [ox + p[0] * s, oy + p[1] * s];
     const sub = holes.length + (holes.length === 1 ? " hole" : " holes") + (backdrills.length ? " (+" + backdrills.length + " back-drill" + (backdrills.length === 1 ? "" : "s") + ")" : "");
