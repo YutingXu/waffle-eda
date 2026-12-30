@@ -370,7 +370,8 @@ globalThis.WaffleLazy = (() => {
     WaffleAgentStore: {scripts: ["packages/ai-assistant/agent-store.js"]},
     WaffleAgentSnip: {scripts: ["packages/ai-assistant/agent-snip.js"], deps: ["WaffleUIKit", "WaffleAgentOverlay"]},
     WaffleAgentAccessUI: {scripts: ["packages/ai-assistant/agent-access-ui.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleAgentView"]},
-    WaffleAgentSteps: {scripts: ["packages/ai-assistant/agent-steps.js"], deps: ["WaffleProposal"]},
+    WaffleChangeTitles: {scripts: ["packages/library/generic-parts.js", "packages/ai-assistant/change-titles.js"]},
+    WaffleAgentSteps: {scripts: ["packages/ai-assistant/agent-steps.js"], deps: ["WaffleProposal", "WaffleChangeTitles"]},
     WaffleAgentView: {scripts: ["packages/ai-assistant/agent-view.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleAgentOverlay", "WaffleMessages", "WaffleAgentSteps", "WaffleAgentTools"]},
     WaffleAgentChange: {scripts: ["packages/ai-assistant/agent-change.js"], deps: ["WaffleIntelUI", "WaffleAgentOverlay", "WaffleAgentView", "WaffleAgentSteps"]},
     WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "shell/ui/conversation.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleNDJSONStream", "WaffleCLIAdapters", "WaffleAgentBrief", "WaffleAgentOverlay", "WaffleAgentBridge", "WaffleAgentArtifact", "WaffleAgentStore", "WaffleAgentSnip", "WaffleAgentAccessUI", "WaffleAgentView", "WaffleAgentChange"]},
@@ -666,6 +667,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleSTEP"], "step");
   register("Waffle3D", {scripts:["packages/view3d/view3d.js"], deps:["WaffleCamera"]});
   register("WaffleView3DEdit", {scripts:["packages/view3d/view3d-edit.js"], deps:["Waffle3D","WaffleSTEP","WafflePCBEdit","WaffleContextMenu"]});
+  register("WaffleView3DDraft", {scripts:["packages/view3d/view3d-draft.js"], deps:["WaffleView3DEdit"]});
   register("WaffleView3DMeasureLayers", {scripts:["packages/view3d/view3d-measure-layers.js"], deps:["WaffleGeometryMaterial","WaffleStackup","WaffleViaStack"]});
   on({pcb: ["Waffle3D", "WaffleSTEP", "WaffleFlexFold", "WaffleView3DMeasureLayers"]}, "view-3d");
   on(["WaffleFabProfilesUI"], "fabProfiles", "fab-preset");

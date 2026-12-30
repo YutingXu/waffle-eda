@@ -698,6 +698,7 @@ declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-p
 declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages/ai-assistant/change-titles.js
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
 declare var WaffleFaults: WaffleGen<"WaffleFaults">; // app/kernel/faults/faults.js
@@ -1090,6 +1091,7 @@ declare var WaffleClipboardMedia: WaffleGen<"WaffleClipboardMedia">; // app/clip
 declare var WaffleHistoryArtwork: WaffleGen<"WaffleHistoryArtwork">; // app/history-artwork.js
 declare var WaffleHistoryEdits: WaffleGen<"WaffleHistoryEdits">; // app/history-edits.js
 declare var WaffleVariantsUI: WaffleGen<"WaffleVariantsUI">; // app/packages/editor-tools/variants-ui.js
+declare var WaffleView3DDraft: WaffleGen<"WaffleView3DDraft">; // app/packages/view3d/view3d-draft.js
 declare var WaffleView3DEdit: WaffleGen<"WaffleView3DEdit">; // app/packages/view3d/view3d-edit.js
 declare var WaffleView3DMeasureLayers: WaffleGen<"WaffleView3DMeasureLayers">; // app/packages/view3d/view3d-measure-layers.js
 declare var WaffleViewsPanel: WaffleGen<"WaffleViewsPanel">; // app/packages/slides-views/views-panel.js
