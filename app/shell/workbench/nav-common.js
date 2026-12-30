@@ -391,11 +391,14 @@ globalThis.WaffleNavCommon = (() => {
     trigger.setAttribute("aria-expanded", "false");
     trigger.classList.add("action-menu-button");
     trigger.onclick = async () => {
+      // Expanded from the press on: a panel that waits for its open menu must not take the button away while the menu loads.
+      trigger.setAttribute("aria-expanded", "true");
       try {
         const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
         const entries = typeof commands === "function" ? await commands() : commands;
-        if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger, entries, options);
+        if (trigger.isConnected && !trigger.disabled) return menu.dropdown(trigger, entries, options);
       } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
+      trigger.setAttribute("aria-expanded", "false");
     };
     trigger.addEventListener("keydown", event => {
       if (event.key === "ArrowDown") {event.preventDefault(); trigger.click();}
