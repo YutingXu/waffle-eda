@@ -63,6 +63,12 @@ module.exports = async function agentDraftScenario() {
     same(await libraryOf("C1"), await libraryOf("C2"), "its value and its library part change together");
     await refusal("set_values", {changes: [{designator: "C1", like: "U1"}]}, /different pin count/);
     draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a part on a sheet moves one way and then the other, with its wires, on the draft alone
+    const nets = async () => (await ask("inspect_part", {component_id: "R1", document_id: sheet().id})).places[0].pins.map(p => p.net), wired = await nets(), was = pages();
+    for (const [move, needs] of [[{dx: 2.54}, []], [{dy: 5.08}, ["s1"]]]) await change("move_parts", {component: "R1", ...move, document_id: sheet().id}, "Move R1", needs);
+    const net = P.compose(draft.steps().map(s => s.ops)), set = key => net.find(op => op.path?.[0] === key);
+    same([await nets(), set("x").after - set("x").before, set("y").after - set("y").before, !!set("points"), pages() === was].map(v => typeof v === "number" ? +v.toFixed(3) : v), [wired, 2.54, 5.08, true, true], "both moves hold, and the wires with them");
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part is placed on the nets of its pins, on a wire of one too, a pin is left open on purpose, and a designator goes where it is asked for
     const [wire] = (await ask("find_objects", {query: "wire in net VDD", document_id: sheet().id})).rows, [a0, b0] = wire.points, middle = {x: (a0[0] + b0[0]) / 2, y: (a0[1] + b0[1]) / 2};
     const probe = await change("place_part", {def: "starter-tp-1mm", x: 200, y: 200, nets: {1: "VDD"}}, "Place TP1", []);
@@ -234,6 +240,11 @@ module.exports = async function agentDraftScenario() {
     await refusal("find_objects", {query: "track on layer \"Nowhere\""}, /Nowhere/);
     await refusal("move_parts", {component: "R99", x: 1, y: 1}, /R99/);
     await refusal("autoroute", {}, /no tool autoroute\./);
+    const of = async (kind, doc) => (await ask("find_objects", {query: kind + " in net FILTER", document_id: doc().id})).rows.map(r => r.id), going = {wires: await of("wire", sheet), tracks: await of("track", board)};
+    ok(going.wires.length > 1 && going.tracks.length > 1, "both are there: " + JSON.stringify(going));
+    const said = ["wires", "tracks"].sort((a, b) => going[b].length - going[a].length).map(k => going[k].length + " " + k).join(", ");
+    same((await ask("delete_objects", {ids: [...going.wires, ...going.tracks]})).step.title, "Delete " + said + " of FILTER", "what is deleted is told by its kinds");
+    await ask("undo_step");
     const many = Array.from({length: 5100}, (_, k) => ({id: "many-" + k, kind: "via", x: 1 + k % 100 * .3, y: 30 + Math.floor(k / 100) * .3, diameter: .2, drill: .1, net: "", layer: "Multi"}));
     user(d => { d.items.push(...many); }, many);
     await refusal("delete_objects", {ids: many.slice(0, 5000).map(v => v.id), document_id: board().id}, /at most 5000 changes/);

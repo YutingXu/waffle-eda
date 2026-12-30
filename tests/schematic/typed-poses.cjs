@@ -13,7 +13,7 @@ load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-har
   "legacy-command-contract", "commands-headless", "erc", "proposal", "commit", "headless-keeper", "atrium-api", "ai"]);
 let AI;
 globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
-load(["ai-service"]);
+load(["agent-brief", "ai-service"]);
 const A = Waffle, S = WaffleSchObjects, N = WaffleNumericFields, E = WafflePCBEdit, WE = WaffleWireEdit, G = 2.54;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 let checks = 0;

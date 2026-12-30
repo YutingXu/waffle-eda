@@ -44,7 +44,7 @@ After each Execute, Waffle remembers the values that both sides agreed on (desig
 
 ![The out-of-sync indicator](images/sync-status.png)
 
-While the schematic and the board differ, the status bar shows **Board out of sync: 3 changes** (with "· 1 conflict" when there is one). When only the board changed, it shows **Schematic out of sync**. Click it to open the matching update.
+While the schematic and the board differ, the status bar shows **Board out of sync: 3 changes** (with "· 1 conflict" when there is one). When only the board changed, it shows **Schematic out of sync**. A net that has another name on the board counts once, whatever number of rows the update has for its pads. Click it to open the matching update.
 
 The check is cheap. When the editor is idle after an edit, Waffle takes a fingerprint of the board's parts (designators, comments, footprints, links, pad nets and parameters, but not positions or copper) and of the schematic sheets. It compares the two designs only when a fingerprint changed, so moving parts and routing never trigger a comparison.
 

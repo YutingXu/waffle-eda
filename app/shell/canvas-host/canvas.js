@@ -331,8 +331,14 @@ globalThis.WaffleCanvas = (() => {
     const stroke=pcb?PCB.shapeStrokeWidth(s,!!exact):s.width||.24;
     if(stroke!==null){ctx.lineWidth=Math.max(.9/scale,stroke);ctx.stroke();}
   }
+  // Where a centred text at an edge of a part goes: beside the pins that end there under it, since a wire goes on from each.
+  function besidePins(text, [x,y], size, pins) {
+    const half=text?String(text).length*size*.32+.9:0;
+    for(const [px,py] of pins)if(Math.abs(py-y)<1e-6&&Math.abs(px-x)<half)x=px+half;
+    return x;
+  }
   function referencePositions(item, def, kind, scale) {
-    const b = partBox(item,partGeom(def,kind,item));
+    const g = partGeom(def,kind,item), b = partBox(item,g);
     if (kind === "pcb") {
       const h = .68;
       return {ref:[(b[0]+b[2])/2,b[1]-.39],refSize:h,align:"center"};
@@ -342,7 +348,8 @@ globalThis.WaffleCanvas = (() => {
     // Altium places the Designator above a horizontal part and the Comment below it.
     const refSize = SCH?.fontSize || 1.72, valSize = SCH?.fontSize || 1.45;
     if (upright) return {ref:[x,item.y-.4],value:[x,item.y+refSize*1.15],refSize,valSize,align:"left"};
-    return {ref:[x,b[1]-.9],value:[x,b[3]+valSize*1.15],refSize,valSize,align:"center"};
+    const ends=item.refAt&&item.valueAt?[]:(g?.pins||[]).filter(p=>!p.hidden).map(p=>A.world([p.x,p.y],item)).sort((p,q)=>p[0]-q[0]);
+    return {ref:[besidePins(item.ref,[x,b[1]],refSize,ends),b[1]-.9],value:[besidePins(item.value,[x,b[3]],valSize,ends),b[3]+valSize*1.15],refSize,valSize,align:"center"};
   }
   // Symbol text on a mirrored part: the mirrored anchor, readable glyphs (sch-place.js).
   function mirrorText(s){const flip=a=>Math.abs(Math.cos(A.rad(s.angle||0)))>.5?({left:"right",right:"left"})[a||"left"]||a:a;

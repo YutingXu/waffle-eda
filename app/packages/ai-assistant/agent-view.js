@@ -440,11 +440,13 @@ globalThis.WaffleAgentView = (() => {
   /** What tells the objects of a change apart: a part with a designator is one on its sheet and its board. */
   const oneOf = (item, op) => G.WaffleProposal.designator(item) ?? op.id ?? op.value?.id;
   const cut = say => say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
-  const OTHER = {library: "library part", document: "setting", project: "setting"}, kindOf = ({item, op}) => op.target === "item" ? G.WaffleDraftTitles.kind(item.kind) : OTHER[op.target];
-  /** The nets of a new part on the board, while they are few enough to read. */
-  const netsOf = part => { const nets = [...new Set(Object.values(part?.pinNets || {}).filter(Boolean))]; return nets.length && nets.length < 4 ? t("agentView.on", {nets: listed(nets)}) : ""; };
+  const OTHER = {library: "library part", document: "setting", project: "setting"}, kindOf = ({item, op}) => op.target === "item" ? item.kind : op.target;
+  /** The nets of a new part on the board, while they are few enough to read. told: the names that the rows have; a part's only net is not repeated beside its own row. */
+  const netsOf = (part, told) => { const nets = [...new Set(Object.values(part?.pinNets || {}).filter(Boolean))]; return nets.length && nets.length < 4 && !(nets.length === 1 && told.has(nets[0])) ? t("agentView.on", {nets: listed(nets)}) : ""; };
+  /** A new part in a few letters: its value, or what the library calls it where that is no more than its designator says ("TP" of TP11). */
+  const newPart = (item, defs) => String(item.value).toUpperCase() === String(item.ref).replace(/\d+$/, "").toUpperCase() ? defs.get(item.def)?.name ?? item.value : item.value;
   /** A row of a suggestion in steps (WaffleAgentSteps): its title, a line of what the title leaves out, and the two values where one is changed. */
-  function stepRow(step, index, of, documents) {
+  function stepRow(step, index, of, {documents, defs, told}) {
     const things = of.filter(({op}) => op.target === "item"), gone = of.filter(({op}) => op.op === "remove"), added = things.filter(({op, item}) => op.op === "add" && item.kind === "part");
     const did = new Set(things.map(({op}) => op.op !== "set" ? op.op : /^(x|y|angle|points|layer)$/.test(op.path[0]) ? "move" : "set"));
     const isPart = things.some(({item}) => item?.kind === "part") && step.clause, one = of.length === 1 && of[0].op.op === "set" && typeof (of[0].op.after ?? "") !== "object" && of[0];
@@ -454,12 +456,12 @@ globalThis.WaffleAgentView = (() => {
     /** "3 tracks, 1 via" */
     function count(list) {
       const kinds = Map.groupBy(list, kindOf);
-      return [...kinds].map(([kind, all]) => plural(new Set(all.map(({item, op}) => oneOf(item, op))).size, kind)).join(", ");
+      return [...kinds].map(([kind, all]) => { const n = new Set(all.map(({item, op}) => oneOf(item, op))).size; return OTHER[kind] ? plural(n, OTHER[kind]) : G.WaffleDraftTitles.counted(kind, n); }).join(", ");
     }
     // A part is told by its value and its nets, everything else by its objects.
     function partDetail() {
-      const value = added.find(({item}) => item.value)?.item.value, wired = added.find(({item}) => Object.keys(item.pinNets || {}).length);
-      return [[value, netsOf(wired?.item)].filter(Boolean).join(" "), ...!step.verb && valued && step.also ? [capital(step.also[0]), ...step.also.slice(1)] : []];
+      const made = added.find(({item}) => item.value)?.item, wired = added.find(({item}) => Object.keys(item.pinNets || {}).length);
+      return [[made && newPart(made, defs), netsOf(wired?.item, told)].filter(Boolean).join(" "), ...!step.verb && valued && step.also ? [capital(step.also[0]), ...step.also.slice(1)] : []];
     }
     function thingsDetail() {
       if (!things.length) return [count(of)];
@@ -497,7 +499,8 @@ globalThis.WaffleAgentView = (() => {
       seen.ids.add(oneOf(item, op) ?? index);
       clauses.set(c.key, seen);
     });
-    proposal.steps?.forEach((step, i) => { const row = stepRow(step, i, step.ops.map(n => each[n]), project?.documents || []); put(row.place, row.place, row); });
+    const about = {documents: project?.documents || [], defs: Steps.libraryWith(proposal.ops || [], project || {}), told: new Set(proposal.steps?.map(step => step.name))};
+    proposal.steps?.forEach((step, i) => { const row = stepRow(step, i, step.ops.map(n => each[n]), about); put(row.place, row.place, row); });
     const say = [...clauses.values()].map(c => c.text(c.ids.size)), shown = proposal.steps ? G.WaffleChangeTitles.heading(taken) : capital(cut(say).join(", "));
     const where = !proposal.steps && say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
     return {title: shown + where || (chosen && all.length ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};

@@ -980,6 +980,14 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await words(change.locator(".ui-section-title")), "Move C1 3.6 mm, VDD tracks to 0.6 mm, R2 100 Ω to 220 Ω, 1 more change");
     assert.deepEqual([await ticks(), await ends()], ["1111", ["", "0.48→0.60 mm", "", "100→220 Ω"]]);
     assert.equal(await row("Reroute FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 track removed");
+    // A new part tells what it is and its nets: not again the letters of its designator, nor its one net where that has a row of its own.
+    assert.deepEqual(await page.evaluate(() => {
+      const live = WaffleNavHost.project(), now = Waffle.clone(live), board = now.documents.find(d => d.kind === "pcb"), track = board.items.find(i => i.kind === "track" && i.net === "VDD");
+      for (const [ref, def, value, pinNets] of [["TP1", "std-tp", "TP", {1:"VDD"}], ["TP2", "std-tp", "TP", {1:"GND"}], ["C9", "std-c", "1 µF", {1:"VDD", 2:"GND"}]]) board.items.push({id:"new-" + ref, kind:"part", ref, def, value, pinNets, x:5, y:5, angle:0});
+      board.items.push({...track, id:"new-track"});
+      const proposal = WaffleAgentSteps.suggestion({steps:[{id:"s1", tool:"update_board", title:"Update", needs:[], ops:WaffleProposal.diff(live, now)}]}, live);
+      return WaffleAgentView.describe(proposal, live).groups.flatMap(g => g.rows).map(r => [r.title, r.detail.replace(/, [\d.]+ mm long/, "")]);
+    }), [["Add TP1", "Test point"], ["Add TP2", "Test point on GND"], ["Add C9", "1 µF on VDD and GND"], ["Route VDD", "1 track"]]);
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
     assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), an open connection between C1 and U1 \(\d+\) and \d+ more\./);
@@ -995,7 +1003,7 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0110");
     // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
     await page.waitForFunction(() => /^1 new problem/.test(document.querySelector(".agent-change-problems").textContent));
-    assert.equal(await words(problems), "1 new problem: Out of Sync at R2.");
+    assert.equal(await words(problems), "1 new problem: Out of sync at R2.");
     await row(/^R2/).locator("input").uncheck();
     await problems.getByText("No new problems.").waitFor();
     await row(/^R2/).locator("input").check();

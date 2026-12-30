@@ -36,10 +36,8 @@ globalThis.WaffleECOFindings = (() => {
     }
     if (nets.length) out.push({check: "cross.sync", severity: "warning", doc: b.id, domain: "layout", objects: [], at: [], sig: "addNet|" + b.id,
       text: b.name + " out of sync: " + nets.length + " net" + (nets.length === 1 ? "" : "s") + " not on the board (" + list(nets) + ")", subject: {board: b.id}, fix: {eco: b.id}});
-    // A net that the board calls by another name than the sheets is one cause, whatever pads and rename it is told by. Each keeps its finding, which
-    // waivers are of. same: that cause, for a comparison of two designs (mcp/agent-draft-tools.js): a pad that joins such a net brings no new problem.
-    const named = new Set(plan.changes.filter(c => c.action === "addNet" || c.action === "renameNet").map(c => c.after));
-    const same = c => (c.action === "padNet" || c.action === "renameNet") && !c.conflict && c.before && named.has(c.after) ? ["net", b.id, c.before, c.after].join("|") : undefined;
+    // Each pad of a net that the board calls by another name keeps its finding, which waivers are of. same: that net, for a comparison of
+    // two designs (mcp/agent-draft-tools.js): a pad that joins such a net brings no new problem.
     for (const c of plan.changes) {
       if (!(c.selected || c.conflict) || c.ignored) continue;
       if (!c.conflict && (c.action === "addComponent" || c.action === "addNet" || added.has(c.targetId))) continue;
@@ -54,7 +52,7 @@ globalThis.WaffleECOFindings = (() => {
       const what = String(c.action || "change").replace(/([A-Z])/g, " $1").toLowerCase();
       out.push({check: "cross.sync", severity: "warning", doc: onBoard.length ? b.id : objects[0]?.doc, domain: onBoard.length ? "layout" : "schematic", objects, at, sig: c.action + "|" + c.object + "|" + (c.after ?? ""),
         text: (c.conflict ? "Conflict: " : "") + b.name + " out of sync: " + (c.object || "") + " " + what + (c.before || c.after ? " (" + (c.before || "none") + " → " + (c.after || "none") + ")" : ""),
-        subject: {component: c.component || null, board: b.id}, same: same(c), fix: {eco: b.id}});
+        subject: {component: c.component || null, board: b.id}, same: c.sameNet && !c.conflict ? ["net", b.id, c.sameNet].join("|") : undefined, fix: {eco: b.id}});
     }
     return out;
   }

@@ -113,6 +113,11 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   const ticks = () => rows.map(r => Number(S.isOn(r, on))).join("");
   assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move " + part.ref + " 1 mm", []], [other.net + " tracks to 0.7 mm", []], ["Add R3", []], ["Route VDD", [0]]], "each row tells its result, and a part is one on its sheet and its board");
   assert.equal(WaffleChangeTitles.heading(rows), "Move " + part.ref + " 1 mm, " + other.net + " tracks to 0.7 mm, add R3, 1 more change");
+  // Apply takes whole rows with what they need, whoever asks: not a share of one, and not one without the row that it stands on.
+  const applied = select => { const p = A.clone(live), undo = []; try { WaffleAI.apply({...ctxOf(p), edit: fn => { undo.push(1); fn(); }}, proposal, select); return "applied"; } catch (e) { assert.deepEqual([JSON.stringify(p), undo], [JSON.stringify(live), []]); return e.message; } };
+  assert.ok(rows[2].ops.length > 2);
+  assert.deepEqual([rows[2].ops, [...rows[0].ops, ...rows[3].ops]].map(applied), ["applied", "applied"]);
+  for (const share of [rows[2].ops.slice(1), rows[3].ops, [...rows[1].ops, rows[2].ops[0]]]) assert.match(applied(share), /as one change/);
   S.tick(proposal, on, 0, false); assert.equal(ticks(), "0110", "what needs the row goes with it");
   S.tick(proposal, on, 0, true); assert.equal(ticks(), "1111", "and is back with it");
   S.tick(proposal, on, 3, false); S.tick(proposal, on, 0, false); S.tick(proposal, on, 0, true); assert.equal(ticks(), "1110", "but not what the user had left out");

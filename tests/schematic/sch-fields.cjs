@@ -133,4 +133,17 @@ function fieldAt(part,key){return F.list(part,def,pos(part)).find(f=>f.key===key
   const f=fieldAt({kind:"part",id:"p",def:"d",x:0,y:0,ref:"R1",value:"10k"},"ref");
   assert.deepEqual(F.quad(f),S.textQuad(f.text,f.at,f.paint));
 }
+{
+  // The Designator and the Comment of every library part stand clear of the wires that go on from its pins.
+  for(const name of ["library-panel","footprint-wizard","starter-library"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  const parts=[...WaffleParts.catalogue,...WaffleStarterLibrary.defs()],crossed=[];
+  for(const d of parts)for(const angle of [0,180])for(const mirror of [false,true]){
+    const part={kind:"part",id:"p",def:d.id,x:50,y:50,angle,mirror,ref:d.prefix+"1",value:d.value};
+    for(const f of F.list(part,d,WaffleCanvas.referencePositions(part,d,"schematic"))){
+      const [x0,y0,x1,y1]=A.bounds(F.quad(f));
+      for(const pin of A.pins(part,d,"schematic"))if(!pin.hidden&&pin.at[0]>x0&&pin.at[0]<x1&&(f.key==="ref"?Math.abs(pin.at[1]-y1):Math.abs(pin.at[1]-y0))<1)crossed.push([d.id,angle,f.key,pin.number].join(" "));
+    }
+  }
+  assert.ok(parts.some(d=>d.id==="starter-ldo-sot235"));assert.deepEqual(crossed,[]);
+}
 console.log("sch-fields ok");

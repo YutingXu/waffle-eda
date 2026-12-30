@@ -3,6 +3,7 @@
 //   title(tool, {action, parts, objects, nets, count, value})   action: which of the tool's actions. parts, nets: the names it is
 //                                               about, objects: [{kind, name, net}]; else count, how many. value: the one that they all get
 //   kind(kind)                                  an object's kind, inside a sentence: "pour", "net label"
+//   counted(kind, count)                        so many of them: "1 pour", "3 net labels"
 // and what the agent's tools call things, since a model reads each letter:
 //   object(item)                                a part by its designator, another object by its kind and its net, name or text
 //   document(project, doc)                      a board or sheet by its name, where that is its own, else by its ID
@@ -14,21 +15,22 @@ globalThis.WaffleDraftTitles = (() => {
     "draft.pour": "Pour {what}", "draft.shelve": "Shelve {what}", "draft.restore": "Restore {what}", "draft.pourOrder": "Change the pour order",
     "draft.vias": "Add stitching vias for {what}", "draft.viasRemove": "Remove the stitching vias of {what}", "draft.viasAgain": "Place the stitching vias of {what} again",
     "draft.more": "{names} and {count} more", "draft.objects": "{count, plural, one {# object} other {# objects}}",
-    "draft.tracks": "{count, plural, one {# track} other {# tracks}}", "draft.viasCount": "{count, plural, one {# via} other {# vias}}", "draft.onNet": "{what} of {net}",
-    "draft.kind": "{kind, select, part {part} track {track} arc {arc} via {via} pad {pad} polygon {pour} label {text} text {text} graphic {graphic} wire {wire} junction {junction} other {}}"
+    "draft.counted": "{count, plural, one {# {kind}} other {# {kinds}}}", "draft.onNet": "{what} of {net}",
+    "draft.kind": "{kind, select, part {part} track {track} arc {arc} via {via} pad {pad} polygon {pour} label {text} text {text} graphic {graphic} wire {wire} junction {junction} noerc {No ERC mark} other {}}"
   });
   const NAMES = 3, short = name => String(name).length > 40 ? String(name).slice(0, 39) + "…" : String(name);
   // The schematic's own objects are named as it names them (WaffleSchObjects.LABELS).
   const kind = k => t("draft.kind", {kind: k}) || WaffleI18n.text(WaffleSchObjects.kindLabel(k, "lower")) || k;
-  const COUNTED = {track: "draft.tracks", arc: "draft.tracks", via: "draft.viasCount"};
+  const counted = (k, count) => kind(k) ? t("draft.counted", {count, kind: kind(k), kinds: kind(k).replace(/y$/, "ie") + "s"}) : t("draft.objects", {count}); // (one that is gone has no kind any more)
   const listed = names => names.length > NAMES ? t("draft.more", {names: names.slice(0, NAMES).join(", "), count: names.length - NAMES}) : names.join(", ");
   function what({parts: named = [], objects = [], nets = [], count}) {
     const parts = [...new Set(named)], all = [...parts, ...objects.map(o => o.name)].filter(Boolean), names = [...new Set([...all, ...nets].filter(Boolean).map(short))];
     if (names.length && new Set(all).size === all.length && (objects.length < 2 || parts.length)) return listed(names);
     if (parts.length) return t("draft.more", {names: parts.slice(0, NAMES).map(short).join(", "), count: parts.length + objects.length - Math.min(parts.length, NAMES)});
-    // Many objects are told by their number, their kind and their nets.
-    const kinds = Map.groupBy(objects, o => COUNTED[o.kind]), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))];
-    const said = kinds.size && !kinds.has(undefined) ? [...kinds].map(([kind, of]) => t(kind, {count: of.length})).join(", ") : t("draft.objects", {count: all.length || count});
+    // Many objects are told by how many there are of each kind, and by their nets.
+    const kinds = [...Map.groupBy(objects, o => o.kind === "arc" ? "track" : o.kind)].map(([kind, of]) => ({said: counted(kind, of.length), n: of.length})).sort((a, b) => b.n - a.n);
+    const rest = kinds.slice(NAMES).reduce((sum, k) => sum + k.n, 0), first = kinds.slice(0, NAMES).map(k => k.said).join(", ");
+    const on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))], said = !kinds.length ? t("draft.objects", {count}) : rest ? t("draft.more", {names: first, count: rest}) : first;
     return on.length ? t("draft.onNet", {what: said, net: listed(on)}) : said;
   }
   const TITLES = {
@@ -49,5 +51,5 @@ globalThis.WaffleDraftTitles = (() => {
     try { return Waffle.findDocument(project, doc.name) === doc ? doc.name : doc.id; }
     catch { return doc.id; }   // silent: probe: two of that name, which only the ID tells apart
   };
-  return Object.freeze({title, kind, object, document});
+  return Object.freeze({title, kind, counted, object, document});
 })();
