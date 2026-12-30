@@ -304,7 +304,7 @@ Self-hosted macOS jobs (`macos-interactive` in `ci.yml` and `performance.yml`, e
 **Linux (GitHub-hosted `ubuntu-24.04`)**, via `scripts/ci/setup-linux-hosted.sh` and `scripts/ci/linux-steps.sh` (local containerized runs use `scripts/ci-linux.sh` and `scripts/ci/linux.Dockerfile`):
 
 - `linux-static-rust`: `static` (including `--since-main` baseline ratchets and TypeScript type check) and `rust` (`cargo test` + reproducible `app/engine-core.js`).
-- `linux-node` (sharded `1/2`, `2/2`): `node` (standalone CommonJS and native Node suites).
+- `linux-node` (sharded `1/3`, `2/3`, `3/3`): `node` (standalone CommonJS and native Node suites).
 - `linux-mcp-native`: `mcp` (against JavaScriptCore-GTK and Node) and `native` (Python syntax, imports, `native/tests/*.py`).
 - `linux-webkitgtk-deb`: `webkitgtk` (web view smoke test, `native/linux/waffle.py` under Xvfb, UI probes with real X input), `deb` (build and inspect), and `deb-install` (`sudo dpkg -i` and installed native smoke tests).
 - `linux-browser-suites` (sharded `1/3`, `2/3`, `3/3`) and `linux-browser-integration` (sharded by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
@@ -550,7 +550,7 @@ Repository settings to apply:
 3. **Settings › Actions › General › Workflow permissions.** Choose **Read repository contents and packages permissions**, and leave **Allow GitHub Actions to create and approve pull requests** off.
 4. **Settings › Environments.** Create `release` and add yourself as a required reviewer, so publishing a draft needs a click. Required reviewers on private repositories need a paid plan; without one the environment still names the job.
 5. **Rulesets.**
-   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/2)`, `Linux Node suites (2/2)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/3..3/3)`, `Linux browser integration (projects-audits, interaction, interface-palette)`, `macOS JavaScriptCore suites (arm64)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
+   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/3..3/3)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/3..3/3)`, `Linux browser integration (projects-audits, interaction, interface-palette)`, `macOS JavaScriptCore suites (arm64)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
    - Restrict who can create `v*` tags, because tags start release builds.
 6. **Variables.** Set `MACOS_RUNNER=true` only while a self-hosted Mac runner is online, and `WINDOWS_RUNNER=true` only while a self-hosted Windows runner is online.
 

@@ -401,8 +401,8 @@ globalThis.WafflePCBEdit = (() => {
       case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
       case "note": case "closed": setOrDelete(i, key, !!value); return;
       case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
-      // Standard is stated where the part would be of another type without it: by its symbol, or by its record in the source file.
-      case "componentKind": setOrDelete(i, key, (value !== "standard" || i.sourceRecord && i[key] || Waffle.componentKind(null, defs.get(i.def)) !== "standard") && value); return;
+      // A type is stated where the part would be of another one without it: by its symbol, or by its record in the source file.
+      case "componentKind": setOrDelete(i, key, (value !== Waffle.componentKind(null, defs.get(i.def)) || i.sourceRecord && i[key]) && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
       case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;

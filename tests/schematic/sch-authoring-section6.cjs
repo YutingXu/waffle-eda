@@ -175,6 +175,8 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
     PE.applyField(sch, project, twoIds, "componentKind", value, defs);
     assert.deepEqual([type(), ...two.map(i => i.componentKind), A.partParameters.notInBOM(two[0], typed)], [value, value, value, false]);
   }
+  PE.applyField(sch, project, twoIds, "componentKind", "standardNoBom", defs);
+  assert.ok(type() === "standardNoBom" && two.every(i => !Object.hasOwn(i, "componentKind")), "back at the type of its symbol, the part is as it was");
   const [plain] = samples[0][1];
   for (const value of ["jumper", "standard"]) PE.applyField(sch, project, [plain.id], "componentKind", value, defs);
   assert.ok(!Object.hasOwn(plain, "componentKind"), "Standard is not stated where nothing says otherwise");

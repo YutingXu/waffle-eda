@@ -47,12 +47,13 @@ globalThis.WaffleECO = (() => {
     for(const [number,padGroup] of pads){
       const owner=padOwner.get(number);
       if(!owner){issues.add(padRef+" pad "+number+" has no matching schematic pin.");continue;}
-      const oldNets=bp&&own(bp.pinNets,number)?[bp.pinNets[number]]:[...new Set(padGroup.map(p=>p.net||""))];
+      // A new part has no nets yet, whatever its footprint names.
+      const oldNets=!bp?[""]:own(bp.pinNets,number)?[bp.pinNets[number]]:[...new Set(padGroup.map(p=>p.net||""))];
       if(oldNets.length!==1){issues.add(padRef+" pad "+number+" has inconsistent footprint net assignments.");continue;}
       const {net,bad}=netOf(owner.pinNum);
       if(bad){issues.add(pinRef+" pin "+owner.pinNum+" has conflicting schematic net names.");continue;}
       if(owner.pin.hidden&&!net){issues.add(pinRef+" pin "+owner.pinNum+" is hidden and its net is unresolved.");continue;}
-      onPad(number,bp?oldNets[0]:"",net);
+      onPad(number,oldNets[0],net);
     }
   }
   function forEachBoardNet(items,defs,onPad,onCopper){
@@ -1146,8 +1147,8 @@ globalThis.WaffleECO = (() => {
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
       const d=libDef(env,c.def);const fp=A.placedFootprint(envDefs(env),{def:c.def,footprintName:c.footprintName});expect(fp,"Footprint "+c.after+" is not in the library.");
-      // An imported footprint can name the nets of the part that it was read from. The new part has none yet.
-      const pinNets=Object.fromEntries((fp.pads||[]).filter(p=>p.net).map(p=>[p.number,""]));
+      // An imported footprint can name the nets of the part that it was read from. The pads that are compared have none yet.
+      const compared=padTable(fp),pinNets=Object.fromEntries((fp.pads||[]).filter(p=>p.net&&compared.has(String(p.number))).map(p=>[p.number,""]));
       const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets,...(c.footprintName?{footprintName:c.footprintName}:{})});
       if(c.channel)item.channel=c.channel;
       if(c.channelGroup)item.channelGroup=c.channelGroup;

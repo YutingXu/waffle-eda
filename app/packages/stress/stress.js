@@ -327,7 +327,6 @@ globalThis.WaffleStress = (() => {
     const rep = check(p, {variant: a.variant, ambient: a.ambient, voltages: a.voltages, derating, resistorMargin: a.resistor_margin, supplyMargin: a.supply_margin, worstCase: a.worst_case,
       spice: a.node_voltages ? {nodes: a.node_voltages} : undefined});
     let rows = rep.rows;
-    if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
     if (a.refs?.length) {
       // A ref that names no part is refused: a filter that matches nothing would read as a pass.
       const up = x => String(x ?? "").trim().toUpperCase();
@@ -343,12 +342,13 @@ globalThis.WaffleStress = (() => {
       const s = new Set(a.refs.map(x => up(hit(x).ref)));
       rows = rows.filter(r => s.has(up(r.ref)));
     }
+    const counts = Object.fromEntries(Object.keys(rep.counts).map(k => [k, rows.filter(r => r.status === k).length]));
+    if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
       usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
-    const counts = a.refs?.length ? Object.fromEntries(Object.keys(rep.counts).map(k => [k, rows.filter(r => r.status === k).length])) : rep.counts;
     return {variant: rep.variant, counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
       spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
   }
