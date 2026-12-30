@@ -1171,13 +1171,13 @@ globalThis.WaffleUIKit = (() => {
     const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
     const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && among(n));
     const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
-    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
+    // (Controls with one name in no row are told by their order while none came or went; one that was off, if its name is its own.)
     const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
     const rowNow = () => row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey);
     const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
     return {
       key: [rowKey, name, nth].join("\n"),
-      find() { const at = rowNow(), now = alike(controls(at || container), at); return twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null; },
+      find() { const at = rowNow(), now = alike(controls(at || container), at); return nth < 0 ? twins.length || now.length > 1 ? null : now[0] : twins.length < 2 || now.length === twins.length ? now[nth] : null; },
       next() { const at = rowNow(); return at && near(controls(at), inRow) || near(controls(container), inAll); }
     };
   }

@@ -413,7 +413,8 @@ globalThis.WaffleNavCommon = (() => {
     const from = loadingMenu;
     if (!from || !container.contains(from)) return rebuild();
     const place = placeOf(container, from), out = rebuild();
-    if (!from.isConnected) place.find()?.click();
+    // (For the button alone: a row around it may draw the container again when it is clicked.)
+    if (!from.isConnected) place.find()?.dispatchEvent(new MouseEvent("click", {cancelable: true}));
     return out;
   }
 

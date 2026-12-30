@@ -89,6 +89,22 @@ const show = process.argv.includes("--show");
         }
         await page.evaluate(() => menuBox.remove());
       }
+      // The press is the button's alone, and never another button's of the same name: a row whose click draws the list again
+      // does not get it, and the second button, off while it loads, does not open the first one's menu.
+      assert.deepEqual(await page.evaluate(async () => {
+        const K = WaffleUIKit, menus = WaffleContextMenu, box = document.body.appendChild(document.createElement("div")), out = [];
+        const more = entry => K.menuButton("More", [K.button(entry)]), settled = () => new Promise(done => setTimeout(done, 50));
+        let draws = 0;
+        const list = () => { draws++; const row = document.createElement("div"); row.onclick = () => K.keepFocus(box, list); row.append(more("In a row")); box.replaceChildren(row); };
+        const pair = off => { const second = more("Second"); second.disabled = off; box.replaceChildren(more("First"), second); };
+        list(); box.querySelector("button").click(); await settled(); out.push(menus.isOpen(), draws); menus.close();
+        pair(false); box.lastChild.click(); K.keepFocus(box, () => pair(true)); await settled(); out.push(menus.isOpen());
+        for (const off of [true, false]) {
+          pair(false); box.lastChild.click(); box.lastChild.disabled = true; K.keepFocus(box, () => pair(off)); await settled(); out.push(menus.isOpen());
+        }
+        menus.close(); box.remove();
+        return out;
+      }), [true, 2, false, false, false], "one press, one button");
     });
 
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
