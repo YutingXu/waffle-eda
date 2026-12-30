@@ -102,7 +102,7 @@ globalThis.WaffleDraftTools = (() => {
   }
   // A step was judged under the locks when it was made, with what the board update may do besides. Here and in the page
   // (agent-steps.js) one rule says whether they still let it.
-  const mayNot = (step, p) => { const locked = WaffleAgentSteps.lockedIn(step, p); if (locked.length) throw Error(A.locks.named(locked) + "."); };
+  const mayNot = (step, p) => { const locked = WaffleAgentSteps.lockedIn(step, p); if (locked) throw Error(locked.text); };
   function lay(steps, judged = false) {
     let out;
     const left = D.edit(p => {

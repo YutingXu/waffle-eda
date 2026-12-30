@@ -218,6 +218,16 @@ module.exports = async function agentDraftScenario() {
     await refusal("move_parts", {component: "J1", dx: 1}, /^J1 is locked\. Only the user can unlock an object\.$/);
     await refusal("delete_objects", {designators: ["J1"], document_id: board().id}, /locked/i);
     await refusal("pour_copper", {polygon_ids: [pour.id], settings: {locked: false}}, /locked/);
+    // What is grouped with a locked part stays with it, whichever tool would move it. Its value is no matter of place.
+    for (const key of ["unionId", "groupId"]) {
+      const together = on => user(() => { for (const ref of ["J1", "R1"]) if (on) part(ref)[key] = "u1"; else delete part(ref)[key]; }, [part("J1"), part("R1")]);
+      together(true);
+      for (const move of [{dx: 1}, {rotation: 90}]) await refusal("move_parts", {component: "R1", ...move, document_id: board().id}, /^Grouped objects stay together\. J1 is locked\. Only the user can unlock it\.$/);
+      await refusal("set_values", {changes: [{designator: "R1", layer: "Bottom"}], document_id: board().id}, /^Grouped objects stay together\. J1 is locked/);
+      ok((await ask("set_values", {changes: [{designator: "R1", value: "9 kΩ"}], document_id: board().id})).step, "its value can change");
+      await ask("undo_step");
+      together(false);
+    }
     await refusal("move_parts", {component: "R1", dx: "1"}, /dx/);
     await refusal("set_values", {changes: [{object_id: pour.id, width: 1}]}, /pour has no width/);
     await refusal("route_connection", {from: "R2", to: {component: "J2", pad: "1"}}, /from/);

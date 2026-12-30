@@ -62,7 +62,7 @@ globalThis.WaffleSymbols = (() => {
       if(!style || style==="source"){
         if(def.sourceSymbolShapes){
           def.symbol={...def.symbol,shapes:def.sourceSymbolShapes};
-          delete def.sourceSymbolShapes;changed++;defs.push(def);
+          delete def.sourceSymbolShapes;globalThis.WaffleLibraryStore?.invalidate?.(def);changed++;defs.push(def);
         }
         continue;
       }
@@ -72,6 +72,7 @@ globalThis.WaffleSymbols = (() => {
       if(JSON.stringify(def.symbol.shapes)===JSON.stringify(shapes))continue;
       if(!def.sourceSymbolShapes)def.sourceSymbolShapes=def.symbol.shapes;
       def.symbol={...def.symbol,shapes};
+      globalThis.WaffleLibraryStore?.invalidate?.(def);
       changed++;defs.push(def);
     }
     project.symbolPreferences=chosen;

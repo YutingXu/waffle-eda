@@ -39,13 +39,21 @@ globalThis.WaffleDXF = (() => {
   const sweepOf = s => { const d = s.ccw ? n360(s.end - s.start) : -n360(s.start - s.end); return d === 0 ? (s.ccw ? 360 : -360) : d; };
   const L = (a, b) => ({kind: "line", a, b});
   const C = (c, r, start, end, ccw = true) => ({kind: "arc", c, r, start, end, ccw});
+  const MAX_BULGE = 1e5, MAX_ARC_SEGMENTS = 4096;
+  const segFinite = g => g.kind === "line" ? Number.isFinite(g.a[0]) && Number.isFinite(g.a[1]) && Number.isFinite(g.b[0]) && Number.isFinite(g.b[1])
+    : g.kind === "arc" ? Number.isFinite(g.c[0]) && Number.isFinite(g.c[1]) && Number.isFinite(g.r) && g.r > 0 && Number.isFinite(g.start) && Number.isFinite(g.end)
+    : Number.isFinite(g.center[0]) && Number.isFinite(g.center[1]) && Number.isFinite(g.cosineAxis[0]) && Number.isFinite(g.cosineAxis[1]) && Number.isFinite(g.sineAxis[0]) && Number.isFinite(g.sineAxis[1]) && Number.isFinite(g.start) && Number.isFinite(g.sweep);
   function bulgeSeg(a, b, bulge) {
     const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (!(Math.abs(bulge) > 1e-12) || d < 1e-12) return L(a, b);
-    const s = d * (1 - bulge * bulge) / (4 * bulge);
+    if (!Number.isFinite(d) || !(Math.abs(bulge) > 1e-12) || d < 1e-12) return L(a, b);
+    const ab = Math.abs(bulge);
+    if (ab > MAX_BULGE) return L(a, b);
+    const s = d * (1 / bulge - bulge) / 4;
     const cx = (a[0] + b[0]) / 2 - (b[1] - a[1]) / d * s, cy = (a[1] + b[1]) / 2 + (b[0] - a[0]) / d * s;
-    const r = d * (1 + bulge * bulge) / (4 * Math.abs(bulge));
-    return C([cx, cy], r, Math.atan2(a[1] - cy, a[0] - cx) / D2R, Math.atan2(b[1] - cy, b[0] - cx) / D2R, bulge > 0);
+    const r = d * (1 / ab + ab) / 4;
+    const st = Math.atan2(a[1] - cy, a[0] - cx) / D2R, en = Math.atan2(b[1] - cy, b[0] - cx) / D2R;
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || !(r > 0) || !Number.isFinite(st) || !Number.isFinite(en)) return L(a, b);
+    return C([cx, cy], r, st, en, bulge > 0);
   }
   const polyline = (pts, closed) => {
     const out = [];
@@ -59,25 +67,33 @@ globalThis.WaffleDXF = (() => {
   const tp = (m, p) => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
   const isId = m => m === ID;
   function transform(segs, m, tol) {
-    if (isId(m) && segs.every(g => g.kind !== "ellipseArc")) return segs;
+    if (isId(m) && segs.every(g => g.kind !== "ellipseArc")) return segs.every(segFinite) ? segs : null;
     const det = m[0] * m[3] - m[1] * m[2], s = Math.sqrt(Math.abs(det)), eps = 1e-9 * Math.max(1, s);
+    if (!Number.isFinite(det) || !Number.isFinite(s)) return null;
     const similar = Math.abs(m[0] - m[3]) < eps && Math.abs(m[1] + m[2]) < eps || Math.abs(m[0] + m[3]) < eps && Math.abs(m[1] - m[2]) < eps;
     const out = [];
     for (const g of segs) {
-      if (g.kind !== "ellipseArc" && isId(m)) { out.push(g); continue; }
-      if (g.kind === "line") { out.push(L(tp(m, g.a), tp(m, g.b))); continue; }
+      if (g.kind !== "ellipseArc" && isId(m)) { if (!segFinite(g)) return null; out.push(g); continue; }
+      if (g.kind === "line") {
+        const a = tp(m, g.a), b = tp(m, g.b);
+        if (!finite([...a, ...b])) return null;
+        out.push(L(a, b)); continue;
+      }
       if (g.kind === "arc" && similar && s > 0) {
-        const c = tp(m, g.c), a = tp(m, up(g.c, g.r, g.start)), b = tp(m, up(g.c, g.r, g.end));
-        const full = Math.abs(sweepOf(g)) === 360, st = Math.atan2(a[1] - c[1], a[0] - c[0]) / D2R;
-        out.push(C(c, g.r * s, st, full ? st : Math.atan2(b[1] - c[1], b[0] - c[0]) / D2R, det > 0 ? g.ccw : !g.ccw));
+        const c = tp(m, g.c), nr = g.r * s, a = tp(m, up(g.c, g.r, g.start)), b = tp(m, up(g.c, g.r, g.end));
+        if (!finite([...c, nr, ...a, ...b]) || !(nr > 0)) return null;
+        const full = Math.abs(sweepOf(g)) === 360, st = Math.atan2(a[1] - c[1], a[0] - c[0]) / D2R, en = full ? st : Math.atan2(b[1] - c[1], b[0] - c[0]) / D2R;
+        if (!Number.isFinite(st) || !Number.isFinite(en)) return null;
+        out.push(C(c, nr, st, en, det > 0 ? g.ccw : !g.ccw));
       } else {
         const ellipse = g.kind === "ellipseArc", [x, y] = tp(m, ellipse ? g.center : g.c);
         const axis = ([u, v]) => [m[0] * u + m[2] * v, -m[1] * u - m[3] * v];
         const edge = {kind: "ellipseArc", center: [x, -y], start: g.start, sweep: ellipse ? g.sweep : sweepOf(g),
           cosineAxis: axis(ellipse ? g.cosineAxis : [g.r, 0]), sineAxis: axis(ellipse ? g.sineAxis : [0, g.r])};
-        const points = WaffleGeometryCurves.flatten([edge], tol);
-        if (points.length > 4097) throw new RangeError("A DXF curve exceeds the 4,096 segment limit at the requested tolerance.");
-        out.push(...polyline(points.map(([x, y]) => [x, -y]), false));
+        if (!segFinite(edge)) return null;
+        const points = WaffleGeometryCurves.project([edge], tol, {maxSegments: MAX_ARC_SEGMENTS});
+        if (!points.every(p => finite(p))) return null;
+        out.push(...polyline(points.map(([px, py]) => [px, -py]), false));
       }
     }
     return out;
@@ -125,7 +141,7 @@ globalThis.WaffleDXF = (() => {
 
   // ---------------------------------------------------------------------------
   // Entity conversion (DXF axes, own units).
-  function lwpolyline(r) {
+  function lwpolyline(r, warn) {
     const pts = [], bulges = [], flag = int(r, 70, 0);
     for (let i = 0; i < r.codes.length; i++) {
       const c = r.codes[i];
@@ -134,12 +150,17 @@ globalThis.WaffleDXF = (() => {
       else if (c === 42 && pts.length) bulges[bulges.length - 1] = realValue(r.vals[i]);
     }
     if (!finite([flag, ...pts.flat(), ...bulges])) return null;
-    return polyFrom(pts, bulges, (flag & 1) === 1);
+    return polyFrom(pts, bulges, (flag & 1) === 1, warn);
   }
-  function polyFrom(pts, bulges, closed) {
+  function polyFrom(pts, bulges, closed, warn) {
     const segs = [];
-    for (let i = 0; i + 1 < pts.length; i++) segs.push(bulgeSeg(pts[i], pts[i + 1], bulges[i]));
-    if (closed && pts.length > 1) segs.push(bulgeSeg(pts[pts.length - 1], pts[0], bulges[pts.length - 1]));
+    const addSeg = (a, b, bulge) => {
+      const g = bulgeSeg(a, b, bulge);
+      if (Math.abs(bulge) > MAX_BULGE && g.kind === "line") warn?.("Extreme polyline bulges were linearized");
+      segs.push(g);
+    };
+    for (let i = 0; i + 1 < pts.length; i++) addSeg(pts[i], pts[i + 1], bulges[i]);
+    if (closed && pts.length > 1) addSeg(pts[pts.length - 1], pts[0], bulges[pts.length - 1]);
     return {segs: segs.filter(g => g.kind === "arc" || g.a[0] !== g.b[0] || g.a[1] !== g.b[1]), closed};
   }
   function ellipse(r, warn) {
@@ -175,11 +196,12 @@ globalThis.WaffleDXF = (() => {
     const n = ctrl.length;
     if (n >= p + 1 && p >= 1 && knots.length === n + p + 1) {
       const W = weights.length === n ? weights : null;
+      if (W && W.some(w => !(w > 0))) return null;
       const u0 = knots[p], u1 = knots[n];
-      if (!(u1 > u0)) return {segs: []};
-      warn("Splines were approximated by line segments");
+      if (!Number.isFinite(u1 - u0) || !(u1 > u0)) return {segs: []};
       // Sample density from the control polygon length.
       let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(ctrl[i][0] - ctrl[i - 1][0], ctrl[i][1] - ctrl[i - 1][1]);
+      if (!Number.isFinite(len)) return null;
       const count = Math.min(4000, Math.max(8 * (n - p), Math.ceil(Math.sqrt(len / Math.max(tol, 1e-9)) * 2), 16));
       const pts = [];
       let k = p;
@@ -192,8 +214,13 @@ globalThis.WaffleDXF = (() => {
           const i = k - p + j, den = knots[i + p - lv + 1] - knots[i], al = den ? (u - knots[i]) / den : 0;
           d[j] = [(1 - al) * d[j - 1][0] + al * d[j][0], (1 - al) * d[j - 1][1] + al * d[j][1], (1 - al) * d[j - 1][2] + al * d[j][2]];
         }
-        pts.push([d[p][0] / d[p][2], d[p][1] / d[p][2]]);
+        const wx = d[p][0], wy = d[p][1], ww = d[p][2];
+        if (!(ww > 1e-15) || !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(ww)) return null;
+        const px = wx / ww, py = wy / ww;
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
+        pts.push([px, py]);
       }
+      warn("Splines were approximated by line segments");
       const shut = closed || Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9;
       if (shut) pts.pop();
       return {segs: polyline(pts, shut), closed: shut};
@@ -230,13 +257,13 @@ globalThis.WaffleDXF = (() => {
         }
         case "ARC": {
           const c = [real(r, 10), real(r, 20)], rr = real(r, 40), start = real(r, 50, 0), end = real(r, 51, 0);
-          if (!finite([...c, rr, start, end, nz])) return malformed();
+          if (!finite([...c, rr, start, end, nz]) || (rr > 0 && !finite([...up(c, rr, start), ...up(c, rr, end)]))) return malformed();
           if (rr > 0) g = {segs: [C(c, rr, start, end)]};
           break;
         }
         case "CIRCLE": {
           const c = [real(r, 10), real(r, 20)], rr = real(r, 40);
-          if (!finite([...c, rr, nz])) return malformed();
+          if (!finite([...c, rr, nz]) || (rr > 0 && !finite([c[0] + rr, c[0] - rr, c[1] + rr, c[1] - rr]))) return malformed();
           // A CIRCLE has an extrusion axis but no start vertex. Optional application data
           // remembers where an editable full-turn path began in its object coordinates.
           const i = r.codes.findIndex((code,k) => code === 1001 && r.vals[k] === "WAFFLE" && r.codes[k+1] === 1000 && r.vals[k+1] === "ARC_START" && r.codes[k+2] === 1040);
@@ -244,7 +271,7 @@ globalThis.WaffleDXF = (() => {
           if (rr > 0) g = {segs:[C(c,rr,start,start+180), C(c,rr,start+180,start+360)], closed:true};
           break;
         }
-        case "LWPOLYLINE": g = lwpolyline(r); if (!g || !Number.isFinite(nz)) return malformed(); break;
+        case "LWPOLYLINE": g = lwpolyline(r, warn); if (!g || !Number.isFinite(nz)) return malformed(); break;
         case "POLYLINE": {
           const f = int(r, 70, 0);
           if (!Number.isInteger(f)) return malformed();
@@ -258,7 +285,7 @@ globalThis.WaffleDXF = (() => {
           }
           if (!finite([...pts.flat(), ...bulges, nz])) return malformed();
           if (f & 8) { bulges.fill(0); if (nz !== 1) warn("3D polylines were projected onto the XY plane"); }
-          g = polyFrom(pts, bulges, (f & 1) === 1);
+          g = polyFrom(pts, bulges, (f & 1) === 1, warn);
           if (f & 8) return g.segs.length ? {segs: g.segs, closed: g.closed, flip: false} : null;
           break;
         }
@@ -315,14 +342,23 @@ globalThis.WaffleDXF = (() => {
         }
         return null;
       }
-      if (g.flip) g.segs = transform(g.segs, OCS_FLIP, tolFor());
+      if (g.flip) {
+        g.segs = transform(g.segs, OCS_FLIP, tolFor());
+        if (!g.segs) { warn("DXF " + (NOUN[r.type] || "entities") + " with malformed coordinates were skipped"); opt.entityResult?.(sourceOf(r), r.type, "dropped", layerOf(r)); return null; }
+      }
       return {type: r.type, layer: layerOf(r), segs: g.segs, closed: g.closed,
         ...(opt.entityResult ? {reference:sourceOf(r), projected:r.type === "POLYLINE" && !!(int(r,70,0) & 8)} : {})};
     }
     const yflip = g => g.kind === "line" ? {kind: "line", a: [g.a[0], -g.a[1]], b: [g.b[0], -g.b[1]]} : {kind: "arc", c: [g.c[0], -g.c[1]], r: g.r, start: g.start, end: g.end, ccw: g.ccw};
     let expanded = 0, expandedSegments = 0;
     function emit(p, m, layer) {
-      const segs = transform(p.segs, m, tolFor()).map(yflip);
+      const transformed = transform(p.segs, m, tolFor());
+      if (!transformed) {
+        warn("DXF entities with out-of-range coordinates were skipped");
+        opt.entityResult?.(p.reference, p.type, "dropped", layer);
+        return;
+      }
+      const segs = transformed.map(yflip);
       if (segs.length) {
         expandedSegments += segs.length;
         if (expandedSegments > 2000000) throw Error("The expanded DXF exceeds two million geometry segments.");
@@ -350,6 +386,7 @@ globalThis.WaffleDXF = (() => {
         local = mul([1, 0, 0, 1, ins.at[0] + cos * ox - sin * oy, ins.at[1] + sin * ox + cos * oy], mul(local, [1, 0, 0, 1, -b.base[0], -b.base[1]]));
         if (ins.flip) local = mul(OCS_FLIP, local);
         const mm = isId(m) ? local : mul(m, local);
+        if (!finite(mm)) { warn("DXF block inserts with malformed coordinates were skipped"); opt.entityResult?.(ins.reference, "INSERT", "dropped", layer); continue; }
         for (const p of b.items) {
           const l = p.layer === "0" ? layer : p.layer;
           if (p.insert) expand(p, mm, l, [...stack, ins.name]);
@@ -468,23 +505,48 @@ globalThis.WaffleDXF = (() => {
     for (const e of entities) if (!layers || layers.has(e.layer)) S.contourBounds(e.segs, b);
     return b[0] === Infinity ? null : b;
   }
+  // Bounded arc projection so extreme-radius DXF arcs never exceed WaffleGeometryCurves' point cap.
+  const r6 = v => Math.abs(v) >= 1e15 ? v : Math.round(v * 1e6) / 1e6 + 0;
+  function projectArcPoints(S, g, tol) {
+    if (!finite([g.c[0] + g.r, g.c[0] - g.r, g.c[1] + g.r, g.c[1] - g.r])) return null;
+    const pts = WaffleGeometryCurves.project([WaffleGeometryCurves.arcEdge(g, S.sweep(g))], tol, {maxSegments: MAX_ARC_SEGMENTS}).map(p => [r6(p[0]), r6(p[1])]);
+    return pts.every(finite) ? pts : null;
+  }
+  function arcNeedsCap(S, g, tol = 0.005) {
+    const sw = Math.abs(S.sweep(g));
+    if (!(g.r > 0) || !(sw > 0)) return false;
+    const step = 4 * Math.asin(Math.sqrt(Math.min(1, tol / g.r / 2))) / D2R;
+    return !(step > 0) || Math.ceil(sw / Math.min(90, step)) > 16384;
+  }
   // Segments of the chosen layers in millimetres: model = file * mm + offset. Line ends are rounded
   // to the micrometre; an arc keeps its exact centre and radius, so its ends (which the board shape
   // welds its lines to) stay the file's own points and a write/read cycle cannot creep.
   function segments(result, opt = {}) {
-    const k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
-    const r6 = v => Math.round(v * 1e6) / 1e6 + 0, P = p => [r6(p[0] * k + off[0]), r6(p[1] * k + off[1])];
+    const S = globalThis.WaffleBoardShape, k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
+    const P = p => [r6(p[0] * k + off[0]), r6(p[1] * k + off[1])];
     const out = [];
     result.entities.forEach((e, i) => {
       if (layers && !layers.has(e.layer)) return;
-      for (const g of e.segs) out.push({seg: g.kind === "line" ? {kind: "line", a: P(g.a), b: P(g.b)} : {kind: "arc", c: [g.c[0] * k + off[0], g.c[1] * k + off[1]], r: g.r * k, start: g.start, end: g.end, ccw: g.ccw}, id: null, entity: i});
+      for (const g of e.segs) {
+        if (g.kind === "line") {
+          const a = P(g.a), b = P(g.b);
+          if (finite([...a, ...b])) out.push({seg: {kind: "line", a, b}, id: null, entity: i});
+        } else {
+          const seg = {kind: "arc", c: [g.c[0] * k + off[0], g.c[1] * k + off[1]], r: g.r * k, start: g.start, end: g.end, ccw: g.ccw};
+          if (!segFinite(seg)) continue;
+          if (arcNeedsCap(S, seg)) {
+            const pts = projectArcPoints(S, seg, 0.005);
+            if (pts) for (let j = 0; j + 1 < pts.length; j++) out.push({seg: {kind: "line", a: pts[j], b: pts[j + 1]}, id: null, entity: i});
+          } else out.push({seg, id: null, entity: i});
+        }
+      }
     });
     return out;
   }
   // Entities of the chosen layers as model polylines (for graphics import).
   function polylines(result, opt = {}) {
     const S = globalThis.WaffleBoardShape, k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
-    const out = [];
+    const tol = opt.tolerance || .005, out = [];
     for (const e of result.entities) {
       if (layers && !layers.has(e.layer)) continue;
       // Split each entity into runs of connected segments.
@@ -495,11 +557,15 @@ globalThis.WaffleDXF = (() => {
       for (const g0 of full ? [{...first, end:first.start}] : e.segs) {
         const g = g0.kind === "line" ? {kind: "line", a: [g0.a[0] * k + off[0], g0.a[1] * k + off[1]], b: [g0.b[0] * k + off[0], g0.b[1] * k + off[1]]}
           : {kind: "arc", c: [g0.c[0] * k + off[0], g0.c[1] * k + off[1]], r: g0.r * k, start: g0.start, end: g0.end, ccw: g0.ccw};
+        if (!segFinite(g)) { flush(); continue; }
         if (opt.exactArcs && g.kind === "arc") {
-          flush(); out.push({layer:e.layer, arc:g, points:S.arcPoints(g,opt.tolerance || .005), closed:false});
+          const pts = projectArcPoints(S, g, tol);
+          flush();
+          if (pts) out.push({layer:e.layer, arc:g, points:pts, closed:false});
           continue;
         }
-        const pts = g.kind === "arc" ? S.arcPoints(g, opt.tolerance || .005) : [S.ends(g)[0].map(v => Math.round(v * 1e6) / 1e6), S.ends(g)[1].map(v => Math.round(v * 1e6) / 1e6)];
+        const pts = g.kind === "arc" ? projectArcPoints(S, g, tol) : [S.ends(g)[0].map(r6), S.ends(g)[1].map(r6)];
+        if (!pts || !pts.every(finite)) { flush(); continue; }
         const last = run[run.length - 1];
         if (last && Math.hypot(last[0] - pts[0][0], last[1] - pts[0][1]) < 1e-6) run.push(...pts.slice(1)); else { flush(); run = pts.slice(); }
       }
@@ -562,7 +628,14 @@ globalThis.WaffleDXF = (() => {
       if (!segs.length) continue;
       S.contourBounds(segs, ext);
       const full = e.segs.length === 1 && e.segs[0].kind === "arc" && Math.abs(S.sweep(e.segs[0])) === 360;
-      if (full || segs.length === 2 && segs.every(g => g.kind === "arc") && e.closed && Math.abs(segs[0].r - segs[1].r) < 1e-9 && Math.abs(segs[0].c[0] - segs[1].c[0]) < 1e-9 && Math.abs(segs[0].c[1] - segs[1].c[1]) < 1e-9) {
+      const twoArcCircle = !full && segs.length === 2 && segs.every(g => g.kind === "arc") && e.closed &&
+        segs[0].ccw === segs[1].ccw &&
+        Math.abs(segs[0].r - segs[1].r) < 1e-9 &&
+        Math.abs(segs[0].c[0] - segs[1].c[0]) < 1e-9 &&
+        Math.abs(segs[0].c[1] - segs[1].c[1]) < 1e-9 &&
+        Math.abs(Math.abs(S.sweep(segs[0]) + S.sweep(segs[1])) - 360) < 1e-6 &&
+        Math.hypot(S.ends(segs[0])[1][0] - S.ends(segs[1])[0][0], S.ends(segs[0])[1][1] - S.ends(segs[1])[0][1]) < 1e-6;
+      if (full || twoArcCircle) {
         const g = segs[0];
         push(0, "CIRCLE", 8, L8, 10, g.ccw ? fx(g.c[0]) : String(-Number(fx(g.c[0]))), 20, fy(g.c[1]), 30, "0", 40, fr(g.r));
         if (!g.ccw) push(210,"0",220,"0",230,"-1");
@@ -624,6 +697,7 @@ globalThis.WaffleDXF = (() => {
     const counts = new Map(), add = l => counts.set(l, (counts.get(l) || 0) + 1);
     for (const i of doc.items) {
       if (Array.isArray(i.points) && i.points.length >= 2) add(i.layer || "Top");
+      else if (i.kind === "circle" && Number.isFinite(i.r) && i.r > 0) add(i.layer || "Top");
       else if (i.kind === "part") { const fp = Waffle.placedFootprint(defs, i, doc); for (const s of fp?.shapes || []) if (s.kind === "path" || s.kind === "circle") add(shapeLayerOf(i, s)); }
     }
     return [...counts].map(([name, count]) => ({name, count})).sort((a, b) => a.name.localeCompare(b.name));
@@ -642,8 +716,16 @@ globalThis.WaffleDXF = (() => {
     const left = (kind, id) => opt.sourceEntity?.(kind, id, "dropped", "The DXF export writes outlines, lines and drill holes only.");
     for (const i of (globalThis.WafflePCBDraw ? WafflePCBDraw.forExport(doc, {units: opt.units === "mil" ? "mil" : "mm"}) : doc).items) {
       if (Array.isArray(i.points) && i.points.length >= 2 && chosen.has(i.layer || "Top")) {
-        const arc = A.pathArc(i);
-        entities.push({layer: i.layer || "Top", segs: arc ? [arc] : S.polySegments(i.points, !!i.closed, {fitArcs: true}), closed: !!i.closed});
+        const region = i.fill && i.points.length >= 3 && i.regionShape && S.regionOf(i);
+        if (region) {
+          for (const contour of S.profileContours(region)) entities.push({layer: i.layer || "Top", segs: contour, closed: true});
+        } else {
+          const arc = A.pathArc(i);
+          entities.push({layer: i.layer || "Top", segs: arc ? [arc] : S.polySegments(i.points, !!i.closed, {fitArcs: true}), closed: !!i.closed});
+        }
+        opt.sourceEntity?.(i.kind, i.id, i.fill || i.width > 0 ? "approximated" : "kept");
+      } else if (i.kind === "circle" && Number.isFinite(i.x) && Number.isFinite(i.y) && Number.isFinite(i.r) && i.r > 0 && chosen.has(i.layer || "Top")) {
+        entities.push({layer: i.layer || "Top", segs: [S.arc([i.x, i.y], i.r, 0, 0, true)], closed: true});
         opt.sourceEntity?.(i.kind, i.id, i.fill || i.width > 0 ? "approximated" : "kept");
       } else if (i.kind === "part" && chosen.size) {
         const fp = Waffle.placedFootprint(defs, i, doc);
@@ -653,9 +735,14 @@ globalThis.WaffleDXF = (() => {
           const l = shapeLayerOf(i, s);
           if (!chosen.has(l)) continue;
           if (s.kind === "path" && s.points?.length >= 2) {
-            const arc = A.pathArc(s), place = p => A.world(p, i);
+            const region = s.fill && s.points.length >= 3 && s.regionShape && S.regionOf(s), place = p => A.world(p, i);
             opt.sourceEntity?.("Footprint graphic", i.id + "/graphic/" + member, s.width > 0 || s.fill ? "approximated" : "kept");
-            entities.push({layer:l, segs:arc ? [A.transformArc(arc, place, i.angle || 0, !!i.mirror)] : S.polySegments(s.points.map(place), !!s.closed, {fitArcs:true}), closed:!!s.closed});
+            if (region) {
+              for (const contour of S.profileContours(region)) entities.push({layer: l, segs: S.placeContour(contour, place, i.angle || 0, !!i.mirror), closed: true});
+            } else {
+              const arc = A.pathArc(s);
+              entities.push({layer:l, segs:arc ? [A.transformArc(arc, place, i.angle || 0, !!i.mirror)] : S.polySegments(s.points.map(place), !!s.closed, {fitArcs:true}), closed:!!s.closed});
+            }
           }
           else if (s.kind !== "circle") left("Footprint " + s.kind, i.id + "/graphic/" + member);
           else if (s.r > 0) { opt.sourceEntity?.("Footprint circle", i.id + "/graphic/" + member, s.width > 0 || s.fill ? "approximated" : "kept"); const c = A.world([s.x, s.y], i); entities.push({layer: l, segs: [S.arc(c, s.r, 0, 0, true)], closed: true}); }

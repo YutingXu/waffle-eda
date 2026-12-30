@@ -2046,9 +2046,9 @@ globalThis.WaffleRouter = (() => {
   }
   // Ids among `ids` of tracks on a differential pair's nets (WaffleDiffPair, when loaded), which the
   // pair commands retrace and gloss.
-  function pairTracks(board, ids) {
+  function pairTracks(board, ids, opts) {
     let nets;
-    try { nets = new Set((globalThis.WaffleDiffPair?.pairs?.(board) || []).flatMap(p => [p.positive, p.negative])); } catch { return []; }
+    try { nets = new Set((globalThis.WaffleDiffPair?.pairs?.(board, opts) || []).flatMap(p => [p.positive, p.negative])); } catch { return []; }
     const want = new Set(ids || []);
     return board.items.filter(i => i.kind === "track" && want.has(i.id) && i.net && nets.has(i.net)).map(i => i.id);
   }
@@ -4074,28 +4074,31 @@ globalThis.WaffleRouter = (() => {
       }
     }
     const pours = poursOf(W, o.fresh ? null : {defs, project:o.project}), links = new Map(), joinedTo = k => { if (!links.has(k)) links.set(k, joined(W, k)); return links.get(k); };
-    for (const {t, points, ids: mergedIds} of work.values()) {
-      const straight = simplify(points), folds = pathLength(straight) < pathLength(points) - 1e-6;
-      let pts = straight;
-      if (folds || o.shortcut !== false && pts.length > 2) {
-        const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET, own = new Set(mergedIds.map(id => W.ownerById.get(id)));
-        const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8}), keeps = keeper(c, points, pours, own);
-        for (const k of own) for (let f = W.owners[k].first, e = f + W.owners[k].count; f < e; f++) c.exempt.add(f);
-        c.until = clock() + (o.budgetMs || 20);
-        const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any", weak = o.effort === "weak";
-        if (folds && !keeps(pts, points)) pts = points;
-        else if (o.shortcut !== false) pts = optimize(c, pts, style, weak ? 120 : 300, false, weak ? (2 * t.width + c.maxClr) ** 2 * 2 : Infinity, keeps);
-        const drawn = folds ? points : straight;
-        if (pts.length !== drawn.length || pts.some((p, i) => dist(p, drawn[i]) > 1e-9)) {
-          if (inLoop(W, points, c.hw, c.li, nid, own, joinedTo)) pts = drawn;
-          // The later tracks are checked against this one as it is now.
-          else for (const k of own) W.scene.set(k, {kind:"track", points:W.owners[k].id === t.id ? pts : [], width:t.width, layer:t.layer, net:nid});
+    try {
+      for (const {t, points, ids: mergedIds} of work.values()) {
+        const straight = simplify(points), folds = pathLength(straight) < pathLength(points) - 1e-6;
+        let pts = straight;
+        if (folds || o.shortcut !== false && pts.length > 2) {
+          const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET, own = new Set(mergedIds.map(id => W.ownerById.get(id)));
+          const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8}), keeps = keeper(c, points, pours, own);
+          for (const k of own) for (let f = W.owners[k].first, e = f + W.owners[k].count; f < e; f++) c.exempt.add(f);
+          c.until = clock() + (o.budgetMs || 20);
+          const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any", weak = o.effort === "weak";
+          if (folds && !keeps(pts, points)) pts = points;
+          else if (o.shortcut !== false) pts = optimize(c, pts, style, weak ? 120 : 300, false, weak ? (2 * t.width + c.maxClr) ** 2 * 2 : Infinity, keeps);
+          const drawn = folds ? points : straight;
+          if (pts.length !== drawn.length || pts.some((p, i) => dist(p, drawn[i]) > 1e-9)) {
+            if (inLoop(W, points, c.hw, c.li, nid, own, joinedTo)) pts = drawn;
+            // The later tracks are checked against this one as it is now.
+            else for (const k of own) W.scene.set(k, {kind:"track", points:W.owners[k].id === t.id ? pts : [], width:t.width, layer:t.layer, net:nid});
+          }
         }
+        const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
+        if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
       }
-      const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
-      if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
+    } finally {
+      W.scene.reset();
     }
-    W.scene.reset();
     return {add:[], remove:[...remove], modify};
   }
   // Interior points of polyline pts (owner `self`, layer li) where other copper of net `net` joins it:
@@ -4465,7 +4468,7 @@ globalThis.WaffleRouter = (() => {
   const SLIDE_MIN = 0.01;
   const SLIDE_STATUS = {ok:"Slid", pushed:"Slid and pushed", blocked:"Held", violation:"Slid with a clearance violation", refused:"Not slid"};
   // Why segment k of track `it` cannot slide in this version, or null.
-  function slideRefusal(board, it, k) {
+  function slideRefusal(board, it, k, opts) {
     if (!it || it.kind !== "track" || !(it.points?.length >= 2) || layerIndex(it.layer) < 0) return "Choose a copper track segment to slide.";
     if (it.locked) return "The track is locked — unlock in Inspector to slide it.";
     const p = it.points, arc = it.arc || globalThis.Waffle?.pathArc?.(it);
@@ -4474,7 +4477,7 @@ globalThis.WaffleRouter = (() => {
       return l > 0 ? Math.acos(Math.max(-1, Math.min(1, (x[0] * y[0] + x[1] * y[1]) / l))) : 0; };
     const soft = i => i > 0 && i < p.length - 1 && (t => t > 1e-3 && t < 0.35)(turn(i));
     if (arc || k >= 0 && k < p.length - 1 && dist(p[k], p[k + 1]) < 0.6 && (soft(k) || soft(k + 1))) return "Arc tracks do not slide yet.";
-    if (pairTracks(board, [it.id]).length) return "Differential pair tracks do not slide yet: use Route › Interactive differential pair routing or Route › Differential pairs › Retrace differential pair….";
+    if (pairTracks(board, [it.id], opts).length) return "Differential pair tracks do not slide yet: use Route › Interactive differential pair routing or Route › Differential pairs › Retrace differential pair….";
     if (meanderTrack(board, it)) return "Length-tuning meanders do not slide: retune them with Route › Interactive length tuning.";
     if (!(k >= 0 && k < p.length - 1)) return "Choose a segment of the track to slide.";
     if (dist(p[k], p[k + 1]) < 1e-6) return "This segment has no length.";
@@ -4496,7 +4499,7 @@ globalThis.WaffleRouter = (() => {
     const P0 = (it.points || []).map(p => [p[0], p[1]]);
     let k = Number.isInteger(o.seg) ? o.seg : -1, mode = MODES.includes(o.mode) ? o.mode : "walkaround";
     if (k < 0 && Array.isArray(o.at)) for (let i = 1, best = Infinity; i < P0.length; i++) { const d2 = pt2(o.at[0], o.at[1], P0[i - 1][0], P0[i - 1][1], P0[i][0], P0[i][1]); if (d2 < best - 1e-12) { best = d2; k = i - 1; } }
-    const refusal = slideRefusal(board, it, k);
+    const refusal = slideRefusal(board, it, k, o);
     if (refusal) return refusedSlide(refusal, mode);
     const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
     sc.reset();

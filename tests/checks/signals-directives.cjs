@@ -70,4 +70,19 @@ function sample() {
   w.polarity = 2; assert.throws(() => A.validate(p)); w.polarity = 1; A.validate(p);
   w.tags = "HS"; assert.throws(() => A.validate(p)); w.tags = ["HS"]; A.validate(p);
 }
+{
+  // S3 #3: signals.js never silently swallows WaffleHierarchy.compile* errors into flat fallbacks.
+  const {p, sch} = sample();
+  sch.items.find(i => i.kind === "wire").tags = ["HS"];
+  const prevCached = WaffleHierarchy.compileCached, prevCompile = WaffleHierarchy.compile;
+  WaffleHierarchy.compileCached = () => { throw Error("boom-signals-hierarchy"); };
+  WaffleHierarchy.compile = () => { throw Error("boom-signals-hierarchy"); };
+  try {
+    assert.throws(() => S.directives(p), /boom-signals-hierarchy/, "directives() propagates hierarchy compile error");
+    assert.throws(() => S.model(p, null), /boom-signals-hierarchy/, "schematicIndex() propagates hierarchy compile error");
+  } finally {
+    WaffleHierarchy.compileCached = prevCached;
+    WaffleHierarchy.compile = prevCompile;
+  }
+}
 console.log("signals-directives ok");

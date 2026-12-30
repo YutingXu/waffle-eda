@@ -75,36 +75,114 @@ globalThis.WaffleFabOutputs = (() => {
   }
   const copper = l => WaffleLayers.index(l) >= 0;
   const sameXY = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
+  const arcRadiusErr = (p, q, c) => Math.abs(Math.hypot(p[0] - c[0], p[1] - c[1]) - Math.hypot(q[0] - c[0], q[1] - c[1]));
+  const numPoint = p => p != null && Number.isFinite(+p[0]) && Number.isFinite(+p[1]);
   // Whether an arc from p to q around c, all on the output grid, can be written as an arc: no
   // zero radius, and coincident ends only for at least a half turn (which is then split).
-  const arcFits = (p, q, c, sweep) => !sameXY(p, c) && !sameXY(q, c) && (!sameXY(p, q) || Math.abs(sweep) >= 180);
+  const arcFits = (p, q, c, sweep, maxRadiusError = Infinity) => numPoint(c) && !sameXY(p, c) && !sameXY(q, c) &&
+    (!sameXY(p, q) || Math.abs(sweep) >= 180) && (maxRadiusError === Infinity || sameXY(p, q) || arcRadiusErr(p, q, c) <= maxRadiusError);
+  // Adjust an integer-grid center by at most 1 tick to satisfy maxRadiusError when possible; null if no arc fits.
+  function resolveArcCenter(p, q, c, sweep, maxRadiusError = Infinity, maxOffset = Infinity) {
+    if (!numPoint(c)) return null;
+    const inRange = pt => Math.abs(pt[0] - p[0]) < maxOffset && Math.abs(pt[1] - p[1]) < maxOffset;
+    if (inRange(c) && arcFits(p, q, c, sweep, maxRadiusError)) return c;
+    if (!(maxRadiusError < Infinity) || sameXY(p, q) || !Number.isInteger(c[0]) || !Number.isInteger(c[1])) return null;
+    if (Math.hypot(p[0] - c[0], p[1] - c[1]) < 4) return null;
+    const side0 = Math.sign((p[0] - c[0]) * (q[1] - c[1]) - (p[1] - c[1]) * (q[0] - c[0]));
+    let best = null, bestErr = maxRadiusError;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      if (!dx && !dy) continue;
+      const cand = [c[0] + dx, c[1] + dy];
+      if (!inRange(cand) || sameXY(p, cand) || sameXY(q, cand)) continue;
+      if (side0 && Math.abs(sweep) < 180 && Math.sign((p[0] - cand[0]) * (q[1] - cand[1]) - (p[1] - cand[1]) * (q[0] - cand[0])) !== side0) continue;
+      const err = arcRadiusErr(p, q, cand);
+      if (err <= bestErr) { bestErr = err; best = cand; }
+    }
+    return best;
+  }
   // One contour (Board Shape segments) on an output grid `map`, for the Gerber, ODB++ and IPC-2581
   // writers: {first, ops: [{kind: "line", q} | {kind: "arc", p, q, c, ccw}]}. An arc starts at the
   // previous plotted point, so a source gap before it stays inside the arc, or with `heads` (the
   // Gerber writer) at its own plotted head, joined by a line across the gap. A partial turn whose
-  // ends coincide is split at its middle; an arc that does not fit becomes a line; `close` adds a
-  // line back to the first point.
-  function contourPlan(segments, map, {close = false, heads = false} = {}) {
+  // ends coincide is split at its middle; an arc that does not fit becomes a line or chords; `close`
+  // adds a line back to the first point.
+  function contourPlan(segments, map, {close = false, heads = false, maxRadiusError = Infinity, maxOffset = Infinity, centerMap = null, flattenTol = .0005, snapHead = 0, snapClose = 0} = {}) {
     if (!segments.length) return null;
     const S = WaffleBoardShape, first = map(S.head(segments[0])), ops = [];
     let prev = first;
     const line = q => { if (!sameXY(prev, q)) { ops.push({kind: "line", q}); prev = q; } };
     const arc = (g, q, c) => { ops.push({kind: "arc", p: prev, q, c, ccw: g.ccw}); prev = q; };
-    for (const g of segments) {
-      const q = map(S.tail(g));
+    const flattenArc = (g, p, q, sweep) => {
+      line(p);
+      const C = globalThis.WaffleGeometryCurves;
+      if (C && g.r > 0 && Number.isFinite(g.r) && (!sameXY(p, q) || Math.abs(sweep) >= 180)) {
+        const pts = C.project([C.arcEdge(g, sweep)], flattenTol, {minSegments: 2, maxSegments: 3600});
+        for (let k = 1; k + 1 < pts.length; k++) line(map(pts[k]));
+      }
+      line(q);
+    };
+    const lastIdx = segments.length - 1;
+    for (let idx = 0; idx < segments.length; idx++) {
+      const g = segments[idx];
+      let q = map(S.tail(g));
+      if (close && idx === lastIdx && snapClose > 0 && !sameXY(q, first) && Math.hypot(q[0] - first[0], q[1] - first[1]) <= snapClose) q = first;
       if (g.kind === "arc") {
-        const p = heads ? map(S.head(g)) : prev, c = map(g.c), sweep = A.arcSweep(g);
-        if (arcFits(p, q, c, sweep)) {
-          line(p);
-          if (!sameXY(p, q) || Math.abs(sweep) >= 360) { arc(g, q, c); continue; }
-          const mid = map(A.arcPoint(g, g.start + sweep / 2));
-          if (!sameXY(mid, c)) { arc(g, mid, c); arc(g, q, c); continue; }
-        }
+        const rawHead = heads ? map(S.head(g)) : prev;
+        const snapped = heads && snapHead > 0 && !sameXY(prev, rawHead) && Math.hypot(prev[0] - rawHead[0], prev[1] - rawHead[1]) <= snapHead;
+        const p = snapped ? prev : rawHead, c = centerMap ? centerMap(g.c) : map(g.c), sweep = A.arcSweep(g);
+        const tryArc = startPt => {
+          if (!sameXY(startPt, q) || Math.abs(sweep) >= 360) {
+            const fitC = resolveArcCenter(startPt, q, c, sweep, maxRadiusError, maxOffset);
+            if (fitC) { line(startPt); arc(g, q, fitC); return true; }
+            return false;
+          }
+          if (Math.abs(sweep) >= 180) {
+            const mid = map(A.arcPoint(g, g.start + sweep / 2));
+            if (sameXY(mid, startPt)) return false;
+            const c1 = resolveArcCenter(startPt, mid, c, sweep / 2, maxRadiusError, maxOffset);
+            const c2 = c1 && resolveArcCenter(mid, q, c, sweep / 2, maxRadiusError, maxOffset);
+            if (c1 && c2) { line(startPt); arc(g, mid, c1); arc(g, q, c2); return true; }
+          }
+          return false;
+        };
+        if (tryArc(p) || (snapped && tryArc(rawHead))) continue;
+        if (c == null || maxRadiusError < Infinity || maxOffset < Infinity) { flattenArc(g, p, q, sweep); continue; }
       }
       line(q);
     }
     if (close) line(first);
     return {first, ops};
+  }
+  // Verify a planned integer-grid Gerber region contour is closed, non-degenerate, and simple per §4.10.3.
+  function planIsSimpleRegion(plan) {
+    if (!plan || !plan.ops.length) return false;
+    const C = globalThis.WaffleGeometryCurves;
+    let pos = plan.first;
+    const pts = [pos];
+    for (const op of plan.ops) {
+      if (op.kind === "arc" && C) {
+        const c = op.c, r = Math.hypot(pos[0] - c[0], pos[1] - c[1]);
+        const a0 = Math.atan2(pos[1] - c[1], pos[0] - c[0]) * 180 / Math.PI;
+        let sw = Math.atan2(op.q[1] - c[1], op.q[0] - c[0]) * 180 / Math.PI - a0;
+        if (op.ccw) { while (sw <= 0) sw += 360; } else { while (sw >= 0) sw -= 360; }
+        const sampled = C.project([{kind: "arc", center: [c[0], -c[1]], radius: r, start: a0, sweep: sw}], Math.max(1, r * 1e-4), {minSegments: 2, maxStep: 2, maxSegments: 720});
+        for (let s = 1; s + 1 < sampled.length; s++) {
+          const q = [Math.round(sampled[s][0]), Math.round(-sampled[s][1])], z = pts[pts.length - 1];
+          if (q[0] !== z[0] || q[1] !== z[1]) pts.push(q);
+        }
+      }
+      const z = pts[pts.length - 1];
+      if (op.q[0] !== z[0] || op.q[1] !== z[1]) pts.push(op.q);
+      pos = op.q;
+    }
+    if (pos[0] !== plan.first[0] || pos[1] !== plan.first[1]) return false;
+    if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+    if (pts.length < 3) return false;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], c = pts[(i + 2) % pts.length];
+      if (a[0] === c[0] && a[1] === c[1]) return false;
+    }
+    return !simpleLoops(pts);
   }
   function isoDate(date) {
     const pad = n => String(n).padStart(2, "0"), off = -date.getTimezoneOffset();
@@ -306,8 +384,8 @@ globalThis.WaffleFabOutputs = (() => {
       const index = spatial.create(copper.flat(),f => f.box);
       layers.set(layer,features.filter((f,i) => {
         if (!candidates.has(f)) return true;
-        const d = f.pad.w/2+LAND_MARGIN;
-        if (index.query(diskBounds(f.at,d)).some(g => g !== copper[i][0] && g.touches(f.at,d))) return true;
+        const r = f.pad.shape === "circle" ? f.pad.w / 2 : L.radius(f.pad), d = r + LAND_MARGIN;
+        if (!Number.isFinite(r) || index.query(diskBounds(f.at,d)).some(g => g !== copper[i][0] && g.touches(f.at,d))) return true;
         removed++;
         return false;
       }));
@@ -716,9 +794,10 @@ globalThis.WaffleFabOutputs = (() => {
     const isPlainThrough = (p, sp) => sp[0] === 0 && sp[1] === stack.length-1 &&
       ((!p.fromLayer && !p.toLayer) || p.fromLayer === "Top" && p.toLayer === "Bottom" ||
         p.fromLayer === "Bottom" && p.toLayer === "Top") &&
-      (!p.stackMode || p.stackMode === "simple") && !p.padStack && !p.backdrill && !p.microvia && !p.slotLength;
+      (!p.stackMode || p.stackMode === "simple") && !p.padStack && !p.backdrill && !p.microvia;
     function landOn(l,f,d,plain) {
-      if (add(l,f) && plain && l !== "Top" && l !== "Bottom" && f.pad.shape === "circle" && f.pad.w > d && finitePoint(f.at))
+      const r = f.pad.shape === "circle" ? f.pad.w / 2 : L.radius(f.pad);
+      if (add(l,f) && plain && l !== "Top" && l !== "Bottom" && Number.isFinite(r) && r > d / 2 && finitePoint(f.at))
         optionalLands.add(f);
     }
     // Split-plane artwork includes direct connections and thermal lands. Other
@@ -751,7 +830,7 @@ globalThis.WaffleFabOutputs = (() => {
       else if (sp[0] !== 0 || sp[1] !== stack.length - 1) note("Blind or buried vias are drilled from separate layer-pair files.");
       if (ipc && /^(III|IV|V|VI|VII)/.test(ipc)) note("Plugged or filled vias (IPC-4761) are tagged with their type in the drill files.");
     }
-    function pad(p, parent) {
+    function pad(p, parent, padIndex) {
       const at = PCB.padCenter(p,parent);
       if (p.kind === "via") { via(p, at, parent); return; }
       const w = p.w, h = p.h, d = p.drill || 0;
@@ -768,7 +847,9 @@ globalThis.WaffleFabOutputs = (() => {
       const fid = ++featureSeq;
       // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
       const number = p.number != null ? String(p.number).trim() : "";
-      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid, ...(p.thermalVia ? {thermalVia: true} : {})};
+      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid,
+        ...(parent?.id != null ? {partId: parent.id} : {}), ...(padIndex != null ? {padIndex} : {}),
+        ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
@@ -827,7 +908,8 @@ globalThis.WaffleFabOutputs = (() => {
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         const side = i.layer === "Bottom" ? "Bottom" : "Top";
         for (const s of fp.shapes || []) { if (trace) member = s; authoredGraphic(WaffleLayers.shapeLayer(i, s), s, i, .15); }
-        for (const p of fp.pads || []) { if (trace) member = p; pad(p, i); }
+        const fpPads = fp.pads || [];
+        for (let pi = 0; pi < fpPads.length; pi++) { const p = fpPads[pi]; if (trace) member = p; pad(p, i, pi); }
         if (trace) member = null;
         for(const {text} of PCB.partText(doc,i,def,film?.item(doc,i)||i))
           authoredGraphic(text.layer,text,null,0);
@@ -1020,7 +1102,7 @@ globalThis.WaffleFabOutputs = (() => {
     return list;
   }
   const defaults = () => ({
-    units: "mm", format: "4:6", origin: "auto",
+    units: "mm", format: "4:6", origin: "auto", x2: true,
     layers: {GKO: false}, profileWidth: DEFAULT_PROFILE_WIDTH,
     ...M.DEFAULTS,
     drillUnits: "mm", drillFormat: "decimal", drillOrigin: "shared", drillDrawing: true, drillReport: true,
@@ -1056,7 +1138,10 @@ globalThis.WaffleFabOutputs = (() => {
     o.pnpBottomConvention = WafflePickAndPlace.bottomConventionOf(o.pnpBottomConvention);
     if (!o.pnpBottomConvention) delete o.pnpBottomConvention;
     if (typeof o.pnpProvenance !== "boolean") delete o.pnpProvenance;
-    o.date = o.date instanceof Date ? o.date : new Date();
+    o.x2 = o.x2 !== false;
+    if (o.date instanceof Date) {
+      if (!Number.isFinite(o.date.getTime())) throw Error("Use a valid Date for fabrication outputs.");
+    } else o.date = new Date();
     return o;
   }
   // "auto" is the board origin (doc.origin, Altium Edit > Origin) when the
@@ -1269,9 +1354,25 @@ globalThis.WaffleFabOutputs = (() => {
     let V = 0;
     const vid = ring.map(([x, y]) => { let col = ids.get(x); if (!col) ids.set(x, col = new Map()); let v = col.get(y); if (v == null) col.set(y, v = V++); return v; });
     const cutEnds = loop => {
-      const m = loop.length, edges = new Set(), ends = new Set();
-      for (let i = 0; i < m; i++) edges.add(vid[loop[i]] * V + vid[loop[(i + 1) % m]]);
-      for (let i = 0; i < m; i++) { const a = vid[loop[i]], b = vid[loop[(i + 1) % m]]; if (edges.has(b * V + a)) { ends.add(a); ends.add(b); } }
+      const m = loop.length, edgeCount = new Map(), deg = new Map(), dirs = new Set(), pairs = [];
+      for (let i = 0; i < m; i++) {
+        const k = vid[loop[i]] * V + vid[loop[(i + 1) % m]];
+        edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+      }
+      for (let i = 0; i < m; i++) {
+        const u = loop[i], w = loop[(i + 1) % m], a = vid[u], b = vid[w];
+        if (a >= b || edgeCount.get(a * V + b) !== 1 || edgeCount.get(b * V + a) !== 1) continue;
+        const pa = ring[u], pb = ring[w];
+        const dir = pa[1] === pb[1] ? "h" : pa[0] === pb[0] ? "v" : null;
+        if (!dir) continue;
+        dirs.add(dir);
+        deg.set(a, (deg.get(a) || 0) + 1);
+        deg.set(b, (deg.get(b) || 0) + 1);
+        pairs.push([a, b]);
+      }
+      const ends = new Set();
+      if (dirs.size > 1) return ends;
+      for (const [a, b] of pairs) if (deg.get(a) === 1 && deg.get(b) === 1) { ends.add(a); ends.add(b); }
       return ends;
     };
     const area = loop => { let s = 0; for (let i = 0, m = loop.length; i < m; i++) { const a = loop[i], b = loop[(i + 1) % m]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
@@ -1511,13 +1612,24 @@ globalThis.WaffleFabOutputs = (() => {
   // Gerber RS-274X writer.
   function gerber(model, layer, o) {
     const scale = gerberScale(o.units), [ip, dp] = o.format.split(":").map(Number), mult = 10 ** dp, limit = 10 ** (ip + dp);
-    const val = v => trim(v * scale, 6);
+    const val = v => trim(v * scale, 6), nz = v => val(v) !== "0", posVal = v => { const s = val(v); return s === "0" ? "0.000001" : s; };
+    const strokeVal = w => w > 0 ? posVal(w) : val(w);
+    const x2 = o.x2 !== false, flattenTol = Math.max(1 / (scale * mult), .0005);
     function int(v) {
       const n = Math.round(v * scale * mult);
       if (!(Math.abs(n) < limit)) throw Error("A coordinate exceeds the " + o.format + " Gerber format. Choose a format with more integer digits.");
       return n === 0 ? 0 : n;
     }
-    const out = projectCam(originFor(model, o), int);
+    const camOrigin = originFor(model, o), out = projectCam(camOrigin, int);
+    const safeInt = v => {
+      if (!Number.isFinite(v)) return null;
+      const n = Math.round(v * scale * mult);
+      return Math.abs(n) < limit ? (n === 0 ? 0 : n) : null;
+    };
+    const centerOut = p => {
+      const x = safeInt(p[0] - camOrigin[0]), y = safeInt(camOrigin[1] - p[1]);
+      return x === null || y === null ? null : [x, y];
+    };
     const xy = q => "X" + q[0] + "Y" + q[1];
     const apertures = new Map(), macros = new Map(), header = [];
     let next = 10;
@@ -1536,23 +1648,28 @@ globalThis.WaffleFabOutputs = (() => {
     function padCode(g, fn) {
       const r = norm360(-g.angle), k = Math.round(r / 90), quarter = Math.abs(r - 90 * k) < 1e-7;
       const swap = quarter && k % 2 === 1, w = swap ? g.h : g.w, h = swap ? g.w : g.h;
-      if (g.shape === "circle") return aperture("C," + val(g.w), fn);
-      if (quarter && g.shape === "rect") return aperture("R," + val(w) + "X" + val(h), fn);
-      if (quarter && g.shape === "obround") return aperture("O," + val(w) + "X" + val(h), fn);
-      if (quarter && g.shape === "roundrect" && g.r <= 1e-9) return aperture("R," + val(w) + "X" + val(h), fn);
-      if (quarter && g.shape === "octagon" && g.t <= 1e-9) return aperture("R," + val(w) + "X" + val(h), fn);
+      const flatCorner = g.shape === "roundrect" && (g.r <= 1e-9 || !nz(2 * g.r));
+      const flatOct = g.shape === "octagon" && (g.t <= 1e-9 || !nz(g.t));
+      if (g.shape === "circle") return aperture("C," + posVal(g.w), fn);
+      if (quarter && (g.shape === "rect" || flatCorner || flatOct)) return aperture("R," + posVal(w) + "X" + posVal(h), fn);
+      if (quarter && g.shape === "obround") return aperture("O," + posVal(w) + "X" + posVal(h), fn);
       const prims = [], rot = trim(r, 6);
-      const rect = (W, H) => { if (W > 1e-9 && H > 1e-9) prims.push("21,1," + val(W) + "," + val(H) + ",0,0," + rot); };
-      const dot = (c, d) => { const q = turn(c, g.angle); prims.push("1,1," + val(d) + "," + val(q[0]) + "," + val(q[1])); };
-      if (g.shape === "rect" || (g.shape === "roundrect" && g.r <= 1e-9)) rect(g.w, g.h);
+      const rect = (W, H, force) => {
+        if (force) prims.push("21,1," + posVal(W) + "," + posVal(H) + ",0,0," + rot);
+        else if (W > 1e-9 && H > 1e-9 && nz(W) && nz(H)) prims.push("21,1," + val(W) + "," + val(H) + ",0,0," + rot);
+      };
+      const dot = (c, d) => { if (d > 1e-9 && nz(d)) { const q = turn(c, g.angle); prims.push("1,1," + val(d) + "," + val(q[0]) + "," + val(q[1])); } };
+      if (g.shape === "rect" || flatCorner) rect(g.w, g.h, true);
       else if (g.shape === "obround") {
         const d = Math.min(g.w, g.h), off = (Math.max(g.w, g.h) - d) / 2, horizontal = g.w >= g.h;
         rect(horizontal ? g.w - d : g.w, horizontal ? g.h : g.h - d);
         dot(horizontal ? [off, 0] : [0, off], d); dot(horizontal ? [-off, 0] : [0, -off], d);
+        if (!prims.length) rect(g.w, g.h, true);
       } else if (g.shape === "roundrect") {
         const rr = g.r, cx = g.w / 2 - rr, cy = g.h / 2 - rr;
         rect(g.w, g.h - 2 * rr); rect(g.w - 2 * rr, g.h);
         for (const c of [[cx, cy], [-cx, cy], [-cx, -cy], [cx, -cy]]) dot(c, 2 * rr);
+        if (!prims.length) rect(g.w, g.h, true);
       } else {
         const pts = padOutline(g).map(p => turn(p, g.angle));
         prims.push("4,1," + pts.length + "," + [...pts, pts[0]].map(p => val(p[0]) + "," + val(p[1])).join(",") + ",0");
@@ -1567,13 +1684,23 @@ globalThis.WaffleFabOutputs = (() => {
     // N/C, other unconnected copper has an empty net; non-conductors carry
     // none. Panels repeat each board's nets and designators, so their files
     // carry no object attributes. The objects of a component file bring their own.
-    const names = layer.attributes || (layer.group === "Copper" && !model.panel ? ["N", "P", "C"] : []), objAttr = {};
+    const names = x2 ? (layer.attributes || (layer.group === "Copper" && !model.panel ? ["N", "P", "C"] : [])) : [], objAttr = {};
     const objects = f => {
       if (!names.length) return;
       const pad = f?.use === "pad";
-      const want = layer.attributes ? f?.attributes || {} : {N: !f || f.net == null || f.fn === "NonConductor" ? null : f.net === "" ? (pad ? "N/C" : "") : x2Field(f.net),
-        P: pad && f.ref && f.pin != null && f.pin !== "" ? x2Field(f.ref) + "," + x2Field(f.pin) + (f.pinName ? "," + x2Field(f.pinName) : "") : null,
-        C: pad && f.ref ? x2Field(f.ref) : null};
+      let want;
+      if (layer.attributes) want = f?.attributes || {};
+      else {
+        const ref = pad && f.ref ? x2Field(f.ref) : "";
+        const pin = pad && f.pin != null ? x2Field(f.pin) : "";
+        const pinName = pad && f.pinName ? x2Field(f.pinName) : "";
+        const net = f && f.net != null ? (f.net === "" ? "" : x2Field(f.net)) : null;
+        want = {
+          N: !f || net === null || f.fn === "NonConductor" ? null : net === "" ? (pad ? "N/C" : "") : net,
+          P: ref && pin ? ref + "," + pin + (pinName ? "," + pinName : "") : null,
+          C: ref || null
+        };
+      }
       for (const k of names) {
         const value = want[k] ?? null;
         if (value === (objAttr[k] ?? null)) continue;
@@ -1585,11 +1712,11 @@ globalThis.WaffleFabOutputs = (() => {
     // Regions take their X2 aperture function from the attribute dictionary
     // current at G36, so it is set in the body around region objects.
     const regionAttr = fn => {
+      if (!x2) return;
       if ((fn || null) === regionFn) return;
       lines.push(fn ? "%TA.AperFunction," + fn + "*%" : "%TD.AperFunction*%");
       regionFn = fn || null;
     };
-    function contour(points) { return contourOf(points.map(out)); }
     function prepared(raw) {
       const q = raw.filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
       if (q.length > 1 && q[0][0] === q.at(-1)[0] && q[0][1] === q.at(-1)[1]) q.pop();
@@ -1603,25 +1730,7 @@ globalThis.WaffleFabOutputs = (() => {
       lines.push(xy(q[0]) + "D01*", "G37*");
       return true;
     }
-    function arcStroke(g, points, width, fn) {
-      // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
-      const sweep = A.arcSweep(g);
-      if (!arcFits(out(A.arcPoint(g, g.start)), out(A.arcPoint(g, g.end)), out(g.c), sweep)) {
-        const C = WaffleGeometryCurves;
-        // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
-        return stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
-          {minSegments: 2, minStep: 6, maxStep: 6, legacyDegrees: true}), width, fn);
-      }
-      select(aperture("C," + val(width), fn));
-      drawArc(g);
-      return "draw";
-    }
-    // One stroked arc with exact G02/G03 opcodes (split where its plotted ends coincide).
-    const drawArc = g => drawContour([{...g, kind: "arc"}]);
-    // One exact contour of a stroked profile or a filled region (G75 is set in the header).
-    function drawContour(c, close = false) {
-      const plan = contourPlan(c, out, {heads: true, close});
-      if (!plan) return;
+    function writePlan(plan) {
       let linear = true;
       lines.push(xy(plan.first) + "D02*");
       for (const op of plan.ops) {
@@ -1635,9 +1744,37 @@ globalThis.WaffleFabOutputs = (() => {
       }
       if (!linear) lines.push("G01*");
     }
+    function arcStroke(g, points, width, fn) {
+      // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
+      const sweep = A.arcSweep(g), p = out(A.arcPoint(g, g.start)), q = out(A.arcPoint(g, g.end)), c = centerOut(g.c);
+      const fits = !sameXY(p, q) || Math.abs(sweep) >= 360
+        ? !!resolveArcCenter(p, q, c, sweep, 1.5, limit)
+        : Math.abs(sweep) >= 180 && (() => {
+          const mid = out(A.arcPoint(g, g.start + sweep / 2));
+          return !sameXY(mid, p) && !!resolveArcCenter(p, mid, c, sweep / 2, 1.5, limit) && !!resolveArcCenter(mid, q, c, sweep / 2, 1.5, limit);
+        })();
+      if (!fits) {
+        const C = WaffleGeometryCurves;
+        // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
+        const fallback = points && points.length > 2 ? points
+          : points == null ? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult), {minSegments: 2, minStep: 6, maxStep: 6, legacyDegrees: true})
+          : C.project([C.arcEdge(g, sweep)], flattenTol, {minSegments: 2, maxSegments: 3600});
+        return stroke(fallback, width, fn);
+      }
+      select(aperture("C," + strokeVal(width), fn));
+      drawArc(g);
+      return "draw";
+    }
+    // One stroked arc with exact G02/G03 opcodes (split where its plotted ends coincide).
+    const drawArc = g => drawContour([{...g, kind: "arc"}]);
+    // One exact contour of a stroked profile or a filled region (G75 is set in the header).
+    function drawContour(c, close = false) {
+      const plan = contourPlan(c, out, {heads: true, close, maxRadiusError: 1.5, maxOffset: limit, centerMap: centerOut, flattenTol, snapClose: close ? 6 : 0});
+      if (plan) writePlan(plan);
+    }
     // Board profile with true arcs (G02/G03, G75 is set in the header) and cutouts.
     function profile(shape, width) {
-      select(aperture("C," + val(width), "Profile"));
+      select(aperture("C," + strokeVal(width), "Profile"));
       const contours = WaffleBoardShape.profileContours(shape);
       for (const c of contours) drawContour(c);
       return contours.length;
@@ -1646,7 +1783,7 @@ globalThis.WaffleFabOutputs = (() => {
     function stroke(points, width, fn) {
       const q = points.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
       if (!q.length) return null;
-      select(aperture("C," + val(width), fn));
+      select(aperture("C," + strokeVal(width), fn));
       if (q.length === 1) { lines.push(xy(q[0]) + "D03*"); return "flash"; }
       lines.push(xy(q[0]) + "D02*");
       for (let i = 1; i < q.length; i++) lines.push(xy(q[i]) + "D01*");
@@ -1709,12 +1846,18 @@ globalThis.WaffleFabOutputs = (() => {
         fractured++;
       }
       const onGrid = points => points.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+      // Emit a closed, validated arced region contour, or return false so the caller falls back to inkRegion().
+      function emitArcRegion(boundary, fn) {
+        const plan = contourPlan(boundary, out, {heads: true, close: true, maxRadiusError: 1.5, maxOffset: limit, centerMap: centerOut, flattenTol, snapHead: 6, snapClose: 6});
+        if (!planIsSimpleRegion(plan)) return false;
+        regionAttr(fn); lines.push("G36*"); writePlan(plan); lines.push("G37*"); regions++;
+        return true;
+      }
       // A region of exact contours in one polarity, its holes joined to its outline by cut-ins, or false.
       function exactRegion(contour, holes, fn) {
         const boundary = holes.length ? globalThis.WaffleBoardShapeSources.cutInContours(contour, holes) : contour;
         if (!boundary) return false;
-        regionAttr(fn); lines.push("G36*"); drawContour(boundary); lines.push("G37*"); regions++;
-        return true;
+        return emitArcRegion(boundary, fn);
       }
       for (const f of features) {
         if (f.t !== "pour") continue;
@@ -1731,15 +1874,13 @@ globalThis.WaffleFabOutputs = (() => {
         }
         for (const [r, ring] of rings.entries()) {
           if (ring.length < 2 || f.cut && (r === 0 || f.cut.has(r))) continue;
-          setPolarity(r === 0 ? "D" : "C");
+          const ink = r === 0 ? "D" : "C";
+          setPolarity(ink);
           objects(f);
           regionAttr(f.fn);
           if (ring.some(g => g.kind === "arc")) {
-            lines.push("G36*");
-            drawContour(ring);
-            lines.push("G37*");
-            regions++;
-          } else if (contour(ring.map(edge => edge.a))) regions++;
+            if (!emitArcRegion(ring, f.fn)) inkRegion(onGrid(WaffleBoardShape.flattenContour(ring)), [], ink);
+          } else inkRegion(ring.map(edge => out(edge.a)), [], ink);
         }
         plotted?.(f, regions > startRegions);
       }
@@ -1765,7 +1906,7 @@ globalThis.WaffleFabOutputs = (() => {
         }
         else if (f.t === "circle") {
           const s = out([f.c[0] + f.r, f.c[1]]), c = out(f.c);
-          select(aperture("C," + val(f.width), f.fn));
+          select(aperture("C," + strokeVal(f.width), f.fn));
           if (sameXY(s, c)) lines.push(xy(c) + "D02*", xy(c) + "D01*");
           else lines.push(xy(s) + "D02*", "G03" + xy(s) + "I" + (c[0] - s[0]) + "J" + (c[1] - s[1]) + "D01*", "G01*");
           draws++;
@@ -1790,12 +1931,15 @@ globalThis.WaffleFabOutputs = (() => {
     // job date, so equal jobs give byte-identical files.
     header.push("G04 Waffle fabrication output: " + comment(layer.title) + "*",
       "G04 Board: " + comment(model.doc.name) + "*",
-      "%TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION) + "*%",
-      "%TF.CreationDate," + isoDate(o.date) + "*%",
-      "%TF.SameCoordinates,Original*%",
-      "%TF.FileFunction," + layer.fileFunction + "*%",
-      "%TF.FilePolarity," + layer.polarity + "*%",
-      "%TF.Part," + (model.panel ? "Array" : "Single") + "*%",
+      ...(x2 ? [
+        "%TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION) + "*%",
+        "%TF.CreationDate," + isoDate(o.date) + "*%",
+        ...(layer.projectId ? ["%TF.ProjectId," + (x2Field(layer.projectId.Name) || "Board") + "," + x2Field(layer.projectId.GUID) + "," + x2Field(layer.projectId.Revision) + "*%"] : []),
+        "%TF.SameCoordinates,Original*%",
+        "%TF.FileFunction," + layer.fileFunction + "*%",
+        "%TF.FilePolarity," + layer.polarity + "*%",
+        "%TF.Part," + (model.panel ? "Array" : "Single") + "*%"
+      ] : []),
       "%FSLAX" + ip + dp + "Y" + ip + dp + "*%",
       "%MO" + (o.units === "mm" ? "MM" : "IN") + "*%",
       "G04 Origin: " + originText(model, o) + "*",
@@ -1803,10 +1947,10 @@ globalThis.WaffleFabOutputs = (() => {
     for (const [body, name] of macros) header.push("%AM" + name + "*\n" + body + "*%");
     let fn = null;
     for (const a of apertures.values()) {
-      if ((a.fn || null) !== fn) { header.push(a.fn ? "%TA.AperFunction," + a.fn + "*%" : "%TD.AperFunction*%"); fn = a.fn || null; }
+      if (x2 && (a.fn || null) !== fn) { header.push(a.fn ? "%TA.AperFunction," + a.fn + "*%" : "%TD.AperFunction*%"); fn = a.fn || null; }
       header.push("%ADD" + a.code + a.def + "*%");
     }
-    if (fn) header.push("%TD.AperFunction*%");
+    if (x2 && fn) header.push("%TD.AperFunction*%");
     return {content: [...header, ...lines, "M02*", ""].join("\n"), stats: {flashes, regions, draws, apertures: apertures.size, ...(fractured ? {fractured} : {})}};
   }
 
@@ -1893,6 +2037,10 @@ globalThis.WaffleFabOutputs = (() => {
     return group.backdrill ? "NonPlated," + (group.backdrill === "top" ? a + "," + b : b + "," + a) + ",Blind,Drill"
       : !group.plated ? "NonPlated," + a + "," + b + ",NPTH" : group.key.split("@")[0] === "Plated" ? "Plated," + a + "," + b + ",PTH" : "Plated," + a + "," + b + "," + (group.span[0] === 0 || group.span[1] === n - 1 ? "Blind" : "Buried") + (group.laser ? ",Drill" : "");
   }
+  const maxStub = hits => {
+    const vals = hits.map(h => h.stub).filter(v => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    return vals.length ? Math.min(...vals) : 0;
+  };
   // Tools are keyed on the printed size, so no two tools print alike. Files
   // with X2 drill functions keep vias apart from component holes; filled or
   // plugged vias (IPC-4761) get their own tool.
@@ -1900,7 +2048,9 @@ globalThis.WaffleFabOutputs = (() => {
     const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4;
     const places = metric ? 3 : 4, tools = [], tagged = !!group.backdrill || group.hits.some(h => h.ipc);
     for (const h of group.hits) {
+      if (!Number.isFinite(h.d) || !(h.d > 0)) throw Error("A drill diameter is not a finite positive number.");
       const label = fixed(h.d * scale, places), via = tagged && !!h.via;
+      if (label.includes("e") || label.includes("E") || !(Number(label) > 0)) throw Error("A drill diameter (" + trim(h.d, 6) + " mm) cannot be written in " + o.drillUnits + " drill units.");
       let tool = tools.find(t => t.label === label && t.ipc === h.ipc && t.via === via);
       if (!tool) { tool = {size: +label, label, hits: [], ipc: h.ipc, via}; tools.push(tool); }
       tool.hits.push(h);
@@ -1910,42 +2060,53 @@ globalThis.WaffleFabOutputs = (() => {
       t.code = "T" + String(i + 1).padStart(2, "0");
       t.function = group.backdrill ? "BackDrill" : !group.plated ? "MechanicalDrill" : t.via ? "ViaDrill" + (t.ipc ? "," + t.ipc : "") : "ComponentDrill";
       const vias = t.hits.filter(h => h.via).length;
-      t.use = group.backdrill ? "Back-drill " + [...new Set(t.hits.map(h => shortLayer(h.stop)))].join("/") + " stub " + trim(Math.max(...t.hits.map(h => h.stub || 0)), 3) : !group.plated ? (t.hits.every(h => h.use === "mousebite") ? "Mouse bite" : t.hits.every(h => h.use === "tooling") ? "Tooling" : "Mechanical")
+      t.use = group.backdrill ? "Back-drill " + [...new Set(t.hits.map(h => shortLayer(h.stop)))].join("/") + " stub " + trim(maxStub(t.hits), 3) : !group.plated ? (t.hits.every(h => h.use === "mousebite") ? "Mouse bite" : t.hits.every(h => h.use === "tooling") ? "Tooling" : "Mechanical")
         : vias === t.hits.length ? (group.laser ? "Microvia" : "Via") + (t.ipc ? " (IPC-4761 " + t.ipc + ")" : "") : vias ? "Via + component" : "Component";
     });
     return {tools, tagged, metric, scale};
   }
-  function drill(model, group, o, prepared) {
+  function drillPointEncoder(model, o) {
+    const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4;
     const origin = drillOriginFor(model, o);
-    const {tools, tagged, metric, scale} = prepared?.tools(group, o) ?? drillTools(group, o);
-    const fnAttr = drillFunction(model, group), pair = group.pair;
     let coord;
     if (o.drillFormat === "decimal") {
       const places = metric ? 4 : 5;
-      coord = v => { const s = trim(v * scale, places); return s.includes(".") ? s : s + ".0"; };
+      coord = v => {
+        if (!Number.isFinite(v)) throw Error("A drill coordinate is not a finite number.");
+        const s = trim(v * scale, places);
+        if (s.includes("e") || s.includes("E")) throw Error("A drill coordinate exceeds the decimal drill format.");
+        return s.includes(".") ? s : s + ".0";
+      };
     } else {
       const [ip, dp] = o.drillFormat.split(":").map(Number), limit = 10 ** (ip + dp);
       coord = v => {
         const k = Math.round(v * scale * 10 ** dp);
-        if (!(Math.abs(k) < limit)) throw Error("A drill coordinate exceeds the " + o.drillFormat + " format.");
+        if (!Number.isFinite(k) || !(Math.abs(k) < limit)) throw Error("A drill coordinate exceeds the " + o.drillFormat + " format.");
         return (k < 0 ? "-" : "") + String(Math.abs(k)).padStart(ip + dp, "0");
       };
     }
     const locate = projectCam(origin, coord);
-    const point = p => { const [x, y] = locate(p); return "X" + x + "Y" + y; };
+    return p => { const [x, y] = locate(p); return "X" + x + "Y" + y; };
+  }
+  function drill(model, group, o, prepared) {
+    const {tools, tagged, metric} = prepared?.tools(group, o) ?? drillTools(group, o);
+    const fnAttr = drillFunction(model, group), pair = group.pair;
+    const point = drillPointEncoder(model, o);
     const lines = ["M48",
       ";DRILL file {Waffle " + VERSION + "} date " + isoDate(o.date),
       ";Board: " + comment(model.doc.name),
       ";FORMAT={" + (o.drillFormat === "decimal" ? "-:-" : o.drillFormat) + "/ absolute / " + (metric ? "metric" : "inch") + " / " + (o.drillFormat === "decimal" ? "decimal" : "keep zeros") + "}",
-      "; #@! TF.CreationDate," + isoDate(o.date),
-      "; #@! TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION),
-      "; #@! TF.FileFunction," + fnAttr,
-      "; #@! TF.FilePolarity,Positive",
+      ...(o.x2 !== false ? [
+        "; #@! TF.CreationDate," + isoDate(o.date),
+        "; #@! TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION),
+        "; #@! TF.FileFunction," + fnAttr,
+        "; #@! TF.FilePolarity,Positive"
+      ] : []),
       ...(group.region ? [";SUBSTACK=" + comment(group.region.name) + " (copper " + group.region.copper.join(", ") + ")"] : []),
       ";TYPE=" + (group.plated ? "PLATED" : "NON_PLATED"),
       ";LAYER_PAIR=" + model.stack[group.stated[0]] + " - " + model.stack[group.stated[1]],
       ...(pair && group.plated ? [";DRILL_PAIR=" + comment(pair.name) + " (" + pair.kind + (model.stackStored && !pair.defined ? ", not a drill pair of the layer stack" : "") + ")"] : []),
-      ...(group.backdrill ? [";BACKDRILL=from " + group.backdrill + "; keep " + [...new Set(group.hits.map(h => h.stop))].join(", ") + "; max stub " + trim(Math.max(...group.hits.map(h => h.stub || 0)), 4) + " mm"] : []),
+      ...(group.backdrill ? [";BACKDRILL=from " + group.backdrill + "; keep " + [...new Set(group.hits.map(h => h.stop))].join(", ") + "; max stub " + trim(maxStub(group.hits), 4) + " mm"] : []),
       ...(group.laser ? [";LASER=microvia"] : []),
       ...(group.viaFill ? [";VIA_FILL=plug or fill these holes (IPC-4761 " + [...new Set(group.hits.map(h => h.ipc))].sort().join(", ") + "); they are also in the drill file of their span"] : []),
       ";ORIGIN=" + originText(model, drillFrame(o))];
@@ -1955,14 +2116,19 @@ globalThis.WaffleFabOutputs = (() => {
       lines.push(";FILE_FORMAT=" + o.drillFormat, (metric ? "METRIC" : "INCH") + ",LZ," + "0".repeat(ip) + "." + "0".repeat(dp));
     }
     for (const t of tools) {
-      if (tagged) lines.push("; #@! TA.AperFunction," + t.function);
+      if (tagged && o.x2 !== false) lines.push("; #@! TA.AperFunction," + t.function);
       lines.push(t.code + "C" + t.label);
     }
     lines.push("%", "G90", "G05");
     for (const t of tools) {
       lines.push(t.code);
       const hits = t.hits.slice().sort((a, b) => b.at[1] - a.at[1] || a.at[0] - b.at[0]);
-      for (const h of hits) lines.push(h.endpoints ? point(h.endpoints[0]) + "G85" + point(h.endpoints[1]) : point(h.at));
+      for (const h of hits) {
+        if (h.endpoints) {
+          const a = point(h.endpoints[0]), b = point(h.endpoints[1]);
+          lines.push(a === b ? a : a + "G85" + b);
+        } else lines.push(point(h.at));
+      }
     }
     lines.push("T0", "M30", "");
     return {content: lines.join("\n"), stats: {tools: tools.length, hits: group.hits.length}, tools: tools.map(t => ({code: t.code, size: t.size, hits: t.hits.length}))};
@@ -2012,20 +2178,23 @@ globalThis.WaffleFabOutputs = (() => {
   }
   function drillTable(model, o, prepared) {
     const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4, places = metric ? 3 : 4;
+    const point = drillPointEncoder(model, o);
+    const hasSlot = h => Boolean(h.endpoints && point(h.endpoints[0]) !== point(h.endpoints[1]));
     const rows = [];
     let n = 0;
     for (const g of drillGroups(model)) {
       const file = drillFileName(model, g, o).name, {tools} = prepared?.tools(g, o) ?? drillTools(g, o);
       for (const t of tools) {
-        if (!t.hits.some(h => h.endpoints)) {
+        if (!t.hits.some(hasSlot)) {
           rows.push({symbol: n++, group: g, tool: t, file, hits: t.hits, sizeLabel: t.label, slot: 0});
           continue;
         }
         const bySlot = new Map();
         for (const h of t.hits) {
-          const sl = h.endpoints ? Math.hypot(h.endpoints[1][0] - h.endpoints[0][0], h.endpoints[1][1] - h.endpoints[0][1]) + h.d : 0;
-          const slotLabel = sl > 0 ? fixed(sl * scale, places) : "";
-          if (!bySlot.has(slotLabel)) bySlot.set(slotLabel, {slot: sl > 0 ? +slotLabel : 0, slotLabel, hits: []});
+          const sl = hasSlot(h) ? Math.hypot(h.endpoints[1][0] - h.endpoints[0][0], h.endpoints[1][1] - h.endpoints[0][1]) + h.d : 0;
+          const rawLabel = sl > 0 ? fixed(sl * scale, places) : "";
+          const slotLabel = rawLabel && +rawLabel > +t.label ? rawLabel : "";
+          if (!bySlot.has(slotLabel)) bySlot.set(slotLabel, {slot: slotLabel ? +slotLabel : 0, slotLabel, hits: []});
           bySlot.get(slotLabel).hits.push(h);
         }
         for (const p of [...bySlot.values()].sort((a, b) => a.slot - b.slot)) {
@@ -2099,7 +2268,7 @@ globalThis.WaffleFabOutputs = (() => {
     const b = model.extents || [0, 0, 0, 0], R = .5, W = .1;
     for (const row of rows) for (const h of row.hits || row.tool.hits) {
       features.push(...symbolFeatures(row.symbol, h.at, R, W));
-      if (h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
+      if (row.slot > 0 && h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
     }
     if (model.boardShape) {
       for (const c of WaffleBoardShape.profileContours(model.boardShape)) for (const g of c) {
@@ -2146,12 +2315,16 @@ globalThis.WaffleFabOutputs = (() => {
       return [rows[0], rows.at(-1)];
     };
     const depth = g => {
+      if (g.stated[0] === g.stated[1]) return g.region?.thickness > 0 ? g.region.thickness : null;
       const [a, b] = ends(g);
-      return a && b && Number.isFinite(a.z) && Number.isFinite(b.z) ? b.z + (b.thickness || 0) - a.z : null;
+      return a && b && Number.isFinite(a.z) && Number.isFinite(b.z) && b.z + (b.thickness || 0) > a.z ? b.z + (b.thickness || 0) - a.z : null;
     };
     const dielectric = g => {
+      if (g.stated[0] === g.stated[1]) return null;
       const [a, b] = ends(g);
-      return a && b && Number.isFinite(a.z) && Number.isFinite(b.z) ? b.z - a.z - (a.thickness || 0) : depth(g);
+      if (!a || !b || !Number.isFinite(a.z) || !Number.isFinite(b.z)) return depth(g);
+      const d = b.z - a.z - (a.thickness || 0);
+      return d > 0 ? d : null;
     };
     const L = ["Drill report for " + model.doc.name, "Generated by Waffle " + VERSION + " on " + isoDate(o.date), "",
       "Units: " + (unit === "mm" ? "millimetres" : "inches") + ". Coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up.",
@@ -2259,6 +2432,7 @@ globalThis.WaffleFabOutputs = (() => {
       }
       const padPts = [];
       for (const p of fp.pads || []) {
+        if (p.kind === "via" || p.thermalVia === true) continue;
         const land=L.geometry(p,side);
         if(!land)continue;
         const outline=placeOutline(M.placedProfile(land,item),L.place(land,item).at);
@@ -2382,7 +2556,10 @@ globalThis.WaffleFabOutputs = (() => {
       : {name: "Pick Place for " + board + ".csv", kind: "pnp", title: "Pick and place (" + o.pnpUnits + ")"});
     if (o.assemblyTop) files.push({name: board + "-Assembly-Top.svg", kind: "assembly", side: "Top", title: "Top assembly drawing"});
     if (o.assemblyBottom && model.parts.some(p => p.side === "Bottom")) files.push({name: board + "-Assembly-Bottom.svg", kind: "assembly", side: "Bottom", title: "Bottom assembly drawing"});
-    if (o.x3) {
+    const extraWarnings = o.pnp ? [...WafflePickAndPlace.resolveProjectSettings(model, o).notes] : [];
+    if (o.x3 && !o.x2) {
+      extraWarnings.push("The component files were left out: this output writes Gerber without attributes, and they hold nothing else.");
+    } else if (o.x3) {
       const fitted = prepared?.placements?.(model) ?? WafflePickAndPlace.fittedPlacements(model);
       files.push(...["Top", "Bottom"].filter(side => side === "Top" || fitted.some(p => p.side === side)).map(side => ({name: board + "-Components-" + side + ".gbr",
         kind: "components", side, title: "Components on the " + side.toLowerCase() + " side (Gerber X3)"})), {name: board + ".gbrjob", kind: "components", title: "Gerber job file"});
@@ -2392,7 +2569,7 @@ globalThis.WaffleFabOutputs = (() => {
     const seen = new Set();
     for (const f of files) { const k = f.name.toLowerCase(); if (seen.has(k)) throw Error("Two outputs would both be written as " + f.name + "."); seen.add(k); }
     // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
-    return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
+    return {options: o, files, sourceDrill, ...(extraWarnings.length ? {extraWarnings} : {})};
   }
   const warnings = (model, unit) => [...model.notes].map(([m, n]) => Waffle.units.sentence(model.notes.said?.[m] ?? m, unit) + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper, solder mask and coverlay are always plotted by default: an empty mask
@@ -2431,7 +2608,7 @@ globalThis.WaffleFabOutputs = (() => {
       ...(shared ? [] : ["NC drill coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up."]),
       pnpRotLine,
       ...pnpSettingsLines,
-      "Gerber: RS-274X with X2 attributes, " + (o.units === "mm" ? "millimetres" : "inches") + ", format " + o.format + (LEGACY_FORMATS.has(o.format) ? " (legacy low resolution; the Gerber specification asks for 6 decimals)" : "") + ", leading zeros omitted, absolute.",
+      "Gerber: RS-274X" + (o.x2 === false ? ", " : " with X2 attributes, ") + (o.units === "mm" ? "millimetres" : "inches") + ", format " + o.format + (LEGACY_FORMATS.has(o.format) ? " (legacy low resolution; the Gerber specification asks for 6 decimals)" : "") + ", leading zeros omitted, absolute.",
       ...(o.profileWidth !== DEFAULT_PROFILE_WIDTH && p.files.some(f => f.layer?.key === "outline") ? ["Gerber profile stroke width: " + o.profileWidth + " mm."] : []),
       "Drill: Excellon, " + (o.drillUnits === "mm" ? "metric" : "inch") + ", " + (o.drillFormat === "decimal" ? "decimal-point coordinates" : "format " + o.drillFormat + " with all zeros present") + ".",
       ...(p.files.some(f => f.kind === "ipc356") ? ["Test netlist: IPC-D-356A (" + (o.units === "in" ? "inches, 0.0001 in" : "millimetres, 0.001 mm") + ")."] : []),
@@ -2478,7 +2655,7 @@ globalThis.WaffleFabOutputs = (() => {
   // Generate every planned file. Returns {name, files:[{name, content, kind}], warnings, model}.
   // Objects on layers, and holes on drill spans, that the layer stack does not
   // allow: [{kind: "layer", layer, count} | {kind: "drillPair", from, to, count}].
-  const layerCheck = (project, requested) => analyse(project, requested).layerIssues;
+  const layerCheck = (project, requested, options) => analyse(project, requested, options?.variant !== undefined ? {variant:options.variant} : undefined).layerIssues;
   function* packageSteps(model, options) {
     const p = plan(model, options), files = [];
     for (const f of p.files) {
@@ -2489,7 +2666,7 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // onProgress(x): while it fills the copper pours that the board does not hold.
   function build(project, requested, options, onProgress) {
-    const steps = packageSteps(analyse(project, requested, {strictLayers:options?.strictLayers, provenance:options?.provenance,
+    const steps = packageSteps(analyse(project, requested, {variant:options?.variant, strictLayers:options?.strictLayers, provenance:options?.provenance,
       omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads, onProgress}), options);
     let r; do { r = steps.next(); } while (!r.done); return r.value;
   }
@@ -2830,8 +3007,24 @@ globalThis.WaffleFabOutputs = (() => {
       return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
     };
   }
+  // Whether a footprint pad produces conductive copper on any plotted stack layer (excludes vias, thermal vias,
+  // paste/mask/mechanical-only pads, off-stack inner pads, and landless NPTH pegs).
+  function isElectricalPad(model, pad, parent) {
+    if (!pad || pad.kind === "via" || pad.thermalVia) return false;
+    const stack = model?.stack || [];
+    const layer = WaffleLayers.padLayer(parent, pad);
+    if (layer !== "Multi" && !stack.includes(layer)) return false;
+    const d = pad.drill || 0, layers = layer === "Multi" ? stack : [layer];
+    if (L?.film) {
+      const hasFilm = layers.some(l => WaffleLayers.onLayer(layer, l, pad) && L.film(pad, l, stack) != null);
+      if (hasFilm) return true;
+      return d > 0 && L.padPlated(pad, parent, layer) && ((pad.w > 0 && pad.h > 0) || pad.diameter > 0);
+    }
+    const w = pad.w || pad.diameter || d, h = pad.h || pad.diameter || d;
+    return w > 0 && h > 0;
+  }
   const filterPlan = (p, pred) => ({...p, files: p.files.filter(pred)});
-  return Object.freeze({open, setPourChecker, exposedAt, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  return Object.freeze({open, setPourChecker, exposedAt, isElectricalPad, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, maskIndex, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

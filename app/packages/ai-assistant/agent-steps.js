@@ -182,8 +182,8 @@ globalThis.WaffleAgentSteps = (() => {
 
   /** The rows of any proposal: its steps, or one for each operation. */
   const rows = proposal => proposal.steps ?? (proposal.ops || []).map((_, n) => ({ops: [n], needs: []}));
-  /** A change without steps whose operations belong together: connected wires that move with their part, or a draft that is bound to its review. */
-  const whole = proposal => !proposal.steps && (!!proposal.editor_source || (proposal.ops || []).some(op => op.op !== "set" || op.path?.[0] === "points"));
+  /** A change without steps whose operations belong together. */
+  const whole = proposal => !proposal.steps && P().isWholeOnly(proposal);
   const isOn = (row, on) => row.ops.every(n => on.has(n));
   /** Takes these rows (their numbers) out of the ticked operations; what another ticked row shares with them stays. */
   function drop(all, on, gone) {
@@ -288,25 +288,25 @@ globalThis.WaffleAgentSteps = (() => {
   // A reviewed change is applied past the locks (Waffle.locks, "checked"), so what the user has locked since is asked here,
   // with the exceptions of Waffle.locks: lines and dimensions follow what they are attached to, and an update of the board
   // brings nets and channels up to date.
-  /** The locked objects of the design that a row would change. */
-  function lockedBy(row, ops, items) {
+  /** Why locks hold a row back: {text, short}, or null where they do not. */
+  function lockedBy(row, ops, items, project) {
     const {locks} = G.Waffle, own = row.ops.map(n => ops[n]).filter(op => items.has(op.id));
     const moved = new Set(own.filter(op => op.op === "set" && /^(x|y|angle|mirror)$/.test(op.path[0]) && !LINES.has(items.get(op.id).kind)).map(op => op.document));
     const follows = op => op.path[0] === "dimension" || row.synced && SYNCED.has(op.path[0]) || LINES.has(items.get(op.id).kind) && moved.has(op.document);
-    const held = own.filter(op => locks.is(items.get(op.id)) && (op.op === "remove" || locks.holds(op.path[0]) && !follows(op)));
-    return [...new Set(held.map(op => items.get(op.id)))];
+    const held = [...new Set(own.filter(op => locks.is(items.get(op.id)) && (op.op === "remove" || locks.holds(op.path[0]) && !follows(op))).map(op => items.get(op.id)))];
+    // What is grouped with a locked object does not go without it.
+    const goes = new Set(own.filter(op => op.op === "set" && /^(x|y|angle|mirror|layer|points)$/.test(op.path[0]) && !follows(op)).map(op => items.get(op.id)).filter(i => i.unionId || i.groupId).map(i => i.id));
+    const tied = held.length || !goes.size ? [] : project.documents.flatMap(d => locks.group(d.items, {moves: goes}).tied), short = (held.length || tied.length) && locks.named(held.length ? held : tied);
+    return short ? {text: (tied.length ? "Grouped objects stay together. " : "") + short + ".", short} : null;
   }
 
-  /** The locked objects of the design that a step of a draft would change: the rule that Apply holds it to. */
-  const lockedIn = ({tool, ops}, project) => lockedBy({ops: [...ops.keys()], synced: tool === "update_board"}, ops, itemsOf(ops, project));
+  /** The same of a step of a draft: the rule that Apply holds it to. */
+  const lockedIn = ({tool, ops}, project) => lockedBy({ops: [...ops.keys()], synced: tool === "update_board"}, ops, itemsOf(ops, project), project);
 
   /** Why each row does not fit the design any more, {text, short} or null where it does; or null when all of it fits together. */
   function misfits(proposal, project) {
     const all = rows(proposal), items = itemsOf(proposal.ops, project), together = whole(proposal);
-    const locked = (together ? [{ops: [...proposal.ops.keys()]}] : all).map(row => {
-      const held = lockedBy(row, proposal.ops, items), short = held.length && G.Waffle.locks.named(held);
-      return short ? {text: short + ".", short} : null;
-    });
+    const locked = (together ? [{ops: [...proposal.ops.keys()]}] : all).map(row => lockedBy(row, proposal.ops, items, project));
     let test;
     const said = ops => {
       try { (test ??= P().inspector(fitted(proposal, project), project))(ops); return null; }
@@ -352,5 +352,5 @@ globalThis.WaffleAgentSteps = (() => {
     return true;
   }
 
-  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, waiting, offered, undecided, goOn, replace, placed, picked, refresh});
+  return Object.freeze({suggestion, itemsOf, libraryWith, lockedIn, rows, whole, isOn, tick, waiting, offered, undecided, goOn, replace, placed, picked, refresh});
 })();

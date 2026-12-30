@@ -98,9 +98,9 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
   }
   const round = createRoundProjection();
   function project(edges, toleranceMm, {minSegments = 1, maxSegments = Infinity, minStep = 0, maxStep = 90, legacyRadians = false, legacyDegrees = false, interval = null, closed = false} = {}) {
-    checkTolerance(toleranceMm); const out = [];
-    const append = p => { if (!point(p)) throw new RangeError("Invalid curve point."); if (out.length && same(out.at(-1), p)) return; if (out.length === MAX_POINTS) throw new RangeError("Curve point budget exceeded."); out.push([p[0], p[1]]); };
-    const startAt = p => { if (!out.length) append(p); else if (!point(p)) throw new RangeError("Discontinuous edge chain."); else if (!joint(out.at(-1), p)) { if (gap(out.at(-1), p) <= CHAIN_TOL) append(p); else throw new RangeError("Discontinuous edge chain."); } };
+    checkTolerance(toleranceMm); const out = []; let curvePoints = 0;
+    const append = (p, curved = false) => { if (!point(p)) throw new RangeError("Invalid curve point."); if (out.length && same(out.at(-1), p)) return; if (curved) { if (curvePoints === MAX_POINTS) throw new RangeError("Curve point budget exceeded."); curvePoints++; } out.push([p[0], p[1]]); };
+    const startAt = (p, curved = false) => { if (!out.length) append(p, curved); else if (!point(p)) throw new RangeError("Discontinuous edge chain."); else if (!joint(out.at(-1), p)) { if (gap(out.at(-1), p) <= CHAIN_TOL) append(p, curved); else throw new RangeError("Discontinuous edge chain."); } };
     for (const edge of edges) {
       if (edge.kind === "line") { startAt(edge.a); append(edge.b); continue; }
       const {center, start, sweep} = edge, u = edge.kind === "arc" && !(legacyRadians && edge.cosineAxis) ? [edge.radius, 0] : edge.cosineAxis, v = edge.kind === "arc" && !(legacyRadians && edge.sineAxis) ? [0, -edge.radius] : edge.sineAxis;
@@ -109,10 +109,10 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
       const unit = legacyRadians ? D : 1, step = legacyRadians ? round.step(r, toleranceMm) : 4 * Math.asin(Math.sqrt(Math.min(1, toleranceMm / r / 2))) / D;
       const n = sweep === 0 ? 0 : Math.min(maxSegments, Math.max(minSegments, Math.ceil(Math.abs(sweep) / Math.max(minStep * unit, Math.min(maxStep * unit, step)))));
       const first = interval ? Math.floor(interval[0] * n) : 0, last = interval ? Math.ceil(interval[1] * n) : n;
-      if (!Number.isFinite(n) || last - first + Math.max(1, out.length) > MAX_POINTS) throw new RangeError("Curve point budget exceeded.");
+      if (!Number.isFinite(n) || last - first + Math.max(1, curvePoints) > MAX_POINTS) throw new RangeError("Curve point budget exceeded.");
       const at = off => { const t = legacyRadians ? start + off : legacyDegrees ? (start + off) * Math.PI / 180 : (start % 360 + off) * D, c = Math.cos(t), s = Math.sin(t); return [center[0] + u[0] * c + v[0] * s, legacyRadians ? center[1] + v[1] * s + u[1] * c : center[1] + u[1] * c + v[1] * s]; };
-      const a = at(0); startAt(first ? at(sweep * (first / n)) : a);
-      for (let i = first + 1; i <= last; i++) append(!legacyDegrees && i === n && sweep % (360 * unit) === 0 ? a : at(legacyRadians || legacyDegrees ? sweep * i / n : sweep * (i / n)));
+      const a = at(0); startAt(first ? at(sweep * (first / n)) : a, true);
+      for (let i = first + 1; i <= last; i++) append(!legacyDegrees && i === n && sweep % (360 * unit) === 0 ? a : at(legacyRadians || legacyDegrees ? sweep * i / n : sweep * (i / n)), true);
     }
     if (!legacyDegrees && out.length > 2) { if (joint(out[0], out.at(-1))) out[out.length - 1] = out[0]; else if (closed && !interval && !legacyRadians && gap(out[0], out.at(-1)) <= CHAIN_TOL) append(out[0]); }
     return out;

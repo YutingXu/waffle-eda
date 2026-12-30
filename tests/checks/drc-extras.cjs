@@ -303,6 +303,74 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - after every polygon is edited, each track is looked at once and the board is asked for small boxes alone");
 }
 {
+  // Review 3 #1: deferred owedLocal net reassignment must not clear another net's live netAntennae violation,
+  // and degenerate (<2-point) tracks during copper:false must clear stale findings immediately.
+  const defs = new Map();
+  const d = Waffle.sheet("pcb", "DeferredLocalNetSwap");
+  d.outline = [[0, 0], [100, 0], [100, 100], [0, 100]];
+  // Two large nets (> SMALL=64 members) so edits land in owedLocal, not owedWhole.
+  for (let k = 0; k < 70; k++) {
+    d.items.push({id: "va" + k, kind: "via", x: 5 + (k % 20) * 2, y: 10 + Math.floor(k / 20) * 2, diameter: .6, drill: .3, layer: "Multi", net: "NET_A"});
+    d.items.push({id: "vb" + k, kind: "via", x: 5 + (k % 20) * 2, y: 50 + Math.floor(k / 20) * 2, diameter: .6, drill: .3, layer: "Multi", net: "NET_B"});
+  }
+  const moved = {id: "t-swap", kind: "track", layer: "Top", width: .2, net: "NET_A", points: [[80, 10], [85, 10]]};
+  const degen = {id: "t-degen", kind: "track", layer: "Top", width: .2, net: "NET_A", points: [[80, 20], [85, 20]]};
+  d.items.push(moved, degen);
+  const project = {format: "atrium", name: "DeferredSwap", library: [], documents: [d]}, E = F.extras();
+  U.reset(); J.touch(project); J.sync(project);
+  let out = E.update(d, defs, {store: J, project});
+  assert.ok(out.some(v => v.id === "t-swap") && out.some(v => v.id === "t-degen"), "initial antennae present");
+  // Touch NET_B first during copper:false so NET_B iterates before NET_A in owedLocal.
+  d.items.find(i => i.id === "vb0").x += .1;
+  J.record(project, {doc: d, items: [d.items.find(i => i.id === "vb0")]});
+  E.update(d, defs, {store: J, project, copper: false});
+  // Edit t-swap on NET_A (adds t-swap to owedLocal["NET_A"].tracks) and make t-degen degenerate (<2 pts).
+  moved.points = [[80, 11], [85, 11]];
+  degen.points = [[80, 20]];
+  J.record(project, {doc: d, items: [moved, degen]});
+  out = E.update(d, defs, {store: J, project, copper: false});
+  assert.equal(out.filter(v => v.id === "t-degen").length, 0, "degenerate <2-point track clears stale finding immediately during copper:false");
+  // Reassign t-swap from NET_A to NET_B while still copper:false (owedLocal["NET_A"].tracks still contains t-swap).
+  moved.net = "NET_B";
+  J.record(project, {doc: d, items: [moved]});
+  E.update(d, defs, {store: J, project, copper: false});
+  // Settle copper: NET_B runs recheck first, then NET_A runs recheck and must NOT delete NET_B's finding on t-swap.
+  out = E.update(d, defs, {store: J, project});
+  assert.equal(out.filter(v => v.id === "t-swap").length, 1, "reassigned track keeps its real netAntennae violation on NET_B");
+  assert.deepEqual(sig(out), sig(F.checks(d, defs)), "settled extras match full pass after deferred net reassignment and degenerate track");
+  console.log("ok - deferred owedLocal net reassignment preserves live netAntennae and degenerate track clears immediately");
+}
+{
+  // Auditor 4 #6: full(..., true) during copper:false filters keptAntennae by isTrack(seen.get(v.id)),
+  // and no-engine online(..., null, {copper: false}) filters kept netAntennae to live valid tracks.
+  const defs = new Map();
+  const d = Waffle.sheet("pcb", "KeptAntennaeFilter");
+  d.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  const tAlive = {id: "t-alive", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 5], [10, 5]]};
+  const tDegen = {id: "t-degen", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 10], [10, 10]]};
+  const tGone = {id: "t-gone", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 15], [10, 15]]};
+  d.items.push(tAlive, tDegen, tGone);
+  const project = {format: "atrium", name: "KeptFilter", library: [], documents: [d]}, E = F.extras();
+  U.reset(); J.touch(project); J.sync(project);
+  const initial = E.update(d, defs, {store: J, project});
+  assert.deepEqual(initial.map(v => v.id).sort(), ["t-alive", "t-degen", "t-gone"], "all three stubs present initially");
+
+  // Mutate t-degen to <2 points, remove t-gone, AND trigger full(..., true) via an outside (outline) edit with copper:false.
+  tDegen.points = [[5, 10]];
+  d.items = d.items.filter(i => i.id !== "t-gone");
+  d.outline = [[0, 0], [45, 0], [45, 40], [0, 40]];
+  J.touch(project); J.sync(project);
+  const fullLater = E.update(d, defs, {store: J, project, copper: false});
+  assert.deepEqual(fullLater.filter(v => v.type === "netAntennae").map(v => v.id), ["t-alive"],
+    "full(..., true) filters keptAntennae by isTrack(seen.get(v.id))");
+
+  // No-engine online(..., null, {copper: false}) must also drop deleted and degenerate <2-point tracks from kept netAntennae.
+  const noEngine = F.online(d, defs, initial, null, {copper: false});
+  assert.deepEqual(noEngine.filter(v => v.type === "netAntennae").map(v => v.id), ["t-alive"],
+    "no-engine online() filters kept netAntennae to live valid tracks");
+  console.log("ok - full(..., true) and no-engine online() filter kept netAntennae to live valid tracks");
+}
+{
   const {d, defs} = makeWaffleBenchmarkBoard(160);
   for (const [n, i] of d.items.entries()) if (i.kind === "track" || i.kind === "via") i.net = "N" + (n % 400);
   const project = {format: "atrium", name: "Dense", library: WaffleParts.catalogue, documents: [d]};

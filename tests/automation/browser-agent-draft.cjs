@@ -35,11 +35,17 @@ module.exports = async function agentDraft(browser) {
       await call("connect_pins", {net: "GND", pins: [{part: "V1", pin: "2"}]});   // (a part goes by any of its names)
       await call("set_values", {changes: [{designator: "V1", value: "5"}], document_id: sheet.id});
       const op = JSON.parse((await call("spice_sim", {analysis: "op"}))[0].text), ac = JSON.parse((await call("spice_sim", {analysis: "ac", source: "V1", fstart: 10, fstop: 1e6, probes: ["FILTER", "NOPE"]}))[0].text);
+      // The simulation is a command of an extension, under the one guard of all of them: not while they are paused, and not of one that is off.
+      const X = WaffleExtensions, spice = X.list().find(e => e.id === "waffle.spice").id, held = [], off = () => call("spice_sim", {analysis: "op"}).catch(e => e.message);
+      X.setSafeMode(true); try { held.push(await off()); } finally { X.setSafeMode(false); }
+      await X.setEnabled(spice, false); try { held.push(await off()); } finally { await X.setEnabled(spice, true); }
+      await call("spice_sim", {analysis: "op"});
       session.clear();
-      return {written, nodes: op.nodes, left: op.warnings, first: ac.signals.FILTER.db.points[0], ac: ac.warnings, untouched: !sheet.items.some(i => i.ref === "V1")};
+      return {written, held, nodes: op.nodes, left: op.warnings, first: ac.signals.FILTER.db.points[0], ac: ac.warnings, untouched: !sheet.items.some(i => i.ref === "V1")};
     });
     assert.ok(seen.written > .02, "the writing is in the picture: " + seen.written);
     assert.deepEqual([seen.nodes.VIN, seen.nodes.FILTER, Math.abs(seen.first) < .01, seen.untouched], [5, 5, true, true], "the drafted source is simulated: " + JSON.stringify(seen));
+    assert.match(seen.held[0], /Extensions are paused/); assert.match(seen.held[1], /Unknown command spice\.simulate|not available/);
     assert.match(seen.left.join(" "), /no SPICE model: U1/);
     assert.match(seen.ac.join(" "), /no net NOPE/);
     assert.deepEqual(page.errors, []);

@@ -169,8 +169,7 @@ globalThis.WaffleStress = (() => {
       return parts.get(k);
     };
     if (sheets.length) {
-      let compiled = null;
-      try { compiled = globalThis.WaffleHierarchy?.compile?.(project, {defs}) || null; } catch { compiled = null; }
+      const compiled = globalThis.WaffleHierarchy?.compile?.(project, {defs}) || null;
       if (compiled) {
         for (const n of compiled.nets) for (const p of n.pins) { const e = entryOf(p.part, p.doc); e.pins.set(String(p.pin.number), n.name); addPin(n.name, e, p.pin.number, p.pin.name); }
       } else for (const doc of sheets) {

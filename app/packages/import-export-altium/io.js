@@ -35,6 +35,11 @@ globalThis.WaffleAltiumIO = (() => {
       if(bytes.length>32*1048576 || !/^\s*ISO-10303-21\s*;/i.test(new TextDecoder().decode(bytes.subarray(0,256))))throw Error("Invalid supplied STEP model.");
       return {modelFile:{file:name,...stepModel(bytes)},documents:[],library:[],notes:[]};
     }
+    if(ext==="harness"||ext==="outjob"){
+      const kind=ext==="harness"?"Harness definition":"Output job";
+      options.fidelity?.add("Project sidecar","dropped",{file:name,object:kind},"Unsupported Altium sidecar file skipped during import.");
+      return {sidecar:{file:name,kind:ext},documents:[],library:[],notes:["Skipped unsupported Altium "+kind.toLowerCase()+" file ("+name+")."]};
+    }
     if(ext==="prjpcb"){
       const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8";
       let data;

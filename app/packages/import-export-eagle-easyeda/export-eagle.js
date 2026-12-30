@@ -110,12 +110,15 @@ globalThis.WaffleEagleExport = (() => {
     }
     if (item.kind === "circle" && item.r > 0) {
       const center = pt(map([item.x,item.y]));
-      return [el("circle",{...center,radius:n(item.fill ? 0 : item.r),width:n(item.fill ? 2*item.r : item.width ?? .1524),layer})];
+      return [el("circle",{...center,radius:n(item.r),width:n(item.fill ? 0 : item.width ?? .1524),layer})];
     }
     const points = item.points;
     if (!points?.length) return [];
     if (item.fill) {
-      // An outline-free axis-aligned rectangle is EAGLE's solid rectangle: a polygon on copper is a pour.
+      // A filled circle stays a <circle width="0"> (never a <polygon>, which re-imports as a copper pour).
+      const ring = circle(points.map(map),item.closed);
+      if (ring) return [el("circle",{...pt(ring.c),radius:n(ring.r),width:"0",layer})];
+      // An outline-free rectangle (axis-aligned or rotated) is EAGLE's solid rectangle: a polygon on copper is a pour.
       // A keepout stays the polygon EAGLE draws on its restrict layers.
       const box = !(item.width > 0) && !item.keepout && item.layer !== "Keepout" && rectangle(points.map(map));
       if (box) return [el("rectangle",{...box,layer})];
@@ -145,14 +148,24 @@ globalThis.WaffleEagleExport = (() => {
     const o = map([0,0]), a = map([1,0]), b = map([0,1]);
     return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]) < 0;
   }
-  // An axis-aligned rectangle (four corners, the closing point optional) as EAGLE's x1 y1 x2 y2, or null.
+  // An axis-aligned or rotated rectangle (four corners, the closing point optional) as EAGLE's x1 y1 x2 y2 [rot], or null.
   function rectangle(raw) {
     const p = raw.map(xy);
     if (p.length === 5 && near(p[0],p[4])) p.pop();
     if (p.length !== 4) return null;
     const xs = new Set(p.map(q=>n(q[0]))), ys = new Set(p.map(q=>n(q[1])));
     const square = p.every((q,i)=>(n(q[0]) === n(p[(i+1)%4][0])) !== (n(q[1]) === n(p[(i+1)%4][1])));
-    return square && xs.size === 2 && ys.size === 2 ? {x1:n(p[0][0]),y1:n(-p[0][1]),x2:n(p[2][0]),y2:n(-p[2][1])} : null;
+    if (square && xs.size === 2 && ys.size === 2) return {x1:n(p[0][0]),y1:n(-p[0][1]),x2:n(p[2][0]),y2:n(-p[2][1])};
+    const e1 = [p[1][0]-p[0][0],p[1][1]-p[0][1]], e2 = [p[2][0]-p[1][0],p[2][1]-p[1][1]];
+    const e3 = [p[3][0]-p[2][0],p[3][1]-p[2][1]], e4 = [p[0][0]-p[3][0],p[0][1]-p[3][1]];
+    const l1 = Math.hypot(...e1), l2 = Math.hypot(...e2);
+    const cosTol = Math.max(1e-4, 4e-4 / Math.min(l1, l2));
+    if (!(l1 > 1e-6 && l2 > 1e-6) || Math.abs(e1[0]*e2[0]+e1[1]*e2[1])/(l1*l2) > cosTol ||
+      Math.hypot(e1[0]+e3[0],e1[1]+e3[1]) > 1e-3 || Math.hypot(e2[0]+e4[0],e2[1]+e4[1]) > 1e-3) return null;
+    const cx = (p[0][0]+p[2][0])/2, cy = -(p[0][1]+p[2][1])/2;
+    let deg = Math.atan2(-e1[1],e1[0])*180/Math.PI;
+    deg = ((deg % 180) + 180) % 180;
+    return {x1:n(cx-l1/2),y1:n(cy-l2/2),x2:n(cx+l1/2),y2:n(cy+l2/2),...(deg > 1e-5 && 180 - deg > 1e-5 ? {rot:rotation(deg)} : {})};
   }
   function drawings(content, layers, grid, original, own) {
     const used = new Set(layers);
@@ -166,9 +179,11 @@ globalThis.WaffleEagleExport = (() => {
     const defined = new Map([...used].sort((a,b)=>a-b).map(number=>[number,el("layer",{
       number,name:own.get(number) || palette[number] || "Route"+number,color:number === 1 ? 4 : number === 16 ? 1 : number === 91 ? 2 : 7,
       fill:1,visible:"yes",active:"yes"})]));
+    const ownByName = new Map([...own].map(([num,name])=>[name,num]));
     for (const row of list(get(original,"layers"),"layer")) {
-      const number = +row.attrs.number;
-      if (!defined.has(number) || number > 1 && number < 16) continue;
+      const origNum = +row.attrs.number;
+      const number = origNum >= 100 ? ownByName.get(row.attrs.name) : origNum;
+      if (number == null || !defined.has(number) || number > 1 && number < 16) continue;
       for (const key of ["color","fill"])
         if (/^\d+$/.test(row.attrs[key] || "") && +row.attrs[key] < 256) defined.get(number).attrs[key] = row.attrs[key];
       for (const key of ["visible","active"])
@@ -184,8 +199,8 @@ globalThis.WaffleEagleExport = (() => {
         container("layers",[...defined.values()]),content])
     ]));
   }
-  const padLayer = (pad,bottom) => {
-    const l = pad.layer == null ? (bottom ? 16 : 1) : copper(pad.layer);
+  const padLayer = (pad,bottom,mapCopper = copper) => {
+    const l = pad.layer == null ? (bottom ? 16 : 1) : mapCopper(pad.layer);
     return bottom && l ? swapped(l) : l;
   };
   // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
@@ -205,59 +220,93 @@ globalThis.WaffleEagleExport = (() => {
     return {layers:[...(copper ? [41,42] : []),...(via ? [43] : [])],exact:!copper || copper === COPPER_KINDS.length};
   }
   const RESTRICT = "EAGLE's restrict layers keep everything off one side (tRestrict, bRestrict) or vias off every layer (vRestrict): this keep-out's restrictions are written as the nearest of them.";
-  // elongation: the length-to-width ratio EAGLE gives a long pad (the psElongationLong rule, 100 % by default).
+  // Detects an offset through-hole oval pad whose Top land centre sits (longW - longH)/2 from the drill along its axis.
+  function offsetPadInfo(pad, signX = 1, angleFactor = -1) {
+    if (!(pad.drill > 0) || pad.plated === false || pad.shape !== "oval" || pad.stackMode !== "tmb" || !pad.padStack?.Top) return null;
+    const top = pad.padStack.Top, w = positive(top.w ?? pad.w, 0), h = positive(top.h ?? pad.h, 0);
+    const longW = Math.max(w, h), longH = Math.min(w, h), shift = (longW - longH) / 2;
+    if (!(shift > 1e-4)) return null;
+    const edx = signX * ((top.x ?? pad.x) - pad.x), edy = -((top.y ?? pad.y) - pad.y), dist = Math.hypot(edx, edy);
+    if (Math.abs(dist - shift) > 2e-3) return null;
+    const eAngle = angleFactor * ((pad.angle || 0) + (h > w ? 90 : 0)), rad = eAngle * Math.PI / 180;
+    const dot = (edx * Math.cos(rad) + edy * Math.sin(rad)) / dist;
+    if (Math.abs(Math.abs(dot) - 1) > 2e-3) return null;
+    return {ratio: Math.round(longW / longH * 1e4) / 1e4, flip180: dot < 0};
+  }
+  // elongation: {long, offset} length-to-width ratios for EAGLE long and offset pads (100 % by default).
   // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
   // placeholders: the package carries EAGLE's >NAME and >VALUE texts, which label an element that has no
   // NAME or VALUE attribute of its own (a part with no board labels of its own: the generic placement).
-  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null,placeholders = true,spare = null) {
-    const footprint = def.footprint, angleFactor = bottom === mirror ? -1 : 1;
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = {long:2,offset:2},lands = null,placeholders = true,spare = null,mapCopper = copper,mapLayer = layerNumber) {
+    const longRatio = typeof elongation === "number" ? elongation : elongation.long ?? 2;
+    const offsetRatio = typeof elongation === "number" ? 2 : elongation.offset ?? 2;
+    const footprint = def.footprint, signX = bottom === mirror ? 1 : -1, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
-    const transform = p => [xy(p)[0]*(bottom === mirror ? 1 : -1),xy(p)[1]], children = [];
+    const transform = p => [xy(p)[0]*signX,xy(p)[1]], children = [];
     for (const [index,pad] of (footprint.pads || []).entries()) {
+      if (pad.kind === "via") continue;
       const attrs = pt(transform([pad.x,pad.y])), drill = positive(pad.drill,0), rawName = String(pad.number ?? "");
       const quality = (status,reason) => {
         if (sink) say(sink,doc,{id:def.id+"/pad/"+(index+1)},status,reason,"Footprint pad");
       };
-      if (drill && pad.plated === false) { children.push(el("hole",{...attrs,drill:n(drill)})); pad.slotLength > drill ? quality("approximated",SLOT) : quality("kept"); continue; }
-      const padName = reservePad(rawName,"P"), w = positive(pad.w,0), h = positive(pad.h,0);
-      if (!w || !h || drill && Math.min(w,h) <= drill) {
-        quality("dropped","The pad diameter or dimensions do not admit the drill."); continue;
+      const w = positive(pad.w,0), h = positive(pad.h,0);
+      if (drill && (pad.plated === false || pad.holeOnly === true)) {
+        children.push(el("hole",{...attrs,drill:n(drill)}));
+        const hasRing = pad.holeOnly !== true && Math.min(w,h) > drill + 1e-6;
+        if (pad.slotLength > drill && hasRing) quality("approximated",SLOT + " EAGLE unplated holes also omit copper annular rings.");
+        else if (pad.slotLength > drill) quality("approximated",SLOT);
+        else if (hasRing) quality("approximated","EAGLE unplated holes have no copper annular ring; the hole was written without copper.");
+        else quality("kept");
+        continue;
       }
-      if (!drill && !padLayer(pad,bottom)) { quality("dropped","EAGLE surface pads are on the top or bottom copper."); continue; }
+      if (!w || !h) {
+        if (drill) { children.push(el("hole",{...attrs,drill:n(drill)})); quality("approximated","The pad has no copper land dimensions; the drill was written as a hole."); continue; }
+        quality("dropped","The pad dimensions are missing."); continue;
+      }
+      const padName = reservePad(rawName,"P");
+      if (!drill && !padLayer(pad,bottom,mapCopper)) { quality("dropped","EAGLE surface pads are on the top or bottom copper."); continue; }
       if (!padNames.has(rawName)) padNames.set(rawName,[]);
       padNames.get(rawName).push(padName);
-      const common = {name:padName,...attrs,rot:rotation(angleFactor*(pad.angle || 0))};
+      const offInfo = drill ? offsetPadInfo(pad, signX, angleFactor) : null;
+      const vertOval = drill && pad.shape === "oval" && h > w;
+      const longW = vertOval ? h : w, longH = vertOval ? w : h;
+      const padAngle = (pad.angle || 0) + (vertOval ? 90 : 0) + (offInfo?.flip180 ? 180 : 0);
+      const common = {name:padName,...attrs,rot:rotation(angleFactor*padAngle)};
       const offset = !!(pad.offset || pad.holeOffset || pad.slot || pad.drillLength > drill || pad.slotLength > drill);
       if (drill) {
-        const ratio = w/h, long = pad.shape === "oval" && Math.abs(ratio-elongation) < 1e-4;
-        const square = Math.abs(w-h) < 1e-6, shape = long ? "long" : pad.shape === "octagon" ? "octagon" :
+        const ratio = longW/longH;
+        const isOffset = !!offInfo && Math.abs(offInfo.ratio - offsetRatio) < 1e-4;
+        const long = !offInfo && pad.shape === "oval" && Math.abs(ratio-longRatio) < 1e-4;
+        const square = Math.abs(w-h) < 1e-6, shape = isOffset ? "offset" : long ? "long" : pad.shape === "octagon" ? "octagon" :
           pad.shape === "rect" && square ? "square" : "round";
         const tented = pad.mask === false || pad.tent?.top === true && pad.tent?.bottom === true;
-        children.push(el("pad",{...common,drill:n(drill),diameter:n(lands?.diameter.get(pad) ?? Math.min(w,h)),shape,
+        const rawDiameter = lands?.diameter.get(pad) ?? Math.min(w,h), clamped = rawDiameter <= drill;
+        children.push(el("pad",{...common,drill:n(drill),diameter:n(clamped ? drill + .001 : rawDiameter),shape,
           stop:tented ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
         // landRules keeps a Top-Middle-Bottom stack; a full stack's per-layer rows are not written.
         const stacked = !!pad.padStack && pad.stackMode && pad.stackMode !== "simple" && (!lands?.pads || pad.stackMode !== "tmb");
-        const exact = !offset && !stacked && rawName === padName && (long || square && ["round","rect","octagon"].includes(pad.shape));
-        quality(exact ? "kept" : "approximated",exact ? undefined : stacked ? "EAGLE writes one land size for every layer of a through pad." :
+        const exact = !offset && !clamped && !stacked && rawName === padName && (isOffset || long || square && ["round","rect","octagon"].includes(pad.shape));
+        quality(exact ? "kept" : "approximated",exact ? undefined : clamped ? "The pad diameter was widened slightly to admit the drill in EAGLE." :
+          stacked ? "EAGLE writes one land size for every layer of a through pad." :
           "EAGLE through pads use fixed pad profiles and a round drill.");
       } else {
         // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Waffle.padCornerRatio).
         const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? Math.round(Math.min(100,Math.max(0,A.padCornerRatio(pad)*200))) : 0;
         // An SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
         const tented = pad.mask === false || pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true;
-        children.push(el("smd",{...common,dx:n(w),dy:n(h),layer:padLayer(pad,bottom),
+        children.push(el("smd",{...common,dx:n(w),dy:n(h),layer:padLayer(pad,bottom,mapCopper),
           roundness:n(roundness),stop:tented ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
           thermals:pad.thermals === false ? "no" : undefined}));
-        const exact = !offset && rawName === padName && ["rect","round","oval","roundrect"].includes(pad.shape) && !!copper(pad.layer);
+        const exact = !offset && rawName === padName && ["rect","round","oval","roundrect"].includes(pad.shape) && !!mapCopper(pad.layer);
         quality(exact ? "kept" : "approximated",exact ? undefined : "EAGLE surface pads use a single copper layer and rectangular or rounded profiles.");
       }
     }
     for (const [index,shape] of (footprint.shapes || []).entries()) {
       const restrict = restrictLayers(shape);
-      const layer = layerNumber(shape.layer,spare) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
+      const layer = mapLayer(shape.layer,spare) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
       const flip = bottom, textAngleFactor = bottom ? 1 : -1;
       const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swapped(l) : l,transform,textAngleFactor,flip,true)) :
-        shape.layer && !layerNumber(shape.layer,spare) ? [] : art(shape,bottom ? swapped(layer) : layer,transform,textAngleFactor,flip,true);
+        shape.layer && !mapLayer(shape.layer,spare) ? [] : art(shape,bottom ? swapped(layer) : layer,transform,textAngleFactor,flip,true);
       children.push(...out);
       const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." : restrict && !restrict.exact ? RESTRICT :
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
@@ -275,18 +324,25 @@ globalThis.WaffleEagleExport = (() => {
     for (const index of list.keys())
       say(sink,doc,{id:id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.",list === bodies ? "3D body" : "3D model");
   }
-  // The most common length-to-width ratio of the board's oblong through pads, which EAGLE draws as long
-  // pads (one ratio per board); on a tie, the source's own elongation rule.
-  function longPadRatio(doc,defs,source) {
-    const rule = list(get(get(source?.drawing,"board"),"designrules"),"param").find(row=>row.attrs.name === "psElongationLong");
-    const own = rule ? Math.round((1+parseFloat(rule.attrs.value)/100)*1e4)/1e4 : 2;
-    const count = new Map();
-    for (const item of doc.items) if (item.kind === "part") for (const pad of Waffle.placedFootprint(defs, item, doc)?.pads || [])
-      if (pad.drill > 0 && pad.plated !== false && pad.shape === "oval" && pad.w > pad.h && pad.h > 0) {
-        const ratio = Math.round(pad.w/pad.h*1e4)/1e4;
-        if (ratio > 1 && ratio <= 5) count.set(ratio,(count.get(ratio) || 0)+1);
+  // The most common length-to-width ratios of the board's oblong (long and offset) through pads,
+  // normalizing both horizontal (w > h) and vertical (h > w) ovals; on a tie, the source's own rule.
+  function longPadRatios(doc,defs,source) {
+    const params = list(get(get(source?.drawing,"board"),"designrules"),"param");
+    const ownOf = key => { const row = params.find(r=>r.attrs.name === key); return row ? Math.round((1+parseFloat(row.attrs.value)/100)*1e4)/1e4 : 2; };
+    const ownLong = ownOf("psElongationLong"), ownOffset = ownOf("psElongationOffset");
+    const longCount = new Map(), offsetCount = new Map();
+    for (const item of doc.items) if (item.kind === "part") for (const pad of Waffle.placedFootprint(defs, item, doc)?.pads || []) {
+      if (pad.kind === "via" || !(pad.drill > 0) || pad.plated === false || pad.holeOnly === true || pad.shape !== "oval") continue;
+      const off = offsetPadInfo(pad);
+      if (off) { if (off.ratio > 1 && off.ratio <= 5) offsetCount.set(off.ratio,(offsetCount.get(off.ratio) || 0)+1); continue; }
+      const longW = Math.max(pad.w || 0, pad.h || 0), longH = Math.min(pad.w || 0, pad.h || 0);
+      if (longW > longH && longH > 0) {
+        const ratio = Math.round(longW/longH*1e4)/1e4;
+        if (ratio > 1 && ratio <= 5) longCount.set(ratio,(longCount.get(ratio) || 0)+1);
       }
-    return [...count].sort((a,b)=>b[1]-a[1] || (b[0] === own)-(a[0] === own) || a[0]-b[0])[0]?.[0] ?? 2;
+    }
+    const pick = (m, own) => [...m].sort((a,b)=>b[1]-a[1] || (b[0] === own)-(a[0] === own) || a[0]-b[0])[0]?.[0] ?? own;
+    return {long: pick(longCount, ownLong), offset: pick(offsetCount, ownOffset), hasOffset: offsetCount.size > 0};
   }
   // Package names, one set per library. EAGLE names a package once in its library: a footprint whose name
   // another package has goes to the next library (Waffle_2 ...) under its own name, as the source's own
@@ -312,7 +368,7 @@ globalThis.WaffleEagleExport = (() => {
     return [...listed].sort((a,b)=>order(a[0])-order(b[0])).map(([name,nodes])=>el("library",{name},[container("packages",nodes),
       ...(books ? [container("symbols",(books.get(name) || none).symbols),container("devicesets",(books.get(name) || none).sets)] : [])]));
   }
-  function boardLibraries(doc,defs,sink,elongation,lands,spare) {
+  function boardLibraries(doc,defs,sink,elongation,lands,spare,mapCopper = copper,mapLayer = layerNumber) {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -327,7 +383,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare,mapCopper,mapLayer), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -349,12 +405,12 @@ globalThis.WaffleEagleExport = (() => {
       omit3d(sink,doc,item.id,item.bodies3d,item.model3d);
     }
     for (const item of doc.items) {
-      if (item.kind !== "pad" || item.plated === false) continue;
+      if (item.kind !== "pad" || item.plated === false || item.holeOnly === true) continue;
       const number = String(item.number || "1"), bottom = item.layer === "Bottom";
       const geometry = {...item,x:0,y:0,angle:0,number};
       const name = reserveRef(item.ref,"PAD"), shelf = shelve("Standalone-Pad","Pad",true);
-      const pkg = Object.assign(packageGeometry({id:item.id,footprint:{pads:[geometry]}},shelf.name,bottom,false,doc,null,2,
-        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])}),shelf);
+      const pkg = Object.assign(packageGeometry({id:item.id,footprint:{pads:[geometry]}},shelf.name,bottom,false,doc,null,elongation,
+        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])},false,spare,mapCopper,mapLayer),shelf);
       if (!pkg.pads.size) {
         say(sink,doc,item,"dropped","The standalone pad dimensions cannot be exported.");
         continue;
@@ -373,38 +429,48 @@ globalThis.WaffleEagleExport = (() => {
   }
   function fieldPositions(item,layers,spare) {
     // A board part's own labels (boardLabels, hiddenBoardLabels): place, layer, size, stroke, anchor, angle and mirror.
-    const rows = [item.boardLabels,item.hiddenBoardLabels].filter(Array.isArray), labels = rows.flat().filter(l=>Array.isArray(l?.at));
+    const shownRows = Array.isArray(item.boardLabels) ? item.boardLabels.filter(l=>Array.isArray(l?.at)).map(l=>({l,hidden:false})) : [];
+    const hiddenRows = Array.isArray(item.hiddenBoardLabels) ? item.hiddenBoardLabels.filter(l=>Array.isArray(l?.at)).map(l=>({l,hidden:true})) : [];
+    const hasOwn = Array.isArray(item.boardLabels) || Array.isArray(item.hiddenBoardLabels);
+    const allLabels = [...shownRows,...hiddenRows];
     return [["NAME","ref",item.refAt,item.showRef,layers[0]],["VALUE","value",item.valueAt,item.showValue,layers[1]]].flatMap(([name,field,where,show,layer])=>{
-      const label = labels.find(l=>l.field === field);
-      if (label) {
-        const size = positive(label.size,1.27), angle = (item.angle || 0)+(label.angle || 0);
-        // The field's own EAGLE layer (tNames, tValues…) when it reads back as the label's layer.
-        const own = tables().names[layer] === label.layer ? layer : layerNumber(label.layer,spare) || layer;
-        return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:own,...textStyle(label,size),
-          rot:textRotation(label,-angle,mirroredText(label)),display:show === false ? "off" : "value"})];
+      const matches = allLabels.filter(x=>x.l.field === field);
+      if (matches.length) {
+        const hasMixed = matches.some(m=>m.hidden) && matches.some(m=>!m.hidden);
+        return matches.map(({l:label,hidden})=>{
+          const size = positive(label.size,1.27), angle = (item.angle || 0)+(label.angle || 0);
+          // The field's own EAGLE layer (tNames, tValues…) when it reads back as the label's layer.
+          const own = tables().names[layer] === label.layer ? layer : layerNumber(label.layer,spare) || layer;
+          return el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:own,...textStyle(label,size),
+            rot:textRotation(label,-angle,mirroredText(label)),display:hidden || (show === false && !hasMixed) ? "off" : "value"});
+        });
       }
       // A part drawn by its own labels (even none) shows no field it has no label for: its package has no placeholder.
-      if (rows.length) return [];
+      if (hasOwn) return [];
       if (!where && show !== false) return [];
       const at = A.world(where || [0,0],item), bottom = item.layer === "Bottom";
       return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),display:show === false ? "off" : "value"})];
     });
   }
   function outline(doc,sink) {
-    const S = globalThis.WaffleBoardShape, shape = S.current(doc);
-    const result = [];
+    const S = globalThis.WaffleBoardShape, shape = S.current(doc), result = [];
     if (!shape) return result;
-    for (const [ringIndex,ring] of [shape.contour,...(shape.cutouts || [])].entries()) {
-      const before = result.length;
-      for (const segment of ring) {
-        const [a,b] = S.ends(segment);
+    const cutoutOrder = (shape.cutouts || []).map(ring => ({ring, area: Math.abs(S.signedArea(ring)), box: S.contourBounds(ring)}))
+      .sort((a,b) => Math.abs(b.area - a.area) > 1e-6 ? b.area - a.area : a.box[0] - b.box[0] || a.box[1] - b.box[1]).map(x => x.ring);
+    for (const [ringIndex,ring] of [shape.contour,...cutoutOrder].entries()) {
+      const before = result.length, L = ring.length;
+      // Weld adjacent contour vertices to adjoining line endpoints so quantized arc centers do not drift across round-trips.
+      const verts = L > 1 ? ring.map((seg,i) => {
+        const prev = ring[(i - 1 + L) % L], [sa] = S.ends(seg), [, pb] = S.ends(prev);
+        return Math.hypot(sa[0] - pb[0], sa[1] - pb[1]) < 1e-4 ? (prev.kind !== "arc" ? pb : seg.kind !== "arc" ? sa : [(sa[0] + pb[0]) / 2, (sa[1] + pb[1]) / 2]) : null;
+      }) : [];
+      for (let i = 0; i < L; i++) {
+        const segment = ring[i], [rawA, rawB] = S.ends(segment), a = verts[i] || rawA, b = verts[(i + 1) % L] || rawB;
         if (segment.kind !== "arc") result.push(wire(a,b,0,20));
         else {
           const sweep = S.sweep(segment);
-          if (Math.abs(sweep) >= 359.999) {
-            const halves = S.splitArc(segment,[segment.start+sweep/2]);
-            for (const half of halves) result.push(wire(...S.ends(half),0,20,S.sweep(half)));
-          } else result.push(wire(a,b,0,20,sweep));
+          if (Math.abs(sweep) >= 359.999) for (const half of S.splitArc(segment,[segment.start+sweep/2])) result.push(wire(...S.ends(half),0,20,S.sweep(half)));
+          else result.push(wire(a,b,0,20,sweep));
         }
       }
       if (result.length > before) say(sink,doc,{id:doc.id+"/outline/"+ringIndex},"kept",undefined,ringIndex ? "Board cutout" : "Board outline");
@@ -433,7 +499,7 @@ globalThis.WaffleEagleExport = (() => {
         vias.push({drill:item.drill,lands:{ViaOuter:outer,ViaInner:mid},item});
       }
       for (const pad of item.kind === "part" ? Waffle.placedFootprint(defs, item, doc)?.pads || [] : item.kind === "pad" ? [item] : []) {
-        if (!(pad.drill > 0) || pad.plated === false) continue;
+        if (pad.kind === "via" || !(pad.drill > 0) || pad.plated === false || pad.holeOnly === true) continue;
         const stack = pad.stackMode === "tmb" && pad.padStack;
         pads.push({drill:pad.drill,lands:{PadTop:size(pad,stack?.Top),PadInner:size(pad,stack?.Mid),PadBottom:size(pad,stack?.Bottom)},pad});
       }
@@ -446,12 +512,45 @@ globalThis.WaffleEagleExport = (() => {
         const r = sourceRule(key), gives = rule => rows.every(x=>Math.abs(Math.max(out.diameter.get(x.pad || x.item),x.drill+2*ring(x.drill,rule))-x.lands[key]) < 1e-4);
         out[key] = null;
         if (source && valid(r) && gives(r)) named(key) ? out[key] = r : out.omit.add(key);
-        else if (!gives(NO_RING)) out[what] = false;
+        else if (!gives(NO_RING)) {
+          const grown = rows.find(x=>x.lands[key] > out.diameter.get(x.pad || x.item) + 1e-4), ringMm = grown ? (grown.lands[key] - grown.drill) / 2 : 0;
+          const inferred = ringMm > 0 ? {rv:"0",rlMin:n(ringMm)+"mm",rlMax:n(ringMm)+"mm"} : null;
+          if (inferred && gives(inferred)) out[key] = inferred; else out[what] = false;
+        }
+      }
+      if (!out[what]) {
+        for (const key of keys) { out[key] = null; out.omit.delete(key); }
+        for (const x of rows) out.diameter.set(x.pad || x.item,what === "pads" ? Math.max(x.lands.PadTop,x.lands.PadBottom) : x.lands.ViaOuter);
       }
     }
     return out;
   }
-  function rules(doc,project,signalNames,layers,sink,restring = {}) {
+  function formatLayerSetup(layers, seps, viaSpans) {
+    if (layers.length < 2) return "(" + layers.join("*") + ")";
+    const idxOf = new Map(layers.map((l,i)=>[l,i])), first = layers[0], last = layers[layers.length - 1];
+    const topBlinds = new Set(), botBlinds = new Set(), buriedRaw = [], buried = [];
+    for (const [a,b] of viaSpans || []) if (idxOf.has(a) && idxOf.has(b) && a < b && !(a === first && b === last))
+      a === first ? topBlinds.add(b) : b === last ? botBlinds.add(a) : buriedRaw.push([idxOf.get(a), idxOf.get(b)]);
+    for (const s of buriedRaw.sort((x,y)=>(y[1]-y[0])-(x[1]-x[0]) || x[0]-y[0]))
+      if (!buried.some(o=>o[0] === s[0] && o[1] === s[1] || s[0] < o[0] && s[1] > o[0] && s[1] < o[1] || o[0] < s[0] && o[1] > s[0] && o[1] < s[1])) buried.push(s);
+    const opens = Array(layers.length).fill(0), closes = Array(layers.length).fill(0);
+    for (const [lo,hi] of buried) { opens[lo]++; closes[hi]++; }
+    let expr = layers.map((l,i)=>"(".repeat(opens[i])+l+")".repeat(closes[i])+(i < layers.length - 1 ? seps[i] || "*" : "")).join("");
+    const tops = [...topBlinds].sort((a,b)=>a-b), bots = [...botBlinds].sort((a,b)=>b-a);
+    for (let k = 0; k < Math.max(tops.length, bots.length); k++)
+      expr = "[" + (tops[k] != null ? tops[k] + ":" : "") + expr + (bots[k] != null ? ":" + bots[k] : "") + "]";
+    return "(" + expr + ")";
+  }
+  function maxInnerLayer(doc, defs) {
+    let max = 0;
+    const note = l => { const k = /^Inner (\d+)$/.exec(l || ""); if (k) max = Math.max(max, +k[1]); };
+    for (const i of doc.items) {
+      note(i.layer); note(i.fromLayer); note(i.toLayer);
+      if (i.kind === "part") { const fp = Waffle.placedFootprint(defs, i, doc); for (const p of fp?.pads || []) { note(p.layer); note(p.fromLayer); note(p.toLayer); } for (const s of fp?.shapes || []) note(s.layer); }
+    }
+    return max;
+  }
+  function rules(doc,project,signalNames,layers,sink,restring = {},source = null,tentedViaMax = 0,viaSpans = []) {
     const R = globalThis.WaffleRules, active = R?.stored(doc,project) || doc.rules;
     const author = active?.list && active.ruleSets?.some(set=>set.enabled === false) && R?.ruleActive ?
       R.normalize({...active,list:active.list.filter(rule=>R.ruleActive(active,rule))}) : active;
@@ -473,30 +572,94 @@ globalThis.WaffleEagleExport = (() => {
       assigned.set(net,number);
       say(sink,doc,{id:net},"kept",undefined,"Net rule override");
     }
-    const properties = {layerSetup:"("+layers.join("*")+")",msWidth:n(positive(defaults.trackWidth,.25))+"mm",msDrill:n(positive(defaults.viaDrill,.3))+"mm"};
+    // Stackup serialization: preserve prepreg ('+') vs core ('*') and blind/buried drill spans in layerSetup, and write mtCopper/mtIsolate.
+    const stack = doc.stackup?.layers ? doc.stackup : null;
+    const stackCu = stack ? stack.layers.filter(WaffleStackup.isCopper) : [];
+    const stackDiel = stack ? stack.layers.filter(l=>l.type === "Dielectric") : [];
+    let seps = Array(Math.max(0, layers.length - 1)).fill("*"), mtCopper = null, mtIsolate = null;
+    if (stackCu.length === layers.length && stackDiel.length === layers.length - 1 &&
+        stackCu.every(l=>l.thickness > 0 && l.thickness < 10) && stackDiel.every(l=>l.thickness > 0 && l.thickness < 10)) {
+      const cu = Array(16).fill("0.035mm"), iso = Array(15).fill("0.15mm");
+      seps = [];
+      for (let i = 0; i < layers.length; i++) {
+        cu[layers[i] - 1] = n(stackCu[i].thickness) + "mm";
+        if (i < stackDiel.length) {
+          iso[layers[i] - 1] = n(stackDiel[i].thickness) + "mm";
+          seps.push(stackDiel[i].dielectric === "Prepreg" ? "+" : "*");
+        }
+      }
+      mtCopper = cu.join(" ");
+      mtIsolate = iso.join(" ");
+    }
+    const layerSetup = formatLayerSetup(layers, seps, viaSpans);
+    const properties = {layerSetup,msWidth:n(positive(defaults.trackWidth,.25))+"mm",msDrill:n(positive(defaults.viaDrill,.3))+"mm"};
+    if (mtCopper && mtIsolate) { properties.mtCopper = mtCopper; properties.mtIsolate = mtIsolate; }
     for (const key of clearanceKeys) properties["md"+key] = n(positive(defaults.clearance,.2))+"mm";
+    // Board-edge clearance (mdCopperDimension), solder/paste mask expansion, and via stop limit.
+    const allRule = type => (author?.list || []).find(r=>r.enabled !== false && r.type === type && (!R?.kit?.allScope || R.kit.allScope(r.scope)));
+    const edgeRule = allRule("boardOutlineClearance"), maskRule = allRule("solderMask"), pasteRule = allRule("pasteMask");
+    const polyEdge = Math.max(0, ...doc.items.filter(i=>i.kind === "polygon" && !i.cutout && i.boardClearance > 0).map(i=>i.boardClearance));
+    const edgeGap = edgeRule && edgeRule.origin?.kind !== "default" && edgeRule.gap > 0 ? edgeRule.gap : polyEdge;
+    if (edgeGap > 0) properties.mdCopperDimension = n(edgeGap) + "mm";
+    if (maskRule && (maskRule.origin?.kind !== "default" || Math.abs((maskRule.expansion ?? .1016) - .1016) > 1e-6) && maskRule.expansion >= 0) {
+      properties.mvStopFrame = "0"; properties.mlMinStopFrame = n(maskRule.expansion) + "mm"; properties.mlMaxStopFrame = n(maskRule.expansion) + "mm";
+    }
+    if (pasteRule && (pasteRule.origin?.kind !== "default" || Math.abs(pasteRule.expansion ?? 0) > 1e-6) && pasteRule.expansion <= 0) {
+      properties.mvCreamFrame = "0"; properties.mlMinCreamFrame = n(-pasteRule.expansion) + "mm"; properties.mlMaxCreamFrame = n(-pasteRule.expansion) + "mm";
+    }
+    const srcStopLimit = list(get(get(source?.drawing,"board"),"designrules"),"param").find(r=>r.attrs.name === "mlViaStopLimit")?.attrs.value;
+    if (tentedViaMax > 0) {
+      const srcMm = srcStopLimit != null ? length(srcStopLimit) : NaN;
+      properties.mlViaStopLimit = Number.isFinite(srcMm) && srcMm >= tentedViaMax - 1e-6 ? srcStopLimit : n(tentedViaMax) + "mm";
+    } else if (srcStopLimit != null && length(srcStopLimit) === 0) {
+      properties.mlViaStopLimit = srcStopLimit;
+    }
     // Every pad and via is written with its smallest land diameter. No ring keeps EAGLE from growing a
     // land to its default annular ring (rv 25 %, at least 10 mil) when it reads the file; a land the
-    // diameter does not give keeps the rule that sizes it (landRules).
+    // diameter does not give keeps the rule that sizes it (landRules). Omit rlMax* when rv=0 and rlMin=0
+    // so E1 and E2 write identical designrules.
     for (const land of ["PadTop","PadInner","PadBottom","ViaOuter","ViaInner"]) {
       if (restring.omit?.has(land)) continue;
       const kept = restring[land];
-      properties["rv"+land] = kept ? kept.rv : "0"; properties["rlMin"+land] = kept ? kept.rlMin : "0mm";
-      if (kept) properties["rlMax"+land] = kept.rlMax;
+      const zero = !kept || kept.rv === "0" && length(kept.rlMin) === 0;
+      properties["rv"+land] = zero ? "0" : kept.rv; properties["rlMin"+land] = zero ? "0mm" : kept.rlMin;
+      if (!zero) properties["rlMax"+land] = kept.rlMax;
     }
     return {classes:container("classes",classes),assigned,parameters:Object.entries(properties).map(([name,value])=>el("param",{name,value}))};
   }
   function board(doc,project,defs,sink,source,spare) {
-    const elongation = longPadRatio(doc,defs,source), innerCopper = doc.items.some(i=>/^Inner \d+$/.test(i.layer || "")), restring = landRules(doc,defs,source);
-    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
-    const signal = name => {
-      if (!signals.has(name)) signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]});
-      return signals.get(name);
+    // Preserve source inner copper layer numbers (e.g. (1*2+15*16) -> Inner 1=2, Inner 2=15) when available.
+    const srcSetup = list(get(get(source?.drawing,"board"),"designrules"),"param").find(r=>r.attrs.name === "layerSetup")?.attrs.value || "";
+    const srcInner = [...new Set((srcSetup.replace(/\[\d+:|:\d+\]/g,"").match(/\d+/g) || []).map(Number).filter(l=>l >= 2 && l <= 15))].sort((a,b)=>a-b);
+    const stackInnerCount = (doc.stackup?.layers ? doc.stackup.layers.filter(WaffleStackup.isCopper) : []).filter(l=>/^Inner \d+$/.test(l.key || "")).length;
+    const maxItemInner = maxInnerLayer(doc, defs), useSrcInner = srcInner.length >= Math.max(stackInnerCount, maxItemInner) && srcInner.length > 0;
+    const boardCopper = layer => {
+      if (layer === "Top") return 1; if (layer === "Bottom") return 16;
+      const m = /^Inner (\d+)$/.exec(layer || ""), idx = m ? +m[1] : 0;
+      return idx >= 1 && idx <= 14 ? (useSrcInner && srcInner[idx - 1] ? srcInner[idx - 1] : idx + 1) : null;
     };
+    const boardLayerNumber = (layer,sp = spare) => boardCopper(layer) || tables().tech[layer] || sp?.number(layer) || null;
+    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = landRules(doc,defs,source);
+    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
+    if (doc.stackup?.layers) for (const l of doc.stackup.layers.filter(WaffleStackup.isCopper)) { const num = boardCopper(l.key); if (num) layers.add(num); }
+    const signal = name => signals.get(name) || signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]}).get(name);
     // EAGLE keeps every via in a signal: an unconnected via gets a signal of its own, as EAGLE names one.
     const netNames = new Set(doc.items.flatMap(i=>[i.net,...Object.values(i.pinNets || {})]).filter(Boolean).map(v=>String(v).toUpperCase()));
-    let freeSignals = 0;
+    let freeSignals = 0, tentedViaMax = 0;
     const freeSignal = () => { let name; do name = "N$"+(++freeSignals); while (netNames.has(name)); return name; };
+    const viaSpans = new Map();
+    for (const pair of doc.stackup?.drillPairs || []) { const a = boardCopper(pair.from), b = boardCopper(pair.to); if (a && b && a !== b) viaSpans.set(Math.min(a,b)+"-"+Math.max(a,b),[Math.min(a,b),Math.max(a,b)]); }
+    const emitVia = (v, x, y, net, reportItem) => {
+      const drill = positive(v.drill,.3), a = boardCopper(v.fromLayer) || 1, b = boardCopper(v.toLayer) || 16, from = Math.min(a,b), to = Math.max(a,b);
+      if (from === to) { if (reportItem) say(sink,doc,reportItem,"dropped","The via does not span two copper layers."); return false; }
+      layers.add(from); layers.add(to); if (!(from === 1 && to === 16)) viaSpans.set(from+"-"+to,[from,to]);
+      const open = v.tent?.top === false && v.tent?.bottom === false, asymTent = v.tent != null && (v.tent.top === false) !== (v.tent.bottom === false);
+      const shape = v.shape === "rect" ? "square" : v.shape === "octagon" ? "octagon" : "round";
+      if (!open) tentedViaMax = Math.max(tentedViaMax, drill);
+      const stack = v.stackMode === "tmb" && v.padStack, land = positive(restring.diameter.get(v),positive(v.diameter ?? Math.max(v.w || 0, v.h || 0),2*drill));
+      signal(net || freeSignal()).vias.push(el("via",{...pos(x,y),extent:from+"-"+to,drill:n(drill),diameter:n(Math.max(land,drill+.001)),shape,alwaysstop:open ? "yes" : undefined}));
+      return {stack, open, asymTent};
+    };
     // Signals are written in the order the board's copper names their nets (as the import made it, from
     // the file's own signal order), then the nets only pads are on: contacts join their signal after the copper.
     const contacts = new Map();
@@ -508,11 +671,24 @@ globalThis.WaffleEagleExport = (() => {
       for (const pin of mapped) contacts.get(net).push(el("contactref",{element:name,pad:pin}));
       say(sink,doc,{id:item.id+"/"+pad},"kept",undefined,"Pad net assignment");
     }
+    // Emit footprint-owned thermal/stitching vias (p.kind === "via") as board-level EAGLE vias in their signal.
     for (const item of doc.items) {
-      if (item.kind === "part" || item.kind === "pad" && item.plated !== false) continue;
-      const layer = layerNumber(item.layer,spare), net = item.net;
+      if (item.kind !== "part") continue;
+      const fp = Waffle.placedFootprint(defs, item, doc);
+      if (!fp?.pads?.some(p=>p.kind === "via")) continue;
+      const {item:frame, footprint} = A.pcbMirror.placed(item, fp);
+      for (const p of footprint.pads || []) if (p.kind === "via") {
+        const at = A.world([p.x, p.y], frame);
+        const net = (p.number && item.pinNets?.[p.number]) || p.net || "";
+        emitVia(p, at[0], at[1], net, null);
+      }
+    }
+    for (const item of doc.items) {
+      if (item.kind === "part" || item.kind === "pad" && item.plated !== false && item.holeOnly !== true) continue;
+      if (item.sourcePour != null) continue;
+      const layer = boardLayerNumber(item.layer), net = item.net;
       let status = "kept", reason;
-      if (item.kind === "track" && copper(item.layer) && item.points?.length >= 2) {
+      if (item.kind === "track" && boardCopper(item.layer) && item.points?.length >= 2) {
         layers.add(layer);
         const target = net ? signal(net).wires : plain, shape = A.pathArc(item), sweep = shape && A.arcSweep(shape);
         if (shape && Math.abs(sweep) < 359.999)
@@ -520,22 +696,18 @@ globalThis.WaffleEagleExport = (() => {
         else target.push(...wires(item.points,positive(item.width,.254),layer,xy,item.closed));
         if (!shape && item.points.length > 2 || item.closed) {status = "approximated"; reason = "The track was split into EAGLE wire segments.";}
       } else if (item.kind === "via") {
-        const drill = positive(item.drill,.3), a = copper(item.fromLayer) || 1, b = copper(item.toLayer) || 16;
-        const from = Math.min(a,b), to = Math.max(a,b);
-        if (from === to) {say(sink,doc,item,"dropped","The via does not span two copper layers."); continue;}
-        layers.add(from); layers.add(to);
-        // alwaysstop: a solder-mask opening on both sides (tent off); square and octagonal lands keep their shape.
-        const open = item.tent?.top === false && item.tent?.bottom === false, shape = item.shape === "rect" ? "square" : item.shape === "octagon" ? "octagon" : "round";
-        const stack = item.stackMode === "tmb" && item.padStack, land = positive(restring.diameter.get(item),positive(item.diameter,2*drill));
-        signal(net || freeSignal()).vias.push(el("via",{...pos(item.x,item.y),extent:from+"-"+to,drill:n(drill),diameter:n(Math.max(land,drill+.001)),shape,
-          alwaysstop:open ? "yes" : undefined}));
-        if (item.stack || item.padstack || item.padStack && item.stackMode && !(stack && restring.vias) || item.backdrill || item.holeType || item.fromLayer && !copper(item.fromLayer) || item.toLayer && !copper(item.toLayer)) {
+        const emitted = emitVia(item, item.x, item.y, net, item);
+        if (!emitted) continue;
+        if (item.stack || item.padstack || item.padStack && item.stackMode && !(emitted.stack && restring.vias) || item.backdrill || item.holeType || item.fromLayer && !boardCopper(item.fromLayer) || item.toLayer && !boardCopper(item.toLayer)) {
           status = "approximated"; reason = "EAGLE retains the via span and drill without native via-stack details.";
+        }
+        if (emitted.asymTent) {
+          status = "approximated"; reason = (reason ? reason+" " : "")+"EAGLE via stop masks apply to both sides symmetrically; one-sided via tenting was written as tented on both sides.";
         }
         if (!net) {status = "approximated"; reason = (reason ? reason+" " : "")+"The unconnected via is written in a signal of its own.";}
       } else if (item.kind === "polygon" && item.shelved && !item.cutout) {
         say(sink,doc,item,"dropped","A shelved pour has no copper. EAGLE has no shelving and would fill it."); continue;
-      } else if (item.kind === "polygon" && item.cutout && copper(item.layer)) {
+      } else if (item.kind === "polygon" && item.cutout && boardCopper(item.layer)) {
         // A polygon cutout cuts a hole in the pours on its layer.
         const p = polygon(item.points,{width:"0",layer,pour:"cutout"});
         if (!p) {say(sink,doc,item,"dropped","The cutout boundary needs three vertices.");continue;}
@@ -547,16 +719,19 @@ globalThis.WaffleEagleExport = (() => {
           rank:item.pourIndex > 0 ? Math.min(6,Math.trunc(item.pourIndex)) : undefined,
           thermals:item.connectStyle === "direct" ? "no" : "yes",orphans:item.removeDeadCopper === false ? "yes" : "no"});
         if (!p) {say(sink,doc,item,"dropped","The pour boundary needs three vertices.");continue;}
-        if (copper(item.layer)) layers.add(layer);
-        (net && copper(item.layer) ? signal(net).polygons : plain).push(p);
+        if (boardCopper(item.layer)) layers.add(layer);
+        (net && boardCopper(item.layer) ? signal(net).polygons : plain).push(p);
         status = "approximated"; reason = "The boundary is preserved. EAGLE recalculates the fill with its own thermal and hatch rules.";
-      } else if (item.kind === "pad" && item.plated === false && item.drill > 0) {
+      } else if (item.kind === "pad" && (item.plated === false || item.holeOnly === true) && item.drill > 0) {
         plain.push(el("hole",{...pos(item.x,item.y),drill:n(item.drill)}));
+        const hasRing = item.holeOnly !== true && Math.min(item.w || 0, item.h || 0) > item.drill + 1e-6;
         if (item.slotLength > item.drill) {status = "approximated"; reason = SLOT;}
+        else if (hasRing) {status = "approximated"; reason = "EAGLE unplated holes have no copper annular ring; the hole was written without copper.";}
       } else if (["graphic","label","circle","text"].includes(item.kind)) {
         const restrict = item.kind === "graphic" ? restrictLayers(item) : null;
         const graphic = restrict ? restrict.layers.flatMap(l=>art({...item,fill:item.fill || item.closed},l)) : art(item,layer,xy,-1,false,true);
         if (!graphic.length) {say(sink,doc,item,"dropped",restrict ? "EAGLE restrict layers keep out copper on the outer layers and vias only." : "The geometry or its layer has no EAGLE counterpart.");continue;}
+        if (!restrict && boardCopper(item.layer)) layers.add(layer);
         plain.push(...graphic);
         if (graphic.length > 1 && !restrict) {status = "approximated"; reason = "The graphic was split into EAGLE wire segments.";}
         // A Keep-Out layer area also keeps copper off the inner layers, which EAGLE's restrict layers do not reach.
@@ -565,15 +740,18 @@ globalThis.WaffleEagleExport = (() => {
       } else {say(sink,doc,item,"dropped","This PCB object has no EAGLE representation in the exporter.");continue;}
       say(sink,doc,item,status,reason);
     }
-    for (const p of catalogue.packages) for (const pad of p.children) {
-      if (pad.name === "smd" && pad.attrs.layer >= 1 && pad.attrs.layer <= 16) layers.add(+pad.attrs.layer);
+    for (const p of catalogue.packages) for (const child of p.children) {
+      const ln = +child.attrs?.layer;
+      if (["smd","wire","polygon","rectangle","circle"].includes(child.name) && ln >= 1 && ln <= 16) layers.add(ln);
     }
     const unowned = (doc.pcbDrawing?.pours || []).filter(r=>r.polygon == null).length;
     if (unowned) sink.add("Filled copper region","dropped",src(doc),"EAGLE polygons are poured again, so filled copper that no polygon pour makes is not written.",unowned);
     for (const [net,list] of contacts) signal(net).contacts.push(...list);
     const usedLayers = [...layers].sort((a,b)=>a-b);
-    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring);
-    parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation-1)*1e6)/1e4)}));
+    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring,source,tentedViaMax,[...viaSpans.values()]);
+    parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation.long-1)*1e6)/1e4)}));
+    if (elongation.hasOffset || list(get(get(source?.drawing,"board"),"designrules"),"param").some(r=>r.attrs.name === "psElongationOffset"))
+      parameters.push(el("param",{name:"psElongationOffset",value:n(Math.round((elongation.offset-1)*1e6)/1e4)}));
     // A zero restring replaces the source's own rule for that land, which is reported.
     const supported = new Set(parameters.map(p=>p.attrs.name).filter(name=>{const m = /^(?:rv|rlMin)(\w+)$/.exec(name); return !m || !!restring[m[1]];}));
     const retained = sourceNodes(source,doc,sink,"board",supported);
@@ -755,16 +933,18 @@ globalThis.WaffleEagleExport = (() => {
         namedSwapLevel.set(raw, level);
         return level;
       };
+      const sharedDrawn = new Set(shared.flatMap(g=>g.members.flatMap(p=>pinStyle(p).drawn)));
       for (const [unitIdx, {unit,shapes:drawn,groups}] of units.entries()) {
-        const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
+        const gate = "G$"+unit, symbol = reserveSymbol(name+"-"+unit,"Symbol");
         const {nodes,byNumber,connects:links} = pinSymbols(groups,pkg,gate,doc,def.id,sink,passive);
         connects.push(...links);
         // Each pin is written where its drawn art was, so reading it back draws the symbol in the same order.
         const byPins = new Map(groups.flatMap((group,at)=>group.members.flatMap(pin=>pinStyle(pin).drawn.map(key=>[key,at]))));
         let placed = 0;
         const shapes = drawn.flatMap((shape,index)=>{
-          const at = byPins.get(shapeKey(shape));
+          const key = shapeKey(shape), at = byPins.get(key);
           if (at != null) return placed <= at ? nodes.slice(placed,placed = at + 1) : [];
+          if (sharedDrawn.has(key)) return [];
           const output = art(shape.kind === "text" && /^\.designator$/i.test(shape.text) ? {...shape,text:">NAME"} :
             shape.kind === "text" && /^\.comment$/i.test(shape.text) ? {...shape,text:">VALUE"} : shape,94);
           const reason = !output.length ? "The symbol graphic has no EAGLE counterpart." :
@@ -781,7 +961,7 @@ globalThis.WaffleEagleExport = (() => {
       }
       let power = null;
       if (shared.length) {
-        const symbol = reserveSymbol(def.name+"-"+POWER_GATE,"Symbol");
+        const symbol = reserveSymbol(name+"-"+POWER_GATE,"Symbol");
         const {nodes,byNumber,connects:links} = pinSymbols(shared,pkg,POWER_GATE,doc,def.id,sink,passive);
         connects.push(...links);
         symbols.push(el("symbol",{name:symbol},nodes));
@@ -833,14 +1013,40 @@ globalThis.WaffleEagleExport = (() => {
     // EAGLE has no compile mask: every gate of a part with masked gates is written from one device
     // without their pins (WaffleSchObjects.maskedExport: one plan for the export).
     const maskPlan = WaffleSchObjects.maskedExport(docs,defs), masks = new Map(docs.map(doc=>[doc,maskPlan.of(doc)]));
-    const defOf = (item,doc) => masks.get(doc).partDef(item,defs.get(item.def));
-    const matches = new Map(), partSlots = new Map(), slotOf = new Map();
+    const rawDefOf = (item,doc) => masks.get(doc).partDef(item,defs.get(item.def));
+    // Canonicalize multi-unit symbol definitions sharing one designator across sheets (e.g. per-sheet KiCad lib_symbols copies).
+    const matches = new Map(), canonDefs = new Map(), refGroups = new Map();
+    for (const doc of docs) for (const item of doc.items) if (item.kind === "part") {
+      const def = rawDefOf(item,doc); if (!def?.symbol) continue;
+      const match = packageFor(item,def,doc), unit = item.unit || item.part || 1, value = item.value ?? def.value ?? "";
+      matches.set(item,match);
+      const gk = JSON.stringify([item.ref,match?.package?.library || "",match?.package?.name || "",value,!!item.alt]);
+      (refGroups.get(gk) || refGroups.set(gk,[]).get(gk)).push({doc,item,def,unit});
+    }
+    for (const group of refGroups.values()) {
+      const maxUnits = Math.max(...group.map(g=>Math.max(1,Waffle.unitCount(g.def) || 1,g.unit)));
+      if (new Set(group.map(g=>g.def.id)).size < 2 || maxUnits < 2 || new Set(group.map(g=>g.unit)).size !== group.length) continue;
+      const base = group[0].def, hasUnit = (d,u) => (d.symbol?.pins || []).some(p=>!p.part || p.part === u);
+      let unified = base;
+      if (!group.every(g=>hasUnit(base,g.unit) && Math.max(1,Waffle.unitCount(base) || 1) >= maxUnits)) {
+        const shapes = [], pins = [], seenUnits = new Set();
+        for (const g of group.slice().sort((a,b)=>a.unit - b.unit)) {
+          if (seenUnits.has(g.unit)) continue; seenUnits.add(g.unit);
+          const {units,shared} = gateViews(g.def,!!g.item.alt), view = units.find(v=>v.unit === g.unit);
+          if (view) { for (const p of view.pins) pins.push({...p,part:g.unit}); for (const s of view.shapes) shapes.push({...s,part:g.unit}); }
+          if (seenUnits.size === 1) for (const p of shared) pins.push({...p,part:undefined});
+        }
+        unified = {...base,symbol:{...base.symbol,parts:maxUnits,shapes,pins}};
+      }
+      for (const g of group) canonDefs.set(g.item,unified);
+    }
+    const defOf = (item,doc) => canonDefs.get(item) || rawDefOf(item,doc);
+    const partSlots = new Map(), slotOf = new Map();
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind !== "part") continue;
       const def = defOf(item,doc);
       if (!def?.symbol) continue;
-      const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
-      matches.set(item,match);
+      const match = matches.get(item), unit = item.unit || item.part || 1;
       if (!Number.isInteger(unit) || unit < 1 || unit > Math.max(1, Waffle.unitCount(def) || 1)) continue;
       const value = item.value ?? def.value ?? "", k = JSON.stringify([def.id,match?.package?.name || "",item.ref,value,!!item.alt]);
       const slots = partSlots.get(k) || [];
@@ -1126,7 +1332,8 @@ globalThis.WaffleEagleExport = (() => {
       JSON.stringify(normal({...values,scope:selector(scope) ?? scope,...(scope2 ? {scope2:selector(scope2) ?? scope2} : {})}));
     const defaults = new Map((R?.migrate(null).list || []).map(rule=>[rule.id,signature(rule)]));
     const supplied = {clearance:["gap","objects"],width:["min","max","preferred","neckLength","impedanceProfile"],
-      viaStyle:["holeMin","holeMax","holePreferred","diameterMin","diameterMax","diameterPreferred","style"]};
+      viaStyle:["holeMin","holeMax","holePreferred","diameterMin","diameterMax","diameterPreferred","style"],
+      boardOutlineClearance:["gap","includeOverlay"],solderMask:["expansion","tentTop","tentBottom"],pasteMask:["expansion"]};
     for (const rule of project.rules.list) {
       if (!rule.enabled || rule.severity === "off" || rule.where === "schematic") continue;
       const template = rule.origin?.kind === "default" ? rule.origin.key : rule.id;
@@ -1138,12 +1345,56 @@ globalThis.WaffleEagleExport = (() => {
         (scope?.kind !== "net" || nets.has(scope.value)) && (other?.kind !== "net" || nets.has(other.value)));
       if (!used) continue;
       const fields = Object.hasOwn(supplied,rule.type) && supplied[rule.type];
-      const mapped = fields && rule[fields[0]] > 0 && ["all","net"].includes(scope?.kind) && other?.kind === "all";
-      if (mapped && !fields.slice(1).some(key=>rule[key] != null && rule[key] !== "" && rule[key] !== 0)) continue;
+      const val = fields && rule[fields[0]];
+      const okVal = rule.type === "solderMask" ? Number.isFinite(val) && val >= 0 : rule.type === "pasteMask" ? Number.isFinite(val) && val <= 0 : val > 0;
+      const mapped = fields && okVal && (rule.type === "boardOutlineClearance" || rule.type === "solderMask" || rule.type === "pasteMask" ? scope?.kind === "all" : ["all","net"].includes(scope?.kind)) && other?.kind === "all";
+      if (mapped && !fields.slice(1).some(key=>rule[key] != null && rule[key] !== "" && rule[key] !== 0 && !(rule.type === "clearance" && key === "objects"))) continue;
       sink.add("Design rule",mapped ? "approximated" : "dropped",{file:project.name || "Project",object:rule.id},
         mapped ? "EAGLE retains the exported minimum but cannot express the additional constraints of this rule." :
           "This Waffle rule does not map to an EAGLE board rule or net class.");
     }
+  }
+  // Expand hierarchical and sheet-scoped schematics into flat sheets with compiled net names
+  // and per-instance designators (instanceRefs / channel suffixes) for flat-scoped EAGLE XML.
+  function expandHierarchy(project, sheets, defs) {
+    const H = globalThis.WaffleHierarchy;
+    if (!H || !sheets.length) return sheets;
+    const wanted = new Set(sheets.map(d => d.id)), {instances} = H.instances(project);
+    const counts = new Map();
+    for (const inst of instances) if (wanted.has(inst.doc.id)) counts.set(inst.doc.id, (counts.get(inst.doc.id) || 0) + 1);
+    const compiled = H.compile(project, {defs});
+    const multi = [...counts.values()].some(c => c > 1);
+    const hasHierarchy = instances.some(inst => inst.parent) || sheets.some(d => (d.items || []).some(i => i.kind === "sheetsymbol"));
+    const sheetScoped = sheets.length > 1 && compiled.effective !== "global";
+    if (!multi && !hasHierarchy && !sheetScoped) return sheets;
+    const out = [];
+    for (const inst of instances) {
+      if (!wanted.has(inst.doc.id)) continue;
+      const repeated = counts.get(inst.doc.id) > 1;
+      const maskedIds = globalThis.WaffleSchObjects?.maskedIds?.(inst.doc, defs);
+      const byInst = compiled.byInstance.get(inst.id), tag = repeated ? "@" + inst.order : "";
+      const items = [];
+      for (const item of inst.doc.items || []) {
+        if (item.kind === "sheetsymbol" && !maskedIds?.has(item.id)) continue;
+        const copy = {...item, ...(tag ? {id: item.id + tag} : {})};
+        if (item.kind === "part") {
+          if (repeated || item.instanceRefs?.[inst.id] || inst.suffix) {
+            const resolved = item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref + inst.suffix);
+            if (resolved) copy.ref = resolved;
+            if (repeated) delete copy.link;
+          }
+        } else if (item.kind === "wire") {
+          const net = byInst?.byWire?.get(item.id);
+          if (net) copy.net = net;
+        } else if (item.kind === "netlabel" || item.kind === "port" || item.kind === "power" || A.isOffsheet(item)) {
+          const net = byInst?.byTag?.get(item.id);
+          if (net) copy.text = net;
+        }
+        items.push(copy);
+      }
+      out.push({...inst.doc, ...(repeated ? {id: inst.id, name: inst.label ? inst.doc.name + " " + inst.label : inst.doc.name} : {}), items});
+    }
+    return out.length ? out : sheets;
   }
   function prepare(model,options,sink) {
     const project = globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
@@ -1187,7 +1438,8 @@ globalThis.WaffleEagleExport = (() => {
       });
       if (sheets.length) {
         const source = byOwner.get(sheets[0].id), primary = boardFiles[0]?.result.catalogue;
-        add(filename(stem,".sch"),sheets,schematic(sheets,defs,sink,source,primary,spare),
+        const expanded = expandHierarchy(project,sheets,defs);
+        add(filename(stem,".sch"),expanded,schematic(expanded,defs,sink,source,primary,spare),
           [91,92,93,94,95,96,97,98],source,spare);
       }
       for (const {doc,source,result,name} of boardFiles) add(name,[doc],result.content,result.layers,source,spare);

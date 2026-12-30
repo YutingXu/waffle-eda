@@ -7,7 +7,7 @@ if (typeof require === "function") {
 }
 // Pad/via land resolution, barrel rules, stroke widths and mask/paste trace openings.
 globalThis.WaffleResolvedLand = (() => {
-  const {index, padLayer} = globalThis.WaffleLayers, empty = Object.freeze([]), checkedLabels = new WeakSet(), padGeometries = new WeakMap();
+  const {index, padLayer} = globalThis.WaffleLayers, empty = Object.freeze([]), checkedLabels = new WeakSet(), padGeometries = new WeakMap(), OCTAGON_CUT = 1 - Math.SQRT1_2;
   let viaLandOf = null, flattenEdges = null;
   const setViaLandProvider = fn => { viaLandOf = fn || null; }, setFlatten = fn => { flattenEdges = fn || null; };
   const hasPadRows = p => !!(p.padStack && p.stackMode && p.stackMode !== "simple");
@@ -55,7 +55,7 @@ globalThis.WaffleResolvedLand = (() => {
   function padProfile(shape, w, h, angle, p) {
     const min = Math.min(w, h), poly = shape === "custom" && p?.poly?.length > 2 && p.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? p.poly : undefined;
     if (shape === "custom" && !poly) shape = "rect";
-    return {shape, w, h, angle: angle || 0, min, r: shape === "roundrect" ? min * Waffle.padCornerRatio(p) : shape === "circle" || shape === "obround" ? min / 2 : 0, t: shape === "octagon" ? min * .25 : 0, ...(poly ? {poly} : null)};
+    return {shape, w, h, angle: angle || 0, min, r: shape === "roundrect" ? min * Waffle.padCornerRatio(p) : shape === "circle" || shape === "obround" ? min / 2 : 0, t: shape === "octagon" ? min * OCTAGON_CUT : 0, ...(poly ? {poly} : null)};
   }
   const padPolygon = ({shape, w, h, t, poly}) => {
     if (shape === "custom" && poly) return poly;
@@ -69,7 +69,7 @@ globalThis.WaffleResolvedLand = (() => {
     const core = Waffle.drillCore(p, [0, 0], p.angle || 0), a = land.angle || 0, x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
     const shape = padShape(land.shape, w, h), hw = w / 2, hh = h / 2, lim = land.drill / 2 + .00001;
     const within = (pts, slack = 0) => lim >= slack && pts.every(pt => { const rp = Waffle.rotate(pt, a); return Waffle.nearSegment([x + rp[0], y + rp[1]], core[0], core.at(-1)) <= lim - slack; });
-    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3 || shape === "rect" || shape === "octagon") return within(padPolygon({shape, w, h, t: Math.min(w, h) * .25, poly: land.poly}));
+    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3 || shape === "rect" || shape === "octagon") return within(padPolygon({shape, w, h, t: Math.min(w, h) * OCTAGON_CUT, poly: land.poly}));
     if (shape === "roundrect") { const r = Math.min(w, h) * Waffle.padCornerRatio(land), dx = Math.max(0, hw - r), dy = Math.max(0, hh - r); return within([[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]], r); }
     if (shape === "circle") return within([[0, 0]], hw);
     if (shape === "obround") { const r = Math.min(hw, hh), d = Math.max(0, Math.max(hw, hh) - r); return within(w >= h ? [[-d, 0], [d, 0]] : [[0, -d], [0, d]], r); }
@@ -128,7 +128,7 @@ globalThis.WaffleResolvedLand = (() => {
     return past(w, h) || rows.some(r => past(r.w ?? r.diameter ?? w, r.h ?? r.diameter ?? h, r.shape, r.x, r.y)) ? "part" : "";
   }
   const padNet = (p, parent) => parent?.pinNets && Object.hasOwn(parent.pinNets, p.number) ? parent.pinNets[p.number] : p.net;
-  const padPlated = (p, parent, layer = padLayer(parent, p)) => !(p.plated === false || layer === "Mechanical" || p.drill > 0 && p.drill >= Math.min(p.w || 0, p.h || 0) - 1e-6 && p.plated !== true && !p.number && !padNet(p, parent));
+  const padPlated = (p, parent, layer = padLayer(parent, p)) => !(p.plated === false || layer === "Mechanical" || p.drill > 0 && (p.holeOnly === true || p.drill >= Math.min(p.w || 0, p.h || 0) - 1e-6) && p.plated !== true && !p.number && !padNet(p, parent));
   function wallRing({core, r}, axis, radius) {
     const {inRing, segmentDistance} = WaffleGeometry, a = axis[0], b = axis.at(-1), sides = core.map((q, i) => [core.at(i - 1), q]);
     const out = axis.filter(q => core.length < 3 || !inRing(q, core)), least = of => sides.reduce((d, s) => Math.min(d, of(s)), Infinity);

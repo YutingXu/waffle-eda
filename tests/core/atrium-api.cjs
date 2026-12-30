@@ -38,6 +38,18 @@ const nl = api.project.netlist(), spice = api.project.netlist({format: "spice"})
 assert.ok(nl.components.length === 7 && nl.components.every(c => c.pins.every(p => p.net)) && nl.nets.find(n => n.name === "FILTER").pins.includes("R1.2"));
 for (const re of [/^\* /, /\n\.end\n$/, /^R1 VIN FILTER \S+$/m, /^C1 FILTER 0 10n$/m]) assert.match(spice, re);
 assert.ok(!/GND/.test(spice.split("\n").filter(l => /^C\d/.test(l)).join(" ")));
+{ // Multichannel SPICE netlist must iterate expanded json.components (not empty comps).
+  load("hierarchy", "multichannel");
+  const mp = cl(), child = mp.documents[0], top = A.sheet("schematic", "Top");
+  mp.documents.unshift(top);
+  top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: child.id}));
+  const mcJson = scriptHost(mp).api.project.netlist();
+  const mcSpice = scriptHost(mp).api.project.netlist({format: "spice"});
+  assert.equal(mcJson.components.length, 14, "multichannel JSON netlist expands both channels");
+  assert.equal(mcSpice.components.length, 14);
+  for (const re of [/^\* /, /\n\.end\n$/, /^R1_CH1 \S+ \S+ \S+$/m, /^R1_CH2 \S+ \S+ \S+$/m, /^C1_CH1 \S+ 0 10n$/m, /^C1_CH2 \S+ 0 10n$/m])
+    assert.match(mcSpice.text, re, "multichannel SPICE netlist includes expanded components");
+}
 { // Alt footprint, full-diff oracle for repeated moves & stale approval check.
   const p = cl(), r1 = itemByRef(p, sheet, "R1"), def = p.library.find(d => d.id === r1.def);
   def.footprints = [def.footprint, {...def.footprint, name: "R_ALT"}]; r1.footprintName = "R_ALT";
@@ -131,7 +143,44 @@ eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][
   assert.ok(api.commands.list().some(c => c.id === "waffle.undo") && api.commands.list().some(c => c.id === "test.echo" && c.owner === "script"));
   throwsAll([[() => api.commands.execute("waffle.save"), /not available to extensions/], [() => api.commands.execute("waffle.fit"), /headless/],
     [() => api.commands.execute("nope.nothing"), /Unknown command/], [() => api.commands.register("bad id", () => {}), /letters/],
+    [() => api.commands.register("waffle.fit", () => {}), /belong to Waffle/], [() => api.commands.register("Waffle.save", () => {}), /belong to Waffle/],
+    [() => api.commands.register("atrium.save", () => {}), /belong to Waffle/], [() => api.commands.register("butter.run", () => {}), /Butter command IDs/],
+    [() => api.commands.register("Butter.plan", () => {}), /Butter command IDs/],
+    // Host-side commands.register validation (bypasses worker facade regex) & reserved/host command hijacking.
+    [() => h.call("commands.register", ["bad id", {}]), /letters/],
+    [() => h.call("commands.register", ["", {}]), /Command id/],
+    [() => h.call("commands.register", [123, {}]), /Command id/],
+    ...["save", "delete", "export", "undo", "drc", "fit-document", "doc-tab-1", "theme-toggle", "theme-picker", "escape-done", "route-suggest-accept"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle/]),
+    ...["power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "assist.ask"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle|reserved/i]),
     [() => api.storage.set("f", () => 1), /JSON/], [() => api.storage.set("big", "x".repeat(300000)), /256 KB/], [() => api.route(), /unavailable/]]);
+  { // Host-side keymap ownership check blocks builtin, dynamic host (owner:""), and other-extension commands, while allowing own.
+    const fakeKm = {
+      "km.builtin": {id: "km.builtin", builtin: true, owner: ""},
+      "km.dynamic": {id: "km.dynamic", builtin: false, owner: ""},
+      "km.other": {id: "km.other", builtin: false, owner: "other.ext"},
+      "km.mine": {id: "km.mine", builtin: false, owner: "caller.ext"}
+    };
+    const rKm = API.createRegistry();
+    const cKm = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: rKm, keymapCommand: id => fakeKm[id] || null});
+    throwsAll([
+      [() => cKm.call("commands.register", ["km.builtin", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.dynamic", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.other", {}]), /belongs to other\.ext/]
+    ]);
+    assert.equal(cKm.call("commands.register", ["km.mine", {title: "Mine"}]), true);
+  }
+  { // In-process handler with falsy owner is still refused for untrusted callers.
+    const r0 = API.createRegistry();
+    let ran = 0;
+    r0.commands.set("noowner.empty", {id: "noowner.empty", owner: "", handler: () => ++ran});
+    r0.commands.set("noowner.undef", {id: "noowner.undef", handler: () => ++ran});
+    const c0 = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: r0});
+    throwsAll([[() => c0.call("commands.execute", ["noowner.empty", []]), /belongs to no extension/],
+      [() => c0.call("commands.execute", ["noowner.undef", []]), /belongs to no extension/]]);
+    assert.equal(ran, 0);
+  }
   reg.dispose(); h.registry.emit("documentChanged", {revision: 7}); ev.dispose(); h.registry.emit("documentChanged", {revision: 8}); api.storage.set("k", {a: [1, 2]});
   eq([api.commands.list().some(c => c.id === "test.echo"), seen, api.storage.get("k"), api.storage.keys()], [false, [{revision: 7}], {a: [1, 2]}, ["k"]]);
   api.storage.delete("k"); eq([api.storage.get("k"), api.ui.showMessage("hello"), api.ui.showInputBox({value: "d"})], [null, true, "d"]);
@@ -144,6 +193,30 @@ eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][
   assert.ok(api.bom().rows.length > 0 && api.rules.query("clearance", {net: "GND", layer: "Top"}).gap === .2 && api.query.connectivity().nets.some(n => n.name === "GND"));
   assert.ok(api.query.connectivity({doc: sheet.id}).nets.length > 0 && lengths.some(e => e.net === "VIN" && e.length > 0) && lengths.every(e => !("segments" in e) && e.segmentCount >= 0));
   assert.ok(api.length({segments: true, nets: ["VIN"]})[0].segments.length > 0 && api.length({nets: ["VIN"]}).length === 1);
+  // api.length() forwards project to WaffleLength.lengthSteps for Format-2 diff pair odd-mode delay
+  {
+    load("impedance");
+    const pf = cl(), bf = docOf(pf, "pcb");
+    delete bf.rules;
+    bf.stackup = {layers: [
+      {key: "Top", type: "Signal", thickness: .035},
+      {key: "Core", type: "Dielectric", thickness: .2, er: 4.2},
+      {key: "Bottom", type: "Plane", thickness: .035}
+    ]};
+    bf.items.push(
+      {id: "dp_p", kind: "track", net: "SIG_ALPHA", layer: "Top", width: .2, points: [[0, 0], [25, 0]]},
+      {id: "dp_n", kind: "track", net: "SIG_BETA", layer: "Top", width: .2, points: [[0, .35], [25, .35]]}
+    );
+    const noRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    WaffleRules.store(bf, pf, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_API", positive: "SIG_ALPHA", negative: "SIG_BETA"}],
+      list: [{id: "dp-api", type: "diffPairsRouting", name: "DPAPI", enabled: true, priority: 1, gapPreferred: .15, gapMin: .15, widthPreferred: .2, scope: {kind: "diffpair", value: "DP_API"}}]
+    });
+    const withRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    assert.ok(noRuleDelay > 0 && withRuleDelay > 0 && Math.abs(withRuleDelay - noRuleDelay) > 1e-4,
+      `api.length() must forward project for Format-2 odd-mode pairCoupling delay (noRule=${noRuleDelay}, withRule=${withRuleDelay})`);
+  }
   assert.ok(API.describe().some(m => m.method === "items.list" && m.permission === "read:project") && API.describe().some(m => m.method === "transaction.commit" && m.permission === "edit"));
 }
 assert.equal(J(base), frozen);

@@ -140,7 +140,7 @@ globalThis.WaffleDRCWorker = (() => {
       if (!result) return features.release(), null;
       const board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
-        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
+        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board,copper:request.copper})
           .filter(v => online(v.type)) : result.violations;
       const later = request.copper === false, here = id => id == null || !board || board.order.has(id);
       let copper;

@@ -174,7 +174,7 @@ for (const format of ["kicad","protel","csv"]) {
 const one = run("netlist-csv","import",[file("One.csv","Net,Designator,Pin,Pin Name\nsolo,R1,1,In\n")]);
 assert.ok(one.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "solo/R1/1"));
 assert.ok(one.rows.some(r => r.kind === "Symbol geometry" && r.status === "approximated" && r.source.object === "R1"));
-const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1,\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
+const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
 assert.deepEqual(badRows.rows.filter(r => r.kind === "Pin connection" && r.status === "dropped").map(r => r.source.object),["CSV record 3","V/ZX1/1"]);
 const badNode = run("netlist-protel","import",[file("Incomplete.net","[\nR1\n]\n(\nN\nR1-1\nmissing-pin\n)\n")]);
 assert.ok(badNode.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "N/missing-pin"));

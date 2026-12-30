@@ -140,20 +140,117 @@ async function run() {
   assert.equal(WaffleAI.apply(context(), selectedV1), 1);
   const appliedV1 = structuredClone(project);
   project = undo.pop();
+  // S4-6: v2 proposals with geometric moves/wires must refuse partial apply so connected wires are never stranded.
+  assert.equal(WaffleProposal.isWholeOnly(v2), true, "geometric move + wire v2 proposal is whole-only");
+  assert.throws(() => WaffleAI.apply(context(), v2, [valueIndex]), /one change|connected wires/i, "partial apply of geometric v2 proposal is refused");
+  assert.equal(currentResistor().value, originalValue);
+  assert.equal(undo.length, 0);
+  // Non-geometric multi-op v2 proposals allow selecting a subset of ops and honor rolled-back checkpoints.
+  const otherPart = project.documents[0].items.find(i => i.kind === "part" && i.id !== resistor.id);
+  const nonGeoAfter = structuredClone(project);
+  nonGeoAfter.documents[0].items.find(i => i.id === resistor.id).value = "47 kΩ";
+  nonGeoAfter.documents[0].items.find(i => i.id === otherPart.id).value = "100 kΩ";
+  const nonGeoV2 = WaffleProposal.build(project, nonGeoAfter, {allowV1: false}).proposal;
+  assert.equal(WaffleProposal.isWholeOnly(nonGeoV2), false, "non-geometric multi-op value proposal allows partial selection");
+  const nonGeoIdx = nonGeoV2.ops.findIndex(op => op.id === resistor.id && op.path?.[0] === "value");
   const rolledBack = {...context(), currentProject: () => project, edit(fn) {
     const before = structuredClone(project);
     fn();
     project = before;
     return true;
   }};
-  assert.equal(WaffleAI.apply(rolledBack, v2, [valueIndex]), 0, "a restored checkpoint is not an applied edit");
+  assert.equal(WaffleAI.apply(rolledBack, nonGeoV2, [nonGeoIdx]), 0, "a restored checkpoint is not an applied edit");
   assert.equal(currentResistor().value, originalValue);
-  assert.equal(WaffleAI.apply(context(), v2, [valueIndex]), 1);
+  assert.equal(WaffleAI.apply(context(), nonGeoV2, [nonGeoIdx]), 1);
   assert.deepEqual(project, appliedV1);
   assert.equal(undo.length, 1);
   project = undo.pop();
   assert.equal(currentResistor().value, originalValue);
   assert.equal(currentResistor().y, liveY);
+  // S4-6: bindEditorProposal accepts target:"document" ops on the bound documentId and rejects other documents.
+  const docTargetProp = {
+    format: "atrium-ai", version: 2, project: project.name,
+    ops: [{op: "set", target: "document", id: schematic.id, path: ["name"], before: project.documents[0].name, after: "Renamed sheet"}]
+  };
+  WaffleAI.bindEditorProposal(docTargetProp, {host: {revision: () => 7, edit: () => true}, project, revision: 7, documentId: schematic.id, folder: null, current: () => true, savedDigest: null});
+  assert.equal(docTargetProp.editor_source.documentId, schematic.id, "bindEditorProposal binds target:document ops on documentId");
+  const wrongDocProp = {
+    format: "atrium-ai", version: 2, project: project.name,
+    ops: [{op: "set", target: "document", id: project.documents[1].id, path: ["name"], before: project.documents[1].name, after: "Other"}]
+  };
+  assert.throws(() => WaffleAI.bindEditorProposal(wrongDocProp, {host: {revision: () => 7, edit: () => true}, project, revision: 7, documentId: schematic.id, folder: null, current: () => true, savedDigest: null}), err => err.code === "stale_source", "bindEditorProposal rejects target:document op for another document");
+
+  // S4-6: WaffleAI.open review dialog disables per-op checkboxes for whole-only v2 proposals and enables them for non-geometric v2 proposals.
+  {
+    const saved = {K: globalThis.WaffleUIKit, NC: globalThis.WaffleNavCommon, S: globalThis.WaffleShell, I18n: globalThis.WaffleI18n};
+    const mkEl = (tag, text = "") => {
+      const el = {
+        tag, textContent: text || "", children: [], attrs: {}, options: [], disabled: false, checked: false, value: "",
+        append(...a) { this.children.push(...a); },
+        replaceChildren(...a) { this.children = [...a]; },
+        setAttribute(k, v) { this.attrs[k] = v; },
+        addEventListener() {},
+        add(opt) { this.options.push(opt); },
+        focus() {},
+        querySelector(sel) {
+          if (sel === ".ui-status-text") return el;
+          if (sel === "input:not(:disabled)") return el.children.flatMap(c => c.children || []).find(c => c.tag === "input" && !c.disabled) || null;
+          if (sel === ".ui-split-foot-end button") return {focus() {}};
+          return null;
+        }
+      };
+      return el;
+    };
+    const origOption = globalThis.Option;
+    globalThis.Option = function (text, value) { return {text, value}; };
+    globalThis.WaffleNavCommon = {el: (tag, text) => mkEl(tag, text)};
+    globalThis.WaffleUIKit = {
+      button: (text, opts) => Object.assign(mkEl("button", text), {run: opts?.run}),
+      select: () => mkEl("select"),
+      field: () => mkEl("input"),
+      codeBlock: t => mkEl("pre", t),
+      statusLine: t => mkEl("div", t),
+      section: () => mkEl("section"),
+      propRow: () => mkEl("div"),
+      notice: () => mkEl("div")
+    };
+    globalThis.WaffleI18n = {plural: (n, w) => n + " " + w + (n === 1 ? "" : "s")};
+    let lastDlgCfg = null;
+    globalThis.WaffleShell = {
+      dialog(cfg) {
+        lastDlgCfg = cfg;
+        return {
+          open: true,
+          update(next) { lastDlgCfg = {...lastDlgCfg, ...next}; },
+          querySelector: () => ({focus() {}})
+        };
+      }
+    };
+    try {
+      const reviewFor = async prop => {
+        WaffleAI.open({project, currentProject: () => project, defs: new Map(project.library.map(d => [d.id, d])), edit() {}, info() {}, pickFile: async () => ({text: async () => JSON.stringify(prop)})});
+        const reviewAction = lastDlgCfg.actions.find(a => /Review proposal/i.test(a.label));
+        await reviewAction.run();
+        const list = lastDlgCfg.body.find(b => b.tag === "div" && b.children.some(c => c.tag === "label"));
+        return list.children.map(l => l.children.find(c => c.tag === "input"));
+      };
+      // Build a fresh geometric v2 proposal matching current project state so inspect() succeeds.
+      const moveAfter = structuredClone(project);
+      moveAfter.documents[0].items.find(i => i.id === resistor.id).y += schematic.grid;
+      moveAfter.documents[0].items.find(i => i.id === resistor.id).value = "47 kΩ";
+      const moveV2 = WaffleProposal.build(project, moveAfter, {allowV1: false}).proposal;
+      const wholeBoxes = await reviewFor(moveV2);
+      assert.ok(wholeBoxes.length >= 2 && wholeBoxes.every(cb => cb.disabled && cb.checked), "whole-only v2 proposal disables and checks all per-op checkboxes in WaffleAI.open");
+      const nonGeoBoxes = await reviewFor(nonGeoV2);
+      assert.ok(nonGeoBoxes.length >= 2 && nonGeoBoxes.every(cb => !cb.disabled && cb.checked), "non-geometric multi-op v2 proposal leaves per-op checkboxes enabled in WaffleAI.open");
+    } finally {
+      globalThis.Option = origOption;
+      globalThis.WaffleUIKit = saved.K;
+      globalThis.WaffleNavCommon = saved.NC;
+      globalThis.WaffleShell = saved.S;
+      globalThis.WaffleI18n = saved.I18n;
+    }
+  }
   assertSavedBytes();
   console.log("PASS MCP-produced proposals: precise field receipts, stale rejection, reviewed geometry, one-step undo, project binding, and unchanged saved bytes");
 }

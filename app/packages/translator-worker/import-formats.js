@@ -4,6 +4,7 @@ if (!globalThis.WaffleZip && typeof require === "function") require("../../share
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleSexpr && typeof require === "function") require("../../shared/parsers/sexpr.js");
 if (!globalThis.WaffleImportScrub && typeof require === "function") require("./import-scrub.js");
+if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("../../shared/parsers/kicad-records.js");
 // Shared dispatcher and importer helpers for the KiCad, Eagle and EasyEDA importers.
 //
 // WaffleImportFormats is the entry point the editor and the MCP server use:
@@ -125,7 +126,11 @@ globalThis.WaffleImportFormats = (() => {
         if (seg) input.push({seg, id: "e" + i});
       });
       try {
-        const r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        let r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        if (!r.shape && r.gaps?.some(g => g.distance <= 0.05)) {
+          const bridged = sources.fromSegments(input, {source: "import", closeGaps: 0.05, collectSourceIds: !!observe});
+          if (bridged.shape) r = bridged;
+        }
         if (r.shape) {
           const flat = BS.flatten(r.shape);
           if (flat.outline.length >= 3) {
@@ -301,21 +306,8 @@ globalThis.WaffleImportFormats = (() => {
   const dict = (init) => Object.assign(Object.create(null), init || {});
   // Stores value under a content-supplied key on a model object; refuses "__proto__".
   const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
-  // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
-  // `cost` (optional {steps, max}) caps the total work of many matches.
-  function wildcard(pattern, text, cost) {
-    const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
-    let pi = 0, ti = 0, star = -1, mark = 0;
-    while (ti < t.length) {
-      if (cost && ++cost.steps > cost.max) throw fatal("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps).");
-      if (pi < p.length && (p[pi] === "?" || p[pi] === t[ti])) { pi++; ti++; }
-      else if (pi < p.length && p[pi] === "*") { star = pi++; mark = ti; }
-      else if (star >= 0) { pi = star + 1; ti = ++mark; }
-      else return false;
-    }
-    while (pi < p.length && p[pi] === "*") pi++;
-    return pi === p.length;
-  }
+  // Glob (* and ?) match delegated to single owner WaffleKiCadRecords.wildcard.
+  const wildcard = (pattern, text, cost) => globalThis.WaffleKiCadRecords.wildcard(pattern, text, cost);
   const scrub = (result, fidelity) => globalThis.WaffleImportScrub.scrub(result, fidelity);
 
   // Runs one object's import; a missing or malformed required value skips that object

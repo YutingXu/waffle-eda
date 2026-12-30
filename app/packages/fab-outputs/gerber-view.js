@@ -838,7 +838,7 @@ globalThis.WaffleGerberViewer = (() => {
       state.project = project;
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
-      const camFiles = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
+      const camFiles = (pkg?.files || []).filter(f => parser.isFabCamFile(f));
       return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", signal, current });
     }
 

@@ -36,6 +36,7 @@ globalThis.WaffleNetlist = (() => {
   const TYPES = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"];
   // KiCad pin types -> Waffle electrical types (library-panel.js ELECTRICAL order).
   const ELECTRICAL_OF = {input: 0, bidirectional: 1, output: 2, open_collector: 3, passive: 4, tri_state: 5, open_emitter: 6, power_in: 7, power_out: 7};
+  const PIN_TYPES = Object.freeze([...TYPES, "power_out"]);
   const MAX_TEXT = 32 << 20, MAX_COMPONENTS = 20000, MAX_NODES = 400000;
 
   // ---------------------------------------------------------------- extract
@@ -69,8 +70,9 @@ globalThis.WaffleNetlist = (() => {
         scope = A.boardScope(p, board);
         ({sheets: own, hasPart} = A.coverage(p, board));
       } else scope = "*";
-      let hier = o.hierarchy || null;
-      if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
+      const hier = o.hierarchy || (globalThis.WaffleHierarchy ? globalThis.WaffleHierarchy.compile(p, {defs}) : null);
+      const channelLimit = hier?.issues?.find(issue => issue.kind === "channelLimit");
+      if (channelLimit) fail(channelLimit.text);
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         if (own && !own.has(inst.doc.id)) continue;
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
@@ -87,9 +89,10 @@ globalThis.WaffleNetlist = (() => {
           const c = comp(ref, {value: i.value ?? d.value ?? "", footprint: footprintName(d), part: d.name || "", description: d.description || "",
             parameters: i.parameters || null, def: d.id});
           for (const pin of A.pins(i, d, "schematic")) {
-            const n = String(pin.number ?? "");
-            if (!n) continue;
+            if (pin.number == null) continue;
+            const n = String(pin.number);
             const net = graph.byPin.get(i.id + "/" + n) || "";
+            if (!n && !net && d.source !== "netlist-import") continue;
             const had = c.pins.get(n);
             if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: pin.name || "", type: electricalName(pin), net});
           }
@@ -98,6 +101,7 @@ globalThis.WaffleNetlist = (() => {
     } else {
       const board = boardOf(p, o.board) || fail("The project has no board layout.");
       document = board.id;
+      const usedRefs = new Set(), byRef = new Map();
       for (const i of board.items) {
         if (i.kind === "pad" && String(i.net ?? "").trim()) {
           const pad = i.number ? i.number + " (" + i.id + ")" : i.id;
@@ -106,21 +110,41 @@ globalThis.WaffleNetlist = (() => {
           o.onDroppedPad?.(board, i, reason);
         }
         if (i.kind !== "part" || !annotated(i.ref)) continue;
-        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
-        if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
-        o.onPart?.(i.ref, board, i);
-        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
-          parameters: i.parameters || null, def: d?.id || null});
-        const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
-        for (const pad of fp?.pads || []) {
-          // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
-          // Footprint-owned vias and thermal vias are not.
-          if (pad.kind === "via" || pad.thermalVia) continue;
-          const n = String(pad.number ?? ""), had = c.pins.get(n);
-          const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
-          const symPin = d && A.pinForPad ? A.pinForPad(d, n, i) : n;
-          const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
-          if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
+        const k = up(i.ref);
+        usedRefs.add(k);
+        let group = byRef.get(k);
+        if (!group) byRef.set(k, group = []);
+        group.push(i);
+      }
+      const nextRef = base => {
+        for (let k = 2; ; k++) {
+          const cand = base + "_" + k;
+          if (!usedRefs.has(up(cand))) { usedRefs.add(up(cand)); return cand; }
+        }
+      };
+      for (const [, group] of [...byRef.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+        const items = group.length > 1
+          ? group.slice().sort((a, b) => cmp(a.id || "", b.id || "") || ((a.x ?? 0) - (b.x ?? 0)) || ((a.y ?? 0) - (b.y ?? 0)))
+          : group;
+        for (let idx = 0; idx < items.length; idx++) {
+          const i = items[idx], rawRef = String(i.ref).trim();
+          const ref = idx === 0 ? rawRef : nextRef(rawRef);
+          if (idx > 0) issues.push("Duplicate board designator " + rawRef + "; listed as " + ref + ".");
+          const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
+          o.onPart?.(ref, board, i);
+          const c = comp(ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
+            parameters: i.parameters || null, def: d?.id || null});
+          const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
+          for (const pad of fp?.pads || []) {
+            // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
+            // Footprint-owned vias and thermal vias are not.
+            if (pad.kind === "via" || pad.thermalVia) continue;
+            const n = String(pad.number ?? ""), had = c.pins.get(n);
+            const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
+            const symPin = d && A.pinForPad ? A.pinForPad(d, n, i) : n;
+            const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
+            if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
+          }
         }
       }
     }
@@ -140,15 +164,25 @@ globalThis.WaffleNetlist = (() => {
     const out = ["(export (version \"E\")", "  (design", "    (source " + q(o.name || n.name || "Waffle") + ")"];
     if (o.date) out.push("    (date " + q(o.date) + ")");
     out.push("    (tool \"Waffle\"))", "  (components");
-    const libparts = new Map();
+    const basePartOf = c => c.part || c.ref.replace(/\d.*$/, "") || "Part";
+    const pinSig = c => (c.pins || []).map(p => [String(p.number ?? ""), String(p.name || p.number || ""), String(p.type || "passive")])
+      .sort((a, b) => cmp(a[0], b[0])).map(x => JSON.stringify(x)).join(",");
+    const usedParts = new Set((n.components || []).map(basePartOf));
+    const claimedBase = new Set(), variantPart = new Map(), libparts = new Map();
     for (const c of n.components) {
       out.push("    (comp (ref " + q(c.ref) + ")", "      (value " + q(c.value) + ")");
       if (c.footprint) out.push("      (footprint " + q(c.footprint) + ")");
-      const part = c.part || c.ref.replace(/\d.*$/, "") || "Part";
+      const base = basePartOf(c), key = base + "\u0000" + pinSig(c);
+      let part = variantPart.get(key);
+      if (!part) {
+        if (!claimedBase.has(base)) { part = base; claimedBase.add(base); }
+        else { let k = 2; while (usedParts.has(base + "_" + k)) k++; part = base + "_" + k; usedParts.add(part); }
+        variantPart.set(key, part);
+        libparts.set(part, c);
+      }
       out.push("      (libsource (lib \"atrium\") (part " + q(part) + ") (description " + q(c.description || "") + "))");
       for (const [k, v] of Object.entries(c.parameters || {}).sort((a, b) => cmp(a[0], b[0]))) out.push("      (property (name " + q(k) + ") (value " + q(v) + "))");
       out[out.length - 1] += ")";
-      if (!libparts.has(part)) libparts.set(part, c);
     }
     out[out.length - 1] += ")";
     out.push("  (libparts");
@@ -234,10 +268,37 @@ globalThis.WaffleNetlist = (() => {
   }
 
   // ---------------------------------------------------------------- Protel ([ component ] and ( net ) blocks)
-  function protel(n) {
+  function protel(n, o = {}) {
     const out = [];
-    for (const c of n.components) out.push("[", c.ref, c.footprint || "", c.value || "", "", "", "", "]");
-    for (const net of n.nets) { out.push("(", net.name); for (const x of net.nodes) out.push(x.ref + "-" + x.pin); out.push(")"); }
+    const note = msg => {
+      if (Array.isArray(o.issues)) o.issues.push(msg);
+      else if (Array.isArray(n.issues) && !Object.isFrozen(n.issues) && !n.issues.includes(msg)) n.issues.push(msg);
+    };
+    const safeLine = (raw, label, {allowSpace = true, quoteDelims = true, nonEmpty = false} = {}) => {
+      const orig = String(raw ?? "");
+      let s = orig.replace(/[\r\n]+/g, allowSpace ? " " : "_");
+      if (!allowSpace) s = s.replace(/\s+/g, "_");
+      const trimmed = s.trim();
+      if (nonEmpty && !trimmed) s = JSON.stringify(orig);
+      else if (quoteDelims && (trimmed === "[" || trimmed === "]" || trimmed === "(" || trimmed === ")")) s = "\"" + trimmed + "\"";
+      if (s !== orig) note("Protel netlist sanitized " + label + " because it contained line breaks, blank names, or block delimiters.");
+      return s;
+    };
+    const refMap = new Map();
+    for (const c of n.components || []) {
+      const ref = safeLine(c.ref, "designator " + JSON.stringify(String(c.ref ?? "")), {allowSpace: false});
+      refMap.set(up(c.ref), ref);
+      out.push("[", ref, safeLine(c.footprint || "", c.ref + " footprint"), safeLine(c.value || "", c.ref + " value"), "", "", "", "]");
+    }
+    for (const net of n.nets || []) {
+      out.push("(", safeLine(net.name, "net " + JSON.stringify(String(net.name ?? "")), {nonEmpty: true}));
+      for (const x of net.nodes || []) {
+        const ref = refMap.get(up(x.ref)) ?? safeLine(x.ref, "node designator " + JSON.stringify(String(x.ref ?? "")), {allowSpace: false});
+        const pin = safeLine(x.pin, x.ref + " pin " + JSON.stringify(String(x.pin ?? "")), {allowSpace: false, quoteDelims: false});
+        out.push(ref + "-" + pin);
+      }
+      out.push(")");
+    }
     return out.join("\r\n") + "\r\n";
   }
   function parseProtel(text, decision) {
@@ -274,8 +335,8 @@ globalThis.WaffleNetlist = (() => {
       net.nodes = [];
       for (const raw of net.raw) {
         let ref = null;
-        if (raw.length > 2) {
-          for (let k = raw.lastIndexOf("-", raw.length - 2); k > 0; k = raw.lastIndexOf("-", k - 1)) {
+        if (raw.length >= 2) {
+          for (let k = raw.lastIndexOf("-"); k > 0; k = raw.lastIndexOf("-", k - 1)) {
             const hit = refByLenUpper.get(k + "\u0000" + up(raw.slice(0, k)));
             if (hit !== undefined) { ref = hit; break; }
           }
@@ -325,8 +386,8 @@ globalThis.WaffleNetlist = (() => {
     const comps = new Map(), byNet = new Map();
     for (let i = header + 1; i < rows.length; i++) {
       const r = rows[i], net = clean(r[cn]), ref = clean(r[cr]), pin = clean(r[cp]);
-      if (!net || !ref || !pin) {
-        if (decision && r.some(c => c.trim())) decision("Pin connection","dropped","CSV record " + (i + 1),"A net, designator and pin are required.");
+      if (!net || !ref || cp >= r.length) {
+        if (decision && r.some(c => c.trim())) decision("Pin connection","dropped","CSV record " + (i + 1),"A net, designator and pin column are required.");
         continue;
       }
       let c = comps.get(up(ref));
@@ -633,5 +694,5 @@ globalThis.WaffleNetlist = (() => {
     h.registerAction("export-netlist-csv", () => exportAction("csv"));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({pinTypes:Object.freeze(TYPES), extract, kicad, protel, csv, parse, detect, importInto, importFiles, boxSymbol, attach, sexpr});
+  return Object.freeze({pinTypes:PIN_TYPES, electricalOf:Object.freeze(ELECTRICAL_OF), extract, kicad, protel, csv, parse, detect, importInto, importFiles, boxSymbol, attach, sexpr});
 })();

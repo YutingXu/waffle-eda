@@ -170,6 +170,10 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
     named(list(open), id).locked = true; S.refresh(alone, open, 1);
     assert.equal(alone.proposal, fits ? "pending" : "stale", what);
   }
+  // Nor is what the user has grouped with a locked object since.
+  const mate = board.items.find(i => i.kind === "part" && i.id !== part.id);
+  mate.locked = true; mate.unionId = part.unionId = "u"; S.refresh(turn, live, 3); assert.equal(turn.unfit[0].text, "Grouped objects stay together. " + mate.ref + " is locked.");
+  for (const i of [mate, part]) { delete i.locked; delete i.unionId; } S.refresh(turn, live, 3); assert.equal(ticks(), "1111");
   const added = {...live, documents: [...live.documents, {id: "sheet-2", kind: "schematic", name: "Two", items: []}]};
   assert.throws(() => S.suggestion({steps: [{id: "s", tool: "any", title: "Add a sheet", needs: [], ops: P.diff(live, added)}]}, live), /cannot add or remove a whole sheet/);
   // A row goes with one that it needs; with none left the suggestion is out of date, and a proposal without steps always goes as a whole.

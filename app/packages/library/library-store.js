@@ -103,10 +103,7 @@ globalThis.WaffleLibraryStore = (() => {
     if (typeof opts.reason === "string" && opts.reason.trim()) {
       target.releaseNote = opts.reason.trim().slice(0, 300);
     }
-    if (!opts.clone) {
-      perDef.delete(target);
-      hashes.delete(target);
-    }
+    if (!opts.clone) invalidate(target);
     return {ok: true, def: target, state: check.state, previous, warnings: check.warnings};
   }
 
@@ -179,8 +176,8 @@ globalThis.WaffleLibraryStore = (() => {
   }
   // Keep def.footprints synced with def.footprint when def.footprint is edited directly.
   function syncActiveFootprint(def) {
-    if (!obj(def) || !Array.isArray(def.footprints) || !def.footprints.length) return def;
-    if (!obj(def.footprint)) return def;
+    if (!obj(def)) return def;
+    if (!Array.isArray(def.footprints) || !def.footprints.length || !obj(def.footprint)) { invalidate(def); return def; }
     const targetName = String(def.footprint.name || def.activeFootprint || def.footprintName || "").trim();
     const prevKey = fpKey(def.activeFootprint || def.footprintName || targetName);
     let idx = def.footprints.findIndex(f => obj(f) && fpKey(f.name) === fpKey(targetName));
@@ -191,6 +188,7 @@ globalThis.WaffleLibraryStore = (() => {
       def.activeFootprint = targetName;
       def.footprintName = targetName;
     }
+    invalidate(def);
     return def;
   }
   function addFootprint(def, fp, opts = {}) {
@@ -228,6 +226,7 @@ globalThis.WaffleLibraryStore = (() => {
       def.activeFootprint = def.footprint.name;
       if (!def.footprintName) def.footprintName = def.footprint.name;
     }
+    invalidate(def);
     return entry;
   }
   function setActiveFootprint(def, name) {
@@ -241,6 +240,7 @@ globalThis.WaffleLibraryStore = (() => {
     def.activeFootprint = hit.name;
     def.footprintName = hit.name;
     syncPinMap(def, hit);
+    invalidate(def);
     return def.footprint;
   }
   function removeFootprint(def, name) {
@@ -271,6 +271,7 @@ globalThis.WaffleLibraryStore = (() => {
         def.footprints = list;
       }
     }
+    invalidate(def);
     return removed;
   }
 
@@ -304,12 +305,14 @@ globalThis.WaffleLibraryStore = (() => {
     for (const [k, v] of Object.entries(o)) if (k === from || k === to) { if (!(to in out)) out[to] = value; } else out[k] = v;
     return out;
   }
-  const shaOf = new WeakMap(); // model3d object -> SHA-256 of its inline STEP text
+  const shaOf = new WeakMap(); // model3d object -> {text, sha} of its inline STEP text
   function modelSha(m3) {
     if (typeof m3.stepText !== "string") return SHA.test(m3.sha256 || "") ? m3.sha256 : null;
-    let s = shaOf.get(m3);
-    if (!s) { s = sha256(m3.stepText); shaOf.set(m3, s); }
-    return s;
+    const cached = shaOf.get(m3);
+    if (cached && cached.text === m3.stepText) return cached.sha;
+    const sha = sha256(m3.stepText);
+    shaOf.set(m3, {text: m3.stepText, sha});
+    return sha;
   }
   function stepTextOf(project, m3) {
     if (!obj(m3)) return null;
@@ -329,6 +332,7 @@ globalThis.WaffleLibraryStore = (() => {
       owner[key] = rekey(m3, "stepText", "sha256", sha);
       n++;
     }
+    if (n) invalidate(def);
     return n;
   }
   // Every library definition's inline models -> project.blobs. defs: the definitions changed.
@@ -351,6 +355,7 @@ globalThis.WaffleLibraryStore = (() => {
         model.file = file.split(/[\\/]/).pop() || "model.step";
       }
     }
+    invalidate(def);
     return def;
   }
   // Project-native copies keep their original model paths. Portable output passes a detached def.
@@ -395,10 +400,22 @@ globalThis.WaffleLibraryStore = (() => {
     return out;
   }
   const hashes = new WeakMap();
+  const perDef = new WeakMap();
+  function invalidate(def) {
+    if (!obj(def)) return;
+    hashes.delete(def);
+    perDef.delete(def);
+  }
   function contentHash(def) {
-    let h = hashes.get(def);
-    if (!h) { h = sha256(canonical(normalised(def))); if (obj(def)) hashes.set(def, h); }
-    return h;
+    if (!obj(def)) return sha256(canonical(normalised(def)));
+    const version = globalThis.WaffleJournal?.definitionVersion?.(def);
+    if (version != null) {
+      const cached = hashes.get(def);
+      if (cached && cached.version === version) return cached.hash;
+    }
+    const hash = sha256(canonical(normalised(def)));
+    if (version != null) hashes.set(def, {version, hash});
+    return hash;
   }
   function sideHash(def, side) {
     const g = normalised(def)[side];
@@ -409,7 +426,6 @@ globalThis.WaffleLibraryStore = (() => {
   const pinNumbers = def => [...new Set((def?.symbol?.pins || []).map(p => String(p.number ?? "")).filter(Boolean))];
   const padNumbers = def => [...new Set((def?.footprint?.pads || []).filter(p => !p.thermalVia && String(p.number ?? "") !== "").map(p => String(p.number)))];
   const placeholder = def => def?.generic?.role === "placeholder";
-  const perDef = new WeakMap();
   function defIssues(def, project) {
     const out = [], add = (level, code, message) => out.push({level, code, def: def.id, name: def.name || def.id, message});
     if (def.stub) {
@@ -482,8 +498,10 @@ globalThis.WaffleLibraryStore = (() => {
       ids.set(d.id, (ids.get(d.id) || 0) + 1);
       const key = String(d.name || "").trim().toLowerCase();
       if (key) { if (!names.has(key)) names.set(key, []); names.get(key).push(d); }
-      let mine = o.checked?.get(d.id)?.issues || (o.project ? null : perDef.get(d));
-      if (!mine) { mine = defIssues(d, o.project); if (!o.project) perDef.set(d, mine); }
+      const version = o.project ? null : globalThis.WaffleJournal?.definitionVersion?.(d);
+      const cached = version != null ? perDef.get(d) : null;
+      let mine = o.checked?.get(d.id)?.issues || (cached && cached.version === version ? cached.issues : null);
+      if (!mine) { mine = defIssues(d, o.project); if (version != null) perDef.set(d, {version, issues: mine}); }
       issues.push(...mine);
     }
     for (const [id, n] of ids) if (n > 1) issues.push({level: "error", code: "duplicate-id", def: id, name: id, message: "The id " + id + " is used by " + n + " components."});
@@ -784,6 +802,7 @@ globalThis.WaffleLibraryStore = (() => {
     const norm = normalize(spec);
     if (norm) { def[prop] = norm; upsertModelEntry(def, type, buildEntry(norm)); }
     else { delete def[prop]; upsertModelEntry(def, type, null); }
+    invalidate(def);
     return def;
   }
   const setSpiceModel = (def, spec) => setModel(def, "spiceModel", "SIM", spec, normalizeSpiceModel, buildSimModelEntry);
@@ -792,9 +811,9 @@ globalThis.WaffleLibraryStore = (() => {
   function syncDefModels(def) {
     if (!obj(def)) return def;
     if (def.spiceModel != null) setSpiceModel(def, def.spiceModel);
-    else { const sp = readSpiceModel(def); if (sp) def.spiceModel = sp; }
+    else { const sp = readSpiceModel(def); if (sp) { def.spiceModel = sp; invalidate(def); } }
     if (def.ibisModel != null) setIbisModel(def, def.ibisModel);
-    else { const ib = readIbisModel(def); if (ib) def.ibisModel = ib; }
+    else { const ib = readIbisModel(def); if (ib) { def.ibisModel = ib; invalidate(def); } }
     return def;
   }
 
@@ -935,7 +954,7 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   WaffleKernelHost.when("apiCalls", C => C.registerPlaceableCheck("obsolete", def => !isPlaceable(def) ? obsoleteMessage(def) : null), "placeable:obsolete");
-  return Object.freeze({sha256, canonical, contentHash, sideHash, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
+  return Object.freeze({sha256, canonical, contentHash, sideHash, invalidate, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
     LIFECYCLE_STATES, LIFECYCLE_LABELS, LIFECYCLE_TONES, lifecycleOf, isPlaceable, obsoleteMessage, canTransition, setLifecycle, validateProject,
     footprintsOf, activeFootprintName, resolveFootprint, addFootprint, removeFootprint, setActiveFootprint, syncActiveFootprint,
     health, pinNumbers, padNumbers, record, tombstone, merge, serialise,

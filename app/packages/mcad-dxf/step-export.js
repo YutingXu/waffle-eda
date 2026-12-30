@@ -84,13 +84,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       : {kind: "line", a: up(s.a), b: up(s.b)});
     return [{outer: convert(loops[0]), holes: loops.slice(1).map(convert)}];
   }
+  const degenerateLoop = loop => Math.abs(loopArea(loop)) < 1e-10 && (loop.some(s => s.c) || (() => {
+    const a = loop[0].a, f = loop.reduce((b, s) => dist(a, s.a) > dist(a, b) ? s.a : b, a), span = dist(a, f);
+    return span < 1e-9 || loop.every(s => Math.abs((f[0] - a[0]) * (s.a[1] - a[1]) - (f[1] - a[1]) * (s.a[0] - a[0])) < Math.max(1e-7 * span, 2e-10)); })());
   function areaPrisms(area, index, z, raw, artwork) {
     const bands = index ? globalThis.WaffleGeometryMaterial.slice(area, index, z) : [{area, z}];
     if (raw && bands.length === 1 && bands[0].area === area) return [raw];
     return bands.flatMap(({area, z}) => area.flatMap(({outer, holes}) => {
       const loop = shapeLoop(outer);
-      if (!loop) return [];
-      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(Boolean).map(h => orient(h, false))];
+      if (!loop || (artwork && degenerateLoop(loop))) return [];
+      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(h => h && !(artwork && degenerateLoop(h))).map(h => orient(h, false))];
       return (artwork ? artworkFaces(rings) : [rings]).map(loops => ({loops, z0:z[0], z1:z[1]}));
     }));
   }

@@ -166,6 +166,45 @@ test("matched-length groups are tuned after routing", () => {
   const dq = WaffleLength.evaluate(b.d, b.defs).find(g => g.key === "group:DQ");
   assert.ok(dq.spread <= 1, "DQ spread " + dq.spread);
 });
+test("autorouter v2 forwards options.project to WaffleLength.groups in prioritise and postProcess", () => {
+  if (!globalThis.WaffleLength) return;
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["net-intent", "signals", "project-rules"]) { try { require(appFile(m + ".js")); } catch {} }
+  const d = A.sheet("pcb", "F2TuneV2");
+  d.id = "f2-v2-board";
+  d.outline = [[0, 0], [35, 0], [35, 25], [0, 25]];
+  const pinDef = {id: "pin1", name: "Pin1", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}]}};
+  d.items = [
+    {id: "p1", kind: "part", ref: "U1", def: "pin1", x: 3, y: 6, angle: 0, layer: "Top", pinNets: {"1": "BUS0"}},
+    {id: "p2", kind: "part", ref: "U2", def: "pin1", x: 18, y: 6, angle: 0, layer: "Top", pinNets: {"1": "BUS0"}},
+    {id: "p3", kind: "part", ref: "U3", def: "pin1", x: 3, y: 18, angle: 0, layer: "Top", pinNets: {"1": "BUS1"}},
+    {id: "p4", kind: "part", ref: "U4", def: "pin1", x: 28, y: 18, angle: 0, layer: "Top", pinNets: {"1": "BUS1"}}
+  ];
+  delete d.rules;
+  const rawProj = {format: "atrium", version: 1, id: "f2-v2-proj", name: "F2V2", documents: [d], library: [pinDef]};
+  WaffleRules.store(d, rawProj, {
+    version: 2, units: "mm",
+    netClasses: {DDR: ["BUS0", "BUS1"]},
+    list: [
+      {id: "clr", type: "clearance", name: "Clr", enabled: true, priority: 1, gap: .2, scope: {kind: "all"}, scope2: {kind: "all"}},
+      {id: "w", type: "width", name: "W", enabled: true, priority: 1, min: .15, preferred: .2, max: 1, scope: {kind: "all"}},
+      {id: "ml", type: "matchedLengths", name: "DDRMatch", enabled: true, priority: 1, tolerance: .25, scope: {kind: "netclass", value: "DDR"}}
+    ]
+  });
+  const project = JSON.parse(JSON.stringify(rawProj)), board = project.documents[0], defs = new Map(project.library.map(x => [x.id, x]));
+  const seenProjects = [];
+  const origGroups = WaffleLength.groups;
+  const origL = globalThis.WaffleLength;
+  globalThis.WaffleLength = {...origL, groups: (docArg, defsArg, optsArg) => { seenProjects.push(optsArg?.project); return origGroups(docArg, defsArg, optsArg); }};
+  try {
+    const plan = V2.routeBoard(board, defs, {project, layers: ["Top", "Bottom"], fanout: false});
+    assert.ok(seenProjects.length >= 2, "WaffleLength.groups called in both prioritise and postProcess");
+    assert.ok(seenProjects.every(p => p === project), "every WaffleLength.groups call receives options.project");
+    assert.ok(plan.report.tuning && plan.report.tuning.groups >= 1, "Format-2 matchedLengths rule discovered and tuned in postProcess: " + JSON.stringify(plan.report.tuning));
+  } finally {
+    globalThis.WaffleLength = origL;
+  }
+});
 test("routing core reports landed routes for live drawing", () => {
   const {p, b, defs} = sample();
   b.items = b.items.filter(i => i.kind !== "track" && i.kind !== "via");

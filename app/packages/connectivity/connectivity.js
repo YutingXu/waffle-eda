@@ -987,6 +987,54 @@ globalThis.WaffleConnectivity = (() => {
     }
     return out;
   }
+  // Touching/overlapping same-net poured regions on the same copper layer conduct as one island
+  // (e.g., holed pours split by slice/combine/subtract, or overlapping same-net pours).
+  // Calls visit(indices) for each connected component of >= 2 touching regions in a (layer, net)
+  // group that has at least two linked regions. O(N log N) sweep-and-prune over bounds.
+  function sameNetRegionComponents(copper,visit){
+    const P=globalThis.WafflePCBPours;
+    if(!P?.regionsTouch||!copper||copper.length<2)return;
+    const TOL=0.002,buckets=new Map();
+    for(let i=0;i<copper.length;i++){
+      const r=copper[i];
+      if(!r?.net||!r.layer||!Array.isArray(r.bounds)||r.data==null)continue;
+      const k=r.layer+"\u0000"+r.net;
+      let b=buckets.get(k);
+      if(!b)buckets.set(k,b={indices:[],linked:0});
+      b.indices.push(i);
+      if(r.links?.length)b.linked++;
+    }
+    let cache=null;
+    for(const {indices,linked} of buckets.values()){
+      if(indices.length<2||linked<2)continue;
+      const m=indices.length;
+      const ord=indices.slice().sort((a,b)=>copper[a].bounds[0]-copper[b].bounds[0]);
+      const uf=sets(m),active=[];
+      for(let i=0;i<m;i++){
+        const ri=copper[ord[i]],bi=ri.bounds;
+        let w=0;
+        for(let k=0;k<active.length;k++){
+          const j=active[k],rj=copper[ord[j]],bj=rj.bounds;
+          if(bj[2]+TOL<bi[0])continue;
+          active[w++]=j;
+          if(uf.root(i)===uf.root(j))continue;
+          if(bj[1]-TOL>bi[3]||bj[3]+TOL<bi[1])continue;
+          if(ri.polygon!=null&&ri.polygon===rj.polygon&&ri.source===undefined&&rj.source===undefined)continue;
+          if(P.regionsTouch(ri,rj,TOL,cache||=new Map()))uf.join(i,j);
+        }
+        active.length=w;
+        active.push(i);
+      }
+      const comps=new Map();
+      for(let i=0;i<m;i++){
+        const root=uf.root(i);
+        let g=comps.get(root);
+        if(!g)comps.set(root,g=[]);
+        g.push(ord[i]);
+      }
+      for(const g of comps.values())if(g.length>1)visit(g);
+    }
+  }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
   // (only the entities a region links are looked up: the last of the board's entities with that key, as a map of
   // every entity by key would give)
@@ -996,10 +1044,19 @@ globalThis.WaffleConnectivity = (() => {
     for(const list of keys)for(const k of list)byKey.set(k,null);
     if(!byKey.size)return;
     for(let n=0;n<entities.length;n++){const k=entities[n].key;if(byKey.has(k))byKey.set(k,n);}
-    for(const list of keys){
+    const rep=new Int32Array(copper.length).fill(-1);
+    for(let i=0;i<keys.length;i++){
       let first=null;
-      for(const k of list){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
+      for(const k of keys[i]){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
+      if(first!=null)rep[i]=first;
     }
+    sameNetRegionComponents(copper,group=>{
+      let first=-1;
+      for(const idx of group){
+        const n=rep[idx];if(n<0)continue;
+        if(first<0)first=n;else union.join(first,n);
+      }
+    });
   }
   // The whole pass (connectivity-live.js, lazy, answers local edits incrementally, equal to it).
   // o.airwires === false: the caller reads shorts only (DRC without the un-routed check); nets carry no
@@ -1102,5 +1159,5 @@ globalThis.WaffleConnectivity = (() => {
     return [...groups.values()];
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,islands,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,islands,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks,sameNetRegionComponents}};
 })();

@@ -363,6 +363,8 @@ globalThis.WaffleSchAuthor = (() => {
       if (sheet && m.rotation % 90) fail("rotation on a sheet is a multiple of 90 degrees.");
       poses.set(part, {x, y, ...(m.rotation != null ? {angle: round(((m.rotation % 360) + 360) % 360)} : {})});
     }
+    const {refusal} = A.locks.group(doc.items, {moves: new Set([...poses.keys()].map(part => part.id))});
+    if (refusal) A.refuse(refusal);
     globalThis.WafflePCBEdit.placeAll(doc, p, new Map([...poses].map(([part, pose]) => [part.id, pose])), defsOf(p));
     const moved = [...poses.keys()].map(part => ({id: part.id, at: [part.x, part.y], rotation: part.angle || 0}));
     return a.moves ? {document_id: doc.id, moved, ref: Object.fromEntries([...poses.keys()].map(part => [part.id, part.ref]))} :

@@ -555,10 +555,14 @@ globalThis.WaffleLibrary = (() => {
   const validated = new WeakMap();
   // Panel rows re-render often; defs are replaced, not mutated, when edited, so cache per object.
   function cachedValidate(def) {
-    let v = validated.get(def);
     const version = globalThis.WaffleJournal?.definitionVersion?.(def);
-    if (!v || v.version !== version || v.state !== def?.state) { v = {version, state: def?.state, result: validateDef(def)}; validated.set(def, v); }
-    return v.result;
+    if (version != null) {
+      const v = validated.get(def);
+      if (v && v.version === version && v.state === def?.state) return v.result;
+    }
+    const result = validateDef(def);
+    if (version != null) validated.set(def, {version, state: def?.state, result});
+    return result;
   }
   const LIFECYCLE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
   function validateDef(def, o = {}) {
@@ -1081,10 +1085,14 @@ globalThis.WaffleLibrary = (() => {
     if (a.replace_def_id) {
       const old = project.library.find(d => d.id === a.replace_def_id) || (() => { throw Error("The library has no definition " + a.replace_def_id + "."); })();
       def.id = old.id;
-      if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
+      if (old.symbol && !a.add_symbol) {
+        def.symbol = old.symbol;
+        if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing;
+        if (old.sourceSymbolShapes) def.sourceSymbolShapes = JSON.parse(JSON.stringify(old.sourceSymbolShapes)); else delete def.sourceSymbolShapes;
+      }
       if (!a.name) def.name = old.name;
-      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
-      for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
+      const keep = isMcp ? PRESERVED_DEF_FIELDS : [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"];
+      for (const k of keep) if (a[k] == null && old[k] != null && !((k === "package" || k === "height") && def[k] != null)) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
       globalThis.WafflePartBody?.cloneModels?.(old, def);
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
       globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
@@ -1574,9 +1582,11 @@ globalThis.WaffleLibrary = (() => {
   }
   const changedSource = () => Error("This library changed in another window. Review its current contents before saving.");
 
+  const PRESERVED_DEF_FIELDS = Object.freeze(["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", "related", "source", "rev", "generic", "package", "height", "sourceName", "footprintModels", "datasheet", "mpn", "manufacturer", "keywords", "componentKind", "excludeFromBOM", "inBOM", "catalogueId", "builtin", "libRef", "footprintName", "symbolSource", "footprintSource", "library", "libraryName"]);
+
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, leaveBody: (...change) => WaffleBoardEdit.leaveBody(...change), replaceDef, similar, search, facts, uniqueName,
     // The Library panel's dialogs (library-panel-ui.js) read these too.
-    r6, SOURCES, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
+    r6, SOURCES, PRESERVED_DEF_FIELDS, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
 })();

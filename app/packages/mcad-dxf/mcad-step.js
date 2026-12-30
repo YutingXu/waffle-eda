@@ -392,7 +392,14 @@ globalThis.WaffleMCADStep = (() => {
     if (P.length < 6) return null;
     const c = P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]);
     const r = P.map(p => Math.hypot(p[0] - c[0], p[1] - c[1])), m = r.reduce((s, v) => s + v, 0) / r.length;
-    return r.every(v => Math.abs(v - m) <= Math.max(0.02, m * 0.02)) ? {c, d: 2 * m} : null;
+    if (!(m > 0)) return null;
+    const tol = Math.max(0.02, m * 0.02), midTol = Math.min(tol, m * 0.05);
+    if (!r.every(v => Math.abs(v - m) <= tol)) return null;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      if (Math.abs(Math.hypot((a[0] + b[0]) / 2 - c[0], (a[1] + b[1]) / 2 - c[1]) - m) > midTol) return null;
+    }
+    return {c, d: 2 * m};
   }
 
   // ---------------------------------------------------------------- 3D view

@@ -308,6 +308,42 @@ async function proposals() {
     assert.match(r.suggestionRefused, /^Nothing moved: .* would be joined\.$/);
     assert.equal(JSON.stringify(s.p), before);
   });
+  await check("AI · draft deep-clones doc (never mutates live wires) and refuses locked parts", () => {
+    const s = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i)), before = JSON.stringify(s.sch.items);
+    const realPCBEdit = globalThis.WafflePCBEdit;
+    globalThis.WafflePCBEdit = {...realPCBEdit, placeAll(docCopy, ...rest) {
+      const w = docCopy.items.find(i => i.kind === "wire");
+      if (w) w.points[0][0] += 99; // simulates in-place wire.points mutation on copy
+      return realPCBEdit.placeAll(docCopy, ...rest);
+    }};
+    try {
+      const {ops} = AI.draft({componentId: "a", field: "y", value: 14 * G}, {project: s.p, selection: ["a"], documentId: s.sch.id});
+      assert.equal(JSON.stringify(s.sch.items), before, "live schematic wire.points must not mutate during draft()");
+      assert.ok(ops.some(op => op.path?.[0] === "points"), "proposal must include wire points diff");
+    } finally { globalThis.WafflePCBEdit = realPCBEdit; }
+
+    const lockedSheet = sheetOf(between.map(i => i.id === "a" ? {angle: 0, locked: true, ...i} : i)), lockedBefore = JSON.stringify(lockedSheet.sch.items);
+    for (const suggestion of [{componentId: "a", field: "y", value: 14 * G}, {componentId: "a", field: "value", value: "99k"}]) {
+      assert.throws(() => AI.draft(suggestion, {project: lockedSheet.p, selection: ["a"], documentId: lockedSheet.sch.id}),
+        err => err.code === "permission_denied" && /locked/i.test(err.message), "locked part must refuse " + suggestion.field);
+      assert.equal(JSON.stringify(lockedSheet.sch.items), lockedBefore);
+    }
+
+    // Union/group lock: unlocked part sharing unionId or groupId with a locked sibling refuses geometric edits, allows value edits.
+    for (const key of ["unionId", "groupId"]) {
+      const grpSheet = sheetOf(between.map(i => i.id === "a" ? {angle: 0, [key]: "u1", ...i} : i.id === "b" ? {locked: true, [key]: "u1", ...i} : i));
+      for (const suggestion of [{componentId: "a", field: "x", value: 5 * G}, {componentId: "a", field: "y", value: 14 * G}, {componentId: "a", field: "angle", value: 90}]) {
+        assert.throws(() => AI.draft(suggestion, {project: grpSheet.p, selection: ["a"], documentId: grpSheet.sch.id}),
+          err => err.code === "permission_denied" && /Grouped objects stay together/.test(err.message) && /B is locked/.test(err.message),
+          key + " must refuse geometric " + suggestion.field);
+      }
+      const valRes = AI.draft({componentId: "a", field: "value", value: "4.7k"}, {project: grpSheet.p, selection: ["a"], documentId: grpSheet.sch.id});
+      assert.equal(valRes.ops.length, 1, key + " allows non-geometric value edit");
+    }
+    const unrelatedLock = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i.id === "b" ? {locked: true, ...i} : i));
+    assert.ok(AI.draft({componentId: "a", field: "y", value: 14 * G}, {project: unrelatedLock.p, selection: ["a"], documentId: unrelatedLock.sch.id}).ops.length > 0,
+      "unrelated locked sibling does not block unlocked part");
+  });
   await check("AI · several parts are judged together", () => {
     const s = sheetOf([part("a", 10, 10), part("c", 10, 12), wire("w", [12, 10], [12, 12])]), before = nets(s);
     version1(s => ["a", "c"].map(id => change(s, id, "y", s.at(id).y + 2 * G)))(s);

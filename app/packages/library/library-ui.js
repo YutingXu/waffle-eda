@@ -1373,11 +1373,11 @@ globalThis.WaffleLibraryDockUI = (() => {
       const lib = P.libraries.find(l => l.id === def.libraryRef.library && (!def.libraryRef.groupRevision || l.kind === "group"));
       const source = lib ? api.sourceEntry(lib, def.libraryRef) : null;
       const key = lib?.kind === "group" ? lib.revisionKeys.get(def.libraryRef.id) : source;
-      const cache = P.statusCache ||= new WeakMap(), old = cache.get(def);
+      const cache = P.statusCache ||= new WeakMap(), old = version != null ? cache.get(def) : null;
       if (old && old.version === version && old.key === key && old.lib === lib && (lib || old.registry === P.libraries)) return old.result;
       const s = api.libraryStatus(def, P.libraries, project());
       const result = !s || s.pending || s.state === "current" ? null : s.missing ? {state: "missing", ref: def.libraryRef} : s;
-      cache.set(def, {version, lib, key, registry: P.libraries, result});
+      if (version != null) cache.set(def, {version, lib, key, registry: P.libraries, result});
       return result;
     }
 
@@ -1390,7 +1390,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const lifecycle = ROWS().lifecycleInfo(def).state;
       const errors = !def.stub && (def.footprint || def.symbol) ? api.cachedValidate(def).errors.length : 0;
       const prior = P.rows.get(def.id);
-      if (prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.lifecycle === lifecycle && prior.errors === errors && prior.depth === depth) {
+      if (version != null && prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.lifecycle === lifecycle && prior.errors === errors && prior.depth === depth) {
         markSelected(prior.node);
         return prior.node;
       }

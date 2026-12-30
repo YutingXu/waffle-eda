@@ -822,4 +822,88 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
   }
   console.log("stress quick-open (25.6k items + 62 docs): max sync search " + maxMs.toFixed(2) + " ms");
 }
+// Compaction with > BROAD library records must not corrupt preparedLibrary/wideLibrary bitsets.
+{
+  const cx = S.create(), freshCx = S.create();
+  const baseDef = WaffleParts.catalogue.find(p => p.id === "std-r");
+  const libDefs = [];
+  for (let n = 0; n < 4200; n++) {
+    const def = {...baseDef, id: "cmp-" + n, name: ["RC0603FR", "GRM188R7", "LM317", "STM32F4"][n % 4] + "-" + (1000 + n),
+      description: ["Resistor", "Capacitor", "Regulator", "Microcontroller"][n % 4]};
+    if (n % 5 === 0) def.symbol = null;
+    if (n % 7 === 0) def.footprint = null;
+    libDefs.push(def);
+  }
+  const cmpProj = {documents: [Waffle.sheet("schematic", "Sheet1")], library: libDefs};
+  const cmpDefs = new Map(libDefs.map(d => [d.id, d]));
+  // Add non-library records first so token IDs and record IDs shift when compacted.
+  for (let n = 0; n < 5000; n++) cx.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+  S.runNow(cx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  S.runNow(freshCx.sync(cmpProj, cmpDefs, {library: libDefs}));
+  // Removing all 5000 non-library records crosses dead > 2000 && dead > live -> triggers compact().
+  for (let n = 0; n < 5000; n++) cx.remove("tmp:" + n);
+  assert.ok(cx.stats().stale < 1000, "compaction ran after removing non-library records");
+  const usage = new Map([["lib:cmp-4199", 100]]);
+  const checkMatches = label => {
+    for (const view of [1, 2, 3]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || view === 3 || !!(r.libraryMask & view)};
+      for (const q of ["r", "rc", "g", "gr", "l", "s"]) {
+        const got = cx.search(q, opts), ref = freshCx.search(q, opts), exh = cx.search(q, {...opts, libraryView: 0});
+        assert.equal(got.total, ref.total, label + " total for " + q + "/" + view);
+        assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " hits for " + q + "/" + view);
+        assert.equal(got.total, exh.total, label + " exhaustive total for " + q + "/" + view);
+      }
+      if (view === 1 || view === 2) {
+        for (const q of ["res", "resistor", "cap", "capacitor", "reg"]) {
+          const rankOpts = {...opts, group: () => "Parts", usage: k => usage.get(k) || 0, recent: usage.keys(),
+            bonus: r => r.ln === q ? 35 : 0, libraryRanking: {group: "Parts", exact: q, usage}};
+          const got = cx.search(q, rankOpts), ref = freshCx.search(q, rankOpts);
+          assert.equal(got.total, ref.total, label + " wide total for " + q + "/" + view);
+          assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), label + " wide hits for " + q + "/" + view);
+        }
+      }
+    }
+  };
+  checkMatches("immediately after compact()");
+  S.runNow(cx.prepareLibrary());
+  S.runNow(cx.prepareWideLibrary());
+  checkMatches("after rebuilding preparedLibrary and wideLibrary post-compact()");
+
+  // Triggering compact() mid-yield of prepareWideLibrary() (both in the libraryPost scan loop
+  // and in the inner postings loop) and mid-yield of prepareLibrary() must abort cleanly without
+  // throwing or corrupting the rebuilt caches.
+  for (const stage of ["library", "wide-scan", "wide-posts"]) {
+    const mid = S.create();
+    for (let n = 0; n < 5000; n++) mid.put({key: "tmp:" + n, kind: "port", label: "ZTEMP_" + n, detail: "TempPort " + n});
+    S.runNow(mid.sync(cmpProj, cmpDefs, {library: libDefs}));
+    // Force a fresh build pass so the generators actually run and yield.
+    mid.remove("lib:cmp-0");
+    mid.put({key: "lib:cmp-0", kind: "library", def: libDefs[0], label: libDefs[0].name, detail: libDefs[0].description,
+      libraryMask: (libDefs[0].symbol ? 1 : 0) | (libDefs[0].footprint ? 2 : 0)});
+    const gen = stage === "library" ? mid.prepareLibrary(true) : mid.prepareWideLibrary();
+    let step = gen.next();
+    assert.equal(step.done, false, stage + " generator yielded");
+    if (stage === "wide-posts") {
+      // Advance past the libraryPost scan yields (id % 4096 === 4095) into the inner posts loop.
+      for (let k = 0; k < 4 && !step.done; k++) step = gen.next();
+      assert.equal(step.done, false, "wide-posts generator yielded inside inner loop");
+    }
+    // Now remove all 5000 temp records to trigger compact() while the generator is suspended.
+    for (let n = 0; n < 5000; n++) mid.remove("tmp:" + n);
+    assert.ok(mid.stats().stale < 1000, stage + " triggered compact() mid-yield");
+    // Resuming the stale generator must return immediately without throwing.
+    const next = gen.next();
+    assert.equal(next.done, true, stage + " stale generator aborted immediately after compact()");
+    S.runNow(mid.prepareLibrary());
+    S.runNow(mid.prepareWideLibrary());
+    for (const view of [1, 2]) {
+      const opts = {limit: 24, libraryView: view, kinds: new Set(["library"]),
+        filter: r => !r.def || !!(r.libraryMask & view)};
+      const got = mid.search("resistor", opts), ref = freshCx.search("resistor", opts);
+      assert.equal(got.total, ref.total, stage + " total after mid-yield compact()");
+      assert.deepEqual(got.map(h => [h.rec.key, h.score]), ref.map(h => [h.rec.key, h.score]), stage + " hits after mid-yield compact()");
+    }
+  }
+}
 console.log("PASS search-index");

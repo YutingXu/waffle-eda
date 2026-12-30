@@ -540,7 +540,7 @@ globalThis.WaffleJournal = (() => {
       this.host = host; this.P = host.pours || (() => null);
       this.recordCoppers = new WeakMap(); this.liveTables = new WeakMap(); this.tableValues = new WeakSet();
       this.wireShadow = new WeakMap(); this.wireEdits = new WeakMap(); this.wireSplices = new WeakMap(); this.outsideLeft = new WeakMap();
-      this.docVersions = new WeakMap(); this.definitionVersions = new WeakMap(); this.sheetCaches = new WeakMap();
+      this.docVersions = new WeakMap(); this.definitionVersions = new WeakMap(); this.sheetCaches = new WeakMap(); this.libSet = null;
       this.recordCursors = new WeakMap(); this.itemProjections = new WeakMap(); this.serialOf = new WeakMap();
       this.serials = this.editing = this.shadowGen = this.peerDepth = this.everyItems = this.everyOuter = 0;
       this.diskEpoch = this.jbase = this.floor = this.outer = this.libraryVersion = this.libBase = this.inPlaceBase = epochBase;
@@ -956,8 +956,11 @@ globalThis.WaffleJournal = (() => {
     }
     gap(libraryChanged = true) { this.sheetCaches = new WeakMap(); this.jbase = this.floor = this.jend() + 1;
       this.jlog = []; this.outer++; this.sheetTreeVersion++; this.parameterVersion++; if (libraryChanged) { this.libraryVersion++;
-        this.libLog = []; this.libBase = this.inPlaceBase = this.libraryVersion; } }
-    definitionVersion(def) { return this.definitionVersions.get(def) || 0; }
+        this.libLog = []; this.libBase = this.inPlaceBase = this.libraryVersion; this.definitionVersions = new WeakMap(); this.libSet = null; } }
+    definitionVersion(def) { if (!this.root || this.editing || this.dirty || this.scope) return null;
+      const lib = this.root.kids.get("library"); if (lib?.t !== "a") return null;
+      if (this.libSet?.node !== lib || this.libSet.ver !== this.libraryVersion) this.libSet = {node: lib, ver: this.libraryVersion, set: new Set(lib.refs)};
+      return this.libSet.set.has(def) ? (this.definitionVersions.get(def) ?? this.libBase) : null; }
     definitionIds(r) {
       const ids = [], add = (ref, vals) => { const id = ref?.id; if (id != null) ids.push(id);
         for (const v of vals) {
@@ -1003,9 +1006,10 @@ globalThis.WaffleJournal = (() => {
           if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") this.bumpDocument(d, "sourceFill");
         } else if (n.path === "library") {
           this.libraryVersion++; const ids = this.definitionIds(r);
-          if (r.t === "e") { this.definitionVersions.set(r.ref, this.definitionVersion(r.ref) + 1);
+          if (r.t === "e") { this.definitionVersions.set(r.ref, this.libraryVersion);
             const {before, after} = valuesOf(r), was = dir < 0 ? after : before; this.libLog.push({ids, def: r.ref, was: typeof was === "string" || isSnap(was) ? was : undefined}); }
-          else { this.libLog.push({ids}); this.inPlaceBase = this.libraryVersion; }
+          else { for (const op of (dir > 0 ? opsOf(r).inserted : opsOf(r).removed)) if (isObj(op[1])) this.definitionVersions.set(op[1], this.libraryVersion);
+            this.libLog.push({ids}); this.inPlaceBase = this.libraryVersion; }
           if (this.libLog.length > 8192) { const cut = this.libLog.length >> 1; this.libLog = this.libLog.slice(cut);
             this.libBase += cut; if (this.inPlaceBase < this.libBase) this.inPlaceBase = this.libBase; }
         } else this.projectVersion++;
@@ -1442,7 +1446,7 @@ globalThis.WaffleJournal = (() => {
     settleLater() { if (this.later) { this.later = false; this.sync(); } }
     pause(p) { if (this.later) { this.later = false; this.dirty = true; } if (p && (this.root?.ref === p || this.pending === p)) this.sync(p); this.activate(); }
     activate() { this.owed = this.later = false; this.only = null; }
-    clear(verifiedProject = null) { this.kept.root = this.root = this.scope = this.only = this.pending = null;
+    clear(verifiedProject = null) { this.kept.root = this.root = this.scope = this.only = this.pending = this.libSet = null;
       this.log = []; this.base = 0; this.dirty = this.settled = this.owed = this.later = this.open = this.uncompared = false;
       this.told = []; this.cleanFolder = verifiedProject; this.index = new Map(); }
     reset(verifiedProject) { for (const k in this.vs) this.vs[k] = 0; this.clear(verifiedProject); this.gap(); }

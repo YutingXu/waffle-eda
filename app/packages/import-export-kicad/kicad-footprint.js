@@ -105,17 +105,45 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
   // A point as written: an arc's middle settles where a reader fits the written ends back to it.
   const written = p => [+n(p[0]), +n(p[1])];
+  // A cubic Bezier path whose sampled points still match its 4 control points (under optional reflection/180-deg turn).
+  function bezierControls(o) {
+    const rel = o?.bezier?.controlPoints, ps = o?.points;
+    if (!Array.isArray(rel) || rel.length !== 4 || !Array.isArray(ps) || ps.length < 2 || !okPt(ps[0]) || !rel.every(okPt)) return null;
+    const p0 = ps[0], steps = ps.length - 1, tol = 5e-6;
+    const fits = (sx, sy) => {
+      const c = rel.map(q => [p0[0] + sx * (q[0] - rel[0][0]), p0[1] + sy * (q[1] - rel[0][1])]);
+      if (!c.every(okPt)) return null;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+        const x = w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0];
+        const y = w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1];
+        if (Math.abs(x - ps[i][0]) > tol || Math.abs(y - ps[i][1]) > tol) return null;
+      }
+      return c;
+    };
+    return fits(1, 1) || fits(-1, 1) || fits(-1, -1) || fits(1, -1);
+  }
   // A path that still follows its arc (model.js pathArc) is one KiCad arc through its start,
-  // middle and end. A full circle has no such record and keeps its chords. So does a sliver whose
-  // three points, at the file's precision, no longer give its radius to 0.02 %: its sagitta is then
-  // under 8 um and its chords lie within 2 um of it.
+  // middle and end. A full circle becomes a circle record; a degenerate or unrecoverable sliver keeps its chords.
   function arcThrough(o) {
     const g = A.pathArc(o);
     if (!g) return null;
+    const sweep = A.arcSweep(g);
+    if (Math.abs(sweep) >= 359.999) return null;
     const [a, b] = [o.points[0], o.points.at(-1)].map(written);
-    const m = KR.settledMid(a, A.arcPoint(g, g.start + A.arcSweep(g) / 2), b, written);
-    const twice = Math.abs((m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0])), side = (p, r) => Math.hypot(r[0] - p[0], r[1] - p[1]);
-    return twice > 0 && Math.abs(side(a, m) * side(m, b) * side(a, b) / (2 * twice) - g.r) <= g.r * 2e-4 ? "(start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ")" : null;
+    if (samePoint(a, b)) return null;
+    const idealMid = A.arcPoint(g, g.start + sweep / 2);
+    const m = KR.settledMid(a, idealMid, b, written, g);
+    const raw = globalThis.WaffleGeometry?.arcFrom3?.(a, m, b);
+    const fg = raw ? (A.fileArc ? A.fileArc(raw) : raw) : null;
+    if (!fg) return null;
+    const fgSweep = A.arcSweep(fg);
+    if (Math.sign(fgSweep) !== Math.sign(sweep) || Math.abs(fgSweep - sweep) >= 1 || Math.abs(fg.r - g.r) > g.r * 0.015) return null;
+    for (const t of [0.25, 0.5, 0.75]) {
+      const p0 = A.arcPoint(g, g.start + sweep * t), p1 = A.arcPoint(fg, fg.start + fgSweep * t);
+      if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.001) return null;
+    }
+    return "(start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ")";
   }
   // A KiCad outline closes itself: a last point on the first is written once (read back, it doubled).
   const ring = points => pts(points.length > 3 && samePoint(points[0], points.at(-1)) ? points.slice(0, -1) : points);
@@ -242,8 +270,10 @@ globalThis.WaffleKiCadFootprint = (() => {
   // KiCad from 6 on reads it; a bare word after (at) stops KiCad 8 and later loading the board.
   function text(file, o) {
     const place = at(o.at, o.angle, o.exact);
-    return "(" + o.head + " " + q(o.text) + " " + (o.upright === false ? place.slice(0, -1) + " unlocked)" : place) + " (layer " + q(o.layer) + ")" +
-      (o.hide ? " hide" : "") + " " + KR.effects({...o, hide: false}) + " " + file.id(o.key) + ")";
+    const body = "(" + o.head + " " + q(o.text) + " " + (o.upright === false ? place.slice(0, -1) + " unlocked)" : place) + " (layer " + q(o.layer) + (o.knockout ? " knockout" : "") + ")" +
+      (o.hide ? " hide" : "") + " " + KR.effects({...o, hide: false});
+    const k = o.shapeKey ? o.shapeKey(body) : o.key;
+    return body + " " + file.id(k) + ")";
   }
 
   // A zone: a pour, copper with a net, or (keepout) a rule area. KiCad reads an outline after the first as a hole.
@@ -287,23 +317,29 @@ globalThis.WaffleKiCadFootprint = (() => {
     return "(tracks " + on(blocks("track")) + ") (vias " + on(blocks("via")) + ") (pads " + on(blocks("smdPad") || blocks("throughPad")) + ") (copperpour " + on(blocks("copper")) + ") (footprints allowed)";
   }
 
-  // Stroke text and TrueType text in a named face stay editable KiCad text; barcode, framed and
-  // knockout text become filled polygons identical to the Gerber regions, as does every text asked for exactly.
+  // Stroke text and TrueType text in a named face stay editable KiCad text (including KiCad 7+ knockout text);
+  // barcode and framed text become filled polygons identical to the Gerber regions, as does every text asked for exactly.
   function lettering(file, o, parent, layer, key, exactText) {
     o = WafflePCBText.withLetters(o, file.doc);
     const textLayer = {layer: parent ? o.layer : o.layer || "Silk"};
-    const k = exactText ? {mode: "poly", ...WafflePCBText.toPrimitives(o, textLayer)} : WafflePCBText.kicad(o, textLayer);
+    const tryKnockout = !exactText && o.inverted === true && !o.frame && o.font !== "barcode";
+    const k = exactText ? {mode: "poly", ...WafflePCBText.toPrimitives(o, textLayer)}
+      : WafflePCBText.kicad(tryKnockout ? {...o, inverted: false} : o, textLayer);
     const stem = parent ? "fp_" : "gr_", locked = parent ? "" : lock(o);
+    const emit = (k2, body) => body + " " + file.id(parent && file.shapeKey ? file.shapeKey(body) : k2) + ")";
+    const tailNoId = (l, w, f, open) => file.library
+      ? KR.stroke(w, "solid") + (f ? " (fill " + f + ")" : "") + " " + onLayer(l, open)
+      : onLayer(l, open) + " (width " + n(w) + ")" + (f ? " (fill " + f + ")" : "");
     if (k.mode === "poly") {
       const out = [];
-      k.regions.forEach((r, i) => out.push("(" + stem + "poly" + locked + " " + pts(r) + " " + tail(file, layer, 0, "solid", key + "/poly/" + i) + ")"));
-      k.strokes.forEach((st, i) => { for (let j = 1; j < st.points.length; j++) out.push("(" + stem + "line" + locked + " (start " + point(st.points[j - 1]) + ") (end " + point(st.points[j]) + ") " + tail(file, layer, st.width, null, key + "/stroke/" + i + "/" + j) + ")"); });
+      k.regions.forEach((r, i) => out.push(emit(key + "/poly/" + i, "(" + stem + "poly" + locked + " " + pts(r) + " " + tailNoId(layer, 0, "solid"))));
+      k.strokes.forEach((st, i) => { for (let j = 1; j < st.points.length; j++) out.push(emit(key + "/stroke/" + i + "/" + j, "(" + stem + "line" + locked + " (start " + point(st.points[j - 1]) + ") (end " + point(st.points[j]) + ") " + tailNoId(layer, st.width, null))); });
       return out;
     }
     if (k.note) file.note(k.note);
     return [text(file, {head: parent ? "fp_text user" : "gr_text" + locked, text: o.text, at: [o.x, o.y], angle: (parent?.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0),
-      exact: parent ? undefined : file.precision?.angle(o), upright: parent ? o.upright : undefined, layer, key,
-      face: k.face, size: k.size, fontWidth: k.fontWidth, thickness: o.width > 0 ? o.width : Math.min(.15, k.size / 6), bold: o.bold, italic: k.italic,
+      exact: parent ? undefined : file.precision?.angle(o), upright: parent ? o.upright : undefined, layer, key, shapeKey: parent ? file.shapeKey : undefined,
+      knockout: tryKnockout, face: k.face, size: k.size, fontWidth: k.fontWidth, thickness: o.width > 0 ? o.width : Math.min(.15, k.size / 6), bold: o.bold, italic: k.italic,
       lineSpacing: o.lineSpacing > 0 ? o.lineSpacing * 3 / 5 : undefined, justify: k.justify})];
   }
 
@@ -331,41 +367,59 @@ globalThis.WaffleKiCadFootprint = (() => {
     if (isCu(layer) && o.net && file.netCopper) { file.netCopper(o, parent, layer, key); return []; }
     if (lettered) {
       if (!okPt([o.x, o.y])) { note("Text with invalid or out-of-range coordinates omitted."); return []; }
-      return o.text ? lettering(file, o, parent, layer, key, exactText) : [];
+      if (o.text) return lettering(file, o, parent, layer, key, exactText);
+      if (!parent && !exactText && o.text === "") {
+        return [text(file, {head: "gr_text" + locked, text: "", at: [o.x, o.y], angle: Number.isFinite(o.angle) ? o.angle : 0,
+          exact: file.precision?.angle(o), layer, key, size: inRange(o.size) && o.size > 0 ? o.size : 1.27, thickness: o.width > 0 ? o.width : .15, knockout: !!o.inverted})];
+      }
+      return [];
     }
+    const tailNoId = (l, w, f, open) => file.library
+      ? KR.stroke(w, "solid") + (f ? " (fill " + f + ")" : "") + " " + onLayer(l, open)
+      : onLayer(l, open) + " (width " + n(w) + ")" + (f ? " (fill " + f + ")" : "");
+    const emit = (head, w, f, k, open) => {
+      const body = head + " " + tailNoId(layer, w, f, open);
+      return body + " " + file.id(parent && file.shapeKey ? file.shapeKey(body) : k) + ")";
+    };
     // A filled outline is its area alone unless it is stroked too (resolved-geometry-curves.js artworkInk); a disk always is.
     const area = o.fill && o.kind !== "circle" && o.points?.length > 2;
     const width = area && !o.strokeOutline ? 0 : inRange(o.width) && o.width >= 0 ? o.width : /CrtYd$/.test(layer) ? .05 : .12, fill = o.fill ? "solid" : "none";
     if (o.kind === "circle") {
       if (!okPt([o.x, o.y]) || !(o.r > 0) || !inRange(o.x + o.r)) { note("Circles with invalid or out-of-range geometry omitted."); return []; }
-      return ["(" + stem + "circle" + locked + " (center " + point([o.x, o.y]) + ") (end " + point([o.x + o.r, o.y]) + ") " + tail(file, layer, width, fill, key) + ")"];
+      return [emit("(" + stem + "circle" + locked + " (center " + point([o.x, o.y]) + ") (end " + point([o.x + o.r, o.y]) + ")", width, fill, key)];
     }
     let ps = o.points || [];
     if (ps.length < 2) { note("Drawings of a kind KiCad has no record for were omitted: " + (o.kind || "unnamed") + ".", parent?.ref); return []; }
     if (!ps.every(okPt)) { note("Drawings with invalid or out-of-range coordinates omitted."); return []; }
     const open = opening(o, layer);
     if (isCu(layer) && Number.isFinite(o.pasteExpansion)) note("Solder paste openings over tracks and drawings were left out.", parent?.ref);
+    const fullArc = parent && !o.closed && !o.fill ? A.pathArc(o) : null;
+    if (fullArc && Math.abs(A.arcSweep(fullArc)) >= 359.999 && fullArc.r > 0 && okPt(fullArc.c) && inRange(fullArc.c[0] + fullArc.r)) {
+      return [emit("(fp_circle (center " + point(fullArc.c) + ") (end " + point([fullArc.c[0] + fullArc.r, fullArc.c[1]]) + ")", width, "none", key, open)];
+    }
     const through = !o.closed && !o.fill && arcThrough(o);
-    if (through) return ["(" + stem + "arc" + locked + " " + through + " " + tail(file, layer, width, null, key, open) + ")"];
+    if (through) return [emit("(" + stem + "arc" + locked + " " + through, width, null, key, open)];
+    const curve = !o.closed && !o.fill && bezierControls(o);
+    if (curve) return [emit("(" + stem + "curve" + locked + " " + pts(curve), width, null, key, open)];
     // An open path whose ends meet is written as a polygon, without its last point; a polygon keeps the
     // points it has (one read from KiCad with its first point repeated reads back the same).
     const loop = ps.length > 2 && samePoint(ps[0], ps.at(-1));
     const corners = library && rectangle(ps, o.closed || o.fill);
-    if (corners) return ["(" + stem + "rect (start " + point(corners) + ") (end " + point(corners.slice(2)) + ") " + tail(file, layer, width, fill, key, open) + ")"];
+    if (corners) return [emit("(" + stem + "rect (start " + point(corners) + ") (end " + point(corners.slice(2)) + ")", width, fill, key, open)];
     if (loop && !o.fill && !o.closed) ps = ps.slice(0, -1);
     const [outer, ...holes] = area ? regionRings(o) : [];
     if (holes.length) {
       // KiCad's polygon has no holes of its own: they join its outline by a cut, and a stroke would follow the cut.
-      return ["(" + stem + "poly" + locked + " " + pts(fracture([outer, ...holes])) + " " + tail(file, layer, 0, fill, key) + ")",
-        ...(width > 0 ? ["(" + stem + "poly" + locked + " " + ring(outer) + " " + tail(file, layer, width, "none", key + "/outline") + ")"] : [])];
+      return [emit("(" + stem + "poly" + locked + " " + pts(fracture([outer, ...holes])), 0, fill, key),
+        ...(width > 0 ? [emit("(" + stem + "poly" + locked + " " + ring(outer), width, "none", key + "/outline")] : [])];
     }
-    if ((o.fill || o.closed || loop) && ps.length >= 3) return ["(" + stem + "poly" + locked + " " + pts(ps) + " " + tail(file, layer, width, fill, key, open) + ")"];
+    if ((o.fill || o.closed || loop) && ps.length >= 3) return [emit("(" + stem + "poly" + locked + " " + pts(ps), width, fill, key, open)];
     const lines = [];
     for (let i = 1; i < ps.length; i++) {
       // A line that starts where it ends is a dot KiCad plots; inside a path it adds nothing.
       if (ps.length > 2 && samePoint(ps[i - 1], ps[i])) continue;
       // The first line is the object's own record (its UUID, when read from KiCad); the rest derive theirs.
-      lines.push("(" + stem + "line" + locked + " (start " + point(ps[i - 1]) + ") (end " + point(ps[i]) + ") " + tail(file, layer, width, null, lines.length ? key + "/line/" + i : key, open) + ")");
+      lines.push(emit("(" + stem + "line" + locked + " (start " + point(ps[i - 1]) + ") (end " + point(ps[i]) + ")", width, null, lines.length ? key + "/line/" + i : key, open));
     }
     return lines;
   }
@@ -428,6 +482,29 @@ globalThis.WaffleKiCadFootprint = (() => {
   // A land as KiCad writes it within pad o, turned `turn` past its own angle: {shape, size, extra, offset}, or null.
   // The land engine names the shape (pcb-appearance.js padShape): a round pad with unequal sides is a capsule, which is
   // KiCad's oval. What has no KiCad pad (an ellipse, an octagon, a land at an angle to its pad) is written as its outline.
+  // An interior point of a (possibly concave) polygon with maximal inscribed circle radius, so a custom pad
+  // anchor never sits outside its copper polygon in an empty cavity.
+  function interiorAnchor(poly, least) {
+    const tris = A.triangulateRing?.(poly);
+    if (!tris?.length) return null;
+    let bestAt = null, bestR = 0;
+    for (const [p0, p1, p2] of tris) {
+      if (!p0 || !p1 || !p2) continue;
+      const l0 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), l1 = Math.hypot(p0[0] - p2[0], p0[1] - p2[1]), l2 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const perim = l0 + l1 + l2;
+      if (!(perim > 1e-9)) continue;
+      const area2 = Math.abs((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]));
+      const inR = area2 / perim;
+      if (inR > bestR) {
+        bestR = inR;
+        bestAt = [(l0 * p0[0] + l1 * p1[0] + l2 * p2[0]) / perim, (l0 * p0[1] + l1 * p1[1] + l2 * p2[1]) / perim];
+      }
+    }
+    if (!bestAt || !(bestR > 1e-5)) return null;
+    const atPt = written(bestAt), shifted = poly.map(q => [q[0] - atPt[0], q[1] - atPt[1]]);
+    const size = Math.max(0.002, Math.min(least, Math.floor(bestR * 1.8 * 1e6) / 1e6));
+    return A.landWithin(true, size, size, shifted) ? {at: atPt, shifted, size} : null;
+  }
   function landRecord(file, land, o, turn, d) {
     const L = WaffleResolvedLand, even = Math.abs(land.w - land.h) < 1e-6, kind = L.shape(land.shape, land.w, even ? land.w : land.h, true);
     if (!kind) { file.note("Unsupported pad shape " + String(land.shape).toLowerCase() + " omitted."); return null; }
@@ -444,11 +521,16 @@ globalThis.WaffleKiCadFootprint = (() => {
     const native = custom && !land.sourceAnchor ? KR.parametricPad(outline) : null;
     if (native) return {...native, offset};
     // The copper is exactly the outline, around the source's own anchor while that still lies within it
-    // (import-kicad.js sourceAnchor, model.js landWithin), else around a small one.
+    // (import-kicad.js sourceAnchor, model.js landWithin), else around a small interior anchor.
     const a = custom ? land.sourceAnchor : null, round = a?.shape !== "rect", kept = a && inRange(a.w) && inRange(a.h) && Math.min(a.w, a.h) >= Math.max(d, 1e-6) && (round || !spin) && A.landWithin(round, a.w, a.h, outline);
     const least = Math.max(d, custom ? .01 : Math.min(land.w, land.h) * .25);
-    return {shape: "custom", size: kept ? [a.w, a.h] : [least, least], offset,
-      extra: " (options (clearance outline) (anchor " + (kept && !round ? "rect" : "circle") + ")) (primitives (gr_poly " + pts(outline) + " (width 0) (fill yes)))"};
+    let finalOutline = outline, anchorSize = kept ? [a.w, a.h] : [least, least], shift = null;
+    if (!kept && !(d > 0) && !A.landWithin(true, least, least, outline)) {
+      const inside = interiorAnchor(outline, least);
+      if (inside) { finalOutline = inside.shifted; anchorSize = [inside.size, inside.size]; shift = inside.at; }
+    }
+    return {shape: "custom", size: anchorSize, offset, ...(shift ? {shift} : {}),
+      extra: " (options (clearance outline) (anchor " + (kept && !round ? "rect" : "circle") + ")) (primitives (gr_poly " + pts(finalOutline) + " (width 0) (fill yes)))"};
   }
   // The records of the layers behind the front one: KiCad's front, inner and back lands, or one for each layer.
   function padstack(lands) {
@@ -494,23 +576,45 @@ globalThis.WaffleKiCadFootprint = (() => {
     const opens = side => o.tent?.[side === "F." ? "top" : "bottom"] !== true && !maskClosed && !file.covered?.(given, parent, side === "F." ? "Top" : "Bottom");
     const apertures = !film && !(d > 0) && surf && !noPaste && Array.isArray(o.pasteApertures)
       ? o.pasteApertures.filter(a => a && okPt([a.x, a.y]) && inRange(a.w) && inRange(a.h) && a.w > 0 && a.h > 0) : [];
-    const {lands, faces, named, kept, keepEnd} = padLands(file, o, parent, padIndex), records = lands.map(land => landRecord(file, land, o, turn, d)), openings = [];
+    const {lands, faces, named, kept, keepEnd} = padLands(file, o, parent, padIndex), openings = [];
+    const holeMax = Math.max(hole[0], hole[1]), holeMin = Math.min(hole[0], hole[1]);
+    const fitsHole = ld => ld.holeOnly || Math.max(ld.w, ld.h) <= holeMax + 1e-6 && Math.min(ld.w, ld.h) <= holeMin + 1e-6;
+    const bareHole = npth && !o.plotLand && !named && fitsHole(o) && (!WafflePCBAppearance.hasPadRows(o) || lands.every(fitsHole));
+    const records = bareHole ? [{shape: slot ? "oval" : "circle", size: slot ? hole : [w, h], extra: "", offset: ""}] : lands.map(land => landRecord(file, land, o, turn, d));
     if (!records.every(Boolean)) return [];
-    const layers = film ? [l] : d > 0 ? named || ["*.Cu"] : surf && !noPaste && !apertures.length ? [l, surf + "Paste"] : [l];
+    const maskOnlyNpth = bareHole && !given.holeOnly;
+    const layers = film ? [l] : maskOnlyNpth ? [] : d > 0 ? named || ["*.Cu"] : surf && !noPaste && !apertures.length ? [l, surf + "Paste"] : [l];
     if (!film) for (const side of d > 0 ? ["F.", "B."] : surf ? [surf] : []) if (opens(side)) {
       const front = side === "F.", land = faces[front ? 0 : 1];
-      if (!(d > 0) || landKey(land) === landKey(front ? lands[0] : lands.at(-1))) { layers.push(side + "Mask"); continue; }
+      if (!(d > 0) || bareHole || landKey(land) === landKey(front ? lands[0] : lands.at(-1))) { layers.push(side + "Mask"); continue; }
       // KiCad opens the mask around the land it is given: a side with another one has its opening beside the pad.
       const M = WaffleMaskOpenings, open = M.expandPad(M.padLand(o, front ? "Top" : "Bottom"), Number.isFinite(o.maskExpansion) ? o.maskExpansion : boardMask);
-      if (open) openings.push([side + "Mask", [p[0] + open.x - o.x, p[1] + open.y - o.y], landRecord(file, {...open, roundrectRadiusRatio: open.r / open.min}, o, turn, 0)]);
+      if (open) {
+        const rec = landRecord(file, {...open, roundrectRadiusRatio: open.min > 0 ? open.r / open.min : 0}, o, turn, 0);
+        if (rec) openings.push([side + "Mask", [p[0] + open.x - o.x, p[1] + open.y - o.y], rec]);
+      }
     }
     if (layers.at(-2) === "F.Mask" && layers.at(-1) === "B.Mask") layers.splice(-2, 2, "*.Mask");
-    const [{shape, size, extra, offset}] = records, turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
+    if (maskOnlyNpth && !layers.length) layers.push("*.Cu");
+    const [{shape, size, extra, offset, shift}] = records, turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
+    const padAt = shift ? (() => { const rot = A.rotate(shift, Number.isFinite(o.angle) ? o.angle + turn : turn); return [p[0] + rot[0], p[1] + rot[1]]; })() : p;
     const drill = d > 0 ? " (drill " + (slot ? "oval " + point(hole) : n(d)) + offset + ")" : "";
-    const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn && o.angle === source.angle ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
-      (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
-      (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
-      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unusedLands(kept, keepEnd) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
+    const maskOnlyMargin = bareHole && !layers.includes("*.Cu");
+    const maskMargin = film || maskClosed || (maskOnlyMargin && o.maskExpansion === 0 && (file.library || Math.abs(file.film?.mask || 0) < 1e-9))
+      ? "" : maskOnlyMargin && inRange(o.maskExpansion) && Math.abs(o.maskExpansion) > 1e-9
+        ? " (solder_mask_margin " + n(o.maskExpansion) + ")"
+        : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin");
+    const pasteMargin = film || d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin");
+    const libUnused = !kept && file.library && o.removeUnusedLayers ? " (remove_unused_layers)" + (o.keepEndLayers ? " (keep_end_layers)" : "") +
+      (o.zoneLayerConnections?.length ? " (zone_layer_connections " + o.zoneLayerConnections.map(q).join(" ") + ")" : "") : "";
+    const padExtras = (file.library && inRange(o.clearance) ? " (clearance " + n(o.clearance) + ")" : "") +
+      (o.thermalBridgeWidth > 0 && inRange(o.thermalBridgeWidth) ? " (thermal_bridge_width " + n(o.thermalBridgeWidth) + ")" : "") +
+      (o.thermalGap > 0 && inRange(o.thermalGap) ? " (thermal_gap " + n(o.thermalGap) + ")" : "") +
+      (Number.isFinite(o.thermalBridgeAngle) && inRange(o.thermalBridgeAngle) ? " (thermal_bridge_angle " + n(o.thermalBridgeAngle) + ")" : "") +
+      (o.dieLength > 0 && inRange(o.dieLength) ? " (die_length " + n(o.dieLength) + ")" : "");
+    const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(padAt, turned + turn, source && !turn && !shift && o.angle === source.angle ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
+      (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") + maskMargin + pasteMargin +
+      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + padExtras + (unusedLands(kept, keepEnd) || libUnused) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
     for (const [film, place, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(place, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];
