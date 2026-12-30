@@ -624,7 +624,7 @@ globalThis.WaffleAssemblySource = (() => {
       // Another load was asked for meanwhile. It is waited for: one more, for the older product of this ask, would take its children away.
       if (ctx.loadChain !== chain) return askWorker(ctx, work, input, {signal, progress});
       // Worker was lost: reload children once (and re-hydrate STEP models/enclosures if previously loaded), then retry once.
-      const product = input.product || ctx.lastProduct;
+      const product = ctx.lastProduct;
       await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
       checkAlive();
       if (ctx.modelHydrations.size && work !== "assembly.wanted" && work !== "assembly.files" && !ctx.recoveringModels) {

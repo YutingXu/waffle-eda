@@ -523,6 +523,10 @@ require("../support/async-suite.cjs")(async () => {
     const latest = reader.load(J.given(newer), {fresh: true});
     await Promise.all([asked, latest]);
     assert.equal((await reader.ask("assembly.report", {product: J.given(newer)})).missing.length, 0, "every board of the newer product is read");
+    // Lost with the newer product loaded: a question about the older one reads the newer one's boards again.
+    pool.loseLoad = 1;
+    await reader.ask("assembly.quantities", {product: J.given(older), build: 1});
+    assert.equal((await reader.ask("assembly.report", {product: J.given(newer)})).missing.length, 0, "the boards of the newer product are read again");
 
     // Persistent loss (fails again after reload): rejects with code "worker-lost".
     pool.loseLoad = 2;
