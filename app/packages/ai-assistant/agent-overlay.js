@@ -945,8 +945,14 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
+  /** The documents that the change on the canvas is on. */
+  function changed() {
+    const {proposal, enabledOpIds: on} = state().preview || {};
+    return [...new Set((proposal?.ops || []).filter((op, i) => op.target === "item" && (!on || on.has(i))).map(op => op.document))];
+  }
+
   return Object.freeze({
-    attach, detach, setInspectionHalo, clearInspectionHalo, point, stay, marked,
+    attach, detach, changed, setInspectionHalo, clearInspectionHalo, point, stay, marked,
     setProposalPreview, focusProposal, goToProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });

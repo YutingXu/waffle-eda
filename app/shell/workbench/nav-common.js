@@ -307,6 +307,11 @@ globalThis.WaffleNavCommon = (() => {
       document.body.append(toastNode);
     }
     toastNode.textContent = text; toastNode.dataset.kind = kind; toastNode.hidden = false;
+    // Over a composer it would hide what is typed, so there it stands above it.
+    toastNode.style.insetBlockEnd = "";
+    const own = toastNode.getBoundingClientRect(), under = [...document.querySelectorAll(".ui-composer")].map(n => n.getBoundingClientRect())
+      .find(r => r.width && r.left < own.right && own.left < r.right && r.top < own.bottom && own.top < r.bottom);
+    if (under) toastNode.style.insetBlockEnd = innerHeight - under.top + 8 + "px";
     toastNode.classList.add("is-shown");
     toastTimer?.cancel();
     const expire = () => { toastNode.classList.remove("is-shown"); toastNode.hidden = true; toastTimer = null; };

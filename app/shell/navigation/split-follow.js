@@ -391,7 +391,9 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- split-counterpart
   function counterpart() {
-    const d = host.doc(), id = counterpartFor(host.project(), host.defs(), d.id, host.selection());
+    // With nothing selected, a suggested change on the canvas says which one: a document that it is on.
+    const d = host.doc(), chosen = host.selection(), changed = !chosen.length && G.WaffleAgentOverlay?.changed().find(id => paired(d.kind, host.docById(id)?.kind));
+    const id = changed || counterpartFor(host.project(), host.defs(), d.id, chosen);
     if (!id) {host.info("This project has no " + (d.kind === "pcb" ? "schematic" : "board layout") + " to split with."); return false;}
     const ps = panes();
     if (ps.length < 2) {
