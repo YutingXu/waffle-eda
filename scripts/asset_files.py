@@ -10,6 +10,7 @@ APP_TOOLKIT_SOURCES = {
     'shell/ui/commit-graph.js',
     'shell/ui/components.css',
     'shell/ui/controls.css',
+    'shell/ui/conversation.css',
     'shell/ui/dialog.js',
     'shell/ui/gallery.css',
     'shell/ui/gallery.js',

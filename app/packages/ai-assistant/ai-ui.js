@@ -1,14 +1,14 @@
 "use strict";
-// Agent Workbench (WaffleAskUI): dockable, floatable, OS tear-off WaffleToolSurface with
-// Cursor-style [EDA | Agent] mode toggle, persistent per-project threads + >=720px 2-column
-// tear-off layout, @part/@net/@sheet/@finding/@datasheet & #query completion, Canvas Region
-// Snip, interactive sandboxed HTML artifacts, live inspection halo, local CLI agents via
-// native --mcp-stdio, and inline Tracing-Paper Ghost Proposal preview with floating bar.
+// Agent Workbench (WaffleAskUI): a dockable, floatable, tear-off WaffleToolSurface that reads like a page. One header
+// row (the thread, the agent workspace, a new thread, More), the conversation, and one composer that holds what is
+// attached, the trust mode, the agent and Ask. A wide view adds the list of threads. Persistent per-project threads,
+// @ and # completion, canvas region snips, sandboxed artifacts, the live inspection halo, local CLI agents over native
+// --mcp-stdio and the canvas preview of a suggested change. agent-view.js sets the text; this file owns the session.
 globalThis.WaffleAskUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const Overlay = G.WaffleAgentOverlay, Bridge = G.WaffleAgentBridge;
   const NDJSON = G.WaffleNDJSONStream, Adapters = G.WaffleCLIAdapters;
-  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, AccessUI = G.WaffleAgentAccessUI;
+  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView;
   const host = () => G.WaffleNavHost;
   const isMirrorWindow = () => G.WaffleProjectWindowClient?.isMirror?.() === true;
   const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
@@ -21,7 +21,6 @@ globalThis.WaffleAskUI = (() => {
     if (!G.WaffleButter) throw Object.assign(Error("AI provider bridge is not active."), {code: "unsupported_command"});
     return (await G.WaffleButter.run(id, args, {mode: "read"})).result;
   };
-  const smBtn = (label, run, opts = {}) => K.button(label, {variant: "quiet", size: "sm", run, ...opts});
   const findingBounds = at => [at[0] - 1, at[1] - 1, at[0] + 1, at[1] + 1];
   const TOOLS = [["query", "Design queries"], ["inspect_component", "Selected components"], ["run_erc", "ERC findings"],
     ["run_drc", "DRC findings"], ["evaluate_calculation", "Selected calculations"], ["compare_revisions", "Revision comparison"],
@@ -37,27 +36,30 @@ globalThis.WaffleAskUI = (() => {
     invalid_provider_result: {title: "The provider's reply could not be used.", text: "", tone: "danger", action: null},
     invalid_arguments: {title: "The question could not be sent.", text: "", tone: "danger", action: null},
     unsupported_command: {title: "This provider is unavailable here.", text: "", tone: "danger", action: null},
-    auth_required: {title: "Sign-in required.", text: "Sign in with this CLI in your terminal, then try again.", tone: "warning", action: "retry"},
+    auth_required: {title: agent => agent + " is signed out.", text: "Sign in from your terminal, then ask again.", tone: "warning", action: "retry"},
     rate_limited: {title: "Rate limit reached.", text: "Wait a moment and try again.", tone: "warning", action: "retry"},
-    timeout: {title: "Timed out.", text: "The local CLI stopped after reaching its time limit.", tone: "danger", action: "retry"},
-    binary_drift: {title: "Pinned binary changed.", text: "Re-confirm this CLI in Access before running it again.", tone: "warning", action: "access"},
-    provider_failed: {title: "The provider did not answer.", text: "", tone: "danger", action: "retry"}
+    timeout: {title: "Timed out.", text: "The agent reached its time limit and was stopped.", tone: "danger", action: "retry"},
+    binary_drift: {title: agent => agent + " has changed on disk.", text: "Connect it again in Access before you use it.", tone: "warning", action: "access"},
+    provider_failed: {title: agent => agent + " did not answer.", text: "", tone: "danger", action: "retry"}
   };
 
   let handle = null, surfaceCtx = null, ui = null, tab = "ask", trust = "review", followAgent = false, workspaceMode = "eda";
   let writeConfirmed = false, confirmingWrite = false, savedEdaLayout = null, state = null, serial = 0, loadedScopeKey = null, loadSeq = 0;
   let bridgeSession = null, offBridge = null, offAgentEvents = null, offHost = [];
   let mentionMenu = null, mentionItems = [], mentionIndex = 0, mentionAnchor = null, streamTimer = 0, saveTimer = 0;
-  let threads = [], activeThreadId = null;
+  let threads = [], activeThreadId = null, providerId = null;
   const turns = [], attachments = [], activeLocalTurns = new Map();
-  // Preserve live inline artifact DOM wrappers across re-renders so clicking [data-probe-ref]
-  // or streaming text never resets interactive chart/slider state.
-  const artifactNodeCache = new WeakMap();
+  // The trust modes and what each lets an agent do, in the words of the menu and of Access.
+  const TRUST = [["read", "Read", "Looks at the design and never changes it.", "Read: looks, never changes"],
+    ["review", "Review", "Suggests changes. You apply them.", "Review: suggests, you apply"],
+    ["write", "Write", "Applies each answer's changes by itself, as one Undo step.", "Write: applies by itself"]];
+  const agentName = label => String(label || "The agent").replace(/ \(Local\)$/, "");
   const currentScopeKey = () => Store.scopeKey(host());
   const isOpen = () => !!(handle && handle.isOpen());
   const isWorking = () => turns.some(t => t.status === "working");
   const writeLockMessage = () => Bridge.writeLockReason(host()?.project?.(), host())?.message || null;
-  const accessCtx = () => ({hasButter, state, tools: TOOLS, maxSelection: MAX_SELECTION, adapters: Adapters, applyCmd, host, refresh, credential, getState: () => state, render});
+  const accessCtx = () => ({hasButter, state, tools: TOOLS, maxSelection: MAX_SELECTION, adapters: Adapters, applyCmd, host, refresh, credential, getState: () => state, render,
+    trust, trustModes: TRUST, setTrustMode});
 
   function syncAppBarButton() {
     const btn = G.document?.getElementById("agent-open");
@@ -74,9 +76,9 @@ globalThis.WaffleAskUI = (() => {
     if (next !== "read" && next !== "review" && next !== "write") return;
     if (next === "write") {
       const reason = writeLockMessage();
-      if (reason) { host()?.info?.(reason); ui?.trustSeg?.select?.(trust); return; }
+      if (reason) { host()?.info?.(reason); render(); return; }
       if (!writeConfirmed) {
-        if (confirmingWrite) { ui?.trustSeg?.select?.(trust); return; }
+        if (confirmingWrite) { render(); return; }
         confirmingWrite = true;
         const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false});
         try {
@@ -89,7 +91,7 @@ globalThis.WaffleAskUI = (() => {
             ]
           });
           if (await d.done !== "Enable Write" || (owner && !owner()) || writeLockMessage()) {
-            ui?.trustSeg?.select?.(trust);
+            render();
             return;
           }
           writeConfirmed = true;
@@ -99,7 +101,6 @@ globalThis.WaffleAskUI = (() => {
       }
     }
     trust = next;
-    ui?.trustSeg?.select?.(trust);
     scheduleSaveThread();
     render();
   }
@@ -160,7 +161,7 @@ globalThis.WaffleAskUI = (() => {
     turns.splice(0, turns.length, ...(thr.turns || []));
     attachments.length = 0;
     Overlay.clearAll();
-    if (ui?.input) ui.input.value = thr.draftText || "";
+    setDraft(thr.draftText || "");
     invalidateStaleProposals();
     render();
   }
@@ -229,34 +230,30 @@ globalThis.WaffleAskUI = (() => {
     else renderThreadList();
   }
 
+  const threadTitle = thr => (thr?.id === activeThreadId && turns.length ? Store.deriveTitle(turns) : thr?.title) || "New thread";
+  function threadEntries() {
+    return [...threads.map(thr => ({label: threadTitle(thr), radio: true, checked: thr.id === activeThreadId, run: () => void selectThread(thr.id)})),
+      "-", {label: "New thread", icon: "plus", run: () => void newThread()}];
+  }
+
   function renderThreadList() {
-    if (!ui?.threadList || !ui?.threadSelect) return;
+    if (!ui?.threadList) return;
     const d = surfaceCtx?.doc?.() || G.document;
     // Let K.list manage selection (no `run` on K.row) so inner Delete icon buttons never nest inside a <button>.
     const rows = threads.map(thr => {
-      const count = thr.id === activeThreadId ? turns.length : (thr.turns?.length || 0);
-      const delBtn = K.iconButton("close", "Delete thread", {size: "sm", doc: d, run: e => { e.stopPropagation(); void removeThread(thr.id); }});
+      const empty = thr.id === activeThreadId ? !turns.length : !thr.turns?.length;
+      const delBtn = K.iconButton("delete", "Delete thread", {size: "sm", doc: d, run: e => { e.stopPropagation(); void removeThread(thr.id); }});
       const r = K.row({
-        title: thr.title || "New thread",
-        detail: count + (count === 1 ? " turn" : " turns"),
-        selected: thr.id === activeThreadId,
-        actions: threads.length > 1 ? [delBtn] : [],
-        doc: d, role: "option"
+        title: threadTitle(thr), detail: empty ? "Empty" : G.WaffleNavCommon.when(thr.updatedAt),
+        selected: thr.id === activeThreadId, actions: threads.length > 1 ? [delBtn] : [], doc: d, role: "option"
       });
       r.dataset.threadId = thr.id;
       return r;
     });
     ui.threadList.replaceChildren(K.list(rows, {
-      label: "Agent threads", doc: d,
+      label: "Threads", doc: d,
       onSelect: row => { if (row?.dataset?.threadId) void selectThread(row.dataset.threadId); }
     }));
-    ui.threadSelect.replaceChildren(...threads.map(thr => {
-      const opt = d.createElement("option");
-      opt.value = thr.id; opt.textContent = thr.title || "New thread";
-      return opt;
-    }));
-    if (activeThreadId) ui.threadSelect.value = activeThreadId;
-    ui.threadSelect.hidden = threads.length < 2;
   }
 
   // ------------------------------------------------------------------ bridge & overlay coupling
@@ -372,7 +369,7 @@ globalThis.WaffleAskUI = (() => {
     } catch { return {state: "unavailable"}; } // silent: probe
   }
 
-  const chosen = () => state?.providers.find(p => p.id === ui?.providerSelect?.value) ?? state?.providers[0];
+  const chosen = () => state?.providers.find(p => p.id === providerId) ?? state?.providers[0];
 
   function blocker() {
     if (isMirrorWindow()) return {code: "mirror"};
@@ -389,51 +386,55 @@ globalThis.WaffleAskUI = (() => {
     return null;
   }
 
+  // What keeps the composer shut, said beside it with the one action that opens it.
   function stateNotice() {
-    const b = blocker();
-    if (!b || b.code === "loading" || b.code === "none") return null;
-    const firstDetected = () => {
-      for (const [id, p] of state?.detected?.entries() || []) {
-        const a = Adapters?.get?.(id);
-        if (a) return {adapter: a, path: p};
-      }
-      return null;
+    const b = blocker(), specs = {
+      mirror: () => ({tone: "info", title: "Secondary project window.", text: "Agents run in the main project window, so that only one window changes the design."}),
+      approval: () => ({tone: "warning", title: "Approval required.", text: state.pending.map(e => e.name).join(", ") + " asks to act as an AI provider.", actions: [K.button("Review…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]}),
+      "opted-out": () => ({tone: "info", title: "Not shared with AI.", text: "This project has not allowed AI requests.", actions: [K.button("Allow…", {size: "sm", run: () => setTab("access")})]}),
+      keychain: () => ({tone: "warning", title: "Keychain unavailable.", text: "The system keychain did not answer for " + chosen().label + ".", actions: [K.button("Try again", {size: "sm", run: () => refresh(true)})]}),
+      key: () => ({tone: "info", title: "Key needed.", text: chosen().label + " needs an API key in the system keychain.", actions: [K.button("Add key…", {size: "sm", run: () => AccessUI.configure(accessCtx(), chosen().id)})]})
     };
-    const specs = {
-      mirror: () => ({tone: "info", title: "Secondary project window.", text: "Live agent sessions and edits run in the main project window so only one authoritative writer controls the design."}),
-      approval: () => ({tone: "warning", title: "Approval required.", text: state.pending.map(e => e.name).join(", ") + " asks to act as an AI provider.", actions: [smBtn("Review…", () => G.WaffleExtensions?.openManager?.())]}),
-      "opted-out": () => ({tone: "info", title: "Not shared with AI.", text: "This project has not allowed AI requests.", actions: [smBtn("Allow…", () => setTab("access"))]}),
-      keychain: () => ({tone: "warning", title: "Keychain unavailable.", text: "The system keychain did not answer for " + chosen().label + ".", actions: [smBtn("Try again", () => refresh(true))]}),
-      key: () => ({tone: "info", title: "Key needed.", text: chosen().label + " needs an API key in the system keychain.", actions: [smBtn("Add key…", () => AccessUI.configure(accessCtx(), chosen().id))]}),
-      "butter-off": () => ({
-        tone: "info", title: "AI provider bridge inactive.",
-        text: state?.desktopAgent
-          ? "Pin a local CLI in Access, enable AI providers in Preferences, or connect via Project › AI integration…"
-          : "Enable AI providers in Preferences or connect a local MCP client via Project › AI integration…",
-        actions: state?.desktopAgent
-          ? [smBtn("Access", () => setTab("access")), smBtn("AI integration…", () => host()?.act?.("mcp"))]
-          : [smBtn("AI integration…", () => host()?.act?.("mcp"))]
-      })
-    };
-    if (b.code === "local-detected") {
-      const hit = firstDetected(), actions = [];
-      if (hit) actions.push(smBtn("Pin " + hit.adapter.label + "…", () => AccessUI.pinLocalCli(host, refresh, hit.adapter, hit.path), {variant: "primary"}));
-      actions.push(smBtn("Access", () => setTab("access")));
-      return K.notice({tone: "info", title: "Local CLI detected.",
-        text: (hit ? hit.adapter.label + " was found at " + hit.path + ". " : "") + "Confirm and pin a local CLI binary to connect it directly to the live editor.",
-        actions});
-    }
-    return specs[b.code] ? K.notice(specs[b.code]()) : null;
+    if (needsAgent(b?.code) && turns.length) return K.notice({tone: "info", title: "No agent is connected.", actions: [K.button("Choose an agent", {size: "sm", run: () => setTab("access")})]});
+    return b && specs[b.code] ? K.notice(specs[b.code]()) : null;
+  }
+
+  // Nothing to ask yet: the page says what an agent is here for and how to connect one. The composer waits.
+  const needsAgent = code => code === "none" || code === "butter-off" || code === "local-detected";
+  function connectPage(code) {
+    if (code === "none") return K.empty({title: "No AI provider",
+      text: "Providers come from extensions. Install one, then allow it for this project.",
+      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]});
+    const hit = code === "local-detected" ? [...state.detected.entries()].map(([id, path]) => ({adapter: Adapters.get(id), path})).find(x => x.adapter) : null;
+    if (hit) return View.page({title: "Connect " + hit.adapter.label,
+      text: "It is on this computer. Connected, it can read the open design, answer questions about it and suggest changes that you review.",
+      actions: [K.button("Connect " + hit.adapter.label + "…", {variant: "primary", run: () => AccessUI.pinLocalCli(host, refresh, hit.adapter, hit.path)}),
+        K.button("Other agents", {variant: "quiet", run: () => setTab("access")})],
+      hint: "Found at " + hit.path});
+    return View.page({title: "Connect an agent",
+      text: state?.desktopAgent
+        ? "An agent reads the open design, answers questions about it and suggests changes that you review. Waffle works with Claude Code, Codex and other agents that you install on this computer."
+        : "An agent reads the open design, answers questions about it and suggests changes that you review. Local agents run in the desktop app; here, connect one over MCP.",
+      actions: [...(state?.desktopAgent ? [K.button("Choose an agent", {variant: "primary", run: () => setTab("access")})] : []),
+        K.button("AI integration…", {variant: state?.desktopAgent ? "quiet" : "primary", run: () => host()?.act?.("mcp")})],
+      hint: "AI providers from extensions are turned on in Preferences."});
   }
 
   // ------------------------------------------------------------------ workspace [EDA | Agent] mode
+  function syncWorkspaceButton() {
+    const on = workspaceMode === "agent", b = ui?.modeBtn;
+    if (!b) return;
+    b.setAttribute("aria-pressed", String(on));
+    b.title = on ? "Back to the editor workspace" : "Agent workspace";
+    b.setAttribute("aria-label", "Agent workspace");
+  }
   async function setWorkspaceMode(next) {
     if (next !== "eda" && next !== "agent") return;
     const h = host(), focusMoved = h.watchFocus(), dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
     h.afterWait(focusMoved, () => applyWorkspaceMode(next, dock));
   }
   function applyWorkspaceMode(next, dock) {
-    if (next === workspaceMode) { ui?.modeSeg?.select?.(workspaceMode); return; }
+    if (next === workspaceMode) { syncWorkspaceButton(); return; }
     const hState = isOpen() ? handle.hostState?.() : null;
     const keepDetached = hState?.host === "window" || hState?.host === "float";
     if (next === "agent") {
@@ -451,10 +452,36 @@ globalThis.WaffleAskUI = (() => {
       else dock.applyBuiltin?.("default");
       if (isOpen() && !keepDetached) handle.dock?.("right");
     }
-    ui?.modeSeg?.select?.(workspaceMode);
+    syncWorkspaceButton();
   }
 
   // ------------------------------------------------------------------ context chips, Region Snip & @/# completion
+  // The draft from code: the field, its height and Ask follow it as they follow typing.
+  function setDraft(text) {
+    if (!ui?.input) return;
+    ui.input.value = text;
+    syncComposer();
+  }
+  function startMention(mark) {
+    const input = ui?.input;
+    if (!input || input.disabled) return;
+    const at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
+    const add = (before && !/\s$/.test(before) ? " " : "") + mark;
+    input.focus();
+    setDraft(before + add + input.value.slice(at));
+    input.setSelectionRange(at + add.length, at + add.length);
+    updateMentionMenu();
+  }
+  function attachEntries() {
+    const n = Math.min(host()?.selection?.()?.length ?? 0, MAX_SELECTION);
+    return [
+      {label: n ? "Attach selection (" + n + ")" : "Attach selection", icon: "select", enabled: n > 0, run: attachSelection},
+      "-",
+      {label: "Mention a part, net or sheet", icon: "chip", run: () => startMention("@")},
+      {label: "Add a design query", icon: "search", run: () => startMention("#")}
+    ];
+  }
+
   function addAttachment(item) {
     if (!item?.token) return;
     const duplicate = item.itemId
@@ -539,16 +566,11 @@ globalThis.WaffleAskUI = (() => {
   function renderChips() {
     if (!ui?.chipsBar) return;
     const targetDoc = surfaceCtx?.doc?.();
-    ui.chipsBar.replaceChildren(...attachments.map(att => K.chip(att.label, {
+    ui.chipsBar.replaceChildren(...attachments.map(att => K.chip(att.kind === "query" ? att.label : att.label.replace(/^@/, ""), {
       ...(att.thumb ? {thumb: att.thumb} : {icon: att.icon || "chip"}),
       title: att.finding?.text || att.summary || att.token, doc: targetDoc,
       onOpen: () => focusAttachment(att), onRemove: () => removeAttachment(att)
     })));
-    const selCount = host()?.selection?.()?.length ?? 0;
-    if (ui.selBtn) {
-      ui.selBtn.textContent = selCount ? "+ Sel (" + Math.min(selCount, MAX_SELECTION) + ")" : "+ Sel";
-      ui.selBtn.disabled = !selCount;
-    }
   }
 
   function closeMentionMenu() {
@@ -568,9 +590,11 @@ globalThis.WaffleAskUI = (() => {
     const hashHit = !atHit ? /(?:^|\s)#([^\s]{0,60})$/.exec(prefix) : null;
     if (!atHit && !hashHit) { closeMentionMenu(); return; }
     const h = host();
-    const list = atHit
+    const found = atHit
       ? Bridge.mentionCandidates(atHit[1], {project: h?.project?.(), doc: h?.doc?.(), findings: activeFindings()})
       : Bridge.queryCandidates(hashHit[1], {project: h?.project?.(), doc: h?.doc?.()});
+    // Problems of one kind share a token, and a token is attached once.
+    const list = found.filter((x, i) => x.kind !== "finding" || found.findIndex(y => y.token === x.token) === i);
     if (!list.length) { closeMentionMenu(); return; }
     const tokenLen = (atHit ? atHit[1] : hashHit[1]).length;
     mentionItems = list;
@@ -585,20 +609,11 @@ globalThis.WaffleAskUI = (() => {
       mentionMenu.setAttribute("aria-label", atHit ? "Design mentions" : "Design queries");
       G.WaffleLayer.attach(mentionMenu, ui.input, {leave: closeMentionMenu});
     }
-    mentionMenu.replaceChildren(...list.map((item, idx) => {
-      const opt = K.el("button", "ui-select-option", null, d);
-      opt.type = "button";
-      opt.id = "agent-mention-opt-" + idx;
-      opt.setAttribute("role", "option");
-      opt.setAttribute("aria-selected", String(idx === mentionIndex));
-      opt.append(K.el("span", "ui-row-title", item.token, d), K.el("span", "ui-row-detail", item.detail || item.kind, d));
-      opt.addEventListener("mousedown", e => { e.preventDefault(); applyMention(item); });
-      return opt;
-    }));
-    const rect = ui.input.getBoundingClientRect();
-    mentionMenu.style.minInlineSize = Math.max(180, Math.round(rect.width)) + "px";
-    const menuH = Math.min(192, mentionMenu.offsetHeight || 160);
-    G.WaffleLayer.at(mentionMenu, Math.round(rect.left), Math.max(8, Math.round(rect.top - menuH - 4)));
+    View.mentionRows(mentionMenu, list, mentionIndex, {doc: d, onPick: applyMention});
+    // It stands on the composer and is as wide, so it never covers what is typed or attached.
+    const rect = ui.composer.getBoundingClientRect();
+    mentionMenu.style.inlineSize = Math.round(rect.width) + "px";
+    G.WaffleLayer.at(mentionMenu, Math.round(rect.left), Math.max(8, Math.round(rect.top - mentionMenu.offsetHeight - 4)));
     ui.input.setAttribute("aria-expanded", "true");
     ui.input.setAttribute("aria-activedescendant", "agent-mention-opt-" + mentionIndex);
   }
@@ -606,7 +621,7 @@ globalThis.WaffleAskUI = (() => {
   function applyMention(item) {
     if (!ui?.input || !mentionAnchor || !item) return;
     const val = ui.input.value;
-    ui.input.value = val.slice(0, mentionAnchor.start) + item.token + " " + val.slice(mentionAnchor.end);
+    setDraft(val.slice(0, mentionAnchor.start) + item.token + " " + val.slice(mentionAnchor.end));
     const cursor = mentionAnchor.start + item.token.length + 1;
     ui.input.setSelectionRange(cursor, cursor);
     addAttachment({...item, label: item.token});
@@ -617,16 +632,10 @@ globalThis.WaffleAskUI = (() => {
 
   // ------------------------------------------------------------------ Ask view, cached artifacts & inline proposals
   function contextLine() {
-    const h = host(), doc = h?.doc?.(), selection = h?.selection?.() || [], pick = chosen();
-    const parts = ["Shares " + (doc?.name || "active document")];
-    if (selection.length) parts.push(selection.length > MAX_SELECTION ? MAX_SELECTION + " of " + selection.length + " selected" : selection.length + " selected");
-    if (attachments.length) parts.push(attachments.length + (attachments.length === 1 ? " chip" : " chips"));
-    if (pick?.kind === "local") parts.push("live MCP · " + trust);
-    else {
-      const tools = state?.policy?.tools?.length ?? 0;
-      parts.push(tools ? tools + (tools === 1 ? " read tool" : " read tools") : "no read tools");
-    }
-    return parts.join(" · ");
+    const doc = host()?.doc?.(), selection = host()?.selection?.() || [], parts = [doc?.name || "the open document"];
+    if (selection.length) parts.push(selection.length > MAX_SELECTION ? MAX_SELECTION + " of " + selection.length + " selected objects" : View.plural(selection.length, "selected object"));
+    if (attachments.length) parts.push(View.plural(attachments.length, "attachment"));
+    return "Shares " + View.listed(parts);
   }
 
   function syncActiveProposalPreview(focusedTurn = null, focusedIndex = null) {
@@ -638,8 +647,7 @@ globalThis.WaffleAskUI = (() => {
     Overlay.setProposalPreview(active.result.proposal, active.enabledOps, {
       focusedIndex, tone: "accent",
       bar: {
-        summary: active.result.proposal.summary || "",
-        onCompare: () => reviewProposal(active),
+        summary: View.describe(active.result.proposal, host()?.project?.()).title,
         onApply: () => applyInlineProposal(active),
         onDismiss: () => { active.ghostHidden = true; render(); }
       }
@@ -654,125 +662,147 @@ globalThis.WaffleAskUI = (() => {
     for (const turn of turns) {
       if (turn.proposal === "pending" && turn.proposalBaseRevision != null && turn.proposalBaseRevision !== rev) {
         turn.proposal = "stale";
-        turn.proposalError = "The design changed after this suggestion. Ask again for a fresh one.";
+        turn.proposalError = "The design changed after this suggestion.";
         changed = true;
       }
     }
     if (changed) { syncActiveProposalPreview(); render(); }
   }
 
+  function firstPage() {
+    const h = host(), doc = h?.doc?.(), problems = activeFindings(doc).length, selection = h?.selection?.() || [];
+    return View.page({
+      title: doc?.name || "This design", text: View.facts(doc, problems),
+      prompts: blocker() ? [] : View.starters({doc, selection, problems}),
+      onPrompt: q => { setDraft(q); ui.input.focus(); ui.input.setSelectionRange(q.length, q.length); }
+    });
+  }
+
+  // The conversation, kept in place: a turn whose state is the same keeps its nodes, so a figure is never reloaded.
   function renderAsk() {
-    const b = blocker();
-    if (b?.code === "loading") return [K.statusLine("Checking providers…", {busy: true})];
-    if (b?.code === "none") return [K.empty({title: "No AI provider",
-      text: "Providers come from extensions. Install one, then allow it for this project.",
-      actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]})];
-    if (!turns.length) return [K.empty({
-      text: "Ask about " + (host()?.doc?.()?.name || "this design") + ". Type @ for parts, nets, sheets, datasheets or findings, # for design queries, or snip a region on the canvas."})];
-    const transcript = K.el("div", "ui-transcript intel-transcript");
-    transcript.setAttribute("role", "log");
-    transcript.setAttribute("aria-live", "polite");
-    for (const turn of turns) transcript.append(...renderTurn(turn));
-    return [transcript];
+    const code = blocker()?.code, page = ui.ask;
+    if (code === "loading") { View.reconcile(page, [{key: "loading", sig: "", build: () => K.statusLine("Checking providers…", {busy: true})}]); return; }
+    if (needsAgent(code) && !turns.length) { View.reconcile(page, [{key: "connect", sig: code, build: () => connectPage(code)}]); return; }
+    if (!turns.length) {
+      const h = host(), sig = [h?.doc?.()?.id, h?.doc?.()?.name, (h?.selection?.() || []).join(), code, activeFindings().length].join("|");
+      View.reconcile(page, [{key: "first", sig, build: firstPage}]);
+      return;
+    }
+    View.reconcile(page, [{key: "log", sig: "", build: () => {
+      const log = K.el("div", "ui-transcript intel-transcript");
+      log.setAttribute("role", "log");
+      log.setAttribute("aria-live", "polite");
+      return log;
+    }}]);
+    const log = page.firstChild;
+    View.reconcile(log, turns.map(turn => ({key: turn, sig: "", build: () => K.el("section", "ui-exchange")})));
+    turns.forEach((turn, i) => View.reconcile(log.children[i], turnParts(turn)));
   }
 
-  function renderToolSteps(turn) {
-    const reads = turn.reads ?? [];
-    if (!reads.length) return [];
-    const stepItems = reads.map(r => ({
-      title: toolName(r.tool),
-      state: r.state || "done",
-      result: r.summary ?? (r.rows != null ? (r.rows + (r.rows === 1 ? " row" : " rows")) : ""),
-      detail: r.detail ?? ("tool: " + r.tool + (r.rows != null ? "\nrows: " + r.rows : "") + (r.fields?.length ? "\nfields: " + r.fields.join(", ") : ""))
-    }));
-    return [K.turn("tool", K.steps(stepItems, {doc: surfaceCtx?.doc?.()}), {label: "Tool"})];
+  const sourceName = c => {
+    const t = targetOf(c), doc = t?.documentId && host()?.project?.()?.documents.find(d => d.id === t.documentId);
+    const item = doc?.items.find(row => row.id === (t.ownerId ?? t.id));
+    return {name: item?.ref ?? item?.name ?? item?.text ?? c.evidence?.row?.ref ?? c.label ?? c.ticket, doc: doc?.name ?? toolName(c.evidence?.tool)};
+  };
+
+  function turnParts(turn) {
+    const parts = [], project = host()?.project?.(), working = turn.status === "working", citations = turn.result?.citations ?? [];
+    const add = (key, sig, build) => parts.push({key, sig: String(sig), build});
+    add("question", "", () => {
+      const q = K.turn("user", turn.prompt);
+      if (turn.prompt.length > 180) q.dataset.long = "";
+      return q;
+    });
+    if (turn.reads?.some(r => r.state !== "running")) add("activity", turn.reads.map(r => r.state).join() + turn.status, was => {
+      const names = citations.filter(c => c.evidence?.tool === "inspect_component").map(c => sourceName(c).name);
+      const box = View.activity({...turn, providerLabel: agentName(turn.providerLabel)}, {project, names});
+      if (was?.querySelector("details")?.open) box.open = true;
+      return K.turn("tool", box, {label: "What it looked at"});
+    });
+    const text = working ? turn.streamText : turn.status === "answered" ? turn.result?.text : "";
+    if (text) add("answer", turn.status + text.length, () => answerTurn(turn, text, citations));
+    for (const art of turn.artifacts || []) add("figure " + art.id, "", () => figure(art));
+    if (turn.status === "answered") answerParts(turn, citations, add);
+    else if (!working) add("failure", turn.code, () => failureNotice(turn));
+    else {
+      const now = View.running(turn.reads, project) || (turn.streamText ? "Writing…" : "Asking " + agentName(turn.providerLabel) + "…");
+      add("progress", now + followAgent, () => progressLine(turn, now));
+    }
+    return parts;
   }
 
-  function appendArtifacts(container, turn) {
-    const list = turn.artifacts;
-    if (!Array.isArray(list) || !list.length) return;
-    const h = host(), d = surfaceCtx?.doc?.() || G.document;
-    const guard = h ? G.WaffleProjectSession.capture(h, {document: false}) : null;
-    let map = artifactNodeCache.get(turn);
-    if (!map) { map = new Map(); artifactNodeCache.set(turn, map); }
-    for (const art of list) {
-      const cached = map.get(art.id);
-      if (cached && cached.ownerDocument === d) { container.append(cached); continue; }
-      try {
-        const node = Artifact.renderInline(art, {doc: d, guard});
-        map.set(art.id, node);
-        container.append(node);
-      } catch (err) {
-        container.append(K.notice({tone: "warning", title: "Visual skipped.", text: err.message, doc: d}));
-      }
-    }
+  function progressLine(turn, text) {
+    const line = K.statusLine(text, {busy: true});
+    line.classList.add("agent-progress");
+    if (turn.kind === "local") line.append(K.iconButton("locate", "Follow on canvas", {size: "sm", pressed: followAgent, run: toggleFollow}));
+    return line;
   }
 
-  function renderTurn(turn) {
-    const out = [];
-    const question = K.turn("user", turn.prompt);
-    question.append(K.el("span", "ui-turn-role intel-turn-context", "Shared: " + turn.context));
-    out.push(question);
-    out.push(...renderToolSteps(turn));
-    if (turn.status === "working") {
-      if (turn.streamText || turn.artifacts?.length) {
-        const liveAnswer = K.turn("assistant", K.el("p", "intel-answer", (turn.streamText || "").slice(0, MAX_ANSWER)), {label: turn.providerLabel});
-        appendArtifacts(liveAnswer, turn);
-        out.push(liveAnswer);
-      }
-      const stop = smBtn("Stop", () => stopTurn(turn));
-      stop.prepend(K.icon("stop"));
-      const line = K.statusLine("Asking " + turn.providerLabel + "…", {busy: true});
-      line.append(stop);
-      out.push(line);
-      return out;
-    }
-    if (turn.status !== "answered") {
-      const info = FAILURES[turn.code] ?? FAILURES.provider_failed;
-      const actions = [];
-      if (turn.code === "auth_required" && turn.loginCmd) {
-        actions.push(smBtn("Copy login command", () => AccessUI.copyText(host, turn.loginCmd, "Copied: " + turn.loginCmd)));
-      }
-      if (info.action === "retry") actions.push(smBtn("Ask again", () => { ui.input.value = turn.prompt; send(); }));
-      else if (info.action === "access") actions.push(smBtn("Access", () => setTab("access")));
-      out.push(K.notice({tone: info.tone, title: info.title, text: turn.errorDetail || info.text, actions}));
-      return out;
-    }
-    const r = turn.result, citations = r.citations ?? [];
-    const cite = (c, n) => K.cite(n, {label: "Source " + n + ": " + (c.label ?? c.evidence?.tool), run: () => probeCitation(targetOf(c), c)});
-    const body = K.el("p", "intel-answer");
-    const tickets = new Map(citations.map((c, i) => [c.ticket, i]));
+  function answerTurn(turn, text, citations) {
+    const at = new Map(citations.map((c, i) => [c.ticket, i])), body = K.el("div", "intel-answer ui-prose");
     let placed = false;
-    for (const piece of (r.text || "").split(/(\[t\d+\.\d+\])/)) {
-      const hit = /^\[(t\d+\.\d+)\]$/.exec(piece), at = hit && tickets.get(hit[1]);
-      if (at != null) { body.append(cite(citations[at], at + 1)); placed = true; }
-      else if (piece) body.append(piece.replace(/\[t\d+\.\d+\]/g, ""));
+    body.append(...View.prose(text.slice(0, MAX_ANSWER), {live: turn.status === "working", cite: ticket => {
+      const i = at.get(ticket);
+      if (i == null) return null;
+      placed = true;
+      return citeMark(citations[i], i + 1);
+    }}));
+    if (!placed && citations.length) (body.lastElementChild || body).append(...citations.map((c, i) => citeMark(c, i + 1)));
+    return K.turn("assistant", body, {label: agentName(turn.providerLabel)});
+  }
+  const citeMark = (c, n) => K.cite(n, {label: "Source " + n + ": " + sourceName(c).name, run: () => probeCitation(targetOf(c), c)});
+
+  function figure(art) {
+    const h = host(), d = surfaceCtx?.doc?.() || G.document;
+    try {
+      return Artifact.renderInline(art, {doc: d, guard: h ? G.WaffleProjectSession.capture(h, {document: false}) : null});
+    } catch (err) {
+      return K.notice({tone: "warning", title: "Visual skipped.", text: err.message, doc: d});
     }
-    if (!placed) citations.forEach((c, i) => body.append(" ", cite(citations[i], i + 1)));
-    const answer = K.turn("assistant", body, {label: turn.providerLabel});
-    appendArtifacts(answer, turn);
-    out.push(answer);
-    const notes = [];
+  }
+
+  function answerParts(turn, citations, add) {
+    const r = turn.result, notes = [];
+    if (citations.length) add("sources", citations.length, () => sourceLine(citations));
     if ((r.text || "").length >= MAX_ANSWER) notes.push("Answer shortened at 4,000 characters.");
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
-    if (notes.length) answer.append(K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (citations.length) {
-      const rows = citations.map((c, i) => {
-        const t = targetOf(c), doc = t?.documentId && host()?.project?.()?.documents.find(d => d.id === t.documentId);
-        const item = doc?.items.find(row => row.id === (t.ownerId ?? t.id)), kind = item?.kind ?? c.evidence?.row?.kind;
-        const row = K.row({title: item?.ref ?? item?.name ?? item?.text ?? c.evidence?.row?.ref ?? c.label ?? c.ticket,
-          detail: [kind && kind[0].toUpperCase() + kind.slice(1), doc?.name ?? toolName(c.evidence?.tool)].filter(Boolean).join(" · "),
-          meta: K.count(i + 1), run: t ? () => probeCitation(t, c) : undefined});
-        if (!t) { row.dataset.state = "broken"; row.title = "This source has no location in the design."; }
-        return row;
-      });
-      answer.append(K.section("Sources", {quiet: true}, K.list(rows, {role: "list", label: "Sources"})));
-    }
-    if (r.proposal) answer.append(proposalBlock(turn));
-    if (r.suggestionRefused) answer.append(K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
-    return out;
+    if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
+    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError], () => proposalBlock(turn));
+    if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
+
+  // The sources as footnotes, on one line: each number with the name it stands for.
+  function sourceLine(citations) {
+    const list = K.el("ol", "ui-sources"), docs = new Set();
+    list.setAttribute("aria-label", "Sources");
+    citations.forEach((c, i) => {
+      const t = targetOf(c), {name, doc} = sourceName(c), li = K.el("li"), b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-source"));
+      docs.add(doc);
+      b.type = "button";
+      b.title = t ? name + ", " + doc : "This source has no location in the design.";
+      b.disabled = !t;
+      b.append(K.el("span", "ui-source-n", String(i + 1)), name);
+      b.addEventListener("click", () => probeCitation(t, c));
+      li.append(b);
+      list.append(li);
+    });
+    if (docs.size === 1) list.append(K.el("li", null, [...docs][0]));
+    return list;
+  }
+
+  function failureNotice(turn) {
+    const info = FAILURES[turn.code] ?? FAILURES.provider_failed, actions = [];
+    if (turn.code === "auth_required" && turn.loginCmd) {
+      actions.push(K.button("Copy sign-in command", {size: "sm", run: () => AccessUI.copyText(host, turn.loginCmd, "Copied: " + turn.loginCmd)}));
+    }
+    if (info.action === "retry") actions.push(K.button("Ask again", {size: "sm", variant: actions.length ? "quiet" : "secondary", run: () => askAgain(turn)}));
+    else if (info.action === "access") actions.push(K.button("Access", {size: "sm", run: () => setTab("access")}));
+    const text = K.el("span", null, info.text), detail = turn.errorDetail && turn.errorDetail !== info.text ? K.el("span", "ui-notice-code", turn.errorDetail) : null;
+    if (detail) text.append(detail);
+    return K.notice({tone: info.tone, title: typeof info.title === "function" ? info.title(agentName(turn.providerLabel)) : info.title, text, actions});
+  }
+  function askAgain(turn) { setDraft(turn.prompt); void send(); }
 
   function probeCitation(t, citation) {
     if (!t) return;
@@ -789,63 +819,63 @@ globalThis.WaffleAskUI = (() => {
     return c.url ? {url: c.url} : null;
   };
 
+  // What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
+  // folds into its receipt.
   function proposalBlock(turn) {
-    const proposal = turn.result.proposal, slot = K.el("div", "intel-proposal-state");
-    const ops = proposal.ops || [];
+    const proposal = turn.result.proposal, ops = proposal.ops || [], pending = turn.proposal === "pending";
+    const about = View.describe(proposal, host()?.project?.()), rows = changeRows(turn, about, pending, () => sync());
     if (!turn.enabledOps) turn.enabledOps = new Set(ops.map((_, i) => i));
-    const isWholeOnly = !!proposal.editor_source || ops.some(op => op.op !== "set" || op.path?.[0] === "points");
-    const opList = K.el("div", "agent-proposal-ops");
-    opList.setAttribute("role", "list");
-    const proj = host()?.project?.();
-    ops.forEach((op, index) => {
-      const doc = proj?.documents?.find(d => d.id === op.document);
-      const item = doc?.items?.find(i => i.id === op.id);
-      const label = (item?.ref || op.value?.ref || op.id || "Object") + " · " + (op.path?.join(".") || op.op);
-      const row = K.el("div", "agent-proposal-op");
-      row.setAttribute("role", "listitem");
-      const cb = K.checkbox(label, {checked: turn.enabledOps.has(index), disabled: turn.proposal !== "pending" || isWholeOnly,
-        onChange: on => {
-          if (on) turn.enabledOps.add(index); else turn.enabledOps.delete(index);
-          syncActiveProposalPreview(turn, index);
-          updateApplyLabel();
-        }});
-      const diffNode = op.op === "add" ? K.badge("Added", "success")
-        : op.op === "remove" ? K.badge("Removed", "danger")
-        : U.opDiff(op);
-      row.append(cb, diffNode);
-      const focusOp = () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, index); };
-      const blurOp = () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, null); };
-      row.addEventListener("pointerenter", focusOp);
-      row.addEventListener("pointerleave", blurOp);
-      row.addEventListener("focusin", focusOp);
-      row.addEventListener("focusout", blurOp);
-      opList.append(row);
-    });
-    const ghostBtn = K.iconButton("locate", turn.ghostHidden ? "Show canvas preview" : "Hide canvas preview", {
-      size: "sm", pressed: !turn.ghostHidden && turn.proposal === "pending",
-      run: () => { turn.ghostHidden = !turn.ghostHidden; syncActiveProposalPreview(); render(); }
-    });
-    const reviewBtn = smBtn("Review…", () => reviewProposal(turn));
-    const applyBtn = smBtn("Apply " + turn.enabledOps.size, () => applyInlineProposal(turn), {variant: "primary"});
-    const updateApplyLabel = () => {
-      applyBtn.textContent = turn.enabledOps.size === 1 ? "Apply 1" : "Apply " + turn.enabledOps.size;
-      applyBtn.disabled = !turn.enabledOps.size || !!turn.applying;
-    };
-    updateApplyLabel();
-    const headActions = turn.proposal === "pending" ? [ghostBtn, reviewBtn] : [];
-    const footActions = K.el("div", "agent-proposal-actions");
-    if (turn.proposal === "pending") {
-      footActions.append(applyBtn);
-      slot.append(K.statusLine("Not applied yet."), footActions);
-    } else if (turn.proposal === "stale") {
-      slot.append(K.notice({tone: "warning", title: "Out of date.",
-        text: turn.proposalError ?? "The design or permission changed after this suggestion. Ask again for a fresh one."}));
-    } else if (turn.proposal === "applied") {
-      U.receipt(slot, {count: turn.applied, revision: turn.appliedRevision}, () => { turn.proposal = "undone"; scheduleSaveThread(); render(); });
-    } else if (turn.proposal === "undone") {
-      slot.append(K.notice({text: "Undone."}));
+    const slot = K.el("div", "intel-proposal-state"), title = K.section(about.title, {quiet: true});
+    title.classList.add("agent-change");
+    title.dataset.state = turn.proposal;
+    let sync = () => {};
+    if (!pending) {
+      title.append(slot, View.fold("What " + (turn.proposal === "applied" ? "changed" : "it would change"), rows));
+      if (turn.proposal === "stale") slot.append(K.notice({tone: "warning", title: "Out of date.",
+        text: turn.proposalError ?? "The design or permission changed after this suggestion.", actions: [K.button("Ask again", {size: "sm", run: () => askAgain(turn)})]}));
+      else if (turn.proposal === "applied") U.receipt(slot, {count: turn.applied, revision: turn.appliedRevision}, () => { turn.proposal = "undone"; scheduleSaveThread(); render(); });
+      else slot.append(K.notice({text: "Undone."}));
+      return title;
     }
-    return K.section("Suggested change", {quiet: true, actions: headActions}, opList, slot);
+    const count = K.el("span", "agent-change-count"), foot = K.el("div", "agent-change-foot");
+    const apply = K.button("Apply", {variant: "primary", run: () => applyInlineProposal(turn)});
+    const review = K.button("Review…", {variant: "quiet", run: () => reviewProposal(turn)});
+    foot.append(apply, review);
+    if (turn.ghostHidden) foot.append(K.button("Show on canvas", {variant: "quiet", run: () => { turn.ghostHidden = false; syncActiveProposalPreview(); render(); }}));
+    sync = () => {
+      const on = turn.enabledOps.size, all = ops.length;
+      count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
+      apply.textContent = "Apply " + (on === 1 ? "change" : View.plural(on, "change"));
+      apply.disabled = !on || !!turn.applying;
+    };
+    sync();
+    title.append(count, rows, foot);
+    return title;
+  }
+
+  function changeRows(turn, about, pending, onChange) {
+    const ops = turn.result.proposal.ops || [], box = K.el("div", "agent-change-list");
+    const whole = !!turn.result.proposal.editor_source || ops.some(op => op.op !== "set" || op.path?.[0] === "points");
+    if (!turn.enabledOps) turn.enabledOps = new Set(ops.map((_, i) => i));
+    for (const group of about.groups) {
+      if (about.groups.length > 1) box.append(K.el("p", "agent-change-doc", group.name));
+      for (const r of group.rows) {
+        const row = pending && !whole ? K.checkbox(r.name, {checked: turn.enabledOps.has(r.index), onChange: on => {
+          if (on) turn.enabledOps.add(r.index); else turn.enabledOps.delete(r.index);
+          syncActiveProposalPreview(turn, r.index);
+          onChange();
+        }}) : K.el("div", null, null);
+        if (!row.firstChild) row.append(K.el("span", null, r.name));
+        row.classList.add("agent-change-row");
+        row.append(K.el("span", "ui-row-detail", r.detail), View.values(r.op));
+        if (pending) for (const [event, index] of [["pointerenter", r.index], ["pointerleave", null], ["focusin", r.index], ["focusout", null]]) {
+          row.addEventListener(event, () => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, index); });
+        }
+        box.append(row);
+      }
+    }
+    if (pending && whole && ops.length > 1) box.append(K.el("p", "agent-change-doc", "These changes apply together."));
+    return box;
   }
 
   async function prepareProposal(turn) {
@@ -991,7 +1021,7 @@ globalThis.WaffleAskUI = (() => {
     syncActiveProposalPreview();
     scheduleSaveThread();
     render();
-    ui?.body?.querySelector(".intel-transcript > :last-child")?.scrollIntoView({block: "nearest"});
+    reveal(turn);
   }
 
   const isLiveLocalTurn = (turnId, entry) => !!(entry && activeLocalTurns.has(turnId) && entry.turn.status === "working" && entry.owner());
@@ -1189,10 +1219,11 @@ globalThis.WaffleAskUI = (() => {
       context: contextLine().replace(/^Shares /, ""), artifacts: []};
     if (selection.length > MAX_SELECTION) turn.partial = "Only " + MAX_SELECTION + " of " + selection.length + " selected objects were shared.";
     turns.push(turn);
-    ui.input.value = "";
+    setDraft("");
     closeMentionMenu();
     scheduleSaveThread();
     render();
+    reveal(turn);
     if (provider.kind === "local") { await sendLocal(turn, provider, promptToSend, owner); return; }
     let outcome;
     try {
@@ -1229,31 +1260,68 @@ globalThis.WaffleAskUI = (() => {
   }
 
   // ------------------------------------------------------------------ WaffleToolSurface lifecycle
+  // Reading starts at the question: a turn longer than the view shows its top, unless it ends in something to decide.
+  function reveal(turn) {
+    const body = ui?.body, node = body?.querySelector(".intel-transcript")?.lastElementChild;
+    if (!node) return;
+    const top = node.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop, room = body.clientHeight;
+    body.scrollTop = node.offsetHeight > room && turn?.proposal !== "pending" ? top - 12 : body.scrollHeight;
+    syncEdge();
+  }
+  // A hairline over the composer, only while the conversation runs on beneath it.
+  // The header names the thread once its first question, which is that name, has gone under it.
+  function syncEdge() {
+    const b = ui?.body;
+    if (!b) return;
+    ui.composerWrap.toggleAttribute("data-over", b.scrollHeight - b.scrollTop - b.clientHeight > 2);
+    const name = turns.length && b.scrollTop > 36 ? threadTitle(activeThread()) : "Threads";
+    if (ui.threadName.textContent !== name) ui.threadName.textContent = name;
+  }
+
+  const GROWS = !!G.CSS?.supports?.("field-sizing", "content");
+  function syncComposer() {
+    if (!ui?.input) return;
+    const b = blocker(), working = isWorking(), pick = chosen(), agent = agentName(pick?.label), name = host()?.doc?.()?.name || "this design";
+    ui.input.disabled = !!b;
+    ui.input.placeholder = b ? "" : turns.length ? "Ask a follow-up" : pick ? "Ask " + agent + " about " + name : "Ask about " + name;
+    ui.askButton.hidden = working;
+    ui.stopButton.hidden = !working;
+    ui.askButton.disabled = !!b || !ui.input.value.trim();
+    ui.askButton.dataset.variant = ui.askButton.disabled ? "secondary" : "primary"; // the accent marks what is ready
+    if (!GROWS) { ui.input.style.blockSize = "auto"; ui.input.style.blockSize = ui.input.scrollHeight + "px"; }
+    ui.trustPick.set(TRUST.find(([id]) => id === trust)[1], trust === "write" ? "warning" : null);
+    ui.providerPick.b.hidden = (state?.providers?.length ?? 0) < 2;
+    ui.providerPick.set(agent);
+    ui.context.textContent = b ? "" : contextLine() + (trust === "write" && pick?.kind === "local" ? ". Changes apply by themselves." : "");
+  }
+
   async function render() {
     if (!ui || !isOpen()) return;
     if (currentScopeKey() !== loadedScopeKey) { void loadThreadsForScope(); return; }
-    const version = ++render.version;
-    const notice = tab === "ask" ? stateNotice() : null;
-    ui.notice.replaceChildren(...(notice ? [notice] : []));
-    const nodes = tab === "ask" ? renderAsk()
-      : !state ? [K.statusLine("Checking providers…", {busy: true})]
-      : tab === "activity" ? await AccessUI.renderActivity({hasButter, readCmd, applyCmd, state, host, maxLog: MAX_LOG, onRefresh: () => render()})
-      : await AccessUI.renderAccess(accessCtx());
-    if (version !== render.version || !ui || !isOpen()) return;
-    ui.body.replaceChildren(...nodes);
-    const showFoot = tab === "ask" && (!state || state.providers.length > 0 || state.butterOff);
-    surfaceCtx?.setFooterHidden?.(!showFoot);
-    const b = blocker();
-    ui.input.disabled = !!b;
-    ui.askButton.disabled = !!b || isWorking();
-    ui.providerSelect.hidden = (state?.providers?.length ?? 0) < 2;
-    ui.writeBadge.hidden = trust !== "write";
-    ui.context.textContent = b ? "" : contextLine();
+    const version = ++render.version, asking = tab === "ask", code = blocker()?.code;
+    if (asking) {
+      const notice = stateNotice(), {body} = ui, follow = isWorking() && body.scrollHeight - body.scrollTop - body.clientHeight < 32;
+      ui.notice.replaceChildren(...(notice ? [notice] : []));
+      renderAsk();
+      if (follow) reveal(turns.at(-1));
+    } else {
+      const nodes = !state ? [K.statusLine("Checking providers…", {busy: true})]
+        : tab === "activity" ? await AccessUI.renderActivity({hasButter, readCmd, applyCmd, state, host, maxLog: MAX_LOG, onRefresh: () => render()})
+        : await AccessUI.renderAccess(accessCtx());
+      if (version !== render.version || !ui || !isOpen()) return;
+      K.keepFocus(ui.sub, () => ui.sub.replaceChildren(...nodes));
+    }
+    ui.ask.hidden = !asking; ui.sub.hidden = asking;
+    ui.head.hidden = !asking; ui.subHead.hidden = asking;
+    ui.subTitle.textContent = tab === "activity" ? "Activity" : "Access";
+    ui.body.toggleAttribute("data-opening", asking && !turns.length);
+    surfaceCtx?.setFooterHidden?.(!asking || needsAgent(code) && !turns.length);
+    syncComposer();
     renderChips();
     renderThreadList();
-    ui.modeSeg.select?.(workspaceMode);
-    ui.trustSeg.select?.(trust);
+    syncWorkspaceButton();
     syncActiveProposalPreview();
+    syncEdge();
   }
   render.version = 0;
 
@@ -1264,110 +1332,71 @@ globalThis.WaffleAskUI = (() => {
     try { next = await readiness(); } catch (error) { host()?.info?.(error.message); return; }
     if (owner && !owner()) return;
     state = next;
-    if (state && ui?.providerSelect) {
-      const d = surfaceCtx?.doc?.() || G.document, keep = ui.providerSelect.value;
-      ui.providerSelect.replaceChildren(...state.providers.map(p => {
-        const opt = d.createElement("option");
-        opt.value = p.id; opt.textContent = p.label;
-        return opt;
-      }));
-      if (state.providers.some(p => p.id === keep)) ui.providerSelect.value = keep;
-    }
+    if (state && !state.providers.some(p => p.id === providerId)) providerId = state.providers[0]?.id ?? null;
     render();
   }
 
-  function setTab(id) { tab = id; ui?.tabs?.select?.(id); render(); }
+  function setTab(id) {
+    tab = id;
+    if (ui) ui.body.scrollTop = 0;
+    render();
+    if (id === "ask" && ui) reveal(turns.at(-1));
+  }
+  function toggleFollow() { followAgent = !followAgent; render(); }
 
-  function buildComposer(d) {
-    const chipsBar = K.el("div", "ui-chips agent-chips", null, d);
-    chipsBar.setAttribute("role", "group");
-    chipsBar.setAttribute("aria-label", "Attached context");
-    const composerWrap = K.el("div", "agent-composer-wrap", null, d);
-    const input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-composer-input", null, d));
-    input.rows = 2;
-    input.placeholder = "Ask about the active document (@ mention, # query)";
-    input.setAttribute("aria-label", "Question");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-controls", "agent-mention-list");
-    input.setAttribute("aria-expanded", "false");
-    input.maxLength = 2000;
-    input.addEventListener("input", () => { updateMentionMenu(); scheduleSaveThread(); });
-    input.addEventListener("keydown", event => {
-      if (mentionMenu && mentionItems.length) {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          mentionIndex = (mentionIndex + (event.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length;
-          updateMentionMenu();
-          return;
-        }
-        if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); applyMention(mentionItems[mentionIndex]); return; }
-        if (event.key === "Escape") { event.preventDefault(); closeMentionMenu(); return; }
+  function moreEntries() {
+    return [
+      {label: "Follow on canvas", checked: followAgent, title: "Move the canvas to what the agent looks at", run: toggleFollow}, "-",
+      {label: "Activity", icon: "history", run: () => setTab("activity")}, {label: "Access", icon: "settings", run: () => setTab("access")}, "-",
+      {label: "Delete thread…", icon: "delete", enabled: !!turns.length || threads.length > 1, run: () => void removeThread(activeThreadId)}
+    ];
+  }
+  const trustEntries = () => TRUST.map(([id,,, label]) => ({label, radio: true, checked: trust === id, run: () => void setTrustMode(id)}));
+  const providerEntries = () => (state?.providers || []).map(p => ({label: agentName(p.label), radio: true, checked: p === chosen(), run: () => { providerId = p.id; render(); }}));
+
+  function onComposerKey(event) {
+    if (mentionMenu && mentionItems.length) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        mentionIndex = (mentionIndex + (event.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length;
+        updateMentionMenu();
+        return;
       }
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
-      else if (event.key === "Escape") {
-        const working = turns.find(t => t.status === "working");
-        if (working) { event.preventDefault(); stopTurn(working); }
-      }
-      event.stopPropagation();
-    });
-    const snipBtn = K.iconButton("snip", "Snip region on canvas", {size: "sm", pressed: false, doc: d, run: startRegionSnip});
-    const selBtn = smBtn("+ Sel", attachSelection, {doc: d});
-    const providerSelect = K.select([], {label: "Provider", doc: d, onChange: () => render()});
-    providerSelect.classList.add("agent-provider-select");
-    const askButton = smBtn("Ask", send, {variant: "primary", doc: d});
-    const writeBadge = K.badge("Auto-apply", "warning");
-    writeBadge.hidden = trust !== "write";
-    const context = K.el("span", "intel-composer-context", null, d);
-    const row = K.el("div", "intel-composer-row", null, d);
-    const actions = K.el("div", "agent-composer-actions", null, d);
-    actions.append(snipBtn, selBtn, providerSelect, askButton);
-    row.append(writeBadge, context, actions);
-    composerWrap.append(chipsBar, input, row);
-    return {chipsBar, composerWrap, input, snipBtn, selBtn, providerSelect, askButton, writeBadge, context};
+      if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); applyMention(mentionItems[mentionIndex]); return; }
+      if (event.key === "Escape") { event.preventDefault(); closeMentionMenu(); return; }
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+    else if (event.key === "Escape") {
+      const working = turns.find(t => t.status === "working");
+      if (working) { event.preventDefault(); stopTurn(working); }
+    }
+    event.stopPropagation();
   }
 
   function buildSurface(ctx) {
     surfaceCtx = ctx;
     const d = ctx.doc();
-    const tabs = K.tabs([["ask", "Ask"], ["activity", "Activity"], ["access", "Access"]], {value: tab, strip: true, label: "Agent views", onChange: setTab});
-    const modeSeg = K.segmented([["eda", "EDA"], ["agent", "Agent"]], {value: workspaceMode, size: "sm", label: "Workspace mode", onChange: setWorkspaceMode});
-    const trustSeg = K.segmented([["read", "Read"], ["review", "Review"], ["write", "Write", {tone: "warning"}]], {value: trust, size: "sm", label: "Trust mode", onChange: v => void setTrustMode(v)});
-    const followBtn = K.iconButton("locate", "Follow Agent on canvas", {size: "sm", pressed: followAgent, doc: d, run: () => {
-      followAgent = !followAgent;
-      followBtn.setAttribute("aria-pressed", String(followAgent));
-    }});
-    const threadSelect = K.select([], {label: "Thread", doc: d, onChange: () => void selectThread(threadSelect.value)});
-    threadSelect.classList.add("agent-thread-compact");
-    threadSelect.hidden = true;
-    const newThreadCompact = smBtn("New", () => void newThread(), {doc: d});
-    newThreadCompact.classList.add("agent-thread-compact");
-    ctx.setHeaderActions?.([threadSelect, newThreadCompact]);
+    const {head, sub: subHead, subTitle, threadName, modeBtn} = View.header(d, {threads: threadEntries, more: moreEntries,
+      onMode: () => void toggleMode(), onNew: () => void newThread(), onBack: () => { setTab("ask"); ui?.input?.focus(); }});
+    const composer = View.composer(d, {onAsk: () => { void send(); ui?.input?.focus(); }, onStop: () => { const t = turns.find(x => x.status === "working"); if (t) stopTurn(t); },
+      onSnip: startRegionSnip, attach: attachEntries, trust: trustEntries, providers: providerEntries});
+    const {composerWrap, input} = composer;
+    input.addEventListener("input", () => { updateMentionMenu(); syncComposer(); scheduleSaveThread(); });
+    input.addEventListener("keydown", onComposerKey);
 
-    const bar = K.el("div", "agent-bar", null, d);
-    const leftGroup = K.el("div", "agent-bar-group", null, d), rightGroup = K.el("div", "agent-bar-group", null, d);
-    leftGroup.append(modeSeg);
-    rightGroup.append(trustSeg, followBtn);
-    bar.append(leftGroup, rightGroup);
-
-    const threadsRail = K.el("aside", "agent-threads", null, d);
+    const threadsRail = K.el("aside", "agent-threads", null, d), threadList = K.el("div", null, null, d);
     threadsRail.setAttribute("aria-label", "Threads");
-    const threadsHead = K.el("div", "agent-threads-head", null, d);
-    threadsHead.append(K.el("span", "ui-section-title", "Threads", d), smBtn("New thread", () => void newThread(), {doc: d}));
-    const threadList = K.el("div", null, null, d);
-    threadsRail.append(threadsHead, threadList);
+    const add = K.button("New thread", {variant: "quiet", size: "sm", doc: d, run: () => void newThread()});
+    add.prepend(K.icon("plus", d));
+    threadsRail.append(add, threadList);
 
-    const notice = K.el("div", "agent-notice", null, d);
-    const body = K.el("div", "agent-body pane-scroll", null, d);
-    const main = K.el("div", "agent-main", null, d);
-    main.append(notice, body);
-    const split = K.el("div", "agent-split", null, d);
-    split.append(threadsRail, main);
+    const body = K.el("div", "agent-body pane-scroll", null, d), ask = K.el("div", "agent-page", null, d), sub = K.el("div", "agent-page", null, d);
+    body.addEventListener("scroll", syncEdge, {passive: true});
+    body.append(ask, sub);
     const content = K.el("div", "agent-root", null, d);
-    content.append(bar, tabs, split);
-
-    const composer = buildComposer(d), {composerWrap} = composer;
+    content.append(threadsRail, head, subHead, body);
     ctx.setFooterHidden(false);
-    ui = {tabs, modeSeg, trustSeg, followBtn, threadSelect, threadList, notice, body, ...composer};
+    ui = {head, subHead, subTitle, threadName, modeBtn, threadList, body, ask, sub, ...composer};
     bindHostEvents();
     return {content, footer: composerWrap};
   }
@@ -1430,7 +1459,7 @@ globalThis.WaffleAskUI = (() => {
     if (Array.isArray(moreAttachments)) for (const a of moreAttachments) addAttachment(a);
     await refresh();
     if (!owner() || !isOpen()) return null;
-    if (prompt != null && ui?.input) ui.input.value = prompt;
+    if (prompt != null) setDraft(prompt);
     if (!focusMoved?.()) ui?.input?.focus();
     return handle;
   }

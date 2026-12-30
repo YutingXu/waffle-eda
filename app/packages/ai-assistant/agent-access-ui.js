@@ -67,7 +67,7 @@ globalThis.WaffleAgentAccessUI = (() => {
         : "The last " + maxLog + " requests for this project, kept on this computer. Prompts and answers are shortened and redacted; keys and raw tool data are never kept."
     });
     if (!requests.length) { head.append(K.empty({text: "No requests yet for this project."})); return [head]; }
-    const tone = {answered: "success", stale_source: "warning", cancelled: undefined, permission_denied: "warning"};
+    const tone = {answered: undefined, stale_source: "warning", cancelled: undefined, permission_denied: "warning"};
     const label = {answered: "Answered", stale_source: "Out of date", permission_denied: "Not allowed", cancelled: "Stopped"};
     const rows = requests.map(r => {
       const fields = new Set((r.readTools ?? []).flatMap(t => t.fields ?? []));
@@ -94,46 +94,55 @@ globalThis.WaffleAgentAccessUI = (() => {
     if (await d.done === "Clear" && (!owner || owner())) onRefresh();
   }
 
+  // The rest of what a row can do, behind its ⋯, so that a row shows its name, its state and one action at most.
+  const rowMenu = (name, entries) => G.WaffleNavCommon.actionMenu(K.iconButton("more", "More for " + name, {size: "sm"}), entries);
+
+  // What is connected first, then what this computer has, then the rest by name.
   function renderLocalCliSection({state, adapters, host, refresh}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = smBtn("Copy external MCP config", () => copyText(host, snippet, "Copied external MCP config snippet (mcp/server.py)."));
+    const copyBtn = K.button("Copy MCP configuration", {size: "sm", run: () => copyText(host, snippet, "Copied external MCP config snippet (mcp/server.py).")});
     if (!state?.desktopAgent) {
-      return K.section("Local CLI agents", {actions: [copyBtn]},
-        K.notice({
-          tone: "info", title: "Desktop app only.",
-          text: "Auto-detected local CLIs run inside the Waffle desktop app. Copy the MCP config to connect an external client."
-        }));
+      return K.section("Agents on this computer", {foot: [copyBtn],
+        note: "Agents run inside the Waffle desktop app. Here, connect a client of your own over MCP."});
     }
-    const rows = (adapters ? adapters.list() : []).map(adapter => {
-      const pinned = state.localTools?.[adapter.id], detectedPath = state.detected?.get(adapter.id);
-      if (pinned) {
-        return K.row({
-          title: adapter.label, detail: pinned.resolvedPath || pinned.path, meta: K.badge("Pinned", "success"),
-          actions: [smBtn("Change…", () => pinLocalCli(host, refresh, adapter)), smBtn("Forget", () => forgetLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
-        });
-      }
-      if (detectedPath) {
-        return K.row({
-          title: adapter.label, detail: detectedPath, meta: K.badge("Detected", "accent"),
-          actions: [smBtn("Pin…", () => pinLocalCli(host, refresh, adapter, detectedPath), {variant: "primary"}), smBtn("Choose…", () => pinLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
-        });
-      }
-      return K.row({
-        title: adapter.label, detail: 'Install and run "' + adapter.loginCmd + '"', meta: K.badge("Not found"),
-        actions: [smBtn("Choose…", () => pinLocalCli(host, refresh, adapter))], reveal: false, role: "listitem"
-      });
-    });
-    return K.section("Local CLI agents", {
-      actions: [copyBtn],
-      note: "Pinned binaries are verified by SHA-256 before every launch. Waffle never edits your CLI's global config files or reads its auth files."
-    }, K.list(rows, {role: "list", label: "Local CLI agents"}));
+    const all = adapters ? adapters.list() : [], tools = state.localTools || {}, rows = [], missing = [];
+    const anyConnected = all.some(a => tools[a.id]);
+    for (const adapter of all) {
+      const pinned = tools[adapter.id], found = state.detected?.get(adapter.id), choose = () => pinLocalCli(host, refresh, adapter);
+      if (pinned) rows.unshift(K.row({
+        title: adapter.label, detail: "Connected · " + (pinned.resolvedPath || pinned.path), role: "listitem", reveal: false,
+        actions: [rowMenu(adapter.label, [{label: "Choose another program…", run: choose}, {label: "Forget", run: () => forgetLocalCli(host, refresh, adapter)}])]
+      }));
+      else if (found) rows.push(K.row({
+        title: adapter.label, detail: "Found at " + found, role: "listitem", reveal: false,
+        actions: [K.button("Connect…", {size: "sm", variant: anyConnected ? "secondary" : "primary", run: () => pinLocalCli(host, refresh, adapter, found)})]
+      }));
+      else missing.push(adapter);
+    }
+    const section = K.section("Agents on this computer", {foot: [copyBtn]});
+    const foot = section.lastElementChild;
+    if (rows.length) foot.before(K.list(rows, {role: "list", label: "Agents on this computer"}));
+    if (missing.length) {
+      const others = K.section(rows.length ? "Other agents" : "Agents Waffle works with", {quiet: true, level: 4, collapsible: true, open: !rows.length},
+        K.list(missing.map(a => K.row({title: a.label, detail: "Not found. Install it and run " + a.loginCmd, role: "listitem", reveal: false,
+          actions: [K.button("Choose…", {variant: "quiet", size: "sm", run: () => pinLocalCli(host, refresh, a)})]})), {role: "list", label: "Other agents"}));
+      foot.before(others);
+    }
+    foot.before(K.el("p", "ui-section-note", "Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
+    return section;
+  }
+
+  // The trust mode in full: the same choice as in the composer, with what each one means.
+  function renderTrust({trust, trustModes, setTrustMode}) {
+    return K.section("What an agent may do", {}, K.radioGroup(trustModes.map(([value, label, detail]) => ({value, label, detail})),
+      {value: trust, label: "Trust mode", onChange: v => void setTrustMode(v)}));
   }
 
   async function renderAccess(ctx) {
     const {hasButter, state, tools, maxSelection, applyCmd, host, refresh} = ctx;
     const out = [];
     if (!hasButter()) {
-      out.push(renderLocalCliSection(ctx), K.empty({text: "Enable AI providers in Preferences to also manage extension providers."}));
+      out.push(renderLocalCliSection(ctx), renderTrust(ctx), K.section("Providers", {}, K.empty({text: "AI providers from extensions are off. Turn them on in Preferences."})));
       return out;
     }
     const p = state.policy, butterProviders = state.providers.filter(pr => pr.kind !== "local");
@@ -144,9 +153,9 @@ globalThis.WaffleAgentAccessUI = (() => {
       if (provider.credential) {
         if (key.state === "saved") {
           words = "Key in keychain";
-          actions.push(smBtn("Replace…", () => configure(ctx, provider.id)), smBtn("Forget", () => forget(ctx, provider.id)));
+          actions.push(rowMenu(provider.label, [{label: "Replace key…", run: () => configure(ctx, provider.id)}, {label: "Forget key…", run: () => forget(ctx, provider.id)}]));
         } else if (key.state === "unavailable") { words = null; fault = K.badge("Keychain unavailable", "warning"); }
-        else { words = "No key"; actions.push(smBtn("Add key…", () => configure(ctx, provider.id))); }
+        else { words = "No key"; actions.push(K.button("Add key…", {size: "sm", run: () => configure(ctx, provider.id)})); }
       }
       const detail = [words, provider.hosts.length ? provider.hosts.join(", ") : "Runs on this computer"].filter(Boolean).join(" · ");
       const row = K.row({title: provider.label, detail, meta: fault, actions, reveal: false, role: "listitem"});
@@ -160,10 +169,8 @@ globalThis.WaffleAgentAccessUI = (() => {
       }));
     }
     const providers = K.list(providerRows, {role: "list", label: "Providers"});
-    delete providers.dataset.columns;
-    providers.dataset.wrap = "";
+    out.push(renderLocalCliSection(ctx), renderTrust(ctx));
     out.push(K.section("Providers", {}, providerRows.length ? providers : K.empty({text: "No provider is installed. Providers come from extensions."})));
-    out.push(renderLocalCliSection(ctx));
     const setPolicy = next => applyCmd("butter.ai.set-policy", next).then(() => refresh(), error => host().info(error.message));
     const allow = K.switchRow("Allow AI requests for this project", {
       checked: p.allowed,
@@ -183,8 +190,8 @@ globalThis.WaffleAgentAccessUI = (() => {
     toolGroup.setAttribute("role", "group"); toolGroup.setAttribute("aria-label", "Read tools");
     toolGroup.append(...toolChecks);
     out.push(K.section("This project", {
-      note: "Applies to this project on this computer. A request shares only the active document, up to " +
-        maxSelection + " selected objects and the tools allowed here. Nothing is sent until you choose Ask."
+      note: "For providers, in this project on this computer. A request shares the open document, up to " +
+        maxSelection + " selected objects and what is allowed here. Nothing is sent until you choose Ask."
     },
     allow, K.section("Read tools", {quiet: true, level: 4}, toolGroup,
       ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])),

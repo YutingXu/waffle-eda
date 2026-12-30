@@ -193,11 +193,12 @@ globalThis.WaffleAgentOverlay = (() => {
     if (doc && !previewTargetsDoc(doc)) { removePreviewBar(); return; }
     const count = preview.enabledOpIds ? preview.enabledOpIds.size : (preview.proposal.ops?.length || 0);
     if (!count) { removePreviewBar(); return; }
-    const title = "Previewing " + count + (count === 1 ? " proposed edit" : " proposed edits");
+    const all = preview.proposal.ops?.length || 0, title = "Previewing " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
+    const applyLabel = "Apply " + (count === 1 ? "change" : count + " changes");
     // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
     if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
       if (previewBarTitleEl) previewBarTitleEl.textContent = title;
-      if (previewBarApplyEl) previewBarApplyEl.textContent = "Apply " + count;
+      if (previewBarApplyEl) previewBarApplyEl.textContent = applyLabel;
       return;
     }
     removePreviewBar();
@@ -209,19 +210,16 @@ globalThis.WaffleAgentOverlay = (() => {
       fn?.();
     };
     const actions = [];
-    if (typeof preview.bar.onCompare === "function") {
-      actions.push(K.button("Compare…", {variant: "quiet", size: "sm", doc: d, run: guardRun(() => preview?.bar?.onCompare?.())}));
-    }
     if (typeof preview.bar.onApply === "function") {
-      previewBarApplyEl = K.button("Apply " + count, {variant: "primary", size: "sm", doc: d, run: guardRun(() => preview?.bar?.onApply?.())});
+      previewBarApplyEl = K.button(applyLabel, {size: "sm", doc: d, run: guardRun(() => preview?.bar?.onApply?.())});
       actions.push(previewBarApplyEl);
     }
-    actions.push(K.iconButton("close", "Hide canvas preview", {size: "sm", doc: d, run: () => {
+    actions.push(K.iconButton("close", "Hide the preview", {size: "sm", doc: d, run: () => {
       const dismiss = preview?.bar?.onDismiss;
       clearProposalPreview();
       dismiss?.();
     }}));
-    const notice = K.notice({tone: "accent", floating: true, title, text: preview.bar.summary || "", actions, doc: d});
+    const notice = K.notice({floating: true, title, text: preview.bar.summary || "", actions, doc: d});
     notice.classList.add("agent-preview-bar");
     container.append(notice);
     previewBarEl = notice;
@@ -235,6 +233,9 @@ globalThis.WaffleAgentOverlay = (() => {
     const get = (name, fallback) => css?.getPropertyValue(name)?.trim() || fallback;
     return {
       accent: get("--accent", "currentColor"),
+      // What stands on the canvas takes the canvas's own inks, so it reads on every board background.
+      mark: get("--canvas-ink", get("--accent", "currentColor")),
+      ground: get("--canvas-bg", "transparent"),
       error: get("--error", "currentColor"),
       success: get("--success", "currentColor"),
       warning: get("--warning", "currentColor"),
@@ -363,6 +364,50 @@ globalThis.WaffleAgentOverlay = (() => {
     if (halo.label) drawTag(ctx, x0, y0, halo.label, px, env, tokens);
   }
 
+  // One entry per object, with how much of its shape a change leaves alone: its place (a value, a name), its line (only
+  // the width differs) or nothing.
+  function pairGhosts(ghosts) {
+    const out = [], byItem = new Map(), at = item => JSON.stringify([item.points, item.x, item.y, item.angle, item.layer, item.w, item.h, item.diameter]);
+    for (const g of ghosts) {
+      if (g.role === "removed" || g.role === "added") { out.push({opIndices: g.opIndices, [g.role === "added" ? "after" : "before"]: g}); continue; }
+      let p = byItem.get(g.item.id);
+      if (!p) { p = {opIndices: g.opIndices}; byItem.set(g.item.id, p); out.push(p); }
+      p[g.role] = g;
+      if (p.before && p.after && at(p.before.item) === at(p.after.item)) p.same = p.before.item.width === p.after.item.width ? "place" : "width";
+    }
+    return out;
+  }
+  const changeText = (ops, indices) => indices.map(i => ops[i]).filter(op => typeof op?.after === "string" && op.after)
+    .map(op => (typeof op.before === "string" && op.before ? op.before + " → " : "") + op.after).join(", ");
+
+  // A width change keeps the copper in sight: only what is added (or taken away) at its edges is laid over it.
+  let layer = null;
+  function drawWidthChange(ctx, before, after, px, tokens, alpha) {
+    const pts = Array.isArray(after.points) ? after.points.filter(finitePt) : [], target = ctx.canvas;
+    const a = Number(before.width), b = Number(after.width);
+    if (pts.length < 2 || !(a >= 0) || !(b > 0) || !target?.width || typeof ctx.getTransform !== "function") return false;
+    if (!layer) layer = target.ownerDocument?.createElement("canvas");
+    const g = layer?.getContext("2d");
+    if (!g) return false;
+    if (layer.width !== target.width || layer.height !== target.height) { layer.width = target.width; layer.height = target.height; }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, layer.width, layer.height);
+    g.setTransform(ctx.getTransform());
+    g.lineCap = g.lineJoin = "round";
+    const line = (width, color, mode = "source-over") => {
+      g.globalCompositeOperation = mode; g.strokeStyle = color; g.lineWidth = width;
+      g.beginPath();
+      pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
+      g.stroke();
+    };
+    const wide = Math.max(a, b), edge = (tokens.hc ? 2 : 1.5) * px;
+    line(wide + 2 * edge, b >= a ? tokens.mark : tokens.error);
+    line(Math.min(a, b), tokens.mark, "destination-out");
+    ctx.save();
+    try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); } finally { ctx.restore(); }
+    return true;
+  }
+
   function paintProposal(ctx, doc, defs, px, env, tokens) {
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
     if (!preview?.proposal) return;
@@ -374,13 +419,31 @@ globalThis.WaffleAgentOverlay = (() => {
       : preview.tone === "warning" ? tokens.warning : tokens.accent;
     const lineW = tokens.hc ? 2.5 : 1.5;
     const focused = preview.focusedIndex;
-    for (const g of projected.ghosts) {
-      const isFocused = focused == null || g.opIndices.includes(focused);
-      const alpha = isFocused ? 0.92 : 0.3;
-      const before = g.role === "before" || g.role === "removed";
-      drawShape(ctx, g.item, doc, defs, px, before ? tokens.error : afterColor, {
-        dashed: before, alpha, fillAlpha: 0.18, lineW
-      });
+    const pairs = pairGhosts(projected.ghosts);
+    for (const p of pairs) {
+      const isFocused = focused == null || p.opIndices.includes(focused), alpha = isFocused ? 0.92 : 0.3;
+      const line = Array.isArray(p.after?.item.points) && p.after.item.width > 0;
+      if ((p.same === "width" || p.same && line) && drawWidthChange(ctx, p.before.item, p.after.item, px, tokens, isFocused ? 0.85 : 0.3)) continue;
+      if (p.same === "place" && p.after.item.points) {
+        // The outline itself, on a dark edge so that it reads over copper of any colour.
+        drawShape(ctx, p.after.item, doc, defs, px, tokens.ground, {alpha, fillAlpha: 0, lineW: lineW + 2});
+        drawShape(ctx, p.after.item, doc, defs, px, tokens.mark, {alpha, fillAlpha: 0, lineW});
+        continue;
+      }
+      if (p.same === "place" && p.after.box) {
+        // Nothing moves: the object is framed and the new value stands beside it, off its reference.
+        const [x0, y0, x1, y1] = p.after.box, pad = 4 * px;
+        ctx.save();
+        try {
+          ctx.strokeStyle = tokens.mark; ctx.lineWidth = lineW * px; ctx.globalAlpha = alpha;
+          ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+        } finally { ctx.restore(); }
+        const said = isFocused && changeText(preview.proposal.ops, p.opIndices);
+        if (said) drawTag(ctx, x1 + 2 * pad, (y0 + y1) / 2 + 13 * px, said, px, env, tokens);
+        continue;
+      }
+      if (p.before) drawShape(ctx, p.before.item, doc, defs, px, tokens.error, {dashed: true, alpha, lineW});
+      if (p.after) drawShape(ctx, p.after.item, doc, defs, px, afterColor, {alpha, fillAlpha: 0.18, lineW});
     }
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;

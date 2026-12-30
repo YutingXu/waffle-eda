@@ -195,8 +195,8 @@ globalThis.WaffleAgentSnip = (() => {
     if (G.WaffleUIKit?.notice) {
       const cancelBtn = G.WaffleUIKit.button("Cancel", {variant: "quiet", size: "sm", doc: d, run: () => cleanup(true)});
       banner = G.WaffleUIKit.notice({
-        tone: "accent", floating: true, title: "Snip region",
-        text: "Drag or tap two corners", actions: [cancelBtn], doc: d
+        floating: true, title: "Snip a region.",
+        text: "Drag across what the agent should see, or tap two corners.", actions: [cancelBtn], doc: d
       });
       banner.classList.add("agent-preview-bar");
       parent.append(banner);
@@ -221,7 +221,7 @@ globalThis.WaffleAgentSnip = (() => {
       if (banner && view && w >= MIN_DRAG_PX && h >= MIN_DRAG_PX) {
         const bnd = worldBoundsForRect(view, {x, y, w, h});
         const t = banner.querySelector(".ui-notice-title");
-        if (t && bnd) t.textContent = formatBoundsLabel(bnd, host.units?.() || "mm");
+        if (t && bnd) t.textContent = formatBoundsLabel(bnd, host.units?.() || "mm") + ".";
       }
       return {x, y, w, h};
     };

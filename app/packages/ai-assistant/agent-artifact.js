@@ -236,7 +236,7 @@ globalThis.WaffleAgentArtifact = (() => {
       ".wa-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}",
       ".wa-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}",
       ".wa-muted{color:var(--muted-foreground);font-size:12px}",
-      ".wa-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}",
+      ".wa-num{font-variant-numeric:tabular-nums}",
       ".wa-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--surface)}",
       ".wa-probe,[data-waffle-probe],[data-probe-ref],[data-probe-net]{cursor:default;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}",
       ".wa-probe:hover,[data-waffle-probe]:hover,[data-probe-ref]:hover,[data-probe-net]:hover{color:var(--accent)}"
@@ -495,28 +495,28 @@ globalThis.WaffleAgentArtifact = (() => {
   function renderInline(rawSpec, {doc = G.document, onProbe = defaultProbe, guard = null} = {}) {
     const K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);
-    const wrap = K.el("div", "agent-artifact", null, doc);
+    const wrap = K.el("figure", "agent-artifact", null, doc);
     wrap.dataset.artifactId = spec.id;
     if (spec.placement === "pane") {
-      const openBtn = K.button("Open visual pane", {variant: "primary", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+      const openBtn = K.button("Open pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
       wrap.append(K.notice({
-        tone: "info", title: spec.title,
-        text: spec.summary || "Full-height interactive visual ready in the artifact pane.",
+        title: spec.title + ".",
+        text: spec.summary || "It opens in a pane of its own.",
         actions: [openBtn], doc
       }));
       return wrap;
     }
 
-    const head = K.el("div", "agent-artifact-head", null, doc);
+    const head = K.el("figcaption", "agent-artifact-head", null, doc);
     const title = K.el("span", "ui-section-title", spec.title, doc);
-    const expandBtn = K.iconButton("popout", "Open in pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+    const expandBtn = K.iconButton("popout", "Open in a pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
     head.append(title, expandBtn);
 
     const overflowNote = K.el("div", "agent-artifact-overflow", null, doc);
     overflowNote.hidden = true;
     overflowNote.append(
-      K.el("span", "ui-section-note", "Tall visual — open in pane for full view.", doc),
-      K.button("Open in pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})})
+      K.el("span", "ui-section-note", "Only the top is shown here.", doc),
+      K.button("Open in a pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})})
     );
 
     const {iframe} = createIframe(spec, {doc, placement: "inline", onProbe, guard, overflowNote});
