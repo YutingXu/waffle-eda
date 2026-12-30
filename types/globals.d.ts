@@ -1332,6 +1332,7 @@ declare var WaffleRegionLimits: WaffleGen<"WaffleRegionLimits">; // app/packages
 declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
 declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
 declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js
+declare var WaffleRouteEnds: WaffleGen<"WaffleRouteEnds">; // app/route-ends.js
 declare var WaffleRouteHabits: WaffleGen<"WaffleRouteHabits">; // app/route-habits.js
 declare var WaffleRoutePlanner: WaffleGen<"WaffleRoutePlanner">; // app/route-planner.js
 declare var WaffleRouter: WaffleGen<"WaffleRouter">; // app/router.js

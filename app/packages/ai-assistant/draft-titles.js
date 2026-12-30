@@ -9,7 +9,7 @@
 globalThis.WaffleDraftTitles = (() => {
   const t = WaffleI18n.define({
     "draft.move": "Move {what}", "draft.change": "Change {what}", "draft.set": "Set {what} to {value}", "draft.delete": "Delete {what}", "draft.place": "Place {what}",
-    "draft.route": "Route {what}", "draft.routeAll": "Route the open connections", "draft.connect": "Connect {what}",
+    "draft.route": "Route {what}", "draft.routeAll": "Route the open connections", "draft.connect": "Connect {what}", "draft.open": "Leave pins of {what} open",
     "draft.board": "Update the board from the schematic", "draft.boardParts": "Update {what} on the board", "draft.sheets": "Update the schematic from the board",
     "draft.pour": "Pour {what}", "draft.shelve": "Shelve {what}", "draft.restore": "Restore {what}", "draft.pourOrder": "Change the pour order",
     "draft.vias": "Add stitching vias for {what}", "draft.viasRemove": "Remove the stitching vias of {what}", "draft.viasAgain": "Place the stitching vias of {what} again",
@@ -32,7 +32,7 @@ globalThis.WaffleDraftTitles = (() => {
   }
   const TITLES = {
     move_parts: "draft.move", set_values: "draft.change", delete_objects: "draft.delete", place_part: "draft.place", route_connection: "draft.route", autoroute_nets: "draft.route",
-    connect_pins: "draft.connect", update_board: {pcb: "draft.board", schematic: "draft.sheets"},
+    connect_pins: {undefined: "draft.connect", open: "draft.open"}, update_board: {pcb: "draft.board", schematic: "draft.sheets"},
     pour_copper: {add: "draft.pour", change: "draft.change", shelve: "draft.shelve", restore: "draft.restore", move_up: "draft.pourOrder", move_down: "draft.pourOrder"},
     stitch_vias: {place: "draft.vias", remove: "draft.viasRemove", regenerate: "draft.viasAgain"}
   };

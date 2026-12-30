@@ -105,7 +105,7 @@ test("post-processing honours keep-out restrictions", () => {
     b.items = b.items.filter(i => !(i.kind === "track" || i.kind === "via"));
     const [x0, y0, x1, y1] = A.bounds(b.outline);
     if (restrictions !== undefined) b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], keepoutRestrictions: restrictions});
-    const plan = V2.routeBoard(b, defs, {project: p}), before = new Set(b.items.map(i => i.id));
+    const plan = V2.routeBoard(b, defs, {project: p, router: {vias: false}}), before = new Set(b.items.map(i => i.id));
     V2.applyPlan(b, plan);
     assert.deepEqual(WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => !before.has(v.id)), []);
     return plan.report;
@@ -365,7 +365,7 @@ test("a retry that is lost once is told again and takes no time from the others;
 });
 test("the retry for pairs: told again after a loss, and its failure leaves the plan", async () => {
   const R = globalThis.WaffleRules, name = "Retry (pair-friendly via cost)";
-  globalThis.WaffleRules = {...R, drc: (...args) => args[4]?.types?.[0] === "diffPairsRouting" ? {violations: [{}]} : R.drc(...args)};
+  globalThis.WaffleRules = {...R, drc: (...args) => args[3]?.types?.[0] === "diffPairsRouting" ? {violations: [{}]} : R.drc(...args)};
   try {
     const lost = await go(H.pairBoard(), {route(n, job, on) { if (n === 2) on.onRestart(); return AR.core.runSync(job); }});
     assert.equal(lost.error, undefined); assert.equal(lost.jobs.length, 2); assert.deepEqual(lost.seen, ["Post-processing", name]);

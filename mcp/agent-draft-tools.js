@@ -520,7 +520,10 @@ globalThis.WaffleDraftTools = (() => {
     }
     const stays = still.length ? still.join(", ") + (still.length === 1 ? " is" : " are") + " already there." : "";
     if (!rows.length && !beside.size) refuse(stays);
-    if (rows.length) call("move_component", {document_id: doc.id, moves: rows});
+    if (rows.length) try { call("move_component", {document_id: doc.id, moves: rows}); } catch (error) {
+      if (/ would be joined\.$/.test(error.message)) refuse(error.message + " To join them, leave the part beside the wire and connect its pin with connect_pins, or place it there with place_part and nets.");
+      throw error;
+    }
     const sided = new Set([...beside.values()].flat());
     return {parts: names, ids, notes: [stays, ...tidy(doc.id, rows.map(row => row.component).filter(id => !sided.has(id))), ...[...beside].flatMap(([side, of]) => tidy(doc.id, of, side))]};
   }
@@ -631,22 +634,85 @@ globalThis.WaffleDraftTools = (() => {
       return part.id;
     });
   }
-  function routeConnection(a) {
-    const p = seen(), ids = endsOf(p, {...a, document_id: a.document_id ?? A.boardSelection(p, {}).board?.id}), r = call("route", a);
-    const open = q => WaffleConnectivity.inspect(q.documents.find(d => d.id === r.document_id), defsOf(q), undefined, {project: q}).airwires.filter(w => w.net === r.net).length;
-    return {nets: [r.net], ids, notes: [count(r.tracks, "track") + (r.layers.length ? " on " + r.layers.join(" and ") : "") + " and " + count(r.vias, "via") + ", " + r.length + " mm.",
-      ...(open(seen()) >= open(p) ? ["This closes no open connection of " + r.net + ": its ends were connected already, or it stops short of a pad."] : [])]};
+  /** The width of each net's tracks on a board: the one that most of their length has, in the draft or else as the design was opened. */
+  function widthsOf(id) {
+    const of = {};
+    for (const p of [D.base(), seen()]) {
+      const lengths = new Map();
+      for (const i of p.documents.find(d => d.id === id)?.items || []) if (i.kind === "track" && i.net && i.points?.length > 1) {
+        const l = lengths.get(i.net) || lengths.set(i.net, new Map()).get(i.net);
+        l.set(round(i.width), (l.get(round(i.width)) || 0) + A.pathLength(i));
+      }
+      for (const [net, l] of lengths) of[net] = [...l].sort((x, y) => y[1] - x[1])[0][0];
+    }
+    return of;
+  }
+  /** Tidies the tracks that are new since `had` where they meet pads, and joins the pieces of a way that was given point by point. */
+  function finish(id, had, joinThem = false) {
+    edit(q => {
+      const doc = q.documents.find(d => d.id === id), fresh = doc.items.filter(i => i.kind === "track" && !had.has(i.id));
+      WaffleRouter.invalidate(doc);
+      for (const {id: track, points} of WaffleRouteEnds.tidy(doc, defsOf(q), fresh.map(t => t.id), {project: q})) doc.items.find(i => i.id === track).points = points;
+      for (let n = 1; joinThem && n < fresh.length;) {
+        const [t, u] = [fresh[n - 1], fresh[n]];
+        if (t.layer !== u.layer || t.width !== u.width || !A.same(t.points.at(-1), u.points[0])) { n++; continue; }
+        t.points = WaffleRouter.core.simplify([...t.points, ...u.points.slice(1)]);
+        doc.items.splice(doc.items.indexOf(u), 1); fresh.splice(n, 1);
+      }
+      WaffleRouter.invalidate(doc);
+    });
+  }
+  const itemsOf = id => new Set(seen().documents.find(d => d.id === id).items.map(i => i.id));
+  function routeConnection({through = [], ...a}) {
+    const p = seen(), board = documentOf(p, a.document_id), id = board.id, defs = defsOf(p), ids = endsOf(p, {...a, document_id: id});
+    const pads = [a.from, a.to].map(e => { const part = e.component != null && A.findPart(board, e.component), all = part ? A.placedFootprint(defs, part, board)?.pads || [] : [];
+      const pad = e.pad == null && all.length === 1 ? all[0] : all.find(x => String(x.number) === String(e.pad)); return pad && {net: part.pinNets?.[pad.number], width: Math.min(pad.w, pad.h)}; });
+    const net = a.net ?? pads.find(x => x?.net)?.net, usual = a.width == null && net && widthsOf(id)[net], had = itemsOf(id), notes = [];
+    // As wide as the net's other tracks, but no wider than the pads.
+    const width = a.width ?? (usual ? Math.min(usual, ...pads.filter(Boolean).map(x => x.width)) : undefined), ends = [a.from, ...through.map(([x, y]) => ({x, y})), a.to];
+    let made = {layer: a.layer};
+    for (let n = 1; n < ends.length; n++) {
+      const leg = {...a, from: ends[n - 1], to: ends[n], ...(net != null && {net}), ...(made.layer && {layer: made.layer})};
+      try { made = call("route", {...leg, ...(width && {width})}); }
+      catch (error) {
+        if (!usual || !/^No route was found|is outside/.test(error.message)) throw error;
+        made = call("route", leg);
+        notes.push("There is no way for the " + round(width) + " mm that " + net + " has elsewhere, so this has the width that the rules prefer.");
+      }
+    }
+    finish(id, had, true);
+    const now = seen().documents.find(d => d.id === id).items.filter(i => !had.has(i.id)), tracks = now.filter(i => i.kind === "track"), layers = [...new Set(tracks.map(i => i.layer))];
+    const open = q => WaffleConnectivity.inspect(q.documents.find(d => d.id === id), defsOf(q), undefined, {project: q}).airwires.filter(w => w.net === made.net).length;
+    return {nets: [made.net], ids, notes: [count(tracks.length, "track") + (layers.length ? " on " + layers.join(" and ") : "") + " and " + count(now.filter(i => i.kind === "via").length, "via") + ", " + round(tracks.reduce((l, i) => l + A.pathLength(i), 0)) + " mm.",
+      ...notes, ...(open(seen()) >= open(p) ? ["This closes no open connection of " + made.net + ": its ends were connected already, or it stops short of a pad."] : [])]};
   }
   function autorouteNets(a) {
-    const r = call("autoroute", a);
+    const id = documentOf(seen(), a.document_id).id, widths = widthsOf(id), had = itemsOf(id), route = more => call("autoroute", {...a, engine: "v2", ...more});
+    let r = route({widths}), routed = r.routed;
+    const narrow = [...new Set(r.failures.map(f => f.net))].filter(net => widths[net]), notes = [...r.notes], connections = r.connections;
+    if (narrow.length) {
+      const again = route({nets: narrow});
+      routed += again.routed;
+      if (again.routed) notes.push(count(again.routed, "connection") + " of " + narrow.slice(0, EACH).join(", ") + (narrow.length > EACH ? " and others" : "") + " had no room for the net's usual width and got the width that the rules prefer.");
+      r = {...again, failures: [...r.failures.filter(f => !widths[f.net]), ...again.failures], tracks: r.tracks + again.tracks, vias: r.vias + again.vias, modified: r.modified + again.modified};
+    }
     const lost = r.failures.map(f => f.net + ", " + f.from + " to " + f.to + ": " + f.reason + ".");
-    if (!r.tracks && !r.vias && !r.modified) refuse(r.connections ? "No connection could be routed. " + lost.join(" ") : "These nets have no open connection.");
+    if (!r.tracks && !r.vias && !r.modified) refuse(connections ? "No connection could be routed. " + lost.join(" ") : "These nets have no open connection.");
+    finish(id, had);
     const p = seen();
-    return {nets: a.nets || [], parts: (a.components || []).map(key => partOf(p, key, r.document_id).part.ref), ids: [], notes: [r.routed + " of " + count(r.connections, "connection") + " routed.", ...lost, ...r.notes]};
+    return {nets: a.nets || [], parts: (a.components || []).map(key => partOf(p, key, r.document_id).part.ref), ids: [], notes: [routed + " of " + count(connections, "connection") + " routed.", ...lost, ...notes]};
   }
-  function placePart(a) {
-    const r = call("place_part_v2", a), {ref, label, def_name, pin_names, warnings} = r.untrusted_design_text, others = r.matched.alternatives || [];
-    return {parts: [label || ref], ids: [], notes: warnings, made: {library_part: def_name, definition_id: r.matched.def_id, ...(others.length && {runners_up: others}),
+  function placePart({nets: on, ...a}) {
+    const r = call("place_part_v2", a), {ref, label, def_name, pin_names, warnings} = r.untrusted_design_text, others = r.matched.alternatives || [], notes = [...(warnings || [])], open = new Map();
+    // A pin that landed on a wire of its net is on it already.
+    for (const [pin, net] of Object.entries(on || {})) {
+      const doc = documentOf(seen(), r.document_id), defs = defsOf(seen()), part = doc.items.find(i => i.id === r.id), hit = pinsOf(doc, part, defs, graphOf(doc, defs)).find(x => up(x.number) === up(pin) || up(x.name) === up(pin));
+      if (!hit) refuse(ref + " has no pin " + pin + ". It has " + r.pins.map(x => x.number).slice(0, 20).join(", ") + ".");
+      if (hit.net && hit.net !== net) refuse("There pin " + pin + " would lie on " + hit.net + ", not on " + net + ".");
+      if (!hit.net) open.set(net, [...(open.get(net) || []), {designator: ref, pin: hit.number}]);
+    }
+    for (const [net, pins] of open) notes.push(...connectPins({sheet: r.document_id, net, pins}).notes);
+    return {parts: [label || ref], ids: [], notes, made: {library_part: def_name, definition_id: r.matched.def_id, ...(others.length && {runners_up: others}),
       pins: r.pins.map(({number, at}) => ({number, ...(pin_names[number] && pin_names[number] !== String(number) && {name: pin_names[number]}), at}))}};
   }
   /** The nets that these pins were on, and the one they are on now. */
@@ -654,8 +720,23 @@ globalThis.WaffleDraftTools = (() => {
     const defs = defsOf(p), was = pins.flatMap(x => p.documents.filter(d => d.kind === "schematic").flatMap(d => { const graph = A.connectivity(d, defs); return called(d, x.designator).flatMap(part => pinsOf(d, part, defs, graph).filter(pin => up(pin.number) === up(x.pin) || up(pin.name) === up(x.pin)).map(pin => pin.net)); }));
     return [...new Set([net, ...was.filter(Boolean)])];
   }
+  // A mark that a pin is left open on purpose (No ERC).
+  function leaveOpen({sheet, pins}, ids) {
+    const refs = new Set();
+    edit(q => {
+      const doc = WaffleSchAuthor.documentOf(q, sheet, "schematic"), defs = defsOf(q), graph = A.connectivity(doc, defs);
+      for (const x of pins) {
+        const {at, part, pin} = WaffleSchAuthor.pinAt(q, doc, x.designator, x.pin), net = graph.byPin.get(part.id + "/" + pin.number);
+        if (net) refuse(part.ref + " pin " + pin.number + " is on " + net + ", so it is not open.");
+        if (!doc.items.some(i => i.kind === "noerc" && A.same([i.x, i.y], at))) doc.items.push({id: A.id(), kind: "noerc", x: at[0], y: at[1]});
+        refs.add(part.ref);
+      }
+    });
+    return {parts: [...refs], ids, action: "open"};
+  }
   function connectPins(a) {
     const p = seen(), ids = a.pins.flatMap(x => p.documents.filter(d => d.kind === "schematic").flatMap(d => d.items.filter(i => i.kind === "part" && up(i.ref) === up(x.designator)).map(i => i.id)));
+    if (a.no_connect) return a.net == null ? leaveOpen(a, ids) : refuse("Name a net or leave the pins open with no_connect, not both.");
     const {untrusted_design_text: t} = call("connect", a);
     return {nets: [t.net], ids, notes: [...(t.warnings || []), ...(t.conflicts || []).map(c => c.designator + " pin " + c.pin + (c.net ? " is on " + c.net : " is on no net") + ", not on " + t.net + "."),
       ...(t.merged_names?.length ? ["This joins nets of different names: " + inspectNames(p, a, t.net).join(", ") + "."] : [])]};

@@ -52,6 +52,21 @@ module.exports = async function agentDraftScenario() {
     same(await libraryOf("C1"), await libraryOf("C2"), "its value and its library part change together");
     await refusal("set_values", {changes: [{designator: "C1", like: "U1"}]}, /different pin count/);
     draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a part is placed on the nets of its pins, on a wire of one too, a pin is left open on purpose, and a designator goes where it is asked for
+    const [wire] = (await ask("find_objects", {query: "wire in net VDD", document_id: sheet().id})).rows, [a0, b0] = wire.points, middle = {x: (a0[0] + b0[0]) / 2, y: (a0[1] + b0[1]) / 2};
+    const probe = await change("place_part", {def: "starter-tp-1mm", x: 200, y: 200, nets: {1: "VDD"}}, "Place TP1", []);
+    const onWire = await change("place_part", {def: "starter-tp-1mm", x: middle.x, y: middle.y - 2.54, snap: false, nets: {1: "VDD"}}, "Place TP2", ["s1"]);
+    same([probe, onWire].map(a => a.added.filter(i => i.kind === "netlabel").length), [1, 0], "one is given a net label, the other lies on the wire");
+    same((await ask("inspect_net", {net: "VDD"})).places[0].pins.items.filter(p => /^TP/.test(p.part)).map(p => p.part), ["TP1", "TP2"], "and both are on the net");
+    await change("place_part", {def: "starter-tp-1mm", x: 220, y: 200}, "Place TP3", ["s1"]);
+    await refusal("place_part", {def: "starter-tp-1mm", x: middle.x, y: middle.y - 2.54, snap: false, nets: {1: "GND"}}, /pin 1 would lie on VDD, not on GND/);
+    const open = (await ask("run_erc")).open.by_type.unconnectedPins;
+    await change("connect_pins", {pins: [{designator: "TP3", pin: 1}], no_connect: true}, "Leave pins of TP3 open", ["s3"]);
+    same((await ask("run_erc")).open.by_type.unconnectedPins, open > 1 ? open - 1 : undefined, "a pin that is marked is no problem");
+    await change("move_parts", {component: "R1", designator_side: "bottom", document_id: board().id}, "Move R1", []);
+    const led = await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}, through: [[28, 6], [30, 6]]}, "Route VOUT", []), [way] = led.added;
+    ok(led.added.length === 1 && [[28, 6], [30, 6]].every(p => way.points.some(q => String(p) === String(q))), "one track by the points that were given: " + JSON.stringify(way));
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
@@ -74,7 +89,8 @@ module.exports = async function agentDraftScenario() {
     ok(drc.introduced.items.some(v => v.type === "unrouted" && v.at && v.objects.some(o => o.name === "R2")), "with its place and names");
     const {places: [, placed]} = await ask("inspect_part", {component_id: "R2"});
     same([placed.at[0], placed.pins.map(p => p.net)], [at + 1, ["BUF", "VOUT"]], "the part in the draft");
-    await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1", "s2"]);
+    const anew = await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1", "s2"]);
+    same(anew.added.filter(i => i.kind === "track").map(i => i.width).filter(w => w !== track.width), [], "as wide as the track that was deleted");
     same((await ask("inspect_net", {net: "VOUT", document_id: board().id})).places[0].open_connections, [], "the net is whole");
     await change("autoroute_nets", {}, "Route the open connections", ["s2"]);
     ok(heard.some(e => e.tool === "autoroute_nets"), "a long route says how far it is");

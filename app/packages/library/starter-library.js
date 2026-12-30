@@ -75,7 +75,7 @@ globalThis.WaffleStarterLibrary = (() => {
   const TIE = () => two([line([[-G, 0], [G, 0]], {width: .6})]);
   const TP = () => symbol([pin(1, "1", 0, G, "down")], [circle(0, -.8, .8)]);
   // Box symbols from typed pin rows ([number, name, electrical, side?]).
-  const boxed = (rows, title) => L().buildSymbol(L().symbolFromPins(rows.map(([number, name, electrical, side]) => ({number: String(number), name, electrical, ...(side ? {side} : {})})), title ? {title} : {}));
+  const boxed = (rows, title) => L().buildSymbol(L().symbolFromPins(rows.map(([number, name, electrical, side]) => ({number: String(number), name, electrical, ...(name === "NC" ? {noConnect: true} : {}), ...(side ? {side} : {})})), title ? {title} : {}));
   // Dual op amp, two gates (A: 1-3, B: 5-7) sharing the supply pins 4 and 8.
   function dualOpamp() {
     const pins = [], shapes = [];

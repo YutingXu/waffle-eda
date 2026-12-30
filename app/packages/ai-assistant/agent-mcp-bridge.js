@@ -223,8 +223,8 @@ globalThis.WaffleAgentBridge = (() => {
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};
     },
     /** The problems of the open design, as the status bar counts them and the Messages panel names them. */
-    list_problems(rt, {document_id, type, severity, limit, offset}) {
-      const C = G.WaffleChecks, project = rt.current(), doc = document_id == null ? null : G.Waffle.findDocument(project, document_id) || refuse("not_found", document_id);
+    async list_problems(rt, {document_id, type, severity, limit, offset}) {
+      const C = await need("WaffleChecks"), project = rt.current(), doc = document_id == null ? null : G.Waffle.findDocument(project, document_id) || refuse("not_found", document_id);
       const {findings, review} = C.listed(project), unread = [C.status(), C.unchecked()?.text, C.note()].filter(Boolean);
       const all = [...findings, ...review.map(r => ({check: r.check, severity: "warning", doc: r.doc, objects: r.objects, at: r.record?.at ? [{point: r.record.at, doc: r.doc}] : [], text: C.reviewText(r)}))];
       const about = v => !doc || v.doc === doc.id || v.objects.some(o => o.doc === doc.id), on = v => about(v) && (!severity || v.severity === severity) && (!type || G.WaffleAgentProblems.typeOf(v.check) === type);

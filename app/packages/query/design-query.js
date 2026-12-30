@@ -263,6 +263,34 @@ globalThis.WaffleDesignQuery = (() => {
         kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
         partKind(kind) && k === "part" && ctx.partType(row) === kind;
     }
+    function compileNear(n,positive,inherited) {
+      const anchor = bind("anchor",n.name,n.nameSpan), radius = scalar(n.radius);
+      if (!radius.constant) fail("geometry","The search radius must be independent of the candidate.",n.radius.span);
+      let mm;
+      try { mm = core().as(radius.constant,"mm"); } catch { fail("dimension","The radius needs a length.",n.radius.span); }
+      if (mm < 0) fail("geometry","The search radius must be nonnegative.",n.radius.span);
+      const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind,resolve:() => resolved("anchor",n.name,n.nameSpan).target});
+      if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
+      deps.add("geometry:" + n.mode);
+      for (const key of near.dependencies || []) deps.add(key);
+      if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
+      const absent=missing("physical geometry",n.span);
+      const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
+      measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
+        anchor:Object.freeze({id:anchor.id || anchor.itemId,docId:anchor.docId || ctx.doc?.id,instanceId:anchor.instanceId || ctx.instanceId})}));
+      if(!layers.length)return row=>near.matches(row) ?? absent;
+      return row=>{
+        const subjectKind=ctx.kindOf(row);
+        if(subjectKind!=="pad" && subjectKind!=="via")return near.matches(row) ?? absent;
+        let unmeasured=false;
+        for(const layer of layers) {
+          const v=near.matches({...row,layer});
+          if(v===true)return true;
+          if(v==null)unmeasured=true;
+        }
+        return unmeasured ? absent : false;
+      };
+    }
     function compileNode(n,positive,inherited=new Set()) {
       if (!n) return () => true;
       if (n.ofKind) return row => ofKind(row,n.value);
@@ -290,34 +318,7 @@ globalThis.WaffleDesignQuery = (() => {
         if (positive) terms.push({type:"relation",family:n.family,target:safeTarget(target)});
         return row => ctx.relation(row,n.family,target) ?? null;
       }
-      if (n.type === "near") {
-        const anchor = bind("anchor",n.name,n.nameSpan), radius = scalar(n.radius);
-        if (!radius.constant) fail("geometry","The search radius must be independent of the candidate.",n.radius.span);
-        let mm;
-        try { mm = core().as(radius.constant,"mm"); } catch { fail("dimension","The radius needs a length.",n.radius.span); }
-        if (mm < 0) fail("geometry","The search radius must be nonnegative.",n.radius.span);
-        const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind,resolve:() => resolved("anchor",n.name,n.nameSpan).target});
-        if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
-        deps.add("geometry:" + n.mode);
-        for (const key of near.dependencies || []) deps.add(key);
-        if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
-        const absent=missing("physical geometry",n.span);
-        const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
-        measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
-          anchor:Object.freeze({id:anchor.id || anchor.itemId,docId:anchor.docId || ctx.doc?.id,instanceId:anchor.instanceId || ctx.instanceId})}));
-        if(!layers.length)return row=>near.matches(row) ?? absent;
-        return row=>{
-          const subjectKind=ctx.kindOf(row);
-          if(subjectKind!=="pad" && subjectKind!=="via")return near.matches(row) ?? absent;
-          let unmeasured=false;
-          for(const layer of layers) {
-            const v=near.matches({...row,layer});
-            if(v===true)return true;
-            if(v==null)unmeasured=true;
-          }
-          return unmeasured ? absent : false;
-        };
-      }
+      if (n.type === "near") return compileNear(n,positive,inherited);
       if (n.type === "boolean") {
         if (n.field.toLowerCase() === "true" || n.field.toLowerCase() === "false") return () => n.field.toLowerCase() === "true";
         const d = field(n.field,n.span);

@@ -176,7 +176,7 @@ globalThis.WaffleDatasheets = (() => {
     try {
       const {pages} = await reader.info();
       return Object.freeze({...ref,pageCount:pages});
-    } catch {
+    } catch {   // silent: probe: the pages of an unreadable PDF say why
       check(signal,current);
       return ref;
     } finally {reader.close();}

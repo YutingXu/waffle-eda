@@ -483,6 +483,7 @@ MODULES = ModuleTable({
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
     "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", "region-limits", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
+    "route-ends": _app("packages/pcb-routing/route-ends", "router"),
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),
