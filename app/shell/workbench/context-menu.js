@@ -301,12 +301,10 @@ globalThis.WaffleContextMenu = (() => {
     const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     const mod = L?.forAction?.("agent-toggle")?.[0];
     if (!mod) return;
-    const UI = await L.need(mod);
+    const [UI, Checks] = await Promise.all([L.need(mod), L.need("WaffleChecks")]);
     if (!ctx.isCurrent() || !UI?.open) return;
     if (ctx.marker) {
-      const m = ctx.marker;
-      const finding = {key: m.key || m.id || m.ruleName || m.type, kind: "drc", severity: m.severity || "error",
-        title: m.typeTitle || m.ruleName || m.type || "DRC", text: m.detail || "", documentId: ctx.doc?.id || null, at: m.at || null};
+      const finding = Checks.brief(ctx.marker, {source: "drc", doc: ctx.doc.id, unit: ctx.host.units?.()});
       ctx.host.afterWait(focusMoved, () => { void UI.open({finding, focusMoved}); });
       return;
     }

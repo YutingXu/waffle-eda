@@ -236,14 +236,9 @@ globalThis.WaffleProblemHover = (() => {
     actions.append(action(t("problems.hover.ask_agent"), () => {
       const owner = G.WaffleProjectSession.capture(host, {document: true});
       const finding = {
-        key: first.raw?.key || first.raw?.id || first.title,
-        kind: first.kind,
-        severity: first.severity,
-        title: first.title,
-        text: first.text,
+        ...G.WaffleChecks.brief(first.raw, {source: {drc: "drc", insight: "insights"}[first.kind], doc: hit.d.id, unit: unit()}),
         objects: first.objects,
-        documentId: hit.d?.id,
-        documentName: hit.d?.name,
+        documentName: hit.d.name,
         at: hit.at
       };
       hide(true);

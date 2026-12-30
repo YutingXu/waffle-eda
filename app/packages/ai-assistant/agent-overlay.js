@@ -384,7 +384,7 @@ globalThis.WaffleAgentOverlay = (() => {
       if (Array.isArray(item.points)) {
         const pts = isRun(item) ? item.points.filter(finitePt) : [];
         pts.slice(1).forEach((q, i) => r.lines.push({id, a: pts[i], b: q, width: Number(item.width) || 0}));
-        if (isRun(item)) copper(id, netOf(item), item);
+        if (isRun(item) || pcb && isPour(item)) copper(id, netOf(item), item);
         continue;
       }
       const look = pcb ? item : SCH?.displayItem(doc, item) || item;
@@ -403,12 +403,14 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // ------------------------------------------------------------------ marks along copper
   const isRun = item => (item?.kind === "track" || item?.kind === "wire") && Array.isArray(item.points);
+  const isPour = item => item?.kind === "polygon" && !item.cutout && !item.shelved;
   const netOf = item => String(item.net || G.Waffle?.netTagName?.(item) || "").toLowerCase();
-  /** What a mark follows, as one path for each width of its tracks or wires and one for its vias and pads: `list` holds
-   *  {item, before} (before: the same track with its old width) and {item, part} (a pad). */
+  /** What a mark follows, as one path for each width of its tracks or wires, one for its vias and pads and one for the
+   *  outlines of its pours: `list` holds {item, before} (before: the same track with its old width) and {item, part} (a pad).
+   *  sides: its straight pieces, for a tag to stand on; those of a pour only where there are no tracks. */
   function shapeOf(list) {
-    const runs = new Map(), sides = [];
-    let land = null;
+    const runs = new Map(), sides = [], edges = [];
+    let land = null, pour = null;
     for (const {item, before, part} of list) {
       if (isRun(item)) {
         const pts = item.points.filter(finitePt), width = Number(item.width) || 0, old = before ? Number(before.width) || 0 : null, key = width + "/" + old;
@@ -416,6 +418,14 @@ globalThis.WaffleAgentOverlay = (() => {
         if (!runs.has(key)) runs.set(key, {width, old, path: new G.Path2D()});
         const {path} = runs.get(key);
         pts.forEach((q, i) => { if (i) { path.lineTo(q[0], q[1]); sides.push([pts[i - 1], q, Math.max(width, old || 0) / 2]); } else path.moveTo(q[0], q[1]); });
+        continue;
+      }
+      if (isPour(item)) {
+        const pts = item.points.filter(finitePt);
+        if (pts.length < 3) continue;
+        pour ??= new G.Path2D();
+        pts.forEach((q, i) => { if (i) pour.lineTo(q[0], q[1]); else pour.moveTo(q[0], q[1]); edges.push([pts.at(i - 1), q, 0]); });
+        pour.closePath();
         continue;
       }
       const L = G.WaffleResolvedLand, g = L.geometry(item);
@@ -427,18 +437,17 @@ globalThis.WaffleAgentOverlay = (() => {
       ring.forEach((q, i) => i ? land.lineTo(q[0], q[1]) : land.moveTo(q[0], q[1]));
       land.closePath();
     }
-    sides.sort((a, b) => Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1]) - Math.hypot(a[1][0] - a[0][0], a[1][1] - a[0][1]));
-    return {runs: [...runs.values()], lands: land ? [land] : [], sides: sides.slice(0, 64)};
+    return {runs: [...runs.values()], lands: land ? [land] : [], pours: pour ? [pour] : [], sides: sides.length ? sides : edges};
   }
-  /** The tracks, vias and pads of a net, or its wires. */
+  /** The tracks, vias, pads and pours of a net, or its wires. */
   function netShape(doc, defs, net) {
     const key = net.trim().toLowerCase(), shapes = drawingOf(doc, defs).reads.map(r => {
       if (!r.shapes.has(key)) { const list = r.copper.get(key) || []; r.shapes.set(key, shapeOf(r.free ? list.filter(r.free) : list)); }
       return r.shapes.get(key);
     });
-    return {runs: shapes.flatMap(s => s.runs), lands: shapes.flatMap(s => s.lands), sides: shapes.flatMap(s => s.sides)};
+    return {runs: shapes.flatMap(s => s.runs), lands: shapes.flatMap(s => s.lands), pours: shapes.flatMap(s => s.pours), sides: shapes.flatMap(s => s.sides)};
   }
-  const isEmpty = shape => !shape.runs.length && !shape.lands.length;
+  const isEmpty = shape => !shape.runs.length && !shape.lands.length && !shape.pours.length;
   const canRing = ctx => !!ctx.canvas?.width && typeof ctx.getTransform === "function";
   // A line round copper, which itself stays as it is, with a tint only on what a track gains or loses in width. The whole
   // shape is one pass on a layer of its own, since a canvas cuts a stroke out only there: the cost does not grow with the
@@ -460,6 +469,8 @@ globalThis.WaffleAgentOverlay = (() => {
     runs("source-over", 1, r => wide(r) + 2 * line * px);
     g.lineWidth = 2 * line * px;
     for (const land of shape.lands) g.stroke(land);
+    g.lineWidth = line * px;
+    for (const pour of shape.pours) g.stroke(pour);
     runs("destination-out", 1, wide);
     for (const land of shape.lands) g.fill(land);
     const changed = shape.runs.filter(r => r.old != null);
@@ -515,15 +526,30 @@ globalThis.WaffleAgentOverlay = (() => {
     const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, n = [-dy / len, dx / len];
     return [.5, .25, .75].flatMap(t => [1, -1].map(k => [[a[0] + dx * t + k * n[0] * half, a[1] + dy * t + k * n[1] * half], [k * n[0], k * n[1]]]));
   };
-  // The length of the line a-b inside a box.
-  function inside(x0, y0, x1, y1, [l, t, r, b]) {
+  // The part of the line a-b inside a box, as shares of its length, or nothing.
+  function within(x0, y0, x1, y1, [l, t, r, b]) {
     let from = 0, to = 1;
     const dx = x1 - x0, dy = y1 - y0;
     for (const [d, lo, hi] of [[dx, l - x0, r - x0], [dy, t - y0, b - y0]]) {
-      if (Math.abs(d) < 1e-9) { if (lo > 0 || hi < 0) return 0; continue; }
+      if (Math.abs(d) < 1e-9) { if (lo > 0 || hi < 0) return null; continue; }
       from = Math.max(from, Math.min(lo / d, hi / d)); to = Math.min(to, Math.max(lo / d, hi / d));
     }
-    return to > from ? (to - from) * Math.hypot(dx, dy) : 0;
+    return to > from ? [from, to] : null;
+  }
+  function inside(x0, y0, x1, y1, box) { const part = within(x0, y0, x1, y1, box); return part ? (part[1] - part[0]) * Math.hypot(x1 - x0, y1 - y0) : 0; }
+  /** The longest pieces that are in view, each as far as it is. */
+  function longest(sides, env) {
+    const view = env?.worldViewport?.(), out = [];
+    for (const side of sides) {
+      const [a, b, half] = side, part = view ? within(a[0], a[1], b[0], b[1], view) : [0, 1];
+      if (!part) continue;
+      const size = (part[1] - part[0]) * Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (out.length === 6 && size <= out[5].size) continue;
+      const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], n = out.findIndex(o => o.size < size);
+      out.splice(n < 0 ? out.length : n, 0, {size, side: part[0] === 0 && part[1] === 1 ? side : [at(part[0]), at(part[1]), half]});
+      if (out.length > 6) out.pop();
+    }
+    return out.map(o => o.side);
   }
   // Where a stem from s ends in the box of its tag.
   const stemEnd = (s, [x, y, r, b]) => [Math.min(r - 8, Math.max(x + 8, s[0])), Math.min(b - 8, Math.max(y + 8, s[1]))];
@@ -548,8 +574,8 @@ globalThis.WaffleAgentOverlay = (() => {
         return x < 4 || y < 4 || x + w > wide - 4 || y + TAG_H > high - 4 ? null : {s, box: [x, y, x + w, y + TAG_H]};
       };
       const key = [of, text, px, spots.length].join("|"), last = d.spots.get(key);
-      const still = last && String(spots[last.spot[0]][0]) === last.point; // it is not in the hand
-      let place = still ? at(spots[last.spot[0]], last.spot[1], last.spot[2]) : null;
+      const still = last && spots.find(spot => String(spot[0]) === last.point); // it is not in the hand
+      let place = still ? at(still, last.spot[1], last.spot[2]) : null;
       if (place && tags.some(o => inside(place.box[0], place.box[1] + TAG_H / 2, place.box[2], place.box[1] + TAG_H / 2, o))) place = null;
       if (!place) {
         const tries = spots.flatMap((spot, n) => [10, 22, 34].flatMap(stem => [.5, .15, .85].map(slide => ({spot: [n, stem, slide], ...at(spot, stem, slide)})))).filter(t => t.box);
@@ -583,7 +609,7 @@ globalThis.WaffleAgentOverlay = (() => {
       ctx.restore();
     }
   }
-  const spotsOf = (sides, boxes) => sides.length ? sides.slice(0, 6).flatMap(sideSpots) : boxes.slice(0, 6).filter(b => b?.every?.(Number.isFinite)).flatMap(boxSpots);
+  const spotsOf = (sides, boxes) => sides.length ? sides.flatMap(sideSpots) : boxes.slice(0, 6).filter(b => b?.every?.(Number.isFinite)).flatMap(boxSpots);
 
   function paintPointed(ctx, doc, defs, px, env, tokens) {
     if (!pointed || pointed.docId && pointed.docId !== doc.id) return;
@@ -600,7 +626,7 @@ globalThis.WaffleAgentOverlay = (() => {
     const shape = halo.net && canRing(ctx) ? netShape(doc, defs, halo.net) : null;
     if (shape && !isEmpty(shape)) {
       ring(ctx, shape, doc, defs, env, px, tokens.mark, {line: tokens.hc ? 2.5 : 1.5});
-      placeTag(ctx, halo.net, spotsOf(shape.sides, []), halo.label, px, env, tokens, doc, defs, []);
+      placeTag(ctx, halo.net, spotsOf(longest(shape.sides, env), []), halo.label, px, env, tokens, doc, defs, []);
       return;
     }
     const box = resolveTargetBounds(doc, defs, halo);
@@ -663,7 +689,7 @@ globalThis.WaffleAgentOverlay = (() => {
     }
     for (const alpha of [.35, 1]) markItems(ctx, marks[alpha], doc, defs, env, px, tokens, {alpha});
     const placed = [];
-    for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? shapeOf(list.filter(m => isRun(m.item))).sides : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed);
+    for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? longest(shapeOf(list.filter(m => isRun(m.item))).sides, env) : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed);
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;
       const isFocused = focused == null || v.opIndices.includes(focused);

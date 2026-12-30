@@ -39,6 +39,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
             be undone. DANGER_OK lists each file's red buttons with what they lose for good.
             It cannot see the reverse, a final removal that does not ask: that takes a reader (docs/ui-library.md › Buttons);
+  focus     a dialog puts the focus on its dismiss button beside a primary. WaffleShell.dialog refuses that when it opens, so
+            the button that asks does nothing. The focus is the dialog's own; a yes/no question is WaffleShell.confirm;
   system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
             and for a name with K.nameRow or WaffleEditorFiles.promptValue;
   time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
@@ -141,6 +143,15 @@ DANGER_OK = {
     "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
     "app/shell/workbench/dock.js": ["a saved layout"],
 }
+DIALOG_ACTIONS = re.compile(r"\bactions\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+DISMISS_FOCUS = re.compile(r'''\brole:\s*["']dismiss["'][^{}]*\bfocus:\s*true|\bfocus:\s*true[^{}]*\brole:\s*["']dismiss["']''')
+
+
+def dismiss_focus(text):
+    return [text[:m.start()].count("\n") + 1 for m in DIALOG_ACTIONS.finditer(text)
+            if DISMISS_FOCUS.search(m[0]) and re.search(r'''\brole:\s*["']primary["']|\bprimary:\s*true''', m[0])]
+
+
 DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
 OWN_TIME = re.compile(r"\.toLocale(?:Date|Time)String\(|\bDateTimeFormat\b|\bnew Date\([^;]*?\)\.toLocaleString\(")
 TIME_OK = {
@@ -492,6 +503,9 @@ def self_test():
                        ('function prompt(s) {}\nH.info(prompt(s));', []), ('async ({confirm, name}) => await confirm()', []),
                        ('const api = {async prompt({name}) { return name; }};', [])]:
         assert system_boxes(text) == want, f"ui-library-lint self-test: system boxes in {text!r}: {system_boxes(text)}"
+    for text, want in [('actions: [\n{label:"Cancel", role:"dismiss", focus: true},\n{label:"Delete", role:"primary"}]', [1]), ('actions:[{label:"Close", role:"dismiss", focus:true}]', []),
+                       ('actions:[{label:"Cancel", role:"dismiss"}, {label:"Rename", role:"primary", run: () => f([1])}]', [])]:
+        assert dismiss_focus(text) == want, f"ui-library-lint self-test: focus in {text!r}: {dismiss_focus(text)}"
     for text, want in [('{label:"Delete", variant:"danger"}', 1), ('variant:id==="discard"?"danger":undefined', 1), ('b.dataset.variant = "danger"', 1),
                        ('ui.button("Remove", run, "lib-mini", "danger")', 1), ('S.confirm("Gone.", {title:"Delete?", danger:true})', 1), ('K.badge("Failed", "danger")', 0), ('K.button("Go", {run:() => say(text, "danger")})', 0), ('K.notice({tone:"danger"})', 0)]:
         assert len(DANGER.findall(text)) == want, f"ui-library-lint self-test: red buttons in {text!r}"
@@ -554,6 +568,10 @@ def main():
         if (rel, sel) not in TITLEBAR_OK:
             problems.append(f"FAIL {rel}: titlebar: {sel} {what} — the macOS window controls sit there; start at var(--window-safe-top) "
                             "or use .ui-fullwindow (docs/ui-library.md, Window safe area)")
+    for p in feature_js():
+        for line in dismiss_focus(p.read_text(encoding="utf-8")):
+            problems.append(f"FAIL {p.relative_to(ROOT)}:{line}: focus: on the dismiss beside a primary, which WaffleShell.dialog refuses — "
+                            "leave the focus to the dialog, or ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)")
     red = {str(p.relative_to(ROOT)): len(DANGER.findall(p.read_text(encoding="utf-8"))) for p in feature_js()}
     for rel in sorted({r for r, n in red.items() if n} | set(DANGER_OK)):
         if red.get(rel, 0) != len(DANGER_OK.get(rel, ())):

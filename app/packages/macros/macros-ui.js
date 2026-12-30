@@ -317,7 +317,7 @@ globalThis.WaffleMacrosUI = (() => {
       apply:async () => {
         if (!owner() || !current()) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});
         const count = proposal ? U.applyOps(project, proposal, m.name) : 1;
-        appliedRevision = h.revision();
+        appliedRevision = U.authored(h);
         if (r.selected && count) await G.WaffleMacros.reveal(h, r);
         return count;
       }});

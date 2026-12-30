@@ -180,8 +180,9 @@ async function walk(browser, profile, shots) {
       });
     });
     await dialog.getByRole("button", {name:/^Apply/}).click();
-    await panel.locator(".ui-notice").getByRole("button", {name:"Undo"}).click();
-    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit", "macro Undo preserves the later edit");
+    await panel.locator(".ui-notice", {hasText:"Other edits followed: step back with Edit › Undo."}).waitFor();
+    assert.equal(await panel.locator(".ui-notice").getByRole("button").count(), 0, "a receipt has no Undo once another edit followed");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit");
     assert.deepEqual(await widths(ids), [0.5, 0.5]);
 
     // Export shows the package and its permissions.
