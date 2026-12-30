@@ -101,7 +101,7 @@ module.exports = async function analysisDialogs(browser) {
     await page.keyboard.press("Enter");
     await pdn.getByText("Analysis cancelled.", {exact: true}).waitFor();
     assert.deepEqual([await row.count(), await pdn.locator(".ui-spinner").count(), await analyse.isDisabled(), await page.evaluate(() => window.ended)], [0, 0, false, 1], "Cancel ends the worker and puts the status line back");
-    assert.deepEqual([await footer(foot), actions.length], [[height, actions], 3], "and the footer's buttons");
+    assert.deepEqual([await footer(foot), actions.length], [[height, actions], 4], "and the footer's buttons");
     assert.deepEqual([await focused(), await live.count()], ["Analyse", 0], "and gives the keyboard back to Analyse");
     await analyse.focus(); await page.keyboard.press("Enter");
     await pdn.locator(".ui-workspace-stage-hd").first().click(); // the user is elsewhere when the row appears
