@@ -612,18 +612,20 @@ globalThis.WaffleDraftTools = (() => {
     const {doc, part} = partOf(q, key, q.documents.find(d => d.kind === "schematic" && holds(d, key))?.id), defs = defsOf(q);
     const source = q.documents.filter(d => d.kind === doc.kind).flatMap(d => holds(d, like) ? [A.findPart(d, like)] : [])[0], def = source ? defs.get(source.def) : q.library.find(d => [d.id, d.name].includes(like) && !d.mirrorOf);
     if (!def) refuse("No part or library part of the project is called " + like + ".");
-    if (def.id !== part.def) {
+    const same = def.id === part.def;
+    if (!same) {
       const plan = WaffleSwap.planLibrary(doc, defs, part.id, def.id, {project: q, keepValue: true});
       if (!plan.ok) refuse(plan.message);
       WaffleSwap.apply(q, plan);
+      notes.push(...plan.kept);
     }
     const each = q.documents.flatMap(d => d.items.filter(i => i.id === part.id || i.kind === "part" && part.link && i.link === part.link && d.kind === "pcb").map(i => [d, i])), value = source?.value ?? def.value ?? def.name;
     for (const [, i] of each) {
       i.value = value;
       if (source?.parameters) i.parameters = structuredClone(source.parameters); else delete i.parameters;
     }
-    // The land pattern of a board from another program is a library part of its own, which stays.
-    for (const [d, i] of each) if (d.kind === "pcb" && i.def !== def.id) {
+    // Two parts of one library part can have land patterns of their own on a board from another program. Those stay too.
+    if (same) for (const [d, i] of each) if (d.kind === "pcb" && i.def !== def.id) {
       const at = d.items.find(x => x.kind === "part" && x.link && x.link === source?.link), [has, wants] = [i, at].map(x => x && A.placedFootprint(defsOf(q), x, d)?.name);
       if (at && has !== wants) notes.push(i.ref + " keeps its footprint " + has + " on " + d.name + ". " + source.ref + " has " + wants + ".");
     }

@@ -261,6 +261,8 @@ globalThis.WaffleSwap = (() => {
     for(const [i,j] of pairs){const n=item.pinNets[a[i].number];if(n!==undefined&&b[j])next[b[j].number]=n;}
     return next;
   }
+  // The pins of a symbol, each with the pads that it goes to.
+  const padsByPin=def=>terminals(def,"schematic").map(p=>p.number+">"+A().padsForPin(def,p.number).join("+")).sort().join(",");
   // Edits that point `items` (in their documents) at `target`, keeping nets. kept: what board parts keep of their own.
   function retarget(docs,defs,entries,target,valueFrom,origin){
     const ops=[],wires=[],kept=[];
@@ -280,8 +282,9 @@ globalThis.WaffleSwap = (() => {
         }
         if(!geom(target,doc.kind)){
           // A board from another program has land patterns of its own beside the symbols of its sheets: one stays where the new symbol has the same pins.
-          if(doc.kind==="pcb"&&fromPrimary&&fromPrimary.id!==originFrom?.id&&signature(target,"schematic")===signature(originFrom,"schematic")){
-            kept.push(item.ref+" keeps its footprint "+A().placedFootprint(defs,item,doc)?.name+" on "+doc.name+".");
+          if(doc.kind==="pcb"&&fromPrimary&&fromPrimary.id!==originFrom?.id&&padsByPin(target)===padsByPin(originFrom)){
+            const has=A().placedFootprint(defs,item,doc)?.name,wants=target.activeFootprint||target.footprintName;
+            kept.push(item.ref+" keeps its footprint "+has+" on "+doc.name+"."+(wants&&!sameFpName(wants,has)?" Its new library part calls for "+wants+".":""));
             if(valueFrom&&item.value===(originFrom.value??originFrom.name))ops.push({doc:doc.id,id:item.id,set:{value:target.value??target.name}});
             continue;
           }
@@ -397,7 +400,7 @@ globalThis.WaffleSwap = (() => {
     if(terminals(target,doc.kind).length!==terminals(from,doc.kind,part).length)return fail(target.name+" has a different pin count.");
     const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true,{doc,part});
     if(edit.error)return fail(edit.error);
-    return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,
+    return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,kept:edit.kept,
       message:[[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+".",...edit.kept].join(" ")};
   }
 

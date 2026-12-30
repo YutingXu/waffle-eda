@@ -43,6 +43,19 @@ require("../support/async-suite.cjs")(async () => {
   V.setActive(project, null); epoch++;
   const base = WaffleAgentDraft.open(); assert.notEqual(drawn, await draw(base), "a picture shows what the variant fits"); base.close();
   assert.deepEqual([listed.name, listed.changes.map(({parts, value, not_fitted}) => [parts, value ?? not_fitted])], ["Low cost", [["C1", "22 nF"], ["C2", true]]]);
+  // In a project from another program the sheets have symbols and the board land patterns of its own. A part that becomes another library
+  // part keeps its land pattern, and the agent is told, with the footprint that the new part calls for.
+  project = WaffleParts.example(); front = project.documents.find(d => d.kind === "pcb"); epoch++;
+  for (const def of [...project.library]) {
+    const {symbol, ...land} = structuredClone(def);
+    project.library.push({...land, id: def.id + "-land"}); def.footprintName = def.footprint.name; delete def.footprint;
+  }
+  for (const part of front.items) if (part.kind === "part") part.def += "-land";
+  const has = Waffle.placedFootprint(new Map(project.library.map(d => [d.id, d])), front.items.find(i => i.ref === "C1"), front).name;
+  project.library.push({id: "other-cap", name: "CAP-47N", value: "47 nF", prefix: "C", footprintName: "CAPC3216", symbol: structuredClone(project.library.find(d => d.id === project.documents.find(d => d.kind === "schematic").items.find(i => i.ref === "C1").def).symbol)});
+  const imported = WaffleAgentDraft.open(), given = await imported.run("set_values", {changes: [{designator: "C1", like: "CAP-47N"}]}), after = (await imported.run("inspect_part", {component_id: "C1"})).places; imported.close();
+  assert.ok(given.notes.includes("C1 keeps its footprint " + has + " on " + front.name + ". Its new library part calls for CAPC3216."), JSON.stringify(given));
+  assert.deepEqual(after.map(x => x.value), ["47 nF", "47 nF"]);
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;
