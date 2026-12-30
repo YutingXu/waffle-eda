@@ -13,7 +13,10 @@ globalThis.WaffleODBData = (() => {
   const prop=value=>ascii(value).replace(/'/g,"\u0022");
   const xml=value=>ascii(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"})[c]);
   const pos=point=>point.map(n=>String(n/1e6)).join(" ");
-  const angle=n=>String(Math.round(((n||0)%360+360)%360*1e6)/1e6);
+  const angle=n=>{
+    const d=Number.isFinite(n) ? ((n%360)+360)%360 : 0;
+    return String((Math.round(d*1e6)%360e6)/1e6);
+  };
   const sorted=(a,b)=>a<b?-1:a>b?1:0;
   function unique(names,name) {
     let value=name,n=1;
@@ -166,8 +169,8 @@ globalThis.WaffleODBData = (() => {
     const {Waffle:A,WaffleFabOutputs:F}=G;
     const {parameters,fieldOf}=A.partParameters;
     const readParams=G.WaffleVariants?.appliedParameters(model.project,model.defs)||parameters;
-    const cmps={T:[],B:[]}, packages=new Map(), packageNames=new Set(), toes=new Map(), nets=new Map();
-    const surfacePads=new Map(), drilledPads=new Set(), holePoints=[];
+    const cmps={T:[],B:[]}, packages=new Map(), parcelFast=new Map(), packageNames=new Set(), toes=new Map(), nets=new Map();
+    const surfacePads=new Map(), drilledPads=new Map(), holePoints=[];
     const maskOpts=settings||F.settle({}), maskFilms={T:[],D:[]};
     for (const layer of schema.layers) {
       if (layer.type!=="SOLDER_MASK") continue;
@@ -194,26 +197,64 @@ globalThis.WaffleODBData = (() => {
     }
     netOf("");
     function surface(points) {
-      const ring=points.map(xy.local);
-      if (!ring.length) throw Error("An ODB++ package pin is missing geometry.");
-      return text(["CT","OB "+pos(ring[0])+" I",...ring.slice(1).map(q=>"OS "+pos(q)),"OS "+pos(ring[0]),"OE","CE"]).trimEnd();
+      const ring=[];
+      for (const p of points) {
+        const q=xy.local(p);
+        if (!ring.length || ring[ring.length-1][0]!==q[0] || ring[ring.length-1][1]!==q[1]) ring.push(q);
+      }
+      if (ring.length>1 && ring[0][0]===ring[ring.length-1][0] && ring[0][1]===ring[ring.length-1][1]) ring.pop();
+      if (ring.length<3) return null;
+      let twice=0;
+      for (let i=0; i<ring.length; i++) {
+        const a=ring[i], b=ring[(i+1)%ring.length];
+        twice+=a[0]*b[1]-b[0]*a[1];
+      }
+      if (twice===0) return null;
+      // ODB++ 8.1: island CT contours must be CW in Y-up (signed area < 0).
+      if (twice>0) ring.reverse();
+      let start=0;
+      for (let i=1; i<ring.length; i++) {
+        if (ring[i][0]<ring[start][0] || (ring[i][0]===ring[start][0] && ring[i][1]<ring[start][1])) start=i;
+      }
+      const ordered=start ? [...ring.slice(start),...ring.slice(0,start)] : ring;
+      return text(["CT","OB "+pos(ordered[0])+" I",...ordered.slice(1).map(q=>"OS "+pos(q)),"OS "+pos(ordered[0]),"OE","CE"]).trimEnd();
+    }
+    function isElectricalPad(pad,parent) {
+      if (pad.kind==="via"||pad.thermalVia) return false;
+      const d=pad.drill||0, w=pad.w||pad.diameter||d, h=pad.h||pad.diameter||d;
+      if (!(w>0&&h>0) || !(Number(xy.dimension(w))>0 && Number(xy.dimension(h))>0)) return false;
+      const L=G.WaffleLayers, RL=G.WaffleResolvedLand;
+      const layer=L.padLayer(parent,pad);
+      if (layer!=="Multi" && !model.stack.includes(layer)) return false;
+      if (d>0 && RL && !RL.padPlated(pad,parent,layer)) {
+        const layers=layer==="Multi" ? model.stack : [layer];
+        return layers.some(l=>RL.film(pad,l,model.stack)!=null);
+      }
+      return true;
+    }
+    function padOutlineData(pad) {
+      const w=pad.w||pad.diameter||pad.drill, h=pad.h||pad.diameter||pad.drill;
+      if (!(w>0&&h>0)) return null;
+      const shape=F.padShape(pad.shape,w,h)||"rect", g=F.padGeom(shape,w,h,pad.angle||0,pad);
+      const rotated=F.padOutline(g).map(q=>A.rotate(q,g.angle)).map(q=>[q[0]+pad.x,q[1]+pad.y]);
+      const outline=shape==="circle" ? (Number(xy.dimension(w/2))>0 ? "CR "+pos(xy.local([pad.x,pad.y]))+" "+xy.dimension(w/2) : null) : surface(rotated);
+      return outline ? {rotated,outline} : null;
     }
     function parcel(part) {
-      const {def,fp:own}=part, M=A.pcbMirror, base=M.original(def,model.defs), key=base.id+"/"+(own.name||"");
-      if (packages.has(key)) return packages.get(key);
-      const fp=M.drawing(own,def,model.defs,part.side==="Bottom");
+      const {def,fp:own,item}=part, M=A.pcbMirror, base=M.original(def,model.defs), bottom=part.side==="Bottom";
+      const canFast=own===def.footprint && !(own.pads||[]).some(p=>p.drill>0 && p.plated===undefined && !p.number);
+      const fastKey=canFast ? def.id+"\0"+(own.name||"")+"\0"+(bottom?"B":"T") : null;
+      if (fastKey && parcelFast.has(fastKey)) return parcelFast.get(fastKey);
+      const fp=M.drawing(own,def,model.defs,bottom);
       const points=[], pins=[], pinNames=new Set();
-      const name=unique(packageNames,field(fp.name||base.name,"package_"+(packages.size+1)));
-      for (const pad of fp.pads||[]) {
-        if (pad.kind==="via"||pad.thermalVia) continue;
-        const w=pad.w||pad.diameter||pad.drill, h=pad.h||pad.diameter||pad.drill;
-        if (!(w>0&&h>0)) continue;
-        const shape=F.padShape(pad.shape,w,h)||"rect", g=F.padGeom(shape,w,h,pad.angle||0,pad);
-        const rotated=F.padOutline(g).map(q=>A.rotate(q,g.angle)).map(q=>[q[0]+pad.x,q[1]+pad.y]);
-        points.push(...rotated);
-        const outline=shape==="circle" ? "CR "+pos(xy.local([pad.x,pad.y]))+" "+xy.dimension(w/2) : surface(rotated);
+      for (let idx=0; idx<(fp.pads||[]).length; idx++) {
+        const pad=fp.pads[idx], srcPad=own.pads?.[idx]||pad;
+        if (!isElectricalPad(srcPad,item)) continue;
+        const data=padOutlineData(pad);
+        if (!data) continue;
+        points.push(...data.rotated);
         const rawNumber=pad.number==null?"":String(pad.number);
-        pins.push({pin:pad, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline});
+        pins.push({pin:pad, srcIdx:idx, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline:data.outline});
       }
       for (const shape of fp.shapes||[]) {
         if (shape.kind==="circle" && shape.r>0) points.push([shape.x-shape.r,shape.y-shape.r],[shape.x+shape.r,shape.y+shape.r]);
@@ -221,15 +262,21 @@ globalThis.WaffleODBData = (() => {
       }
       const [minX,minY,maxX,maxY]=points.length?A.bounds(points):[-.5,-.5,.5,.5];
       const box=[minX,-maxY,maxX,-minY].map(xy.dimension);
-      // Non-essential pitch may be zero for packages with no stated pitch.
-      const record=["PKG "+name+" 0 "+box.join(" "),
-        "RC "+[minX,-maxY,Math.max(1e-6,maxX-minX),Math.max(1e-6,maxY-minY)].map(xy.dimension).join(" ")];
+      const body=["RC "+[minX,-maxY,Math.max(1e-6,maxX-minX),Math.max(1e-6,maxY-minY)].map(xy.dimension).join(" ")];
       for (const row of pins) {
         const p=row.pin, drilled=p.drill>0, blind=drilled&&p.fromLayer&&p.toLayer&&(p.fromLayer!=="Top"||p.toLayer!=="Bottom");
-        record.push("PIN "+row.number+" "+(blind?"B":drilled?"T":"S")+" "+pos(xy.local([p.x,p.y]))+" 0 E "+(drilled?"T":"S"),row.outline);
+        const fhs=drilled ? xy.dimension(p.drill) : "0";
+        body.push("PIN "+row.number+" "+(blind?"B":drilled?"T":"S")+" "+pos(xy.local([p.x,p.y]))+" "+fhs+" E "+(drilled?"T":"S"),row.outline);
       }
-      const pkg={number:packages.size,name,pins,record};
-      packages.set(key,pkg);
+      const key=base.id+"\0"+(own.name||"")+"\0"+box.join(" ")+"\0"+body.join("\n");
+      let pkg=packages.get(key);
+      if (!pkg) {
+        const name=unique(packageNames,field(fp.name||base.name,"package_"+(packages.size+1)));
+        // Non-essential pitch may be zero for packages with no stated pitch.
+        pkg={number:packages.size,name,pins,record:["PKG "+name+" 0 "+box.join(" "),...body]};
+        packages.set(key,pkg);
+      }
+      if (fastKey) parcelFast.set(fastKey,pkg);
       return pkg;
     }
     const names=new Set(), variantLists=new Map();
@@ -258,22 +305,39 @@ globalThis.WaffleODBData = (() => {
       }
       const byNumber=new Map();
       for (const pad of part.fp.pads||[]) {
-        if (pad.kind==="via"||pad.thermalVia) continue;
+        if (!isElectricalPad(pad,item) || !padOutlineData(pad)) continue;
         const id=String(pad.number??"");
         if (!byNumber.has(id)) byNumber.set(id,[]);
         byNumber.get(id).push(pad);
       }
-      for (const [i,{pin,number:pinName}] of pkg.pins.entries()) {
+      for (const [i,{pin,srcIdx,number:pinName}] of pkg.pins.entries()) {
         const rawId=String(pin.number??"");
-        const available=byNumber.get(rawId);
-        const p=available?.length?available.shift():pin;
+        const direct=part.fp.pads?.[srcIdx];
+        const p=(direct && isElectricalPad(direct,item) && String(direct.number??"")===rawId && padOutlineData(direct))
+          ? direct
+          : (byNumber.get(rawId)?.length ? byNumber.get(rawId).shift() : pin);
         const at=A.world([p.x,p.y],item);
         const net=netOf(item.pinNets?.[rawId]??p.net);
         const sub=subnet(net,"TOP "+[boardSide,number,i].join(" "));
-        toes.set(padKey({ref:item.ref,pin:rawId},pointKey(at)),sub);
+        const tk=padKey({ref:item.ref,pin:rawId},pointKey(at));
+        let list=toes.get(tk);
+        if (!list) toes.set(tk,list=[]);
+        list.push({sub,layer:G.WaffleLayers.padLayer(item,p),pad:p,drill:p.drill>0});
         component.row.push("TOP "+[i,pos(xy.raw(at)),rotation,orientation,net.number,sub.index,rawId?field(rawId,pinName):"$NONE$"].join(" "));
       }
       items.push(component);
+    }
+    function pickToe(key,layerKey,forHole) {
+      const list=toes.get(key);
+      if (!list?.length) return null;
+      if (list.length===1) return list[0].sub;
+      if (forHole) return (list.find(c=>c.drill) || list[0]).sub;
+      const exact=list.filter(c=>c.layer===layerKey);
+      if (exact.length===1) return exact[0].sub;
+      if (exact.length>1) return (exact.find(c=>!c.sub.refs.length) || exact[0]).sub;
+      const multi=list.filter(c=>c.layer==="Multi" && G.WaffleLayers.onLayer("Multi",layerKey,c.pad));
+      if (multi.length) return (multi.find(c=>!c.sub.refs.length) || multi[0]).sub;
+      return list[0].sub;
     }
     function appendRefs(sub,kind,layer,first,end) {
       for (let i=first;i<end;i++) sub.refs.push("FID "+kind+" "+layer.number+" "+i);
@@ -284,9 +348,9 @@ globalThis.WaffleODBData = (() => {
     }
     function graphic(f,layer,first,end) {
       if (end===first) return;
-      if (!schema.copper.has(layer.key) || f.fn==="NonConductor") return;
+      if (!schema.copper.has(layer.key) || f.fn==="NonConductor" || f.polarity==="clear" || f.t==="clear") return;
       const net=netOf(f.net);
-      const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), toe=toes.get(key);
+      const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), toe=key&&pickToe(key,layer.key,false);
       if (f.t==="flash" && f.use==="pad" && !f.thermalVia) {
         const type=layer.key==="Top"?"T":layer.key==="Bottom"?"D":"I";
         const location=JSON.stringify([key,layer.number,net.number]);
@@ -301,10 +365,15 @@ globalThis.WaffleODBData = (() => {
     }
     function hole(hit,layer,first,end) {
       if (end===first || hit.backdrill) return;
-      const at=pointKey(hit.at), key=padKey(hit,at), isVia=Boolean(hit.via||hit.thermalVia);
-      if (!isVia) drilledPads.add(key);
       if (!hit.plated) return;
-      const net=netOf(hit.net), toe=toes.get(key);
+      const at=pointKey(hit.at), key=padKey(hit,at), isVia=Boolean(hit.via||hit.thermalVia);
+      if (!isVia) {
+        let spanned=drilledPads.get(key);
+        if (!spanned) drilledPads.set(key,spanned=new Set());
+        const [a,b]=hit.span||[0,model.stack.length-1];
+        for (let i=a;i<=b;i++) if (model.stack[i]) spanned.add(model.stack[i]);
+      }
+      const net=netOf(hit.net), toe=pickToe(key,null,true);
       const sub=!isVia&&toe ? toe : (isVia?viaSubnet(net,at):(net.trace??=subnet(net,"TRC")));
       appendRefs(sub,"H",layer,first,end);
       const backdrill=isVia ? backdrills.get(at) : null;
@@ -332,7 +401,7 @@ globalThis.WaffleODBData = (() => {
       const layers=schema.layers.map(l=>l.name);
       const netList=[...nets.values()];
       netNames(netList);
-      const points=[...[...surfacePads.values()].filter(pad=>!drilledPads.has(pad.key)),...holePoints];
+      const points=[...[...surfacePads.values()].filter(pad=>!drilledPads.get(pad.key)?.has(pad.layer.key)),...holePoints];
       files.set(root+"eda/data",text([xy.units,"LYR "+layers.join(" "),
         ...netList.flatMap(n=>["NET "+n.name,...n.subnets.flatMap(s=>["SNT "+s.label,...s.refs])]),
         ...[...packages.values()].flatMap(p=>p.record)]));

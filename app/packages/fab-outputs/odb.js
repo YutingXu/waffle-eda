@@ -15,7 +15,14 @@ globalThis.WaffleODB = (() => {
   const block = (type, fields) => type + " {\n" + Object.entries(fields).map(([key,value]) => key + "=" + value).join("\n") + "\n}\n";
   const text = lines => lines.join("\n") + "\n";
   const linear = points => points.map((a,i) => ({kind:"line", a, b:points[(i+1)%points.length]}));
-  const angle = degrees => digits(((degrees || 0) % 360 + 360) % 360);
+  const angle = degrees => {
+    const d = Number.isFinite(degrees) ? ((degrees % 360) + 360) % 360 : 0;
+    return String((Math.round(d * 1e6) % 360e6) / 1e6);
+  };
+  const decimal = (value, dp = 8) => {
+    const s = value.toFixed(dp).replace(/\.?0+$/, "");
+    return s === "-0" ? "0" : s;
+  };
 
   let standardFontData;
   function standardFont() {
@@ -155,12 +162,13 @@ globalThis.WaffleODB = (() => {
     const F = G.WaffleFabOutputs, mm = F.projectCam(F.originFor(model,options));
     const scale = options.units === "in" ? 1/25.4 : 1;
     const position = options.units === "in" ? "INCH" : "MM";
-    const plot = ([x,y]) => {
-      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x)>2450 || Math.abs(y)>2450)
+    const inRange = ([x,y]) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x)<=2450 && Math.abs(y)<=2450;
+    const plot = point => {
+      if (!inRange(point))
         throw Error("A coordinate exceeds the ODB++ Design 8.1 range.");
-      return [Math.round(x*scale*1e6),Math.round(y*scale*1e6)];
+      return [Math.round(point[0]*scale*1e6),Math.round(point[1]*scale*1e6)];
     };
-    return {units:"UNITS="+position, raw:point=>plot(mm(point)),
+    return {units:"UNITS="+position, raw:point=>plot(mm(point)), fits:point=>inRange(mm(point)),
       local:point=>plot([point[0],-point[1]]), dimension:value=>digits(value*scale),
       macroPoint:([x,y])=>[x,-y].map(n=>Math.round(Number((n*scale).toFixed(6))*1e6)),
       aperture:value=>digits(Number((value*scale).toFixed(6))*1000), scale,
@@ -183,7 +191,9 @@ globalThis.WaffleODB = (() => {
         ...[...strings].map(([value,i])=>"&"+i+" "+value),...rows])};
   }
   function stroke(path,width,t,xy,tool=0,attributes="",polarity="P") {
-    const aperture=t.symbol("r"+xy.aperture(width));
+    const d=xy.aperture(width);
+    if (!(Number(d)>0)) return;
+    const aperture=t.symbol("r"+d);
     let previous=null, first=null, drew=false;
     for (const point of path) {
       const q=xy.raw(point);
@@ -196,9 +206,20 @@ globalThis.WaffleODB = (() => {
     }
     if (!drew && first) t.add("P "+pos(first)+" "+aperture+" "+polarity+" "+tool+" 0"+attributes);
   }
+  function safeSegments(segments,fits) {
+    if (!fits || !segments.some(g=>g.kind==="arc" && !fits(g.c))) return segments;
+    const S=G.WaffleBoardShape, out=[];
+    for (const g of segments) {
+      if (g.kind==="arc" && !fits(g.c)) {
+        const pts=S.arcPoints(g,.0005);
+        for (let i=1; i<pts.length; i++) out.push({kind:"line", a:pts[i-1], b:pts[i]});
+      } else out.push(g);
+    }
+    return out;
+  }
   // A stroked contour (WaffleFabOutputs.contourPlan) as L and A records.
   function strokeContour(t,segments,xy,aperture,attributes="",polarity="P") {
-    const plan=G.WaffleFabOutputs.contourPlan(segments,xy.raw);
+    const plan=G.WaffleFabOutputs.contourPlan(safeSegments(segments,xy.fits),xy.raw);
     if (!plan) return;
     let prev=plan.first;
     for (const op of plan.ops) {
@@ -208,20 +229,66 @@ globalThis.WaffleODB = (() => {
     }
   }
   function arcStroke(t,arc,points,width,xy,polarity) {
-    const A=G.Waffle;
-    if (!G.WaffleFabOutputs.arcFits(xy.raw(A.arcPoint(arc,arc.start)),xy.raw(A.arcPoint(arc,arc.end)),xy.raw(arc.c),A.arcSweep(arc))) {stroke(points,width,t,xy,0,"",polarity);return;}
-    strokeContour(t,[{...arc,kind:"arc"}],xy,t.symbol("r"+xy.aperture(width)),"",polarity);
+    const d=xy.aperture(width);
+    if (!(Number(d)>0)) return;
+    const A=G.Waffle, p0=A.arcPoint(arc,arc.start), p1=A.arcPoint(arc,arc.end);
+    if (!xy.fits(arc.c) || !G.WaffleFabOutputs.arcFits(xy.raw(p0),xy.raw(p1),xy.raw(arc.c),A.arcSweep(arc))) {
+      const chord=points?.length>2 ? points : G.WaffleBoardShape.arcPoints({...arc,kind:"arc"},.0005);
+      stroke(chord.length>=2?chord:points,width,t,xy,0,"",polarity);
+      return;
+    }
+    strokeContour(t,[{...arc,kind:"arc"}],xy,t.symbol("r"+d),"",polarity);
   }
   function profileStroke(t,rings,width,xy) {
-    const aperture=t.symbol("r"+xy.aperture(width));
+    const d=xy.aperture(width);
+    if (!(Number(d)>0)) return;
+    const aperture=t.symbol("r"+d);
     const drill=t.attr(".drill"), chain=t.attr(".rout_chain");
     for (const [i,ring] of rings.entries()) strokeContour(t,ring,xy,aperture,";"+drill+"=1,"+chain+"="+(i+1));
   }
+  function quantizedArea(pts) {
+    let twice=0;
+    for (let i=0, n=pts.length; i<n; i++) {
+      const a=pts[i], b=pts[(i+1)%n];
+      twice+=a[0]*b[1]-b[0]*a[1];
+    }
+    return twice;
+  }
+  function contourPlanArea(plan) {
+    let area=0, prev=plan.first;
+    for (const op of plan.ops) {
+      const q=op.q;
+      area+=(prev[0]*q[1]-q[0]*prev[1])/2;
+      if (op.kind==="arc") {
+        const c=op.c, dir=op.ccw?1:-1;
+        const r=(Math.hypot(prev[0]-c[0],prev[1]-c[1])+Math.hypot(q[0]-c[0],q[1]-c[1]))/2;
+        const a=Math.atan2(prev[1]-c[1],prev[0]-c[0]), b=Math.atan2(q[1]-c[1],q[0]-c[0]);
+        const sw=same(prev,q) ? 2*Math.PI : ((dir*(b-a))+2*Math.PI)%(2*Math.PI);
+        area+=dir*0.5*r*r*(sw-Math.sin(sw));
+      }
+      prev=q;
+    }
+    return area;
+  }
+  function reversePlan(plan) {
+    const starts=[plan.first];
+    for (let i=0; i<plan.ops.length-1; i++) starts.push(plan.ops[i].q);
+    const ops=[];
+    for (let i=plan.ops.length-1; i>=0; i--) {
+      const op=plan.ops[i], target=starts[i];
+      if (op.kind==="arc") ops.push({kind:"arc",p:op.q,q:target,c:op.c,ccw:!op.ccw});
+      else ops.push({kind:"line",q:target});
+    }
+    return ops;
+  }
   // A surface contour (WaffleFabOutputs.contourPlan, closed) as OB/OS/OC/OE records.
-  function contour(segments,map,type="I") {
-    const plan=G.WaffleFabOutputs.contourPlan(segments,map,{close:true});
+  function contour(segments,map,type="I",fits=null) {
+    const plan=G.WaffleFabOutputs.contourPlan(safeSegments(segments,fits),map,{close:true});
     if (!plan?.ops.length) return [];
-    return ["OB "+pos(plan.first)+" "+type,...plan.ops.map(op => op.kind==="arc" ? "OC "+pos(op.q)+" "+pos(op.c)+" "+direction(op) : "OS "+pos(op.q)),"OE"];
+    const area=contourPlanArea(plan);
+    if (!(Math.abs(area)>1e-6)) return [];
+    const ops=(area<0)===(type==="I") ? plan.ops : reversePlan(plan);
+    return ["OB "+pos(plan.first)+" "+type,...ops.map(op => op.kind==="arc" ? "OC "+pos(op.q)+" "+pos(op.c)+" "+direction(op) : "OS "+pos(op.q)),"OE"];
   }
   function inspectProfileRings(profile,xy) {
     const S=G.WaffleBoardShape, {orient,boxPairs}=G.WaffleGeometry;
@@ -306,6 +373,23 @@ globalThis.WaffleODB = (() => {
       }
     }
   }
+  function convexHull(points) {
+    const pts=points.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    if (pts.length<3) return pts;
+    const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+    const lo=[], hi=[];
+    for (const p of pts) {
+      while (lo.length>=2 && cross(lo[lo.length-2],lo[lo.length-1],p)<=0) lo.pop();
+      lo.push(p);
+    }
+    for (let i=pts.length-1; i>=0; i--) {
+      const p=pts[i];
+      while (hi.length>=2 && cross(hi[hi.length-2],hi[hi.length-1],p)<=0) hi.pop();
+      hi.push(p);
+    }
+    lo.pop(); hi.pop();
+    return lo.concat(hi);
+  }
   function normalizeStepProfile(profile,xy,info,encloses,islandError) {
     const S=G.WaffleBoardShape, P=G.WafflePolygonPour;
     const selfCrossError="The ODB++ board outline crosses or touches itself. Check the board shape.";
@@ -326,7 +410,11 @@ globalThis.WaffleODB = (() => {
     const cutPts=new Map();
     for (let i=1; i<profile.length; i++) cutPts.set(i,flattenPts(profile[i],info.intersecting(i,i)));
 
-    let onlyOutline=null;
+    let onlyOutline=null, outerHull=null;
+    const inNotchPocket=pts=>{
+      outerHull??=convexHull(outerPts);
+      return outerHull.length>=3 && P.intersection([outerHull],[pts]).some(isl=>Math.abs(S.polyArea(isl.outline))>1e-9);
+    };
     if (info.outlineSelfCross) {
       onlyOutline=nonSliver(P.union([outerPts]));
       if (!onlyOutline.length) throw Error("The ODB++ board shape is degenerate.");
@@ -335,15 +423,25 @@ globalThis.WaffleODB = (() => {
         throw Error(selfCrossError);
     }
 
-    const initialSeeds=[];
+    const initialSeeds=[], droppedCutouts=new Set();
     for (let i=1; i<profile.length; i++) {
       if (!encloses(0,i)) {
-        if (!nonSliver(P.intersection([outerPts],[cutPts.get(i)])).length) throw Error(outsideError);
+        if (!nonSliver(P.intersection([outerPts],[cutPts.get(i)])).length) {
+          if (inNotchPocket(cutPts.get(i))) { droppedCutouts.add(i); continue; }
+          throw Error(outsideError);
+        }
         initialSeeds.push(i);
       } else if (info.outlineCutouts.has(i)) initialSeeds.push(i);
     }
     const edgeCutouts=new Set();
     addCutoutCluster(edgeCutouts,initialSeeds,info.neighbors);
+
+    if (!info.outlineSelfCross && !edgeCutouts.size && droppedCutouts.size) {
+      const effectiveProfile=[profile[0],...profile.slice(1).filter((_,idx)=>!droppedCutouts.has(idx+1))];
+      const effInfo=inspectProfileRings(effectiveProfile,xy), effEncloses=profileEncloses(effectiveProfile);
+      if (!effInfo.outlineSelfCross && !effInfo.outlineCutouts.size && effectiveProfile.every((_,k)=>!k || effEncloses(0,k)))
+        return {effectiveProfile,effInfo,effEncloses,droppedCutouts:droppedCutouts.size};
+    }
 
     for (let iter=0; iter<=profile.length; iter++) {
       const islands=edgeCutouts.size
@@ -358,25 +456,29 @@ globalThis.WaffleODB = (() => {
       const islandHoles=isl.holes.filter(h=>Math.abs(S.polyArea(h))>=1e-4).map(h=>cleanProfileRing(h,xy));
       if (islandHoles.some(h=>h.length<3)) throw Error("The ODB++ board shape is degenerate.");
       const remainingIndices=[];
-      for (let i=1; i<profile.length; i++) if (!edgeCutouts.has(i)) remainingIndices.push(i);
+      for (let i=1; i<profile.length; i++) if (!edgeCutouts.has(i) && !droppedCutouts.has(i)) remainingIndices.push(i);
       const effectiveProfile=[linear(cleanOuter),...islandHoles.map(linear),...remainingIndices.map(i=>profile[i])];
       const effInfo=inspectProfileRings(effectiveProfile,xy), effEncloses=profileEncloses(effectiveProfile);
 
       const extra=[], holeOffset=1+islandHoles.length;
+      let droppedMore=false;
       for (let k=holeOffset; k<effectiveProfile.length; k++) {
         const origIdx=remainingIndices[k-holeOffset];
         if (effInfo.outlineCutouts.has(k) || !effEncloses(0,k)) {
-          if (!nonSliver(P.intersection([cleanOuter],[cutPts.get(origIdx)])).length) throw Error(outsideError);
+          if (!nonSliver(P.intersection([cleanOuter],[cutPts.get(origIdx)])).length) {
+            if (inNotchPocket(cutPts.get(origIdx))) { droppedCutouts.add(origIdx); droppedMore=true; continue; }
+            throw Error(outsideError);
+          }
           extra.push(origIdx);
         }
       }
-      if (extra.length) {
-        addCutoutCluster(edgeCutouts,extra,info.neighbors);
+      if (extra.length || droppedMore) {
+        if (extra.length) addCutoutCluster(edgeCutouts,extra,info.neighbors);
         continue;
       }
       if (effInfo.outlineSelfCross) throw Error(selfCrossError);
       if (effInfo.outlineCutouts.size) throw Error(meetError);
-      return {effectiveProfile,effInfo,effEncloses};
+      return {effectiveProfile,effInfo,effEncloses,droppedCutouts:droppedCutouts.size};
     }
     throw Error(meetError);
   }
@@ -390,14 +492,14 @@ globalThis.WaffleODB = (() => {
       if (info.routeOnly.has(i)) return [];
       const type=i?"H":"I", oriented=S.orient(ring,i>0);
       // Model Y points down. After plotting, the island is clockwise and holes are counterclockwise.
-      let rows=contour(oriented,xy.raw,type);
+      let rows=contour(oriented,xy.raw,type,xy.fits);
       if (rows.length<5) {
         const split=oriented.flatMap(segment=>{
           if (segment.kind!=="arc") return [segment];
           const third=S.sweep(segment)/3;
           return S.splitArc(segment,[segment.start+third,segment.start+2*third]);
         });
-        rows=contour(split,xy.raw,type);
+        rows=contour(split,xy.raw,type,xy.fits);
       }
       if (rows.length<5 || Math.abs(S.signedArea(ring))<1e-12) throw Error("The ODB++ board shape is degenerate.");
       return [rows];
@@ -414,23 +516,27 @@ globalThis.WaffleODB = (() => {
     const needsNormalization=info.outlineSelfCross || info.outlineCutouts.size>0 || profile.some((_,i)=>i>0 && !encloses(0,i));
     if (!needsNormalization) {
       emitProfileRings(t,profile,xy,info,encloses,islandError);
-      return {profile,routedCutouts:info.routeOnly.size};
+      return {profile,routedCutouts:info.routeOnly.size,droppedCutouts:0};
     }
-    const {effectiveProfile,effInfo,effEncloses}=normalizeStepProfile(profile,xy,info,encloses,islandError);
+    const {effectiveProfile,effInfo,effEncloses,droppedCutouts}=normalizeStepProfile(profile,xy,info,encloses,islandError);
     emitProfileRings(t,effectiveProfile,xy,effInfo,effEncloses,islandError);
-    return {profile,routedCutouts:effInfo.routeOnly.size};
+    return {profile,routedCutouts:effInfo.routeOnly.size,droppedCutouts};
   }
   function pointRing(points, map, type="I") {
-    const q=points.map(map);
-    if (q.length<3) return [];
-    let cur=q[0];
-    const rows=["OB "+pos(cur)+" "+type];
-    for (let i=0; i<q.length; i++) {
-      const next=q[(i+1)%q.length];
-      if (!same(cur,next)) rows.push("OS "+pos(next));
-      cur=next;
+    const q=[];
+    for (const p of points) {
+      const pt=map(p);
+      if (!q.length || !same(q[q.length-1],pt)) q.push(pt);
     }
-    return rows.length>=4 ? [...rows,"OE"] : [];
+    if (q.length>1 && same(q[0],q[q.length-1])) q.pop();
+    if (q.length<3) return [];
+    const twice=quantizedArea(q);
+    if (twice===0) return [];
+    if ((twice<0)!==(type==="I")) q.reverse();
+    const rows=["OB "+pos(q[0])+" "+type];
+    for (let i=1; i<q.length; i++) rows.push("OS "+pos(q[i]));
+    rows.push("OS "+pos(q[0]),"OE");
+    return rows;
   }
   function surface(t, island, holes=[], polarity="P", attributes="") {
     if (island.length) t.add(text(["S "+polarity+" 0"+attributes,...island,...holes.flat(),"SE"]).trimEnd());
@@ -441,14 +547,14 @@ globalThis.WaffleODB = (() => {
     if (f.contour) {
       const holes=f.holeContours||(f.holes||[]).map(linear);
       if (!holes.length || (polarity==="N" ? G.WaffleGeometryMaterial.cutoutsClear(f.contour,holes) : G.WaffleBoardShapeSources.cutInContours(f.contour,holes))) {
-        surface(t,contour(f.contour,xy.raw),holes.map(h=>contour(h,xy.raw,"H")),polarity);
+        surface(t,contour(f.contour,xy.raw,"I",xy.fits),holes.map(h=>contour(h,xy.raw,"H",xy.fits)),polarity);
         return;
       }
     }
     const quantized=points=>points.map(xy.raw).filter((p,i,all)=>!i||!same(p,all[i-1]));
     if (polarity==="N") {
       const holes=f.holeContours||f.holes;
-      const ringOf=(loop,type)=>loop.some(e=>e.kind==="arc") ? contour(loop,xy.raw,type) : simple(quantized(loop.map(e=>e.a)),type);
+      const ringOf=(loop,type)=>loop.some(e=>e.kind==="arc") ? contour(loop,xy.raw,type,xy.fits) : simple(quantized(loop.map(e=>e.a)),type);
       if (holes?.length) {
         for (const {outer,holes:inner} of G.WaffleGeometryMaterial.profile(f.contour||f.points,holes))
           surface(t,ringOf(outer,"I"),inner.map(h=>ringOf(h,"H")),polarity);
@@ -462,27 +568,37 @@ globalThis.WaffleODB = (() => {
     for (const hole of holes.failed) surface(t,simple(hole,"I"),[],"N");
   }
   function symbolOf(g,xy,library) {
-    const w=xy.aperture(g.w), h=xy.aperture(g.h), box="rect"+w+"x"+h;
+    const w=xy.aperture(g.w), h=xy.aperture(g.h), nw=Number(w), nh=Number(h);
     const standard=name=>({name,orient:angle(g.angle)});
-    if (g.shape==="circle") return standard("r"+w);
+    if (g.shape==="circle") return nw>0 ? standard("r"+w) : null;
+    if (g.shape==="custom" || g.shape==="ellipse") {
+      const polygon=pointRing(G.WaffleFabOutputs.padOutline(g),xy.local);
+      return polygon.length ? customSymbol(library,{polygon},angle(g.angle)) : null;
+    }
+    if (!(nw>0 && nh>0)) return null;
+    const box="rect"+w+"x"+h;
     if (g.shape==="obround") return standard("oval"+w+"x"+h);
-    const corner=value=>digits(Math.min(Number(xy.aperture(value)),Number(w)/2,Number(h)/2));
-    if (g.shape==="octagon" && g.t>1e-9) return standard(box+"xc"+corner(g.t));
+    const corner=value=>digits(Math.min(Number(xy.aperture(value)),nw/2,nh/2));
+    if (g.shape==="octagon" && g.t>1e-9) {
+      const c=corner(g.t);
+      return Number(c)>0 ? standard(box+"xc"+c) : standard(box);
+    }
     if (g.shape==="roundrect" && g.r>1e-9) {
+      const rc=xy.aperture(2*g.r);
+      if (!(Number(rc)>0)) return standard(box);
       // The common Gerber film rounds each part of a rounded aperture separately.
       // A single parametric ODB radius would derive different corner centres.
       const r=g.r,cx=g.w/2-r,cy=g.h/2-r,primitives=[];
       for (const [width,height] of [[g.w,g.h-2*r],[g.w-2*r,g.h]]) {
-        if (width>1e-9 && height>1e-9)
-          primitives.push({name:"rect"+xy.aperture(width)+"x"+xy.aperture(height),at:[0,0],orient:angle(g.angle)});
+        const aw=xy.aperture(width), ah=xy.aperture(height);
+        if (width>1e-9 && height>1e-9 && Number(aw)>0 && Number(ah)>0)
+          primitives.push({name:"rect"+aw+"x"+ah,at:[0,0],orient:angle(g.angle)});
       }
       for (const at of [[cx,cy],[-cx,cy],[-cx,-cy],[cx,-cy]])
-        primitives.push({name:"r"+xy.aperture(2*r),at:xy.macroPoint(G.Waffle.rotate(at,g.angle)),orient:"0"});
+        primitives.push({name:"r"+rc,at:xy.macroPoint(G.Waffle.rotate(at,g.angle)),orient:"0"});
       return customSymbol(library,{primitives},"0");
     }
-    if (g.shape!=="custom" && g.shape!=="ellipse") return standard(box);
-    const polygon=pointRing(G.WaffleFabOutputs.padOutline(g),xy.local);
-    return customSymbol(library,{polygon},angle(g.angle));
+    return standard(box);
   }
   function customSymbol(library,content,orient) {
     const key=JSON.stringify(content);
@@ -494,32 +610,37 @@ globalThis.WaffleODB = (() => {
     const polarity=f.polarity==="clear" ? "N" : "P";
     if (f.t==="flash") {
       const shape=F.plotPad(f,options);
-      if (shape) {
-        const {name,orient}=symbolOf(shape,xy,symbols);
-        t.add("P "+pos(xy.raw(f.at))+" "+t.symbol(name)+" "+polarity+" 0 8 "+orient);
-      }
+      const sym=shape && symbolOf(shape,xy,symbols);
+      if (sym) t.add("P "+pos(xy.raw(f.at))+" "+t.symbol(sym.name)+" "+polarity+" 0 8 "+sym.orient);
     } else if (f.t==="stroke") {
       if (f.arc) arcStroke(t,f.arc,f.points,f.width,xy,polarity);
       else stroke(f.points,f.width,t,xy,0,"",polarity);
     } else if (f.t==="circle") {
+      const d=xy.aperture(f.width);
+      if (!(Number(d)>0)) return;
       const at=xy.raw([f.c[0]+f.r,f.c[1]]);
-      t.add("A "+pos(at)+" "+pos(at)+" "+pos(xy.raw(f.c))+" "+t.symbol("r"+xy.aperture(f.width))+" "+polarity+" 0 "+direction({ccw:true}));
+      t.add("A "+pos(at)+" "+pos(at)+" "+pos(xy.raw(f.c))+" "+t.symbol("r"+d)+" "+polarity+" 0 "+direction({ccw:true}));
     } else if (f.t==="region") plotRegion(t,f,xy,polarity);
     else if (f.t==="pour") {
       const [outer,...holes]=G.WafflePCBPours.contourSegments(f, f.rings).map((ring,i)=>{
         const cut=!!f.cut?.has(i), type=cut ? "H" : "I";
-        return {cut, rows:ring.some(g => g.kind === "arc") ? contour(ring,xy.raw,type) : pointRing(ring.map(g => g.a),xy.raw,type)};
+        return {cut, rows:ring.some(g => g.kind === "arc") ? contour(ring,xy.raw,type,xy.fits) : pointRing(ring.map(g => g.a),xy.raw,type)};
       });
       surface(t,outer.rows,holes.filter(h=>h.cut).map(h=>h.rows));
       for (const hole of holes) if (!hole.cut) surface(t,hole.rows,[],"N");
     }
   }
-  function drillRows(t,group,xy,electrical,layer) {
+  function drillRows(t,group,xy,electrical,layer,options) {
     const tools=new Map(), drillXY={raw:xy.drillPoint,aperture:xy.drillSize};
+    let count=0;
     for (const hit of group.hits) {
       const type=group.plated ? hit.via ? "VIA" : "PLATED" : "NON_PLATED";
       const type2=group.laser ? "LASER" : "STANDARD";
       const width=xy.drillSize(hit.d), key=type+" "+type2+" "+width;
+      if (!(Number(width)>0)) {
+        options?.plottedFeature?.(hit,false,layer.name);
+        continue;
+      }
       if (!tools.has(key)) tools.set(key,{NUM:tools.size+1,TYPE:type,TYPE2:type2,MIN_TOL:0,MAX_TOL:0,BIT:"",
         FINISH_SIZE:hit.backdrill?-1:width,DRILL_SIZE:width});
       const start=t.rows.length, tool=tools.get(key).NUM;
@@ -529,9 +650,12 @@ globalThis.WaffleODB = (() => {
       const attributes=";"+fields.join(",");
       if (hit.endpoints) stroke(hit.endpoints,hit.d,t,drillXY,tool,attributes);
       else t.add("P "+pos(xy.drillPoint(hit.at))+" "+t.symbol("r"+width)+" P "+tool+" 0"+attributes);
+      const plotted=t.rows.length>start;
+      if (plotted) count++;
+      options?.plottedFeature?.(hit,plotted,layer.name);
       electrical.hole(hit,layer,start,t.rows.length);
     }
-    return xy.units+"\n"+[...tools.values()].map(tool=>block("TOOLS",tool)).join("");
+    return {tools:xy.units+"\n"+[...tools.values()].map(tool=>block("TOOLS",tool)).join(""),count};
   }
 
   function physicalStack(model) {
@@ -817,8 +941,9 @@ globalThis.WaffleODB = (() => {
     const F=G.WaffleFabOutputs, xy=coordinates(model,settings), root="steps/"+name+"/";
     const stats={features:0,arcs:0,drills:0,components:0,nets:0};
     const shape=tape(xy.units);
-    const {profile,routedCutouts}=stepProfile(shape,model,xy);
+    const {profile,routedCutouts,droppedCutouts}=stepProfile(shape,model,xy);
     if (routedCutouts) stats.routedCutouts=routedCutouts;
+    if (droppedCutouts) stats.droppedCutouts=droppedCutouts;
     files.set(root+"profile",shape.output());
     const featureIds=new Map(schema.layers.filter(l=>l.type!=="DIELECTRIC" && l.type!=="COMPONENT")
       .map(l=>[l,schema.layers.length*(index+1)+l.uid]));
@@ -841,8 +966,8 @@ globalThis.WaffleODB = (() => {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
       const material=schema.materialRows.get(layer.key);
-      if (material?.dk!=null) attributes.push(".dielectric_constant="+material.dk);
-      if (material?.df!=null) attributes.push(".loss_tangent="+material.df);
+      if (Number.isFinite(material?.dk)) attributes.push(".dielectric_constant="+decimal(material.dk,6));
+      if (Number.isFinite(material?.df)) attributes.push(".loss_tangent="+decimal(material.df,8));
       if (layer.subtype==="STIFFENER" && material?.material) {
         const mat=odbText(material.material);
         if (mat) attributes.push(".stiffener_material="+mat);
@@ -855,9 +980,9 @@ globalThis.WaffleODB = (() => {
       const t=tape(xy.units,featureIds.get(layer));
       const group=groups.get(layer);
       if (group) {
-        files.set(path+"tools",drillRows(t,group,xy,fids,layer));
-        stats.drills+=group.hits.length;
-        for (const hit of group.hits) options.plottedFeature?.(hit,true,layer.name);
+        const drilled=drillRows(t,group,xy,fids,layer,options);
+        files.set(path+"tools",drilled.tools);
+        stats.drills+=drilled.count;
       } else if (layer.key==="outline") {
         // The panel's finished contour includes every routed channel and the tab gaps.
         // A repeated board contributes its profile for reference and no machining paths.
@@ -957,8 +1082,12 @@ globalThis.WaffleODB = (() => {
       files.set("symbols/"+name+"/features",t.output());
     }
     stats.layers=schema.layers.length; stats.symbols=symbols.size;
-    const warnings=[...new Set(models.flatMap((model,i)=>[...F.warnings(model),...(stats.steps[steps[i]].routedCutouts ?
-      [model.doc.name+": Intersecting cutout paths are on the profile_rout layer."] : [])]))];
+    const warnings=[...new Set(models.flatMap((model,i)=>{
+      const st=stats.steps[steps[i]], list=[...F.warnings(model)];
+      if (st.routedCutouts) list.push(model.doc.name+": Intersecting cutout paths are on the profile_rout layer.");
+      if (st.droppedCutouts) list.push(model.doc.name+": "+st.droppedCutouts+" board cutout"+(st.droppedCutouts===1?" lies":"s lie")+" outside the board outline and "+(st.droppedCutouts===1?"was":"were")+" omitted from the ODB++ step profile.");
+      return list;
+    }))];
     return {name:F.baseName(options.fileStem||title)+".tgz",bytes:tgz(root,files),stats,warnings};
   }
   return Object.freeze({build});
