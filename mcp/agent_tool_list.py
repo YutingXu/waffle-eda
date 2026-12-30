@@ -155,16 +155,18 @@ DRAFT_ABOUT = {
         "Your draft fills them again by itself. Lengths in mm.",
 }
 MINE = {"mine_only": {"type": "boolean", "description": "true lists only what your draft brought or solved."}}
+BESIDE = {"designator_side": {"enum": ["top", "bottom", "left", "right", "auto"], "description": "Board: where its designator goes, upright and on a free place. Without x and y the part itself stays. After a move or turn the designator is put right by itself where it has to be."}}
 DRAFT_ARGUMENTS = {
     "find_objects": {"region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only what lies there, on the first board unless document_id says another."}},
     "run_drc": {**MINE, "part": S(256, "Designator or ID of a part: only the findings about it.", minLength=1), "net": S(256, "Only the findings about this net.", minLength=1),
                 "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only the findings in it."}},
     "run_erc": MINE,
+    "move_parts": BESIDE,
     "set_values": {"all_documents": {"type": "boolean", "description": "true changes the part on every sheet and board that has it."}},
     "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
     "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
 }
-DRAFT_MODULES = {"set_values": ("component-swap",)}  # what these arguments need of the app
+DRAFT_MODULES = {"set_values": ("component-swap", "designator-plan"), "move_parts": ("designator-plan",)}  # what these arguments need of the app
 MM = {"type": "number", "minimum": 0.01, "maximum": 1000}
 LIKE = {"like": S(256, "Designator of another part, or a library part that find_parts lists as in the project: the part becomes that library part on its sheet and board, so value, description, ratings, parameters and order number change together. Alone in its row.", minLength=1)}
 OBJECT_VALUES = {"object_id": S(256, "ID of a track, via, pour, text or net label (find_objects gives it).", minLength=1), "layer": S(64, "Top or Bottom for a part, any layer of the board for another object."),
@@ -311,6 +313,10 @@ def _agent_schema(name, props, required, hidden):
     elif name == "set_values":
         change = props["changes"]["items"]
         props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES, **LIKE}))
+    elif name == "move_parts":
+        row, side = props["moves"]["items"], [{"required": ["component", "designator_side"]}]
+        props["moves"] = dict(props["moves"], items=dict(row, properties={**row["properties"], **BESIDE}, anyOf=row["anyOf"] + side))
+        needs["anyOf"] = needs["anyOf"] + side
     elif name == "pour_copper":  # a lock is the user's, and the draft fills by itself
         settings = props["settings"]
         props["settings"] = dict(settings, properties={k: v for k, v in settings["properties"].items() if k != "locked"})

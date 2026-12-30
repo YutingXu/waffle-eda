@@ -140,7 +140,7 @@ globalThis.WaffleStarterLibrary = (() => {
       for (const s of [-1, 1]) pads.push({number: "", x: r6(s * 2.89), y: -2.6, w: .65, h: .65, drill: .65, shape: "round", angle: 0, layer: "Multi", plated: false});
       return fp("USB_C_Receptacle_16P_Generic", pads, [silk([[-4.47, 2.2], [4.47, 2.2]]), courtyard(5.1, 4.6)], 3.3);
     },
-    testpoint: () => fp("TestPoint_Pad_D1.0mm", [smd(1, 0, 0, 1, 1, "round")], [silkCircle(.75), courtyard(.85, .85)]),
+    testpoint: () => fp("TestPoint_Pad_D1.0mm", [smd(1, 0, 0, 1, 1, "round")], [silkCircle(.9), courtyard(1, 1)]),
     hole: (m, drill, pad) => fp("MountingHole_" + m + "_Plated", [{...tht(1, 0, 0, pad, pad, drill)}], [silkCircle(r6(pad / 2 + .15)), courtyard(r6(pad / 2 + .25), r6(pad / 2 + .25))]),
     fiducial: () => fp("Fiducial_1mm_Mask3mm", [{...smd(1, 0, 0, 1, 1, "round"), maskExpansion: 1}], [courtyard(1.6, 1.6)]),
     netTie: () => fp("NetTie_2Pad_0.6mm", [smd(1, -.5, 0, .6, .6, "rect"), smd(2, .5, 0, .6, .6, "rect")],

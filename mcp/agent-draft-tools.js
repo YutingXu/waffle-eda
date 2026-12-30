@@ -490,20 +490,39 @@ globalThis.WaffleDraftTools = (() => {
   // asked about, and notes. {found} is the answer of a call that only asked.
   const count = (n, noun) => WaffleI18n.plural(n, noun);
   const text = v => typeof v === "string" ? v : v?.message || v?.text || JSON.stringify(v);
+  /** Puts the designators of these parts of a board upright on a free place, where they are not, and of those that they now cover. side: where they are asked for. */
+  function tidy(id, ids, side) {
+    const notes = [];
+    if (ids.length) edit(q => {
+      const doc = q.documents.find(d => d.id === id), defs = defsOf(q), options = {project: q, asDrawn: true, ...(side && {keep: false, ...(side !== "auto" && {prefer: side})})};
+      if (doc.kind !== "pcb") return;
+      const plan = WaffleDesignators.relayout(doc, defs, ids, options);
+      WaffleDesignators.apply(doc, plan);
+      if (plan.unplaced.length) notes.push("There is no free place for the designator of " + plan.unplaced.join(", ") + ". It stays where it was on the part.");
+      const [first] = side && side !== "auto" ? plan.moves : [], part = first && doc.items.find(i => i.id === first.id);
+      if (part) {
+        const [dx, dy] = A.rotate([first.designator.x, first.designator.y], part.angle || 0), at = Math.abs(dx) > Math.abs(dy) ? dx < 0 ? "left" : "right" : dy < 0 ? "top" : "bottom";
+        if (at !== side) notes.push("The " + side + " of " + part.ref + " is not free, so its designator is at the " + at + ".");
+      }
+    });
+    return notes;
+  }
   function moveParts({moves, document_id, ...one}) {
-    const p = seen(), names = [], ids = [], still = [], rows = [];
+    const p = seen(), names = [], ids = [], still = [], rows = [], beside = new Map();
     let doc;
-    for (const {component, ...to} of moves || [one]) {
+    for (const {component, designator_side: side, ...to} of moves || [one]) {
       const hit = partOf(p, component, document_id ?? doc?.id), {part} = hit, turn = ((to.rotation ?? 0) % 360 + 360) % 360;
+      if (side) { doc = hit.doc; beside.set(side, [...(beside.get(side) || []), part.id]); if (!Object.keys(to).length) { names.push(part.ref); ids.push(part.id); continue; } }
       if (!Object.keys(to).length) refuse("Say where " + part.ref + " goes: x and y, dx and dy, or rotation.");
       doc = hit.doc;
       if ((to.x ?? part.x) === part.x && (to.y ?? part.y) === part.y && !to.dx && !to.dy && (to.rotation == null || turn === (part.angle || 0))) { still.push(part.ref); continue; }
       rows.push({component: part.id, ...to}); names.push(part.ref); ids.push(part.id);
     }
     const stays = still.length ? still.join(", ") + (still.length === 1 ? " is" : " are") + " already there." : "";
-    if (!rows.length) refuse(stays);
-    call("move_component", {document_id: doc.id, moves: rows});
-    return {parts: names, ids, notes: [stays]};
+    if (!rows.length && !beside.size) refuse(stays);
+    if (rows.length) call("move_component", {document_id: doc.id, moves: rows});
+    const sided = new Set([...beside.values()].flat());
+    return {parts: names, ids, notes: [stays, ...tidy(doc.id, rows.map(row => row.component).filter(id => !sided.has(id))), ...[...beside].flatMap(([side, of]) => tidy(doc.id, of, side))]};
   }
   // What an object other than a part takes, by its kind.
   const OF_OBJECT = {track: ["net", "layer", "width"], arc: ["net", "layer", "width"], via: ["net", "diameter", "drill"], polygon: ["net", "layer", "name"], label: ["text", "layer", "size"], text: ["text", "size"], netlabel: ["text"]};
@@ -566,6 +585,8 @@ globalThis.WaffleDraftTools = (() => {
       const orders = new Map(rows.filter(row => row.value != null).map(row => [row.component_id, partNumbers(p, row.component_id)]));
       const {updated, warnings} = command("set_values", {changes: rows, ...(document_id != null && {document_id})}), were = new Map(p.documents.flatMap(d => d.items.map(i => [i.id, i])));
       for (const {id} of updated) { names.push(were.get(id).ref); ids.push(id); }
+      const turned = new Set(rows.filter(row => row.layer || row.ref || row.show_ref).map(row => row.component_id));
+      for (const d of p.documents) if (d.kind === "pcb") notes.push(...tidy(d.id, d.items.filter(i => turned.has(i.id)).map(i => i.id)));
       notes.push(...(warnings || []));
       for (const [id, was] of orders) if (was && were.get(id).value !== rows.findLast(row => row.component_id === id && row.value != null).value && partNumbers(seen(), id) === was) { stale.set(seen().documents.flatMap(d => d.items).find(i => i.id === id).ref, was); ordered[id] = was; }
       if (stale.size) notes.push([...stale].map(([ref, number]) => ref + " is still ordered as " + number).join(", ") + ". Set the part number for the new value in its parameters, or tell the user.");
