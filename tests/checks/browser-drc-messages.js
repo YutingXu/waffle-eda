@@ -549,6 +549,8 @@ async function insightStatus(page) {
   const read = () => page.evaluate(() => checkStatus.read());
   const release = async id => {await page.waitForFunction(id => checkStatus.held.has(id), id); await page.evaluate(id => checkStatus.release(id), id);};
   const assertChecking = (state, note) => assert.deepEqual([state.state,state.text,state.busy], ["checking","Checking…","true"], note);
+  // The board that was left with its Insights under way is not known to be good: the status says so beside the count.
+  const settled = () => page.locator('#status-problems[data-state="hint"]', {hasText:/^0 problems · d03-acute to check$/}).waitFor();
   await ready("d03-acute");
   const before = await read();
   assert.deepEqual(before.findings, [], "DRC has verified zero problems");
@@ -560,12 +562,12 @@ async function insightStatus(page) {
   await page.evaluate(() => checkStatus.stale());
   assertChecking(await read(), "a cancelled completion does not settle the new board");
   await release("d03-zero");
-  await page.locator('#status-problems[data-state="ok"]').waitFor();
+  await settled();
   assert.deepEqual((await read()).findings, [], "actual completed zero, with no old-board findings");
   await page.evaluate(() => {checkStatus.rehold(); WaffleFollow.plan("insights",{force:true,now:true});});
   assertChecking(await read(), "a new queued pass updates the status without a finding publication");
   await page.evaluate(() => WaffleFollow.cancel("insights"));
-  await page.locator('#status-problems[data-state="ok"]').waitFor();
+  await settled();
   assert.ok(await page.evaluate(async () => {
     const h=WaffleNavHost, prior=h.doc(), replacement=Waffle.clone(h.project());
     replacement.documents.sort((a,b) => Number(b.id===prior.id)-Number(a.id===prior.id));
@@ -576,12 +578,12 @@ async function insightStatus(page) {
   await page.evaluate(() => checkStatus.stale());
   assertChecking(await read(),"a cancelled completion does not settle a replacement with the same ID");
   await release("d03-zero");
-  await page.locator('#status-problems[data-state="ok"]').waitFor();
+  await settled();
   await page.evaluate(() => checkStatus.rehold());
   await page.evaluate(() => WaffleFollow.queue("insights",WaffleNavHost.doc(),"idle",{heavy:true}));
-  assert.equal((await read()).state,"ok","optional heavier work does not replace a completed zero");
+  assert.equal((await read()).state,"hint","optional heavier work does not replace a completed zero");
   await page.evaluate(() => WaffleNavHost.selectDocument("d03-drawing"));
-  assert.equal((await read()).state,"ok","an ineligible document does not count another board's pending task");
+  assert.equal((await read()).state,"hint","an ineligible document does not count another board's pending task");
   await page.evaluate(() => {checkStatus.rehold(); return WaffleNavHost.selectDocument("d03-acute");});
   await ready("d03-acute");
   const again = await read();

@@ -11,9 +11,9 @@
 //      view, the views go to it and back again.
 // 1 and 3 are drawn in every open sheet, board and 3D view that shows the object (inDoc).
 // Everything takes the drawing's own inks (--canvas-*, on a schematic --sheet-*).
-// Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, distance) run headless.
+// Pure geometry helpers (resolveTargetBounds, projectProposalGhosts) run headless.
 globalThis.WaffleAgentOverlay = (() => {
-  const G = globalThis, t = G.WaffleI18n.define({"agentOverlay.by": "by {distance}", "agentOverlay.in3d": "3D shows the board as it is now."});
+  const G = globalThis, t = G.WaffleI18n.define({"agentOverlay.by": "by {distance}", "agentOverlay.in3d": "3D does not show this change."});
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const finitePt = p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
@@ -230,7 +230,7 @@ globalThis.WaffleAgentOverlay = (() => {
     }}));
     previewBarTextEl = K.el("span", null, preview.bar.summary || "", d);
     const text = K.el("span", null, null, d);
-    text.append(previewBarTextEl, " ", K.el("span", "agent-preview-3d", t("agentOverlay.in3d"), d)); // while the 3D view lies over the board (ai-workbench.css)
+    text.append(previewBarTextEl, " ", drafted(doc) || marked(doc).length ? "" : K.el("span", "agent-preview-3d", t("agentOverlay.in3d"), d)); // while the 3D view lies over the board (ai-workbench.css)
     const notice = K.notice({floating: true, title, text, actions, doc: d});
     notice.classList.add("agent-preview-bar");
     container.append(notice);
@@ -251,6 +251,7 @@ globalThis.WaffleAgentOverlay = (() => {
       warning: get(on + "warning", get("--warning", "currentColor")),
       overlay: get("--overlay", "transparent"),
       ink: get("--ink", "currentColor"),
+      paper: get("--sheet", "Canvas"),
       line: get("--line", "currentColor"),
       font: get("--font-ui", "sans-serif"),
       hc: G.document?.documentElement?.hasAttribute("data-hc") || G.document?.documentElement?.dataset?.theme === "hc"
@@ -263,7 +264,7 @@ globalThis.WaffleAgentOverlay = (() => {
     try {
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineCap = "round";
+      ctx.lineCap = dashed ? "butt" : "round";
       ctx.lineJoin = "round";
       ctx.setLineDash(dashed ? [5 * px, 3.5 * px] : []);
       ctx.globalAlpha = alpha;
@@ -455,21 +456,34 @@ globalThis.WaffleAgentOverlay = (() => {
   }
   const isEmpty = shape => !shape.runs.length && !shape.lands.length && !shape.pours.length;
   const canRing = ctx => !!ctx.canvas?.width && typeof ctx.getTransform === "function";
+  // Layers of their own over the view, where a drawing can be cut out and tinted without touching what is under it.
+  const layers = [];
+  /** An empty layer of the size of the view, with its transform. */
+  function layerFor(ctx, n = 0) {
+    const {width, height, ownerDocument} = ctx.canvas, canvas = layers[n] ||= ownerDocument.createElement("canvas"), g = canvas.getContext("2d");
+    if (canvas.width === width && canvas.height === height && g.reset) g.reset();
+    else { canvas.width = width; canvas.height = height; }
+    g.setTransform(ctx.getTransform());
+    g.lineCap = g.lineJoin = "round";
+    return g;
+  }
+  /** Lays it over the view. edge: {color, by} a line round all that is drawn on it, by so many pixels. */
+  function lay(ctx, {canvas}, {alpha = 1, edge = null, mode = "source-over"} = {}) {
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = mode;
+      for (let k = 0; edge && k < 8; k++) { ctx.shadowColor = edge.color; ctx.shadowOffsetX = edge.by * Math.cos(k * Math.PI / 4); ctx.shadowOffsetY = edge.by * Math.sin(k * Math.PI / 4); ctx.drawImage(canvas, 0, 0); }
+      ctx.shadowColor = "transparent";
+      ctx.drawImage(canvas, 0, 0);
+    } finally { ctx.restore(); }
+  }
   // A line round copper, which itself stays as it is, with a tint only on what a track gains or loses in width. The whole
   // shape is one pass on a layer of its own, since a canvas cuts a stroke out only there: the cost does not grow with the
   // number of tracks. The writing on the drawing is cut out too, so the line runs behind it.
-  let layer = null;
   function ring(ctx, shape, doc, defs, env, px, color, {alpha = 1, line = 1.5, over = []} = {}) {
-    const target = ctx.canvas;
-    if (!layer) layer = target.ownerDocument?.createElement("canvas");
-    const g = layer?.getContext("2d");
-    if (!g || isEmpty(shape)) return;
-    if (layer.width !== target.width || layer.height !== target.height) { layer.width = target.width; layer.height = target.height; }
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
-    g.clearRect(0, 0, layer.width, layer.height);
-    g.setTransform(ctx.getTransform());
-    g.lineCap = g.lineJoin = "round"; g.strokeStyle = g.fillStyle = color;
+    if (isEmpty(shape)) return;
+    const g = layerFor(ctx);
+    g.strokeStyle = g.fillStyle = color;
     const wide = r => Math.max(r.width, r.old ?? 0, px);
     const runs = (mode, a, width, list = shape.runs) => { g.globalCompositeOperation = mode; g.globalAlpha = a; for (const r of list) { g.lineWidth = width(r); g.stroke(r.path); } };
     runs("source-over", 1, r => wide(r) + 2 * line * px);
@@ -484,8 +498,7 @@ globalThis.WaffleAgentOverlay = (() => {
     runs("destination-out", 1, r => Math.max(Math.min(r.width, r.old), px), changed);
     for (const land of over) g.fill(land);
     if (doc.kind === "pcb") for (const read of drawingOf(doc, defs).reads) cutWriting(g, read, env, px);
-    ctx.save();
-    try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); } finally { ctx.restore(); }
+    lay(ctx, g, {alpha});
   }
   // Pad numbers and net names stand in a box of their size (canvas.js, padText); text is cut out by its own letters.
   function cutWriting(g, {names, texts}, env, px) {
@@ -501,6 +514,36 @@ globalThis.WaffleAgentOverlay = (() => {
     g.fill();
     // The board's lettering loads with its first text.
     for (const {item, box} of texts) if ((item.size || 1) * scale >= 6 && seen(...box) && !hidden?.has(item.layer)) G.WafflePCBText?.draw(g, item, scale, "#000", {lod: 0});
+  }
+
+  // What a suggestion adds or moves, drawn by the canvas as it will stand there, in the colour of the suggestion. A layer that is
+  // hidden, dimmed or behind another shows it too: it is what the user looks at.
+  const PLAIN = {selected: null, selectedIds: null, highlight: null, netColors: null, hidden: null, visibleLayers: null, layerMode: null, hide: null, ghost: null, partBoxesOnly: false};
+  function draft(ctx, items, doc, defs, env, tint) {
+    const g = layerFor(ctx);
+    G.WaffleCanvas.drawLoose(g, items, doc, defs, env.scale, {...env.options, ...PLAIN});
+    tint((mode, alpha, fill) => { g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = mode; g.globalAlpha = alpha; g.fillStyle = fill; g.fillRect(0, 0, g.canvas.width, g.canvas.height); }, g);
+    return g;
+  }
+  function paintSuggested(ctx, items, doc, defs, env, tokens, color, alpha) {
+    if (!items.length) return;
+    const board = doc.kind === "pcb", g = draft(ctx, items, doc, defs, env, (whole, g) => {
+      // Copper keeps the colour of its layer. On paper all ink takes the colour of the suggestion, and what is light stays so.
+      if (board) { whole("source-atop", .3, color); return; }
+      const art = layerFor(ctx, 1);
+      lay(art, g);
+      whole("saturation", 1, "#808080"); whole("screen", 1, color);
+      lay(g, art, {mode: "destination-in"});
+    });
+    lay(ctx, g, {alpha, edge: alpha === 1 && {color: board ? color : "color-mix(in srgb, " + color + " 24%, " + tokens.paper + ")", by: (board ? 1.5 : 3) * dprOf(env)}});
+  }
+  // What it takes away. Copper is struck through. On paper the ink goes, and what nothing takes the place of stays as a faint trace.
+  function paintGone(ctx, items, made, doc, defs, env, px, tokens, alpha) {
+    if (doc.kind === "pcb") { for (const item of items) drawShape(ctx, item, doc, defs, px, tokens.error, {dashed: true, alpha, lineW: tokens.hc ? 2.5 : 1.5}); return; }
+    if (!items.length) return;
+    lay(ctx, draft(ctx, items, doc, defs, env, whole => whole("source-atop", 1, tokens.paper)), {edge: {color: tokens.paper, by: 1.5 * dprOf(env)}});
+    const taken = new Set(made.map(i => i.x + "," + i.y)), left = items.filter(i => i.points || !taken.has(i.x + "," + i.y));
+    if (left.length) lay(ctx, draft(ctx, left, doc, defs, env, whole => whole("source-atop", 1, tokens.error)), {alpha: alpha * .4});
   }
 
   // Marks objects that stay in their place: copper is followed, a part has a line on its box.
@@ -660,10 +703,23 @@ globalThis.WaffleAgentOverlay = (() => {
     const defs = host.defs?.(), {itemIds, bounds} = shown;
     return shown.nets.length ? shown.nets.reduce((box, net) => unionBox(box, resolveTargetBounds(doc, defs, {net})), null) : resolveTargetBounds(doc, defs, {itemIds, bounds});
   };
-  /** The parts of a board that its 3D view marks: what is looked at, and what a suggestion changes, where it is now. */
+  /** The parts of a board that its 3D view marks: what is looked at, and what a suggestion changes and leaves in its place. */
   function marked(doc) {
     const looked = [halo, pointed].flatMap(mark => inDoc(mark, doc)?.itemIds ?? []);
-    return partsOf(doc, [...looked, ...touched().filter(op => op.document === doc.id).map(op => op.id)]);
+    return partsOf(doc, [...looked, ...changesOf(doc)?.pairs.filter(p => p.same).map(p => p.after.item.id) || []]);
+  }
+  /** What the preview makes of a board, for its 3D view (view3d-draft.js), or null. The same object until it or the design changes. */
+  const drafted = doc => changesOf(doc)?.drafted || null;
+  let read = null;
+  function changesOf(doc) {
+    const {preview: shown} = state(), proposal = shown?.proposal;
+    if (!proposal || !previewTargetsDoc(doc)) return null;
+    const key = [doc.id, host.revision?.(), ...shown.enabledOpIds || ["all"]].join();
+    if (read?.key === key && read.proposal === proposal) return read;
+    const defs = defsWith(host.defs?.() || new Map(), proposal), pairs = pairGhosts(projectProposalGhosts(host.project(), doc, defs, proposal, shown.enabledOpIds).ghosts);
+    const stands = pairs.filter(p => p.after && p.same !== "place" && !isPour(p.after.item)).map(p => p.after.item), isPart = p => (p.after || p.before).item.kind === "part";
+    const moved = pairs.filter(p => isPart(p) && p.before && p.after && !p.same).map(p => ({from: p.before.item, to: p.after.item})), gone = pairs.filter(p => isPart(p) && !p.after).map(p => p.before.item.id);
+    return read = {key, proposal, pairs, drafted: stands.length || gone.length ? {items: stands, added: pairs.filter(p => isPart(p) && !p.before).map(p => p.after.item), moved, gone, defs} : null};
   }
   // The mark has the name of its object, and none where it stands for a place or for several.
   function nameOf(mark) {
@@ -678,12 +734,21 @@ globalThis.WaffleAgentOverlay = (() => {
   // the place of a problem, is to be large enough to see it on.
   function bring(mark, {near = false, go = G.WaffleSplitFollow.glide} = {}) {
     if (host.drag?.()) return;
+    const placeIn = doc => {
+      const shown = !mark.proposal && inDoc(mark, doc), change = mark.proposal && projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops);
+      return {box: change ? change.bounds : shown && boxOf(shown, doc), close: !!(change || shown?.bounds), things: change ? change.ghosts.filter(g => g.box && g.role !== "before") : doc.items.filter(i => shown?.itemIds.includes(i.id)).map(item => ({item})), change};
+    };
     for (const pane of host.panes().filter(p => !p.covered)) {
-      const doc = host.docById(pane.docId), shown = !mark.proposal && inDoc(mark, doc);
-      const change = mark.proposal && projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops), box = change ? change.bounds : shown && boxOf(shown, doc);
-      if (box) go(pane, box, {kind: doc.kind, near: near && !!(change || shown.bounds), ...(change && near && {size: Math.min(...change.ghosts.filter(g => g.box).map(g => Math.max(g.box[2] - g.box[0], g.box[3] - g.box[1])))})});
+      const doc = host.docById(pane.docId), {box, close, things, change} = placeIn(doc);
+      if (box) go(pane, box, {kind: doc.kind, near: near && close, ...(change && near && {size: Math.min(...things.map(g => Math.max(g.box[2] - g.box[0], g.box[3] - g.box[1])))})});
+    }
+    if (go === G.WaffleSplitFollow.glide) for (const view of G.Waffle3D?.viewers.values() || []) {
+      const doc = view.doc?.(), {box, things} = doc ? placeIn(doc) : {};
+      if (box) view.goToPlace?.(box, sideOf(things.map(g => g.item)));
     }
   }
+  // The side of a board that parts are on, else the copper; the top where they are on both.
+  const sideOf = items => { const on = items.some(i => i.kind === "part") ? items.filter(i => i.kind === "part") : items; return on.length && on.every(i => i.layer === "Bottom") ? "Bottom" : "Top"; };
   const REST = 300, LEAVE = 200;
   let lookTimer = 0;
   // A name that is passed over moves nothing; one that the user rests on brings its object into view. Once they have left
@@ -754,6 +819,9 @@ globalThis.WaffleAgentOverlay = (() => {
     }
     return out;
   }
+  /** The box of the pins of a part that get another net, which is where that is told. */
+  const pinsBox = ({before, after}, doc, defs) => (G.Waffle?.pins(after.item, defs.get(after.item.def), doc.kind) || []).filter(pin => (before.item.pinNets || {})[pin.number] !== (after.item.pinNets || {})[pin.number])
+    .reduce((box, {at: [x, y], w = 0, h = 0}) => { const r = Math.min(w, h) / 2; return unionBox(box, [x - r, y - r, x + r, y + r]); }, null);
   const FEW = 4; // so many changes are each told on the canvas, however full it is
   function paintProposal(ctx, doc, defs, px, env, tokens) {
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
@@ -765,19 +833,23 @@ globalThis.WaffleAgentOverlay = (() => {
     const afterColor = preview.tone === "success" ? tokens.success
       : preview.tone === "warning" ? tokens.warning : tokens.mark;
     const lineW = tokens.hc ? 2.5 : 1.5;
-    const focused = preview.focused && new Set(preview.focused), inFocus = p => !focused || p.opIndices.some(i => focused.has(i)), tags = new Map(), marks = {1: [], .35: []};
+    const focused = preview.focused && new Set(preview.focused), inFocus = p => !focused || p.opIndices.some(i => focused.has(i)), tags = new Map(), marks = {1: [], .35: []}, made = {1: [], .35: []}, gone = {1: [], .35: []};
     for (const p of pairGhosts(projected.ghosts)) {
       const isFocused = inFocus(p), alpha = isFocused ? 1 : 0.35;
       if (p.same) {
         const {item, box} = p.after;
         marks[alpha].push({item, before: p.same === "width" ? p.before.item : null});
+        if (doc.kind === "pcb" && item.kind === "part") made[alpha].push(item); // it may lie under the copper of the other side
         const said = isFocused && p.opIndices.map(i => preview.tags?.[i]).filter(Boolean).join(", "), key = (item.points && item.net || item.id) + "\0" + said;
-        if (said && box) tags.set(key, {said, marks: [...(tags.get(key)?.marks || []), {item, before: p.before.item, box}]});
+        if (said && box) tags.set(key, {said, marks: [...(tags.get(key)?.marks || []), {item, before: p.before.item, box: item.kind === "part" && pinsBox(p, doc, defs) || box}]});
         continue;
       }
-      if (p.before) drawShape(ctx, p.before.item, doc, defs, px, tokens.error, {dashed: true, alpha, lineW});
-      if (p.after) drawShape(ctx, p.after.item, doc, defs, px, afterColor, {alpha, fillAlpha: 0.18, lineW});
+      if (p.before) gone[alpha].push(p.before.item);
+      if (p.after) made[alpha].push(p.after.item);
     }
+    const all = [...made[1], ...made[.35]];
+    for (const alpha of [.35, 1]) paintGone(ctx, gone[alpha], all, doc, defs, env, px, tokens, alpha);
+    for (const alpha of [.35, 1]) paintSuggested(ctx, made[alpha], doc, defs, env, tokens, afterColor, alpha);
     for (const alpha of [.35, 1]) markItems(ctx, marks[alpha], doc, defs, env, px, tokens, {alpha});
     const placed = [], sure = !!focused || tags.size + projected.vectors.length <= FEW;
     for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? longest(shapeOf(list.filter(m => isRun(m.item))).sides, env) : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed, sure);
@@ -923,6 +995,12 @@ globalThis.WaffleAgentOverlay = (() => {
     repaint();
     return true;
   }
+  /** Whether a view that is open now has something of a suggestion to draw. One that is about no place is shown everywhere. */
+  function shows(proposal) {
+    const places = new Set((proposal.ops || []).filter(op => op.target === "item").map(op => op.document)), solid = [...G.Waffle3D?.viewers.values() || []];
+    return !places.size || (host?.panes() || []).some(pane => !pane.covered && places.has(pane.docId)) || solid.some(view => places.has(view.doc?.()?.id));
+  }
+
   /** The views go to what the preview changes. near: the user asked for it, so also closer than it needs to be seen at all. */
   function goToProposal(near = false) {
     if (!preview) return;
@@ -961,8 +1039,8 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   return Object.freeze({
-    attach, detach, changed, setInspectionHalo, clearInspectionHalo, point, stay, marked,
-    setProposalPreview, focusProposal, goToProposal, clearProposalPreview, clearAll, state,
-    itemBox, distance, resolveTargetBounds, projectProposalGhosts, paint
+    attach, detach, changed, setInspectionHalo, clearInspectionHalo, point, stay, marked, drafted,
+    setProposalPreview, focusProposal, shows, goToProposal, clearProposalPreview, clearAll, state,
+    itemBox, resolveTargetBounds, projectProposalGhosts, paint
   });
 })();

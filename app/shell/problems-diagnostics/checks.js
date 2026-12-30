@@ -27,6 +27,9 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.partly": "Not fully checked",
+    "checks.status.unopened_one": "{total} · {name} to check",
+    "checks.status.unopened_other": "{total} · {count} documents to check",
+    "checks.status.unopened_names": "Fully checked once open: {names}",
     "checks.status.assembly_not_checked": "Assembly not checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.status.failed": "{check} unavailable",
@@ -596,12 +599,14 @@ globalThis.WaffleChecks = (() => {
     lastProblems = report;
     return report;
   }
-  /** The problems as the user counts them: the total of the status bar, and what it is made of. review: waivers to look at again, each a warning. */
+  /** The problems as the user counts them: the total of the status bar, and what it is made of. review: waivers to look at again, each a
+   *  warning. unopened: the documents whose live checks have not run yet, which the total lacks. */
   function listed(project) {
     const report = problemReport(project), hint = v => v.domain === "assembly" && v.severity === "hint";
-    return {total: report.total - report.assemblyHints, worst: report.worst, review: report.stale, get findings() { return report.assemblyHints ? report.active.filter(v => !hint(v)) : report.active; }};
+    return {total: report.total - report.assemblyHints, worst: report.worst, review: report.stale, get unopened() { return unopened(project); }, get findings() { return report.assemblyHints ? report.active.filter(v => !hint(v)) : report.active; }};
   }
   const reviewText = r => (r.title || F.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse";
+  const unopenedText = docs => t("checks.status.unopened_names", {names: docs.map(d => d.name).join(", ")});
 
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
@@ -872,6 +877,7 @@ globalThis.WaffleChecks = (() => {
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
   //   status()       "Checking…", or what failed (fault), else null; or statusInfo(), the same with its kind (saying)
   //   loading()      on its way
+  //   follows(doc)   whether its live check reads this document once it is open: until then the status says that its count lacks it
   //   unchecked()    {text, busy} of what its findings leave out for now or for good, else null
   //   note()         a line for the user beside its findings, else null
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
@@ -924,6 +930,7 @@ globalThis.WaffleChecks = (() => {
   }
   const firstOf = (of, ask) => { for (const e of among(of)) { const said = ask(e); if (said) return said; } return null; };
   const unchecked = of => firstOf(of, e => e.unchecked?.()), note = of => firstOf(of, e => e.note?.());
+  const unopened = project => (project?.documents || []).filter(d => d.items?.length && [...engines.values()].some(e => e.follows?.(d) && !layers.has(d.id + "|" + e.id)));
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   // The store holds the findings of the project shown: another's go with it, and an edit's frame drops those of
@@ -958,17 +965,18 @@ globalThis.WaffleChecks = (() => {
         const textNode = line.querySelector?.(".status-problems-label") || line;
         const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
-          const {total, worst} = listed(h.project?.());
+          const problems = listed(h.project?.()), {total, worst} = problems;
           const said = statusInfo(), failed = fault(), checking = said?.kind === "checking" || [...engines.values()].some(e => e.loading?.());
           // What an engine has not looked at matters most when there is nothing else to tell.
           const rawNote = !checking && !failed && unchecked(), note = !total && rawNote;
           const busy = checking || !!rawNote?.busy || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
-          const shown = rawNote && worst !== "error" ? "warning" : worst; // a check that is not complete weighs more than a hint
+          const rest = busy || rawNote || failed ? [] : problems.unopened, more = rest.length === 1 ? "checks.status.unopened_one" : "checks.status.unopened_other";
+          const shown = rawNote && worst !== "error" ? "warning" : worst || rest.length && "hint" || null; // a check that is not complete weighs more than a hint
           const state = busy ? "checking" : failed ? "unavailable" : STATES[shown] || "ok";
           const count = busy ? said?.text ?? CHECKING : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total});
           // A failure stands beside the count, never in its place. What nobody has checked yet has no count of none.
-          const label = !failed ? count : !busy && !total && said.kind === "unchecked" ? failed : count + " · " + failed;
-          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : label;
+          const label = rest.length ? t(more, {total:count, name:rest[0].name, count:rest.length}) : !failed ? count : !busy && !total && said.kind === "unchecked" ? failed : count + " · " + failed;
+          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : rest.length ? label + ". " + unopenedText(rest) : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -1000,7 +1008,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, brief, violations, summary, problemReport, listed, reviewText, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, brief, violations, summary, problemReport, listed, reviewText, unopenedText, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

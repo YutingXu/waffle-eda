@@ -72,7 +72,7 @@ globalThis.WaffleAgentStore = (() => {
       ...(turn.partial ? {partial: cleanStr(turn.partial, 320)} : {}),
       ...(turn.errorDetail ? {errorDetail: cleanStr(turn.errorDetail, 500)} : {}),
       ...(turn.loginCmd ? {loginCmd: cleanStr(turn.loginCmd, 160)} : {}),
-      reads: Array.isArray(turn.reads) ? turn.reads.slice(0, 40).map(r => ({
+      reads: Array.isArray(turn.reads) ? turn.reads.slice(0, 40).map(r => r?.note ? {note: cleanStr(r.note, 400), state: "done"} : ({
         tool: cleanStr(r?.tool, 80),
         state: cleanStr(r?.state, 24) || "done",
         summary: cleanStr(r?.summary, 120),

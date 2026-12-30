@@ -668,6 +668,25 @@ test("after an edit the findings of a document that left go, and the layers are 
   }
 });
 
+test("the status bar says beside its count which documents have not been checked yet, until each of them has", () => {
+  const board = {kind: "pcb", id: "b", name: "Board", items: [{id: "v1", kind: "via"}]}, more = {...board, id: "c", name: "Carrier"}, blank = {...board, id: "e", name: "Empty", items: []};
+  const line = {dataset: {}, setAttribute() {}, addEventListener() {}}, saved = globalThis.document, view = globalThis.WaffleDRCView, text = () => line.textContent;
+  try {
+    U.reset(); WaffleFollow.reset(); K.clear(); listeners.clear();
+    const host = harness({value: {format: "atrium", name: "Status", library: [], documents: [board, more, blank]}}, {value: []}); // attached as a page has it
+    globalThis.document = {getElementById: id => id === "status-problems" ? line : null, addEventListener() {}, removeEventListener() {}};
+    globalThis.WaffleDRCView = {enabled: () => true, status: () => null}; // no pass under way
+    K.attach(host);
+    assert.deepEqual([text(), line.dataset.state], ["0 problems · 2 documents to check", "hint"], "nothing is not known to be good; an empty document has nothing to check");
+    const checked = id => { for (const engine of ["drc", "insights"]) K.publish(id, engine, [], v => v); emit("panes"); };
+    checked("b"); assert.equal(text(), "0 problems · Carrier to check");
+    checked("c"); assert.deepEqual([text(), line.dataset.state], ["0 problems", "ok"]);
+  } finally {
+    globalThis.WaffleDRCView = view; globalThis.document = saved; if (!saved) delete globalThis.document;
+    WaffleFollow.reset(); K.clear(); U.reset();
+  }
+});
+
 test("Efficiency mode: the delayed heavy pass continues across slices, runs only when owed, and leaves no timer", () => {
   const board = {kind: "pcb", id: "b", name: "Board", items: []};
   const project = {value: {format: "atrium", name: "Heavy", library: [], documents: [board]}}, panes = {value: [board]};

@@ -787,7 +787,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   if (!registerPrefs() && doc) G.WaffleLazy?.need?.("WafflePrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
-  G.WaffleChecks.engine({id: "insights", open: ins => openCard(ins, null, {pinned: true})});
+  G.WaffleChecks.engine({id: "insights", follows: () => enabled, open: ins => openCard(ins, null, {pinned: true})});
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
     showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!WaffleFollow.running("insights"), _card: () => card});
 })();

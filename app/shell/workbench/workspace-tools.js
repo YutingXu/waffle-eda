@@ -109,9 +109,9 @@ globalThis.WaffleIntelUI = (() => {
   }
 
   // A result row named the way the canvas names it: designator, then net, then kind.
-  function describe(row) {
+  function describe(row, item) {
     const project = host().project(), doc = project.documents.find(d => d.id === row.documentId);
-    const item = row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
+    item ??= row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
     return G.WaffleQueryPresentation.describe(row,doc,item);
   }
   // Engineering notation for a typed quantity: 10000 Ω → 10 kΩ.
@@ -142,16 +142,24 @@ globalThis.WaffleIntelUI = (() => {
   }
   /** The before and after values of one operation, a length in the project's unit. */
   const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
+  const isRecord = value => !!value && typeof value === "object" && !Array.isArray(value);
+  /** An operation on a record (the parameters of a part) as one for each entry that it changes. */
+  function entries(op) {
+    if (op.op !== "set" || !isRecord(op.before ?? op.after) || !isRecord(op.after ?? op.before)) return [op];
+    const {before = {}, after = {}} = op, keys = Object.keys({...before, ...after}).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+    return keys.map(key => ({...op, path:[...op.path, key], before:before[key], after:after[key]}));
+  }
   function changeRows(rows, all = rows) {
     const where = new Map(new Set(all.map(({op}) => op.document)).size > 1 ? host().project().documents.map(d => [d.id, d.name]) : []);
-    return rows.map(row => {
-      const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
-      const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : String(row.label).split(" · ")[0];
+    return rows.flatMap(row => entries(row.op).map(op => ({...row, op}))).map(row => {
+      const op = row.op, whole = op.op !== "set", one = whole ? op.value ?? op.before : null;
+      const d = op.target === "item" && describe({documentId:op.document, id:op.id}, one);
+      const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : one?.name || String(row.label).split(" · ")[0];
       // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
-      const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
+      const path = (op.path?.[0] === "parameters" ? op.path.slice(-1) : op.path)?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
         opDiff(op);
-      return K.row({title:object, detail:[field, where.get(op.document)].filter(Boolean).join(" · "), meta:change, role:"listitem"});
+      return K.row({title:object, detail:[d && whole ? "" : field, where.get(op.document)].filter(Boolean).join(" · "), meta:change, role:"listitem"});
     });
   }
   // A step of a replay as a quiet section: the command's title, its result (a count, or why it stopped) muted at the

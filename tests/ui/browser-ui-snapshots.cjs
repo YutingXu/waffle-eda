@@ -103,9 +103,9 @@ async function open(page, surface, profile) {
     // The Sensor board has three acid-trap findings, and its Problems button remains visible below Release:
     // a 45° corner and a 45° GND junction on Bottom, and on Top a BUF track whose 45° bend lies on the
     // other BUF track's last segment (a T-junction inside a segment, checked since ba002e55).
-    const label = await page.evaluate(() => WaffleI18n.t("checks.status.open", {
-      summary: WaffleI18n.t("checks.status.many", {count:3})
-    }));
+    // The sheet has not been opened here, so the count says that it is still to be checked.
+    const label = await page.evaluate(() => { const t = WaffleI18n.t, {name} = WaffleNavHost.project().documents.find(d => d.kind === "schematic");
+      return t("checks.status.open", {summary: t("checks.status.unopened_one", {total: t("checks.status.many", {count:3}), name}) + ". " + t("checks.status.unopened_names", {names: name})}); });
     await page.locator('#status-problems[aria-busy="false"]').and(page.getByLabel(label, {exact:true})).waitFor();
   }
 }

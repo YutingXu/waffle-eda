@@ -274,9 +274,9 @@ async function agentWalk(browser, profile, shots) {
   try {
     const edits = await page.evaluate(() => {
       const docs = WaffleNavHost.project().documents, board = docs.find(d => d.kind === "pcb"), sheet = docs.find(d => d.kind === "schematic");
-      const part = doc => doc.items.find(i => i.kind === "part" && i.ref === "C1").id;
-      return [...[board, sheet].map(d => ({document_id:d.id, id:part(d), field:"value", value:"100 nF", part:true})),
-        ...board.items.filter(i => i.kind === "track" && i.net === "VDD").slice(0, 3).map(i => ({document_id:board.id, id:i.id, field:"width", value:.6}))];
+      const value = (doc, ref, value) => ({document_id:doc.id, id:doc.items.find(i => i.kind === "part" && i.ref === ref).id, field:"value", value, part:true});
+      return [...[["C1", "100 nF"], ["R1", "1 kΩ"], ["R2", "2 kΩ"]].flatMap(([ref, to]) => [value(board, ref, to), value(sheet, ref, to)]),
+        ...["VDD", "GND"].map(net => ({document_id:board.id, id:board.items.find(i => i.kind === "track" && i.net === net).id, field:"width", value:.6}))]; // five rows
     });
     // A resonance of 80 between two pixels of the chart, and a log axis that starts at 0.
     const figures = [
@@ -297,10 +297,10 @@ async function agentWalk(browser, profile, shots) {
     await input.fill("Change them.");
     await input.press("Enter");
     await change.waitFor();
-    assert.equal(await words(change.locator(".ui-section-title")), "Set C1 to 100 nF, Set track VDD to 0.6 mm");
-    await change.locator(".agent-change-row", {hasText:"track VDD"}).first().locator("input").uncheck();
-    await change.locator(".agent-change-row", {hasText:"C1"}).last().locator("input").uncheck();
-    const some = "Set C1 to 100 nF, Set track VDD to 0.6 mm";
+    assert.equal(await words(change.locator(".ui-section-title")), "C1 10 nF to 100 nF, R1 10 kΩ to 1 kΩ, R2 100 Ω to 2 kΩ, 2 more changes");
+    await change.locator(".agent-change-row", {hasText:/^VDD track/}).locator("input").uncheck();
+    await change.locator(".agent-change-row", {hasText:/^R2/}).locator("input").uncheck();
+    const some = "C1 10 nF to 100 nF, R1 10 kΩ to 1 kΩ, GND tracks to 0.6 mm";
     assert.equal(await words(change.locator(".ui-section-title")), some);
     if (await bar.count()) {
       assert.match(await words(bar), new RegExp("Preview of 3 of 5 changes\\. " + some));
@@ -345,15 +345,14 @@ async function agentWalk(browser, profile, shots) {
     await boxes.nth(4).check();
     await last.getByRole("button", {name:"Review…"}).click();
     await review.waitFor();
-    assert.equal(await review.getByRole("listitem").count(), 2);
+    assert.equal(await review.getByRole("listitem").count(), 3, "R1 on the board and on its sheet, and a track");
     await review.getByRole("button", {name:"Cancel"}).click();
     assert.deepEqual(await boxes.evaluateAll(all => all.map(b => b.checked)), [false, true, false, false, true]);
     await last.getByRole("button", {name:"Review…"}).click();
     await review.getByRole("button", {name:"Apply 2 changes"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
-    // (The rows are grouped by document, so the ticked ones are the first track and the part of the sheet.)
     const chosen = await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [...t.enabledOps].map(n => t.result.proposal.ops[n].id); });
-    assert.equal(chosen.length, 2);
+    assert.equal(chosen.length, 3);
     assert.deepEqual((await values()).map((v, i) => v !== before[i]), edits.map(e => chosen.includes(e.id)));
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
@@ -633,7 +632,7 @@ async function agentWalk(browser, profile, shots) {
     let rows = told(await ask("What did you do?"));
     assert.equal(rows.length, await page.evaluate(() => WaffleAskUI.turns.length - 1), "every earlier question is in it");
     const {suggested, question} = rows.at(-1);
-    assert.deepEqual([question, suggested.state, suggested.changes.length, suggested.left_out.length, rows[0].no_answer], ["Change them for good.", "applied", 3, 2, "stopped by the user"]);
+    assert.deepEqual([question, suggested.state, suggested.changes.length, suggested.left_out.length, rows[0].no_answer], ["Change them for good.", "applied", 6, 2, "stopped by the user"]);
     await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.match(await words(receipt), /Undone\./);
     await page.evaluate(() => WaffleNavHost.act("redo"));
@@ -718,13 +717,16 @@ async function agentWalk(browser, profile, shots) {
     await input.press("Enter");
     const other = () => page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(), field = document.querySelector(".intel-composer-input");
       const off = h.on("replace", () => queueMicrotask(() => { globalThis.leftOver = field?.value ?? ""; }));
-      await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); off(); await WaffleAskUI.open(); return id; });
+      await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); off(); globalThis.stayed = !!document.querySelector('[data-tool-surface="agent"] textarea'); await WaffleAskUI.open(); return id; });
     const back = id => page.evaluate(async id => { await WaffleNavHost.activateProject(id); await WaffleAskUI.open(); }, id), home = await other();
     await page.waitForFunction(() => WaffleAskUI.turns.length === 0 && !document.querySelector(".agent-queued"));
+    await page.getByText("Claude Code: Stopped because another project or draft was opened.").first().waitFor();
+    assert.equal(await page.evaluate(() => stayed), true, "the view stays open");
     assert.deepEqual([await page.evaluate(() => leftOver), await input.inputValue(), await trust.textContent()], ["", "", "Review"], "not even until the threads of the other project are read");
     await back(home);
     await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Not lost.");
-    assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.prompt, t.code, t.result.text]; }), ["Hold, Half more.", "cancelled", "The first half"]);
+    assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.prompt, t.code, t.result.text]; }), ["Hold, Half more.", "project_left", "The first half"]);
+    await view.getByText("Stopped because another project or draft was opened.").waitFor();
     // The same when the panel is closed before the switch.
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Write/}).click();
@@ -939,9 +941,9 @@ async function stepsWalk(browser, profile, shots) {
     const edit = change => page.evaluate(([key, value]) => { const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb"), item = board.items.find(i => i.kind === "track" && i.net === key);
       h.edit(() => { item.width = value; }, "Set width"); }, change);
     await change.waitFor();
-    assert.equal(await words(change.locator(".ui-section-title")), "Move C1, Route FILTER, 2 more changes");
-    assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["1111", ["Moved", "Changed"]]);
-    assert.equal(await row("Route FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 removed");
+    assert.equal(await words(change.locator(".ui-section-title")), "Move C1 3.6 mm, VDD tracks to 0.6 mm, R2 100 Ω to 220 Ω, 1 more change");
+    assert.deepEqual([await ticks(), await ends()], ["1111", ["", "0.48→0.60 mm", "", "100→220 Ω"]]);
+    assert.equal(await row("Reroute FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 track removed");
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
     assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), C1 and U1 \(\d+\) and \d+ more\./);
@@ -951,20 +953,21 @@ async function stepsWalk(browser, profile, shots) {
     await shot(page, "14-steps");
     // Taking a step away takes what was built on it, on the card and on the canvas.
     await row("Move C1").locator("input").uncheck();
-    assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0011", ["Left out", "Needs “Move C1”"]]);
-    assert.match(await words(bar), /Preview of 2 of 4 changes\. Widen VDD, Set R2/);
-    assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0011");
+    assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0101", ["Left out", "0.48→0.60 mm"]]);
+    assert.equal(await row("Reroute FILTER").locator(":scope > :last-child").textContent(), "Needs “Move C1 3.6 mm”");
+    assert.match(await words(bar), /Preview of 2 of 4 changes\. VDD tracks to 0\.6 mm, R2 100 Ω to 220 Ω/);
+    assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0110");
     // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
     await page.waitForFunction(() => /^1 new problem/.test(document.querySelector(".agent-change-problems").textContent));
     assert.equal(await words(problems), "1 new problem: R2.");
-    await row("Set R2").locator("input").uncheck();
+    await row(/^R2/).locator("input").uncheck();
     await problems.getByText("No new problems.").waitFor();
-    await row("Set R2").locator("input").check();
+    await row(/^R2/).locator("input").check();
     await shot(page, "15-steps-left-out");
-    await row("Route FILTER").locator("input").check();
+    await row("Reroute FILTER").locator("input").check();
     assert.equal(await ticks(), "1111");
-    await row("Widen VDD").hover();
-    assert.ok(await page.evaluate(() => { const {proposal, focused} = WaffleAgentOverlay.state().preview; return String(focused) === String(proposal.steps[2].ops); }), "the row that is pointed at stands out on the canvas");
+    await row("VDD").hover();
+    assert.ok(await page.evaluate(() => { const {proposal, focused} = WaffleAgentOverlay.state().preview; return String(focused) === String(proposal.steps[1].ops); }), "the row that is pointed at stands out on the canvas");
     // Its views go to what a row changes, on the sheet and on the board beside it, once the user rests on it. After it they are back.
     await page.evaluate(() => WaffleNavHost.act("split-counterpart"));
     await page.waitForFunction(() => WaffleNavHost.panes().length === 2);
@@ -981,7 +984,7 @@ async function stepsWalk(browser, profile, shots) {
     await afar();
     await row("Move C1").hover();
     assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
-    await row("Set R2").hover();
+    await row(/^R2/).hover();
     assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
     await input.hover();
     assert.deepEqual(await sees(parts), none);
@@ -1000,13 +1003,13 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual([await ticks(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], ["1111", "pending"]);
     await edit(["VDD", .8]);
     await change.getByText("No longer fits").waitFor();
-    assert.deepEqual([await ticks(), await row("Widen VDD").locator("input").isDisabled(), await change.locator(".agent-apply").textContent()], ["1101", true, "Apply 3 changes"]);
+    assert.deepEqual([await ticks(), await row("VDD").locator("input").isDisabled(), await change.locator(".agent-apply").textContent()], ["1011", true, "Apply 3 changes"]);
     await shot(page, "16-step-out-of-date");
     await change.getByRole("button", {name:"Review…"}).click();
     const review = page.locator("dialog[open]");
     await review.waitFor();
-    assert.deepEqual([await review.locator(".ui-section-title").allTextContents(), await review.locator(".is-primary").textContent()],
-      [["Move C1", "Route FILTER", "Set R2 to 220 Ω"], "Apply 3 changes"], "the review is of what is chosen");
+    assert.deepEqual([(await review.locator(".ui-section-title").allTextContents()).map(s => s.replaceAll("\u00a0", " ")), await review.locator(".is-primary").textContent()],
+      [["Move C1 3.6 mm", "R2 100 Ω to 220 Ω", "Reroute FILTER"], "Apply 3 changes"], "the review is of what is chosen");
     await shot(page, "17-steps-review");
     await review.getByRole("button", {name:"Cancel"}).click();
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -1017,7 +1020,7 @@ async function stepsWalk(browser, profile, shots) {
     const places = () => page.evaluate(() => WaffleNavHost.project().documents.flatMap(d => d.items).filter(i => i.ref === "C1").map(i => [i.id, i.x]));
     await lock(["C1"], true);
     await row("Move C1").getByText("C1 is locked").waitFor();
-    assert.deepEqual([await ticks(), await row("Move C1").locator("input").isDisabled(), await change.locator(".agent-apply").textContent()], ["0011", true, "Apply 2 changes"]);
+    assert.deepEqual([await ticks(), await row("Move C1").locator("input").isDisabled(), await change.locator(".agent-apply").textContent()], ["0101", true, "Apply 2 changes"]);
     await shot(page, "17-step-locked");
     await lock(["C1"], false);
     await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
@@ -1033,17 +1036,19 @@ async function stepsWalk(browser, profile, shots) {
     await input.fill("");
     await page.evaluate(() => WaffleNavCommon.askAgent(WaffleNavHost, {prompt:"too late"}, () => false));
     assert.equal(await input.inputValue(), "");
-    // Another project in front takes nothing of a suggestion that waits, and opens the view at the question.
+    // Another project in front takes nothing of a suggestion that waits: the view stays open over both, and opens at the question.
     const away = async () => {
-      await page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); await h.activateProject(id); });
+      await page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await h.activateProject(id); });
+      await change.waitFor();
+      await page.evaluate(() => WaffleAskUI.close());
       await page.getByRole("button", {name:"Agent", exact:true}).first().click();
       await change.waitFor();
       assert.equal(await page.evaluate(() => document.activeElement.localName), "textarea");
     };
-    await row("Widen VDD").locator("input").uncheck();
+    await row("VDD").locator("input").uncheck();
     await away();
-    assert.deepEqual([await ticks(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], ["1101", "pending"]);
-    await row("Widen VDD").locator("input").check();
+    assert.deepEqual([await ticks(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], ["1011", "pending"]);
+    await row("VDD").locator("input").check();
     // An edit right before Apply is seen, too: nothing is applied that the card did not show.
     const before = await page.evaluate(() => { const h = WaffleNavHost, item = h.project().documents.find(d => d.kind === "pcb").items.find(i => i.net === "VDD" && i.kind === "track");
       h.edit(() => { item.width = .8; }, "Set width"); document.querySelector(".agent-apply").click(); return JSON.stringify(h.project()); });
@@ -1052,7 +1057,7 @@ async function stepsWalk(browser, profile, shots) {
     // What is applied is told, with what was left out, and one Undo takes all of it back.
     await change.getByRole("button", {name:"Apply 3 changes"}).click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
-    assert.match(await words(change), /3 changes applied as one step\. Left out: Widen VDD\./);
+    assert.match(await words(change), /3 changes applied as one step\. Left out: VDD tracks to 0\.6 mm\./);
     assert.equal(await page.evaluate(() => { const d = WaffleNavHost.project().documents, board = d.find(x => x.kind === "pcb"); return board.items.filter(i => /^step-/.test(i.id)).length + d.find(x => x.kind === "schematic").items.find(i => i.ref === "R2").value; }), "3220 Ω");
     await away();
     await change.locator("summary").click();
@@ -1062,21 +1067,28 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(WaffleNavHost.project()))), JSON.parse(before), "one Undo takes it back");
 
     // Another suggestion. What only the design itself can refuse leaves it as it is, with the reason, until other ticks are tried.
-    const suggest = make => page.evaluate(async source => {
+    const suggest = (make, text = "Here it is.") => page.evaluate(async ([source, text]) => {
       const h = WaffleNavHost, live = h.project(), steps = [];
       let now = Waffle.clone(live);
       new Function("step", source)((title, change) => { const next = Waffle.clone(now); change(next.documents.flatMap(d => d.items), next); steps.push({id:"s" + steps.length, tool:"set_values", title, needs:[], ops:WaffleProposal.diff(now, next)}); now = next; });
       const proposal = WaffleAgentSteps.suggestion({steps}, live, {tool:"agent.claude-code", summary:"Agent"});
       WaffleAskUI.turns.push({prompt:"Again.", kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", context:"Sensor board", reads:[], artifacts:[],
-        result:{status:"answered", text:"Here it is.", citations:[], proposal, proposalRevision:h.revision()}, proposal:"pending", proposalBaseRevision:h.revision()});
+        result:{status:"answered", text, citations:[], proposal, proposalRevision:h.revision()}, proposal:"pending", proposalBaseRevision:h.revision()});
       await WaffleAskUI.refresh();
       return proposal.steps.map(s => s.needs);
-    }, make);
+    }, [make, text]);
     const last = view.locator(".agent-change").last(), box = n => last.locator(".agent-change-row input").nth(n);
-    assert.deepEqual(await suggest(`for (const [from, to] of [["R1", "R9"], ["R2", "r1"]]) step("Rename " + from, all => { for (const i of all) if (i.ref === from) i.ref = to; });`), [[], [0]], "a name is free once the step that gives it up is in");
+    // A part that is only suggested is a link already: it leads to its place on the preview.
+    await suggest(`step("Place R77", (all, next) => { const sheet = next.documents.find(d => d.kind === "schematic"), like = sheet.items.find(i => i.ref === "R1"); sheet.items.push({...like, id:"r77", ref:"R77", x:like.x + 400, pinNets:{}}); });`, "R77 is new.");
+    const cameraX = () => page.evaluate(() => WaffleNavHost.view().camera().cx), was = await cameraX();
+    await view.getByRole("button", {name:"R77", exact:true}).click();
+    await page.waitForFunction(cx => WaffleNavHost.doc().kind === "schematic" && WaffleNavHost.view().camera().cx !== cx, was);
+    await page.evaluate(() => { WaffleAskUI.turns.pop(); return WaffleAskUI.refresh(); });
+    assert.deepEqual(await suggest(`for (const [from, to] of [["R1", "R9"], ["R2", "r1"]]) step("Rename " + from, all => { for (const i of all) if (i.ref === from) i.ref = to; });`), [[]], "parts that hand on a name are one row");
     await box(0).uncheck();
-    assert.deepEqual([await box(1).isChecked(), await last.getByRole("button", {name:"Review…"}).isDisabled(), await last.locator(".agent-apply").isDisabled()], [false, true, true]);
-    await page.evaluate(() => { WaffleAskUI.turns.at(-1).result.proposal.steps[1].needs.length = 0; return WaffleAskUI.refresh(); });
+    assert.deepEqual([await last.getByRole("button", {name:"Review…"}).isDisabled(), await last.locator(".agent-apply").isDisabled()], [true, true]);
+    await page.evaluate(() => { const {proposal} = WaffleAskUI.turns.at(-1).result, [row] = proposal.steps; proposal.steps = ["R1", "R2"].map(ref => ({...row, title:"Rename " + ref, ops:row.ops.filter(n => proposal.ops[n].before === ref)})); WaffleAskUI.turns.at(-1).enabledOps = new Set(); });
+    await page.evaluate(() => { const [turn] = WaffleAskUI.turns.splice(-1); return WaffleAskUI.refresh().then(() => { WaffleAskUI.turns.push({...turn}); return WaffleAskUI.refresh(); }); }); // drawn anew
     await box(1).check();
     await last.locator(".agent-apply").click();
     await last.locator(".ui-notice", {hasText:"Not applied."}).getByText("Designator r1 is already used").waitFor();
@@ -1109,7 +1121,7 @@ async function stepsWalk(browser, profile, shots) {
     await last.getByText("Undone.").waitFor();
 
     // A large suggestion on a large board: a row that is pointed at or ticked answers at once.
-    await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG", layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));
+    await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG" + Math.floor(i % 200 / 10), layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));
       h.edit(() => { doc.items.push(...items); }, "Add", [{doc, items:items.map(i => i.id), fields:[]}]); });
     await suggest(`for (let n = 0; n < 20; n++) step("Widen " + n, all => { for (const i of all) if (i.id.startsWith("big-") && Number(i.id.slice(4)) % 200 === n * 10) i.width = .3; });`);
     const cost = await page.evaluate(() => {
@@ -1246,7 +1258,9 @@ async function folderWalk(browser) {
     await input.press("Enter");
     await page.waitForFunction(() => globalThis.agentStream);
     await page.evaluate(() => agentCall("render_artifact", {title:"Parts", html:'<button data-probe-ref="C1">C1</button><button data-probe-ref="ZZ9">ZZ9</button>'}));
-    await page.evaluate(() => agentStream.end("Drawn."));
+    await page.evaluate(() => agentStream.end("Two parts.\n\nOne of them is not in the design."));
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status === "answered");
+    assert.deepEqual(await view.locator(".ui-exchange").last().locator(".intel-answer, figure").evaluateAll(all => all.map(e => e.localName === "figure" ? "figure" : e.textContent)), ["Two parts.", "figure", "One of them is not in the design."], "a figure stands behind the first paragraph");
     const drawn = view.frameLocator("iframe").getByRole("button");
     for (const where of [name, drawn.first()]) {
       place = await away();

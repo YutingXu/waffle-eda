@@ -1,16 +1,19 @@
 "use strict";
 // A suggestion in steps (WaffleAgentSteps). The agent's draft hands over its steps in the order they were made,
 // {steps: [{id, title, tool, needs: [stepId], ops: [WaffleProposal operation]}]}, each on the result of those before it.
-// Here they become one proposal whose rows can be ticked: proposal.steps = [{id, title, note?, ops: [operation number],
-// needs: [row number], synced}]. Steps on the same object are one row, since only their joined result can be applied; what
-// leaves it in its place (its value, its width) is apart from what moves it. A
-// row needs the earlier ones that it was built on, so a set of ticks that holds what its rows need is a design of its own.
-// synced: an update of the board from the schematic is in the row. Headless.
+// Here they become one proposal whose rows can be ticked, each told by what it comes to and not by the steps that made it:
+// proposal.steps = [{id, title, clause?, verb?, name? (WaffleChangeTitles), note?, ops: [operation number], needs: [row number], synced}].
+// A part is one row, and so is the copper of a net; an operation that several rows share (a new library part) is in each of them.
+// A row needs those that it was built on, two rows can need each other, and a set of ticks that holds what its rows need is a
+// design of its own. synced: an update of the board from the schematic is in the row. Headless.
 globalThis.WaffleAgentSteps = (() => {
-  const G = globalThis, P = () => G.WaffleProposal;
+  const G = globalThis, P = () => G.WaffleProposal, Titles = G.WaffleChangeTitles;
   const idOf = op => op.op === "add" ? op.value.id : op.id;
   const get = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
   const words = v => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
+
+  /** What a board notes down of the last update from its sheets: no change that anyone chooses, it goes with those of the update. */
+  const isRecord = op => op.target === "document" && op.path?.[0] === "sync";
 
   /** What each of these operations is on, as a key. The fields of a project or document are apart from each other, and so is what is changed
    *  in place on an item from the rest of it, unless one of them adds or removes the item. A library part is one object. */
@@ -36,82 +39,138 @@ globalThis.WaffleAgentSteps = (() => {
     return points.filter(at => at.every(Number.isFinite)).map(at => at.map(v => Math.round(v * 1e4)).join());
   }
 
-  /** The names an operation brings in or lets go: a new object is wanted by those that name it, and an ID or a designator
-   *  can only be taken, or a library part removed, once nothing has it any more. */
+  /** The names an operation brings in or lets go: a new object is wanted by those that name it, and an ID
+   *  can only be taken, or a library part removed, once nothing has it any more. Parts that hand on a designator are one row (grouped). */
   function names(op, {gives, wants}) {
-    const designator = value => P().designator(op.op !== "set" ? value : op.path[0] === "ref" ? {kind: "part", ref: value} : null);
-    const old = designator(op.before), next = designator(op.op === "add" ? op.value : op.after);
     if (op.op === "add") gives.add("new\0" + op.value.id);
     for (const word of words(op.op === "add" ? op.value : op.after)) wants.add("new\0" + word);
     for (const word of words(op.before)) gives.add("free\0" + word);
     if (op.op === "remove") wants.add("free\0" + op.id);
-    if (old) gives.add("designator\0" + old);
-    if (next) wants.add("designator\0" + next);
-  }
-
-  /** What each step leaves for later ones (gives) and what it builds on (wants), as keys. A piece of copper builds on what
-   *  was done to its net or to a part on it (not on a new value or width: those stay in place), a wire on the pins it meets, and an update of the board on the sheets. */
-  function ties(steps, project) {
-    const kinds = new Map(project.documents.map(d => [d.id, d.kind])), defs = new Map((project.library || []).map(d => [d.id, d]));
-    const items = itemsOf(steps.flatMap(step => step.ops), project);
-    return steps.map(step => {
-      const tie = {gives: new Set(), wants: new Set()}, own = step.ops.filter(op => op.target === "item" && !P().inPlace(op));
-      const meet = (document, item) => {
-        const sheet = kinds.get(document) === "schematic";
-        for (const at of contacts(item, sheet, defs)) { tie.gives.add(document + "\0" + at); if (item.kind !== "part") tie.wants.add(document + "\0" + at); }
-      };
-      for (const op of step.ops) { if (op.target === "library" && op.op === "add") defs.set(op.value.id, op.value); names(op, tie); if (kinds.get(op.document) === "schematic") tie.gives.add("sheet"); }
-      if (step.tool === "update_board") tie.wants.add("sheet");
-      // The objects of the step before it and after it, which is where the next one finds them.
-      const before = new Map(own.filter(op => items.has(op.id)).map(op => [op.id, {op: "add", target: "item", document: op.document, after_id: null, value: items.get(op.id)}]));
-      for (const op of before.values()) { meet(op.document, op.value); items.delete(op.value.id); }
-      for (const op of P().compose([[...before.values()], own])) if (op.op === "add") { items.set(op.value.id, op.value); meet(op.document, op.value); }
-      return tie;
-    });
   }
 
   // ------------------------------------------------------------------ from steps to rows
 
-  /** The row of each step, told by its first step: steps on the same object are in one. */
-  function joined(steps) {
-    const rowOf = steps.map((_, i) => i), first = new Map(), object = objectOf(steps.flatMap(step => step.ops));
+  // On a sheet these are drawn at the pins of a part and belong to it. On a board copper belongs to its net.
+  const LINES = new Set(["wire", "bus", "signalharness", "junction"]), COPPER = new Set(["track", "arc", "via", "polygon"]), SYNCED = new Set(["net", "channel", "channelGroup"]), NETS = new Set([...SYNCED, "pinNets"]);
+  /** The row of every operation, told by what it is about: one row for a part on its sheet and its board, with the wires and labels that are new at its
+   *  pins, one for the copper of a net, and one for each step (by its title) that does anything else. What stays in its place (a value, a width) is a row
+   *  apart. rowsOf(operation) are row keys: a new library part is in the row of each part that uses it, and the record of a board
+   *  update in each row that it made. */
+  function grouped(steps, ops, project) {
+    const kinds = new Map(project.documents.map(d => [d.id, d.kind])), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const raw = steps.flatMap(step => step.ops), object = objectOf(raw), was = itemsOf(raw, project), objects = new Map(), group = G.WaffleGeometry.keyedUnionFind();
     steps.forEach((step, i) => {
       for (const op of step.ops) {
-        const a = rowOf[get(first, object(op), () => i)], b = rowOf[i];
-        if (a !== b) rowOf.forEach((row, n) => { if (row === Math.max(a, b)) rowOf[n] = Math.min(a, b); });
+        const o = get(objects, object(op), () => ({op, ops: [], steps: new Set(), item: was.get(op.id)}));
+        o.ops.push(op); o.steps.add(i); if (op.op === "add") o.item = op.value;
       }
     });
-    return {rowOf, rowFor: op => rowOf[first.get(object(op))]};
+    for (const op of ops) if (op.op === "add") { objects.get(object(op)).item = op.value; if (op.target === "library") defs.set(op.value.id, op.value); }
+    const stepKey = o => "step\0" + steps[Math.min(...o.steps)].title, partKey = ref => "part\0" + ref, isSheet = o => kinds.get(o.op.document) === "schematic";
+    const still = o => o.ops.every(op => P().inPlace(op)), items = [...objects.values()].filter(o => o.op.target === "item" && o.item), rowOf = new Map();
+    // A step that moves, cuts or removes something of the design on a sheet is one there: wires follow their part.
+    const redrawn = new Set(items.filter(o => isSheet(o) && !still(o) && o.op.op !== "add").flatMap(o => o.ops.some(op => op.op !== "add" && !P().inPlace(op)) ? [...o.steps] : []));
+    const pins = new Map(), loose = [];
+    for (const o of items) {
+      const {item, op: {document}} = o, place = still(o) ? "in place\0" : "";
+      if (item.kind === "part") {
+        const refs = [item, ...o.ops.flatMap(op => op.op === "set" && op.path[0] === "ref" ? [{kind: "part", ref: op.before}, {kind: "part", ref: op.after}] : [])].map(P().designator).filter(ref => ref != null);
+        const nets = !isSheet(o) && !place && o.ops.every(op => op.op === "set" && NETS.has(op.path[0]));
+        rowOf.set(o, nets ? stepKey(o) : place + partKey(refs[0] ?? item.id));
+        for (const ref of refs.slice(1)) group.join(rowOf.get(o), place + partKey(ref));
+        if (isSheet(o) && o.ops.some(op => op.op === "add")) for (const at of contacts(item, true, defs)) pins.set(document + "\0" + at, rowOf.get(o));
+      } else if (!isSheet(o)) rowOf.set(o, COPPER.has(item.kind) && item.net && !o.ops.every(op => op.op === "set" && NETS.has(op.path[0])) ? place + "net\0" + document + "\0" + item.net : stepKey(o));
+      else if (place || [...o.steps].some(i => redrawn.has(i))) rowOf.set(o, stepKey(o));
+      else loose.push(o);
+      if (isSheet(o) && !place) for (const i of o.steps) if (redrawn.has(i) && rowOf.has(o)) group.join("step\0" + steps[i].title, rowOf.get(o));
+    }
+    // New wires and labels go to the last new part that they meet, and take along what hangs on them.
+    for (let left = loose, more = true; more; ) {
+      const met = [];
+      left = left.filter(o => { const at = contacts(o.item, true, defs).map(at => o.op.document + "\0" + at).filter(at => pins.has(at)); if (at.length) met.push([o, at]); return !at.length; });
+      const order = [...new Set(pins.values())];
+      for (const [o, at] of met) rowOf.set(o, at.map(at => pins.get(at)).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0]);
+      for (const [o] of met) for (const at of contacts(o.item, true, defs)) if (!pins.has(o.op.document + "\0" + at)) pins.set(o.op.document + "\0" + at, rowOf.get(o));
+      more = met.length > 0;
+      if (!more) for (const o of left) rowOf.set(o, stepKey(o));
+    }
+    const users = new Map();
+    for (const [o, row] of rowOf) for (const op of o.ops) for (const word of words(op.op === "add" ? op.value : op.after)) if (defs.has(word)) get(users, word, () => new Set()).add(row);
+    const synced = o => new Set(items.filter(x => x.op.document === o.op.id && [...x.steps].some(i => o.steps.has(i) && steps[i].tool === "update_board")).map(x => rowOf.get(x)));
+    const rowsOf = new Map();
+    for (const [key, o] of objects) {
+      const shared = o.op.target === "library" ? users.get(idOf(o.op)) : isRecord(o.op) ? synced(o) : null;
+      rowsOf.set(key, shared?.size ? [...new Set([...shared].map(group.root))] : [group.root(rowOf.get(o) ?? stepKey(o))]);
+    }
+    return op => rowsOf.get(object(op));
   }
 
-  /** The rows that each row needs, with what those need in turn. */
-  function needsOf(steps, rowOf, project) {
-    const needs = steps.map(() => new Set()), at = new Map(steps.map((step, i) => [step.id, i])), givers = new Map();
-    ties(steps, project).forEach(({gives, wants}, i) => {
-      const on = [...(steps[i].needs || []).map(id => at.get(id)), ...[...wants].flatMap(key => givers.get(key) || [])];
-      for (const n of on) if (n != null && rowOf[n] !== rowOf[i]) needs[rowOf[i]].add(rowOf[n]);
-      for (const key of gives) get(givers, key, () => []).push(i);
-    });
-    for (const set of needs) for (const n of set) for (const more of needs[n]) set.add(more); // a set grows while it is read
+  /** The rows that each row needs, with what those need in turn. A piece of copper builds on what was done to its net or to a part on it
+   *  (not on a new value or width: those stay in place), a wire on the pins it meets, the nets of a new part on the board on the wires at its
+   *  pins, and any other update of the board on the sheets. */
+  function needsOf(steps, project, rowsOf) {
+    const kinds = new Map(project.documents.map(d => [d.id, d.kind])), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const items = itemsOf(steps.flatMap(step => step.ops), project), needs = new Map(), givers = new Map(), pins = new Map(), held = new Map();
+    // held: the places of a sheet where a row has a pin or a label of its own, which needs nothing else to stand there or to have its net.
+    const holds = (kind, key, row) => held.get(kind + "\0" + key)?.has(row);
+    for (const step of steps) {
+      const ties = new Map(), own = step.ops.filter(op => op.target === "item" && !P().inPlace(op)), update = step.tool === "update_board";
+      const each = (op, fn) => { for (const row of rowsOf(op)) fn(get(ties, row, () => ({gives: new Set(), wants: new Set(), copper: new Set()})), row); };
+      const meet = (op, item, now) => {
+        const sheet = kinds.get(op.document) === "schematic", at = contacts(item, sheet, defs).map(at => op.document + "\0" + at);
+        if (sheet && item.kind === "part") { if (now) pins.set(item.id, {ref: P().designator(item), at}); else pins.delete(item.id); }
+        each(op, (tie, row) => {
+          for (const key of at) {
+            tie.gives.add(key);
+            if (item.kind !== "part" && !(sheet && holds("pin", key, row))) tie[sheet ? "wants" : "copper"].add(key);
+            if (now && sheet && !LINES.has(item.kind)) get(held, (item.kind === "part" ? "pin" : "label") + "\0" + key, () => new Set()).add(row);
+          }
+        });
+      };
+      for (const op of step.ops) {
+        if (op.target === "library" && op.op === "add") defs.set(op.value.id, op.value);
+        each(op, tie => { if (!isRecord(op)) names(op, tie); if (kinds.get(op.document) === "schematic") tie.gives.add("sheet"); });
+      }
+      // The objects of the step before it and after it, which is where the next one finds them.
+      const before = new Map(own.filter(op => items.has(op.id)).map(op => [op.id, {op: "add", target: "item", document: op.document, after_id: null, value: items.get(op.id)}]));
+      for (const op of before.values()) { meet(op, op.value, false); items.delete(op.value.id); }
+      for (const op of P().compose([[...before.values()], own])) if (op.op === "add") { items.set(op.value.id, op.value); meet(op, op.value, true); }
+      if (update) for (const op of own) each(op, (tie, row) => {
+        const ref = op.op === "add" && P().designator(op.value), at = ref && [...pins.values()].filter(pin => pin.ref === ref).flatMap(pin => pin.at);
+        if (at?.length) { for (const key of at) if (!holds("label", key, row)) tie.wants.add(key); } else if (op.op !== "remove") tie.wants.add("sheet");
+      });
+      const need = (row, keys) => {
+        for (const key of keys) {
+          const given = givers.get(key);
+          if (given && !(key.startsWith("new\0") && given.has(row))) for (const other of given) if (other !== row) get(needs, row, () => new Set()).add(other);
+        }
+      };
+      for (const [row, {copper}] of ties) need(row, copper);
+      for (const [row, {gives}] of ties) for (const key of gives) get(givers, key, () => new Set()).add(row);
+      for (const [row, {wants}] of ties) need(row, wants);
+    }
+    for (const set of needs.values()) for (const n of set) for (const more of needs.get(n) || []) set.add(more); // a set grows while it is read
     return needs;
   }
 
-  function titleOf(steps) {
-    const all = [...new Set(steps.map(step => step.title))];
-    return all.length > 3 ? [...all.slice(0, 2), all.length - 2 + " more"].join(", ") : all.join(", ");
-  }
-
   /** The one proposal of a draft, or null when its steps come to nothing. head: tool, summary and revision, as a proposal has them. */
-  function suggestion({steps}, project, head = {}) {
+  function suggestion({steps}, project, head = {}, units) {
     if (steps.some(step => step.ops.some(op => op.target === "document" && op.op !== "set"))) throw Error("A suggestion in steps cannot add or remove a whole sheet or board.");
     const ops = P().compose(steps.map(step => step.ops));
     if (!ops.length) return null;
-    const {rowOf, rowFor} = joined(steps), needs = needsOf(steps, rowOf, project), mine = steps.map(() => []);
-    ops.forEach((op, n) => mine[rowFor(op)].push(n));
-    const kept = steps.flatMap((_, i) => mine[i].length ? [i] : []); // a row that came to nothing is left out
-    const rows = kept.map(i => {
-      const made = steps.filter((_, n) => rowOf[n] === i);
-      return {id: steps[i].id, title: titleOf(made), ops: mine[i], needs: kept.flatMap((other, n) => other !== i && needs[i].has(other) ? [n] : []), synced: made.some(step => step.tool === "update_board"), ...(made.some(step => step.note) && {note: [...new Set(made.map(step => step.note).filter(Boolean))].join(". ")})};
+    const rowsOf = grouped(steps, ops, project), needs = needsOf(steps, project, rowsOf), mine = new Map(), items = itemsOf(ops, project);
+    for (const step of steps) for (const op of step.ops) for (const row of rowsOf(op)) get(mine, row, () => ({ops: [], made: new Set()})).made.add(step);
+    ops.forEach((op, n) => { for (const row of rowsOf(op)) mine.get(row).ops.push(n); });
+    // A row that came to nothing is left out, and one with only a share in what others have too.
+    const own = n => rowsOf(ops[n]).length === 1, told = new Set([...mine.values()].filter(row => row.ops.some(own)).flatMap(row => row.ops));
+    const kept = [...mine].filter(([, row]) => row.ops.some(own) || row.ops.some(n => !told.has(n)) && row.ops.forEach(n => told.add(n)) === undefined)
+      .map(([key, row]) => { const made = [...row.made]; return [key, {ops: row.ops, made, says: Titles.row({ops: row.ops.map(n => ops[n]), items, units, titles: made.map(step => step.title)})}]; });
+    kept.sort(([, a], [, b]) => Titles.rank(a.says) - Titles.rank(b.says)); // the parts first, then what joins them
+    const at = new Map(kept.map(([key], n) => [key, n]));
+    const rows = kept.map(([key, {ops, says, made}], n) => {
+      const notes = [...new Set(made.map(step => step.note).filter(Boolean))];
+      return {id: "r" + (n + 1), ...says, ops,
+        needs: [...needs.get(key) || []].flatMap(other => other !== key && at.has(other) ? [at.get(other)] : []).sort((a, b) => a - b), synced: made.some(step => step.tool === "update_board"), ...(notes.length && {note: notes.join(". ")})};
     });
     const documents = new Set(ops.map(op => op.document ?? (op.target === "document" ? op.id : null)));
     return {format: "atrium-ai", version: 2, project: project.name ?? "", document_ids: project.documents.map(d => d.id).filter(id => documents.has(id)), source_sha256: null, ...head, ops, steps: rows};
@@ -124,11 +183,29 @@ globalThis.WaffleAgentSteps = (() => {
   /** A change without steps whose operations belong together: connected wires that move with their part, or a draft that is bound to its review. */
   const whole = proposal => !proposal.steps && (!!proposal.editor_source || (proposal.ops || []).some(op => op.op !== "set" || op.path?.[0] === "points"));
   const isOn = (row, on) => row.ops.every(n => on.has(n));
-  /** Ticks row number n, and what it needs; or unticks it, and what needs it. on: the ticked operations (a Set, changed here). */
+  /** Takes these rows (their numbers) out of the ticked operations; what another ticked row shares with them stays. */
+  function drop(all, on, gone) {
+    const stay = all.filter((row, i) => !gone.has(i) && isOn(row, on));
+    for (const i of gone) for (const n of all[i].ops) on.delete(n);
+    for (const row of stay) for (const n of row.ops) on.add(n);
+  }
+  // The rows that lost their tick only because of another, by the set of ticks: row number to the number of that other one.
+  const fell = new WeakMap();
+  /** Ticks row number n, and what it needs; or unticks it, and what needs it. A row that went only because of another is back
+   *  once that one is. on: the ticked operations (a Set, changed here). */
   function tick(proposal, on, n, yes) {
-    const all = rows(proposal), put = i => { for (const op of all[i].ops) if (yes) on.add(op); else on.delete(op); };
-    put(n);
-    all.forEach((row, i) => { if (yes ? all[n].needs.includes(i) : row.needs.includes(n)) put(i); });
+    const all = rows(proposal), taken = get(fell, on, () => new Map()), put = i => { taken.delete(i); for (const op of all[i].ops) on.add(op); };
+    if (!yes) {
+      const gone = new Set([n]);
+      all.forEach((row, i) => { if (i !== n && row.needs.includes(n) && isOn(row, on)) { gone.add(i); taken.set(i, n); } });
+      taken.delete(n); drop(all, on, gone);
+      return;
+    }
+    for (const i of [n, ...all[n].needs]) put(i);
+    for (let more = true; more; ) {
+      more = false;
+      for (const [i, cause] of taken) if (isOn(all[cause], on) && all[i].needs.every(k => isOn(all[k], on) || taken.get(k) === cause)) { put(i); more = true; }
+    }
   }
 
   /** The operations with a place in this design for each new object. The one that it stands behind can be gone since: a step taken
@@ -158,13 +235,15 @@ globalThis.WaffleAgentSteps = (() => {
   }
 
   /** What the ticks choose, for WaffleProposal and the review: the proposal as it goes into this design, the operation numbers (undefined
-   *  for all of them), the chosen steps with the documents they change, and the checked operations in their order. */
+   *  for all of them), the chosen steps with the documents they change, and the checked operations in their order, without the record that a board
+   *  update keeps of itself. */
   function picked({result: {proposal}, enabledOps}, project) {
-    const names = row => [...new Set(row.ops.map(n => proposal.ops[n].document ?? proposal.ops[n].id))].map(id => project.documents.find(d => d.id === id)?.name).filter(Boolean).join(", ");
-    const on = enabledOps ?? new Set(proposal.ops.keys()), chosen = rows(proposal).filter(row => isOn(row, on));
+    const names = row => { const of = new Set(row.ops.map(n => proposal.ops[n].document ?? proposal.ops[n].id)); return project.documents.filter(d => of.has(d.id)).map(d => d.name).join(", "); };
+    const on = enabledOps ?? new Set(proposal.ops.keys()), told = new Set(proposal.ops.flatMap((op, n) => isRecord(op) ? [n] : []));
+    const chosen = rows(proposal).filter(row => isOn(row, on)).map(row => ({row, ops: row.ops.filter(n => !told.has(n) && told.add(n))}));
     return {proposal: fitted(proposal, project), select: on.size === proposal.ops.length ? undefined : [...on].sort((a, b) => a - b),
-      steps: proposal.steps && chosen.map(row => ({title: row.title, state: "done", result: names(row), changes: row.ops.length})),
-      sorted: checked => { const by = new Map(checked.map(c => [c.index, c])); return chosen.flatMap(row => row.ops.flatMap(n => by.get(n) ?? [])); }};
+      steps: proposal.steps && chosen.map(({row, ops}) => ({title: row.title, state: "done", result: names(row), changes: ops.length})),
+      sorted: checked => { const by = new Map(checked.map(c => [c.index, c])); return chosen.flatMap(({ops}) => ops.flatMap(n => by.get(n) ?? [])); }};
   }
 
   // ------------------------------------------------------------------ held against the design as it is now
@@ -172,7 +251,6 @@ globalThis.WaffleAgentSteps = (() => {
   // A reviewed change is applied past the locks (Waffle.locks, "checked"), so what the user has locked since is asked here,
   // with the exceptions of Waffle.locks: lines and dimensions follow what they are attached to, and an update of the board
   // brings nets and channels up to date.
-  const LINES = new Set(["wire", "bus", "signalharness", "junction"]), SYNCED = new Set(["net", "channel", "channelGroup"]);
   /** The locked objects of the design that a row would change. */
   function lockedBy(row, ops, items) {
     const {locks} = G.Waffle, own = row.ops.map(n => ops[n]).filter(op => items.has(op.id));
@@ -219,12 +297,14 @@ globalThis.WaffleAgentSteps = (() => {
     const all = rows(proposal), bound = proposal.editor_source && turn.proposalBaseRevision != null && turn.proposalBaseRevision !== revision;
     const unfit = bound ? all.map(() => ({text: "The design changed after this suggestion.", short: "No longer fits"})) : misfits(proposal, project);
     const on = turn.enabledOps ??= new Set(proposal.ops.keys());
+    const gone = new Set(unfit ? all.keys() : []);
     all.forEach((row, i) => {
       const now = !!unfit?.[i], before = !!turn.unfit?.[i];
       if (now && !before && isOn(row, on)) (turn.held ??= new Set()).add(i);
-      if (now) for (const n of row.ops) on.delete(n);
-      else if (before && turn.held?.delete(i)) for (const n of row.ops) on.add(n);
+      if (now) fell.get(on)?.delete(i); else gone.delete(i);
+      if (!now && before && turn.held?.delete(i)) for (const n of row.ops) on.add(n);
     });
+    drop(all, on, gone);
     const none = !!unfit && unfit.every(Boolean);
     Object.assign(turn, {unfit, proposal: none ? "stale" : "pending", proposalError: none ? unfit[0].text : undefined});
     if (state() === was) return false;

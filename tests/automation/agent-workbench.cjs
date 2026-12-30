@@ -240,8 +240,13 @@ require("../support/async-suite.cjs")(async () => {
       closePath() { closedPaths++; },
       stroke() {}, fill() {}, strokeRect() {}, fillRect() {}, arc() {},
       measureText: s => ({width: s.length * 6}),
-      fillText() {}, rect() {}
+      fillText() {}, rect() {}, reset() {}, drawImage() {}, getTransform() {},
+      canvas: {width: 100, height: 100, ownerDocument: {createElement: () => ({width: 100, height: 100, getContext: () => fakeCtx})}}
     };
+    // What a suggestion moves is drawn by the canvas itself (drawLoose), on a layer of its own.
+    const drawn = [], real = {WaffleCanvas: globalThis.WaffleCanvas, Path2D: globalThis.Path2D};
+    globalThis.WaffleCanvas = {drawLoose(g, items) { drawn.push(...items.map(i => [i.id, i.x, i.y])); }};
+    globalThis.Path2D = class { moveTo() {} lineTo() {} closePath() { closedPaths++; } };
     const badDoc = {
       id: "doc-pcb-1", kind: "pcb",
       items: [
@@ -272,6 +277,8 @@ require("../support/async-suite.cjs")(async () => {
     Overlay.paint(fakeCtx, {scale: 0}, badDoc);
     Overlay.paint(fakeCtx, {scale: NaN}, badDoc);
     Overlay.paint(fakeCtx, {scale: 10, dpr: 2, worldToScreen: p => [p[0] * 10, p[1] * 10]}, badDoc);
+    Object.assign(globalThis, real);
+    assert.deepEqual(drawn.find(([id]) => id === "p1"), ["p1", 42.5, 19], "at its new place");
     assert.equal(saves, restores, "ctx.save() and ctx.restore() stay balanced even with NaN/null items");
     assert.ok(setTransforms >= 2, "drawTag resets transform to upright screen space");
     assert.ok(closedPaths >= 2, "polygon contour closes path");
@@ -460,6 +467,26 @@ require("../support/async-suite.cjs")(async () => {
     ];
     for (const [id, payload, expectedType] of parseCases) {
       assert.equal(Adapters.parseLine(id, payload)[0]?.type, expectedType, id + " " + expectedType);
+    }
+
+    {
+      // What an agent writes before a call is about its work, whether its program sends pieces, whole texts or both. The answer is what
+      // comes after the last call, or the last word where nothing does; a long text stays where it was read.
+      const start = (id, block) => ["claude-code", {type: "stream_event", event: {type: "content_block_start", content_block: {id, ...block}}}], piece = text => ["claude-code", {type: "stream_event", event: {type: "content_block_delta", delta: {text}}}];
+      const whole = (...content) => ["claude-code", {type: "assistant", message: {content}}], text = words => ({type: "text", text: words}), use = {type: "tool_use", id: "u1", name: "mcp__waffle__route_connection", input: {}}, long = "R6 is fine. ".repeat(40).trim();
+      const written = lines => {
+        const turn = {reads: [], streamText: ""}, write = Adapters.followText(turn), at = [];
+        for (const [id, line] of lines) for (const event of Adapters.parseLine(id, line)) { write(event); at.push(turn.phase && (turn.phase.tool ?? "thinks")); }
+        write({type: "end"});
+        return {answer: turn.streamText, notes: turn.reads.map(r => r.note), at};
+      };
+      const story = written([start("", {type: "thinking"}), piece("I look "), piece("at R6."), whole(text("I look at R6.")), start("u1", use), whole(use), start("", {type: "thinking"}), piece("**Done.**"), whole(text("**Done.**")), ["claude-code", {type: "result", result: "**Done.**"}]]);
+      assert.deepEqual([story.answer, story.notes], ["**Done.**", ["I look at R6."]]);
+      assert.deepEqual(story.at, ["thinks", null, null, "thinks", use.name, "thinks", "thinks", null, "thinks", "thinks"], "what it is at: it thinks, it writes (null), or it writes that call");
+      assert.deepEqual(written([piece("Only this."), start("u1", use), whole(use)]), {answer: "Only this.", notes: [], at: [null, use.name, "thinks"]}, "with nothing after it the last word is the answer");
+      assert.deepEqual(written([whole(text(long)), whole(use), whole(text("Done."))]).answer, long + "\n\nDone.");
+      const codex = words => ["codex", {type: "item.completed", item: {type: "agent_message", text: words}}];
+      assert.deepEqual(written([codex("First the net."), ["codex", {type: "item.started", item: {type: "mcp_tool_call", id: "c1", tool: "query"}}], codex("It is 5 V.")]).notes, ["First the net."]);
     }
 
     // Pure exit-outcome resolution (guards against crashed CLI auto-applying partial staged ops)

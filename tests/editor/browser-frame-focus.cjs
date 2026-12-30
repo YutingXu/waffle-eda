@@ -27,7 +27,7 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
       await page.mouse.move(700, 600);
       await run(async ({def, view, kind}) => {
         const h = WaffleNavHost; for (let n = 0; n < 4; n++) h.executeKey("escape");
-        document.querySelectorAll("dialog[open]").forEach(d => d.close()); WaffleWorkbench.dismiss(); WaffleContextMenu.close(false);
+        document.querySelectorAll("dialog[open]").forEach(d => d.close()); WaffleWorkbench.dismiss(); WaffleContextMenu.close(false); globalThis.WaffleToolSurface?.get("agent")?.close(); // it stays with another project
         WaffleDock.apply(structuredClone(layout), {quiet: true}); if (h.panes().length > 1 && view !== "split") h.act("split-close");
         const p = Waffle.project("Focus", [def]);
         for (const d of p.documents) { d.grid = 1; d.items = [{id: d.kind, kind: "part", def: "r", ref: "R1", value: "", link: "a", x: 20, y: 20, angle: 0, pinNets: {}, ...(d.kind === "pcb" && {layer: "Top"})}]; if (d.kind === "pcb") d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; }

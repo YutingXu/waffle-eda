@@ -49,21 +49,20 @@
 .agent-change:not([data-state=pending]) {padding:0;border:0}
 .agent-change > .ui-section-head {margin:0;min-block-size:0}
 .agent-change > .ui-section-head > .ui-section-title {white-space:normal;text-wrap:pretty}
-.agent-change-count,.agent-change-doc,.agent-change-out {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
+.agent-change-count,.agent-change-doc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
 .agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
-.agent-change-list {display:grid;grid-template-columns:auto fit-content(60%) minmax(0,1fr) auto;column-gap:var(--s-8);margin-block:var(--s-4);max-block-size:20rem;overflow:auto}
+.agent-change-list {display:grid;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
 /* The preview is drawn on the flat board: over the 3D view its bar says so, and what that view says stands above it. */
 .agent-preview-3d {display:none}
 :has(> .v3d) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}
 :has(> .agent-preview-bar) > .v3d > .v3d-hud {bottom:calc(var(--ctl-h-lg) + var(--s-24))}
-.agent-change-list > .agent-change-doc {grid-column:1 / -1;padding-block:var(--s-6) var(--s-2)}
+.agent-change-list > .agent-change-doc {padding-block:var(--s-6) var(--s-2)}
 .agent-change-list > .agent-change-doc:first-child {padding-block-start:0}
-.agent-change-row {display:grid;grid-template-columns:subgrid;grid-column:1 / -1;align-items:center;min-block-size:var(--chrome-row-height)}
-.agent-change-row:not(:has(> input)) > :first-child {grid-column:1 / 3}
-.agent-change-row > :last-child {justify-self:end}
-.agent-change-row :is(span,ins,del) {line-height:var(--s-16)}
-.agent-change-row .ui-row-detail {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-change-row :is(.ui-row-title,.ui-row-detail) {white-space:normal;overflow-wrap:anywhere}
+.agent-change-row .ui-diff {flex:none;max-inline-size:55%}
+.agent-change-row .ui-diff > :is(del,ins) {overflow:hidden;text-overflow:ellipsis}
+.agent-change-row .ui-diff > ins {flex:none;max-inline-size:75%}
 .agent-change-foot {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-4) var(--s-8);margin-block-start:var(--s-4)}
 
 .agent-artifact {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);margin:var(--s-4) 0 0;border-block-start:1px solid var(--line);padding-block-start:var(--s-4)}
@@ -89,13 +88,6 @@
 .agent-snip-size:empty {display:none}
 .agent-snip-pin {position:absolute;inline-size:var(--s-8);block-size:var(--s-8);margin:calc(-1 * var(--s-4)) 0 0 calc(-1 * var(--s-4));border-radius:var(--r-pill);background:var(--agent-mark);pointer-events:none}
 
-@container agent-wb (max-width: 419px) {
-  /* The detail tells equal objects apart, so it has a line of its own rather than an ellipsis. */
-  .agent-change-list {grid-template-columns:auto minmax(0,1fr) auto}
-  .agent-change-row {row-gap:0;padding-block:var(--s-4)}
-  .agent-change-row > .ui-row-detail {grid-area:2 / 2 / auto / -1;overflow-wrap:anywhere;white-space:normal}
-  .agent-change-row:not(:has(> input)) > .ui-row-detail {grid-column:1 / -1}
-}
 @container agent-wb (min-width: 620px) {
   .agent-threads {display:flex}
   .agent-head > .agent-thread-menu,.agent-head-end > .agent-new-thread {display:none}
