@@ -359,6 +359,17 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   S.apply(p, plan3);
   assert.equal(byRef(sch, "R1").footprintName, "0805", "retarget reads geom(target, 'pcb')?.name");
 
+  // 3b. On the sheet a part becomes a symbol without a footprint, as in an imported project: the board part keeps its own land
+  //     pattern and nets, takes the value, and the message says so. With other pins than the land pattern was made for it is refused.
+  p.library.push({id: "sym-22k", name: "RC-22K", value: "22k", prefix: "R", symbol: clone(symA)}, {id: "sym-ak", name: "AK", prefix: "R", symbol: {pins: [{number: "A", x: -5, y: 0}, {number: "K", x: 5, y: 0}], shapes: []}});
+  byRef(sch, "R1").value = byRef(pcb, "R1").value = defSch.name;
+  const nets = clone(byRef(pcb, "R1").pinNets), refused = S.planLibrary(sch, defsOf(p), "s1", "sym-ak", {project: p}), plan3b = S.planLibrary(sch, defsOf(p), "s1", "sym-22k", {project: p});
+  assert.match(refused.message, /AK has no footprint for linked R1/);
+  assert.equal(plan3b.message, "R1: SchR → RC-22K. R1 keeps its footprint 0805 on " + pcb.name + ".");
+  S.apply(p, plan3b);
+  assert.deepEqual([sch, pcb].map(d => [byRef(d, "R1").def, byRef(d, "R1").value]), [["sym-22k", "22k"], ["alt-only", "22k"]]);
+  assert.deepEqual(byRef(pcb, "R1").pinNets, nets);
+
   // 4. libraryCandidates & planLibrary pass `part` to terminals/signature when part overrides footprintName.
   const fp3 = {name: "SOT23_3", shapes: [], pads: [
     {number: "1", x: -1, y: 0, w: .5, h: .5}, {number: "2", x: 1, y: 0, w: .5, h: .5}, {number: "3", x: 0, y: 1, w: .5, h: .5}

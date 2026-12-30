@@ -261,9 +261,9 @@ globalThis.WaffleSwap = (() => {
     for(const [i,j] of pairs){const n=item.pinNets[a[i].number];if(n!==undefined&&b[j])next[b[j].number]=n;}
     return next;
   }
-  // Edits that point `items` (in their documents) at `target`, keeping nets.
+  // Edits that point `items` (in their documents) at `target`, keeping nets. kept: what board parts keep of their own.
   function retarget(docs,defs,entries,target,valueFrom,origin){
-    const ops=[],wires=[];
+    const ops=[],wires=[],kept=[];
     const originFrom=origin?primaryDef(defs.get(origin.part.def),defs):null;
     const pcbInitiated=origin?.doc?.kind==="pcb";
     const targetFpName=geom(target,"pcb")?.name;
@@ -279,6 +279,12 @@ globalThis.WaffleSwap = (() => {
           continue;
         }
         if(!geom(target,doc.kind)){
+          // A board from another program has land patterns of its own beside the symbols of its sheets: one stays where the new symbol has the same pins.
+          if(doc.kind==="pcb"&&fromPrimary&&fromPrimary.id!==originFrom?.id&&signature(target,"schematic")===signature(originFrom,"schematic")){
+            kept.push(item.ref+" keeps its footprint "+A().placedFootprint(defs,item,doc)?.name+" on "+doc.name+".");
+            if(valueFrom&&item.value===(originFrom.value??originFrom.name))ops.push({doc:doc.id,id:item.id,set:{value:target.value??target.name}});
+            continue;
+          }
           return {ops,wires,error:(target.name||target.id)+" has no "+(doc.kind==="pcb"?"footprint":"symbol")+" for linked "+(item.ref||item.id)+" on "+(doc.name||doc.id)+"."};
         }
         const set={def:target.id};
@@ -293,7 +299,7 @@ globalThis.WaffleSwap = (() => {
       if(!w)return {ops,wires,error:"The new pins would join or split nets in "+doc.name+". Rewire by hand."};
       ops.push(...w.ops);wires.push(...w.wires);
     }
-    return {ops,wires};
+    return {ops,wires,kept};
   }
   // Parts that follow: the part, other ids given in opts.ids with the same def (on either side), and with
   // opts.project, linked parts (same link and def on the same domain, or same link across domains).
@@ -392,7 +398,7 @@ globalThis.WaffleSwap = (() => {
     const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true,{doc,part});
     if(edit.error)return fail(edit.error);
     return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,
-      message:[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+"."};
+      message:[[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+".",...edit.kept].join(" ")};
   }
 
   // ------------------------------------------------------------ apply
