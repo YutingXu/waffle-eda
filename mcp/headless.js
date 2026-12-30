@@ -1127,8 +1127,9 @@ globalThis.WaffleHeadless = (() => {
       const pads = Waffle.placedFootprint(defs, part, doc)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
-      const layer = WaffleLayers.padLayer(part, pad);
-      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: named || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
+      const on = WaffleLayers.padLayer(part, pad), layer = /^(Top|Bottom|Inner \d+)$/.test(on || "") ? on : null;
+      if (named && layer && named !== layer) fail(part.ref + " pad " + pad.number + " is on " + layer + ", not on " + named + ".");
+      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: named || layer};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
     return {at: [end.x, end.y], net: "", layer: named};
@@ -1157,7 +1158,8 @@ globalThis.WaffleHeadless = (() => {
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
     const net = a.net ?? (from.net || to.net), layer = a.layer ? layerNames(doc, defs).read(a.layer) : from.layer || to.layer || "Top";
     const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000, ...(a.width != null && {width: a.width})};
-    if (from.layer && to.layer && from.layer !== to.layer) Object.assign(o, {method: "grid", layers: [...new Set([from.layer, layer, to.layer])], fromLayer: from.layer, toLayer: to.layer}); // it needs a via
+    const ends = [from.layer, to.layer].filter(Boolean);
+    if (ends.some(end => end !== layer)) Object.assign(o, {method: "grid", layers: [...new Set([layer, ...ends])], ...(from.layer && {fromLayer: from.layer}), ...(to.layer && {toLayer: to.layer})}); // it needs a via
     // Route in Corridor: a polygon, or the shape of a room (rooms.js).
     if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
     if (a.room != null) {
@@ -1169,7 +1171,7 @@ globalThis.WaffleHeadless = (() => {
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);
     touched();
-    return {document_id: doc.id, net, layer, method: r.method, length: round(r.length), ...counts, ms: Math.round(r.ms)};
+    return {document_id: doc.id, net, layer, layers: [...new Set((r.plan.add || []).filter(i => i.kind === "track").map(i => i.layer))], method: r.method, length: round(r.length), ...counts, ms: Math.round(r.ms)};
   }
   function autoroute(a) {
     const AR = need("WaffleAutorouter", "packages/pcb-autorouter/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);

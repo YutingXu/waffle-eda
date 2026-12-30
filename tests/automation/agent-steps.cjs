@@ -41,14 +41,23 @@ function draftOf(project, count) {
   return {steps, draft: now};
 }
 // ---- What ticks must give, told from the steps alone: every object that ever was, in its order, some of them left out ----
-const keyOf = op => [op.target, op.document, op.op === "add" ? op.value.id : op.id, ...(op.target === "document" ? [op.path[0]] : [])].join("\0");
+const idOf = op => op.op === "add" ? op.value.id : op.id, keyOf = op => [op.target, op.document, idOf(op), ...(op.target === "document" ? [op.path[0]] : [])].join("\0");
+// What is changed in place on an object that stays (its value, its width) has a tick apart from the rest of it.
+const apart = (op, steps) => P.inPlace(op) && !steps.some(s => s.ops.some(o => o.op !== "set" && idOf(o) === op.id)), tickOf = (op, steps) => keyOf(op) + (apart(op, steps) ? "\0in place" : "");
 function restricted(project, steps, draft, ticked) {
   const out = A.clone(project);
   const lists = p => [["library", undefined, p.library], ...p.documents.map(d => ["item", d.id, d.items])];
   for (const [target, document, list] of lists(out)) {
     const all = list.map(v => v.id), last = new Map(lists(draft).find(l => l[0] === target && l[1] === document)[2].map(v => [v.id, v])), was = new Map(list.map(v => [v.id, v]));
     for (const op of steps.flatMap(s => s.ops)) if (op.op === "add" && op.target === target && op.document === document && !all.includes(op.value.id)) all.splice(op.after_id == null ? 0 : all.indexOf(op.after_id) + 1, 0, op.value.id);
-    list.splice(0, list.length, ...all.map(id => (ticked.has([target, document, id].join("\0")) ? last : was).get(id)).filter(Boolean));
+    const mixed = id => {
+      const key = [target, document, id].join("\0"), one = (ticked.has(key) ? last : was).get(id), sets = steps.flatMap(s => s.ops).filter(op => keyOf(op) === key && apart(op, steps));
+      if (!one || !sets.length) return one;
+      const out = A.clone(one), from = (ticked.has(key + "\0in place") ? last : was).get(id);
+      for (const op of sets) if (op.path[0] in from) out[op.path[0]] = from[op.path[0]]; else delete out[op.path[0]];
+      return out;
+    };
+    list.splice(0, list.length, ...all.map(mixed).filter(Boolean));
   }
   for (const d of out.documents) for (const op of steps.flatMap(s => s.ops)) if (op.target === "document" && op.id === d.id && ticked.has(keyOf(op))) d[op.path[0]] = draft.documents.find(x => x.id === d.id)[op.path[0]];
   return JSON.parse(JSON.stringify(out));
@@ -70,7 +79,7 @@ for (let round = 0; round < 60; round++) {
     U.reset();
     const live = A.clone(base), before = JSON.stringify(live), history = [], future = [], mark = U.mark(live), told = () => "round " + round + ", ticks " + rows.filter(r => S.isOn(r, on)).map(r => r.title) + " of " + rows.map((r, i) => i + " " + r.title + " needs [" + r.needs + "]").join("; ");
     try { assert.equal(WaffleAI.apply(ctxOf(live), proposal, on.size === proposal.ops.length ? undefined : [...on]), on.size); } catch (e) { e.message = told() + ": " + e.message; throw e; }
-    assert.deepEqual(JSON.parse(JSON.stringify(live)), restricted(base, steps, draft, new Set([...on].map(i => keyOf(proposal.ops[i])))), told());
+    assert.deepEqual(JSON.parse(JSON.stringify(live)), restricted(base, steps, draft, new Set([...on].map(i => tickOf(proposal.ops[i], steps)))), told());
     U.checkpoint(history, future, mark); WaffleJournal.record(live);
     assert.equal(history.length, 1);
     U.jump(history, future, U.mark(live), -1);

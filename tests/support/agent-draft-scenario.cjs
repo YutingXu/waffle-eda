@@ -31,6 +31,21 @@ module.exports = async function agentDraftScenario() {
     const across = await change("route_connection", {net: "FILTER", from: {component: "C1", pad: "1"}, to: {component: "R1", pad: "2"}}, "Route FILTER", ["s1"]);
     same([across.added.filter(i => i.kind === "via").length, (await ask("run_drc", {net: "FILTER"})).open.by_type?.unrouted], [1, undefined], "a via joins them, and the answer names it");
     draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a layer that no pad is on is reached with vias, and a pad is not looked for where it is not
+    const under = await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}, layer: "Bottom"}, "Route VOUT", []);
+    ok(under.added.every(i => i.kind === "via" || i.layer === "Top" || under.added.some(v => v.kind === "via")), "no track without a way to it: " + JSON.stringify(under.added));
+    await refusal("route_connection", {from: {component: "R2", pad: "2", layer: "Bottom"}, to: {component: "J2", pad: "1"}}, /^R2 pad 2 is on Top, not on Bottom\.$/);
+    // ---- another value is no other part number: the step says so until a later one sets it. A value and a move of one part stand apart
+    const sets = (fields, needs, title = "Change C1") => change("set_values", {changes: [{designator: "C1", ...fields}], document_id: board().id}, title, needs), note = () => draft.steps().find(s => s.id === "s3")?.note;
+    await sets({parameters: {MPN: "GRM-10N"}}, []);
+    await sets({value: "12 nF"}, ["s2"], "Set C1 to 12 nF");
+    same(note(), "Part number stays GRM-10N", "the old number is told");
+    await sets({parameters: {MPN: "GRM-12N"}}, ["s2", "s3"]);
+    same(note(), undefined, "and no more once it is right");
+    await change("move_parts", {component: "C1", dy: .1}, "Move C1", []);
+    await ask("undo_step", {step_id: "s4"});
+    same([note(), draft.steps().at(-1).id], ["Part number stays GRM-10N", "s5"], "it is told again, and the move stays");
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
@@ -99,8 +114,9 @@ module.exports = async function agentDraftScenario() {
     await change("stitch_vias", {action: "place", kind: "area", net: "GND", params: {pitch: 4}}, "Add stitching vias for GND", ["s5", "s14"]);
     const [fence] = (await ask("stitch_vias", {action: "status"})).fences;
     await change("stitch_vias", {action: "remove", fence_ids: [fence.id]}, "Remove the stitching vias of GND", ["s5", "s14", "s15"]);
-    await change("set_values", {changes: [{object_id: pour.id, name: "Ground"}]}, "Change pour GND", ["s5", "s14"]);
-    same((await ask("undo_step", {step_id: "s14"})).undone.length, 4, "all that stood on the changed pour");
+    await change("set_values", {changes: [{object_id: pour.id, name: "Ground"}]}, "Change pour GND", ["s5"]);
+    same((await ask("undo_step", {step_id: "s14"})).undone.length, 3, "all that stood on the changed pour");
+    same((await ask("undo_step")).step.id, "s17", "its name stands apart");
     // ---- the user edits meanwhile
     user(d => { d.items.find(i => i.ref === "C1").value = "22 nF"; }, [part("C1")]);
     same((await ask("inspect_part", {component_id: "C1", document_id: board().id})).places[0].value, "22 nF", "the draft follows");

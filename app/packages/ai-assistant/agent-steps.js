@@ -2,7 +2,8 @@
 // A suggestion in steps (WaffleAgentSteps). The agent's draft hands over its steps in the order they were made,
 // {steps: [{id, title, tool, needs: [stepId], ops: [WaffleProposal operation]}]}, each on the result of those before it.
 // Here they become one proposal whose rows can be ticked: proposal.steps = [{id, title, note?, ops: [operation number],
-// needs: [row number], synced}]. Steps on the same object are one row, since only their joined result can be applied. A
+// needs: [row number], synced}]. Steps on the same object are one row, since only their joined result can be applied; what
+// leaves it in its place (its value, its width) is apart from what moves it. A
 // row needs the earlier ones that it was built on, so a set of ticks that holds what its rows need is a design of its own.
 // synced: an update of the board from the schematic is in the row. Headless.
 globalThis.WaffleAgentSteps = (() => {
@@ -11,10 +12,11 @@ globalThis.WaffleAgentSteps = (() => {
   const get = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
   const words = v => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];
 
-  /** What an operation is on. The fields of a project or document are apart from each other; an item or a library part is one object. */
-  function objectOf(op) {
-    const field = op.target === "project" || op.target === "document" ? op.path[0] : "";
-    return [op.target, op.document, idOf(op), field].join("\0");
+  /** What each of these operations is on, as a key. The fields of a project or document are apart from each other, and so is what is changed
+   *  in place on an item from the rest of it, unless one of them adds or removes the item. A library part is one object. */
+  function objectOf(ops) {
+    const whole = new Set(ops.filter(op => op.op !== "set").map(idOf));
+    return op => [op.target, op.document, idOf(op), op.target === "project" || op.target === "document" ? op.path[0] : !whole.has(op.id) && P().inPlace(op) ? "in place" : ""].join("\0");
   }
 
   /** The items of the design that the operations are on, by ID, in one reading of it. */
@@ -72,14 +74,14 @@ globalThis.WaffleAgentSteps = (() => {
 
   /** The row of each step, told by its first step: steps on the same object are in one. */
   function joined(steps) {
-    const rowOf = steps.map((_, i) => i), first = new Map();
+    const rowOf = steps.map((_, i) => i), first = new Map(), object = objectOf(steps.flatMap(step => step.ops));
     steps.forEach((step, i) => {
       for (const op of step.ops) {
-        const a = rowOf[get(first, objectOf(op), () => i)], b = rowOf[i];
+        const a = rowOf[get(first, object(op), () => i)], b = rowOf[i];
         if (a !== b) rowOf.forEach((row, n) => { if (row === Math.max(a, b)) rowOf[n] = Math.min(a, b); });
       }
     });
-    return {rowOf, rowFor: op => rowOf[first.get(objectOf(op))]};
+    return {rowOf, rowFor: op => rowOf[first.get(object(op))]};
   }
 
   /** The rows that each row needs, with what those need in turn. */
