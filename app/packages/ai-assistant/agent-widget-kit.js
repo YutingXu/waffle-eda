@@ -188,13 +188,15 @@ globalThis.WaffleAgentWidgetKit = (() => {
     }
     /** Names stand beside what they name, where nothing else is; a name keeps its place while that is still free. */
     function placer(seats, lines, L, right, bottom) {
-      const taken = [], dots = lines.flatMap(s => s.kind === "bars" ? [] : s.spots.filter(Boolean));
+      // A steep line has points all along it too, so that no name lies between two of them.
+      const between = (p, q) => { const n = q ? max(1, ceil(abs(q[1] - p[1]) / 8)) : 1; return Array.from({length: n}, (_, k) => k ? [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n] : p); };
+      const taken = [], dots = lines.flatMap(s => s.kind === "bars" ? [] : s.spots.flatMap((p, i) => p ? between(p, s.kind === "lines" && s.spots[i + 1]) : []));
       return Object.assign((key, text, options) => {
         const w = wide(text), seats2 = options(w).map(([x, y, cost], i) => {
           const a = clamp(x, L + 2, right - w), b = a + w, d = y + 13;
           for (const r of taken) if (a < r[2] && b > r[0] && y < r[3] && d > r[1]) cost += 60;
           for (const p of dots) if (p[0] > a - 2 && p[0] < b + 2 && p[1] > y - 2 && p[1] < d + 2) cost += 6;
-          return {i, a, y, bad: cost + (y < T || d > bottom ? 80 : 0) + abs(a - x) * .4 - (seats.get(key) === i ? 8 : 0)};
+          return {i, a, y, bad: cost + (y < T || d > bottom ? 200 : 0) + abs(a - x) * .4 - (seats.get(key) === i ? 8 : 0)};
         }), s = seats2.reduce((a, b) => b.bad < a.bad ? b : a);
         seats.set(key, s.i); taken.push([s.a - 10, s.y, s.a + w + 10, s.y + 13]);
         return {bad: s.bad, html: label(s.a, s.y + 10, text, "start", "wk-tag")};
@@ -406,7 +408,7 @@ globalThis.WaffleAgentWidgetKit = (() => {
           const x = px(l.x), y = l.y == null ? 0 : py(l.y);
           over += l.x != null ? path("wk-limit wk-plain", `M${x} ${T}V${bottom}`) : path("wk-limit", `M${L} ${y}H${R}`);
           over += seat("l" + limits.indexOf(l), l.text, t => l.x != null ? [[x + 5, T + 2, 0], [x - 5 - t, T + 2, 1], [x + 5, bottom - 16, 2], [x - 5 - t, bottom - 16, 3]]
-            : [l.up ? y - 15 : y + 3, l.up ? y + 3 : y - 15].flatMap((a, k) => [[R - t - 2, a, k * 9], [L + 4, a, k * 9 + 1]])).html;
+            : [l.up ? y - 15 : y + 3, l.up ? y + 3 : y - 15].flatMap((a, k) => [R - t - 2, L + 4, ...[.5, .4, .6].map(f => L + pw * f - t / 2)].map((a2, i) => [a2, a, k * 9 + i]))).html;
         }
         const set = marks.filter(m => shows(m.y) && known(m.x) && inside(px(m.x), py(m.y))).map(m => ({...m, p: [px(m.x), py(m.y)]}));
         for (const {cls, p: [x, y]} of set) { over += dot("wk-dot " + cls, [x, y], 4.5); seat.taken.push([x - 5, y - 5, x + 5, y + 5]); }
@@ -422,7 +424,8 @@ globalThis.WaffleAgentWidgetKit = (() => {
           return by.length ? [[a, top - 18, cost + (mid - top) * .5], [a, low + 5, cost + (low - mid) * .5]] : [[a, -99, 99], [a, -99, 99]];
         })));
         // A legend cannot tell two quiet lines apart, a name beside each can.
-        if (!held) useLegend = named.filter(s => s.quiet).length < 2 && (tags.some(t => t.bad > 40) || named.length > 1 && all.some(s => s.kind !== "lines"));
+        const crowded = named.filter(s => s.quiet).length < 2 && (tags.some(t => t.bad > 40) || named.length > 1 && all.some(s => s.kind !== "lines"));
+        if (!held || crowded) useLegend = crowded; // while a slider moves it changes once at most
         if (!useLegend) over += tags.map(t => t.html).join("");
         fill(legend, useLegend ? named.map(s => `<span><i class="${s.cls} wk-key-${s.kind}"></i>${esc(s.name)}</span>`).join("") : "");
         draws.innerHTML = svg(w, H, `<clipPath id="${id}">${box("", L, T - 1, w - L, bottom - T + 2)}</clipPath>${under}<g clip-path="url(#${id})">${curves}</g>${over}`);
