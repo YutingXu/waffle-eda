@@ -49,10 +49,11 @@ assert.ok(!/GND/.test(spice.split("\n").filter(l => /^C\d/.test(l)).join(" ")));
   eq(components.filter(c => c.tied).map(c => [c.ref, c.tied]), [["NT91", [["1", "2"]]]]);
 }
 { // Multichannel SPICE netlist must iterate expanded json.components (not empty comps).
-  load("hierarchy", "multichannel");
-  const mp = cl(), child = mp.documents[0], top = A.sheet("schematic", "Top");
-  mp.documents.unshift(top);
-  top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: child.id}));
+  load("hierarchy");
+  const mp = cl(), child = mp.documents[0], top = A.sheet("schematic", "Top"), symbol = WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,1)", sheet: child.id});
+  mp.documents.unshift(top); top.items.push(symbol);
+  assert.throws(() => scriptHost(mp).api.project.netlist(), /multichannel/, "one channel is named by the module that is not loaded yet, as several are");
+  load("multichannel"); symbol.name = "Repeat(CH,1,2)";
   const mcJson = scriptHost(mp).api.project.netlist();
   const mcSpice = scriptHost(mp).api.project.netlist({format: "spice"});
   assert.equal(mcJson.components.length, 14, "multichannel JSON netlist expands both channels");

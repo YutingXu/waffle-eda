@@ -429,7 +429,7 @@ globalThis.WaffleAPI = (() => {
     const comps = [], nets = new Map(), ties = globalThis.WaffleNetTies, {instances, byInstance, issues} = globalThis.WaffleHierarchy.compileCached(p, {defs: S.defs(), publish: false});
     const limit = issues.find(i => i.kind === "channelLimit"), channels = Host.get("multichannel");
     if (limit) throw Error(limit.text);
-    if (!channels && new Set(instances.map(i => i.doc)).size < instances.length) throw Error("Load multichannel design before listing the nets of a sheet that is used more than once.");
+    if (!channels && (instances.some(i => i.suffix) || new Set(instances.map(i => i.doc)).size < instances.length)) throw Error("Load multichannel design before listing the nets of a repeated sheet.");
     for (const inst of instances) {
       const d = inst.doc, {byPin} = byInstance.get(inst.id);
       if (only && d.id !== only.id) continue;
