@@ -207,13 +207,7 @@ globalThis.WaffleAgentBridge = (() => {
   }
 
   const opDocId = op => op.target === "document" ? op.id : op.document;
-  const MOVE_FIELDS = Object.freeze(new Set(["x", "y", "angle", "points", "mirror", "layer", "refAt", "valueAt", "boardLabels"]));
-  function isWholeOnlyProposal(proposal) {
-    if (proposal?.editor_source) return true;
-    const ops = proposal?.ops || [];
-    if (ops.some(op => op.op !== "set" || op.path?.[0] === "points")) return true;
-    return ops.length > 1 && ops.some(op => MOVE_FIELDS.has(op.path?.[0]));
-  }
+  const isWholeOnlyProposal = proposal => G.WaffleProposal.isWholeOnly(proposal);
   function stagedDocument(project, doc, docOps) {
     const copy = deepClone(doc);
     if (!docOps.length) return copy;

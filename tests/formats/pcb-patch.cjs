@@ -456,6 +456,16 @@ function check(streams,real=false){
       assert.equal(decodedWs.get(2),'U1','existing non-empty WideStrings6 entry preserved at index 2');
       assert.equal(decodedWs.get(3),'R99','added designator starts at index 3 without offset corruption');
       assert.equal(decodedWs.get(4),'10k','added comment follows at index 4');
+
+      // S4-1: WideStrings6/Data must be validated even when WideStrings6/Header IS present (header count mismatch or malformed framing fails loudly).
+      const dmWsMismatch=new Map(dm186);
+      dmWsMismatch.set('widestrings6/data',Buffer.concat([mkWs(0,'U1'),mkWs(1,'U2')]));
+      dmWsMismatch.set('widestrings6/header',count(5));
+      assert.throws(()=>WafflePCBPatch.plan(dmWsMismatch,[],{beforeDoc:dWs,afterDoc:{...dWs,items:[...dWs.items,newPart]},additions:[newPart],afterDefs:new Map([[newDef.id,newDef]])}),/record count differs|WideStrings6/i,'header count mismatch in WideStrings6 fails loudly');
+      const dmWsCorrupt=new Map(dm186);
+      dmWsCorrupt.set('widestrings6/data',Buffer.concat([mkWs(0,'U1'),Buffer.from([0xde,0xad,0xbe])]));
+      dmWsCorrupt.set('widestrings6/header',count(1));
+      assert.throws(()=>WafflePCBPatch.plan(dmWsCorrupt,[],{beforeDoc:dWs,afterDoc:{...dWs,items:[...dWs.items,newPart]},additions:[newPart],afterDefs:new Map([[newDef.id,newDef]])}),/Unfamiliar WideStrings6/i,'malformed/trailing bytes in WideStrings6/Data fail loudly even when Header is present');
     }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};

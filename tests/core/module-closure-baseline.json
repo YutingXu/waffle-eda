@@ -91,8 +91,6 @@
   "packages/tables/table-commands.js|WaffleTableVisual": 1,
   "packages/translator-worker/import-worker-client.js|WaffleImportLink": 1,
   "packages/translator-worker/source-copy.js|WaffleFormat2Model": 1,
-  "packages/translator-worker/translator-provenance.js|WaffleSignals": 2,
-  "packages/translator-worker/translator-provenance.js|WaffleSourceFile": 1,
   "packages/view3d/view3d.js|WaffleFlexFold": 1,
   "packages/view3d/view3d.js|WaffleSTEP": 3,
   "packages/widgets/sheet-widget-editor.js|WaffleExtensionWidgets": 1,

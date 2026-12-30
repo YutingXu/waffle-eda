@@ -26,7 +26,7 @@ globalThis.WaffleImportScrub = (() => {
     const keep = (list, test) => { const out = list.filter(o => { const ok = test(o); if (!ok) fidelity?.reject(o); return ok; }); dropped += list.length - out.length; return out; };
     const widthOk = o => o.width == null || fin(o.width) && o.width >= 0;
     const shapeOk = sh => widthOk(sh) && (sh.size == null || fin(sh.size) && sh.size > 0) && (sh.kind !== "text" || typeof sh.text === "string") &&
-      (sh.points ? sh.points.length > 0 && sh.points.every(okPoint) : okXY(sh) && (sh.kind !== "circle" || fin(sh.r) && sh.r > 0));
+      (sh.points != null ? Array.isArray(sh.points) && sh.points.length > 0 && sh.points.every(okPoint) : okXY(sh) && (sh.kind !== "circle" || fin(sh.r) && sh.r > 0));
     const str = (o, k, d = "") => { if (typeof o[k] !== "string") o[k] = o[k] == null ? d : String(o[k]); };
     for (const def of result.library || []) { str(def, "name", "Imported"); str(def, "value"); str(def, "prefix", "U"); }
     for (const def of result.library || []) {
@@ -43,11 +43,11 @@ globalThis.WaffleImportScrub = (() => {
     for (const doc of result.documents || []) {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); }
       doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") &&
-        (i.points ? i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i) : okXY(i) &&
+        (i.points != null ? Array.isArray(i.points) && i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i) : okXY(i) &&
         (i.diameter == null || fin(i.diameter) && i.diameter > 0) && (i.w == null || fin(i.w) && i.w > 0) && (i.h == null || fin(i.h) && i.h > 0) &&
         (i.r == null || fin(i.r)) && (i.size == null || fin(i.size) && i.size > 0) && (i.width == null || fin(i.width) && i.width >= 0)));
       for (const i of doc.items) settled += settleLands(i);
-      doc.outline = (doc.outline || []).every(okPoint) ? doc.outline : [];
+      doc.outline = doc.outline == null ? doc.outline : Array.isArray(doc.outline) && doc.outline.every(okPoint) ? doc.outline : [];
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");
     }
     for (const note of [dropped && dropped + (dropped === 1 ? " object with invalid coordinates or sizes was" : " objects with invalid coordinates or sizes were") + " skipped.",

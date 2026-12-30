@@ -190,13 +190,14 @@ globalThis.WaffleAssemblyLive = (() => {
     K.publish("project", "assembly", state.contactsRaw, AF.finding, {failed: state.failed});
   }
 
-  async function runContactsPass(project, reader, signal) {
+  async function runContactsPass(project, reader, signal, {fresh = false} = {}) {
     const product = Jobs.given(project), srcStamp = sourcesKey(project), stamp = assemblyStamp(project);
     try {
-      if (state.loadedStamp !== srcStamp) {
+      if (fresh || state.loadedStamp !== srcStamp) {
+        state.loadedStamp = null;
         state.reading = true;
         K.publish("project", "assembly", state.contactsRaw, AF.finding, {reading: true});
-        await reader.load(product, signal ? {signal} : undefined);
+        await reader.load(product, {fresh, ...(signal && {signal})});
         if (signal?.aborted) return null;
         state.loadedStamp = srcStamp;
         state.reading = false;
@@ -311,7 +312,7 @@ globalThis.WaffleAssemblyLive = (() => {
     const reader = ensureReader(p);
     state.activated = true;
     try {
-      const c = await runContactsPass(p, reader);
+      const c = await runContactsPass(p, reader, null, {fresh: true});
       if (!held() || ctx?.isCurrent?.() === false) return null;
       publishContacts(p, c.ans.report, c.stamp);
       const s = await runSpacePass(p, reader);

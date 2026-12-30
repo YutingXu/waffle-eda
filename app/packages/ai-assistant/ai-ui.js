@@ -559,9 +559,10 @@ globalThis.WaffleAskUI = (() => {
     opList.setAttribute("role", "list");
     const proj = host()?.project?.();
     ops.forEach((op, index) => {
-      const doc = proj?.documents?.find(d => d.id === op.document);
-      const item = doc?.items?.find(i => i.id === op.id);
-      const label = (item?.ref || op.value?.ref || op.id || "Object") + " · " + (op.path?.join(".") || op.op);
+      const docId = op.target === "document" ? (op.op === "add" ? op.value?.id : op.id) : op.document;
+      const doc = proj?.documents?.find(d => d.id === docId);
+      const item = op.target === "item" ? doc?.items?.find(i => i.id === op.id) : null;
+      const label = (item?.ref || (op.target === "document" ? (doc?.name || op.value?.name) : null) || op.value?.ref || op.id || "Object") + " · " + (op.path?.join(".") || op.op);
       const row = K.el("div", "agent-proposal-op");
       row.setAttribute("role", "listitem");
       const cb = K.checkbox(label, {checked: turn.enabledOps.has(index), disabled: turn.proposal !== "pending" || isWholeOnly,

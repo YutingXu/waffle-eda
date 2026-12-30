@@ -984,11 +984,140 @@ require("../support/async-suite.cjs")(async () => {
         assert.equal(uiTab.state.quantities, null, "non-active view cache stays null until re-fetched");
         const nextQuantities = await uiTab.ensure("quantities");
         assert.ok(nextQuantities && nextQuantities !== prevQuantities, "ensure('quantities') after refresh fetches fresh data instead of stale cache");
+
+        // S4-7: stale refresh() failure after a newer refresh() started must not clobber error/reading or call host.info.
+        const infos = [];
+        let failFirst = true;
+        let rejectFirstLoad = null;
+        const raceHost = {...createEditorHost(demo.product), on: () => () => {}, info: m => infos.push(m), invalidate() {}};
+        globalThis.WaffleAssemblyLive = {publish() {}, detachReader() {}};
+        globalThis.WaffleChecks = {violations: () => [], on: () => () => {}, problemReport: () => ({active: [], waived: []}), meta: () => ({})};
+        globalThis.WaffleAssemblySource = Object.freeze({
+          open(h) {
+            const inner = origOpen(h);
+            return Object.freeze({
+              ...inner,
+              load(prod, opts) {
+                if (failFirst) {
+                  failFirst = false;
+                  return new Promise((_res, rej) => { rejectFirstLoad = () => rej(Error("stale disk failure")); });
+                }
+                return inner.load(prod, opts);
+              }
+            });
+          }
+        });
+        let raceTab = null;
+        globalThis.WaffleAssemblyView = {mount(_box, tab) { raceTab = tab; return {close() {}}; }};
+        await globalThis.WaffleAssemblyUI.open(raceHost);
+        const r1 = raceTab.refresh({forceLoad: true});
+        const r2 = raceTab.refresh({forceLoad: true});
+        rejectFirstLoad();
+        await r1;
+        const r2Ans = await r2;
+        assert.ok(r2Ans, "second refresh succeeds");
+        assert.equal(raceTab.state.error, null, "stale refresh failure did not clobber newer refresh state.error");
+        assert.equal(infos.length, 0, "stale refresh failure did not emit host.info toast");
+        raceTab?.reader?.close?.();
+        delete globalThis.WaffleAssemblyLive;
+        globalThis.WaffleChecks = null;
       } finally {
         globalThis.WaffleLazy = origLazy;
         globalThis.WaffleAssemblySource = SRC;
         uiTab?.reader?.close?.();
       }
+    }
+  }
+
+  // ------------------------------------------------------------------ 13. S4-7: askWorker waits for in-flight loadChain before dispatching non-load works
+  {
+    const demo = D.build({harness: false});
+    let releaseRead = null;
+    let firstReadBlocked = false;
+    const {native} = createNativeHost({
+      folders: new Map([["grant:product", serializeFolder(demo.product)]]),
+      children: new Map([["Host/Host.waffle", serializeFolder(demo.host)], ["Card/Card.waffle", serializeFolder(demo.card)]]),
+      withOpenChild: true,
+      async onRead() {
+        if (!firstReadBlocked) {
+          firstReadBlocked = true;
+          await new Promise(r => { releaseRead = r; });
+        }
+      }
+    });
+    globalThis.WaffleHost = native;
+    const host = createEditorHost(demo.product);
+    const reader = SRC.open(host);
+    const given = J.given(demo.product);
+    const loadP = reader.load(given, {fresh: true});
+    // Yield a couple microtasks so loadChildren is mid-flight inside onRead before calling ask().
+    await new Promise(r => setTimeout(r, 10));
+    assert.ok(releaseRead, "loadChildren is paused mid-read");
+    let askSettled = false;
+    const askP = reader.ask("assembly.report", {product: given, variant: null}).then(v => { askSettled = true; return v; });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(askSettled, false, "askWorker waits for ctx.loadChain instead of racing mid-load");
+    releaseRead();
+    const [loaded, ans] = await Promise.all([loadP, askP]);
+    assert.equal(loaded.read, 2, "load finished reading both children");
+    assert.ok(ans?.report, "askWorker completed with full loaded children after loadChain settled");
+    assert.equal(ans.missing?.length || 0, 0, "no children reported missing due to mid-load race");
+    reader.close();
+  }
+
+  // ------------------------------------------------------------------ 14. S4-7: Releases dialog "Check again" reloads children with fresh: true before assembly.again
+  {
+    const saved = {
+      K: globalThis.WaffleUIKit, F: globalThis.WaffleAssemblyForm,
+      S: globalThis.WaffleShell, NC: globalThis.WaffleNavCommon
+    };
+    const mkNode = () => ({children: [], append(...a) { this.children.push(...a); }, replaceChildren(...a) { this.children = [...a]; }});
+    const buttons = [];
+    globalThis.WaffleUIKit = {
+      el: () => mkNode(),
+      section: (_t, _o, ...c) => ({children: c}),
+      notice: opts => ({notice: opts}),
+      analysisTable: (_cols, rows, makeRow) => { for (const r of rows) makeRow(r); return mkNode(); }
+    };
+    globalThis.WaffleAssemblyForm = {
+      plural: (n, w) => n + " " + w,
+      small: (label, opts) => { const b = {label, ...opts}; buttons.push(b); return b; },
+      byName: () => 0, metaOf: () => ({}), numbers: () => [], runChecked: fn => fn(), named: s => s, titled: s => s
+    };
+    globalThis.WaffleNavCommon = {ready() {}, when: d => String(d)};
+    let closeDlg = null;
+    globalThis.WaffleShell = {dialog: () => ({done: new Promise(r => { closeDlg = r; })})};
+    try {
+      require(appFile("assembly-release-dialog.js"));
+      const calls = [];
+      const rec = {id: "rel-1", name: "Build 1", date: "2026-12-30", build: {format: "waffle-build-1", variants: []}};
+      const ac = new AbortController();
+      const tab = {
+        host: {project: () => ({name: "Prod", releases: [rec]}), info() {}},
+        signal: ac.signal,
+        given: () => ({id: "prod-1"}),
+        reader: {
+          async load(prod, opts) { calls.push(["load", prod.id, opts]); return {read: 1, missing: 0}; },
+          async ask(work, input, opts) { calls.push(["ask", work, input.record.id, !!opts?.signal]); return {same: true, lines: []}; }
+        }
+      };
+      const dlgP = globalThis.WaffleAssemblyReleaseDialog.releases(tab);
+      const checkBtn = buttons.find(b => b.label === "Check again");
+      assert.ok(checkBtn, "Releases dialog renders 'Check again' button");
+      await checkBtn.run();
+      assert.equal(calls.length, 2, "'Check again' runs load before ask");
+      assert.equal(calls[0][0], "load");
+      assert.equal(calls[0][2].fresh, true, "'Check again' passes fresh: true to reader.load");
+      assert.equal(calls[0][2].signal, ac.signal, "'Check again' forwards tab.signal to reader.load");
+      assert.equal(calls[1][0], "ask");
+      assert.equal(calls[1][1], "assembly.again");
+      closeDlg();
+      await dlgP;
+    } finally {
+      globalThis.WaffleUIKit = saved.K;
+      globalThis.WaffleAssemblyForm = saved.F;
+      globalThis.WaffleShell = saved.S;
+      globalThis.WaffleNavCommon = saved.NC;
     }
   }
 

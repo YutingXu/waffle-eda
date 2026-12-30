@@ -95,7 +95,7 @@ globalThis.WaffleKiCadRecords = (() => {
   // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
   // `cost` (optional {steps, max}) caps the total work of many matches.
   function wildcard(pattern, text, cost) {
-    const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
+    const p = String(pattern), t = String(text);
     let pi = 0, ti = 0, star = -1, mark = 0;
     while (ti < t.length) {
       if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
@@ -104,7 +104,10 @@ globalThis.WaffleKiCadRecords = (() => {
       else if (star >= 0) { pi = star + 1; ti = ++mark; }
       else return false;
     }
-    while (pi < p.length && p[pi] === "*") pi++;
+    while (pi < p.length && p[pi] === "*") {
+      if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
+      pi++;
+    }
     return pi === p.length;
   }
 

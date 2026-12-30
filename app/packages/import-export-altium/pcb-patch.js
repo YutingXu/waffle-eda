@@ -1903,21 +1903,23 @@ globalThis.WafflePCBPatch = (() => {
     const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion>0);
     const secCount=sec=>{
       const hdr=replacements.get(sec+"/header")||streams.get(sec+"/header");
-      if(hdr?.length===4)return new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true);
       const data=replacements.get(sec+"/data")||streams.get(sec+"/data");
-      if(!data?.length)return 0;
-      if(sec==="components6")return components.length;
       if(sec==="widestrings6"){
-        const entries=R.wideStringRows(data);
+        const entries=data?.length?R.wideStringRows(data):[];
         if(!entries)fail("widestrings6/data","Unfamiliar WideStrings6 record framing.");
+        if(hdr?.length===4&&new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true)!==entries.length)
+          fail("widestrings6/header","The record count differs from the stream.");
         return entries.length;
       }
+      if(hdr?.length===4)return new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true);
+      if(!data?.length)return 0;
+      if(sec==="components6")return components.length;
       const t=types[sec];
       return t?primitiveFrames(data,t,sec+"/data").length:0;
     };
     const buckets=new Map();
     const bucket=sec=>{
-      if(!buckets.has(sec))buckets.set(sec,{origCount:secCount(sec),count:secCount(sec),chunks:[]});
+      if(!buckets.has(sec)){const n=secCount(sec);buckets.set(sec,{origCount:n,count:n,chunks:[]});}
       return buckets.get(sec);
     };
     const pushPrim=(sec,bytes)=>{

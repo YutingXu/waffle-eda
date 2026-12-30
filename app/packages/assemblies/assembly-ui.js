@@ -213,7 +213,7 @@ globalThis.WaffleAssemblyUI = (() => {
     async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
       const seq = ++refreshSeq, p = host.project(), model = modelOf(host, p), srcKey = sourcesStamp(model);
       const needsLoad = forceLoad || !!state.reading || loadedSources !== srcKey; // a reading that this one overtakes is not finished
-      if (needsLoad) invalidate();
+      if (needsLoad) { loadedSources = null; invalidate(); }
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
         ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""},
           quantities: null, jobs: null, fit: null, poses: null, variants: null, before: null} : {})});
@@ -234,7 +234,7 @@ globalThis.WaffleAssemblyUI = (() => {
         if (compare && !life.signal.aborted && seq === refreshSeq) void fetch("before");
         return ans;
       } catch (e) {
-        if (life.signal.aborted || e?.name === "AbortError") return null;
+        if (life.signal.aborted || seq !== refreshSeq || e?.name === "AbortError") return null;
         const msg = e?.message || String(e);
         put({reading: null, error: msg});
         if (!quiet) host.info(t("assembly.load_failed", {reason: msg}));

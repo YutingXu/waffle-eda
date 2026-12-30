@@ -242,6 +242,8 @@ globalThis.WaffleAIProviders = (() => {
     if (!object(args)) fail("invalid_arguments", "The proposed edit must be a single component field.");
     const {componentId, documentId:requested, field, value} = args;
     const {project,source,selection} = context;
+    if (G.WaffleRevisionRecord.locked(project))
+      fail("permission_denied", G.WaffleRevisionRecord.message(project));
     const documentId = source === "mcp" ? requested : context.documentId;
     if (source !== "mcp" && !selection?.includes(componentId))
       fail("permission_denied", "A proposal needs a selected component in this project.");

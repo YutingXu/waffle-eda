@@ -74,7 +74,7 @@ globalThis.WaffleLazy = (() => {
     WaffleAltiumIO: {scripts: ["packages/import-export-altium/io.js"], deps: ["WaffleImportScrub"]},
     WaffleTranslatorClient: {scripts: ["packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO", "WaffleJobHost"]},
     WaffleImportWorkerSource: {scripts: ["worker-source.js"]},
-    WaffleTranslatorProvenance: {scripts: ["packages/translator-worker/translator-provenance.js"]},
+    WaffleTranslatorProvenance: {scripts: ["packages/translator-worker/translator-provenance.js"], deps: ["WaffleSignals", "WaffleSourceFile"]},
     WaffleDesignReader: {scripts: ["shell/project-io-staging/design-reader.js"], deps: ["WaffleTranslatorClient"]},
     WaffleEditorFiles: {scripts: ["shell/project-io-staging/editor-files.js"]},
     WaffleNativeMemberUI: {scripts:["shell/project-io-staging/native-member-ui.js"],css:["shell/project-io-staging/native-member-ui.css"],deps:["WaffleFormat2Closure"]},
