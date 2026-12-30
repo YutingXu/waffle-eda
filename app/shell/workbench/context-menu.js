@@ -449,7 +449,8 @@ globalThis.WaffleContextMenu = (() => {
   // and it stays closed. `pressing` is that button while a press on it is under way: WebKit (the Mac app)
   // does not focus a pressed button, so focus leaves the menu for the body before the click arrives, and
   // closing on that focusout would let the click open the menu again (a flash, not a close).
-  let root = null, back = null, portal = null, marked = null, trigger = null, pressing = null;
+  // `anchor`: the element the menu was opened from or on. The menu closes when it leaves the page.
+  let root = null, back = null, portal = null, marked = null, trigger = null, pressing = null, anchor = null;
   function close(refocus = true, instant = false) {
     if (!root) return;
     const r = root, parent = portal;
@@ -464,7 +465,7 @@ globalThis.WaffleContextMenu = (() => {
     trigger?.setAttribute("aria-expanded", "false");
     marked?.removeAttribute("data-context-target"); marked = null;
     if (refocus) back?.focus?.();
-    back = trigger = null;
+    back = trigger = anchor = null;
   }
   function build(list, ctx, level, targetDoc = document) {
     const menu = NC().elementIn(targetDoc, "div", null, "nav-menu" + (level ? " nav-submenu" : ""));
@@ -830,15 +831,15 @@ globalThis.WaffleContextMenu = (() => {
   // right-click or a touch hold). A keyboard menu (Shift+F10, the menu key) and a dropdown hang flush
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
-  function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
+  function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, from = focus) {
     // A context menu dismissed with Escape while it was still loading does not open after all (workbench.js).
-    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(anchor || focus) || document)) return null;
+    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(from || focus) || document)) return null;
     // A menu opens over the page as the last action left it: the views an action still owes (the selection a
     // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
     (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();
     const switching = !!root;
     close(false, true);
-    const targetDoc = docOf(anchor || focus) || document, targetWin = winOf(targetDoc);
+    const targetDoc = docOf(from || focus) || document, targetWin = winOf(targetDoc);
     root = build(list, ctx, 0, targetDoc);
     root.setAttribute("aria-label", heading);
     if (!dropdown) {
@@ -898,7 +899,7 @@ globalThis.WaffleContextMenu = (() => {
     back = globalThis.WaffleShell.opener(focus);
     lastCtx = ctx;
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
-    if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
+    if (from?.nodeType === 1) stayWith(from);
     // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
     // and only the menu, never the dialog behind it.
     const first = items(root)[0];
@@ -946,10 +947,21 @@ globalThis.WaffleContextMenu = (() => {
   });
   // A menu that hangs from a button: the button shows it as expanded and a second press closes it.
   const hangs = button => !!root && trigger === button;
+  function stayWith(element) {
+    const menu = root;
+    anchor = element;
+    globalThis.WaffleLayer?.watch?.(menu, element, () => { if (root === menu) close(false, true); });
+  }
   function hang(button) {
     trigger = button;
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "true");
+  }
+  // The control the menu was opened from was drawn again (WaffleUIKit.redraw and keepFocus): `to` is the one there now.
+  function moveTo(to) {
+    if (back === anchor) back = to;
+    if (trigger === anchor) hang(to);
+    stayWith(to);
   }
 
   // ------------------------------------------------------------------ actions
@@ -1153,5 +1165,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, opener:() => anchor, moveTo, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
 })();

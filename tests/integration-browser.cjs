@@ -790,12 +790,20 @@ async function demoProjectWorkflow(browser){
 }
 
 function resolvedGeometry(browser){return require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser);}
-function titlebarWindows(browser){return require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});}
+// One step for each window size: all of them in one would run out of time.
+const titlebar=(name,size,platform)=>Object.defineProperty(browser=>{
+  const check=require("./editor/browser-titlebar-safe-area.cjs");
+  return check(browser,{platform,viewports:[check.WINDOWS[size]]});
+},"name",{value:"titlebar"+name});
 
 // A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
 // Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
 // The groups of browser-typed-text.js that one step takes (all of them would run out of time).
 const typedText=(name,...groups)=>Object.defineProperty(()=>require("./editor/browser-typed-text.js").alone(...groups),"name",{value:"typedText"+name});
+// The walk of browser-dialog-refresh.cjs, on a board and on a sheet.
+const dialogRefresh=(name,kind)=>Object.defineProperty(browser=>require("./editor/browser-dialog-refresh.cjs")(browser,kind),"name",{value:"dialogRefresh"+name});
+// The checks of browser-live-tools.cjs in two halves.
+const liveTools=(name,part)=>Object.defineProperty(browser=>require("./pcb/browser-live-tools.cjs")(browser,part,2),"name",{value:"liveTools"+name});
 const groups={
   projects:[
     extensionPackages,
@@ -859,7 +867,8 @@ const groups={
   "editor-windows":[
     "./editor/browser-command-targets.cjs",
     "./project/browser-detached-commands.cjs",
-    "./editor/browser-dialog-refresh.cjs",
+    dialogRefresh("Board","pcb"),
+    dialogRefresh("Sheet","schematic"),
   ],
   "editor-commands":[
     "./editor/browser-live-commands.cjs",
@@ -877,7 +886,8 @@ const groups={
     "./pcb/browser-bus-reroute.cjs",
     "./pcb/browser-route-corridor.js",
     "./pcb/browser-polygon-actions.cjs",
-    "./pcb/browser-live-tools.cjs",
+    liveTools("One",1),
+    liveTools("Two",2),
     "./pcb/browser-board-cutouts.cjs",
     "./pcb/browser-pour-cutout.cjs",
     "./pcb/browser-waffle-icon.cjs",
@@ -983,8 +993,10 @@ const groups={
   "resolved-geometry":[resolvedGeometry],
   saveback:[["./formats/browser-saveback-journey.js",browser=>[browser,{screenshotDir:snapshot()}]]],
   titlebar:[
-    "./editor/browser-titlebar-safe-area.cjs",
-    titlebarWindows,
+    titlebar("Roomy","roomy"),
+    titlebar("Smallest","smallest"),
+    titlebar("Touch","touch"),
+    titlebar("Windows","smallest","windows"),
     "./editor/browser-windows-caption.cjs",
     "./editor/browser-appbar-contrast.js",
     "./editor/browser-search-keys.js",

@@ -10,7 +10,8 @@
 // those of its menus and of the menu of each object on the canvas. A command that waits for points on the canvas gets
 // them, up to its dialog; a refresh between them ends a pick, which says so. An export after the refresh has the files of the design with that edit in it.
 // Run: node tests/editor/browser-dialog-refresh.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the commands
-// whose name contains it; ONLY= runs all. With either, it prints what each did.
+// whose name contains it; ONLY= runs all. With either, it prints what each did. pcb or schematic after the file name
+// walks the board or the sheet alone, as the two steps of integration-browser.cjs do.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -249,13 +250,15 @@ async function open(browser) {
   return page;
 }
 
-module.exports = async function dialogRefresh(browser) {
+module.exports = async function dialogRefresh(browser, ...given) {
+  const kinds = given.length ? given : Object.keys(ITEMS);
+  for (const kind of kinds) assert.ok(ITEMS[kind], "a kind is one of: " + Object.keys(ITEMS).join(", "));
   const only = process.env.ONLY, say = (...a) => { if (only !== undefined) console.log(...a); };
   const faults = [], counts = {surfaces: 0, edits: 0, exports: 0, picks: 0}, walked = new Set(), first = await open(browser);
   const actions = [...new Set([...await first.evaluate(() => WaffleKeymap.commands().map(c => c.action || c.id)), ...registered()])].filter(a => !LEAVES.test(a) && a.includes(only || ""));
-  const jobs = ["pcb", "schematic"].flatMap(kind => actions.map(action => [[action], kind, true]));
-  for (const kind of ["pcb", "schematic"]) for (const {id} of ITEMS[kind]) for (const name of await first.evaluate(a => refreshTest.menuOf(...a), [id, kind])) if (("menu:" + id + " " + name).includes(only || "")) jobs.push([["menu:" + id, name], kind]);
-  for (const name of await first.evaluate(() => refreshTest.loads)) if (name.includes(only || "")) {
+  const jobs = kinds.flatMap(kind => actions.map(action => [[action], kind, true]));
+  for (const kind of kinds) for (const {id} of ITEMS[kind]) for (const name of await first.evaluate(a => refreshTest.menuOf(...a), [id, kind])) if (("menu:" + id + " " + name).includes(only || "")) jobs.push([["menu:" + id, name], kind]);
+  if (kinds.includes("pcb")) for (const name of await first.evaluate(() => refreshTest.loads)) if (name.includes(only || "")) {
     const got = await first.evaluate(name => refreshTest.load(name), name); say(name, JSON.stringify(got));
     if (!got.met || got.failed || got.errors.length) faults.push(name + " after a refresh while it loads: " + JSON.stringify(got));
   }
@@ -338,5 +341,5 @@ async function walk(browser, opening, jobs, {faults, counts, walked, say}) {
 
 if (require.main === module) (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
-  try { await module.exports(browser); } finally { await browser.close(); }
+  try { await module.exports(browser, ...process.argv.slice(2)); } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

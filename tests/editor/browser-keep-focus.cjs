@@ -50,6 +50,27 @@ const show = process.argv.includes("--show");
       box.remove(); return drawn;
     }), [true]));
 
+    // A pour that finishes, or an edit of another window, draws a panel again under the menu of one of its buttons.
+    await test("a menu stays with its button", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleUIKit", "WaffleContextMenu"]));
+      for (const how of ["redraw", "keepFocus"]) {
+        await page.evaluate(how => {
+          const K = WaffleUIKit, box = globalThis.menuBox = document.body.appendChild(document.createElement("div"));
+          const draw = () => box.replaceChildren(K.button("Other"), K.menuButton("More", [K.button("One"), K.button("Two")]));
+          box.style.cssText = "position:fixed;left:300px;top:300px;z-index:9";
+          globalThis.drawMenuBox = () => how === "redraw" ? K.redraw(box, draw, () => ["one"]) : K.keepFocus(box, draw); drawMenuBox();
+          box.lastChild.focus();
+        }, how);
+        await page.keyboard.press("ArrowDown");
+        const menu = page.getByRole("menu", {name: "More"}); await menu.waitFor();
+        const now = () => page.evaluate(() => [WaffleContextMenu.isOpen(), menuBox.lastChild.getAttribute("aria-expanded"), document.activeElement === menuBox.lastChild]);
+        await page.evaluate(() => { const old = menuBox.lastChild; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); });
+        assert.deepEqual(await now(), [true, "true", false], how); await page.keyboard.press("Escape");
+        assert.deepEqual(await now(), [false, "false", true], how + ", after Escape");
+        await page.evaluate(() => menuBox.remove());
+      }
+    });
+
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
     // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what
     // is typed in it meanwhile. The pause before Tab lets the field read its value: it then gives it while the keyboard moves.

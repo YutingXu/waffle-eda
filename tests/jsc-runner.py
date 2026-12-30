@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from shutil import copy2, which
+import os
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,9 @@ def check_suite_scope():
 
 
 def main():
+    # The runners checked here take all of their few suites, also when this check runs inside one shard of the real ones.
+    for name in ("WAFFLE_SHARD", "WAFFLE_ASSETS_READY"):
+        os.environ.pop(name, None)
     check_suite_scope()
     cases = [
         ("late-assertion", 1, "deliberate late assertion", """

@@ -14,13 +14,14 @@ const track = (id, net, points) => ({id, kind:"track", points, width:.2, layer:"
 const VIA = {id:"v", kind:"via", x:50, y:30, diameter:1, drill:.5, layer:"Multi", net:"GND"};
 const BOARD = [part("j1", "J1", 10, 10), part("j2", "J2", 45, 10), ...[3, 4, 5].map((k, n) => track("s" + n, "D" + n, [[10, 10 + k * 1.27], [12, 10 + k * 1.27]]))];
 
-module.exports = async function liveTools(browser) {
+// All checks, or with part K of N every Nth one from the Kth on: integration-browser.cjs takes them in two steps.
+module.exports = async function liveTools(browser, part = 1, parts = 1) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-  const errors = [], failures = []; let checks = 0, units = "mm";
+  const errors = [], failures = []; let checks = 0, asked = 0, units = "mm";
   page.on("pageerror", e => { if (!/document is sandboxed/.test(e.message)) errors.push(e.message); });  // (a script's own frame)
   const only = process.env.LIVE_TOOLS_ONLY && new RegExp(process.env.LIVE_TOOLS_ONLY);
   const check = async (name, run) => {
-    if (only && !only.test(name)) return;
+    if (asked++ % parts !== part - 1 || only && !only.test(name)) return;
     checks++;
     try { await run(); assert.deepEqual(errors.splice(0), [], "page errors"); }
     catch (e) { failures.push(name + ": " + e.message.split("\n").filter(Boolean).slice(0, 8).join(" ")); }

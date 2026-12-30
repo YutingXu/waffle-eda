@@ -1144,7 +1144,7 @@ globalThis.WaffleUIKit = (() => {
   // not there at once may still come (a section that loads); until then the keyboard waits on the container.
   function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
-    if (!from || from === container || !container.contains(from)) return rebuild();
+    if (!from || from === container || !container.contains(from)) return keepMenu(container, rebuild);
     const place = placeOf(container, from), {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
     const again = () => {
@@ -1160,6 +1160,14 @@ globalThis.WaffleUIKit = (() => {
     if (next === container && !container.hasAttribute("tabindex")) container.tabIndex = -1;
     next.focus(late ? {preventScroll: true} : undefined);
     if (late) arriving(container, () => d.activeElement !== container || again());
+    return out;
+  }
+  // A menu opened from a control here stays open: it moves to the same control of the new drawing, which has the keyboard after it.
+  function keepMenu(container, rebuild) {
+    const M = G.WaffleContextMenu, from = M?.opener();
+    if (!from || !container.contains(from)) return rebuild();
+    const place = placeOf(container, from), out = rebuild(), to = from.isConnected ? null : place.find();
+    if (to) M.moveTo(to);
     return out;
   }
   // Where a control stands in its container, asked before that is drawn again. find() is the same control after it, and
@@ -1280,7 +1288,7 @@ globalThis.WaffleUIKit = (() => {
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
+      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else keepMenu(container, draw);
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
