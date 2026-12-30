@@ -288,6 +288,7 @@ module.exports = async function uiKit(browser) {
   await ownerDialog(browser);
   for (const platform of ["MacIntel", "Win32"]) await builderFrames(browser, platform);
   for (const touch of [false, true]) { await libraryParts(browser, touch); await alignmentScales(browser, touch); }
+  await fieldTextInAnotherFont(browser);
   for (const touch of [false, true]) assert.deepEqual(await toolEdges(browser, touch),
     {floating:{title:12, caption:12, toolbarLead:12, field:16, toolbarTrail:16, foot:16}, docked:{title:null, caption:8, toolbarLead:8, field:8, toolbarTrail:8, foot:8}},
     `E2: a tool's body, toolbar and foot keep its title's edges, floating and docked (${touch ? "touch" : "desktop"})`);
@@ -746,20 +747,25 @@ async function touchTargets(page) {
 // mean and the worst offset per pairing. The worst case, 0.75 px, is the engine's floor (two boxes snapped to whole
 // pixels separately); the capitals rule lowers the mean (on the branch point 0.38 row glyph, 0.38 checkbox, 0.50 switch).
 // The search glyph is measured against its field's text the same way.
+// Where the pixels fall depends on the text's height and place, so 12 px text has the capitals and the line of
+// the Mac's font (8.455 and 16.2 px) and each pairing a fixed row.
 async function renderedPairs(page) {
   const sums = {};
   for (let step = 0; step < 8; step++) {
     const rects = await page.evaluate(async top => {
       const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
-      host.style.cssText = "display:grid;gap:12px;justify-items:start";
+      host.style.cssText = "position:absolute;inset:48px 12px auto;display:grid;grid-auto-rows:40px;justify-items:start";
       const row = K.row({title:"HHHH", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false});
       const check = K.checkbox("HHHH"), toggle = K.switchRow("HHHH"), search = K.search({value:"HHHH", label:"Find"});
       const wrap = n => { const d = K.el("div"); d.style.display = "flow-root"; d.append(n); return d; };
       host.append(wrap(K.list([row], {label:"Rows"})), wrap(check), wrap(toggle), wrap(search));
       const frame = K.popover({title:"Pixels", body:[host], onClose() {}});
-      frame.style.cssText = `position:fixed;inset:${top}px auto auto 40px;inline-size:320px`;
+      frame.style.cssText = `position:fixed;inset:${top}px auto auto 40px;inline-size:320px;block-size:240px`;
       document.body.append(frame);
       window.pixelFrame = frame;
+      const cap = K.el("div"); cap.style.cssText = "position:absolute;font-size:100px;inline-size:1cap"; frame.append(cap);
+      const size = 845.5 / parseFloat(getComputedStyle(cap).inlineSize); cap.remove();
+      frame.style.setProperty("--fs-12", size + "px"); frame.style.setProperty("--lh", String(16.2 / size)); frame.style.font = `${size}px/${16.2 / size} var(--font-ui)`;
       const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height}; };
       const run = n => { const range = document.createRange(); range.selectNodeContents(n); return r(range); };
       const si = search.input.getBoundingClientRect(), sb = search.getBoundingClientRect();
@@ -826,7 +832,7 @@ function wellContrast(page, lightCanvas) {
 // computed padding and line, and its rendered text is on the select's text and on its caption's. Standard (28 px) and
 // compact (20 px) fields, each in a property row of a builder dialog under a caption of the same text and size, so the
 // ink of the two reads the same glyphs. Returns per field: its padding, line and content box, and how far (CSS px,
-// from a screenshot) its text's ink centre sits from the select's of its height and text size (each against its own
+// from a screenshot) its text's ink centre sits from the select's of its height, text and text size (each against its own
 // box's middle; a compact search field keeps the field's 12 px text) and from its caption's.
 async function fieldText(page) {
   const rows = await page.evaluate(async () => {
@@ -836,10 +842,11 @@ async function fieldText(page) {
     small.dataset.size = "compact";
     const specs = [["text", 28, "Hint", K.field({value:"Hint"})], ["number with unit", 28, "14", K.field({type:"number", value:"14", unit:"mm"})],
       ["stepper", 28, "14", K.stepper({value:"14", unit:"min"})], ["search", 28, "Hint", search], ["combobox", 28, "Hint", combo],
-      ["select", 28, "Hint", K.select(["Hint", "Mint"], {value:"Hint"})],
+      ["select", 28, "Hint", K.select(["Hint", "Mint"], {value:"Hint"})], ["number select", 28, "14", K.select(["14", "15"], {value:"14"})],
       ["compact text", 20, "Hint", compact(K.field({value:"Hint"}))], ["compact number", 20, "14", compact(K.field({type:"number", value:"14"}))],
-      ["compact search", 20, "Hint", small], ["pager", 20, "3", K.pager({index:2, count:12, editable:true})],
-      ["compact select", 20, "Hint", compact(K.select(["Hint", "Mint"], {value:"Hint"}))]];
+      ["compact search", 20, "Hint", small], ["pager", 20, "14", K.pager({index:13, count:20, editable:true})],
+      ["compact select", 20, "Hint", compact(K.select(["Hint", "Mint"], {value:"Hint"}))],
+      ["compact number select", 20, "14", compact(K.select(["14", "15"], {value:"14"}))]];
     const body = specs.map(([, , text, node]) => K.propRow(text, node));
     window.fieldTextDialog = WaffleShell.dialog({title:"Field text", body, actions:[]});
     document.activeElement?.blur(); // a dialog focuses its first field: its caret is not text
@@ -864,7 +871,7 @@ async function fieldText(page) {
       const lift = parseFloat(getComputedStyle(field).top);
       field.style.insetBlockStart = "";
       const content = b.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (field.closest(".ui-stepper,.ui-field-measure") ? 0 : 2);
-      return {kind, height, size:cs.fontSize, pad:[parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)], line:cs.lineHeight, lineBox:line, content, lift,
+      return {kind, height, value:text, size:cs.fontSize, pad:[parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)], line:cs.lineHeight, lineBox:line, content, lift,
         box:(field.closest(".ui-stepper,.ui-field-measure") || field).getBoundingClientRect().height, middle:(b.top + b.bottom) / 2,
         text:{x:x - 1, y:b.top + 2, width:w + 2, height:b.height - 4}, caption:{x:c.left - 1, y:c.top, width:c.width + 2, height:c.height}};
     });
@@ -872,7 +879,7 @@ async function fieldText(page) {
   const out = {};
   for (const row of rows) [row.ink, row.captionInk] = await inkCentres(page, [row.text, row.caption]);
   for (const row of rows) {
-    const select = rows.find(r => r.height === row.height && r.kind.endsWith("select"));
+    const select = rows.find(r => r.height === row.height && r.value === row.value && r.kind.endsWith("select"));
     out[row.kind] = {...row, fromSelect:row.size === select.size ? +(row.ink - row.middle - (select.ink - select.middle)).toFixed(3) : 0, fromCaption:+(row.ink - row.captionInk).toFixed(3),
       sameAsSelect:row.size !== select.size || (row.line === select.line && row.pad.every((p, i) => Math.abs(p - select.pad[i]) < 1 / 64))};
   }
@@ -887,11 +894,8 @@ async function fieldText(page) {
 // chevron keep the 0.5 px limit everywhere.
 async function alignmentScales(browser, touch) {
   for (const deviceScaleFactor of [1, 2]) {
-    // On Linux an emulated scale leaves some of a font's lines as they are at scale 1, so the browser itself has the scale.
-    const scaled = await browser.browserType().launch({args:process.platform === "linux" ? ["--force-device-scale-factor=" + deviceScaleFactor] : [],
-      ...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"})});
+    const page = await browser.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
     try {
-      const page = await scaled.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
       await page.goto(appURL, {waitUntil:"domcontentloaded"});
       await page.locator("dialog.sp-dialog[open]").waitFor();
       await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
@@ -934,8 +938,30 @@ async function alignmentScales(browser, touch) {
         assert.ok(Math.abs(offset) <= .5, `without the cap unit, ${pairing} sits ${offset.toFixed(2)} px off ${where}`);
       await olderEngine(page, "relative colours");
       assert.deepEqual(await wellContrast(page, false), [true, true, true, true], "L2 without relative colours: the plain inks read at 4.5:1");
-    } finally { await scaled.close(); }
+    } finally { await page.close(); }
   }
+}
+
+// The lift is right for any interface font (theme.js, fitFieldText), not only for a Mac's and those close to it: a font
+// whose line has much more room below its baseline still has its capitals on the middle of every field.
+async function fieldTextInAnotherFont(browser) {
+  const page = await browser.newPage({deviceScaleFactor:2, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
+  try {
+    await page.addInitScript(() => Object.defineProperty(navigator, "platform", {get:() => "Linux x86_64"}));
+    await page.goto(appURL, {waitUntil:"domcontentloaded"});
+    await page.locator("dialog.sp-dialog[open]").waitFor();
+    await page.addStyleTag({content:`@font-face {font-family:Deep;src:local("Liberation Sans"),local("Arial");ascent-override:90%;descent-override:40%;line-gap-override:0%}
+      :root {--font-ui:Deep !important}`});
+    const faces = await page.evaluate(async () => {
+      for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close();
+      const loaded = (await document.fonts.load("12px Deep")).length, {fontSize} = WaffleTheme.get();
+      WaffleTheme.set({fontSize:fontSize + 1}); WaffleTheme.set({fontSize});
+      return loaded;
+    });
+    assert.equal(faces, 1, "the font of the check is there");
+    for (const [kind, f] of Object.entries(await fieldText(page)))
+      assert.ok(Math.abs(f.ink - f.middle) <= .5, `${kind}: in a font with a deep line its text renders ${(f.ink - f.middle).toFixed(2)} px off the middle of its field`);
+  } finally { await page.close(); }
 }
 
 // Manager layouts (a banded builder dialog holding a .ui-split-manager), measured as the dialog geometry suite measures
