@@ -3,9 +3,8 @@
 // Renders interactive visualizations inline in the transcript
 // (flush transparent layout, auto-height <= 540px narrow / 720px wide) or in a dedicated
 // tearable WaffleToolSurface pane, with live Waffle theme token synchronization and
-// validated spatial canvas cross-probing via window.waffleArtifact.probe(...). A figure needs no network. Its policy
-// (CSP_POLICY) blocks requests and that of index.html blocks leaving the page. A browser still lets through what neither
-// covers: the servers of an RTCPeerConnection, and in Chromium the page of a <link rel=prerender>. Every frame holds the widget kit
+// validated spatial canvas cross-probing via window.waffleArtifact.probe(...). A figure has no network: see LOCK for what
+// holds that, and for what is left. Every frame holds the widget kit
 // (agent-widget-kit.js). A widget tells which quantities of the design are tried in it; the row under the frame, which is
 // the app's own, compares them with the design and hands one to the composer as a question.
 // Pure helpers (buildDocument, normalizeSpec, extractFencedArtifacts, validateProbeTarget, validateValues)
@@ -103,12 +102,12 @@ globalThis.WaffleAgentArtifact = (() => {
 
   function sanitizeHtml(raw) {
     if (typeof raw !== "string") return "";
-    // Beside the policy and LOCK: no frame, shadow tree, <base>, refresh, other policy or outside script and link.
+    // Text only: no link, meta or script from elsewhere, and what is left of a frame or link cannot be read as one. That comes
+    // last, so that nothing taken out joins two halves of a tag.
     return raw
-      .replace(/<(?=\/?(?:iframe|frame|frameset|object|embed|base)\b)|\bshadowrootmode\b/gi, "&lt;")
-      .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:refresh|content-security-policy)["']?[^>]*>/gi, "")
+      .replace(/<(?:link|meta)\b[^>]*>/gi, "")
       .replace(/<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|ws:|wss:)[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<link\b[^>]*\bhref\s*=\s*["']?\s*(?:https?:|\/\/|file:)[^>]*>/gi, "");
+      .replace(/<(?=\/?(?:link|iframe|frame|fencedframe|portal|object|embed|base|meta))|\bshadowrootmode\b/gi, "&lt;");
   }
 
   function normalizeSpec(raw) {
@@ -277,15 +276,38 @@ globalThis.WaffleAgentArtifact = (() => {
     ].join("\n");
   }
 
-  // No policy stops WebRTC, and a STUN or TURN server hears what a figure tells it. So its names go before anything of the
-  // figure runs. A frame inside the figure would have them again. It loads only once the script that put it there has ended,
-  // and by then it is out: the shadow trees that would hide it, and the ways to write one, are gone as well.
+  // The ways out of the frame. Its policy stops every request: fetch, beacons, pings, images, fonts, styles, media, scripts
+  // and workers. The sandbox stops forms, pop-ups, downloads and the page around it, and the policy of
+  // index.html any other address in the frame. Three ways are under no policy, and LOCK takes them away before anything of
+  // the figure runs:
+  // - WebRTC, whose servers hear what a figure tells them. Its names go.
+  // - A link: Chromium loads the page of rel=prerender, WebKit connects for rel=preconnect.
+  // - A frame inside the figure, which would have both again.
+  // A link or frame is made by a maker of elements or out of text, so each way to do either refuses them or goes.
+  // One thing is left: a browser may open an empty connection to an address that the frame tries to go to (Chrome) or to open
+  // in a window (WebKit), before it is stopped. Nothing is asked over it, but the name in that address is looked up. No page
+  // can turn that off.
+  // sanitizeHtml does the same for the figure's own text, which the browser reads and not LOCK.
   const LOCK = `(function(){
-  function forget(o,names){Object.getOwnPropertyNames(o).forEach(function(k){if(names.test(k)&&!delete o[k])throw Error("This figure cannot be shown safely.");});}
-  forget(window,/RTC/);
-  [Element.prototype,ShadowRoot.prototype,Document.prototype,Document].forEach(function(o){forget(o,/^(attachShadow|write|writeln)$|HTMLUnsafe$/);});
-  var first=document.querySelector.bind(document),drop=Function.prototype.call.bind(Element.prototype.remove);
-  new MutationObserver(function(){var f;while((f=first("iframe,frame,object,embed")))drop(f);}).observe(document,{childList:true,subtree:true});
+  "use strict";
+  var own=function(f){return Function.prototype.call.bind(f);},lower=own(String.prototype.toLowerCase),has=own(String.prototype.includes),run=Reflect.apply,look=Object.getOwnPropertyDescriptor;
+  var names=["link","iframe","frame","fencedframe","portal","object","embed"];
+  function check(text){
+    var small=lower(text);
+    for(var i=0;i<names.length;i++)if(has(small,"<"+names[i])||has(small,":"+names[i]))throw new TypeError("A figure cannot have a link or frame element.");
+  }
+  function forget(o,which){Object.getOwnPropertyNames(o).forEach(function(k){if(which.test(k)&&!delete o[k])throw Error("This figure cannot be shown safely.");});}
+  function guard(o,name,n,tag){
+    var d=look(o,name),key=d.set?"set":"value",old=d[key];
+    d[key]=function(){var text=arguments[n]===null?"":""+arguments[n];check(tag?"<"+text:text);arguments[n]=text;return run(old,this,arguments);};
+    Object.defineProperty(o,name,d);
+  }
+  forget(window,/RTC|^(DOMParser|XSLTProcessor)$/);
+  forget(CustomElementRegistry.prototype,/^define$/);
+  forget(DOMImplementation.prototype,/^createDocument$/);
+  [Element.prototype,ShadowRoot.prototype,Document.prototype,Document].forEach(function(o){forget(o,/^(attachShadow|write|writeln|execCommand)$|^(?!inner|outer|insertAdjacent|get).*HTML/);});
+  guard(Document.prototype,"createElement",0,true);guard(Document.prototype,"createElementNS",1,true);
+  guard(Element.prototype,"innerHTML",0);guard(Element.prototype,"outerHTML",0);guard(Element.prototype,"insertAdjacentHTML",1);guard(Range.prototype,"createContextualFragment",0);
 })();`;
 
   function bootstrapScript(instanceId, placement) {
@@ -589,8 +611,12 @@ globalThis.WaffleAgentArtifact = (() => {
     return {iframe, instanceId, values: rec.bar.row};
   }
 
+  // As a page of its own, a figure stays in the frame that holds it in the app.
+  const pageOf = spec => '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="frame-src \'none\'"><title>' + escapeAttr(spec.title) + "</title></head>" +
+    '<body style="margin:0"><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" style="display:block;width:100vw;height:100vh;border:0" srcdoc="' + escapeAttr(buildDocument(spec, {placement: "pane"})) + '"></iframe></body></html>';
+
   function downloadHtml(spec) {
-    const html = buildDocument(spec, {placement: "pane"});
+    const html = pageOf(spec);
     const safeName = (spec.title || "artifact").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artifact";
     const h = G.WaffleNavHost;
     if (h?.exportFile) {
@@ -706,7 +732,7 @@ globalThis.WaffleAgentArtifact = (() => {
 
   return Object.freeze({
     CSP_POLICY, MAX_HTML_BYTES, INLINE_CAP_NARROW, INLINE_CAP_WIDE,
-    normalizeSpec, extractFencedArtifacts, readThemeTokens, buildDocument,
+    normalizeSpec, extractFencedArtifacts, readThemeTokens, buildDocument, pageOf,
     validateProbeTarget, validateValues, renderInline, openPane, closePane, pushThemeToAll,
     _mountedCount: () => { pruneDisconnected(); return mounted.size; },
     _windowListenerCount: () => { pruneDisconnected(); return winListeners.size; }

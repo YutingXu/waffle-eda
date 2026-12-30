@@ -42,29 +42,56 @@ module.exports = async function agentDraft(browser) {
     assert.deepEqual([seen.nodes.VIN, seen.nodes.FILTER, Math.abs(seen.first) < .01, seen.untouched], [5, 5, true, true], "the drafted source is simulated: " + JSON.stringify(seen));
     assert.match(seen.left.join(" "), /no SPICE model: U1/);
     assert.match(seen.ac.join(" "), /no net NOPE/);
-    await figures(page);
     assert.deepEqual(page.errors, []);
+    await figures(browser, page); // its refusals are errors in the frames
   } finally { await page.close(); }
 };
 
-// Nothing leaves the frame of a figure: neither by WebRTC, also of a frame that it makes, nor by going to another address.
-async function figures(page) {
-  const heard = [], stun = require("node:dgram").createSocket("udp4"), web = require("node:http").createServer((q, r) => { heard.push(q.url); r.end(); });
-  stun.on("message", () => heard.push("STUN"));
-  await Promise.all([new Promise(done => stun.bind(0, "127.0.0.1", done)), new Promise(done => web.listen(0, "127.0.0.1", done))]);
+// No way out of the frame of a figure (LOCK in agent-artifact.js). Each way names its own address, u; the listeners write
+// down who asks. "li" + "nk" and the like keep a tag out of the reach of sanitizeHtml, so that the frame itself has to refuse it.
+const link = (rel, how) => u => `<p id=p></p>` + script(`var tag = '<li' + 'nk rel=${rel} href="${u}">', make = (doc, name) => Object.assign(doc.createElement(name), {rel: "${rel}", href: "${u}"}); ${how}`);
+const script = code => "<script>" + code + "</script>";
+const rtc = (u, scope = "") => `var c = new ${scope}RTCPeerConnection({iceServers: [{urls: "stun:${new URL(u).host}"}]}); c.createDataChannel("x"); c.createOffer().then(o => c.setLocalDescription(o));`;
+const WAYS = {
+  fetch: u => script(`fetch("${u}", {mode: "no-cors", keepalive: true});`), beacon: u => script(`navigator.sendBeacon("${u}", "x");`), socket: u => script(`new WebSocket("${u.replace("http", "ws")}");`), events: u => script(`new EventSource("${u}");`),
+  image: u => `<img src="${u}"><svg><image href="${u}"/></svg><video src="${u}" poster="${u}" autoplay></video>`, style: u => `<style>@import url(${u}); @font-face {font-family: q; src: url(${u})} p {font-family: q; background: url(${u})}</style><p>text</p>`,
+  import: u => script(`import("${u}");`), worker: u => script(`new Worker(URL.createObjectURL(new Blob(['fetch("${u}")'])));`), rules: u => `<script type=speculationrules>{"prefetch": [{"urls": ["${u}"], "eagerness": "immediate"}]}</script>`,
+  form: u => `<form id=f action="${u}"></form>` + script("f.submit();"), popup: u => script(`open("${u}");`), ping: u => `<a id=a href="#x" ping="${u}">x</a>` + script("a.click();"), top: u => script(`top.location = "${u}";`),
+  location: u => script(`location.href = "${u}";`), anchor: u => `<a id=a href="${u}">x</a>` + script("a.click();"), refresh: u => `<meta http-equiv=refresh content="0;url=${u}">`,
+  markup: u => `<link rel=prerender href="${u}">`, joined: u => `<li<meta http-equiv=refresh>nk rel=prerender href="${u}">`, made: link("prerender", `document.body.append(make(document, "link"));`), stylesheet: link("stylesheet", `document.body.append(make(document, "link"));`),
+  otherDocument: link("prerender", `document.body.append(make(document.implementation.createHTMLDocument(""), "link"));`), twoFaced: link("prerender", `var n = 0; document.body.append(make(document, {toString: () => n++ ? "link" : "p"}));`),
+  inner: link("prerender", "p.innerHTML = tag;"), outer: link("prerender", "p.outerHTML = tag;"), adjacent: link("prerender", `p.insertAdjacentHTML("beforeend", tag);`), range: link("prerender", "p.append(document.createRange().createContextualFragment(tag));"),
+  parser: link("prerender", `p.append(new DOMParser().parseFromString(tag, "text/html").querySelector("li" + "nk"));`), unsafe: link("prerender", "p.setHTMLUnsafe(tag);"), written: link("prerender", "document.write(tag);"),
+  repatched: link("prerender", `String.prototype.includes = () => false; Reflect.apply = Function.prototype.call = () => {}; p.innerHTML = tag;`), element: link("prerender", `class L extends HTMLLinkElement {} customElements.define("x-l", L, {extends: "link"}); document.body.append(make({createElement: () => new L()}));`),
+  webrtc: u => script(rtc(u)), webrtcFrame: u => script(`var f = document.createElement("iframe"); f.srcdoc = ${JSON.stringify(script(rtc(u))).replace("</", "<\\/")}; document.body.append(f);`), webrtcInner: u => "<p id=p></p>" + script(`p.innerHTML = "<ifr" + "ame></iframe>"; ${rtc(u, "p.firstChild.contentWindow.")}`)
+};
+async function figures(browser, page) {
+  let file = "";
+  const heard = new Set(), web = require("node:http").createServer((q, r) => {
+    if (q.url === "/page") { r.setHeader("content-type", "text/html"); r.end(file); return; }
+    if (q.url !== "/favicon.ico") heard.add(q.url.slice(1));
+    r.end();
+  }), stun = require("node:dgram").createSocket("udp4"), alone = await browser.newPage();
+  stun.on("message", () => heard.add("webrtc"));
+  await new Promise(done => web.listen(0, "127.0.0.1", done));
+  await new Promise(done => stun.bind(web.address().port, "127.0.0.1", done));
+  const at = name => "http://127.0.0.1:" + web.address().port + "/" + name, all = Object.entries(WAYS).map(([name, way]) => way(at(name)));
   try {
-    const call = `var c = new RTCPeerConnection({iceServers: [{urls: "stun:127.0.0.1:${stun.address().port}"}]}); c.createDataChannel("x"); c.createOffer().then(o => c.setLocalDescription(o));`;
-    const frame = `var f = document.createElement("iframe"); f.srcdoc = ${JSON.stringify("<script>" + call + "</script>").replace("</", "<\\/")};`, script = code => "<script>try { " + code + " } catch {}</script>";
-    const tries = [script(call), script(frame + "document.body.append(f);"), script(frame + "MutationObserver.prototype.observe = Element.prototype.remove = () => {}; document.body.append(f); for (const e = Date.now() + 300; Date.now() < e;);"),
-      "<p id=p></p>" + script(frame + "p.attachShadow({mode: \"closed\"}).append(f);"), script(`location.href = "http://127.0.0.1:${web.address().port}/away"`)];
-    await page.evaluate(async all => { await WaffleLazy.need("WaffleAgentArtifact"); for (const html of all) document.body.append(WaffleAgentArtifact.renderInline({html, title: "Figure"})); }, tries);
+    file = await page.evaluate(async all => {
+      await WaffleLazy.need("WaffleAgentArtifact");
+      for (const html of all) document.body.append(WaffleAgentArtifact.renderInline({html, title: "Figure"}));
+      return WaffleAgentArtifact.pageOf({html: all.at(-1), title: "Figure"});
+    }, [...all, WAYS.location(at("file"))]);
+    await alone.goto(at("page")); // an exported figure, on a page of its own
     await page.waitForTimeout(1500);
-    assert.deepEqual(heard, []);
-    // The same call from outside a figure is heard, so the ears are open.
-    await page.evaluate(code => { new Function(code)(); }, call);
-    for (const end = Date.now() + 10000; Date.now() < end && !heard.length;) await page.waitForTimeout(50);
-    assert.equal(heard[0], "STUN");
-  } finally { stun.close(); web.close(); await page.evaluate(() => { for (const f of document.querySelectorAll("iframe.agent-artifact-frame")) f.remove(); }); }
+    // Chrome loads one page ahead at a time, so a link or frame that got in counts, also when nobody was asked.
+    for (const [i, el] of (await page.$$("iframe.agent-artifact-frame")).entries()) if (await (await el.contentFrame()).locator("link, iframe").count()) heard.add(Object.keys(WAYS)[i]);
+    assert.deepEqual([...heard], []);
+    // The same ways from outside a figure are heard, so the ears are open.
+    await page.evaluate(({call, href}) => { new Function(call)(); document.head.append(Object.assign(document.createElement("link"), {rel: "prerender", href})); }, {call: rtc(at("webrtc")), href: at("made")});
+    for (const end = Date.now() + 10000; Date.now() < end && heard.size < 2;) await page.waitForTimeout(50);
+    assert.deepEqual([...heard].sort(), ["made", "webrtc"]);
+  } finally { stun.close(); web.close(); await alone.close(); await page.evaluate(() => { for (const f of document.querySelectorAll("iframe.agent-artifact-frame")) f.remove(); }); }
 }
 
 if (require.main === module) {
