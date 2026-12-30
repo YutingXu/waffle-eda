@@ -912,6 +912,73 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await browserReader.current(), false, "browser current() returns false after open child tab is edited");
       browserReader.close();
     }
+
+    // 15e. P0-18: compare: true must not keep uncompared cached children, and WaffleAssemblyUI.refresh({forceLoad: true}) passes fresh: true to re-read modified children from disk!
+    {
+      const hostCopy = plain(demo.host);
+      let hostDisk = serializeFolder(hostCopy);
+      const childMap = new Map([["Host/Host.waffle", hostDisk], ["Card/Card.waffle", cardFolder]]);
+      const {native} = createNativeHost({
+        folders: new Map([["grant:product", serializeFolder(demo.product)]]),
+        children: childMap, withOpenChild: true
+      });
+      globalThis.WaffleHost = native;
+      const host = createEditorHost(demo.product);
+      const reader = SRC.open(host);
+      const given = J.given(demo.product);
+      const rInit = await reader.load(given, {compare: false});
+      assert.equal(rInit.read, 2, "initial load reads both children");
+
+      // Without fresh: true, switching to compare: true must re-read previously uncompared children (compared: false).
+      const rComp = await reader.load(given, {compare: true});
+      assert.equal(rComp.read, 2, "compare: true re-reads children that were cached with compare: false");
+      reader.close();
+
+      // Verify WaffleAssemblyUI refresh({compare: true}) passes fresh: true and actually re-reads a child modified on disk!
+      globalThis.WaffleNavCommon = {ready() {}};
+      for (const name of ["assembly-findings", "assembly-ui"]) require(appFile(name + ".js"));
+      const loadCalls = [];
+      let uiTab = null;
+      const origOpen = SRC.open;
+      globalThis.WaffleAssemblySource = Object.freeze({
+        open(h) {
+          const inner = origOpen(h);
+          return Object.freeze({
+            ...inner,
+            async load(prod, opts) {
+              const res = await inner.load(prod, opts);
+              loadCalls.push({opts: {...opts}, read: res.read});
+              return res;
+            }
+          });
+        }
+      });
+      globalThis.WaffleDocViews = {isOpen: () => false, show() {}, open(_id, cfg) { cfg.mount({}); }};
+      globalThis.WaffleAssemblyView = {mount(_box, tab) { uiTab = tab; return {close() {}}; }};
+      globalThis.WaffleChecks = null;
+      globalThis.WaffleFollow = {clients: () => [], cancel() {}};
+      const origLazy = globalThis.WaffleLazy;
+      globalThis.WaffleLazy = {need: async x => Array.isArray(x) ? x.map(n => globalThis[n]) : globalThis[x]};
+      try {
+        const uiHost = {...createEditorHost(demo.product), on: () => () => {}, info() {}, invalidate() {}};
+        await globalThis.WaffleAssemblyUI.open(uiHost);
+        await uiTab.refresh({compare: true});
+        await uiTab.ensure("before");
+        // Modify Host on disk after it was already loaded with compare: true!
+        hostCopy.name = "Host Modified On Disk";
+        childMap.set("Host/Host.waffle", serializeFolder(hostCopy));
+        loadCalls.length = 0;
+        const ans = await uiTab.refresh({compare: true});
+        assert.ok(loadCalls.length >= 1, "refresh({compare: true}) triggers reader.load");
+        assert.equal(loadCalls[0].opts.fresh, true, "refresh({forceLoad: true}) passes fresh: true to reader.load");
+        assert.ok(loadCalls[0].read > 0, "refresh actually re-reads modified children from disk instead of reading 0 files");
+        assert.ok(ans, "refresh produces updated report");
+      } finally {
+        globalThis.WaffleLazy = origLazy;
+        globalThis.WaffleAssemblySource = SRC;
+        uiTab?.reader?.close?.();
+      }
+    }
   }
 
   console.log("PASS assembly-source: folderOpenChild, multi-round nested, also, recents fallback, 10-child 8-grant limit, compare/uncompared, local Locate, STEP models+enclosures, worker-lost, session capture, browser mode, readOnly & refusals");

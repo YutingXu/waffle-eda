@@ -1908,9 +1908,9 @@ globalThis.WafflePCBPatch = (() => {
       if(!data?.length)return 0;
       if(sec==="components6")return components.length;
       if(sec==="widestrings6"){
-        let n=0,p=0,dv=new DataView(data.buffer,data.byteOffset,data.byteLength);
-        while(p<data.length){p+=8+dv.getUint32(p+4,true);n++;}
-        return n;
+        const entries=R.wideStringRows(data);
+        if(!entries)fail("widestrings6/data","Unfamiliar WideStrings6 record framing.");
+        return entries.length;
       }
       const t=types[sec];
       return t?primitiveFrames(data,t,sec+"/data").length:0;

@@ -70,8 +70,9 @@ globalThis.WaffleAskUI = (() => {
     offBridge = bridgeSession.on(ev => {
       if (ev.type === "canvas_highlight") {
         Overlay.setInspectionHalo({docId: ev.docId, itemIds: ev.itemIds, net: ev.net, bounds: ev.bounds, label: ev.label, followAgent});
-      } else if (ev.type === "proposal_staged" && ev.proposal) {
-        Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"});
+      } else if (ev.type === "proposal_staged") {
+        if (ev.proposal) Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"});
+        else Overlay.clearProposalPreview();
       }
     });
     return bridgeSession;
@@ -553,7 +554,7 @@ globalThis.WaffleAskUI = (() => {
     const proposal = turn.result.proposal, slot = K.el("div", "intel-proposal-state");
     const ops = proposal.ops || [];
     if (!turn.enabledOps) turn.enabledOps = new Set(ops.map((_, i) => i));
-    const isWholeOnly = !!proposal.editor_source || ops.some(op => op.op !== "set" || op.path?.[0] === "points");
+    const isWholeOnly = Bridge.isWholeOnlyProposal(proposal);
     const opList = K.el("div", "agent-proposal-ops");
     opList.setAttribute("role", "list");
     const proj = host()?.project?.();

@@ -308,6 +308,27 @@ async function proposals() {
     assert.match(r.suggestionRefused, /^Nothing moved: .* would be joined\.$/);
     assert.equal(JSON.stringify(s.p), before);
   });
+  await check("AI · draft deep-clones doc (never mutates live wires) and refuses locked parts", () => {
+    const s = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i)), before = JSON.stringify(s.sch.items);
+    const realPCBEdit = globalThis.WafflePCBEdit;
+    globalThis.WafflePCBEdit = {...realPCBEdit, placeAll(docCopy, ...rest) {
+      const w = docCopy.items.find(i => i.kind === "wire");
+      if (w) w.points[0][0] += 99; // simulates in-place wire.points mutation on copy
+      return realPCBEdit.placeAll(docCopy, ...rest);
+    }};
+    try {
+      const {ops} = AI.draft({componentId: "a", field: "y", value: 14 * G}, {project: s.p, selection: ["a"], documentId: s.sch.id});
+      assert.equal(JSON.stringify(s.sch.items), before, "live schematic wire.points must not mutate during draft()");
+      assert.ok(ops.some(op => op.path?.[0] === "points"), "proposal must include wire points diff");
+    } finally { globalThis.WafflePCBEdit = realPCBEdit; }
+
+    const lockedSheet = sheetOf(between.map(i => i.id === "a" ? {angle: 0, locked: true, ...i} : i)), lockedBefore = JSON.stringify(lockedSheet.sch.items);
+    for (const suggestion of [{componentId: "a", field: "y", value: 14 * G}, {componentId: "a", field: "value", value: "99k"}]) {
+      assert.throws(() => AI.draft(suggestion, {project: lockedSheet.p, selection: ["a"], documentId: lockedSheet.sch.id}),
+        err => err.code === "permission_denied" && /locked/i.test(err.message), "locked part must refuse " + suggestion.field);
+      assert.equal(JSON.stringify(lockedSheet.sch.items), lockedBefore);
+    }
+  });
   await check("AI · several parts are judged together", () => {
     const s = sheetOf([part("a", 10, 10), part("c", 10, 12), wire("w", [12, 10], [12, 12])]), before = nets(s);
     version1(s => ["a", "c"].map(id => change(s, id, "y", s.at(id).y + 2 * G)))(s);

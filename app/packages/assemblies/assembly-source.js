@@ -526,7 +526,7 @@ globalThis.WaffleAssemblySource = (() => {
         checkAlive();
       }
     } else {
-      const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => !release || e.release || !e.hasImports).map(([k]) => k) : null;
+      const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => (!release || e.release || !e.hasImports) && (!compare || e.compared)).map(([k]) => k) : null;
       if (fresh || !ctx.currentLoad) {
         ctx.currentLoad = G.WaffleUUID.next();
         ctx.loaded.clear();

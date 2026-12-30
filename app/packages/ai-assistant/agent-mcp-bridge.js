@@ -204,36 +204,37 @@ globalThis.WaffleAgentBridge = (() => {
     if (field === "ref" && !value.trim()) throw rpcErr("Component designator ref cannot be empty.", -32602, "invalid_arguments");
   }
 
-  function stageFieldOp(project, doc, item, field, value, defs) {
-    validateFieldEdit(item, field, value);
-    if (item[field] === value) return [];
-    if (item.kind === "part" && (field === "x" || field === "y" || field === "angle") && G.WafflePCBEdit?.placeAll) {
-      const after = deepClone(doc);
-      const lib = defs instanceof Map ? defs : new Map((project.library || []).map(d => [d.id, d]));
-      G.WafflePCBEdit.placeAll(after, project, new Map([[item.id, {[field]: value}]]), lib);
-      return G.WaffleProposal.diff({documents: [doc]}, {documents: [after]});
-    }
-    const op = {op: "set", target: "item", document: doc.id, id: item.id, path: [field], after: value};
-    if (own(item, field)) op.before = item[field];
-    return [op];
+  const MOVE_FIELDS = Object.freeze(new Set(["x", "y", "angle", "points", "mirror", "layer", "refAt", "valueAt", "boardLabels"]));
+  function isWholeOnlyProposal(proposal) {
+    if (proposal?.editor_source) return true;
+    const ops = proposal?.ops || [];
+    if (ops.some(op => op.op !== "set" || op.path?.[0] === "points")) return true;
+    return ops.length > 1 && ops.some(op => MOVE_FIELDS.has(op.path?.[0]));
   }
-
-  function mergeStagedOps(stagedOps, nextOps) {
-    const opKey = op => op.op === "set" ? [op.target, op.document ?? "", op.id ?? "", ...(op.path || [])].join("\0") : null;
-    for (const op of nextOps) {
-      const key = opKey(op);
-      if (!key) { stagedOps.push(op); continue; }
-      const idx = stagedOps.findIndex(prev => opKey(prev) === key);
-      if (idx < 0) { stagedOps.push(op); continue; }
-      const merged = {...stagedOps[idx]};
-      if (own(op, "after")) merged.after = op.after;
-      else delete merged.after;
-      // Multi-op placeAll diffs can move a field back to its base value; drop net no-ops.
-      const sameBeforeAfter = own(merged, "before") === own(merged, "after") &&
-        JSON.stringify(merged.before) === JSON.stringify(merged.after);
-      if (sameBeforeAfter) stagedOps.splice(idx, 1);
-      else stagedOps[idx] = merged;
+  function stagedDocument(project, doc, docOps) {
+    const copy = deepClone(doc);
+    if (!docOps.length) return copy;
+    const trial = {name: project.name ?? "", documents: [copy], library: project.library || []};
+    G.WaffleProposal.apply(trial, {
+      format: "atrium-ai", version: 2, project: trial.name,
+      document_ids: [doc.id], ops: docOps.map(deepClone)
+    }, {designators: false});
+    return copy;
+  }
+  function stageCumulativeOps(project, doc, docStagedOps, itemId, field, value, defs) {
+    const after = stagedDocument(project, doc, docStagedOps);
+    const stagedItem = after.items.find(i => i.id === itemId);
+    if (!stagedItem) throw rpcErr("Item not found in staged state: " + itemId, -32002, "not_found");
+    validateFieldEdit(stagedItem, field, value);
+    if (stagedItem[field] === value) return {unchanged: true, ops: docStagedOps};
+    if (stagedItem.kind === "part" && (field === "x" || field === "y" || field === "angle")) {
+      const lib = defs instanceof Map ? defs : new Map((project.library || []).map(d => [d.id, d]));
+      try { G.WafflePCBEdit.placeAll(after, project, new Map([[stagedItem.id, {[field]: value}]]), lib); }
+      catch (error) { throw rpcErr(error.message || "Move refused.", -32602, "invalid_arguments"); }
+    } else {
+      stagedItem[field] = value;
     }
+    return {unchanged: false, ops: G.WaffleProposal.diff({documents: [doc]}, {documents: [after]})};
   }
 
   function ensureCurrent(guard) {
@@ -304,17 +305,21 @@ globalThis.WaffleAgentBridge = (() => {
         throw rpcErr((item.ref || item.id) + " is locked and cannot be edited.", -32003, "locked_object");
       }
       rt.pruneStaleStaged();
-      const ops = stageFieldOp(project, doc, item, input.field, input.value, rt.host.defs?.());
+      const docStagedOps = rt.stagedOps.filter(op => op.document === doc.id);
+      const otherOps = rt.stagedOps.filter(op => op.document !== doc.id);
+      const {unchanged, ops: nextDocOps} = stageCumulativeOps(project, doc, docStagedOps, item.id, input.field, input.value, rt.host.defs?.());
       ensureCurrent(guard);
-      if (!ops.length) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
-      if (!rt.stagedOps.length) {
+      if (unchanged) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
+      const wasEmpty = !rt.stagedOps.length;
+      rt.stagedOps.splice(0, rt.stagedOps.length, ...otherOps, ...nextDocOps);
+      if (!rt.stagedOps.length) rt.stagedGuard = null;
+      else if (wasEmpty) {
         rt.stagedRevision = rt.host.revision?.() ?? 0;
         rt.stagedGuard = rt.captureStageGuard();
       }
-      mergeStagedOps(rt.stagedOps, ops);
       const proposal = rt.buildProposal({tool: "agent.propose_edit", summary: "Staged agent edits"});
-      if (proposal) rt.emit({type: "proposal_staged", proposal, opsCount: rt.stagedOps.length});
-      return {staged: ops.length, totalStaged: rt.stagedOps.length, documentId: doc.id, itemId: item.id};
+      rt.emit({type: "proposal_staged", proposal, opsCount: rt.stagedOps.length});
+      return {staged: nextDocOps.length, totalStaged: rt.stagedOps.length, documentId: doc.id, itemId: item.id};
     }
   };
 
@@ -429,5 +434,5 @@ globalThis.WaffleAgentBridge = (() => {
     });
   }
 
-  return Object.freeze({PROTOCOL_VERSION, TOOLS, isToolAllowed, findingToken, createSession, mentionCandidates, extractMentions});
+  return Object.freeze({PROTOCOL_VERSION, TOOLS, isToolAllowed, isWholeOnlyProposal, findingToken, createSession, mentionCandidates, extractMentions});
 })();

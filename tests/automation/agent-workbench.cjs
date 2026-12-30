@@ -15,9 +15,11 @@
 //     exit outcome resolution (crash-with-partial-staged-ops, acpDone, timeouts), and external MCP snippet.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh agent-workbench).
 const assert = require("node:assert/strict");
+require("../../app/kernel/model/model.js");
 require("../../app/kernel/records/revision-record.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/transactions/proposal.js");
+require("../../app/packages/pcb-editing/pcb-edit.js");
 require("../../app/shared/parsers/ndjson-stream.js");
 require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
@@ -151,7 +153,7 @@ require("../support/async-suite.cjs")(async () => {
       jsonrpc: "2.0", id: 15, method: "tools/call",
       params: {name: "propose_edit", arguments: {component_id: "R1", field: "value", value: "10k"}}
     });
-    assert.equal(session.stagedCount(), 1, "propose_edit against unchanged base value is a no-op");
+    assert.equal(session.stagedCount(), 0, "editing a staged field back to its original base value removes the net no-op");
     session.clearStaged();
   }
 
@@ -253,6 +255,37 @@ require("../support/async-suite.cjs")(async () => {
         params: {name: "propose_edit", arguments: {component_id: "U3", field: "x", value: 45}}
       });
       assert.equal(proj.documents[0].items[3].points[0][0], origPt0, "deep clone protects live doc nested arrays");
+
+      // P0-12: cumulative multi-step staging (x then y) must run placeAll against staged doc state, preserving both moves on connected wires.
+      const cumProj = makeProject();
+      cumProj.documents[1].items.push({id: "w-c14", kind: "wire", points: [[50, 30], [70, 30]]});
+      globalThis.WafflePCBEdit = {
+        placeAll(docCopy, _p, poses) {
+          for (const [id, pose] of poses) {
+            const p = docCopy.items.find(i => i.id === id);
+            if (!p) continue;
+            if (pose.x != null) p.x = pose.x;
+            if (pose.y != null) p.y = pose.y;
+            const w = docCopy.items.find(i => i.id === "w-c14");
+            if (w) w.points[0] = [p.x, p.y];
+          }
+        }
+      };
+      const sCum = Bridge.createSession({project: () => cumProj, doc: () => cumProj.documents[1], revision: () => 1, defs: () => new Map()}, {trustMode: () => "review"});
+      await sCum.handleRequest({jsonrpc: "2.0", id: 10, method: "tools/call", params: {name: "propose_edit", arguments: {document_id: "doc-sch-1", component_id: "C14", field: "x", value: 60}}});
+      await sCum.handleRequest({jsonrpc: "2.0", id: 11, method: "tools/call", params: {name: "propose_edit", arguments: {document_id: "doc-sch-1", component_id: "C14", field: "y", value: 40}}});
+      const cumProp = sCum.finalizeProposal({tool: "agent.turn", summary: "Move C14"});
+      const wireOp = cumProp.ops.find(op => op.id === "w-c14" && op.path?.[0] === "points");
+      assert.deepEqual(wireOp?.after?.[0], [60, 40], "cumulative multi-step staging preserves both x and y moves on connected wire");
+      assert.deepEqual(cumProj.documents[1].items.find(i => i.id === "w-c14").points[0], [50, 30], "live schematic wire unchanged");
+      assert.equal(Proposal.inspect(cumProp, cumProj).length, cumProp.ops.length, "cumulative proposal passes WaffleProposal.inspect");
+
+      // P0-12: isWholeOnlyProposal must lock multi-op geometric set moves (even without "points") while allowing multi-op value edits.
+      assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["value"]}, {op: "set", path: ["ref"]}]}), false, "multi-op non-geometric set allows per-op checkboxes");
+      assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["x"]}]}), false, "single-op x move allows checkbox");
+      assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["x"]}, {op: "set", path: ["y"]}]}), true, "multi-op x/y move is whole-only");
+      assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["x"]}, {op: "set", path: ["value"]}]}), true, "mixed move + value is whole-only");
+      assert.equal(Bridge.isWholeOnlyProposal({ops: [{op: "set", path: ["points"]}]}), true, "points edit is whole-only");
     } finally {
       globalThis.WafflePCBEdit = prevPCBEdit;
     }

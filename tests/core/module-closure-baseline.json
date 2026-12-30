@@ -41,8 +41,6 @@
   "packages/history-diff-merge/project-history-summary.js|WaffleDiff": 4,
   "packages/history-diff-merge/project-history-summary.js|WaffleHistorySource": 1,
   "packages/import-export-altium/io.js|CFB": 1,
-  "packages/import-export-eagle-easyeda/import-easyeda.js|WaffleSourceFile": 1,
-  "packages/import-export-kicad/import-kicad.js|WaffleRules": 3,
   "packages/insights/insights-pcb.js|WafflePCBPours": 1,
   "packages/insights/insights-pcb.js|WaffleReturnPath": 1,
   "packages/insights/insights-pcb.js|WaffleSI": 1,

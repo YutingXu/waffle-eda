@@ -224,7 +224,7 @@ globalThis.WaffleAssemblyUI = (() => {
       try {
         const product = Jobs.given(p);
         if (needsLoad) {
-          await reader.load(product, {compare, signal: life.signal, progress: prog => { if (!life.signal.aborted && seq === refreshSeq) put({reading: prog}); }});
+          await reader.load(product, {compare, fresh: forceLoad, signal: life.signal, progress: prog => { if (!life.signal.aborted && seq === refreshSeq) put({reading: prog}); }});
           if (life.signal.aborted || seq !== refreshSeq) return null;
           loadedSources = srcKey;
           put({reading: null});

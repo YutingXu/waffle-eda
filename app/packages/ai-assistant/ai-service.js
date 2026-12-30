@@ -248,14 +248,16 @@ globalThis.WaffleAIProviders = (() => {
     const doc = project.documents.find(row => row.id === documentId);
     const part = doc?.items.find(row => row.id === componentId && row.kind === "part");
     if (!part) fail("not_found", "The selected component is no longer present.");
+    if (part.locked === true || G.Waffle?.locks?.is?.(part))
+      fail("permission_denied", (part.ref || part.id) + " is locked and cannot be edited.");
     if (!["x","y","angle","ref","value"].includes(field) ||
         (["x","y","angle"].includes(field) ? !Number.isFinite(value) : typeof value !== "string" || value.length > 160))
       fail("invalid_arguments", "The proposed value has the wrong type.");
     const result = {componentId,field}, ops = [];
     if (part[field] === value) return {result,ops};
     if (["x","y","angle"].includes(field)) {
-      // Through the one writer, on a copy: what it changes is the proposal.
-      const after = {...doc, items:doc.items.map(item => ({...item}))};
+      // Through the one writer, on a deep copy: what it changes is the proposal, never mutating live doc.
+      const after = G.Waffle?.clone ? G.Waffle.clone(doc) : JSON.parse(JSON.stringify(doc));
       try { G.WafflePCBEdit.placeAll(after,project,new Map([[part.id,{[field]:value}]]),new Map(project.library.map(d => [d.id,d]))); }
       catch (error) { fail("invalid_arguments", error.message); }
       ops.push(...G.WaffleProposal.diff({documents:[doc]},{documents:[after]}));

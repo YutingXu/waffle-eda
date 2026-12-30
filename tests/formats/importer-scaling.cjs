@@ -776,4 +776,26 @@ const A = Waffle, S = WaffleBoardShape, BS = WaffleBoardShapeSources;
   console.log("PASS frame-conversion spatial occupied/busAt parity");
 }
 
+// ---------------------------------------------------------------------------
+// 12. P0-21: import-scrub.js operator precedence must reject non-string text on label/netlabel/power/port/offsheet.
+{
+  const res = WaffleImportScrub.scrub({
+    library: [],
+    documents: [{
+      id: "d1", kind: "schematic", name: "Scrub",
+      items: [
+        {id: "ok-lbl", kind: "label", x: 1, y: 2, text: "OK"},
+        {id: "bad-lbl", kind: "label", x: 1, y: 2, text: 123},
+        {id: "bad-nl", kind: "netlabel", x: 1, y: 2, text: null},
+        {id: "bad-pwr", kind: "power", x: 1, y: 2},
+        {id: "bad-port", kind: "port", x: 1, y: 2, text: {}},
+        {id: "bad-off", kind: "offsheet", x: 1, y: 2, text: 42}
+      ]
+    }]
+  });
+  assert.deepEqual(res.documents[0].items.map(i => i.id), ["ok-lbl"], "non-string text on label/netlabel/power/port/offsheet must be dropped by scrub()");
+  assert.ok(res.notes.some(n => /5 objects/.test(n)), "scrub reports all 5 dropped objects");
+  console.log("PASS import-scrub non-string text rejection");
+}
+
 console.log("ALL importer/translator algorithmic parity tests passed.");

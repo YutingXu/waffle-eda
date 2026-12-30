@@ -434,6 +434,28 @@ function check(streams,real=false){
       assert.ok(Math.abs(r186.x-(p186.x+.254))<1e-6 && Math.abs(r186.y-(p186.y-.508))<1e-6);
       assert.equal(((r186.angle%360)+360)%360,90);
       assert.equal(r186.layer,'Bottom');
+
+      // P0-20: secCount("widestrings6") without WideStrings6/Header must treat empty string (size=2) as 0 payload bytes, matching R.wideStringRows.
+      const mkWs=(idx,str)=>{
+        const sz=(str.length+1)*2,b=Buffer.alloc(8+(str?sz:0));
+        b.writeUInt32LE(idx,0);b.writeUInt32LE(sz,4);
+        for(let i=0;i<str.length;i++)b.writeUInt16LE(str.charCodeAt(i),8+i*2);
+        return b;
+      };
+      const dmWs=new Map(dm186);
+      dmWs.set('widestrings6/data',Buffer.concat([mkWs(0,''),mkWs(1,''),mkWs(2,'U1')]));
+      dmWs.delete('widestrings6/header');
+      const dWs=read(dmWs);
+      const newDef={id:'def-ws',name:'WSFP',footprint:{name:'WSFP',pads:[{number:'1',x:0,y:0,w:1,h:1,shape:'rect',layer:'Top'}],shapes:[]}};
+      const newPart={id:'part-ws',kind:'part',def:'def-ws',ref:'R99',value:'10k',x:5,y:5,angle:0,layer:'Top',pinNets:{}};
+      const wsPlan=WafflePCBPatch.plan(dmWs,[],{beforeDoc:dWs,afterDoc:{...dWs,items:[...dWs.items,newPart]},additions:[newPart],afterDefs:new Map([[newDef.id,newDef]])});
+      const decodedWs=WaffleAltiumRecords.wideStrings(wsPlan.replacements.get('widestrings6/data'));
+      assert.ok(decodedWs,'WideStrings6/Data after adding footprint must remain valid without header');
+      assert.equal(decodedWs.get(0),'','existing empty WideStrings6 entry preserved at index 0');
+      assert.equal(decodedWs.get(1),'','existing empty WideStrings6 entry preserved at index 1');
+      assert.equal(decodedWs.get(2),'U1','existing non-empty WideStrings6 entry preserved at index 2');
+      assert.equal(decodedWs.get(3),'R99','added designator starts at index 3 without offset corruption');
+      assert.equal(decodedWs.get(4),'10k','added comment follows at index 4');
     }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};
