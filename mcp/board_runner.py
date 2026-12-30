@@ -441,15 +441,12 @@ MODULES = ModuleTable({
     "assembly-jobs": _app("packages/assemblies/assembly-jobs", "jobs", "waivers", "assembly-findings", "assembly", "format-2-closure", "format-2-models"),
     # What the worker with a copy of the open design can run: a release, and the engine calls of WaffleAPI.
     "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
-    # The agent's draft in the page's design worker (packages/ai-assistant/agent-draft.js): this dispatcher on a private copy,
-    # and what its tools need. (commands-headless and authoring are registered in commands.py and authoring.py.)
+    # The agent's draft in the page's design worker (packages/ai-assistant/agent-draft.js): this dispatcher on a private copy.
+    # What the tools of the list need besides is in agent_tool_list.py (engine_modules); bundle-worker.py puts both together.
     "agent-draft-tools": (HERE / "agent-draft-tools.js", ("model", "proposal", "copper", "draft-titles"), False),
     "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core"),
     "i18n-core": _app("shell/prefs-theme-i18n/i18n-core"),
-    "agent-draft": (None, ("core", "design-copy", "edit-selection", "sch-place", "designator-place", "pcb-edit", "pcb-text", "pcb-draw", "board-edit", "channels", "dynamic-symbol", "generic-definitions",
-                           "router", "autorouter", "fanout", "connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "via-fence", "rule-sets",
-                           "dfa", "drc", "polygon-pour", "pour-manager", "drc-waivers", "drc-fixes", "erc", "sch-author", "authoring", "commands-headless", "eco", "teardrops", "length", "si", "ipc2152",
-                           "canvas", "raster-canvas", "zip", "zipjs-deflate", "query", "agent-draft-tools"), False),
+    "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate", "agent-draft-tools"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),

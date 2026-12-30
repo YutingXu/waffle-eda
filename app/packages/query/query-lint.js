@@ -614,6 +614,8 @@ globalThis.WaffleQueryLint = (() => {
             }
           }
         }
+        if ((node.op === "=" || node.op === "!=") && typeof node.value === "string" && ["layer", "net"].includes(fKey.split(".")[0]))
+          checkEntity(fKey.split(".")[0], node.value, node.right?.span || node.span);
         if (node.field && !project && F?.describe) {
           if (decl && (decl.type === "unavailable" || decl.type === "invalid" || decl.type === "undeclared")) {
             const sug = suggestName(node.field, getAllFields());

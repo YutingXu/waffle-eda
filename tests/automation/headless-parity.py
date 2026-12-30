@@ -188,8 +188,9 @@ class Inventory(unittest.TestCase):
         missing = set()
         for bundle, files in table.items():
             for file in files:
-                for target in guarded.findall((app / file).read_text(encoding="utf-8")):
-                    need = (app / file).parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
+                source = (ROOT if file.startswith("mcp/") else app) / file  # (the agent's draft runs two files of the server)
+                for target in guarded.findall(source.read_text(encoding="utf-8")):
+                    need = source.parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
                     if need not in files and need not in worker.OMIT:
                         missing.add((file, need))
         # pcb-draw.js needs WafflePCBText only for a dimension's text strokes, which only resolved-geometry.js,

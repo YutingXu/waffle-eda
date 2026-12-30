@@ -1182,7 +1182,7 @@ globalThis.WaffleHeadless = (() => {
     const plan = engine === "v2"
       ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers, fanout: strategy.fanout ? undefined : false,
         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
-      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout, onProgress: S.tell,
+      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout, onProgress: S.tell, poursFollow: !!S.view,
         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
     const counts = applyPlan(doc, plan);
     touched();

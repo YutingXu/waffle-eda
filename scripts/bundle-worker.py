@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import resolve
-import authoring, commands  # noqa: E401,F401  (they register the modules of their tools, which the agent's draft runs too)
+from agent_tool_list import engine_modules
 
 # The headless runner supplies the dependency order for the same serializers and readers.
 # Each worker loads the journal itself, before the modules that read it.
@@ -109,7 +109,7 @@ def build():
         dependencies[root] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js", *dependencies.pop(jobs)]))
     # The agent's draft: the MCP server's own dispatcher and what its tools need.
     dependencies["agent-draft"] = [name for name in (path.relative_to(APP).as_posix() if APP in path.parents else "mcp/" + path.name
-                                                     for _, path in resolve(["agent-draft"])) if name not in OMIT]
+                                                     for _, path in resolve([*engine_modules(), "agent-draft"])) if name not in OMIT]
     # PDF pages are drawn by the page (print.js needs its fonts and images), or not at all in the release of a product.
     for root in ("design", "assembly-release"):
         dependencies[root].remove("packages/fab-outputs/print.js")

@@ -1769,7 +1769,7 @@ globalThis.WaffleAutorouter = (() => {
 
     const outline = outlineOf(doc, defs);
     if (!outline) notes.push("The board has no outline; routing is limited to the design extents.");
-    if (doc.items.some(i => i.kind === "polygon" && !i.shelved)) notes.push("Polygon pours are not obstacles for the router; repour polygons after routing.");
+    if (!options.poursFollow && doc.items.some(i => i.kind === "polygon" && !i.shelved)) notes.push("Polygon pours are not obstacles for the router; repour polygons after routing.");
     const bounds = boundsOf(doc, defs, outline);
     const directions = options.directions?.length === layers.length ? options.directions : defaultDirections(layers);
     const job = {

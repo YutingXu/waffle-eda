@@ -128,9 +128,27 @@ READS = {"find_objects": ("action", "saved_query_id", "context", "count_only", "
          "stress_check": ("node_voltages",)}
 CHANGES = {"move_parts": (), "set_values": ("include_locked", "split_wire"), "delete_objects": ("expect_count",), "route_connection": (),
            "autoroute_nets": ("strategy", "engine"), "place_part": ("link", "ref_at", "value_at"), "connect_pins": ("power_style",),
-           "update_board": ("rooms", "failed_only"), "pour_copper": (), "stitch_vias": ("expect_count", "stale_only")}
+           "update_board": ("rooms", "failed_only"), "pour_copper": (), "stitch_vias": ("expect_count", "stale_only", "repour")}
 # Inside set_values.changes: place and turn are move_parts, and the text places need the canvas.
 UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "refAt", "valueAt")
+
+# What the agent's tool does besides, on its draft (mcp/agent-draft-tools.js): its own words, and arguments that the server's lacks.
+POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
+DRAFT_ABOUT = {
+    "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text).",
+    "show_picture": ABOUT["show_picture"] + " part or net frames that part, or all of that net, and brings it out.",
+    "pour_copper": "Pour copper on a board, or change its polygon pours. action add makes a pour on the net and layer in settings, inside points or on the whole board. "
+        "With polygon_ids, settings changes those pours, and action shelves them, restores them or moves them in the pour order. "
+        "Your draft fills them again by itself. Lengths in mm.",
+}
+DRAFT_ARGUMENTS = {
+    "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
+    "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
+}
+MM = {"type": "number", "minimum": 0.01, "maximum": 1000}
+OBJECT_VALUES = {"object_id": S(256, "ID of a track, via, pour, text or net label (find_objects gives it).", minLength=1), "layer": S(64, "Top or Bottom for a part, any layer of the board for another object."),
+                 "net": S(256, "Net name."), "width": dict(MM, description="Width in mm."), "diameter": dict(MM, description="Diameter of a via in mm."), "drill": dict(MM, description="Hole of a via in mm."),
+                 "size": dict(MM, description="Height of a text in mm."), "text": S(4096, "The text."), "name": S(200, "Its name.")}
 
 # What an argument is for, where the server's table does not say it, or says it for a server.
 SAYS = {
@@ -140,7 +158,7 @@ SAYS = {
     "components": "Designators or IDs of parts.", "parameters": "Parameter values by name; null removes one.", "dnp": "true: not fitted.", "mirror": "true mirrors the part on its sheet.",
     "offset": "Rows to skip.", "limit": "Rows to answer with.", "rotation": "Degrees.", "width": "Width in mm.", "x": "mm", "y": "mm", "pad": "Pad number.", "unit": "Gate of the part, from 1.",
     "category": "Kind of part, such as resistor.", "prefix": "Start of the designator, such as R.", "refs": "Designators of the parts to check.", "failing_only": "true lists only what fails.",
-    "all_documents": "true deletes the part on every sheet and board.", "polygon_ids": "IDs of the pours. Default: all.", "fence_ids": "IDs of the fences.", "repour": "Fill the pours again (default true).",
+    "all_documents": "true deletes the part on every sheet and board.", "polygon_ids": "IDs of the pours (find_objects gives them).", "fence_ids": "IDs of the fences.",
     "name": "Its name.", "time_limit_ms": "How long the router may work, in ms.", "pins": "The pins.", "source": "What the fence follows: tracks, nets, a pour, a region or the outline.",
     "hidden_layers": "Layers to leave out.", "highlight": "IDs of objects to bring out.", "airwires": "Draw the open connections (default true).", "side": "Side to look from.",
     "remove_extras": "Remove footprints without a part on a sheet.", "remove_rooms": "Remove rooms whose channel is gone.", "dry_run": "true changes nothing.",
@@ -153,7 +171,7 @@ SAYS = {
     "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
     "setups": "One for each power net: its voltage in V, its source and its loads in A.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
     "resistor_margin": "Highest share of the rated power, in %.", "supply_margin": "How far a supply may be off, in %.", "worst_case": "Use the tolerance limits.",
-    "action": "What to do.", "kind": "What the fence follows.", "settings": "Settings of polygon_ids to change first. Lengths in mm, island_area in mm².", "changes": "One entry for each part, or for each query.",
+    "action": "What to do.", "kind": "What the fence follows.", "settings": "Settings of the pours. Lengths in mm, island_area in mm².", "changes": "One entry for each part, or for each query.",
     "show_ref": "Show the designator.", "show_value": "Show the value.", "designator_height": "Height of the designator on the board, in mm.", "stamp": "stamp from component_review.", "targetStamp": "The target's stamp from component_review.",
     "sources": "Where to look: the project library, the starter library, the built-in parts. Default: all.", "match": "What the part has.", "style": "How the net is drawn (default auto).",
     "pin": "Pin number or name.", "def": "ID or name of the library part.", "from": "First end: a pad {component, pad}, or a point {x, y, layer}.", "to": "Other end, as from.",
@@ -168,9 +186,9 @@ APP_ONLY = [
     ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
         "Call it first.", {}, []),
     ("inspect_net", "read", "Read one net of a board or sheet: its pins or pads, its tracks and vias with layer and width in mm, and what is not connected yet.",
-        {"net": S(256, "Net name, exactly as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: the one on screen.")}, ["net"]),
-    ("compare_draft", "read", "Compare your draft with the open design: your steps so far, the objects they add, change and delete, and the problems they solve and bring. "
-        "Call it before you hand over.", {}, []),
+        {"net": S(256, "Net name, exactly as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
+    ("compare_draft", "read", "Compare your draft with the open design: your steps so far, and the objects they add, change and delete. "
+        "Call it before you hand over. run_drc and run_erc say which problems they solve and bring.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
         {"step_id": S(64, "ID of the step, from the answer of the tool that made it.", minLength=1)}, []),
     ("spice_sim", "read", "Simulate the open schematic with SPICE: op (operating point), dc (sweep), ac (frequency response) or tran (time). Needs the SPICE extension.",
@@ -221,13 +239,14 @@ def _agent_schema(name, props, required, hidden):
         required, needs = ["query"], {}
     elif name == "set_values":
         change = props["changes"]["items"]
-        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={k: v for k, v in change["properties"].items() if k not in UNSET}))
-    elif name == "pour_copper":  # the list of pours is a read, and a lock is the user's
+        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES}))
+    elif name == "pour_copper":  # a lock is the user's, and the draft fills by itself
         settings = props["settings"]
         props["settings"] = dict(settings, properties={k: v for k, v in settings["properties"].items() if k != "locked"})
-        props["action"] = dict(props["action"], enum=[v for v in props["action"]["enum"] if v != "list"])
+        props["action"] = dict(props["action"], enum=["add", *(v for v in props["action"]["enum"] if v not in ("list", "repour", "repour_stale"))])
     elif name == "show_picture":
         props["width"] = {"type": "integer", "minimum": 200, "maximum": 2400, "description": "Width in pixels. Default 1200."}
+    props.update(DRAFT_ARGUMENTS.get(name, {}))
     if "document_id" in props:
         said = {"run_erc": " Lists only that sheet's findings; the whole project is still checked.", "show_picture": " Default: the first board."}
         default = "" if name in ("find_objects", "inspect_part", "delete_objects", "set_values") else " Default: the first board."
@@ -271,7 +290,7 @@ def agent_tools():
                 engine = None  # the page answers
             if engine and "where" in props:
                 engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *WHERE_MODULES)))
-            out.append(_row(name, mode, ABOUT[name], object_schema(props, [*required, *([needs] if needs else [])]), published, engine))
+            out.append(_row(name, mode, DRAFT_ABOUT.get(name, ABOUT[name]), object_schema(props, [*required, *([needs] if needs else [])]), published, engine))
     for name, mode, about, props, required in APP_ONLY:
         out.append(_row(name, mode, about, object_schema(props, required), published, None))
     return out

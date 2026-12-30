@@ -148,12 +148,12 @@
     modules(["altium-io"]);
     return WaffleIO.read(data.name, inputBytes(data.buffer));
   }
-  self.onmessage = ({data: {type, id, part, work, job, ...data}}) => {
+  self.onmessage = async ({data: {type, id, part, work, job, ...data}}) => {
     try {
       signed = data.signed; apply();
       if (type === "init") { if (part.assembly) takeAssembly(part); else take(part); self.postMessage({type: "more", id}); return; }
       const progress = value => self.postMessage({type: "progress", id, value});
-      answer(id, work === "translate" ? translate(job, progress) : work === "agent.draft" ? agentWork(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) :
+      answer(id, work === "translate" ? translate(job, progress) : work === "agent.draft" ? await agentWork(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) :
         work.startsWith("assembly.") ? assemblyWork(work, job, progress) : releaseWork(work, job, progress));
     } catch (error) {
       const code = error?.code;

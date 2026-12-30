@@ -10,11 +10,10 @@ for (const name of design) require(app + name);
 for (const name of ["parts", "project-session", "undo-store", "worker-pool", "proposal"]) require(appFile(name + ".js"));
 globalThis.WaffleDiagnostics = {performance: null};
 const page = threads.install({});
-for (const name of ["job-host", "import-worker-client", "translator-jobs", "design-session", "agent-draft"]) require(appFile(name + ".js"));
+for (const name of ["job-host", "import-worker-client", "translator-jobs", "design-session", "command-broker", "agent-tool-list", "agent-tools", "agent-draft"]) require(appFile(name + ".js"));
 
-const project = WaffleParts.example(), front = project.documents.find(d => d.kind === "pcb");
-let revision = 0;
-globalThis.WaffleNavHost = {project: () => project, projectEpoch: () => 1, revision: () => revision, authoredRevision: () => revision, folderProject: () => undefined, doc: () => front,
+let project = WaffleParts.example(), front = project.documents.find(d => d.kind === "pcb"), epoch = 1, revision = 0;
+globalThis.WaffleNavHost = {project: () => project, projectEpoch: () => epoch, revision: () => revision, authoredRevision: () => revision, folderProject: () => undefined, doc: () => front,
   edit(change) { change(); revision++; WaffleJournal.sync(project); }};
 globalThis.WaffleLazy = {need: async names => [].concat(names).map(n => globalThis[n]), loadedFiles: () => design};
 
@@ -26,6 +25,17 @@ require("../support/async-suite.cjs")(async () => {
   const png = Buffer.from(picture, "base64"), width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png.readUInt32BE(33);
   assert.equal(inflateSync(png.subarray(41, 41 + size)).length, (width * 4 + 1) * height);
   assert.equal(page.alive(), 0, "no worker is left");
+  // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
+  const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
+  project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;
+  const copper = JSON.stringify(front.pcbDrawing), draft = WaffleAgentDraft.open(), component = front.items.find(i => i.kind === "part" && !i.locked).id;
+  assert.ok(front.items.some(i => i.kind === "polygon" && !i.cutout));
+  try {
+    const {step, notes} = await draft.run("move_parts", {component, dx: 1});
+    assert.equal(step?.ops, 1, "the copper that was filled again is in no step");
+    assert.ok(notes?.some(n => /filled again for the first time/.test(n)), "and the agent is told: " + notes);
+    assert.equal(JSON.stringify(front.pcbDrawing), copper, "the open board keeps its own");
+  } finally { draft.close(); }
   assert.ok(MODULES.includes("mcp/agent-draft-tools.js"));
   console.log("agent draft: every tool, taking back, edits of the user, Stop and refusals");
-});
+}, {exit: true});   // the translator's worker waits for another file
