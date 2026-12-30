@@ -672,7 +672,6 @@ globalThis.WaffleAgentView = (() => {
   function header(d, {threads, more, onMode, onNew, onBack}) {
     const head = K.el("div", "agent-head", null, d), sub = K.el("div", "agent-head", null, d), end = K.el("div", "agent-head-end", null, d);
     const threadBtn = K.button("", {variant: "quiet", size: "sm", title: "Threads", doc: d}), threadName = K.el("span", "agent-thread-name", "New thread", d);
-    threadName.translate = false;
     threadBtn.classList.add("agent-thread-menu");
     threadBtn.append(threadName, K.icon("chevron", d));
     menu(threadBtn, threads, {heading: "Threads"});

@@ -1089,7 +1089,7 @@ globalThis.WaffleAskUI = (() => {
     ui.shares.textContent = b ? "" : "Shares " + contextLine() + (tools ? ", " + tools : "");
     ui.shares.title = b ? "" : ui.shares.textContent + (tools ? "." : ". " + agent + " reads the design over MCP.");
     const name = threadTitle(activeThread());
-    if (ui.threadName.textContent !== name) ui.threadName.textContent = name;
+    if (ui.threadName.textContent !== name) Object.assign(ui.threadName, {translate: name === "New thread", textContent: name}); // a name that people gave stays as it is
     ui.threadBtn.title = name === "New thread" ? "Threads" : name;
   }
 
