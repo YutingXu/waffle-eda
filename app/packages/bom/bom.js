@@ -46,9 +46,10 @@ globalThis.WaffleBOM = (() => {
     for (let i = 0; i < list.length;) {
       const m = split(list[i]);
       let j = i;
+      const base = m ? BigInt(m[2]) : 0n;
       while (m && j + 1 < list.length) {
         const n = split(list[j + 1]);
-        if (!n || n[1] !== m[1] || Number(n[2]) !== Number(m[2]) + j + 1 - i) break;
+        if (!n || n[1] !== m[1] || BigInt(n[2]) !== base + BigInt(j + 1 - i)) break;
         j++;
       }
       if (j - i + 1 >= Math.max(2, minRun)) { out.push(list[i] + "-" + list[j]); i = j + 1; }
@@ -62,13 +63,24 @@ globalThis.WaffleBOM = (() => {
   // Parameters shown through dedicated columns or used only for exclusion.
   const reserved = new Set(["COMMENT", "DESCRIPTION", "DESIGNATOR", "FOOTPRINT", "LIBREF", "LIB REF", "LIBREFERENCE"]);
   const powerName = /^(gnd[a-z0-9]*|[adp]gnd|earth|chassis|ground|v(cc|dd|ee|ss|bat|bus|in|out|ref)[a-z0-9_]*|v[+-]|[+-]?\d+(\.\d+)?v\d*|[+-]?\d+v\d+)$/i;
-  function virtualSymbol(item, def, hasFootprint) {
+  function graphicFootprint(item, def, mate) {
+    const fp = globalThis.Waffle?.resolveFootprint?.(def, item) || def?.footprint;
+    if (!fp || !Array.isArray(fp.pads)) return false;
+    if (fp.pads.some(p => p && p.kind !== "via" && !p.thermalVia)) return false;
+    if (def?.symbol?.pins?.length || mate?.def?.symbol?.pins?.length) return false;
+    return true;
+  }
+  function virtualSymbol(item, def, hasFootprint, mate) {
     if (item?.virtual === true || item?.power === true || def?.virtual === true || def?.power === true) return true;
-    if (/^#/.test(clean(item?.ref))) return true; // KiCad-style #PWR, #FLG
-    if (hasFootprint) return false;
+    const pairedMate = mate && samePart(item, mate.item) ? mate : null;
+    if (pairedMate && (pairedMate.item?.virtual === true || pairedMate.item?.power === true || pairedMate.def?.virtual === true || pairedMate.def?.power === true)) return true;
+    const ref = clean(item?.ref);
+    if (/^#/.test(ref) || /\*{2,}/.test(ref)) return true; // KiCad-style #PWR, #FLG, G***, REF**
+    const symPins = def?.symbol?.pins?.length ? def.symbol.pins : pairedMate?.def?.symbol?.pins;
+    if (symPins?.length && symPins.every(p => p.electrical === 7)) return true; // Altium power pins
+    if (hasFootprint) return graphicFootprint(item, def, mate);
     const pins = def?.symbol?.pins || [];
     if (!pins.length) return true; // graphic-only symbol
-    if (pins.every(p => p.electrical === 7)) return true; // Altium power pins
     if (/\b(power|virtual|graphic|logo|title|frame|flag)\b/i.test(clean(def?.category))) return true;
     return pins.length <= 1 && [def?.name, item?.value].some(n => powerName.test(clean(n)));
   }
@@ -229,7 +241,8 @@ globalThis.WaffleBOM = (() => {
     function classify(e) {
       const footprint = Boolean(e.footprint);
       if (notInBOM(e.item, e.def, e.params)) return "Not in BOM";
-      if (virtualSymbol(e.item, e.def, footprint || Boolean(e.mate))) return "Power or virtual symbol";
+      if (e.mate && samePart(e.item, e.mate.item) && notInBOM(e.mate.item, e.mate.def, e.mate.params)) return "Not in BOM";
+      if (virtualSymbol(e.item, e.def, footprint || Boolean(e.mate), e.mate)) return "Power or virtual symbol";
       if (notFitted(e.item)) return "Do not populate";
       // Expanded channels and reference-only matches can inherit parameters outside their link.
       if ((e.item.mcInstance || (e.mate && !samePart(e.item, e.mate.item))) &&
@@ -259,10 +272,13 @@ globalThis.WaffleBOM = (() => {
       const choices = PC ? PC.resolve(alternate ? null : e.item, alternate ? defs.get(alternate) : e.def, e.params) : [];
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
+      const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
       if (top) {
-        const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
         const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
         for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
+      } else if (choices.length > 0 && !varOverrides && choices.some(c => !c.derived)) {
+        // Explicit stored partChoices exist and every choice is marked do-not-use: suppress stale fallback MPN/supplier fields.
+        for (const f of SOURCING) e[f] = "";
       }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
@@ -292,7 +308,10 @@ globalThis.WaffleBOM = (() => {
         const sf = clean(globalThis.Waffle?.resolveFootprint?.(s.def, s.item)?.name || s.item?.footprintName || s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
         if (sf && !sameText(sf, b.footprint)) add("footprint", {...s, footprint: sf}, b);
       }
-      for (const [ref, b] of right) if (!left.has(ref)) add("board-only", null, b);
+      for (const [ref, b] of right) if (!left.has(ref)) {
+        const br = classify(b);
+        if (!br || br === "Do not populate") add("board-only", null, b);
+      }
       // An unchanged set of unique (ref, kind) keys already has the right order.
       // Use fresh rows for their values and sort normally when the keys change or tie.
       const ordered = reuseMismatchOrder(mismatches, options[previousMismatchOrder]);
@@ -863,7 +882,7 @@ globalThis.WaffleBOM = (() => {
     if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
     let s = String(value ?? "");
     // Keep spreadsheet applications from evaluating text as a formula.
-    if (guard && /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+    if (guard && /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s;
     return /[",\r\n]|^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function csv(r, options = {}) {

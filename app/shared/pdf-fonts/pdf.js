@@ -167,48 +167,86 @@ globalThis.WafflePDF = (() => {
   const {REC, NAMES, NARGS, radius} = globalThis.WafflePathRecord;
 
   // ------------------------------------------------------------ PDF writer
-  const N = v => String(Math.round(v * 100) / 100);
-  const C3 = v => String(Math.round(v * 1000) / 1000);
+  const N = v => Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "0";
+  const C3 = v => Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : "0";
   const latin1 = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
   const lit = s => "(" + s.replace(/[\\()]/g, "\\$&").replace(/[\x00-\x1f]/g, c => "\\" + c.charCodeAt(0).toString(8).padStart(3, "0")) + ")";
   const utf16 = s => { let h = "FEFF"; for (let i = 0; i < s.length; i++) h += s.charCodeAt(i).toString(16).padStart(4, "0"); return "<" + h + ">"; };
   function pathOps(d, out) {
+    let hasPoint = false;
     for (let i = 0; i < d.length;) {
       const k = d[i++];
-      if (k === 3) { out.push("h"); continue; }
+      if (k === 3) { if (hasPoint) out.push("h"); continue; }
       const n = k === 2 ? 6 : 2, a = [];
       // Keep the start and all three control/end points of a cubic to sub-micrometre
       // precision at 1:1. Rounding these to the text/line grid can exceed the arc tolerance.
-      const curve = k === 2 || d[i+n] === 2;
-      for (let j = 0; j < n; j++) { const v = d[i++]; a.push(curve ? String(Math.round(v * 1e6) / 1e6) : N(v)); }
-      out.push(a.join(" ") + (k === 0 ? " m" : k === 1 ? " l" : " c"));
+      const curve = k === 2 || d[i + n] === 2;
+      let ok = i + n <= d.length;
+      for (let j = 0; j < n; j++) {
+        const v = d[i++];
+        if (!Number.isFinite(v)) ok = false;
+        else a.push(curve ? String(Math.round(v * 1e6) / 1e6) : N(v));
+      }
+      if (!ok) continue;
+      const op = k === 0 ? " m" : k === 1 ? (hasPoint ? " l" : " m") : (hasPoint ? " c" : null);
+      if (!op) continue;
+      out.push(a.join(" ") + op);
+      hasPoint = true;
     }
+  }
+  function clipChain(c) {
+    const out = [];
+    for (; c; c = c.parent) out.push(c);
+    out.reverse();
+    return out;
   }
   function content(page, res) {
     const out = ["1 0 0 -1 0 " + N(page.h) + " cm", "q"];
-    let clip = null, st = {}, layer = null, span;
+    let clip = null, clipStack = [], stStack = [{}], st = stStack[0], layer = null, span;
     const set = (key, v, op) => { if (st[key] !== v) { st[key] = v; out.push(op); } };
     const alpha = a => { const g = "G" + Math.round(Math.min(1, a) * 100); res.gs.add(g); set("gs", g, "/" + g + " gs"); };
-    const chain = c => { if (!c) return; chain(c.parent); pathOps(c.d, out); out.push(c.eo ? "W* n" : "W n"); };
+    const popClips = to => {
+      while (clipStack.length > to) { out.push("Q"); clipStack.pop(); stStack.pop(); }
+      st = stStack[stStack.length - 1];
+    };
+    const syncClip = nextClip => {
+      if (nextClip === clip) return;
+      const target = clipChain(nextClip);
+      let common = 0;
+      while (common < clipStack.length && common < target.length && clipStack[common] === target[common]) common++;
+      popClips(common);
+      for (let i = common; i < target.length; i++) {
+        const c = target[i];
+        out.push("q");
+        pathOps(c.d, out);
+        out.push(c.eo ? "W* n" : "W n");
+        clipStack.push(c);
+        st = {...st};
+        stStack.push(st);
+      }
+      clip = nextClip;
+    };
     for (const op of page.list) {
       const next = op.layer || null, key = typeof next === "string" ? next : next?.id || null;
       if (key !== layer) {
         if (span) { out.push("EMC"); span = undefined; }
+        popClips(0);
         out.push("Q");
         if (layer) out.push("EMC");
         if (key) {
           if (!res.layers.has(key)) res.layers.set(key, {name:next.name || key, visible:next.visible !== false, resource:"L"+(res.layers.size+1)});
           out.push("/OC /" + res.layers.get(key).resource + " BDC");
         }
-        out.push("q"); clip = null; st = {}; layer = key;
+        out.push("q"); clip = null; clipStack = []; stStack = [{}]; st = stStack[0]; layer = key;
       }
-      if (span !== op.actualText) {
-        if (span) out.push("EMC");
-        span=op.actualText;
-        if (span) out.push("/Span << /ActualText "+utf16(span.text)+" >> BDC");
+      if (span !== op.actualText && span) { out.push("EMC"); span = undefined; }
+      syncClip(op.clip || null);
+      if (op.actualText && span !== op.actualText) {
+        span = op.actualText;
+        out.push("/Span << /ActualText " + utf16(span.text) + " >> BDC");
       }
-      if (op.clip !== clip) { out.push("Q", "q"); chain(op.clip); clip = op.clip; st = {}; }
       if (op.k === "i") {
+        if (!op.m?.every(Number.isFinite)) continue;
         res.img.has(op.img) || res.img.set(op.img, "I" + (res.img.size + 1));
         alpha(op.a); out.push("q " + op.m.map(N).join(" ") + " cm /" + res.img.get(op.img) + " Do Q"); continue;
       }
@@ -216,11 +254,13 @@ globalThis.WafflePDF = (() => {
       alpha(op.a);
       if (op.k === "math") {
         if (!mathHandler) throw Error("Math PDF renderer is not registered.");
+        if (op.m && !op.m.every(Number.isFinite)) continue;
         set("f", rgb, rgb + " rg");
         mathHandler.content(op,res,out,utf16);
         continue;
       }
       if (op.k === "t") {
+        if (!op.m?.every(Number.isFinite)) continue;
         const tm = op.m.map(v => String(Math.round(v * 1e4) / 1e4)).join(" ") + " Tm ";
         if (op.g) {
           // Embedded font: hex glyph IDs (Identity-H). Bold is fill plus a thin stroke of the same ink.
@@ -256,10 +296,12 @@ globalThis.WafflePDF = (() => {
         const dash = op.dash ? "[" + op.dash.map(N).join(" ") + "] " + N(op.off || 0) + " d" : "[] 0 d";
         set("d", dash, dash);
       }
+      const pathStart = out.length;
       pathOps(op.d, out);
-      out.push(op.fill ? op.eo ? "f*" : "f" : "S");
+      if (out.length > pathStart) out.push(op.fill ? op.eo ? "f*" : "f" : "S");
     }
     if (span) out.push("EMC");
+    popClips(0);
     out.push("Q");
     if (layer) out.push("EMC");
     return out.join("\n") + "\n";

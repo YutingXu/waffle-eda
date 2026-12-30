@@ -118,12 +118,15 @@ globalThis.WaffleDrawingViews = (() => {
         const pts = (sh.points || []).map(p => Ah.world(p, item));
         if (pts.length >= 2) body.push({pts, closed: !!(sh.closed || sh.fill)});
       }
+      const L = globalThis.WaffleResolvedLand, M = globalThis.WaffleMaskOpenings;
       for (const p of fp.pads || []) {
-        const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0)) continue;
-        const at = Ah.world([p.x, p.y], item), shapeName = F.padShape ? F.padShape(p.shape, w, h) || "rect" : "rect";
-        const local = F.padGeom && F.padOutline ? F.padOutline(F.padGeom(shapeName, w, h, 0)) : [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
-        pads.push(rotPts(local, at, (item.angle || 0) + (p.angle || 0)));
+        if (p.kind === "via" || p.thermalVia === true) continue;
+        const land = L?.geometry ? L.geometry(p, side) : null;
+        if (!land) continue;
+        const placed = M?.placedProfile ? M.placedProfile(land, item) : {...land, angle: (item.angle || 0) + (item.mirror === true ? -1 : 1) * (land.angle || 0)};
+        const at = L?.place ? L.place(land, item).at : Ah.world([land.x ?? p.x, land.y ?? p.y], item);
+        const local = F.padOutline ? F.padOutline(placed) : [[-placed.w / 2, -placed.h / 2], [placed.w / 2, -placed.h / 2], [placed.w / 2, placed.h / 2], [-placed.w / 2, placed.h / 2]];
+        if (local.length >= 3) pads.push(rotPts(local, at, placed.angle));
       }
       const pts = [...body.flatMap(b => b.pts), ...circles.flatMap(c => [[c.c[0] - c.r, c.c[1] - c.r], [c.c[0] + c.r, c.c[1] + c.r]])];
       const box = Ah.bounds(pts.length ? pts : pads.flat()) || [item.x - .5, item.y - .5, item.x + .5, item.y + .5];
@@ -188,20 +191,36 @@ globalThis.WaffleDrawingViews = (() => {
 
   // Partition before projection. All remaining normals face the eye, so
   // painters can draw the back half-space, the plane, then the front half.
-  // Use an explicit stack even for meshes with many successive tangent planes.
+  // Use an explicit stack even for meshes with many successive tangent planes,
+  // and bound splits so dense meshes fall back to depth sort instead of freezing.
+  const ISO_FACE_BUDGET = 12000;
+  const ISO_SPLIT_BUDGET = 12000;
+  function faceDepth(face) {
+    let s = 0;
+    for (const q of face.p) s += dot(q, ISO.d);
+    return s / face.p.length;
+  }
   function paintOrder(faces) {
     const stack = [faces], ordered = [];
+    let splits = 0;
     while (stack.length) {
       const group = stack.pop();
       if (!Array.isArray(group)) { ordered.push(group); continue; }
       if (group.length <= 1) { ordered.push(...group); continue; }
+      if (splits >= ISO_SPLIT_BUDGET) {
+        group.sort((a, b) => faceDepth(a) - faceDepth(b));
+        ordered.push(...group);
+        continue;
+      }
       const plane = splitPlane(group), back = [], same = [], front = [];
       for (const face of group) {
         switch (sides(face, plane)) {
           case 0: same.push(face); break;
           case BEHIND: back.push(face); break;
           case AHEAD: front.push(face); break;
-          default: splitFace(face, plane, back, front);
+          default:
+            splits++;
+            splitFace(face, plane, back, front);
         }
       }
       if (front.length) stack.push(front);
@@ -211,33 +230,84 @@ globalThis.WaffleDrawingViews = (() => {
     return ordered;
   }
 
+  const BOX_QUADS = [
+    [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+    [[0, 1, 0], [1, 1, 0], [1, 0, 0], [0, 0, 0]],
+    [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+    [[1, 1, 0], [0, 1, 0], [0, 1, 1], [1, 1, 1]],
+    [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]],
+    [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]]
+  ];
+  function pushIsoTri(faces, a, b, c, col) {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...n);
+    if (!(len > 1e-12)) return;
+    n = n.map(x => x / len);
+    if (dot(n, ISO.d) <= 1e-6) return;
+    const k = .38 + .62 * Math.max(0, dot(n, ISO.light));
+    faces.push({p: [a, b, c], n, h: dot(n, a),
+      c: "rgb(" + col.map(x => Math.round(Math.min(1, Math.max(0, x)) * k * 255)).join(",") + ")"});
+  }
+  function extractIsoFaces(mesh, boxComponents = false) {
+    const faces = [];
+    for (const part of mesh.parts) {
+      const M = part.matrix, P = part.positions, I = part.indices, col = part.color || [.5, .5, .5];
+      const map = (x, y, z) => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+      if (boxComponents && part.kind === "component" && I.length > 36 && P.length >= 9) {
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let i = 0; i < P.length; i += 3) {
+          const x = P[i], y = P[i + 1], z = P[i + 2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        const xs = [x0, x1], ys = [y0, y1], zs = [z0, z1];
+        for (const quad of BOX_QUADS) {
+          const pts = quad.map(([ix, iy, iz]) => map(xs[ix], ys[iy], zs[iz]));
+          pushIsoTri(faces, pts[0], pts[1], pts[2], col);
+          pushIsoTri(faces, pts[0], pts[2], pts[3], col);
+        }
+        continue;
+      }
+      const at = i => map(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      for (let t = 0; t + 2 < I.length; t += 3) pushIsoTri(faces, at(I[t]), at(I[t + 1]), at(I[t + 2]), col);
+    }
+    return faces;
+  }
+
   // The parts whose own STEP model is not what is drawn (step-export.js components), for the drawing's notes.
   const withoutModel = m => m.notes.filter(note => /: the 3D model /.test(note));
   function isometric(project, board, options = {}) {
     const S = globalThis.WaffleSTEP;
     if (!S?.model || !S?.mesh) return null;
-    const m = S.model(project, board, {copper: false, silk: false, holes: true, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
-    const mesh = S.mesh(m, {tolerance: .05}), faces = [];
-    for (const part of mesh.parts) {
-      const M = part.matrix, P = part.positions, I = part.indices, col = part.color || [.5, .5, .5];
-      const at = i => { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; return [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]]; };
-      for (let t = 0; t + 2 < I.length; t += 3) {
-        const a = at(I[t]), b = at(I[t + 1]), c = at(I[t + 2]);
-        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        const len = Math.hypot(...n);
-        if (!(len > 1e-12)) continue;
-        n = n.map(x => x / len);
-        if (dot(n, ISO.d) <= 1e-6) continue;
-        const k = .38 + .62 * Math.max(0, dot(n, ISO.light));
-        faces.push({p: [a, b, c], n, h: dot(n, a),
-          c: "rgb(" + col.map(x => Math.round(Math.min(1, Math.max(0, x)) * k * 255)).join(",") + ")"});
-      }
+    const varOpt = options.variant !== undefined ? {variant: options.variant} : {};
+    const items = board?.items || [];
+    const partCount = items.reduce((n, i) => n + (i?.kind === "part" ? 1 : 0), 0);
+    const viaCount = items.reduce((n, i) => n + (i?.kind === "via" ? 1 : 0), 0);
+    const dense = partCount > 60 || viaCount > 60;
+    const m = S.model(project, board, {copper: false, silk: false, holes: !dense, vias: !dense, deterministic: true, ...varOpt});
+    const notes = withoutModel(m);
+    const tol = partCount > 120 ? .4 : dense ? .2 : .05;
+    let mesh = S.mesh(m, {tolerance: tol}), simplified = false;
+    const rebuildSimple = () => {
+      if (simplified) return;
+      simplified = true;
+      const simple = S.model(project, board, {copper: false, silk: false, holes: false, vias: false, models: false, bodyEnvelopes: true, generated: true, deterministic: true, ...varOpt});
+      mesh = S.mesh(simple, {tolerance: .5});
+    };
+    let triTotal = mesh.parts.reduce((n, p) => n + Math.floor((p.indices?.length || 0) / 3), 0);
+    if (triTotal > ISO_FACE_BUDGET * 2) rebuildSimple();
+    let faces = extractIsoFaces(mesh, false);
+    if (faces.length > ISO_FACE_BUDGET) {
+      rebuildSimple();
+      faces = extractIsoFaces(mesh, false);
+      if (faces.length > ISO_FACE_BUDGET) faces = extractIsoFaces(mesh, true);
     }
     const tris = paintOrder(faces).map(({p, c}) => ({p: p.map(q => [dot(q, ISO.r), -dot(q, ISO.u)]), c}));
     let box = null;
     for (const t of tris) for (const p of t.p) box = box ? [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])] : [p[0], p[1], p[0], p[1]];
-    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length, notes: withoutModel(m)};
+    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length, notes};
   }
   // Component heights for section views (mm above the board surface), by part ID: generated bodies
   // from the 3D export carry their height; parts with a 3D model use its bounding box.
@@ -943,11 +1013,13 @@ globalThis.WaffleDrawingViews = (() => {
     const I = ctx.iso(view), s = view.scale > 0 ? view.scale : 1, b = box(view, ctx);
     if (!I) { text(c, env, "3D view needs the 3D export module.", view.x, view.y + 4, TEXT); return; }
     const M = p => [view.x + (p[0] - I.box[0]) * s, view.y + (p[1] - I.box[1]) * s];
-    c.lineJoin = "round"; c.lineWidth = lw(env, .04);
+    const seam = I.tris.length <= 2000;
+    if (seam) { c.lineJoin = "round"; c.lineWidth = lw(env, .04); }
     for (const t of I.tris) {
       const p = t.p.map(M);
-      c.fillStyle = t.c; c.strokeStyle = t.c;
-      poly(c, p, true); c.fill(); c.stroke();
+      c.fillStyle = t.c;
+      poly(c, p, true); c.fill();
+      if (seam) { c.strokeStyle = t.c; c.stroke(); }
     }
     caption(c, env, view, b, view.title || "ISOMETRIC VIEW (NOT TO SCALE)");
   }
