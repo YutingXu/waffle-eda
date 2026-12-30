@@ -191,6 +191,13 @@ def group_faults(runner, workflow):
             for name in dict.fromkeys(groups + run) if run.count(name) != (name in groups)]
 
 
+def shard_faults(workflow):
+    """The shard lists of ci.yml that are not 1/N to N/N: a part that no job runs."""
+    lists = [re.findall(r"[\w/]+", row) for row in re.findall(r"^ +shard: \[(.+)\]", workflow, re.M)]
+    return [f"ci.yml shard {', '.join(shards)}: expected 1/{len(shards)} to {len(shards)}/{len(shards)}" for shards in lists
+            if shards != [f"{k}/{len(shards)}" for k in range(1, len(shards) + 1)]] + ([] if lists else ["ci.yml has no shards"])
+
+
 def controls():
     files = {name: None for name in ("tests/a/one.py", "tests/a/two.cjs", "tests/support/helper.py", "tests/b/x-one.cjs",
                                      "tests/b/x-two.cjs", "tests/a/three.js", "scripts/run.sh")}
@@ -212,7 +219,10 @@ def controls():
                             ("  groups: one two-b three\n", 1)):
         if len(group_faults(runner, workflow)) != count:
             raise SystemExit(f"ci-suites control failed: {workflow!r} gave {group_faults(runner, workflow)}")
-    print("ci-suites controls: found named, loaded and joined paths and browser groups, ignored comments")
+    for workflow, count in (("  shard: ['1/2', '2/2']\n", 0), ("  shard: ['1/3', '2/3']\n", 1), ("  shard: ['1/2', '1/2']\n", 1), ("", 1)):
+        if len(shard_faults(workflow)) != count:
+            raise SystemExit(f"ci-suites control failed: {workflow!r} gave {shard_faults(workflow)}")
+    print("ci-suites controls: found named, loaded and joined paths, browser groups and shards, ignored comments")
 
 
 def main():
@@ -225,7 +235,8 @@ def main():
     seen, loaded = reached(root, files)
     found = list(suites(root, files, loaded))
     manual = lambda path: next((entry for entry in MANUAL if path == entry or entry.endswith("/") and path.startswith(entry)), None)
-    faults = group_faults(*((root / name).read_text(encoding="utf-8") for name in ("tests/integration-browser.cjs", ".github/workflows/ci.yml")))
+    runner, workflow = ((root / name).read_text(encoding="utf-8") for name in ("tests/integration-browser.cjs", ".github/workflows/ci.yml"))
+    faults = group_faults(runner, workflow) + shard_faults(workflow)
     for fault in faults:
         print(fault)
     failed = bool(faults)
