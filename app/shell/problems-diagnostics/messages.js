@@ -439,6 +439,8 @@ globalThis.WaffleMessages = (() => {
   // perf-ui: one icon per class, cloned per row.
   const ICONS = {};
   const iconFor = cls => (ICONS[cls] || (ICONS[cls] = icon(cls))).cloneNode(true);
+  // The mark of a finding's severity, for a list of findings elsewhere.
+  const mark = severity => { const grade = globalThis.WaffleFindings.SEVERITY[severity]; return iconFor(CLASSES.find(c => CLASS[c] === grade)); };
   function button(text, fn, cls, title) {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;}
   // What stands above the problems: checks that have not looked at everything, with the button that runs them.
   function buildNotice() {
@@ -1245,7 +1247,7 @@ globalThis.WaffleMessages = (() => {
     panel.hidden = true;
   }
   const isOpen = () => !!panel && !panel.hidden;
-  return {CLASSES, LABEL, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
+  return {CLASSES, LABEL, mark, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
     problems:() => problemRows(), detail:() => state.detail,
     // The rows the list shows, in order: a painted row's data-no numbers this view (Problems or Log).
     shownRows:() => ui?.rows || [], repaint:() => paintRows(true),

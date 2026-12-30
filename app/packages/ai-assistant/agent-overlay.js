@@ -176,11 +176,11 @@ globalThis.WaffleAgentOverlay = (() => {
   let host = null, offRenderer = null, offDoc = null, offLeft = null;
   let halo = null, haloGuard = null;
   let preview = null, previewGuard = null, pointed = null;
-  let previewBarEl = null, previewBarProposal = null, previewBarTitleEl = null, previewBarApplyEl = null;
+  let previewBarEl = null, previewBarProposal = null, previewBarTitleEl = null, previewBarTextEl = null, previewBarApplyEl = null;
 
   function removePreviewBar() {
     if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
-    previewBarProposal = null; previewBarTitleEl = null; previewBarApplyEl = null;
+    previewBarProposal = null; previewBarTitleEl = null; previewBarTextEl = null; previewBarApplyEl = null;
   }
 
   function previewTargetsDoc(doc) {
@@ -201,6 +201,7 @@ globalThis.WaffleAgentOverlay = (() => {
     // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
     if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
       if (previewBarTitleEl) previewBarTitleEl.textContent = title;
+      if (previewBarTextEl) previewBarTextEl.textContent = preview.bar.summary || "";
       if (previewBarApplyEl) previewBarApplyEl.textContent = applyLabel;
       return;
     }
@@ -213,6 +214,7 @@ globalThis.WaffleAgentOverlay = (() => {
       fn?.();
     };
     const actions = [];
+    if (typeof preview.bar.onReview === "function") actions.push(K.button("Review…", {variant: "quiet", size: "sm", doc: d, run: guardRun(() => preview?.bar?.onReview?.())}));
     if (typeof preview.bar.onApply === "function") {
       previewBarApplyEl = K.button(applyLabel, {size: "sm", doc: d, run: guardRun(() => preview?.bar?.onApply?.())});
       actions.push(previewBarApplyEl);
@@ -222,7 +224,8 @@ globalThis.WaffleAgentOverlay = (() => {
       clearProposalPreview();
       dismiss?.();
     }}));
-    const notice = K.notice({floating: true, title, text: preview.bar.summary || "", actions, doc: d});
+    previewBarTextEl = K.el("span", null, preview.bar.summary || "", d);
+    const notice = K.notice({floating: true, title, text: previewBarTextEl, actions, doc: d});
     notice.classList.add("agent-preview-bar");
     container.append(notice);
     previewBarEl = notice;
@@ -343,127 +346,233 @@ globalThis.WaffleAgentOverlay = (() => {
     }
   }
 
-  // What a tag must not cover: the parts, their names and what is written on the drawing. World boxes, kept until an edit.
-  const labelBox = (doc, item) => doc.kind === "pcb" ? G.WafflePCBText?.hitBox(item) : WaffleSchAppearance.labelBox(item, doc);
-  let written = null;
-  function writtenBoxes(doc, defs) {
+  // ------------------------------------------------------------------ what is on the drawing
+  // Read once and kept until an edit: the writing that a mark goes round, what a tag should not cover, and each net that was
+  // marked. A drag moves things without an edit, so nothing is kept over one.
+  let read = null;
+  function drawingOf(doc, defs) {
     const revision = host?.revision?.();
-    if (written && written.doc === doc && written.revision === revision) return written.boxes;
-    const boxes = [];
+    if (read && read.doc === doc && read.revision === revision && !host?.drag?.()?.before) return read;
+    const d = {doc, revision, boxes: [], texts: [], names: [], lines: [], nets: new Map(), spots: new Map()}, pcb = doc.kind === "pcb";
+    const T = G.WafflePCBText, shown = item => T?.hasDynamicText(item) ? T.projectItem(item, host?.project?.(), null, doc) : item;
+    const text = (item, box) => { if (box) { d.boxes.push([...box, 3]); d.texts.push({item, box}); } };
+    const name = (p, part, at) => {
+      const L = G.WaffleResolvedLand, g = L?.geometry(p), hole = p.drill > 0, words = part ? String(p.number ?? "") : "", net = String(L?.padNet(p, part) || "");
+      if (g && !g.holeOnly && (words || net && (!hole || !part))) d.names.push({at, w: g.w, h: g.h, min: g.min, turn: L.place(g, part).angle, text: words || net, pair: !!words && !!net && !hole});
+    };
     for (const item of doc.items || []) {
-      if (Array.isArray(item.points)) continue;
-      const box = (item.kind === "label" || item.kind === "netlabel") && labelBox(doc, item) || itemBox(doc, defs, item);
-      if (box) boxes.push(box);
+      if (Array.isArray(item.points)) {
+        const pts = isRun(item) ? item.points.filter(finitePt) : [];
+        pts.slice(1).forEach((q, i) => d.lines.push([pts[i][0], pts[i][1], q[0], q[1], Number(item.width) || 0]));
+        continue;
+      }
+      if (item.kind === "label" || item.kind === "netlabel") { const label = pcb ? shown(item) : item; text(label, (pcb ? T?.hitBox(label) : WaffleSchAppearance.labelBox(item, doc)) || itemBox(doc, defs, item)); continue; }
+      const box = itemBox(doc, defs, item);
+      if (box) d.boxes.push(item.kind === "part" && !pcb ? [box[0], box[1] - 3, box[2], box[3] + 3, 1] : [...box, item.kind === "part" ? 1 : 2]);
+      if (!pcb) continue;
+      if (item.kind === "via" || item.kind === "pad") name(item, null, [item.x, item.y]);
       if (item.kind !== "part") continue;
       const def = defs?.get?.(item.def);
-      if (doc.kind === "pcb") for (const {text: t} of WafflePCBAppearance.partText(doc, item, def)) {
-        if (!t?.text || !Number.isFinite(t.x)) continue;
-        const w = t.text.length * (t.size || 1) * .7, center = /center/.test(t.justify || "");
-        boxes.push([t.x - (center ? w / 2 : 0), t.y - (t.size || 1), t.x + (center ? w / 2 : w), t.y]);
-      } else if (box) boxes.push([box[0], box[1] - 3, box[2], box[3] + 3]);
+      for (const {text: t} of G.WafflePCBAppearance.partText(doc, item, def)) if (t?.text) text(shown(t), T?.hitBox(shown(t)));
+      for (const pad of G.Waffle?.pins(item, def, "pcb") || []) name(pad, item, pad.at);
     }
-    written = {doc, revision, boxes};
-    return boxes;
+    return read = d;
   }
-  /** Draws a tag beside one of the boxes: at its right, left, under or over it, where it covers the least. */
-  function placeTag(ctx, boxes, text, px, env, tokens, blocked) {
-    const list = boxes.filter(b => b?.every?.(Number.isFinite));
-    if (!text || !list.length) return;
-    if (!onScreen(env) || typeof ctx.setTransform !== "function") { drawTag(ctx, list[0][2] + 6 * px, (list[0][1] + list[0][3]) / 2 + 13 * px, text, px, env, tokens); return; }
-    ctx.save();
-    try {
-      ctx.setTransform(dprOf(env), 0, 0, dprOf(env), 0, 0);
-      ctx.font = tagFont(tokens);
-      const w = Math.ceil(ctx.measureText(text).width) + 14, wide = (ctx.canvas?.width || Infinity) / dprOf(env), high = (ctx.canvas?.height || Infinity) / dprOf(env);
-      let best = null;
-      list.forEach((b, n) => {
-        const a = env.worldToScreen([b[0], b[1]]), c = env.worldToScreen([b[2], b[3]]);
-        if (!finitePt(a) || !finitePt(c)) return;
-        const x0 = Math.min(a[0], c[0]), x1 = Math.max(a[0], c[0]), y0 = Math.min(a[1], c[1]), y1 = Math.max(a[1], c[1]), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-        for (const [far, gap] of [8, 20].entries()) [[x1 + gap, my - TAG_H / 2], [x0 - gap - w, my - TAG_H / 2], [mx - w / 2, y1 + gap], [mx - w / 2, y0 - gap - TAG_H]].forEach(([x, y], side) => {
-          let cost = side + n / 4 + far * 4;
-          if (x < 4 || y < 4 || x + w > wide - 4 || y + TAG_H > high - 4) cost += 1e6;
-          for (const o of blocked) cost += Math.max(0, Math.min(x + w + 3, o[2]) - Math.max(x - 3, o[0])) * Math.max(0, Math.min(y + TAG_H + 3, o[3]) - Math.max(y - 3, o[1]));
-          if (!best || cost < best.cost) best = {x: Math.round(x), y: Math.round(y), cost};
-        });
-      });
-      if (!best || best.cost >= 1e6) return;
-      blocked.push([best.x, best.y, best.x + w, best.y + TAG_H]);
-      ctx.translate(best.x, best.y);
-      tagFace(ctx, text, w, tokens);
-    } finally {
-      ctx.restore();
-    }
-  }
-  const screenBoxes = (env, boxes) => !onScreen(env) ? [] : boxes.map(b => {
-    const a = env.worldToScreen([b[0], b[1]]), c = env.worldToScreen([b[2], b[3]]);
-    return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])];
-  });
 
-  // A line on the outline of an object, which itself stays in sight. A track, a wire or a pour is followed; a part has its box.
-  function drawRing(ctx, item, doc, defs, px, tokens, {alpha = 1, tint = .2} = {}) {
-    const line = tokens.hc ? 2.5 : 1.5;
-    if (drawCopper(ctx, null, item, px, tokens.mark, {alpha, line, tint})) return;
-    if (item.points || item.kind === "via") { drawShape(ctx, item, doc, defs, px, tokens.mark, {alpha, fillAlpha: .12, lineW: line}); return; }
-    const box = itemBox(doc, defs, item);
-    if (!box) return;
-    ctx.save();
-    try {
-      ctx.strokeStyle = tokens.mark; ctx.globalAlpha = alpha; ctx.lineWidth = line * px;
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 2 * px); else ctx.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
-      ctx.stroke();
-    } finally { ctx.restore(); }
+  // ------------------------------------------------------------------ marks along copper
+  const isRun = item => (item?.kind === "track" || item?.kind === "wire") && Array.isArray(item.points);
+  const netOf = item => String(item.net || G.Waffle?.netTagName?.(item) || "").toLowerCase();
+  /** What a mark follows, as one path for each width of its tracks or wires and one for its vias and pads: `list` holds
+   *  {item, before} (before: the same track with its old width) and {item, part} (a pad). */
+  function shapeOf(list) {
+    const runs = new Map(), sides = [];
+    let lands = null;
+    for (const {item, before, part} of list) {
+      if (isRun(item)) {
+        const pts = item.points.filter(finitePt), width = Number(item.width) || 0, old = before ? Number(before.width) || 0 : null, key = width + "/" + old;
+        if (pts.length < 2) continue;
+        if (!runs.has(key)) runs.set(key, {width, old, path: new G.Path2D()});
+        const {path} = runs.get(key);
+        pts.forEach((q, i) => { if (i) { path.lineTo(q[0], q[1]); sides.push([pts[i - 1], q, Math.max(width, old || 0) / 2]); } else path.moveTo(q[0], q[1]); });
+        continue;
+      }
+      const L = G.WaffleResolvedLand, g = L.geometry(item);
+      if (!g || g.holeOnly) continue;
+      const {at, angle, mirror} = L.place(g, part), frame = {x: at[0], y: at[1], angle, mirror}, ring = G.WaffleLandContours.outline(g).map(q => G.Waffle.world(q, frame));
+      // One way round for all, so that a via in a pad does not cut it.
+      if (ring.reduce((sum, q, i) => sum + q[0] * ring.at(i - 1)[1] - q[1] * ring.at(i - 1)[0], 0) < 0) ring.reverse();
+      lands ??= new G.Path2D();
+      ring.forEach((q, i) => i ? lands.lineTo(q[0], q[1]) : lands.moveTo(q[0], q[1]));
+      lands.closePath();
+    }
+    sides.sort((a, b) => Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1]) - Math.hypot(a[1][0] - a[0][0], a[1][1] - a[0][1]));
+    return {runs: [...runs.values()], lands, sides: sides.slice(0, 64), empty: !runs.size && !lands};
   }
-  // A track as a line round its copper, with a tint on what it gains over `before` (all of it where there is no before), or
-  // on what it loses. Drawn on a layer of its own, since a canvas cuts a stroke out only there. False where it is no track.
+  /** The tracks, vias and pads of a net, or its wires. */
+  function netShape(doc, defs, net) {
+    const {nets} = drawingOf(doc, defs), key = net.trim().toLowerCase();
+    if (!nets.has(key)) {
+      const list = [];
+      for (const item of doc.items || []) {
+        if ((isRun(item) || doc.kind === "pcb" && (item.kind === "via" || item.kind === "pad")) && netOf(item) === key) list.push({item});
+        else if (item.kind === "part" && doc.kind === "pcb") for (const pad of G.Waffle.pins(item, defs?.get?.(item.def), "pcb"))
+          if (String(G.WaffleResolvedLand.padNet(pad, item) || "").toLowerCase() === key) list.push({item: pad, part: item});
+      }
+      nets.set(key, shapeOf(list));
+    }
+    return nets.get(key);
+  }
+  const canRing = ctx => !!ctx.canvas?.width && typeof ctx.getTransform === "function";
+  // A line round copper, which itself stays as it is, with a tint only on what a track gains or loses in width. The whole
+  // shape is one pass on a layer of its own, since a canvas cuts a stroke out only there: the cost does not grow with the
+  // number of tracks. The writing on the drawing is cut out too, so the line runs behind it.
   let layer = null;
-  function drawCopper(ctx, before, after, px, color, {alpha = 1, line = 1.5, tint = .45} = {}) {
-    const pts = after?.kind === "track" || after?.kind === "wire" ? (after.points || []).filter(finitePt) : [], target = ctx.canvas;
-    if (pts.length < 2 || !target?.width || typeof ctx.getTransform !== "function") return false;
+  function ring(ctx, shape, doc, defs, env, px, color, {alpha = 1, line = 1.5, over = []} = {}) {
+    const target = ctx.canvas;
     if (!layer) layer = target.ownerDocument?.createElement("canvas");
     const g = layer?.getContext("2d");
-    if (!g) return false;
+    if (!g || shape.empty) return;
     if (layer.width !== target.width || layer.height !== target.height) { layer.width = target.width; layer.height = target.height; }
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     g.clearRect(0, 0, layer.width, layer.height);
     g.setTransform(ctx.getTransform());
-    g.lineCap = g.lineJoin = "round"; g.strokeStyle = color;
-    const stroke = (width, mode, a) => {
-      g.globalCompositeOperation = mode; g.globalAlpha = a; g.lineWidth = width;
-      g.beginPath();
-      pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
-      g.stroke();
-    };
-    const now = Math.max(Number(after.width) || 0, px), old = before ? Math.max(Number(before.width) || 0, px) : 0, wide = Math.max(now, old);
-    stroke(wide + 2 * line * px, "source-over", 1);
-    stroke(wide, "destination-out", 1);
-    stroke(wide, "source-over", tint);
-    if (before) stroke(Math.min(now, old), "destination-out", 1);
+    g.lineCap = g.lineJoin = "round"; g.strokeStyle = g.fillStyle = color;
+    const wide = r => Math.max(r.width, r.old ?? 0, px);
+    const runs = (mode, a, width, list = shape.runs) => { g.globalCompositeOperation = mode; g.globalAlpha = a; for (const r of list) { g.lineWidth = width(r); g.stroke(r.path); } };
+    runs("source-over", 1, r => wide(r) + 2 * line * px);
+    if (shape.lands) { g.lineWidth = 2 * line * px; g.stroke(shape.lands); }
+    runs("destination-out", 1, wide);
+    if (shape.lands) g.fill(shape.lands);
+    const changed = shape.runs.filter(r => r.old != null);
+    runs("source-over", .45, wide, changed);
+    runs("destination-out", 1, r => Math.max(Math.min(r.width, r.old), px), changed);
+    for (const lands of over) g.fill(lands);
+    if (doc.kind === "pcb") cutWriting(g, drawingOf(doc, defs), env, px);
     ctx.save();
     try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); } finally { ctx.restore(); }
-    return true;
   }
-  const netOf = item => String(item.net || G.Waffle?.netTagName?.(item) || "").toLowerCase();
-  const runsOf = (doc, net) => doc.items.filter(i => (i.kind === "track" || i.kind === "wire") && netOf(i) === net.trim().toLowerCase());
+  // Pad numbers and net names stand in a box of their size (canvas.js, padText); text is cut out by its own letters.
+  function cutWriting(g, {names, texts}, env, px) {
+    const scale = 1 / px, view = env?.worldViewport?.(), hidden = env?.options?.hidden, seen = (x0, y0, x1, y1) => !view || x1 > view[0] && x0 < view[2] && y1 > view[1] && y0 < view[3];
+    g.globalCompositeOperation = "destination-out"; g.globalAlpha = 1;
+    g.beginPath();
+    for (const n of names) {
+      if (n.min * scale <= 15 || !seen(n.at[0] - n.w, n.at[1] - n.w, n.at[0] + n.w, n.at[1] + n.w)) continue;
+      const turned = Math.abs(Math.round(n.turn / 90)) % 2 === 1, w = turned ? n.h : n.w, h = turned ? n.w : n.h;
+      const size = Math.min(h * .45, w * .85 / (.62 * n.text.length + .3)), half = n.pair ? w * .43 : (.31 * n.text.length + .1) * size, up = n.pair ? h * .34 : size * .5;
+      g.rect(n.at[0] - half, n.at[1] - up, 2 * half, 2 * up);
+    }
+    g.fill();
+    // The board's lettering loads with its first text.
+    for (const {item, box} of texts) if ((item.size || 1) * scale >= 6 && seen(...box) && !hidden?.has(item.layer)) G.WafflePCBText?.draw(g, item, scale, "#000", {lod: 0});
+  }
 
-  function paintPointed(ctx, doc, defs, px, tokens) {
+  // Marks objects that stay in their place: copper is followed, a part has a line on its box.
+  function markItems(ctx, list, doc, defs, env, px, tokens, {alpha = 1} = {}) {
+    const line = tokens.hc ? 2.5 : 1.5, along = canRing(ctx) ? list.filter(({item}) => isRun(item) || item.kind === "via") : [];
+    // A track ends in the middle of its pad, and the line round it at the edge of the pad.
+    const nets = doc.kind === "pcb" ? [...new Set(along.map(({item}) => netOf(item)))].filter(Boolean) : [];
+    if (along.length) ring(ctx, shapeOf(along), doc, defs, env, px, tokens.mark, {alpha, line, over: nets.map(net => netShape(doc, defs, net).lands).filter(Boolean)});
+    for (const {item} of list) {
+      if (along.some(a => a.item === item)) continue;
+      if (item.points || item.kind === "via") { drawShape(ctx, item, doc, defs, px, tokens.mark, {alpha, fillAlpha: .12, lineW: line}); continue; }
+      const box = itemBox(doc, defs, item);
+      if (!box) continue;
+      ctx.save();
+      try {
+        ctx.strokeStyle = tokens.mark; ctx.globalAlpha = alpha; ctx.lineWidth = line * px;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 2 * px); else ctx.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+        ctx.stroke();
+      } finally { ctx.restore(); }
+    }
+  }
+
+  // ------------------------------------------------------------------ tags beside what they speak of
+  // Where a stem can leave an object: [point, the way out], in world units. The middle of a side of its box, or the middle
+  // and the quarters of a track.
+  const boxSpots = b => { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; return [[[b[2], y], [1, 0]], [[b[0], y], [-1, 0]], [[x, b[3]], [0, 1]], [[x, b[1]], [0, -1]]]; };
+  const sideSpots = ([a, b, half]) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, n = [-dy / len, dx / len];
+    return [.5, .25, .75].flatMap(t => [1, -1].map(k => [[a[0] + dx * t + k * n[0] * half, a[1] + dy * t + k * n[1] * half], [k * n[0], k * n[1]]]));
+  };
+  // The length of the line a-b inside a box.
+  function inside(x0, y0, x1, y1, [l, t, r, b]) {
+    let from = 0, to = 1;
+    const dx = x1 - x0, dy = y1 - y0;
+    for (const [d, lo, hi] of [[dx, l - x0, r - x0], [dy, t - y0, b - y0]]) {
+      if (Math.abs(d) < 1e-9) { if (lo > 0 || hi < 0) return 0; continue; }
+      from = Math.max(from, Math.min(lo / d, hi / d)); to = Math.min(to, Math.max(lo / d, hi / d));
+    }
+    return to > from ? (to - from) * Math.hypot(dx, dy) : 0;
+  }
+  /** Draws a tag on a short stem from one of the spots, where it covers the least. Where every place near the object is
+   *  taken, there is none: the line round the object and the panel still tell it. */
+  function placeTag(ctx, spots, text, px, env, tokens, doc, defs, tags) {
+    if (!text || !spots.length) return;
+    if (!onScreen(env) || typeof ctx.setTransform !== "function") { drawTag(ctx, spots[0][0][0], spots[0][0][1], text, px, env, tokens); return; }
+    ctx.save();
+    try {
+      ctx.setTransform(dprOf(env), 0, 0, dprOf(env), 0, 0);
+      ctx.font = tagFont(tokens);
+      const d = drawingOf(doc, defs), w = Math.ceil(ctx.measureText(text).width) + 14, wide = (ctx.canvas?.width || Infinity) / dprOf(env), high = (ctx.canvas?.height || Infinity) / dprOf(env);
+      // The box of a tag at the end of a stem, or nothing where it leaves the view.
+      const at = ([p, way], stem, slide) => {
+        const s = env.worldToScreen(p), e = env.worldToScreen([p[0] + way[0], p[1] + way[1]]);
+        if (!finitePt(s) || !finitePt(e)) return null;
+        const len = Math.hypot(e[0] - s[0], e[1] - s[1]) || 1, n = [(e[0] - s[0]) / len, (e[1] - s[1]) / len], put = (v, size) => v > .4 ? 0 : v < -.4 ? -size : -size * slide;
+        const x = Math.round(s[0] + n[0] * stem + put(n[0], w)), y = Math.round(s[1] + n[1] * stem + put(n[1], TAG_H));
+        return x < 4 || y < 4 || x + w > wide - 4 || y + TAG_H > high - 4 ? null : {s, box: [x, y, x + w, y + TAG_H]};
+      };
+      const key = [text, px, spots[0][0], spots.length].join("|"), last = d.spots.get(key);
+      let place = last && at(...last);
+      if (place && tags.some(o => inside(place.box[0], place.box[1] + TAG_H / 2, place.box[2], place.box[1] + TAG_H / 2, o))) place = null;
+      if (!place) {
+        const tries = spots.flatMap(spot => [10, 22].flatMap(stem => [.5, .15, .85].map(slide => ({spot, stem, slide, ...at(spot, stem, slide)})))).filter(t => t.box);
+        const reach = tries.reduce((all, t) => unionBox(all, t.box), null) || [0, 0, 0, 0], near = (a, b) => Math.max(a[0], b[0]) > reach[0] && Math.min(a[0], b[0]) < reach[2] && Math.max(a[1], b[1]) > reach[1] && Math.min(a[1], b[1]) < reach[3];
+        const boxes = tags.map(o => [...o, 8]), lines = [];
+        for (const b of d.boxes) { const a = env.worldToScreen([b[0], b[1]]), c = env.worldToScreen([b[2], b[3]]); if (near(a, c)) boxes.push([Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1]), b[4]]); }
+        for (const l of d.lines) { const a = env.worldToScreen([l[0], l[1]]), c = env.worldToScreen([l[2], l[3]]); if (near(a, c)) lines.push([a[0], a[1], c[0], c[1], Math.max(l[4] / px, 2)]); }
+        let least = .5 * w * TAG_H;
+        tries.forEach((t, i) => {
+          const [l, top, r, b] = t.box;
+          let cost = i * 2;
+          for (const o of boxes) cost += o[4] * Math.max(0, Math.min(r + 3, o[2]) - Math.max(l - 3, o[0])) * Math.max(0, Math.min(b + 3, o[3]) - Math.max(top - 3, o[1]));
+          for (const o of lines) if (cost < least) cost += inside(o[0], o[1], o[2], o[3], [l - 3, top - 3, r + 3, b + 3]) * o[4];
+          if (cost < least) { least = cost; place = t; }
+        });
+        if (!place) return;
+        d.spots.set(key, [place.spot, place.stem, place.slide]);
+      }
+      const {s, box: [x, y, r, b]} = place;
+      tags.push(place.box);
+      ctx.strokeStyle = tokens.mark; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(Math.min(r - 8, Math.max(x + 8, s[0])), Math.min(b - 8, Math.max(y + 8, s[1]))); ctx.stroke();
+      ctx.translate(x, y);
+      tagFace(ctx, text, w, tokens);
+    } finally {
+      ctx.restore();
+    }
+  }
+  const spotsOf = (sides, boxes) => sides.length ? sides.slice(0, 6).flatMap(sideSpots) : boxes.slice(0, 6).filter(b => b?.every?.(Number.isFinite)).flatMap(boxSpots);
+
+  function paintPointed(ctx, doc, defs, px, env, tokens) {
     if (!pointed || pointed.docId && pointed.docId !== doc.id) return;
-    if (pointed.net) { for (const item of runsOf(doc, pointed.net)) drawRing(ctx, item, doc, defs, px, tokens); return; }
-    const ids = new Set(pointed.itemIds), hits = ids.size ? doc.items.filter(i => ids.has(i.id)) : [];
-    for (const item of hits) drawRing(ctx, item, doc, defs, px, tokens);
-    if (!hits.length && pointed.bounds) drawRing(ctx, {kind: "box", x: (pointed.bounds[0] + pointed.bounds[2]) / 2, y: (pointed.bounds[1] + pointed.bounds[3]) / 2, w: pointed.bounds[2] - pointed.bounds[0], h: pointed.bounds[3] - pointed.bounds[1]}, doc, defs, px, tokens);
+    if (pointed.net) { if (canRing(ctx)) ring(ctx, netShape(doc, defs, pointed.net), doc, defs, env, px, tokens.mark, {line: tokens.hc ? 2.5 : 1.5}); return; }
+    const ids = new Set(pointed.itemIds), hits = ids.size ? doc.items.filter(i => ids.has(i.id)) : [], b = pointed.bounds;
+    if (!hits.length && b) hits.push({kind: "box", x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, w: b[2] - b[0], h: b[3] - b[1]});
+    markItems(ctx, hits.map(item => ({item})), doc, defs, env, px, tokens);
   }
 
   function paintHalo(ctx, doc, defs, px, env, tokens) {
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; return; }
     if (!halo || (halo.docId && halo.docId !== doc.id)) return;
     // A net is its copper or its wires, not the box round them.
-    const runs = halo.net ? runsOf(doc, halo.net) : [];
-    if (runs.length) {
-      for (const item of runs) drawRing(ctx, item, doc, defs, px, tokens);
-      placeTag(ctx, runs.map(i => itemBox(doc, defs, i)), halo.label, px, env, tokens, screenBoxes(env, writtenBoxes(doc, defs)));
+    const shape = halo.net && canRing(ctx) ? netShape(doc, defs, halo.net) : null;
+    if (shape && !shape.empty) {
+      ring(ctx, shape, doc, defs, env, px, tokens.mark, {line: tokens.hc ? 2.5 : 1.5});
+      placeTag(ctx, spotsOf(shape.sides, []), halo.label, px, env, tokens, doc, defs, []);
       return;
     }
     const box = resolveTargetBounds(doc, defs, halo);
@@ -511,23 +620,22 @@ globalThis.WaffleAgentOverlay = (() => {
     const afterColor = preview.tone === "success" ? tokens.success
       : preview.tone === "warning" ? tokens.warning : tokens.mark;
     const lineW = tokens.hc ? 2.5 : 1.5;
-    const focused = preview.focusedIndex, tags = new Map();
+    const focused = preview.focusedIndex, tags = new Map(), marks = {1: [], .35: []};
     for (const p of pairGhosts(projected.ghosts)) {
       const isFocused = focused == null || p.opIndices.includes(focused), alpha = isFocused ? 1 : 0.35;
       if (p.same) {
         const {item, box} = p.after;
-        if (!(p.same === "width" && drawCopper(ctx, p.before.item, item, px, tokens.mark, {alpha, line: lineW}))) drawRing(ctx, item, doc, defs, px, tokens, {alpha, tint: 0});
+        marks[alpha].push({item, before: p.same === "width" ? p.before.item : null});
         const said = isFocused && p.opIndices.map(i => preview.tags?.[i]).filter(Boolean).join(", "), key = (item.points && item.net || item.id) + "\0" + said;
-        if (said && box) tags.set(key, {said, boxes: [...(tags.get(key)?.boxes || []), box]});
+        if (said && box) tags.set(key, {said, marks: [...(tags.get(key)?.marks || []), {item, before: p.before.item, box}]});
         continue;
       }
       if (p.before) drawShape(ctx, p.before.item, doc, defs, px, tokens.error, {dashed: true, alpha, lineW});
       if (p.after) drawShape(ctx, p.after.item, doc, defs, px, afterColor, {alpha, fillAlpha: 0.18, lineW});
     }
-    if (tags.size) {
-      const blocked = screenBoxes(env, [...writtenBoxes(doc, defs), ...projected.ghosts.map(g => g.box).filter(Boolean)]);
-      for (const {said, boxes} of tags.values()) placeTag(ctx, boxes, said, px, env, tokens, blocked);
-    }
+    for (const alpha of [.35, 1]) markItems(ctx, marks[alpha], doc, defs, env, px, tokens, {alpha});
+    const placed = [];
+    for (const {said, marks: list} of tags.values()) placeTag(ctx, spotsOf(canRing(ctx) ? shapeOf(list.filter(m => isRun(m.item))).sides : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed);
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;
       const isFocused = focused == null || v.opIndices.includes(focused);
@@ -564,7 +672,7 @@ globalThis.WaffleAgentOverlay = (() => {
     const tokens = readTokens(doc.kind === "schematic");
     paintProposal(ctx, doc, defs, px, env, tokens);
     paintHalo(ctx, doc, defs, px, env, tokens);
-    paintPointed(ctx, doc, defs, px, tokens);
+    paintPointed(ctx, doc, defs, px, env, tokens);
   }
 
   function hasWork(doc) {
@@ -607,7 +715,7 @@ globalThis.WaffleAgentOverlay = (() => {
     offRenderer?.(); offRenderer = null;
     offDoc?.(); offDoc = null;
     offLeft?.(); offLeft = null;
-    halo = null; haloGuard = null; pointed = null; written = null;
+    halo = null; haloGuard = null; pointed = null; read = null;
     preview = null; previewGuard = null;
     removePreviewBar();
     host = null;
@@ -676,7 +784,7 @@ globalThis.WaffleAgentOverlay = (() => {
   function clearAll() {
     removePreviewBar();
     const dirty = !!(halo || preview || pointed);
-    halo = null; haloGuard = null; pointed = null; written = null;
+    halo = null; haloGuard = null; pointed = null; read = null;
     preview = null; previewGuard = null;
     if (dirty) host?.redraw?.();
   }

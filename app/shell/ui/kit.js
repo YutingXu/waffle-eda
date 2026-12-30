@@ -653,7 +653,7 @@ globalThis.WaffleUIKit = (() => {
     if (detail) text.append(el("span", "ui-row-detail", detail, d));
     r.append(text);
     if (meta != null) r.append(typeof meta === "string" ? el("span", "ui-row-meta", meta, d) : meta);
-    if (actions.length) { const a = el("span", "ui-row-actions", null, d); if (reveal) a.dataset.reveal = ""; a.append(...actions); r.append(a); }
+    if (actions.length) { const a = el("span", "ui-row-actions", null, d); if (reveal) a.dataset.reveal = reveal === "hover" ? reveal : ""; a.append(...actions); r.append(a); }
     return r;
   }
   /** Edit a list row's name in place: its title becomes a field holding value (the title by default), its text

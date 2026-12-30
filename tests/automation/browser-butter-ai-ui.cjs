@@ -2,6 +2,8 @@
 // Ask AI panel walk: flag off, no provider, approval required, opted out, access settings, keychain
 // states, working and stopped, answered with citations that cross-probe, suggested change reviewed and
 // applied as one Undo step, out of date, failed, activity and its retention, and the "/" palette entry.
+// Then a local agent (a stub of the desktop host, no real program): some of its changes chosen, applied and undone from
+// the keyboard's place, a question stopped at once, and what marking a large net costs.
 // node tests/automation/browser-butter-ai-ui.cjs [--shots OUTPUT_DIRECTORY]
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -110,7 +112,7 @@ async function walk(browser, profile, shots) {
     await input.press("Enter");
     await page.locator(".panel-ask .ui-section", {hasText:"Suggested change"}).waitFor();
     await shot(page, "7-suggested");
-    await page.getByRole("button", {name:"Review…"}).click();
+    await page.locator(".panel-ask").getByRole("button", {name:"Review…"}).click();
     const dialog = page.locator("dialog[open].intel-review-dialog");
     await dialog.waitFor();
     assert.match(await dialog.textContent(), /10k 1%/);
@@ -136,7 +138,7 @@ async function walk(browser, profile, shots) {
     await page.evaluate(id => WaffleNavHost.select([id]), part.id);
     await input.fill("Rename with tolerance again.");
     await input.press("Enter");
-    await page.getByRole("button", {name:"Review…"}).click();
+    await page.locator(".panel-ask").getByRole("button", {name:"Review…"}).click();
     await dialog.waitFor();
     await page.evaluate(() => {
       const h = WaffleNavHost, doc = h.doc();
@@ -194,4 +196,113 @@ async function walk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-H.runWalk(walk, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention.");
+// WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, and Hold never ends.
+function agentHost(edits) {
+  const listeners = new Set(), replies = new Map(), emit = event => { for (const fn of listeners) fn(event); };
+  const play = async (turnId, input) => {
+    await new Promise(r => setTimeout(r, 0));
+    if (input.includes("Hold")) return;
+    for (const [n, args] of (input.includes("Change") ? edits : []).entries()) await new Promise(done => {
+      replies.set("r" + n, done);
+      emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"propose_edit", arguments:args}}});
+    });
+    emit({type:"stdout", turnId, text:JSON.stringify({type:"assistant", message:{content:[{type:"text", text:"Done."}]}}) + "\n"});
+    emit({type:"exit", turnId, code:0, signal:null});
+  };
+  const tool = {path:"/bin/claude", resolvedPath:"/bin/claude", sha256:"0".repeat(64)};
+  globalThis.WaffleHost = Object.assign(globalThis.WaffleHost ?? {}, {agentAvailable:true, agentList:async () => ({platform:"macos", tools:{"claude-code":tool}}),
+    agentProbe:async () => [], agentChoose:async () => null, agentForget:async () => true, agentSend:async () => true, agentCancel:() => true,
+    agentStart:async spec => { void play(spec.turnId, spec.stdinText); return {scratchDir:"/tmp/agent", mcpCommand:"/bin/waffle", mcpArgs:[]}; },
+    agentMcpReply:(id, reply) => { replies.get(id)?.(reply); replies.delete(id); return true; },
+    onAgentEvent:fn => { listeners.add(fn); return () => listeners.delete(fn); }});
+}
+
+async function agentWalk(browser, profile, shots) {
+  const shot = (page, name) => H.shot(page, shots && path.join(shots, profile.name), name, "body");
+  const {page, errors} = await H.openDemo(browser, profile, []);
+  try {
+    const edits = await page.evaluate(() => {
+      const docs = WaffleNavHost.project().documents, board = docs.find(d => d.kind === "pcb"), sheet = docs.find(d => d.kind === "schematic");
+      const part = doc => doc.items.find(i => i.kind === "part" && i.ref === "C1").id;
+      return [{component_id:part(board), field:"value", value:"100 nF"}, {document_id:sheet.id, component_id:part(sheet), field:"value", value:"100 nF"},
+        ...board.items.filter(i => i.kind === "track" && i.net === "VDD").slice(0, 3).map(i => ({item_id:i.id, field:"width", value:.6}))];
+    });
+    await page.evaluate(agentHost, edits);
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
+    const view = page.locator('[data-tool-surface="agent"]'), input = view.locator("textarea"), change = view.locator(".agent-change"), bar = page.locator(".agent-preview-bar");
+    const words = async at => (await at.textContent()).replaceAll("\u00a0", " "); // a value and its unit have a no-break space
+    const status = () => page.evaluate(() => WaffleAskUI.turns.at(-1)?.status), focused = () => words(page.locator("*:focus"));
+    const primaries = () => view.locator("[data-variant=primary]").allTextContents();
+
+    // Every place that names the changes names the chosen ones, and what was applied.
+    await input.fill("Change them.");
+    await input.press("Enter");
+    await change.waitFor();
+    assert.equal(await words(change.locator(".ui-section-title")), "C1 to 100 nF, 3 VDD tracks to 0.60 mm");
+    await change.locator(".agent-change-row", {hasText:"VDD track"}).first().locator("input").uncheck();
+    await change.locator(".agent-change-row", {hasText:"C1"}).last().locator("input").uncheck();
+    const some = "C1 to 100 nF, 2 VDD tracks to 0.60 mm in Sensor board";
+    assert.equal(await words(change.locator(".ui-section-title")), some);
+    if (await bar.count()) {
+      assert.match(await words(bar), new RegExp("Preview of 3 of 5 changes\\. " + some));
+      assert.deepEqual(await bar.getByRole("button").allTextContents(), ["Review…", "Apply 3 changes", ""], "the canvas offers the review too");
+    }
+    await shot(page, "13-some-chosen");
+    // One next step: what is typed, else the changes that wait.
+    assert.deepEqual(await primaries(), ["Apply 3 changes"]);
+    await input.fill("And then?");
+    assert.deepEqual(await primaries(), ["Ask"]);
+    await input.fill("");
+
+    // Apply hands the focus to its Undo, and Undo to what it left.
+    await change.getByRole("button", {name:"Apply 3 changes"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    assert.equal(await words(change.locator("summary")), some, "the receipt names what was applied");
+    assert.equal(await focused(), "Undo");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "undone");
+    assert.equal(await focused(), some);
+
+    // Each question keeps what it shared and its mode. A double click on Ask is one question, and Stop never waits.
+    const hold = async () => { await input.fill("Hold on."); const b = await view.getByRole("button", {name:"Ask", exact:true}).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    await page.mouse.dblclick(...await hold());
+    assert.equal(await status(), "working", "the second click of a double click is not a Stop");
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board, Review mode/);
+    await view.getByRole("button", {name:"Stop"}).click();
+    assert.equal(await status(), "failed");
+    const [x, y] = await hold();
+    const first = await page.evaluate(([x, y]) => {
+      const press = () => document.elementFromPoint(x, y).closest("button").dispatchEvent(new MouseEvent("click", {bubbles:true, detail:1}));
+      press();
+      const asked = WaffleAskUI.turns.at(-1).status;
+      press();
+      return [asked, WaffleAskUI.turns.at(-1).status];
+    }, [x, y]);
+    assert.deepEqual(first, ["working", "failed"], "Stop works at once");
+
+    // A net is marked in as many canvas passes for 1500 tracks as for 100.
+    const passes = await page.evaluate(() => {
+      const target = WaffleNavHost.canvas(), canvas = Object.assign(document.createElement("canvas"), {width:target.width, height:target.height}), ctx = canvas.getContext("2d");
+      return [100, 1500].map(n => {
+        const at = i => [i % 50, Math.floor(i / 50)], items = Array.from({length:n}, (_, i) => [
+          {id:"t" + i, kind:"track", net:"GND", layer:"F.Cu", width:.2, points:[at(i), [at(i)[0] + .8, at(i)[1] + .4]]},
+          {id:"v" + i, kind:"via", net:"GND", x:at(i)[0], y:at(i)[1], diameter:.6, drill:.3}]).flat();
+        const doc = {...WaffleNavHost.doc(), id:"net-" + n, items}, proto = CanvasRenderingContext2D.prototype, names = ["stroke", "fill", "drawImage", "clearRect"];
+        const real = names.map(name => proto[name]);
+        let count = 0;
+        names.forEach((name, i) => { proto[name] = function (...args) { count++; return real[i].apply(this, args); }; });
+        try {
+          ctx.setTransform(10, 0, 0, 10, 100, 100);
+          WaffleAgentOverlay.point({docId:doc.id, net:"GND"});
+          WaffleAgentOverlay.paint(ctx, {scale:10, dpr:1, worldToScreen:q => [q[0] * 10 + 100, q[1] * 10 + 100]}, doc);
+        } finally { names.forEach((name, i) => { proto[name] = real[i]; }); WaffleAgentOverlay.point(null); }
+        return count;
+      });
+    });
+    assert.ok(passes[0] > 0 && passes[0] < 20, "the net is marked, in " + passes[0] + " passes");
+    assert.equal(passes[1], passes[0]);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once and the cost of marking a net.");

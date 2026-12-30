@@ -56,8 +56,7 @@ button:is(.ui-source):disabled {opacity:1;color:var(--muted)}
 :is(.ui-activity) {min-inline-size:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
 :is(.ui-activity-head) {display:flex;align-items:center;gap:var(--s-4);inline-size:fit-content;max-inline-size:100%;min-block-size:var(--ctl-h-sm);border-radius:var(--r-sm);list-style:none;transition:color var(--motion-instant) linear}
 :is(.ui-activity-head)::-webkit-details-marker {display:none}
-:is(.ui-activity-text) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:is(.ui-activity)[open] > :is(.ui-activity-head) > :is(.ui-activity-text) {white-space:normal}
+:is(.ui-activity-text) {min-inline-size:0;text-wrap:pretty}
 :is(.ui-activity-head) > .icon {flex:none;inline-size:var(--s-12);block-size:var(--s-12);transition:transform calc(var(--motion-instant) * var(--motion-move)) linear}
 :is(.ui-activity)[open] > :is(.ui-activity-head) > .icon {transform:rotate(90deg)}
 @media (hover:hover) and (pointer:fine) {:is(.ui-activity-head):hover {color:var(--ink)}}
@@ -69,7 +68,8 @@ button:is(.ui-source):disabled {opacity:1;color:var(--muted)}
 :is(.ui-activity) :is(.ui-step-chevron) {margin-inline-start:calc(-1 * var(--s-4))}
 :is(.ui-activity) :is(.ui-step)[data-state=failed] {--ui-tone:var(--error)}
 :is(.ui-activity) :is(.ui-step) .ui-row-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:is(.ui-activity-note) {margin:0;padding-block:var(--s-4)}
+:is(.ui-activity-note) {margin:0;padding-block:var(--s-4);overflow-wrap:break-word}
+.ui-turn-body > .ui-activity-note {color:var(--muted)}
 @media (any-pointer:coarse) {:is(.ui-activity-head) {min-block-size:var(--ctl-h-touch)}}
 
 /* The first page of an empty conversation: a title, first questions and nothing else, at the foot of the view. */

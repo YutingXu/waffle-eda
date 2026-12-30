@@ -37,15 +37,15 @@ globalThis.WaffleAgentView = (() => {
 
   // ------------------------------------------------------------------ an answer as text
   // The Markdown that agents write (paragraphs, lists, headings, bold, code, tables), built as nodes and never as HTML.
-  // Links and images stay text. A value and its unit never part at a line's end.
-  const VALUE = /\d+(?:[.,]\d+)?\s(?:[kMG]?Hz|[µum]?m|mil|[munpµ]?F|[mkM]?Ω|[munµ]?H|[mkµ]?V|[mµnu]?A|[mk]?W|dB|°C|[mnpµ]?s|%)(?![\w])/;
+  // Links and images stay text. A value, its unit and a sign such as ≈ before it never part at a line's end.
+  const VALUE = /(?:[≈~≤≥<>=±]\s?)?\d+(?:[.,]\d+)?\s(?:[kMG]?Hz|[µum]?m|mil|[munpµ]?F|[mkM]?Ω|[munµ]?H|[mkµ]?V|[mµnu]?A|[mk]?W|dB|°C|[mnpµ]?s|%)(?![\w])/;
   const INLINE = new RegExp("(`[^`\\n]+`)|(\\*\\*[^*\\n]+?\\*\\*)|(\\*[^*\\s](?:[^*\\n]*[^*\\s])?\\*)|(\\[t\\d+\\.\\d+\\])|(" + VALUE.source + ")");
-  // The first mention of a name in a block is live. In a formula it is a symbol, and stays one.
+  // The first mention of a name in a block is live, and so is one in bold. In a formula it is a symbol, and stays one.
   function plain(parent, text, x) {
     let last = 0;
     for (const m of x?.link ? text.matchAll(WORD) : []) {
       const name = m[0], end = m.index + name.length;
-      if (x.seen.has(name) || /[·×*/=^√]\s?$/.test(text.slice(0, m.index)) || /^\s?[·×*/=^]/.test(text.slice(end))) continue;
+      if (x.seen.has(name) && !x.bold || /[·×*/=^√]\s?$/.test(text.slice(0, m.index)) || /^\s?[·×*/=^]/.test(text.slice(end))) continue;
       const node = x.link(name);
       if (!node) continue;
       x.seen.set(name, node);
@@ -66,7 +66,7 @@ globalThis.WaffleAgentView = (() => {
       if (ticket) before = before.replace(/\s+$/, "");
       if (before) plain(parent, before, x);
       if (code) parent.append(K.el("code", "ui-code", code.slice(1, -1)));
-      else if (bold) { const n = K.el("strong"); inline(n, bold.slice(2, -2), x); parent.append(n); }
+      else if (bold) { const n = K.el("strong"); inline(n, bold.slice(2, -2), x && {...x, bold: true}); parent.append(n); }
       else if (em) { const n = K.el("em"); inline(n, em.slice(1, -1), x); parent.append(n); }
       else if (value) parent.append(K.el("span", "ui-value", value));
       else {
@@ -268,11 +268,13 @@ globalThis.WaffleAgentView = (() => {
     if (isLook(now)) return "Looking at " + (lookedAt(now, project) || "a part") + "…";
     return (isDraft(now) ? "Drafting a change" : other(now)[1]) + "…";
   }
+  /** What a question gave the agent, and the mode it was asked in. */
+  const shared = turn => K.el("p", "ui-activity-note", "Shared with " + agentName(turn.providerLabel) + ": " + turn.context);
   /** The finished calls, folded: the sentence, and under it each step with what it returned and what was shared. Calls
-   *  that drafted the same change of several objects are one step. */
+   *  that drafted the same change of several objects are one step. With no calls it is the line of what was shared. */
   function activity(turn, {project, names: read} = {}) {
     const all = calls(turn.reads);
-    if (!all.length) return null;
+    if (!all.some(c => c.state !== "running")) return turn.context ? shared(turn) : null;
     let seen = -1;
     const items = [], drafts = new Map(), detailOf = c => {
       const data = parse(c.result);
@@ -293,7 +295,7 @@ globalThis.WaffleAgentView = (() => {
     const twice = [...drafts.values()];
     for (const d of twice) if (d.doc && twice.some(o => o !== d && o.key === d.key)) d.step.title += ", " + d.doc;
     return fold(sentence(all.filter(c => c.state !== "running"), {project, names: read}), K.steps(items),
-      K.el("p", "ui-activity-note", "Shared with " + turn.providerLabel + ": " + turn.context));
+      shared(turn));
   }
 
   /** One quiet line that opens to what is behind it. */
@@ -341,9 +343,10 @@ globalThis.WaffleAgentView = (() => {
     return {key: verb + name + tail, text: n => verb + (ref || n === 1 ? name : n + " " + name + "s") + tail};
   }
   /** What a proposal does: title ("C1 to 100 nF, 3 VDD tracks to 0.60 mm"), its rows grouped by document, and the words
-   *  that stand beside each object on the canvas. */
-  function describe(proposal, project) {
-    const groups = new Map(), clauses = new Map(), tags = [];
+   *  that stand beside each object on the canvas. The title tells the changes in `chosen` (every one without it), and says
+   *  where they are when they leave out a document. */
+  function describe(proposal, project, chosen = null) {
+    const groups = new Map(), clauses = new Map(), tags = [], places = new Set();
     (proposal.ops || []).forEach((op, index) => {
       const doc = project?.documents?.find(d => d.id === op.document);
       const item = op.op === "add" ? op.value : doc?.items?.find(i => i.id === op.id) || op.before;
@@ -354,13 +357,16 @@ globalThis.WaffleAgentView = (() => {
       if (!groups.has(op.document)) groups.set(op.document, {name: doc?.name || "", rows: []});
       groups.get(op.document).rows.push(row);
       if (op.op === "set" && !/^position/.test(caption)) tags[index] = (said.from ? said.from + " → " : "") + said.after;
+      if (chosen && !chosen.has(index)) return;
+      places.add(op.document);
       const c = clause({verb: op.op === "add" ? "add " : op.op === "remove" ? "remove " : "", name, ref: item?.ref, field, to: said.after});
       const seen = clauses.get(c.key) || {...c, ids: new Set()};
       seen.ids.add(item?.ref ? name : op.id ?? index);
       clauses.set(c.key, seen);
     });
     const say = [...clauses.values()].map(c => c.text(c.ids.size)), shown = say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
-    return {title: capital(shown.join(", ")) || "Suggested change", count: proposal.ops?.length || 0, groups: [...groups.values()], tags};
+    const where = say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
+    return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: proposal.ops?.length || 0, groups: [...groups.values()], tags};
   }
   // The end of a row: the two values, or what stays when the change is left out.
   function valueCell(row, on) {
@@ -387,9 +393,7 @@ globalThis.WaffleAgentView = (() => {
         if (!row.firstChild) row.append(K.el("span", null, r.name));
         row.classList.add("agent-change-row");
         row.title = r.full;
-        const detail = K.el("span", "ui-row-detail"), [head, long] = r.detail.split(/( long)$/);
-        detail.append(head, ...(long ? [K.el("span", "agent-change-long", long)] : []));
-        row.append(detail, cell);
+        row.append(K.el("span", "ui-row-detail", r.detail), cell);
         if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => act.focus(turn, on && turn.enabledOps.has(r.index) ? r.index : null));
         else pointing(row, r.target, act.point);
         box.append(row);
@@ -401,8 +405,9 @@ globalThis.WaffleAgentView = (() => {
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
    *  folds into its receipt. act: apply, review, preview, focus(turn, index), point, again and undone. */
   function change(turn, project, act) {
-    const proposal = turn.result.proposal, all = proposal.ops?.length || 0, about = describe(proposal, project), pending = turn.proposal === "pending";
+    const proposal = turn.result.proposal, all = proposal.ops?.length || 0, pending = turn.proposal === "pending";
     if (!turn.enabledOps) turn.enabledOps = new Set((proposal.ops || []).map((_, i) => i));
+    const about = describe(proposal, project, turn.enabledOps), title = () => describe(proposal, project, turn.enabledOps).title;
     if (!pending) {
       const done = K.el("section", "ui-section agent-change"), slot = K.el("div", "intel-proposal-state");
       done.setAttribute("aria-label", "Suggested change");
@@ -417,9 +422,11 @@ globalThis.WaffleAgentView = (() => {
     const block = K.section(about.title, {quiet: true}), state = K.el("div", "agent-change-state"), count = K.el("span", "agent-change-count"), foot = K.el("div", "agent-change-foot");
     block.classList.add("agent-change");
     block.dataset.state = turn.proposal;
-    const apply = K.button("Apply", {variant: "primary", run: () => act.apply(turn)});
+    const apply = K.button("Apply", {run: () => act.apply(turn)}); // ai-ui.js gives the accent to the one next step of the view
+    apply.classList.add("agent-apply");
     const sync = () => {
       const on = turn.enabledOps.size;
+      block.querySelector(".ui-section-title").textContent = title();
       count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
       apply.textContent = "Apply " + (on === 1 ? "change" : plural(on, "change"));
       apply.disabled = !on || !!turn.applying;
@@ -595,8 +602,8 @@ globalThis.WaffleAgentView = (() => {
   // A problem reads as its sentence, with the word of its severity; several of one kind are one entry.
   function problem(item) {
     const f = item.finding || {}, same = v => (v.key || v.id || v.check) === f.key;
-    const text = f.text || (G.WaffleChecks?.violations?.({docs: [f.documentId]}) || []).find(same)?.text, grade = G.WaffleFindings?.SEVERITY?.[f.severity];
-    return {name: text || item.label, tone: grade?.tone, detail: [grade?.word, item.more ? "and " + item.more + " more" : ""].filter(Boolean).join(" ")};
+    const text = f.text || (G.WaffleChecks?.violations?.({docs: [f.documentId]}) || []).find(same)?.text, grade = G.WaffleFindings.SEVERITY[f.severity];
+    return {name: text || item.label, mark: grade && G.WaffleMessages.mark(f.severity), detail: [grade?.word, item.more ? "and " + item.more + " more" : ""].filter(Boolean).join(" ")};
   }
   function mentionRows(menu, items, active, {doc, onPick}) {
     let last = null;
@@ -614,8 +621,8 @@ globalThis.WaffleAgentView = (() => {
       opt.setAttribute("aria-selected", String(i === active));
       const p = item.kind === "finding" ? problem(item) : null, detail = p ? p.detail : capital(String(item.detail || "").replace(/^Net · /, ""));
       const name = p ? p.name : item.kind === "query" ? item.token : item.label || item.token.replace(/^@(finding:|datasheet:)?/, "");
-      const lead = p?.tone ? K.el("span", "agent-mention-mark", null, doc) : K.icon(item.icon || ICON[item.kind] || "locate", doc);
-      if (p?.tone) { lead.append(K.dot(p.tone, {doc})); opt.dataset.sentence = ""; opt.title = name; }
+      const lead = p?.mark ? K.el("span", "agent-mention-mark", null, doc) : K.icon(item.icon || ICON[item.kind] || "locate", doc);
+      if (p?.mark) { lead.append(p.mark); opt.dataset.sentence = ""; opt.title = name; }
       opt.append(lead, K.el("span", "ui-row-title", name, doc));
       if (detail) opt.append(K.el("span", "ui-row-detail", detail, doc));
       opt.addEventListener("mousedown", e => { e.preventDefault(); onPick(item); });

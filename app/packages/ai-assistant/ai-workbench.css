@@ -14,6 +14,7 @@
 .agent-head[data-over] {border-block-end-color:var(--line)}
 .agent-thread-menu {flex:0 1 auto;min-inline-size:0;margin-inline-start:calc(-1 * var(--s-8) - 1px)}
 .agent-thread-name,.agent-pick-name {min-inline-size:0;overflow:clip;overflow-clip-margin:var(--s-4);text-overflow:ellipsis;white-space:nowrap}
+.agent-thread-name {color:var(--muted);font-weight:var(--fw-regular)}
 .agent-head-end {display:flex;flex:none;align-items:center;gap:var(--s-2);margin-inline-start:auto}
 .agent-back {margin-inline-start:calc(-1 * var(--s-6))}
 .agent-back > .icon {rotate:180deg}
@@ -48,7 +49,7 @@
 .agent-change > .ui-section-head {margin:0;min-block-size:0}
 .agent-change > .ui-section-head > .ui-section-title {white-space:normal;text-wrap:pretty}
 .agent-change-count,.agent-change-doc,.agent-change-out {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
-.agent-change-state {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
+.agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
 .agent-change-list {display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;column-gap:var(--s-8);margin-block:var(--s-4);max-block-size:20rem;overflow:auto}
 .agent-change-list > .agent-change-doc {grid-column:1 / -1;padding-block:var(--s-6) var(--s-2)}
@@ -77,9 +78,11 @@
 .agent-snip-pin {position:absolute;inline-size:var(--s-8);block-size:var(--s-8);margin:calc(-1 * var(--s-4)) 0 0 calc(-1 * var(--s-4));border-radius:var(--r-pill);background:var(--agent-mark);pointer-events:none}
 
 @container agent-wb (max-width: 319px) {
-  .agent-change-long {display:none}
-  .agent-change-list {column-gap:var(--s-4)}
-  .agent-change-row > .ui-diff {gap:var(--s-2)}
+  /* The detail tells equal objects apart, so it has a line of its own rather than an ellipsis. */
+  .agent-change-list {grid-template-columns:auto minmax(0,1fr) auto}
+  .agent-change-row {row-gap:0;padding-block:var(--s-4)}
+  .agent-change-row > .ui-row-detail {grid-area:2 / 2 / auto / -1}
+  .agent-change-row:not(:has(> input)) > .ui-row-detail {grid-column:1 / -1}
 }
 @container agent-wb (min-width: 620px) {
   .agent-threads {display:flex}

@@ -31,7 +31,7 @@ globalThis.WaffleAskUI = (() => {
   let writeConfirmed = false, confirmingWrite = false, savedEdaLayout = null, state = null, serial = 0, loadedScopeKey = null, loadSeq = 0;
   let bridgeSession = null, offBridge = null, offAgentEvents = null, offHost = [];
   let mentionMenu = null, mentionItems = [], mentionIndex = 0, mentionAnchor = null, streamTimer = 0, saveTimer = 0;
-  let threads = [], activeThreadId = null, providerId = null, askedAt = 0, clockTimer = 0, kept = false;
+  let threads = [], activeThreadId = null, providerId = null, askClicked = false, clockTimer = 0, kept = false;
   const startedAt = new WeakMap();
   const turns = [], attachments = [], activeLocalTurns = new Map();
   // The trust modes and what each lets an agent do, in the words of the menu and of Access.
@@ -230,7 +230,7 @@ globalThis.WaffleAskUI = (() => {
       const delBtn = K.iconButton("delete", "Delete thread", {size: "sm", doc: d, run: e => { e.stopPropagation(); void removeThread(thr.id); }});
       const r = K.row({
         title: threadTitle(thr), detail: empty ? "Empty" : G.WaffleNavCommon.when(thr.updatedAt),
-        selected: thr.id === activeThreadId, actions: threads.length > 1 ? [delBtn] : [], doc: d, role: "option"
+        selected: thr.id === activeThreadId, actions: threads.length > 1 ? [delBtn] : [], reveal: "hover", doc: d, role: "option"
       });
       r.dataset.threadId = thr.id;
       return r;
@@ -620,12 +620,19 @@ globalThis.WaffleAskUI = (() => {
   }
 
   // ------------------------------------------------------------------ Ask view, cached artifacts & inline proposals
+  // What goes with a question: the open document, what is selected and attached.
   function contextLine() {
     const doc = host()?.doc?.(), selection = host()?.selection?.() || [], parts = [doc?.name || "the open document"];
     if (selection.length) parts.push(selection.length > MAX_SELECTION ? MAX_SELECTION + " of " + selection.length + " selected objects" : View.plural(selection.length, "selected object"));
     if (attachments.length) parts.push(View.plural(attachments.length, "attachment"));
-    return "Shares " + View.listed(parts);
+    return View.listed(parts);
   }
+  // How the agent may work with it: a provider has the read tools that Access allows, a local agent reads over MCP.
+  function toolsLine() {
+    const n = state?.policy?.tools?.length ?? 0;
+    return chosen()?.kind === "local" ? "" : n ? View.plural(n, "read tool") : "no read tools";
+  }
+  const trustName = () => TRUST.find(([id]) => id === trust)[1];
   /** Marks an object on the canvas while it is pointed at in the view; it selects nothing and moves nothing. */
   function point(target) {
     Overlay.point(target && {docId: target.documentId, itemIds: target.id ? [target.ownerId ?? target.id] : [], net: target.net, bounds: target.bounds});
@@ -643,11 +650,12 @@ globalThis.WaffleAskUI = (() => {
       Overlay.clearProposalPreview();
       return;
     }
-    const about = View.describe(active.result.proposal, host()?.project?.());
+    const about = View.describe(active.result.proposal, host()?.project?.(), active.enabledOps);
     Overlay.setProposalPreview(active.result.proposal, active.enabledOps, {
       focusedIndex, tone: "accent", tags: about.tags,
       bar: {
         summary: about.title,
+        onReview: () => reviewProposal(active),
         onApply: () => applyInlineProposal(active),
         onDismiss: () => { if (drawer()) showView(); else active.ghostHidden = true; render(); focusIn(".agent-change-preview"); }
       }
@@ -719,11 +727,11 @@ globalThis.WaffleAskUI = (() => {
     const parts = [], project = host()?.project?.(), working = turn.status === "working", sources = View.sourcesOf(turn.result?.citations, project, toolName);
     const add = (key, sig, build) => parts.push({key, sig: String(sig), build});
     add("question", "", () => View.question(turn.prompt));
-    if (turn.reads?.some(r => r.state !== "running")) add("activity", turn.reads.map(r => r.state).join() + turn.status, was => {
+    if (turn.context || turn.reads?.some(r => r.state !== "running")) add("activity", (turn.reads || []).map(r => r.state).join() + turn.status, was => {
       const names = sources.filter(s => s.citation.evidence?.tool === "inspect_component").map(s => s.name);
-      const box = View.activity({...turn, providerLabel: agentName(turn.providerLabel)}, {project, names});
+      const box = View.activity(turn, {project, names});
       if (was?.querySelector("details")?.open) box.open = true;
-      return K.turn("tool", box, {label: "What it looked at"});
+      return K.turn("tool", box, {label: box.localName === "p" ? "Shared" : "What it looked at"});
     });
     const text = working ? turn.streamText : turn.status === "answered" ? turn.result?.text : "";
     if (text) add("answer", turn.status + text.length, () => View.answer(text.slice(0, MAX_ANSWER), sources, {host: host(), go, point, live: working, label: agentName(turn.providerLabel)}));
@@ -873,7 +881,7 @@ globalThis.WaffleAskUI = (() => {
         turn.appliedRevision = revision;
         return count;
       }});
-    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; syncActiveProposalPreview(); }
+    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; turn.enabledOps = null; syncActiveProposalPreview(); }
     else if (outcome.status === "cancelled") {
       try { prep.AI.inspect(turn.result.proposal, prep.project); } catch (error) { turn.proposal = "stale"; turn.proposalError = error.message; syncActiveProposalPreview(); }
     }
@@ -1134,11 +1142,10 @@ globalThis.WaffleAskUI = (() => {
     const selection = h.selection();
     const promptToSend = (formatAttachmentContext() + raw).slice(0, 2000);
     const turn = {prompt: raw, provider: provider.id, providerLabel: provider.label, kind: provider.kind || "butter", status: "working", token: ++serial,
-      context: contextLine().replace(/^Shares /, ""), artifacts: []};
+      context: [contextLine(), toolsLine(), trustName() + " mode"].filter(Boolean).join(", "), artifacts: []};
     if (selection.length > MAX_SELECTION) turn.partial = "Only " + MAX_SELECTION + " of " + selection.length + " selected objects were shared.";
     turns.push(turn);
     startedAt.set(turn, Date.now());
-    askedAt = G.performance.now();
     if (again == null) setDraft("");
     closeMentionMenu();
     scheduleSaveThread();
@@ -1207,13 +1214,18 @@ globalThis.WaffleAskUI = (() => {
     ui.askButton.disabled = !!b || !ui.input.value.trim();
     ui.askButton.dataset.variant = ui.askButton.disabled ? "secondary" : "primary"; // the accent marks what is ready
     if (!GROWS) { ui.input.style.blockSize = "auto"; ui.input.style.blockSize = ui.input.scrollHeight + "px"; }
-    ui.trustPick.set(TRUST.find(([id]) => id === trust)[1], trust === "write" ? "warning" : null);
+    // One next step at a time: what is typed, else the newest change that waits.
+    const waiting = [...ui.ask.querySelectorAll(".agent-apply")];
+    for (const b of waiting) b.dataset.variant = b === waiting.at(-1) && !ui.input.value.trim() ? "primary" : "secondary";
+    ui.trustPick.set(trustName(), trust === "write" ? "warning" : null);
     ui.providerPick.b.hidden = (state?.providers?.length ?? 0) < 2;
     ui.providerPick.set(agent);
     const held = kept && working;
     ui.status.textContent = b ? "" : held ? "Your question is kept. Stop, or wait for the answer." : trust === "write" && pick?.kind === "local" ? "Changes apply by themselves." : "";
     if (held) delete ui.status.dataset.tone; else ui.status.dataset.tone = "warning";
-    ui.shares.textContent = b ? "" : contextLine();
+    const tools = toolsLine();
+    ui.shares.textContent = b ? "" : "Shares " + contextLine() + (tools ? ", " + tools : "");
+    ui.shares.title = b ? "" : ui.shares.textContent + (tools ? "." : ". " + agent + " reads the design over MCP.");
     const name = threadTitle(activeThread());
     if (ui.threadName.textContent !== name) ui.threadName.textContent = name;
     ui.threadBtn.title = name === "New thread" ? "Threads" : name;
@@ -1305,9 +1317,13 @@ globalThis.WaffleAskUI = (() => {
     const d = ctx.doc();
     const {head, sub: subHead, subTitle, threadBtn, threadName, modeBtn} = View.header(d, {threads: threadEntries, more: moreEntries,
       onMode: () => void toggleMode(), onNew: () => void newThread(), onBack: () => { void setTab("ask"); ui?.input?.focus(); }});
-    const composer = View.composer(d, {onAsk: () => { void send(); ui?.input?.focus(); }, 
-      // Stop takes the place of Ask, so the second press of a double press is not one to stop.
-      onStop: () => { const t = turns.find(x => x.status === "working"); if (t && G.performance.now() - askedAt > 500) stopTurn(t); },
+    const composer = View.composer(d, {onAsk: event => { askClicked = event?.detail === 1; void send(); ui?.input?.focus(); },
+      // Stop takes the place of Ask, so the second click of a double click on Ask lands on it. That one is not a Stop.
+      onStop: event => {
+        const again = askClicked && event?.detail === 2, turn = turns.find(t => t.status === "working");
+        askClicked = false;
+        if (turn && !again) stopTurn(turn);
+      },
       onSnip: startRegionSnip, attach: attachEntries, trust: trustEntries, providers: providerEntries});
     const {composerWrap, input} = composer;
     input.addEventListener("input", () => { kept = false; updateMentionMenu(); syncComposer(); scheduleSaveThread(); });
