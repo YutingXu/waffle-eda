@@ -13,7 +13,7 @@
 // Everything takes the drawing's own inks (--canvas-*, on a schematic --sheet-*).
 // Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, distance) run headless.
 globalThis.WaffleAgentOverlay = (() => {
-  const G = globalThis, t = G.WaffleI18n.define({"agentOverlay.by": "by {distance}"});
+  const G = globalThis, t = G.WaffleI18n.define({"agentOverlay.by": "by {distance}", "agentOverlay.in3d": "3D shows the board as it is now."});
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const finitePt = p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
@@ -229,7 +229,9 @@ globalThis.WaffleAgentOverlay = (() => {
       dismiss?.();
     }}));
     previewBarTextEl = K.el("span", null, preview.bar.summary || "", d);
-    const notice = K.notice({floating: true, title, text: previewBarTextEl, actions, doc: d});
+    const text = K.el("span", null, null, d);
+    text.append(previewBarTextEl, " ", K.el("span", "agent-preview-3d", t("agentOverlay.in3d"), d)); // while the 3D view lies over the board (ai-workbench.css)
+    const notice = K.notice({floating: true, title, text, actions, doc: d});
     notice.classList.add("agent-preview-bar");
     container.append(notice);
     previewBarEl = notice;
@@ -559,9 +561,9 @@ globalThis.WaffleAgentOverlay = (() => {
   const stemEnd = (s, [x, y, r, b]) => [Math.min(r - 8, Math.max(x + 8, s[0])), Math.min(b - 8, Math.max(y + 8, s[1]))];
   const overlap = ([l, t, r, b], [x0, y0, x1, y1], by) => Math.max(0, Math.min(r + by, x1) - Math.max(l - by, x0)) * Math.max(0, Math.min(b + by, y1) - Math.max(t - by, y0));
   /** Draws a tag on a short stem from one of the spots, where the two cover the least. Where every place near the object is
-   *  taken, there is none: the line round the object and the panel still tell it. `of` names the object: its tag keeps to
-   *  its place beside it while it is dragged. */
-  function placeTag(ctx, of, spots, text, px, env, tokens, doc, defs, tags) {
+   *  taken, one of many has none: the line round the object and the panel still tell it. sure: it is what the user looks at, and
+   *  has the best place there is. `of` names the object: its tag keeps to its place beside it while it is dragged. */
+  function placeTag(ctx, of, spots, text, px, env, tokens, doc, defs, tags, sure = false) {
     if (!text || !spots.length) return;
     if (!onScreen(env) || typeof ctx.setTransform !== "function") { drawTag(ctx, spots[0][0][0], spots[0][0][1], text, px, env, tokens); return; }
     ctx.save();
@@ -590,7 +592,7 @@ globalThis.WaffleAgentOverlay = (() => {
           for (const {box, weight} of read.boxes) { const a = env.worldToScreen([box[0], box[1]]), c = env.worldToScreen([box[2], box[3]]); if (near(a, c)) boxes.push({box: [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])], weight}); }
           for (const l of read.lines) { const a = env.worldToScreen(l.a), c = env.worldToScreen(l.b); if (near(a, c)) lines.push([a[0], a[1], c[0], c[1], Math.max(l.width / px, 2)]); }
         }
-        let least = .5 * w * TAG_H;
+        let least = sure ? Infinity : .5 * w * TAG_H;
         for (const t of tries) {
           const [l, top, r, b] = t.box, [n, stem, slide] = t.spot, ease = n + stem + (slide === .5 ? 0 : 4);
           // A short straight stem is best. In a drag the tag changes its place only for a much better one.
@@ -672,13 +674,14 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // ------------------------------------------------------------------ the views go to it
   // As Follow goes (split-follow.js): what is well in view stays where it is, and nothing comes closer than it reads.
-  // Of a preview ({proposal, ops}) it is what those operations change.
-  function bring(mark, go = G.WaffleSplitFollow.glide) {
+  // Of a preview ({proposal, ops}) it is what those operations change. near: the user went to it. Then each thing of a change, and
+  // the place of a problem, is to be large enough to see it on.
+  function bring(mark, {near = false, go = G.WaffleSplitFollow.glide} = {}) {
     if (host.drag?.()) return;
     for (const pane of host.panes().filter(p => !p.covered)) {
       const doc = host.docById(pane.docId), shown = !mark.proposal && inDoc(mark, doc);
-      const box = mark.proposal ? projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops).bounds : shown && boxOf(shown, doc);
-      if (box) go(pane, box, {kind: doc.kind});
+      const change = mark.proposal && projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops), box = change ? change.bounds : shown && boxOf(shown, doc);
+      if (box) go(pane, box, {kind: doc.kind, near: near && !!(change || shown.bounds), ...(change && near && {size: Math.min(...change.ghosts.filter(g => g.box).map(g => Math.max(g.box[2] - g.box[0], g.box[3] - g.box[1])))})});
     }
   }
   const REST = 300, LEAVE = 200;
@@ -687,8 +690,7 @@ globalThis.WaffleAgentOverlay = (() => {
   // the names, each view goes back to where they had it.
   function look(mark) {
     clearTimeout(lookTimer);
-    // (of a change, also what is too small to see it on)
-    lookTimer = setTimeout(mark ? () => bring(mark, (pane, box, how) => G.WaffleSplitFollow.visit(pane, box, {...how, near: !!mark.proposal})) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
+    lookTimer = setTimeout(mark ? () => bring(mark, {near: true, go: G.WaffleSplitFollow.visit}) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
   }
   /** The views stay where they are now. */
   function stay() { clearTimeout(lookTimer); G.WaffleSplitFollow.stay(); }
@@ -714,7 +716,7 @@ globalThis.WaffleAgentOverlay = (() => {
       const hits = paintShown(ctx, shown, doc, defs, px, env, tokens);
       if (!halo.net) return;
       const sides = shown.nets.length ? netShape(doc, defs, shown.nets[0]).sides : shapeOf(hits.filter(isRun).map(item => ({item}))).sides;
-      placeTag(ctx, halo.net, spotsOf(longest(sides, env), hits.map(item => itemBox(doc, defs, item))), nameOf(halo), px, env, tokens, doc, defs, []);
+      placeTag(ctx, halo.net, spotsOf(longest(sides, env), hits.map(item => itemBox(doc, defs, item))), nameOf(halo), px, env, tokens, doc, defs, [], true);
       return;
     }
     const box = boxOf(shown, doc);
@@ -752,6 +754,7 @@ globalThis.WaffleAgentOverlay = (() => {
     }
     return out;
   }
+  const FEW = 4; // so many changes are each told on the canvas, however full it is
   function paintProposal(ctx, doc, defs, px, env, tokens) {
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
     if (!preview?.proposal) return;
@@ -776,8 +779,8 @@ globalThis.WaffleAgentOverlay = (() => {
       if (p.after) drawShape(ctx, p.after.item, doc, defs, px, afterColor, {alpha, fillAlpha: 0.18, lineW});
     }
     for (const alpha of [.35, 1]) markItems(ctx, marks[alpha], doc, defs, env, px, tokens, {alpha});
-    const placed = [];
-    for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? longest(shapeOf(list.filter(m => isRun(m.item))).sides, env) : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed);
+    const placed = [], sure = !!focused || tags.size + projected.vectors.length <= FEW;
+    for (const [key, {said, marks: list}] of tags) placeTag(ctx, key, spotsOf(canRing(ctx) ? longest(shapeOf(list.filter(m => isRun(m.item))).sides, env) : [], list.map(m => m.box)), said, px, env, tokens, doc, defs, placed, sure);
     for (const v of projected.vectors) {
       if (!finitePt(v.from) || !finitePt(v.to)) continue;
       const isFocused = inFocus(v);
@@ -802,7 +805,7 @@ globalThis.WaffleAgentOverlay = (() => {
       } finally {
         ctx.restore();
       }
-      if (isFocused) placeTag(ctx, "move " + v.opIndices, spotsOf([], [v.box]), v.label, px, env, tokens, doc, defs, placed); // beside the ghost, which it would cover
+      if (isFocused) placeTag(ctx, "move " + v.opIndices, spotsOf([], [v.box]), v.label, px, env, tokens, doc, defs, placed, sure); // beside the ghost, which it would cover
     }
   }
 
@@ -872,7 +875,7 @@ globalThis.WaffleAgentOverlay = (() => {
     halo.follow = spec.followAgent === true;
     haloGuard = captureGuard();
     armWhenLeft();
-    if (halo.follow) { stay(); bring(halo); }
+    if (halo.follow) { stay(); bring(halo, {near: true}); }
     repaint();
     return halo;
   }
@@ -924,7 +927,7 @@ globalThis.WaffleAgentOverlay = (() => {
   function goToProposal(near = false) {
     if (!preview) return;
     stay();
-    bring({proposal: preview.proposal, ops: preview.enabledOpIds}, (pane, box, how) => G.WaffleSplitFollow.glide(pane, box, {...how, near}));
+    bring({proposal: preview.proposal, ops: preview.enabledOpIds}, {near});
   }
 
   function clearProposalPreview() {

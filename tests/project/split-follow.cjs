@@ -41,6 +41,9 @@ const u1s = part(sch, "U1"), u1b = part(pcb, "U1");
   assert.deepEqual([F.inView(box, fit, W, H, "pcb"), F.inView(box, {cx: 100, cy: 100, scale: 10}, W, H, "pcb"),
     F.inView([79, 10, 83, 13], {cx: 12, cy: 11.5, scale: 10}, W, H, "pcb"), F.inView(box, {cx: 12, cy: 11.5, scale: .5}, W, H, "pcb"),
     F.inView([12, 11.4, 12.2, 11.6], {cx: 12, cy: 11.5, scale: Math.min(W, H) / F.MIN_SPAN.pcb}, W, H, "pcb")], [true, false, false, false, true]);
+  // Of several objects the user went to, the smallest is to be large enough: the box round all of them tells nothing of that.
+  const board = {cx: 40, cy: 30, scale: 8}, two = [38, 28, 42, 32];
+  assert.deepEqual([F.inView([20, 20, 60, 40], board, W, H, "pcb", 40), F.inView([30, 24, 50, 36], board, W, H, "pcb", 40, 1), F.inView(two, F.cameraFor(two, W, H, board, "pcb"), W, H, "pcb", 40, .1)], [true, false, true]);
   assert.ok(Math.min(W, H) / F.cameraFor([0, 0, 2, 2], W, H, {cx: 0, cy: 0, scale: 1}, "schematic").scale >= F.MIN_SPAN.schematic - 1e-9);
 }
 

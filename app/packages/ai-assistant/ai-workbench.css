@@ -53,6 +53,10 @@
 .agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
 .agent-change-list {display:grid;grid-template-columns:auto fit-content(60%) minmax(0,1fr) auto;column-gap:var(--s-8);margin-block:var(--s-4);max-block-size:20rem;overflow:auto}
+/* The preview is drawn on the flat board: over the 3D view its bar says so, and what that view says stands above it. */
+.agent-preview-3d {display:none}
+:has(> .v3d) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}
+:has(> .agent-preview-bar) > .v3d > .v3d-hud {bottom:calc(var(--ctl-h-lg) + var(--s-24))}
 .agent-change-list > .agent-change-doc {grid-column:1 / -1;padding-block:var(--s-6) var(--s-2)}
 .agent-change-list > .agent-change-doc:first-child {padding-block-start:0}
 .agent-change-row {display:grid;grid-template-columns:subgrid;grid-column:1 / -1;align-items:center;min-block-size:var(--chrome-row-height)}
@@ -89,7 +93,7 @@
   /* The detail tells equal objects apart, so it has a line of its own rather than an ellipsis. */
   .agent-change-list {grid-template-columns:auto minmax(0,1fr) auto}
   .agent-change-row {row-gap:0;padding-block:var(--s-4)}
-  .agent-change-row > .ui-row-detail {grid-area:2 / 2 / auto / -1}
+  .agent-change-row > .ui-row-detail {grid-area:2 / 2 / auto / -1;overflow-wrap:anywhere;white-space:normal}
   .agent-change-row:not(:has(> input)) > .ui-row-detail {grid-column:1 / -1}
 }
 @container agent-wb (min-width: 620px) {

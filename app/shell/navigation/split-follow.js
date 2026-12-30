@@ -21,9 +21,9 @@
 //   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
 //        opts: {toId, point, highlight, instanceId, hierarchy}; point picks the pin under a click; hierarchy: the
 //        compiled project nets and pins come from (WaffleCrossProbe.resolve), omitted it compiles
-//   WaffleSplitFollow.inView(box, cam, w, h, kind, least)             -> true when no camera move is needed
+//   WaffleSplitFollow.inView(box, cam, w, h, kind, least, size)       -> true when no camera move is needed; size: of the smallest object in it
 //   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
-//   WaffleSplitFollow.glide(pane, box, {kind, level, force, near, to}) -> "moved" | "jumped" | "in-view" | null
+//   WaffleSplitFollow.glide(pane, box, {kind, level, force, near, size, to}) -> "moved" | "jumped" | "in-view" | null
 globalThis.WaffleSplitFollow = (() => {
   const G = globalThis;
   const X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
@@ -34,7 +34,7 @@ globalThis.WaffleSplitFollow = (() => {
   const MARGIN = .3;           // fraction of the pane left around a fitted target
   const COMFORT = .08;         // a target inside this inset counts as in view
   const MIN_PX = 14;           // ... unless it is drawn smaller than this
-  const NEAR_PX = 40;          // ... or than this, when the user asked to go to it
+  const NEAR_PX = 40;          // ... or than this, when the user asked to go to it: every object, where they are several
   const base = l => G.WaffleMultichannel?.baseLink ? G.WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0];
   const partLink = i => base(i?.link || i?.sourceLink || "");
   const upper = s => String(s || "").trim().toUpperCase();
@@ -197,14 +197,13 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- camera (pure)
   function span(cam, w, h) {return [w / cam.scale, h / cam.scale];}
-  function inView(box, cam, w, h, kind = "pcb", least = MIN_PX) {
+  function inView(box, cam, w, h, kind = "pcb", least = MIN_PX, size = Math.max(box?.[2] - box?.[0], box?.[3] - box?.[1])) {
     if (!box || !cam || !(cam.scale > 0)) return false;
     const [sw, sh] = span(cam, w, h), ix = sw * COMFORT, iy = sh * COMFORT;
     const l = cam.cx - sw / 2 + ix, r = cam.cx + sw / 2 - ix, t = cam.cy - sh / 2 + iy, b = cam.cy + sh / 2 - iy;
     if (box[0] < l || box[2] > r || box[1] < t || box[3] > b) return false;
     // In view but drawn tiny (zoomed far out on a big board): worth a zoom, unless that is as close as Follow goes.
-    const px = Math.max(box[2] - box[0], box[3] - box[1]) * cam.scale;
-    if (px >= least) return true;
+    if (size * cam.scale >= least) return true;
     const want = cameraFor(box, w, h, cam, kind);
     return want.scale <= cam.scale * 1.05;
   }
@@ -223,7 +222,7 @@ globalThis.WaffleSplitFollow = (() => {
   const ownsPane = pane => host?.ownsPane?.(pane) ?? panes().some(p => samePane(p, pane));
   function level(o) {return o?.level || M()?.level?.() || "full";}
   // Ease the pane's camera onto box, or to a camera that it had (to). near: the user asked to go there. The pane is {view, canvas}; repaint(view) asks for a frame.
-  function glide(pane, box, {kind = "pcb", to: home = null, force = !!home, near = false, repaint = null, done = null, level: lv = null} = {}) {
+  function glide(pane, box, {kind = "pcb", to: home = null, force = !!home, near = false, size = undefined, repaint = null, done = null, level: lv = null} = {}) {
     const view = pane?.view;
     if (!view || !box && !home) return null;
     const current = () => !host || pane.docId == null || ownsPane(pane);
@@ -231,7 +230,7 @@ globalThis.WaffleSplitFollow = (() => {
     const w = pane.canvas?.clientWidth || 800, h = pane.canvas?.clientHeight || 600;
     const from = view.camera();
     cancelGlide(view);
-    if (!force && inView(box, from, w, h, kind, near ? NEAR_PX : MIN_PX)) {done?.("in-view"); return "in-view";}
+    if (!force && inView(box, from, w, h, kind, near ? NEAR_PX : MIN_PX, size)) {done?.("in-view"); return "in-view";}
     const to = home ?? cameraFor(box, w, h, from, kind), L = level({level: lv});
     const paint = () => {try {if (repaint) repaint(view); else host?.repaintPane?.(pane);} catch (e) {G.console?.error?.(e);}};
     const Mo = M(), camera = G.WaffleCamera;

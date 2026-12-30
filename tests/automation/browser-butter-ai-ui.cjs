@@ -965,6 +965,8 @@ async function stepsWalk(browser, profile, shots) {
     // Its views go to what a row changes, on the sheet and on the board beside it, once the user rests on it. After it they are back.
     await page.evaluate(() => WaffleNavHost.act("split-counterpart"));
     await page.waitForFunction(() => WaffleNavHost.panes().length === 2);
+    // The tabs that come above the first canvas move it, and its artwork with it: the marks are drawn on the canvas itself.
+    await page.waitForFunction(() => WaffleNavHost.panes().every(({view, canvas}) => { const at = view.measured(); return at.left === canvas.offsetLeft && at.top === canvas.offsetTop; }));
     // The hint about the split keeps off the view, and with nothing selected the split shows a document of the suggestion.
     const [hint, field] = await page.evaluate(() => { WaffleToast.show("Click a part to find it in the schematic. Follow: on (toggle on the pane strip)", {ms: 200}); return [".ui-toast", "[data-tool-surface=agent]"].map(q => document.querySelector(q).getBoundingClientRect().toJSON()); });
     assert.ok(hint.width && hint.left > 0 && hint.right <= field.left, "it stands beside it: " + JSON.stringify([hint, field]));
@@ -984,7 +986,7 @@ async function stepsWalk(browser, profile, shots) {
     await row("Move C1").locator("input").focus();
     assert.deepEqual(await sees(parts), none);
     await change.getByRole("button", {name:"Hide preview"}).click();
-    await change.getByRole("button", {name:"Show on canvas"}).click();
+    await change.getByRole("button", {name:"Show preview"}).click();
     await input.hover();
     assert.deepEqual(await sees(parts), ["pcb true", "schematic true"]);
     await shot(page, "15-steps-split");
@@ -1021,6 +1023,13 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual([await places(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], [stood, "pending"], "a locked part stays where it is");
     await lock(["C1"], false);
     await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
+    // A dialog that asks the agent makes way for it. Where the one who asked has gone meanwhile, nothing is put in the field.
+    await page.evaluate(() => WaffleNavHost.act("component-stress"));
+    await page.locator("dialog[open]").getByRole("button", {name:"Ask agent"}).click();
+    await page.waitForFunction(() => !document.querySelector("dialog[open]") && /^Review the component stress analysis/.test(document.querySelector("[data-tool-surface=agent] textarea").value));
+    await input.fill("");
+    await page.evaluate(() => WaffleNavCommon.askAgent(WaffleNavHost, {prompt:"too late"}, () => false));
+    assert.equal(await input.inputValue(), "");
     // Another project in front takes nothing of a suggestion that waits, and opens the view at the question.
     const away = async () => {
       await page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); await h.activateProject(id); });

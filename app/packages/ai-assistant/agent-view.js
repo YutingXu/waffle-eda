@@ -582,7 +582,7 @@ globalThis.WaffleAgentView = (() => {
       sync(now);
       act.ticked(turn, ops, now);
     };
-    const preview = K.button(turn.ghostHidden || act.covered() ? "Show on canvas" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});
+    const preview = K.button(act.covered() ? "Show on canvas" : turn.ghostHidden ? "Show preview" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});
     preview.classList.add("agent-change-preview");
     state.append(count, preview);
     foot.append(review, apply);
