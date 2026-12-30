@@ -386,24 +386,35 @@ globalThis.WaffleNavCommon = (() => {
     }
   }
 
+  let loadingMenu = null; // the menu button whose menu is still loading
   function actionMenu(trigger, commands, options = {}) {
     trigger.setAttribute("aria-haspopup", "menu");
     trigger.setAttribute("aria-expanded", "false");
     trigger.classList.add("action-menu-button");
     trigger.onclick = async () => {
       // Expanded from the press on: a panel that waits for its open menu must not take the button away while the menu loads.
-      trigger.setAttribute("aria-expanded", "true");
+      trigger.setAttribute("aria-expanded", "true"); loadingMenu = trigger;
       try {
         const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
         const entries = typeof commands === "function" ? await commands() : commands;
         if (trigger.isConnected && !trigger.disabled) return menu.dropdown(trigger, entries, options);
       } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
+      finally { if (loadingMenu === trigger) loadingMenu = null; }
       trigger.setAttribute("aria-expanded", "false");
     };
     trigger.addEventListener("keydown", event => {
       if (event.key === "ArrowDown") {event.preventDefault(); trigger.click();}
     });
     return trigger;
+  }
+  // WaffleUIKit draws a container again: a press that waits for its menu goes to the same button of the new drawing, as an
+  // open menu does (WaffleContextMenu.keep).
+  function keepPress(container, rebuild, placeOf) {
+    const from = loadingMenu;
+    if (!from || !container.contains(from)) return rebuild();
+    const place = placeOf(container, from), out = rebuild();
+    if (!from.isConnected) place.find()?.click();
+    return out;
   }
 
   const statusMore = hasDOM() && document.getElementById("status-more");
@@ -492,7 +503,7 @@ globalThis.WaffleNavCommon = (() => {
     });
     return false;
   }
-  return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, keepPress, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, commandName, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};

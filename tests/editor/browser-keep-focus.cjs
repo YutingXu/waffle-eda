@@ -73,6 +73,20 @@ const show = process.argv.includes("--show");
           await page.evaluate(() => { menuBox.subject = "two"; drawMenuBox(); }); await page.waitForTimeout(50);
           assert.equal((await now())[0], false, "another subject");
         }
+        // Pressed while the menus still load: the button that takes its place opens the menu, unless it is another object's.
+        for (const subject of how === "redraw" ? ["two", "three"] : ["two"]) {
+          await page.evaluate(() => {
+            const menus = WaffleContextMenu, lazy = WaffleLazy;
+            const loaded = new Promise(done => { globalThis.menusLoad = () => { globalThis.WaffleContextMenu = menus; globalThis.WaffleLazy = lazy; done(menus); }; });
+            globalThis.WaffleContextMenu = undefined; globalThis.WaffleLazy = {...lazy, need: names => names === "WaffleContextMenu" ? loaded : lazy.need(names)};
+            menuBox.lastChild.focus();
+          });
+          await page.keyboard.press("ArrowDown");
+          await page.evaluate(subject => { const old = menuBox.lastChild; menuBox.subject = subject; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); menusLoad(); }, subject);
+          await page.waitForTimeout(50);
+          assert.deepEqual((await now()).slice(0, 2), subject === "two" ? [true, "true"] : [false, "false"], how + ", pressed before the menus are there: " + subject);
+          if (subject === "two") await page.keyboard.press("Escape");
+        }
         await page.evaluate(() => menuBox.remove());
       }
     });

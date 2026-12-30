@@ -1139,7 +1139,7 @@ globalThis.WaffleUIKit = (() => {
    *  the one now in its place, else on the container. The same control has the same name (its data-key, label or text) in the
    *  same row (the nearest [data-key] or [data-command] around it). A focus that rebuild() sets itself stays. Returns what
    *  rebuild() returns. A surface with text fields in it draws through redraw(). */
-  const keepFocus = (container, rebuild) => refocus(container, rebuild);
+  const keepFocus = (container, rebuild) => refocus(container, () => G.WaffleNavCommon.keepPress(container, rebuild, placeOf));
   // text: what was typed in the focused field and is typed again in the one that takes its place. late: a control that is
   // not there at once may still come (a section that loads); until then the keyboard waits on the container.
   function refocus(container, rebuild, {text, late} = {}) {
@@ -1280,7 +1280,7 @@ globalThis.WaffleUIKit = (() => {
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from ? !keep || keep(from, alike) : alike) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
+      if (from ? !keep || keep(from, alike) : alike) refocus(container, alike ? () => G.WaffleNavCommon.keepPress(container, draw, placeOf) : draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
