@@ -931,7 +931,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
       ...origAltiumExport,
       exportProject(proj, obs) {
         const r = origAltiumExport.exportProject(proj, obs);
-        r.diagnostics = [...(r.diagnostics || []), "MainBoard: Coordinates were shifted into Altium's workspace."];
+        r.diagnostics = [...(r.diagnostics || []).filter(m => !/MainBoard:.*shifted/i.test(m)), "MainBoard: Coordinates were shifted into Altium's workspace."];
         return r;
       }
     };
