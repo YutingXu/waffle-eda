@@ -411,16 +411,8 @@ globalThis.WaffleStress = (() => {
       toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
       actions: [{label: "Ask agent", role: "utility", run: async () => {
-        const cur = WaffleProjectSession.capture(host, {document: false});
-        try {
-          const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
-          if (!mod) return false;
-          const UI = await globalThis.WaffleLazy.need(mod);
-          if (!cur() || !UI?.open) return false;
-          const c = rep?.counts;
-          const summary = c ? " (" + c.fail + " over rating, " + c.warn + " over derated limit, " + c.missing + " missing rating)" : "";
-          await UI.open({prompt: "Review the component stress analysis" + summary + " and recommend derating or part changes."});
-        } catch (e) { host.info?.(e.message); }
+        const c = rep?.counts, summary = c ? " (" + c.fail + " over rating, " + c.warn + " over derated limit, " + c.missing + " missing rating)" : "";
+        await WaffleNavCommon.askAgent(host, {prompt: "Review the component stress analysis" + summary + " and recommend derating or part changes."});
         return false;
       }}, {label: "Export CSV…", role: "utility", run: async () => {
         if (!rep) return false;

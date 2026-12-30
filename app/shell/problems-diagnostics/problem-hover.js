@@ -234,18 +234,12 @@ globalThis.WaffleProblemHover = (() => {
       }, e => host.info?.(e.message));
     }));
     actions.append(action(t("problems.hover.ask_agent"), () => {
-      const owner = G.WaffleProjectSession.capture(host, {document: true});
       const finding = {
         ...G.WaffleChecks.brief(first.raw, {source: {drc: "drc", insight: "insights"}[first.kind], doc: hit.d.id, unit: unit()}),
-        objects: first.objects,
-        documentName: hit.d.name,
-        at: hit.at
+        objects: first.objects, documentName: hit.d.name, at: hit.at
       };
       hide(true);
-      G.WaffleLazy.need("WaffleAskUI").then(ui => {
-        if (!owner()) return;
-        ui?.open?.({finding});
-      }, e => host.info?.(e.message));
+      void G.WaffleNavCommon.askAgent(host, {finding}, G.WaffleProjectSession.capture(host, {document: true}));
     }));
     parts.push(actions);
     card.replaceChildren(...parts);

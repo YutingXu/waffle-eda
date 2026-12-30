@@ -4269,7 +4269,7 @@
   globalThis.WaffleNavCommon?.hostReady(navHost);
   // The empty Home canvas can take its first fit from layout, before its first painted frame.
   if(starter&&!globalThis.__waffleOpeningProject&&globalThis.WafflePref?.get("general.startPage","auto")!=="never")homeFit=doc();
-  followLive();refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);restoreSplit();
+  followLive();refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);paneObserver.observe(panes[0].stage);restoreSplit();
   startWorkbench();
   extensionHost=({
     project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,

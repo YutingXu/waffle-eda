@@ -296,27 +296,12 @@ globalThis.WaffleContextMenu = (() => {
       await history.open({target});
     } catch (error) { ctx.host.info(error.message); }
   }
-  // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
-  async function askAgent(ctx) {
-    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
-    const mod = L?.forAction?.("agent-toggle")?.[0];
-    if (!mod) return;
-    const [UI, Checks] = await Promise.all([L.need(mod), L.need("WaffleChecks")]);
-    if (!ctx.isCurrent() || !UI?.open) return;
-    if (ctx.marker) {
-      const finding = Checks.brief(ctx.marker, {source: "drc", doc: ctx.doc.id, unit: ctx.host.units?.()});
-      ctx.host.afterWait(focusMoved, () => { void UI.open({finding, focusMoved}); });
-      return;
-    }
-    const item = ctx.item, ref = item?.ref || ctx.net || (item ? item.kind + ":" + String(item.id).slice(-4) : "");
-    const attachment = ref ? {
-      kind: item?.kind === "part" ? "part" : ctx.net ? "net" : "item",
-      token: "@" + ref, label: "@" + ref,
-      icon: item?.kind === "part" ? "chip" : ctx.net ? "netlabel" : "locate",
-      docId: ctx.doc?.id || null, itemId: item?.id || null, net: ctx.net || null
-    } : null;
-    ctx.host.afterWait(focusMoved, () => { void UI.open({attachment, focusMoved}); });
+  function askAgent(ctx) {
+    return globalThis.WaffleNavCommon.askAgent(ctx.host, async () => ctx.marker
+      ? {finding: (await globalThis.WaffleLazy.need("WaffleChecks")).brief(ctx.marker, {source: "drc", doc: ctx.doc.id, unit: ctx.host.units?.()})}
+      : {item: ctx.item, net: ctx.net, documentId: ctx.doc.id}, ctx.isCurrent);
   }
+  // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
   async function addComment(ctx) {
     const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");

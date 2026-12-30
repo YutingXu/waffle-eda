@@ -40,7 +40,6 @@ globalThis.WaffleDRCMarkers = (() => {
   // and draw on the board only while one is chosen there (focused).
   const LISTED = new Set(["courtyard"]);
   const listedOut = (v, focused) => LISTED.has(v.type) && v !== focused;
-  // One copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
 
   // ------------------------------------------------------------------ geometry
   const glyph = v => v.otherId && v.otherId !== v.id || PAIRED.has(v.type) ? "x" : "o";

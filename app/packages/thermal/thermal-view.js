@@ -99,17 +99,10 @@ globalThis.WaffleThermalView = (() => {
           {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
         const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in messages");
-        const askAgent = button("Ask agent", () => {
-          const cur = owner.isCurrent, mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
-          if (!mod) return;
-          globalThis.WaffleLazy.need(mod).then(UI => {
-            if (!cur() || !UI?.open) return;
-            const raw = status.textContent?.trim() || "";
-            const note = raw && raw !== "Steady-state estimate" ? " (" + raw + ")" : "";
-            const prompt = "Review the " + (view.tab === "current" ? "IPC-2152 current capacity" : "thermal temperature rise") + " analysis" + note + " and suggest cooling or copper improvements.";
-            void UI.open({prompt});
-          }, err => H.info?.(err.message));
-        }, "ui-button", "Ask the agent about this thermal summary");
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const raw = status.textContent?.trim() || "", note = raw && raw !== "Steady-state estimate" ? " (" + raw + ")" : "";
+          return {prompt: "Review the " + (view.tab === "current" ? "IPC-2152 current capacity" : "thermal temperature rise") + " analysis" + note + " and suggest cooling or copper improvements."};
+        }, owner.isCurrent), "ui-button", "Ask the agent about this thermal summary");
         askAgent.dataset.variant = "quiet";
         const status = WaffleUIKit.statusLine("Steady-state estimate");
         status.setAttribute("aria-live", "polite");

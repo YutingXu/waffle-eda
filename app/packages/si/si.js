@@ -3386,18 +3386,10 @@ globalThis.WaffleSI = (() => {
         toMessages.dataset.variant = "secondary";
         const analyseSelBtn = button("Analyse selected net", () => { const n = selectedNet(); if (n) quick(n); else H.info("Select a track or highlight a net first."); }, "ui-button");
         analyseSelBtn.dataset.variant = "secondary";
-        const askAgent = button("Ask agent", () => {
-          const cur = WaffleProjectSession.capture(H, {document: false});
-          const mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
-          if (!mod) return;
-          globalThis.WaffleLazy.need(mod).then(UI => {
-            if (!cur() || !UI?.open) return;
-            const net = focusNet || selectedNet();
-            const note = last && summary.textContent ? " (" + summary.textContent.trim() + ")" : "";
-            const prompt = "Review the Signal Integrity results" + (net ? " for @" + net : "") + note + " and explain any impedance, return-path, or crosstalk issues.";
-            void UI.open({prompt, attachment: net ? {kind: "net", token: "@" + net, label: "@" + net, icon: "netlabel", docId: H.doc()?.id || null, net} : null});
-          }, err => H.info?.(err.message));
-        }, "ui-button", "Ask the agent about this SI summary");
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const net = focusNet || selectedNet(), note = last && summary.textContent ? " (" + summary.textContent.trim() + ")" : "";
+          return {prompt: "Review the Signal Integrity results" + (net ? " for @" + net : "") + note + " and explain any impedance, return-path, or crosstalk issues.", net, documentId: H.doc()?.id};
+        }), "ui-button", "Ask the agent about this SI summary");
         askAgent.dataset.variant = "quiet";
         const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
         analyseBtn.dataset.variant = "primary";

@@ -103,16 +103,10 @@ globalThis.WafflePDNView = (() => {
         status.setAttribute("aria-live", "polite");
         const footStart = el("div", null, "ui-split-foot-start");
         const msgs = button("Send to messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
-        const askAgent = button("Ask agent", () => {
-          const cur = owner.isCurrent, mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
-          if (!mod) return;
-          globalThis.WaffleLazy.need(mod).then(UI => {
-            if (!cur() || !UI?.open) return;
-            const n = netSetup(), note = resultShown() && status.textContent ? " (" + status.textContent.trim() + ")" : "";
-            const prompt = "Review the PDN analysis for rail " + (n?.net || "active rail") + note + " and suggest improvements.";
-            void UI.open({prompt, attachment: n?.net ? {kind: "net", token: "@" + n.net, label: "@" + n.net, icon: "netlabel", docId: board()?.id || null, net: n.net} : null});
-          }, err => H.info?.(err.message));
-        }, "ui-button", "Ask the agent about this PDN summary");
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const net = netSetup()?.net, note = resultShown() && status.textContent ? " (" + status.textContent.trim() + ")" : "";
+          return {prompt: "Review the PDN analysis for rail " + (net || "active rail") + note + " and suggest improvements.", net, documentId: board()?.id};
+        }, owner.isCurrent), "ui-button", "Ask the agent about this PDN summary");
         askAgent.dataset.variant = "quiet";
         footStart.append(msgs, askAgent, status);
         const actions = el("div", null, "ui-split-foot-end");
