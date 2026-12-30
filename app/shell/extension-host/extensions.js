@@ -580,7 +580,8 @@ globalThis.WaffleExtensions = (() => {
     let resolveReady, rejectReady;
     p.ready = new Promise((res, rej) => { resolveReady = res; rejectReady = rej; });
     p.inline = !!w.inline; p.paused = 0; p.cpu = []; p.lastUse = Date.now();
-    const timer = setTimeout(() => stop(p, "The extension host did not start."), 5000);
+    // A browser worker that fails to start may say nothing. One that reports its own end (reportsEnd) is waited for.
+    const timer = w.reportsEnd ? 0 : setTimeout(() => stop(p, "The extension host did not start."), 5000);
     w.onmessage = ev => {
       if (p.worker !== w) return;
       const n = ev.data?.batch?.length || 0;
