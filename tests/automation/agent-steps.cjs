@@ -1,0 +1,113 @@
+"use strict";
+// A suggestion in steps (agent-steps.js, WaffleProposal.compose): the draft of an agent, made by the app's own commands in random order
+// on the demo project. Every set of ticks that holds what its rows need applies, is the draft restricted to it, in the
+// draft's order, and is taken back exactly by one Undo. Then: what a row needs, and which rows still fit after an edit of the user.
+//   node tests/automation/agent-steps.cjs [SEED]      or      scripts/test-jsc.sh agent-steps
+const assert = require("node:assert/strict");
+for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
+  "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, P = WaffleProposal, S = WaffleAgentSteps, U = WaffleUndoStore, W = WaffleSchAuthor;
+const base = WaffleParts.example(), of = (p, kind) => p.documents.find(d => d.kind === kind);
+let seed = Number(process.argv[2]) || 1;
+const random = () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6D2B79F5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
+const pick = list => list[Math.floor(random() * list.length)], some = (list, n) => list.filter(() => random() < n / list.length);
+
+// ---- The commands, as [tool, title, edit(p)] ----
+const parts = d => d.items.filter(i => i.kind === "part"), tracks = d => d.items.filter(i => i.kind === "track");
+const track = net => ({id: A.id(), kind: "track", net, layer: pick(["Top", "Bottom"]), width: .3, points: [[random() * 30, random() * 20], [random() * 30, random() * 20]].map(q => q.map(v => Math.round(v * 100) / 100))});
+const COMMANDS = {
+  move_parts: p => { const part = pick(parts(of(p, "pcb"))); W.moveComponent(p, {board: of(p, "pcb").id, component: part.id, dx: 1 + random(), dy: 0}); return "Move " + part.ref; },
+  delete_objects: p => { const d = of(p, pick(["pcb", "schematic"])), ids = some(d.items.filter(i => i.kind !== "part" || random() < .2), 2).map(i => i.id); if (ids.length) W.deleteItems(p, {document: d.id, ids}); return "Delete " + ids.length; },
+  route_connection: p => { const d = of(p, "pcb"), net = pick(tracks(d))?.net ?? "VDD", add = [track(net), track(net), {id: A.id(), kind: "via", net, x: 3, y: 3, diameter: .6, drill: .3}];
+    d.items.splice(random() < .4 ? d.items.length : 3, 0, ...add); return "Route " + net; },
+  set_values: p => { const d = of(p, pick(["pcb", "schematic"])), list = d.kind === "pcb" && random() < .5 ? tracks(d) : parts(d), one = pick(list); if (one.kind === "track") one.width = .2 + random(); else if (random() < .5) one.value = "v" + Math.floor(random() * 99);
+    else { const free = ["R1", "R2", "R7", "C1", "C9"].find(ref => !parts(d).some(i => i.ref === ref)); if (free) one.ref = free; } return "Set " + (one.ref ?? one.net); },
+  place_part: p => { const lib = random() < .4 && {...A.clone(pick(p.library)), id: A.id(), name: "New part"}; if (lib) p.library.push(lib);
+    const def = lib || random() < .5 && p.library.findLast(d => d.symbol) || pick(p.library.filter(d => d.symbol)), n = Math.floor(random() * 40); W.placePart(p, {sheet: of(p, "schematic").id, def: def.id, x: 200 + 20 * n, y: 200}); return "Place " + parts(of(p, "schematic")).at(-1).ref; },
+  connect_pins: p => { const d = of(p, "schematic"), part = parts(d).at(-1), [x, y] = A.pins(part, p.library.find(l => l.id === part.def), "schematic")[0].at; W.addWire(p, {sheet: d.id, points: [[x, y], [x, y - 10]]}); W.addNetLabel(p, {sheet: d.id, x, y: y - 10, text: "N" + Math.floor(random() * 9)}); return "Connect " + part.ref; },
+  update_board: p => { const {plan, E} = {E: WaffleECO, plan: WaffleECO.plan(p, {board: of(p, "pcb").id, direction: "pcb"})}; E.execute(p, plan, null, {}); return "Update board"; },
+  board_rules: p => { const d = of(p, "pcb"); d.grid = pick([.1, .2, .25, .5]); return "Set grid"; }
+};
+function draftOf(project, count) {
+  let now = A.clone(project);
+  const steps = [];
+  for (let n = 0; steps.length < count && n < 60; n++) {
+    const tool = pick(Object.keys(COMMANDS)), next = A.clone(now);
+    let title;
+    try { title = COMMANDS[tool](next); A.validate(next); } catch { /* silent: probe */ continue; } // the command does not fit this draft
+    const ops = P.diff(now, next);
+    if (ops.length) { steps.push({id: "s" + n, tool, title, needs: [], ops}); now = next; }
+  }
+  return {steps, draft: now};
+}
+// ---- What ticks must give, told from the steps alone: every object that ever was, in its order, some of them left out ----
+const keyOf = op => [op.target, op.document, op.op === "add" ? op.value.id : op.id, ...(op.target === "document" ? [op.path[0]] : [])].join("\0");
+function restricted(project, steps, draft, ticked) {
+  const out = A.clone(project);
+  const lists = p => [["library", undefined, p.library], ...p.documents.map(d => ["item", d.id, d.items])];
+  for (const [target, document, list] of lists(out)) {
+    const all = list.map(v => v.id), last = new Map(lists(draft).find(l => l[0] === target && l[1] === document)[2].map(v => [v.id, v])), was = new Map(list.map(v => [v.id, v]));
+    for (const op of steps.flatMap(s => s.ops)) if (op.op === "add" && op.target === target && op.document === document && !all.includes(op.value.id)) all.splice(op.after_id == null ? 0 : all.indexOf(op.after_id) + 1, 0, op.value.id);
+    list.splice(0, list.length, ...all.map(id => (ticked.has([target, document, id].join("\0")) ? last : was).get(id)).filter(Boolean));
+  }
+  for (const d of out.documents) for (const op of steps.flatMap(s => s.ops)) if (op.target === "document" && op.id === d.id && ticked.has(keyOf(op))) d[op.path[0]] = draft.documents.find(x => x.id === d.id)[op.path[0]];
+  return JSON.parse(JSON.stringify(out));
+}
+const ctxOf = project => ({project, defs: new Map(project.library.map(d => [d.id, d])), edit: fn => { fn(); }});
+
+let subsets = 0, partly = 0;
+for (let round = 0; round < 60; round++) {
+  const {steps, draft} = draftOf(base, 2 + Math.floor(random() * 9)), proposal = S.suggestion({steps}, base, {tool: "test"});
+  if (!proposal) continue;
+  const rows = S.rows(proposal);
+  assert.deepEqual(rows.flatMap(r => r.ops).sort((a, b) => a - b), [...proposal.ops.keys()], "each operation is in one row");
+  assert.equal(new Set(proposal.ops.filter(op => op.op !== "set").map(keyOf)).size, proposal.ops.filter(op => op.op !== "set").length);
+  for (let n = 0; n < 12; n++) {
+    const on = new Set(n % 2 ? proposal.ops.keys() : []);
+    for (let k = 0; k < n; k++) { const i = Math.floor(random() * rows.length); S.tick(proposal, on, i, !S.isOn(rows[i], on)); }
+    for (const r of rows) if (S.isOn(r, on)) for (const i of r.needs) assert.ok(S.isOn(rows[i], on), "a ticked row has what it needs");
+    if (!on.size) continue;
+    U.reset();
+    const live = A.clone(base), before = JSON.stringify(live), history = [], future = [], mark = U.mark(live), told = () => "round " + round + ", ticks " + rows.filter(r => S.isOn(r, on)).map(r => r.title) + " of " + rows.map((r, i) => i + " " + r.title + " needs [" + r.needs + "]").join("; ");
+    try { assert.equal(WaffleAI.apply(ctxOf(live), proposal, on.size === proposal.ops.length ? undefined : [...on]), on.size); } catch (e) { e.message = told() + ": " + e.message; throw e; }
+    assert.deepEqual(JSON.parse(JSON.stringify(live)), restricted(base, steps, draft, new Set([...on].map(i => keyOf(proposal.ops[i])))), told());
+    U.checkpoint(history, future, mark); WaffleJournal.record(live);
+    assert.equal(history.length, 1);
+    U.jump(history, future, U.mark(live), -1);
+    assert.equal(JSON.stringify(live), before, told());
+    subsets++; if (on.size < proposal.ops.length) partly++;
+  }
+}
+assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets);
+
+// ---- What a row needs and what happens to it when the user goes on working ----
+{
+  const live = A.clone(base), board = of(live, "pcb"), sheet = of(live, "schematic"), part = parts(board).find(i => Object.values(i.pinNets).includes("VDD")), other = tracks(board).find(i => !Object.values(part.pinNets).includes(i.net));
+  const steps = [], made = (tool, title, change) => { const next = A.clone(now); change(next); steps.push({id: "s" + steps.length, tool, title, needs: [], ops: P.diff(now, next)}); now = next; };
+  let now = A.clone(live);
+  made("move_parts", "Move the part", p => W.moveComponent(p, {board: board.id, component: part.id, dx: 1, dy: 0}));
+  made("route_connection", "Route VDD", p => { of(p, "pcb").items.push({...track("VDD"), id: "new-1"}); });
+  made("set_values", "Widen the track", p => { of(p, "pcb").items.find(i => i.id === other.id).width = .7; });
+  made("set_values", "Widen the new track", p => { of(p, "pcb").items.find(i => i.id === "new-1").width = .8; });
+  made("place_part", "Place a part", p => W.placePart(p, {sheet: sheet.id, def: "std-r", x: 200, y: 200}));
+  made("connect_pins", "Wire it", p => { const placed = parts(of(p, "schematic")).at(-1), [x, y] = A.pins(placed, p.library.find(l => l.id === placed.def), "schematic")[0].at; W.addWire(p, {sheet: sheet.id, points: [[x, y], [x, y - 10]]}); });
+  made("update_board", "Update the board", p => WaffleECO.execute(p, WaffleECO.plan(p, {board: board.id, direction: "pcb"}), null, {}));
+  const proposal = S.suggestion({steps}, live), rows = S.rows(proposal), turn = {proposal: "pending", result: {proposal}}, on = turn.enabledOps = new Set(proposal.ops.keys());
+  const ticks = () => rows.map(r => Number(S.isOn(r, on))).join("");
+  assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move the part", []], ["Route VDD, Widen the new track", [0]], ["Widen the track", []], ["Place a part", []], ["Wire it", [3]], ["Update the board", [3, 4]]]);
+  S.tick(proposal, on, 0, false); assert.equal(ticks(), "001111", "what needs the row goes with it");
+  S.tick(proposal, on, 1, true); assert.equal(ticks(), "111111", "what the row needs comes with it");
+  // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood behind.
+  board.items.splice(board.items.length - 1, 1); parts(sheet)[0].value = "mine";
+  assert.equal(S.refresh(turn, live, 1), false); assert.equal(ticks(), "111111"); assert.equal(turn.proposal, "pending");
+  // One on the same object takes only its row away, and gives the tick back with Undo.
+  const track0 = tracks(board).find(i => i.id === other.id), was = track0.width; track0.width = 1.5;
+  assert.equal(S.refresh(turn, live, 2), true); assert.equal(ticks(), "110111"); assert.match(turn.unfit[2], /has changed/);
+  assert.equal(P.apply(A.clone(live), proposal, {select: [...on]}), on.size, "the rest applies");
+  track0.width = was; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "111111"); assert.equal(turn.unfit, null);
+  // A row goes with one that it needs; with none left the suggestion is out of date, and a proposal without steps always goes as a whole.
+  board.items.splice(board.items.findIndex(i => i.id === part.id), 1); S.refresh(turn, live, 4); assert.equal(ticks(), "001111");
+  const wires = {proposal: "pending", result: {proposal: {...proposal, steps: undefined}}}; S.refresh(wires, live, 4);
+  assert.deepEqual([wires.proposal, wires.enabledOps.size], ["stale", 0]); assert.match(wires.proposalError, /not in this project/);
+}
+console.log("agent-steps ok: " + subsets + " sets, " + partly + " partial");

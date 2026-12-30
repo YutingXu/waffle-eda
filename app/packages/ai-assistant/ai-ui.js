@@ -8,7 +8,7 @@ globalThis.WaffleAskUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const Overlay = G.WaffleAgentOverlay, Bridge = G.WaffleAgentBridge;
   const NDJSON = G.WaffleNDJSONStream, Adapters = G.WaffleCLIAdapters;
-  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView;
+  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView, Steps = G.WaffleAgentSteps;
   const host = () => G.WaffleNavHost;
   const isMirrorWindow = () => G.WaffleProjectWindowClient?.isMirror?.() === true;
   const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
@@ -147,7 +147,7 @@ globalThis.WaffleAskUI = (() => {
     attachments.length = 0;
     Overlay.clearAll();
     setDraft(thr.draftText || "");
-    invalidateStaleProposals();
+    refitProposals();
     render();
   }
 
@@ -636,7 +636,7 @@ globalThis.WaffleAskUI = (() => {
   const trustName = () => TRUST.find(([id]) => id === trust)[1];
   /** Marks an object on the canvas while it is pointed at in the view; it selects nothing and moves nothing. */
   function point(target) {
-    Overlay.point(target && {docId: target.documentId, itemIds: target.id ? [target.ownerId ?? target.id] : [], net: target.net, bounds: target.bounds});
+    Overlay.point(target && {docId: target.documentId, itemIds: target.ids ?? (target.id ? [target.ownerId ?? target.id] : []), net: target.net, bounds: target.bounds});
   }
   /** Goes to an object that the text names: the document opens, the object is selected and framed. */
   function go(target, source) {
@@ -645,7 +645,7 @@ globalThis.WaffleAskUI = (() => {
     if (source) probeCitation(target, source.citation); else void U.probe({documentId: target.documentId, id: target.id, net: target.net}, {});
   }
 
-  function syncActiveProposalPreview(focusedTurn = null, focusedIndex = null) {
+  function syncActiveProposalPreview(focusedTurn = null, focused = null) {
     const active = focusedTurn || [...turns].reverse().find(t => t.proposal === "pending" && !t.ghostHidden && t.result?.proposal);
     if (!active || active.proposal !== "pending" || active.ghostHidden || !active.result?.proposal) {
       Overlay.clearProposalPreview();
@@ -653,9 +653,9 @@ globalThis.WaffleAskUI = (() => {
     }
     const about = View.describe(active.result.proposal, host()?.project?.(), active.enabledOps);
     Overlay.setProposalPreview(active.result.proposal, active.enabledOps, {
-      focusedIndex, tone: "accent", tags: about.tags,
+      focused, tone: "accent", tags: about.tags,
       bar: {
-        summary: about.title,
+        summary: about.title, count: about.chosen, all: about.count,
         onReview: () => reviewProposal(active),
         onApply: () => applyInlineProposal(active),
         onDismiss: () => { if (drawer()) showView(); else active.ghostHidden = true; render(); focusIn(".agent-change-preview"); }
@@ -663,19 +663,15 @@ globalThis.WaffleAskUI = (() => {
     });
   }
 
-  function invalidateStaleProposals() {
+  // What waits is held against the design as it is now (WaffleAgentSteps): once a run of edits is over, and before it is applied.
+  let refitting = 0;
+  function refitLater() { clearTimeout(refitting); refitting = setTimeout(() => refitProposals(), 120); }
+  function refitProposals(of = turns) {
     const h = host();
-    if (!h) return;
-    const rev = h.authoredRevision?.() ?? h.revision?.();
-    let changed = false;
-    for (const turn of turns) {
-      if (turn.proposal === "pending" && turn.proposalBaseRevision != null && turn.proposalBaseRevision !== rev) {
-        turn.proposal = "stale";
-        turn.proposalError = "The design changed after this suggestion.";
-        changed = true;
-      }
-    }
+    if (!h) return false;
+    const changed = of.filter(turn => Steps.refresh(turn, h.project(), h.authoredRevision?.() ?? h.revision?.())).length > 0;
     if (changed) { syncActiveProposalPreview(); render(); }
+    return changed;
   }
 
   // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
@@ -781,13 +777,13 @@ globalThis.WaffleAskUI = (() => {
     if (r.citationsOmitted) notes.push(r.citationsOmitted + " more " + (r.citationsOmitted === 1 ? "source" : "sources") + " not shown (16 at most).");
     if (turn.partial) notes.push(turn.partial);
     if (notes.length) add("notes", notes.length, () => K.statusLine(notes.join(" "), {tone: "warning"}));
-    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError], () => View.change(turn, host()?.project?.(), changeActs));
+    if (r.proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.unfit], () => View.change(turn, host()?.project?.(), changeActs));
     if (r.suggestionRefused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: r.suggestionRefused})));
   }
 
   const changeActs = {
     apply: turn => applyInlineProposal(turn), review: turn => reviewProposal(turn), preview: showPreview, covered: () => !!drawer(), again: turn => askAgain(turn), point,
-    focus: (turn, index) => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, index); },
+    focus: (turn, ops) => { if (turn.proposal === "pending") syncActiveProposalPreview(turn, ops); },
     undone: turn => { turn.proposal = "undone"; scheduleSaveThread(); render(); focusIn(".agent-change summary"); }
   };
   // The question goes out again as it was; what is being typed stays in the field.
@@ -841,10 +837,13 @@ globalThis.WaffleAskUI = (() => {
         await prep.AI.prepareFolderProposal(prep.ctx, turn.result.proposal);
         if (!prep.owner()) { turn.proposal = "stale"; syncActiveProposalPreview(); return; }
       }
-      prep.AI.inspect(turn.result.proposal, prep.project);
-      const selected = [...(turn.enabledOps || [])].sort((a, b) => a - b);
-      const pick = selected.length === turn.result.proposal.ops.length ? undefined : selected;
-      const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal, pick);
+      // Where a step fell away since it was ticked, what is left is for the user to see first.
+      turn.applying = false;
+      if (refitProposals([turn])) { h.info?.("The design changed. Look at the suggestion again."); return; }
+      turn.applying = true;
+      const {select} = Steps.picked(turn);
+      prep.AI.inspect(turn.result.proposal, prep.project, {select});
+      const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal, select);
       if (!count) throw Error("The edit was blocked. Check edit locks and released revisions.");
       turn.proposal = "applied";
       turn.applied = count;
@@ -872,20 +871,21 @@ globalThis.WaffleAskUI = (() => {
     if (!prep) { turn.proposal = "stale"; syncActiveProposalPreview(); render(); return; }
     const warning = prep.sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(prep.sealing) : undefined;
     if (!prep.owner()) { turn.proposal = "stale"; syncActiveProposalPreview(); render(); return; }
+    refitProposals([turn]);
+    if (turn.proposal !== "pending") return;
+    const {select, steps, sorted} = Steps.picked(turn), whole = Steps.whole(turn.result.proposal);
     const outcome = await U.review({title: "Review suggested change", warning,
       source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
-      rows: () => prep.AI.inspect(turn.result.proposal, prep.project),
-      note: turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,
+      rows: () => sorted(prep.AI.inspect(turn.result.proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
+      note: whole && turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,
       apply: async () => {
         if (!prep.owner() || writeLockMessage()) throw Object.assign(Error("The design changed during review."), {code: "stale_source"});
-        const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal);
+        const {count, revision} = await runProposalApply(prep.h, prep.AI, prep.ctx, turn.result.proposal, select);
         turn.appliedRevision = revision;
         return count;
       }});
-    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; turn.enabledOps = null; syncActiveProposalPreview(); }
-    else if (outcome.status === "cancelled") {
-      try { prep.AI.inspect(turn.result.proposal, prep.project); } catch (error) { turn.proposal = "stale"; turn.proposalError = error.message; syncActiveProposalPreview(); }
-    }
+    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; syncActiveProposalPreview(); }
+    else if (outcome.status === "cancelled") refitProposals([turn]);
     scheduleSaveThread();
     render();
     focusIn(turn.proposal === "pending" ? ".agent-change-foot > button" : ".agent-change .ui-notice-actions button");
@@ -1386,7 +1386,7 @@ globalThis.WaffleAskUI = (() => {
           return;
         }
         if (event === "document") { cancelAllLocalTurns(); Snip.cancel(); Overlay.clearInspectionHalo(); }
-        if (event === "change") { invalidateStaleProposals(); return; }
+        if (event === "change") { refitLater(); return; }
         if (isOpen()) render();
       }));
     }

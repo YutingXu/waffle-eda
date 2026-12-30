@@ -213,11 +213,11 @@ globalThis.WaffleIntelUI = (() => {
     return G.WaffleNavCommon.actionMenu(K.iconButton("chevron", label, {size:"sm"}),
       commands.map(c => c === "-" ? c : {enabled:true, ...c}));
   }
-  // After an apply: one quiet receipt in the surface with Undo, then "Undone".
-  function receipt(slot, {count, what = "change", revision = host()?.revision?.()}, onUndo) {
+  // After an apply: one quiet receipt in the surface with Undo, then "Undone". rest: a sentence on what was left out.
+  function receipt(slot, {count, what = "change", rest = "", revision = host()?.revision?.()}, onUndo) {
     const h = host(), session = G.WaffleProjectSession.hold(h);
     const current = () => session()?.id === h.activeProjectId();
-    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
+    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step." + (rest && " " + rest);
     const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
       if (!current() || h.revision() !== revision) { h.info("Other edits followed. Use Edit › Undo to step back."); return; }
       await h.act("undo");

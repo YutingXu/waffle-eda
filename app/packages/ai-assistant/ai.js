@@ -23,8 +23,8 @@ globalThis.WaffleAI=(()=>{
     freeze(proposal);
     editorDrafts.set(proposal,{host,project,folder,current,savedDigest,reviewed:false});
   }
-  function inspect(proposal,p){
-    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p):P().inspectV1(proposal,p);
+  function inspect(proposal,p,options){
+    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p,undefined,undefined,options):P().inspectV1(proposal,p);
     const draft=editorDraft(proposal,p), rows=P().inspect(proposal,p);
     draft.reviewed=true;
     return rows;

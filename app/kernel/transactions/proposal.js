@@ -146,7 +146,7 @@ globalThis.WaffleProposal = (() => {
   /** @param {boolean | "elsewhere"} [designators] */
   function check(proposal, p, limit, lookup, offset = 0, chosen = null, designators = true) {
     checkHeader(proposal, p, 2, proposal?.ops, MAX_OPS, id => lookup.docs.has(id));
-    const {docs, items, lib} = lookup, added = new Set(), seen = new Set(), removed = new Set(), parents = new Set(), rows = [];
+    const {docs, items, lib} = lookup, taken = n => !chosen || chosen.has(n), added = new Set(), seen = new Set(), removed = new Set(), parents = new Set(), rows = [];
     const final = {edits: new Map(), items: new Map(), docs: [], lib: [], gone: new Set()}, carried = new Map(), orderChanges = new Map();
     for (const o of proposal.ops) if (o?.op === "remove") { const k = o.target + "\0" + o.id; if (removed.has(k)) fail("The proposal removes the same object twice."); removed.add(k); }
     const checkLayers = (d, r) => {
@@ -154,17 +154,18 @@ globalThis.WaffleProposal = (() => {
       const name = d.kind === "pcb" && [r.layer, r.fromLayer, r.toLayer].find(l => l != null && !globalThis.WaffleLayers.key(l));
       if (name && !(carried.get(d) || carried.set(d, new Set(d.items.map(i => i.layer))).get(d)).has(name)) fail(short(name) + " is not a layer.");
     };
-    const checkOrder = (o, n, list, has) => { if (chosen && !chosen.has(n)) return; const ch = orderChanges.get(list) || orderChanges.set(list, new Map()).get(list);
-      if (o.op === "remove") ch.set(o.id, false);
-      else { if (o.after_id != null && !(ch.get(o.after_id) ?? has(o.after_id))) fail("Operation " + (n + 1) + " has an insertion predecessor missing from its destination.");
-        ch.set(o.value.id, true); } };
+    // An addition that is left out still says where the one after it goes (writeOps), if its own place is there.
+    const checkOrder = (o, n, list, has) => { const ch = orderChanges.get(list) || orderChanges.set(list, new Map()).get(list);
+      if (o.op === "remove") { if (taken(n)) ch.set(o.id, false); }
+      else if (o.after_id == null || (ch.get(o.after_id) ?? has(o.after_id))) ch.set(o.value.id, true);
+      else if (taken(n)) fail("Operation " + (n + 1) + " has an insertion predecessor missing from its destination."); };
     proposal.ops.forEach((o, n) => {
       const show = n >= offset && n < offset + limit, stale = w => fail(w + " has changed since this proposal was drafted. Generate a fresh proposal.");
       if (!plain(o) || !TARGETS.has(o.target) || !["set", "add", "remove"].includes(o.op)) fail("Operation " + (n + 1) + " is not supported.");
       if (o.target === "project" && o.op !== "set") fail("Operation " + (n + 1) + " cannot add or remove the project.");
       if (o.target === "item" && removed.has("document\0" + o.document) || o.op === "set" && removed.has(o.target + "\0" + o.id)) fail("The proposal edits an object that it also removes.");
       if (o.op === "set") {
-        checkPath(o.path); const checkCur = !chosen || chosen.has(n), hit = o.target === "item" ? items.get(o.id) : null;
+        checkPath(o.path); const checkCur = taken(n), hit = o.target === "item" ? items.get(o.id) : null;
         const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : hit?.d.id === o.document ? hit.i : null;
         const label = o.target === "project" ? "Project" : o.target === "document" ? owner?.name : o.target === "library" ? owner && "Library " + (owner.name || owner.id) : owner && nameOf(owner);
         if (checkCur && !owner) fail("Operation " + (n + 1) + " refers to an object that is not in this project.");
@@ -189,16 +190,16 @@ globalThis.WaffleProposal = (() => {
         const d = docs.get(o.document); if (!d) fail("Operation " + (n + 1) + " refers to a document that is not in this project.");
         checkOrder(o, n, d.items, id => items.get(id)?.d === d);
         if (o.op === "add") {
-          if (items.has(v.id) || added.has(v.id)) fail("Item " + v.id + " already exists."); added.add(v.id);
-          if (designators === true && (!chosen || chosen.has(n))) checkLayers(d, v);
-          if (v.kind === "part" && (!chosen || chosen.has(n))) { checkAddedPart(v); listIn(final.items, d).push(v); }
-        } else { const hit = items.get(o.id); if (!hit || hit.d !== d || !equal(hit.i, v)) stale(d.name + " · " + nameOf(v)); if (!chosen || chosen.has(n)) final.gone.add("item\0" + o.id); }
+          if (taken(n) && items.has(v.id) || added.has(v.id)) fail("Item " + v.id + " already exists."); added.add(v.id);
+          if (designators === true && taken(n)) checkLayers(d, v);
+          if (v.kind === "part" && taken(n)) { checkAddedPart(v); listIn(final.items, d).push(v); }
+        } else if (taken(n)) { const hit = items.get(o.id); if (!hit || hit.d !== d || !equal(hit.i, v)) stale(d.name + " · " + nameOf(v)); final.gone.add("item\0" + o.id); }
         if (show) rows.push({index: n, op: o, label: (o.op === "add" ? "Add " : "Remove ") + v.kind + " " + nameOf(v), detail: d.name}); return;
       }
       const map = o.target === "document" ? docs : lib, what = o.target === "document" ? "document" : "library entry";
       checkOrder(o, n, map, id => map.has(id));
       if (o.op === "add") {
-        if (map.has(v.id) || added.has(v.id)) fail("The " + what + " " + v.id + " already exists.");
+        if (taken(n) && map.has(v.id) || added.has(v.id)) fail("The " + what + " " + v.id + " already exists.");
         if (o.target === "document") {
           if (!Array.isArray(v.items)) fail("Operation " + (n + 1) + " is malformed.");
           const docIds = new Set();
@@ -207,15 +208,18 @@ globalThis.WaffleProposal = (() => {
           for (const id of docIds) added.add(id); if (Object.keys(v).some(k => CODE_FIELDS.has(k))) fail("Operation " + (n + 1) + " adds code to a document. Proposals cannot do that.");
         }
         added.add(v.id);
-        if (!chosen || chosen.has(n)) { if (o.target === "document") { const parts = v.items.filter(i => i?.kind === "part");
+        if (taken(n)) { if (o.target === "document") { const parts = v.items.filter(i => i?.kind === "part");
             for (const i of parts) checkAddedPart(i); if (parts.length) final.docs.push(v); } else final.lib.push(v); }
-      } else { if (!map.has(o.id) || !equal(bare(map.get(o.id)), bare(v))) stale("The " + what + " " + (v.name || v.id)); if (!chosen || chosen.has(n)) final.gone.add(o.target + "\0" + o.id); }
+      } else if (taken(n)) { if (!map.has(o.id) || !equal(bare(map.get(o.id)), bare(v))) stale("The " + what + " " + (v.name || v.id)); final.gone.add(o.target + "\0" + o.id); }
       if (show) rows.push({index: n, op: o, label: (o.op === "add" ? "Add " : "Remove ") + what + " " + (v.name || v.id), detail: ""});
     });
     if (designators) checkDesignators(p, final, designators === "elsewhere"); checkRevisions(p, proposal, chosen, designators === true); return rows;
   }
   const inspect = (proposal, p, limit = MAX_OPS, offset = 0, options = {}) => { proposal = inLayerKeys(proposal, p);
-    return check(proposal, p, limit, index(p, proposal), offset, null, options.designators ?? true); };
+    return check(proposal, p, limit, index(p, proposal), offset, options.select ? new Set(options.select) : null, options.designators ?? true); };
+  /** The same check for one part of a proposal after another, on one reading of the project: the answer takes operation numbers, and throws. */
+  const inspector = (proposal, p) => { proposal = inLayerKeys(proposal, p); const lookup = index(p, proposal);
+    return select => { check(proposal, p, 0, lookup, 0, new Set(select)); }; };
   const memberOwner = op => (op.target === "item" ? op.document : op.target === "document" || op.target === "library" ? (op.op === "add" ? op.value.id : op.id) : undefined);
   const memberOwners = proposal => [...new Set((proposal.version === 1 ? proposal.changes.map(r => r.document) : proposal.ops.map(memberOwner)).filter(id => id !== undefined))];
   function footprint(proposal, select) {
@@ -317,45 +321,36 @@ globalThis.WaffleProposal = (() => {
   }
   function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
     const after = (list, id, val) => { const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1; list.splice(at > 0 || id == null ? at : list.length, 0, val); };
+    const keyOf = o => (o.target === "item" ? "i\0" + o.document : o.target), listOf = o => (o.target === "item" ? docs.get(o.document).items : o.target === "document" ? p.documents : p.library);
+    // Additions that are left out stand in their list until the others are in, so that those go where the whole proposal has them.
+    const known = {item: items, document: docs, library: lib}, leftOut = n => chosen && !chosen.has(n), holds = (o, n) => o.op === "add" && leftOut(n) && !known[o.target].has(o.value.id), held = [];
     const counts = new Map();
-    for (let n = 0; n < proposal.ops.length; n++) {
-      if (chosen && !chosen.has(n)) continue;
-      const o = proposal.ops[n];
-      if (o.op === "set") continue;
-      const key = o.target === "item" ? "i\0" + o.document : o.target;
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
+    for (const [n, o] of proposal.ops.entries()) if (o.op !== "set" && (!leftOut(n) || holds(o, n))) counts.set(keyOf(o), (counts.get(keyOf(o)) || 0) + 1);
     const editors = new Map();
     const editorFor = (key, list) => {
       if ((counts.get(key) || 0) <= 8) return null;
       if (!editors.has(list)) editors.set(list, openList(list));
       return editors.get(list);
     };
+    const put = (o, v) => { const list = listOf(o), ed = editorFor(keyOf(o), list); if (ed) ed.add(o.after_id, v); else after(list, o.after_id, v); return v; };
+    const take = (o, id) => { const list = listOf(o), ed = editorFor(keyOf(o), list); return ed ? ed.remove(id) : list.splice(list.findIndex(x => x.id === id), 1); };
     let count = 0;
     try {
       for (const [n, o] of proposal.ops.entries()) {
-        if (chosen && !chosen.has(n)) continue; count++;
+        if (leftOut(n)) { if (holds(o, n)) { put(o, {id: o.value.id}); held.push(o); } continue; }
+        count++;
         if (o.op === "set") {
           const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : items.get(o.id).i; write(owner, o.path, o);
           if (o.target === "item") options.touch?.(items.get(o.id).d, [owner]); else if (o.target === "library") options.touch?.(null, [owner]);
           else options.touch?.(owner, [], [String(o.path[0])]);
-        } else if (o.target === "item") {
-          const d = docs.get(o.document), ed = editorFor("i\0" + o.document, d.items);
-          if (o.op === "add") { const v = clone(o.value); if (ed) ed.add(o.after_id, v); else after(d.items, o.after_id, v); options.touch?.(d, [v]); }
-          else { const gone = ed ? ed.remove(o.id) : d.items.splice(d.items.findIndex(i => i.id === o.id), 1); options.touch?.(d, gone); }
         } else {
-          const list = o.target === "document" ? p.documents : p.library, ed = editorFor(o.target, list);
-          let ch;
-          if (o.op === "add") {
-            const v = clone(o.value);
-            if (ed) ed.add(o.after_id, v); else after(list, o.after_id, v);
-            (o.target === "document" ? docs : lib).set(v.id, v);
-            ch = [v];
-          } else ch = ed ? ed.remove(o.id) : list.splice(list.findIndex(x => x.id === o.id), 1);
-          if (o.target === "library") options.touch?.(null, ch);
+          const rows = o.op === "add" ? [put(o, clone(o.value))] : take(o, o.id);
+          if (o.op === "add" && o.target !== "item") known[o.target].set(o.value.id, rows[0]);
+          if (o.target !== "document") options.touch?.(o.target === "item" ? docs.get(o.document) : null, rows);
         }
       }
     } finally {
+      for (const o of held) take(o, o.value.id);
       for (const ed of editors.values()) ed?.flush();
     }
     return count;
@@ -416,6 +411,33 @@ globalThis.WaffleProposal = (() => {
       if (op.op === "set") copyPath(owner, op.path, copies);
     }
     return root;
+  }
+  /** One list of operations for several made one after another, each on the result of those before it. The changes of one object are joined, and
+   *  what came and went again is not in it. The additions stand in the order of their place and the removals last, so that each predecessor is there. */
+  function compose(lists) {
+    const all = lists.flat(), idOf = o => (o.op === "add" ? o.value.id : o.id), keyOf = o => [o.target, o.document, idOf(o)].join("\0"), objects = new Map(), order = new Map(), out = [], removed = [];
+    const at = o => ({target: o.target, ...(o.target === "item" && {document: o.document})});
+    // Back from the last to the first: what each object was, as far as the operations tell.
+    for (const o of [...all].reverse()) {
+      const key = keyOf(o), s = objects.get(key) || objects.set(key, {o, id: idOf(o), was: null}).get(key);
+      if (o.op !== "set") { s.was = o.op === "add" ? null : clone(o.before); continue; }
+      checkPath(o.path); let owner = s.was ??= {};
+      for (const k of o.path.slice(0, -1)) owner = plain(owner[k]) ? owner[k] : owner[k] = {};
+      const last = o.path.at(-1); if (own(o, "before")) owner[last] = clone(o.before); else delete owner[last];
+    }
+    for (const s of objects.values()) s.now = clone(s.was);
+    for (const o of all) {
+      const s = objects.get(keyOf(o)); if (o.op === "set") { write(s.now, o.path, o); continue; }
+      s.now = o.op === "add" ? clone(o.value) : null; if (s.was) continue;
+      // The new objects of a list, each after its predecessor; one that the design has stands for itself.
+      const key = o.target + "\0" + o.document, l = order.get(key) || order.set(key, {ids: new Set(), rows: []}).get(key); l.list ??= openList(l.rows);
+      if (o.op === "remove") { l.list.remove(s.id); l.ids.delete(s.id); continue; }
+      if (o.after_id != null && !l.ids.has(o.after_id)) { l.ids.add(o.after_id); l.list.add("", {id: o.after_id}); }
+      l.ids.add(s.id); l.list.add(o.after_id, {id: s.id, s});
+    }
+    for (const {o, id, was, now} of objects.values()) if (was && now) fields(out, {...at(o), ...(id != null && {id})}, was, now, [], 0); else if (was) removed.push({op: "remove", ...at(o), id, before: was});
+    for (const l of order.values()) { l.list.flush(); l.rows.forEach(({s}, i) => { if (s) out.push({op: "add", ...at(s.o), after_id: l.rows[i - 1]?.id ?? null, value: s.now}); }); }
+    return out.concat(removed);
   }
   const guarded = (p, command, ops) => ({format: "atrium-ai", version: 2, project: p.name, source_sha256: null, document_ids: p.documents.map(d => d.id).sort(), tool: command, ops});
   function prepare(p, proposal, validate) {
@@ -482,5 +504,5 @@ globalThis.WaffleProposal = (() => {
     const accepted = edit(() => committed(p, proposal, () => { count = once(p, touch); if (validate) validate(p); }), undefined, () => (unknown ? undefined : hintsOf(p, byDoc, fs, library)), scope);
     return accepted === false ? 0 : count;
   }
-  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, inspector, compose, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();
