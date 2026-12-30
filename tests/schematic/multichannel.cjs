@@ -62,10 +62,16 @@ const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
   assert.equal(nl.components.length, 28);
   assert.deepEqual(nl.components.filter(c => c.ref.startsWith("U1_")).map(c => c.channel), ["CH1", "CH2", "CH3", "CH4"]);
   assert.ok(nl.nets.find(n => n.name === "VOUT_CH3").pins.includes("J2_CH3.1"));
+  // Two sheet symbols on one sheet are two channels as well: each has its own parts and its own local nets.
+  const q = WaffleParts.example(), top = A.sheet("schematic", "Top"), sheet = q.documents[0]; q.documents.unshift(top);
+  top.items.push(...["Left", "Right"].map((name, k) => S.make("sheetsymbol", [40 * k, 0], {name, sheet: sheet.id})));
+  const two = WaffleAPI.headless(q, {extension: {id: "test", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.project, pins = name => two.netlist().nets.find(n => n.name === name)?.pins.sort();
+  assert.equal(two.netlist().components.length, 14);
+  assert.deepEqual([pins("FILTER_Left"), pins("FILTER")], [["C1_Left.1", "R1_Left.2", "U1_Left.3"], undefined]);
+  assert.match(two.netlist({format: "spice"}).text, /^R1_Right VIN_Right FILTER_Right /m);
   void child;
 }
 
-// Sections 3–8 need the channel-aware hierarchy (per-channel nets) from the integration patch.
 {
 // 3. Board sync: channel 1 adopts the existing layout; channels 2–4 are added with rooms.
 var world = fourChannels();

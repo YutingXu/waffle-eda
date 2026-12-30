@@ -21,6 +21,17 @@ const board = (items, stackup = twoLayer(), outline = [[0, 0], [100, 0], [100, 1
 const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key === "Top").thickness;
 const setup = (extra = {}) => P.normalize({temperature: T, ...extra});
 
+// ---- 0. copper of a part without a pin number ---------------------------------------------------
+{
+  // A transistor's thermal pad and its vias carry the net the board gives them: the current reaches the plane below.
+  const vias = [-1, 1].map(x => ({number: "", x, y: 0, w: .6, h: .6, shape: "round", drill: .3, thermalVia: true, layer: "Multi", net: "V"}));
+  const defs = new Map([["pad1", def("pad1", [rect(1, 0, 0, 2, 2)])], ["fet", def("fet", [rect(1, 0, 0, 4, 4), ...vias])]]);
+  const strip = (layer, x0, x1) => ({id: "s" + layer, kind: "track", net: "V", layer, fill: true, closed: true, width: 0, points: [[x0, -1], [x1, -1], [x1, 1], [x0, 1]]});
+  const doc = board([strip("Bottom", 0, 50), part("j", "J1", "pad1", 50, 0, {1: "V"}, {layer: "Bottom"}), part("q", "Q1", "fet", 0, 0, {1: "V"})]);
+  const {report} = P.analyze(doc, defs, {net: "V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "Q1", current: 1}]}, setup());
+  assert.ok(!report.loads[0].unreached && report.loads[0].drop > 0, "the vias of the part carry the load");
+}
+
 // ---- 1. uniform strip: R = ρL/(wt) -------------------------------------------------------------
 {
   // A 2 mm × 52 mm fill on Top; 2 × 2 mm pads cover each end, so the copper between the pad

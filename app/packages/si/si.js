@@ -3158,8 +3158,11 @@ globalThis.WaffleSI = (() => {
     let nets = rep.nets;
     if (a.failing_only) nets = nets.filter(n => n.status !== "ok");
     const page = host.page || ((items) => ({items}));
-    return {document_id: doc.id, units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
-      options: rep.options, stats: rep.stats, notes: rep.notes,
+    // (capacitors are read from the layout, fitted or not)
+    const fits = globalThis.WaffleVariants?.includer(p, undefined, defs), open = fits ? (doc.items || []).filter(i => capOf(i) && !fits(i)).map(i => i.ref) : [];
+    const notes = open.length ? [...rep.notes, "Not fitted, but counted as a return path: " + open.slice(0, 20).join(", ") + (open.length > 20 ? " and " + (open.length - 20) + " more" : "") + "."] : rep.notes;
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
+      options: rep.options, stats: rep.stats, notes,
       summary: {nets: rep.nets.length, failing: rep.nets.filter(n => n.status === "fail").length, warnings: rep.nets.filter(n => n.status === "warn").length,
         reference_events: rep.events.length, return_path_issues: rep.returns.filter(r => r.status !== "ok").length, crosstalk_flags: rep.crosstalk.filter(x => x.status !== "ok").length},
       crosstalk: rep.crosstalk.slice(0, 50).map(x => ({victim: x.victim, aggressor: x.aggressor, relation: x.relation, length: x.length, min_gap: x.minGap, kb: r4(x.kb), next_pct: x.nextPct, fext_pct: x.fextPct, status: x.status})),

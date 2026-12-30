@@ -2380,7 +2380,7 @@ globalThis.WafflePDN = (() => {
     const runOpts = {includeAC, project: p, variant: a.variant};
     if (a.multi_stage && list.length > 1) {
       const sys = analyzeSystem(doc, defs, {...setup, nets: list}, {...runOpts, autoUpstream: a.auto_upstream !== false});
-      return {document_id: doc.id, units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", impedance: "Ω", frequency: "Hz"},
+      return {document_id: doc.id, variant: Waffle.variants.nameOf(p, a.variant), units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", impedance: "Ω", frequency: "Hz"},
         model: "Multi-stage DC 2D sheet PDN (series parts, upstream current propagation, shared ground superposition, current vectors) + optional AC target impedance.",
         temperature: setup.temperature, plating_mm: setup.plating, saved_setups: saved.nets.length,
         stages: sys.stages, shared_grounds: sys.sharedGrounds, total_power_w: sys.power,
@@ -2393,7 +2393,7 @@ globalThis.WafflePDN = (() => {
         out.push(formatRail(resObj.report, n, resObj));
       } catch (e) { out.push({net: n.net, error: e.message, setup: n}); }
     }
-    return {document_id: doc.id, units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", ...(includeAC ? {impedance: "Ω", frequency: "Hz"} : {})},
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p, a.variant), units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", ...(includeAC ? {impedance: "Ω", frequency: "Hz"} : {})},
       model: "DC 2D sheet model: R□ = ρ(T)/t per copper layer, adaptive quadtree grid, exact 1D tracks, via barrels ρ·Δz/(π(d+t)t), series parts, current vectors, MIC(0)-preconditioned CG.",
       temperature: setup.temperature, plating_mm: setup.plating, saved_setups: saved.nets.length, results: out};
   }

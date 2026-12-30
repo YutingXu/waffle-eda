@@ -1153,7 +1153,7 @@ globalThis.WaffleThermal = (() => {
     if (a.spice_losses != null) normalizeSpiceLosses(a.spice_losses, {strict: true});
     const r = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})});
     const R = r.report;
-    return {document_id: doc.id, estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled
         ? "ESTIMATE. Coupled electro-thermal steady-state iteration (spatial ρ(T) PDN ↔ 2D/3D finite-volume thermal grid + two-resistor Tj package model)."
         : "ESTIMATE. Steady-state 2D finite-volume grid per copper layer with through-plane coupling, via-barrel I²R and two-resistor component junction temperature (Tj) model.",

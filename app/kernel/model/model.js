@@ -1116,10 +1116,12 @@ globalThis.Waffle = (() => {
     const req = (proj, r, v) => { if (!v) throw Error("There is no assembly variant called " + (obj(r) ? r.name || r.id : r) + ". Variants: " + (list(proj).map(x => x.name).join(", ") || "none") + "."); return v; };
     const named = (proj, name) => req(proj, name, byName(proj, name));
     const current = (proj, r) => proj?.variantApplied !== undefined ? null : r === undefined ? (proj?.activeVariant ? find(proj, {id: proj.activeVariant}) : null) : (r === null || r === "" ? null : req(proj, r, find(proj, r)));
+    // The name of the variant a project is read as: the one applied to it, else the one asked for or active; null: base design.
+    const nameOf = (proj, r) => proj?.variantApplied?.name ?? current(proj, r)?.name ?? null;
     const lost = proj => proj?.activeVariant && proj.variantApplied === undefined && !current(proj) ? "The active assembly variant no longer exists. The base design was used." : "";
     const outputVariant = (proj, r) => { const v = current(proj, r); if (v && !Host.get("variants")) throw Error("Load assembly variants before generating this output."); return v; };
     const forOutput = (proj, r) => { outputVariant(proj, r); return Host.get("variants")?.forOutput(proj, r) ?? proj; };
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, lost, outputVariant, forOutput});
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, nameOf, lost, outputVariant, forOutput});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup", "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   const NOTEBOOK_TF = [["sticky", "sticky"], ["callout", "callout"], ["ink", "inkStroke"], ["widget", "widget"], ["calculation", "calculation"]];

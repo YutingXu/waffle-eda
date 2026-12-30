@@ -409,6 +409,7 @@ globalThis.WaffleAPI = (() => {
     const A = S.A, p = S.project(), only = o.doc ? S.docOf(o.doc) : null;
     if (only ? only.kind !== "schematic" : !p.documents.some(d => d.kind === "schematic")) throw Error("A netlist needs a schematic sheet.");
     const comps = [], nets = new Map(), {instances, byInstance} = globalThis.WaffleHierarchy.compileCached(p, {defs: S.defs(), publish: false});
+    if (!Host.get("multichannel") && new Set(instances.map(i => i.doc)).size < instances.length) throw Error("Load multichannel design before listing the nets of a sheet that is used more than once.");
     for (const inst of instances) {
       const d = inst.doc, {byPin} = byInstance.get(inst.id);
       if (only && d.id !== only.id) continue;
