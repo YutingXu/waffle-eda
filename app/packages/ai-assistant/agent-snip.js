@@ -194,6 +194,7 @@ globalThis.WaffleAgentSnip = (() => {
     };
 
     const offLeft = G.WaffleProjectSession.whenLeft(host, () => cleanup(true));
+    const offTool = host.on("tool", () => cleanup(true));
     const onBlur = () => cleanup(true);
     const onKey = ev => {
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
@@ -207,6 +208,7 @@ globalThis.WaffleAgentSnip = (() => {
       if (activeCancel === stopFn) activeCancel = null;
       stopDrag?.();
       offLeft();
+      offTool();
       d.removeEventListener("keydown", onKey, true);
       win.removeEventListener("blur", onBlur);
       shield.remove();

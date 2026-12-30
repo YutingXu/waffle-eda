@@ -437,7 +437,7 @@ async function agentWalk(browser, profile, shots) {
     };
     await settle();
 
-    // A region is attached by a drag on the canvas. Escape during the drag ends it, and the release that follows attaches nothing.
+    // A region is attached by a drag on the canvas. Escape or another tool during the drag ends it, and the release that follows attaches nothing.
     const chips = view.locator(".ui-composer .ui-chips .ui-chip"), region = async finish => {
       const n = await chips.count();
       await view.getByRole("button", {name:"Snip a region of the canvas", exact:true}).click();
@@ -451,6 +451,7 @@ async function agentWalk(browser, profile, shots) {
       return await chips.count() - n;
     };
     assert.equal(await region(() => page.keyboard.press("Escape")), 0);
+    assert.equal(await region(() => page.evaluate(() => { WaffleNavHost.act("pan"); WaffleNavHost.act("select"); })), 0);
     assert.equal(await region(() => {}), 1);
     await chips.last().getByRole("button").last().click();
 

@@ -95,7 +95,7 @@ globalThis.WaffleContextMenu = (() => {
     ["rotate-cw"], ["mirror-x", {kind:"schematic"}], ["mirror-y", {kind:"schematic"}]
   ];
   // The one order of an object's menu: Properties; what only this type has, then finding it and its likes; lock, flip and
-  // rotate; the edit commands; its net's commands in a submenu; comment, history and rules. A type states only its own
+  // rotate; the edit commands; its net's commands in a submenu; the agent, comment, history and rules. A type states only its own
   // commands and which finding ones apply.
   const objectMenu = (own, find = [FILTER], arrange = ARRANGE) => [
     PROPERTIES, SEP, ...own, SEP, ...find, CROSS_SELECT, SEP, ...arrange,

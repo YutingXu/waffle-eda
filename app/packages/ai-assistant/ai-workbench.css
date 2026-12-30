@@ -87,7 +87,7 @@
 .agent-artifact-frame-pane {flex:1 1 auto;min-block-size:0;inline-size:100%;margin:0}
 
 /* The region is as it was; everything outside it is in shade. Its size stands on it. */
-.agent-snip-shield {position:absolute;inset:0;z-index:var(--z-float);overflow:hidden;cursor:crosshair;touch-action:none}
+.agent-snip-shield {position:absolute;inset:0;z-index:var(--z-sticky);overflow:hidden;cursor:crosshair;touch-action:none}
 .agent-snip-box {position:absolute;box-sizing:border-box;border:1px solid var(--agent-mark);outline:100vmax solid color-mix(in srgb,var(--canvas-bg) 60%,transparent);pointer-events:none}
 .agent-snip-size {inset:auto auto calc(100% + var(--s-6)) 0;max-inline-size:none;font-variant-numeric:tabular-nums}
 .agent-snip-size[data-inside] {inset-block-end:auto;inset-block-start:var(--s-6);margin-inline-start:var(--s-6)}

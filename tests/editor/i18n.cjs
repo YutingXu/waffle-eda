@@ -84,7 +84,12 @@ for (const k of ["menu.file", "menu.new_project_more", "cmd.new", "cmd.history-o
   assert.ok(k in en, "en.json has " + k);
 assert.equal(en["menu.new_project_more"], "New project…");
 assert.deepEqual(Object.keys(xa).filter(k => k[0] !== "@").sort(), keys.slice().sort(), "the pseudo-locale has every key");
-const placeholders = s => (s.match(/\{\s*\w+/g) || []).map(x => x.replace(/[{\s]/g, "")).sort().join();
+// A brace inside a plural or a select opens the text of a branch ("one {works}"), and every other one a placeholder.
+const placeholders = s => {
+  let depth = 0; const names = [];
+  for (const [brace, name] of s.matchAll(/\}|\{\s*(\w*)/g)) if (brace === "}") depth--; else if (depth++ % 2 === 0) names.push(name);
+  return names.sort().join();
+};
 for (const k of keys) {
   const e = en[k], x = xa[k];
   assert.ok(x.startsWith("[") && x.endsWith("]"), k + " is bracketed");
