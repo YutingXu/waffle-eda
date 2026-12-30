@@ -1003,7 +1003,7 @@ globalThis.WaffleDRCView = (() => {
   // and one being dragged have no kept verdict (polygon-pour.js inspectCopper).
   function copperRead(d) {
     const P = globalThis.WafflePolygonPour;
-    if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
+    if (!P?.inspectCopper || !(P.hasLinkedPours ? P.hasLinkedPours(d.pcbDrawing?.pours) : d.pcbDrawing?.pours?.some(r => r.links?.length > 1))) return null;
     const report = P.inspectCopper(d, host.defs(), {project: host.project()});
     if (report.state === "pending") return "pending";
     return {state: report.state, regions: WaffleCopper.currentRegions(report)};
