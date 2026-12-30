@@ -2029,7 +2029,10 @@ globalThis.WaffleExtensions = (() => {
       const all = [...panel.body.querySelectorAll(FOCUSABLE)].filter(usable);
       const target = all.find(n => n.tagName === "TEXTAREA") || all[0];
       if (target) { panel.wantFocus = false; target.focus(); root.removeAttribute("tabindex"); return; }
-      if (root !== panel.body && root.getClientRects().length) { root.tabIndex = -1; root.focus({preventScroll: true}); }
+      if (root !== panel.body && root.getClientRects().length) {
+        root.tabIndex = -1; root.focus({preventScroll: true});
+        if (doc.activeElement === root) panel.focusFrom = null; // from here on, focus there is the user's choice too
+      }
     } catch { panel.wantFocus = false; }
   }
   // A right-dock panel is a section the dock adopts. A floating panel is a tool (WaffleShell.openTool): its dock tab
