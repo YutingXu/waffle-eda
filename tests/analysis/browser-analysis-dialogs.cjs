@@ -140,8 +140,11 @@ module.exports = async function analysisDialogs(browser) {
     // 7. A rail that cannot be solved is said first, as a warning, with the map and with the capacity check. The map's one solve has a moving bar.
     await page.evaluate(async () => {
       const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[0].source.ref = "J9";
-      H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll);
-      await WaffleLazy.need("WaffleThermalView"); H.act("thermal-map");
+      await WaffleLazy.need("WaffleThermalView");
+      // (a part that gets warm: without any heat there is no map)
+      const heated = {...WaffleThermal.read(doc), power: {[doc.items.find(i => i.kind === "part").ref]: .5}};
+      H.edit(() => { WafflePDN.write(doc, saved); WaffleThermal.write(doc, heated); }, "PDN setup", H.touchedAll);
+      H.act("thermal-map");
     });
     const thermal = page.locator('[data-tool-surface="thermal"]'), status = thermal.locator(".ui-split-foot-start .ui-status-line"), map = thermal.getByRole("button", {name: "Analyse temperatures", exact: true});
     const net = await page.evaluate(() => WaffleNavHost.doc().pdn.nets[0].net);

@@ -804,7 +804,7 @@ globalThis.WaffleThermal = (() => {
         }
         sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, ...(pw.spice ? {spice: pw.spice} : {}), pkg, pads: pads || null});
       }
-      if (list.unknown) notes.push("The power of " + list.unknown + " of the " + list.fitted + " fitted parts is not known: their own heat is not in this result.");
+      if (list.unknown) notes.push("Fitted parts without a known power: " + list.unknown + " of " + list.fitted + ". Their own heat is not in this result.");
       const rated = list.filter(p => p.source.startsWith("library "));
       if (rated.length) notes.push("The power of " + rated.slice(0, 8).map(p => p.ref).join(", ") + (rated.length > 8 ? " …" : "") + " is the library's: that is often the most a part may dissipate, not what it does here.");
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
