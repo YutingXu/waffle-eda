@@ -66,6 +66,19 @@ globalThis.WaffleAgentChange = (() => {
     return {h, owner, AI, project, sealing, ctx};
   }
 
+  /** Applies what was chosen as one Undo step, and says how many changes that were. */
+  async function commit({h, AI, ctx}, turn, {proposal, select}) {
+    let appliedRev = null, count;
+    const offRev = h.onEdit(() => { appliedRev ??= U.authored(h); });
+    try {
+      const raw = AI.apply(ctx, proposal, select);
+      if (typeof raw?.then !== "function") appliedRev = U.authored(h);
+      count = await raw;
+    } finally { offRev(); }
+    if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, appliedRevision: appliedRev ?? U.authored(h)});
+    return count;
+  }
+
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
    *   keepEnd:(grow:() => void, follow?:boolean) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
@@ -127,18 +140,6 @@ globalThis.WaffleAgentChange = (() => {
       const places = turn.result.proposal.ops.filter(op => op.target === "item").map(op => op.document);
       if (places.length && !h.panes().some(pane => !pane.covered && places.includes(pane.docId))) await h.selectDocument(places[0]);
       Overlay.goToProposal(true);
-    }
-
-    async function commit({h, AI, ctx}, turn, {proposal, select}) {
-      let appliedRev = null, count;
-      const offRev = h.onEdit(() => { appliedRev ??= U.authored(h); });
-      try {
-        const raw = AI.apply(ctx, proposal, select);
-        if (typeof raw?.then !== "function") appliedRev = U.authored(h);
-        count = await raw;
-      } finally { offRev(); }
-      if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, appliedRevision: appliedRev ?? U.authored(h)});
-      return count;
     }
 
     // A refusal leaves the suggestion as it is, with the reason: other ticks may apply. Only one whose source is gone is out of date.

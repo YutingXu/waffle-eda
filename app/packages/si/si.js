@@ -3642,7 +3642,7 @@ globalThis.WaffleSI = (() => {
       return {overlay: (g, info) => draw(g, last, modes, {scale: info.scale, focus: focusNet})};
     });
   }
-  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(install);
 
   function ibisBinding(def) {
     if (globalThis.WaffleLibraryStore?.readIbisModel) return globalThis.WaffleLibraryStore.readIbisModel(def);

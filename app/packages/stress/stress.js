@@ -482,7 +482,7 @@ globalThis.WaffleStress = (() => {
     H = host;
     host.registerAction("component-stress", () => open(host));
   }
-  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(install);
 
   return Object.freeze({DEFAULTS, check, netVoltage, parseValue, derate, capClass, headless, open, install});
 })();

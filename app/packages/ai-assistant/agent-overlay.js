@@ -107,7 +107,7 @@ globalThis.WaffleAgentOverlay = (() => {
   /** How far something moves, as every place of the view says it. */
   function distance(dx, dy) {
     const way = Math.hypot(dx, dy), far = +way.toFixed(way < .1 ? 4 : 2);
-    return far ? t("agentOverlay.by", {distance: G.Waffle.units.sentence([far], G.WaffleNavHost?.units() || "mm")}) : "";
+    return far ? t("agentOverlay.by", {distance: G.Waffle.units.sentence([far], G.WaffleNavHost.units())}) : "";
   }
   /** The library with the parts that a suggestion brings along. */
   function defsWith(defs, proposal) {

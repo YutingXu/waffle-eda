@@ -23,6 +23,7 @@ require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/shell/navigation/split-follow.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
+globalThis.WaffleNavHost = {units: () => "mm"};
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/packages/ai-assistant/agent-artifact.js");
 require("../../app/packages/ai-assistant/agent-store.js");

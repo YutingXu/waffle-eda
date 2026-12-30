@@ -80,7 +80,7 @@ globalThis.WaffleAgentDraft = (() => {
     }
     return Object.freeze({run, steps: () => steps, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
   }
-  const hints = () => G.WafflePref?.get("insights.enabled", true) !== false;
+  const hints = () => G.WafflePref.get("insights.enabled", true) !== false;
   const check = async (ops, {signal = new AbortController().signal} = {}) => {
     const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, hints: hints(), steps: []}));
     return value.answer || value;
