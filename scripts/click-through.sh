@@ -204,6 +204,14 @@ async function settle(){
     for(let k=50;k>0&&!drawn;k--)await turn();
   }
 }
+// The app loads some packages only when the page is idle after its first frame (watchEditor in app/lazy.js), and they add
+// buttons, such as History. Wait for the button asked for, or until those packages have finished.
+async function packages(found=()=>false){
+  let begun=false;
+  requestAnimationFrame(()=>requestIdleCallback(()=>{begun=true;},{timeout:2000})); // after the app's own request
+  const L=globalThis.WaffleLazy,loading=()=>!begun||L?.modules().some(name=>L.pending(name));
+  for(let i=600;i>0&&!found()&&loading();i--)await turn();
+}
 // The errors, status texts (seen) and missing features on the page up to the last judgement. What comes after it, while
 // the page is cleaned up or settles, fails the next action, or after the last one that one (lastLook).
 let judged=0,shown=0;
@@ -220,7 +228,9 @@ const lastLook=r=>{
 async function runOne(a,loadWait){
   const errs=judged,marks=Math.min(shown,missingCount());
   toKind();await wait(5);await settle();
-  const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
+  const buttons=()=>[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
+  if(!buttons().length)await packages(()=>buttons().length);
+  const candidates=buttons();
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
   const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
@@ -352,6 +362,7 @@ async function probe(){
   }
   toKind();await wait(50);judge(0,0);
   if(ONE){cleanup();await wait(50);let r=await runAction(ONE,500);await settleWorkers();r=lastLook(r);parent.postMessage({one:r},"*");return {one:r};}
+  await packages();
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
   await settle();out.push(lastLook(out.pop()));

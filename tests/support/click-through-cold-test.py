@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Click-through finishes when an action starts a worker as its frame reports, waits for a worker's answer, and names a dead action.
+"""Click-through finishes when an action starts a worker as its frame reports, waits for a worker's answer and for a button that comes late, and names a dead action.
 
 Chromium's virtual time never moves again once a frame goes away with a worker it started since
 virtual time last moved, so the cold driver never reaches its next frame or its fallback timer.
@@ -48,6 +48,16 @@ for (const [action, first] of [["late-answer", ""], ["late-load", "Loading…"]]
   worker.onmessage = () => { status.textContent = "Answered"; };
   worker.postMessage(1);
 };
+// A package that loads when the page is idle adds its button late, as History's does.
+let packageLoads = true;
+globalThis.WaffleLazy = {modules: () => ["Package"], pending: () => packageLoads};
+setTimeout(() => {
+  const button = document.createElement("button");
+  button.dataset.action = "late-button";
+  button.onclick = () => { document.getElementById("status").textContent = "Done"; };
+  document.querySelector('[data-action="last"]').before(button);
+  packageLoads = false;
+}, 2000);
 document.querySelector('[data-action="late-close"]').onclick = () => {
   const dialog = document.body.appendChild(document.createElement("dialog"));
   dialog.innerHTML = "<p></p>".repeat(40);
@@ -85,15 +95,15 @@ def main():
     results = [line for line in run.stdout.splitlines() if "actions," in line or "FAIL" in line]
     results = [re.sub(r" @page\.html:\d+", "", " ".join(line.split())) for line in results]
     dead = "FAIL dead changed=False status='' missing=[] errors=[]"
-    expected = ["pcb via click (warm): 10 actions, 6 passed, 4 failed, 0 skipped", dead,
+    expected = ["pcb via click (warm): 11 actions, 7 passed, 4 failed, 0 skipped", dead,
                 "FAIL after-error changed=True status='Done' missing=[] errors=['error: Uncaught Error: Late']",
                 "FAIL after-missing changed=True status='Done' missing=['Couldn’t load it'] errors=[]",
                 "FAIL last changed=True status='' missing=[] errors=['error: Uncaught Error: Last']",
-                "pcb via click (cold): 10 actions, 9 passed, 1 failed, 0 skipped", dead]
+                "pcb via click (cold): 11 actions, 10 passed, 1 failed, 0 skipped", dead]
     if run.returncode != 1 or results != expected:
         print(run.stdout + run.stderr)
-        sys.exit("click-through did not finish the worker-starting action, did not wait for a worker's answer, or did not name an action that failed")
-    print("Click-through finishes an action whose worker starts as its frame reports, waits for a worker's answer, and names a dead action and one a late fault came before")
+        sys.exit("click-through did not finish the worker-starting action, did not wait for a worker's answer or a button that comes late, or did not name an action that failed")
+    print("Click-through finishes an action whose worker starts as its frame reports, waits for a worker's answer and for a button that comes late, and names a dead action and one a late fault came before")
 
 
 if __name__ == "__main__":
