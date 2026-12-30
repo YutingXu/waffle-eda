@@ -146,8 +146,9 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   caption that wraps is centred as one block, from its first line's cap line to
   its last line's baseline. Every single-line field of one height (text,
   number, search, combobox, select, a stepper's value) has one padding and one
-  line, the font's own, centred `--field-text-lift` (11/32 px) above the box's
-  middle, so their text shares one baseline with each other and with a
+  line, the font's own, centred `--field-text-lift` above the box's
+  middle (11/32 px for a Mac's system font; WaffleTheme measures any other), so
+  their text shares one baseline with each other and with a
   cap-centred caption in WebKit and Chromium. A unit
   beside the value (`.ui-field-unit`, `.prf-unit`) shares the value's
   alphabetic baseline within 0.5 CSS px. Beside a multiline field (a textarea

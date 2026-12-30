@@ -439,10 +439,10 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-control) {grid-row:1 / span 2}
 :is(.ui-settings-control) > :is(select.ui-field,input.ui-field) {inline-size:100%;min-inline-size:0}
 /* Every field in a settings row takes the row's 13 px text, also inside a number's box or a search field. */
-:is(.ui-settings-control) :is(select.ui-field,input.ui-field) {font-size:var(--fs-13)}
+:is(.ui-settings-control) :is(select.ui-field,input.ui-field) {--field-text-lift:var(--field-text-lift-lg);font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-segmented) {inline-size:100%;display:flex}
 :is(.ui-settings-control) > :is(.ui-stepper) {font-size:var(--fs-13)}
-:is(.ui-settings-control) > :is(.ui-stepper) input {font-size:var(--fs-13)}
+:is(.ui-settings-control) > :is(.ui-stepper) input {--field-text-lift:var(--field-text-lift-lg);font-size:var(--fs-13)}
 :is(.ui-settings-row)[data-modified]::after {
   content:"";position:absolute;inset-inline-start:calc(-1 * var(--s-12));inset-block-start:calc(50% - 3px);
   inline-size:var(--s-6);block-size:var(--s-6);border-radius:var(--r-pill);background:var(--accent);pointer-events:none;
@@ -1293,7 +1293,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-pager):dir(rtl) > :is(.ui-icon-button):first-child > :where(.icon) {scale:1 1}
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input) {
   inline-size:calc(var(--ui-pager-digits,2ch) + var(--s-16));min-inline-size:0;block-size:var(--ctl-h-sm);min-block-size:0;
-  --ui-field-box:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);padding-inline:var(--s-4);text-align:center;font-size:var(--fs-11);font-variant-numeric:tabular-nums;appearance:textfield;
+  --ui-field-box:var(--ctl-h-sm);--field-text-lift:var(--field-text-lift-sm);padding-block:var(--ui-field-text-pad);padding-inline:var(--s-4);text-align:center;font-size:var(--fs-11);font-variant-numeric:tabular-nums;appearance:textfield;
 }
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-inner-spin-button,
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-outer-spin-button {appearance:none;margin:0}

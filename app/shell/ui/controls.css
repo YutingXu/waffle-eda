@@ -84,7 +84,7 @@
   --ui-control-focus:var(--on-danger);
 }
 
-:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
+:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32);--field-text-lift-sm:var(--field-text-lift);--field-text-lift-lg:var(--field-text-lift)}
 /* Where a field's text sits: one rule for every single-line field of every height (text, number, search, combobox,
    select, a stepper's value, a number with its unit inside). Its line is the font's own (line-height:normal, so no
    half-leading for an engine to round: Chromium floors a select's), its content box is exactly that line, and the box
@@ -93,7 +93,8 @@
    line at the top of its content box and centres an input's) and Chromium put the text on one baseline. The lift is
    where a same-row caption, centred on its capitals (text-box trim), has its baseline: measured in WebKit at 11, 12
    and 13 px, at device scale 1 and 2 and at four sub-pixel row positions, the window is 10/32 to 12/32 px
-   (native/tests/macos-harness/field-text.js); Chromium agrees across it. */
+   (native/tests/macos-harness/field-text.js); Chromium agrees across it. That is the Mac's system font: WaffleTheme sets
+   the lift of any other, for each size of a field's text (-sm: 11 px, -lg: 13 px). */
 :where(input,select) {
   --ui-field-text-pad:calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 - var(--field-text-lift))
     calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 + var(--field-text-lift));
@@ -168,7 +169,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-severity-cell[data-severity] {box-sizing:border-box;display:inline-grid;place-items:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);min-height:0;padding:0;border-radius:var(--r-sm);font:600 var(--fs-10)/1 var(--mono);color:var(--ink)}
 .ui-severity-cell:hover {outline:1px solid var(--focus)}
 .ui-severity-swatch {width:12px;height:12px}
-.ui-compact-field {--ui-field-box:var(--ctl-h-sm);height:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);line-height:normal;padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
+.ui-compact-field {--ui-field-box:var(--ctl-h-sm);--field-text-lift:var(--field-text-lift-sm);height:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);line-height:normal;padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
