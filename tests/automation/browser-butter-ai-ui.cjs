@@ -1158,7 +1158,7 @@ async function stepsWalk(browser, profile, shots) {
 
     // Another library part is one choice with its value and its order number, and the review names it as it is ordered, not by its ID.
     await suggest(`step("Change C1", (all, next) => { next.library.push({...Waffle.clone(next.library.find(d => d.id === all.find(i => i.ref === "C1").def)), id:"cap-22n", name:"C 22n", parameters:{MPN:"CL10B223KB8"}}); for (const i of all) if (i.ref === "C1") Object.assign(i, {value:"22 nF", def:"cap-22n"}); });`);
-    assert.equal(await words(last.locator(".agent-change-row")), "C1part number CL10B223KB810→22 nF");
+    assert.equal(await words(last.locator(".agent-change-row")), "C1Part number CL10B223KB810→22 nF");
     await last.getByRole("button", {name:"Review…"}).click();
     const listed = page.locator("dialog[open].intel-review-dialog");
     assert.match(await words(listed), /Library part.*CL10B223KB8/); assert.doesNotMatch(await words(listed), /cap-22n|std-c/);
