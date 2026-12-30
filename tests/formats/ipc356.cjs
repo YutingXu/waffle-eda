@@ -29,7 +29,8 @@ function assertStrict80(text) {
     assert.equal(r.length, 80, "Record line " + r.line + " length must be 80");
     assert.equal(r.raw.slice(17, 20), "   ", "cols 18-20 blank");
     assert.equal(r.raw[71], " ", "col 72 blank");
-    assert.equal(r.raw.slice(74, 80), "      ", "cols 75-80 blank");
+    if (r.code === "307") assert.match(r.raw.slice(74, 80), /^L\d{2}L\d{2}$/, "307 cols 75-80 LxxLyy");
+    else assert.equal(r.raw.slice(74, 80), "      ", "cols 75-80 blank");
   }
   return chk;
 }

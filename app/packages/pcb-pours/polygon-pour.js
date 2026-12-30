@@ -11047,16 +11047,20 @@ globalThis.WafflePolygonPour=(()=>{
       apply(doc,defs,{...options,only:ids});
       return true;
     }
-    // Stored islands of polygons that have no signature yet (the importer gives them links:[]).
+    // Stored islands of polygons that have no signature yet (the importer gives them links:[]),
+    // plus source-filled zones that legitimately produced 0 copper islands.
     const signed=storedSignatures(d);
     const regions=(d.pours||[]).filter(r=>r.polygon!=null&&signed[r.polygon]==null),ids=new Set(regions.map(r=>r.polygon));
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
+    const emptyIds=(d.sourceEmptyPours||[]).filter(id=>signed[id]==null&&!ids.has(id));
+    for(const id of emptyIds)ids.add(id);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
       if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
       return false;
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;
+    delete d.sourceEmptyPours;
     if(options.deferSignatures&&options.adopted){
       // designImport immediately runs quantize(), which re-certifies copper over the canonical
       // quantized board and discards live pourSignatures. Skip redundant pre-quantize hashing;
@@ -11070,11 +11074,14 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
+    let boardSigs=null;
     if(copperProject(doc,options)?.rules!=null&&doc.rules==null){
-      const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(d.pourBoardSignatures||{})};
+      boardSigs=polygonSignatures(doc,defs,{boardOnly:true});
+      const nextBoard={...(d.pourBoardSignatures||{})};
       for(const id of ids)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
       if(Object.keys(nextBoard).length)d.pourBoardSignatures=nextBoard;
     }
+    if(emptyIds.length&&!options.detached)writeBases(doc,savedBases(doc,sigs,emptyIds,boardSigs));
     if(publication)publication.signatures=sigs;
     return true;
   }
@@ -11093,18 +11100,26 @@ globalThis.WafflePolygonPour=(()=>{
     commit();
     if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
-    const after=inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)});
+    const rules=pourRules(doc,options),mirrorSignatures=new WeakMap(),sharedTable={};
+    let afterSigs=null,afterStale;
+    if(!sourceMode(doc)){
+      afterSigs=polygonSignatures(doc,defs,{...options,rules,mirrorSignatures,sharedTable});
+      afterStale=staleFromSignatures(doc,afterSigs);
+    }else{
+      afterStale=inspectCopper(doc,defs,{...options,rules}).stale;
+    }
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
       .filter(r=>r.polygon!=null&&r.source==null).map(r=>r.polygon));
-    const keep=doc.sourceRulesReplaced||before.source?[]:after.stale.filter(id=>!edited.has(id)&&!generated.has(id));
-    const rest=after.stale.filter(id=>!keep.includes(id));
+    const planes=new Set(pendingPlanes(doc));
+    const keep=doc.sourceRulesReplaced||before.source?[]:afterStale.filter(id=>!edited.has(id)&&!generated.has(id));
+    const rest=afterStale.filter(id=>!keep.includes(id)&&!planes.has(id));
     if(keep.length){
-      const signatures=polygonSignatures(doc,defs,options),next={...storedSignatures(drawing)};
+      const signatures=afterSigs||polygonSignatures(doc,defs,{...options,rules,mirrorSignatures,sharedTable}),next={...storedSignatures(drawing)};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       WaffleLayers.signed.made(keep.map(id=>signatures[id]),doc,defs,project);
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
       if(project?.rules!=null&&doc.rules==null){
-        const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(drawing.pourBoardSignatures||{})};
+        const boardSigs=polygonSignatures(doc,defs,{boardOnly:true,mirrorSignatures,sharedTable}),nextBoard={...(drawing.pourBoardSignatures||{})};
         for(const id of keep)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
         if(Object.keys(nextBoard).length)drawing.pourBoardSignatures=nextBoard;
       }

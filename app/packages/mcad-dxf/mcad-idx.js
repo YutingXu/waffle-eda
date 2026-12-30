@@ -339,7 +339,10 @@ globalThis.WaffleIDX = (() => {
     const ref = (node, q) => { const t = x.text(x.child(node, q)); return t ? byId.get(t) || null : null; };
     const yes = n => /^(?:true|1)$/.test(x.text(n)); // xsd:boolean
     const val = n => { const v = x.num(n); return v == null ? null : v; };
-    const pt = n => { if (!n) return null; const X0 = val(x.child(n, "X")), Y0 = val(x.child(n, "Y")); return X0 == null || Y0 == null ? null : [X0 * k, Y0 * k]; };
+    const okCoord = v => Number.isFinite(v) && Math.abs(v) < 1e100;
+    const scaled = n => { const v = val(n); if (v == null) return null; const s = v * k; return okCoord(s) ? s : null; };
+    const boundVal = n => { const v = val(n); if (v == null) return 0; const s = v * k; return okCoord(s) ? s : null; };
+    const pt = n => { if (!n) return null; const X0 = scaled(x.child(n, "X")), Y0 = scaled(x.child(n, "Y")); return X0 == null || Y0 == null ? null : [X0, Y0]; };
     // A curve -> {loops: [[x,y]...] in its own frame (Y up), circle?: {c, d}, arcs: count}
     const curveCache = new Map();
     // Every shape copies its curve's points: a budget stops a small file from referencing one
@@ -354,11 +357,11 @@ globalThis.WaffleIDX = (() => {
         const pts = x.children(node, "Point").map(p => pt(byId.get(x.text(p))));
         if (pts.every(Boolean)) r = {pts, closed: pts.length > 2 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-6};
       } else if (kind === "CircleCenter" || /CircleCenter$/.test(type)) {
-        const c = pt(ref(node, "CenterPoint")), d = val(x.child(node, "Diameter"));
-        if (c && d > 0) r = {circle: {c, d: d * k}, pts: ring(c, d * k / 2), closed: true};
+        const c = pt(ref(node, "CenterPoint")), d = scaled(x.child(node, "Diameter"));
+        if (c && d != null && d > 0) r = {circle: {c, d}, pts: ring(c, d / 2), closed: true};
       } else if (kind === "Circle3Point" || /Circle3Point$/.test(type)) {
         const a = pt(ref(node, "Point1")), b = pt(ref(node, "Point2")), c = pt(ref(node, "Point3")), cc = a && b && c && G.WaffleGeometry.circle3(a, b, c);
-        if (cc) r = {circle: {c: cc.c, d: 2 * cc.r}, pts: ring(cc.c, cc.r), closed: true};
+        if (cc && okCoord(cc.c[0]) && okCoord(cc.c[1]) && okCoord(cc.r) && cc.r > 0) r = {circle: {c: cc.c, d: 2 * cc.r}, pts: ring(cc.c, cc.r), closed: true};
       } else if (kind === "Arc" || /Arc$/.test(type)) {
         const a = pt(ref(node, "StartPoint")), m = pt(ref(node, "MidPoint")), b = pt(ref(node, "EndPoint"));
         if (a && m && b) { const pts = arcPoints(a, m, b); r = {pts, arcs: [{a, m, b, from: 0, to: pts.length - 1}], closed: false}; }
@@ -374,9 +377,9 @@ globalThis.WaffleIDX = (() => {
           const seq = s.pts.slice();
           const joined = pts.length && Math.hypot(pts.at(-1)[0] - seq[0][0], pts.at(-1)[1] - seq[0][1]) < 1e-6, from = joined ? pts.length - 1 : pts.length;
           if (joined) seq.shift();
+          if (pts.length + seq.length > 100000) throw Error("An IDX curve has more than 100000 points.");
           for (const a of s.arcs || []) arcs.push({...a, from: from + a.from, to: from + a.to});
-          pts.push(...seq);
-          if (pts.length > 100000) throw Error("An IDX curve has more than 100000 points.");
+          for (const q of seq) pts.push(q);
         }
         r = {pts, arcs, closed: pts.length > 2 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-6};
       }
@@ -392,7 +395,8 @@ globalThis.WaffleIDX = (() => {
       spend(1);
       for (const s of x.children(item, "Shape")) {
         const se = byId.get(x.text(s)), element = se?.local === "ShapeElement", inverted = element && yes(x.child(se, "Inverted")), cs = element ? ref(se, "DefiningShape") : se;
-        const z0 = (val(x.child(cs, "LowerBound")) ?? 0) * k, z1 = (val(x.child(cs, "UpperBound")) ?? 0) * k;
+        const z0 = boundVal(x.child(cs, "LowerBound")), z1 = boundVal(x.child(cs, "UpperBound"));
+        if (z0 == null || z1 == null) { unread[+inverted]++; continue; }
         const elems = cs ? x.children(cs, "DetailedGeometricModelElement") : [];
         for (const e of elems.length ? elems : [null]) {
           const c = e && curve(byId.get(x.text(e)));
@@ -405,8 +409,16 @@ globalThis.WaffleIDX = (() => {
       }
       for (const [inst, target] of inside(item)) if (!target.attrs.geometryType) { // one of a type is an object of its own
         if (depth > 7) { unread[0]++; continue; }
-        const T = xfOf(inst), z = (val(x.child(inst, "zOffset")) ?? 0) * k, at = p => apply(T, p), sh = shapesOf(target, depth + 1);
-        for (const s of sh.shapes) out.push({...s, pts: s.pts.map(at), circle: s.circle && {...s.circle, c: at(s.circle.c)}, arcs: s.arcs.map(a => ({...a, a: at(a.a), m: at(a.m), b: at(a.b)})), z0: s.z0 + z, z1: s.z1 + z});
+        const T = xfOf(inst), z = boundVal(x.child(inst, "zOffset"));
+        if (!T || z == null) { unread[0]++; continue; }
+        const at = p => apply(T, p), sh = shapesOf(target, depth + 1);
+        for (const s of sh.shapes) {
+          const pts = s.pts.map(at), nz0 = s.z0 + z, nz1 = s.z1 + z;
+          if (!okCoord(nz0) || !okCoord(nz1) || !pts.every(p => okCoord(p[0]) && okCoord(p[1]))) { unread[+s.inverted]++; continue; }
+          const circle = s.circle && {...s.circle, c: at(s.circle.c)};
+          if (circle && (!okCoord(circle.c[0]) || !okCoord(circle.c[1]))) { unread[+s.inverted]++; continue; }
+          out.push({...s, pts, circle, arcs: s.arcs.map(a => ({...a, a: at(a.a), m: at(a.m), b: at(a.b)})), z0: nz0, z1: nz1});
+        }
         sh.unread.forEach((n, i) => { unread[i] += n; });
       }
       return {shapes: out, unread};
@@ -425,7 +437,9 @@ globalThis.WaffleIDX = (() => {
       const t = x.child(inst, "Transformation");
       if (!t) return {xx: 1, xy: 0, yx: 0, yy: 1, tx: 0, ty: 0};
       const n = q => { const v = x.num(x.child(t, q)); return v == null ? 0 : v; };
-      return {xx: n("xx"), xy: n("xy"), yx: n("yx"), yy: n("yy"), tx: n("tx") * k, ty: n("ty") * k};
+      const xx = n("xx"), xy = n("xy"), yx = n("yx"), yy = n("yy"), tx = n("tx") * k, ty = n("ty") * k;
+      if (![xx, xy, yx, yy].every(okCoord) || !okCoord(tx) || !okCoord(ty)) return null;
+      return {xx, xy, yx, yy, tx, ty};
     };
     // A shape's exact contour on the board (Y down): the arcs as the file states them, straight edges between.
     function contourOf(s, T) {
@@ -474,11 +488,16 @@ globalThis.WaffleIDX = (() => {
       if (id0 && from) id0.from = from;
       const common = {ident: id0, itemName: x.text(x.child(it, "Name")), source: id0?.number || it.attrs.id, places: insts.length};
       for (const [inst, target] of insts) {
-        const T = xfOf(inst), name = x.text(x.child(x.child(inst, "InstanceName"), "ObjectName")), z = x.num(x.child(inst, "zOffset"));
+        const T = xfOf(inst), name = x.text(x.child(x.child(inst, "InstanceName"), "ObjectName")), zRaw = x.num(x.child(inst, "zOffset")), z = zRaw == null ? null : zRaw * k;
+        if (!T || (z != null && !okCoord(z))) {
+          (design.unread ||= []).push({ident: id0});
+          notes.push("Item " + common.source + " has an out-of-range placement transform and was skipped.");
+          continue;
+        }
         // An assembly of assemblies (a device with the board in it) places the board: its items are read on their own. An item
         // of a geometry type is what it says, also when its package is an assembly.
         if (!type && inside(target).length) { (design.occurrences ||= []).push({instance: inst.attrs.id, name, x: T.tx, y: -T.ty, angle: -Math.atan2(T.yx, T.xx) / D2R}); continue; }
-        placedItems.push({...common, T, single: target, name, instance: inst.attrs.id, z: z == null ? null : z * k, props: {...props(target), ...props(inst), ...props(it)}, type: type || String(target.attrs.geometryType || "").toUpperCase()});
+        placedItems.push({...common, T, single: target, name, instance: inst.attrs.id, z, props: {...props(target), ...props(inst), ...props(it)}, type: type || String(target.attrs.geometryType || "").toUpperCase()});
       }
       if (!insts.length && !referenced.has(it) && type) placedItems.push({...common, T: {xx: 1, xy: 0, yx: 0, yy: 1, tx: 0, ty: 0}, single: it, name: common.itemName, z: null, props: props(it), type});
     }
@@ -492,7 +511,7 @@ globalThis.WaffleIDX = (() => {
       else if (/^KEEP(OUT|IN)_AREA_/.test(t)) readArea(design, pl, sh, unread, {say, unreadable, opts});
       else if (FLEX[t]) readFlex(design, pl, sh, unread, unreadable);
       else {
-        if (/^(FILLED_)?VIA$/.test(t)) { const c = apply(pl.T, sh[0]?.circle?.c || [0, 0]); (design.vias ||= []).push({ident: pl.ident, x: c[0], y: -c[1]}); }
+        if (/^(FILLED_)?VIA$/.test(t)) { const c = apply(pl.T, sh[0]?.circle?.c || [0, 0]); if (okCoord(c[0]) && okCoord(c[1])) (design.vias ||= []).push({ident: pl.ident, x: c[0], y: -c[1]}); }
         skipped++;
         opts.trace?.omitted("IDX geometry", pl.source, "The " + String(t).slice(0, 80) + " geometry has no mechanical change proposal.");
       }
@@ -505,24 +524,36 @@ globalThis.WaffleIDX = (() => {
   // more it has that could not be read, [solid ones, openings]. What is left of an object without one of them is not its shape.
   const apply = (T, p) => [T.xx * p[0] + T.xy * p[1] + T.tx, T.yx * p[0] + T.yy * p[1] + T.ty];
   const world = (pl, s) => s.pts.map(p => apply(pl.T, p)), down = P => P.map(p => [p[0], -p[1]]);
+  const finPts = P => P.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) < 1e100 && Math.abs(p[1]) < 1e100);
   const LEFT = "The shape of # could not be read, so the board keeps its own";
   function readBoard(design, pl, sh, [solid, openings], contourOf, opts) {
     const solids = sh.filter(s => !s.inverted), outer = solids.map(s => ({s, a: Math.abs(area(s.pts))})).sort((a, b) => b.a - a.a)[0]?.s;
     // Which of the solid shapes is the outline is known only with all of them.
     if (solid) { opts.trace?.omitted("Mechanical board profile", pl.source, "One of its shapes could not be read."); design.notes.push("A shape of the board could not be read, so the board keeps its own outline and cutouts."); return; }
     if (!outer) { opts.trace?.omitted("Mechanical board profile", pl.source, "No closed outline could be read."); design.notes.push("The board outline item has no closed outline."); return; }
+    const outerWorld = world(pl, outer);
+    if (!finPts(outerWorld)) { opts.trace?.omitted("Mechanical board profile", pl.source, "Its coordinates are out of range."); design.notes.push("A shape of the board could not be read, so the board keeps its own outline and cutouts."); return; }
     const cuts = [...sh.filter(s => s.inverted), ...solids.filter(s => s !== outer)], own = pl.ident?.scope === M().SCOPE && pl.ident.number !== "board" ? pl.ident.number : null;
+    const cutWorlds = openings ? null : cuts.map(s => world(pl, s));
+    if (cutWorlds && cutWorlds.some(w => !finPts(w))) { openings++; }
     if (openings) { opts.trace?.omitted("Mechanical board cutout", pl.source, "A cutout could not be read."); design.notes.push(M().unreadCutouts(openings)); }
-    design.board = {ident: pl.ident, name: pl.itemName, document: pl.props.DOCUMENT_ID || own, outline: down(world(pl, outer)), cutouts: openings ? null : cuts.map(s => down(world(pl, s))), thickness: Math.max(0, outer.z1 - outer.z0) || null,
+    const thick = outer.z1 - outer.z0;
+    design.board = {ident: pl.ident, name: pl.itemName, document: pl.props.DOCUMENT_ID || own, outline: down(outerWorld), cutouts: openings ? null : cutWorlds.map(down), thickness: Number.isFinite(thick) && thick > 0 ? thick : null,
       contour: contourOf(outer, pl.T), ...(!openings && {cutoutContours: cuts.map(s => contourOf(s, pl.T))})};
   }
   function readComponent(design, pl, sh) {
     const T = pl.T, det = T.xx * T.yy - T.xy * T.yx, theta = Math.atan2(T.yx, T.xx) / D2R;
-    const side = det < 0 || /^BOT/i.test(pl.props.SIDE || "") ? "Bottom" : "Top", top = Math.max(...sh.map(s => s.z1));
+    const side = det < 0 || /^BOT/i.test(pl.props.SIDE || "") ? "Bottom" : "Top";
+    let top = -Infinity, bot = Infinity;
+    for (const s of sh) {
+      if (s.z1 > top) top = s.z1;
+      if (s.z0 < bot) bot = s.z0;
+    }
+    const h = !sh.length ? null : top > 0 ? top : -bot;
     // In a file of Waffle itself the outline is as the component lies on the side stated beside it.
     const drawn = design.header.system === "Waffle" && pl.props.SIDE && (/^BOT/i.test(pl.props.SIDE) ? "Bottom" : "Top");
     design.parts.push({...(drawn && {drawn}), ident: pl.ident, ref: pl.props.REFDES || pl.name || pl.itemName, x: T.tx, y: -T.ty, angle: -theta, side, mechanical: pl.type === "COMPONENT_MECHANICAL",
-      height: !sh.length ? null : top > 0 ? top : -Math.min(...sh.map(s => s.z0)), seat: pl.z, instance: pl.instance, places: pl.places});
+      height: Number.isFinite(h) ? h : null, seat: pl.z, instance: pl.instance, places: pl.places});
   }
   function readHole(design, pl, sh, [solid, openings], {say, unreadable, opts}) {
     const [s] = sh;
@@ -538,6 +569,9 @@ globalThis.WaffleIDX = (() => {
     if (s.circle) { c = apply(pl.T, s.circle.c); d = s.circle.d; }
     else if (slot) { c = [(slot[0][0] + slot[1][0]) / 2, (slot[0][1] + slot[1][1]) / 2]; d = semi[0].r + semi[1].r; }
     else { const b = bounds(world(pl, s)); c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; d = Math.min(b[2] - b[0], b[3] - b[1]); design.notes.push("A non-circular hole was read as its inscribed diameter."); }
+    if (!Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !Number.isFinite(d) || !(d > 0) || Math.abs(c[0]) >= 1e100 || Math.abs(c[1]) >= 1e100 || d >= 1e100) {
+      opts.trace?.omitted("Drilled hole", pl.source, "The hole coordinates or diameter are out of range."); unreadable(LEFT + " hole", pl); return;
+    }
     const hole = {ident: pl.ident, x: c[0], y: -c[1], d, plated: pl.type === "HOLE_PLATED", ...(slot && {slot: slot.map(o => [o[0], -o[1]])})};
     design.holes.push(hole);
     if (!s.circle && !slot) opts.trace?.approximate(hole, "The non-circular hole was read as its inscribed diameter.");
@@ -546,18 +580,22 @@ globalThis.WaffleIDX = (() => {
   function readArea(design, pl, sh, [solid, openings], {say, unreadable, opts}) {
     const outer = sh.filter(s => !s.inverted), t = pl.type;
     if (!outer.length || solid) { opts.trace?.omitted("Mechanical keep-out", pl.source, "The keep-out has a boundary that could not be read."); unreadable(LEFT + " keep-out or keep-in", pl); return; }
+    const worlds = outer.map(s => world(pl, s));
+    if (worlds.some(w => !finPts(w))) { opts.trace?.omitted("Mechanical keep-out", pl.source, "The keep-out coordinates are out of range."); unreadable(LEFT + " keep-out or keep-in", pl); return; }
     if (outer.length < sh.length || openings) say("Openings were not kept, so the area covers them, in # (keep-outs and keep-ins)", pl);
     const kind = Object.keys(KEEP).find(k => KEEP[k] === t) || (/^KEEPIN/.test(t) ? "keepin" : "other"), type = KEEP[kind] !== t && GEOMETRY_TYPES.includes(t);
     if (type) say("Waffle keeps # of a kind it does not check (" + t + ")", pl);
-    const areas = outer.map(s => ({points: down(world(pl, s)), z0: s.z0, z1: s.z1 >= 999 ? null : s.z1}));
+    const areas = outer.map((s, i) => ({points: down(worlds[i]), z0: s.z0, z1: s.z1 >= 999 ? null : s.z1}));
     const item = {ident: pl.ident, kind, ...(type && {type: t}), ...areas[0], ...(pl.z != null && {offset: pl.z}), layer: pl.props.LAYER && pl.props.LAYER !== "All" ? WaffleLayers.keyed(pl.props.LAYER) : null, ...(areas.length > 1 && {areas})};
     design.keepouts.push(item);
     if (sh.some(s => s.circle || s.arcs.length)) opts.trace?.approximate(item, "The keep-out's curved edges were sampled into a polygon.");
   }
   function readFlex(design, pl, [s], [solid, openings], unreadable) {
     if (!s || solid || openings) { unreadable(LEFT + " bend, region or stiffener", pl); return; }
+    const w = world(pl, s);
+    if (!finPts(w)) { unreadable(LEFT + " bend, region or stiffener", pl); return; }
     const number = v => v != null && v !== "" && Number.isFinite(+v) ? +v : null, l = String(pl.props.BEND_LINE || "").trim().split(/\s+/).map(Number);
-    design.flex.push({ident: pl.ident, kind: FLEX[pl.type], name: pl.itemName, area: down(world(pl, s)), z: [s.z0, s.z1],
+    design.flex.push({ident: pl.ident, kind: FLEX[pl.type], name: pl.itemName, area: down(w), z: [s.z0, s.z1],
       ...(pl.type === "BEND" ? {angle: number(pl.props.BEND_ANGLE), radius: number(pl.props.BEND_RADIUS), line: l.length === 4 && l.every(Number.isFinite) ? down([[l[0], l[1]], [l[2], l[3]]]) : null}
         : pl.type === "BOARD_AREA_STIFFENER" ? {} : {flex: pl.type === "BOARD_AREA_FLEXIBLE"})});
   }
@@ -568,7 +606,7 @@ globalThis.WaffleIDX = (() => {
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
     const k = G.WaffleGeometry.through3(a, m, b);
-    if (!k) return [a, b];
+    if (!k || !Number.isFinite(k.r) || !(k.r > 0) || !Number.isFinite(k.c[0]) || !Number.isFinite(k.c[1])) return [a, b];
     const out = M().projectArc(k.c, k.r, k.start, k.sweep, 2, 1024);
     out[0] = a; out[out.length - 1] = b;
     return out;

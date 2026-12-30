@@ -1946,6 +1946,7 @@
   "fab.rules": "Rules",
   "fab.save_current_rules_more": "Save current rules…",
   "fab.silk_to_mask": "Silk To Mask",
+  "fab.silk_to_silk": "Silk To Silk",
   "fab.silkscreen": "Silkscreen",
   "fab.silkscreen_to_pad": "Silkscreen to pad",
   "fab.solder_mask_expansion": "Solder Mask Expansion",

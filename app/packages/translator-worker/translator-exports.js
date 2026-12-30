@@ -335,20 +335,33 @@ globalThis.WaffleTranslatorExports = (() => {
       result = WaffleAltiumExport.exportProject(project,observer);
       files = scope === "document" ? result.files.filter(f => !/\.PrjPcb$/i.test(f.name)) : result.files;
     }
-    const docs = new Map(project.documents.filter(isDesign).map(d => [d.id,d])), written = new Set(), outputs = [];
+    const hasShiftDiag = boardName => {
+      const prefix = String(boardName || "").toLowerCase() + ":";
+      return (result.diagnostics || []).some(m => {
+        const low = String(m || "").toLowerCase();
+        return (scope === "document" || low.startsWith(prefix)) && /coordinates.*shifted|shifted.*workspace/i.test(low);
+      });
+    };
+    const docs = new Map(project.documents.filter(isDesign).map(d => [d.id,d])), written = new Set(), outputs = [], shiftNotes = [];
     for (const f of files) {
-      const d = docs.get(f.document);
+      const d = docs.get(f.document), off = d ? observer.documents.get(d)?.offset : null;
       if (d) {
         written.add(d);
         completedDocument(observer,f,d,fidelity,"Altium");
+        if (d.kind === "pcb" && Array.isArray(off) && (Math.abs(off[0]) > 1e-6 || Math.abs(off[1]) > 1e-6) && !hasShiftDiag(d.name)) {
+          shiftNotes.push(d.name + ": Coordinates shifted by (" + Number(off[0].toFixed(4)) + ", " + Number((-off[1]).toFixed(4)) + ") mm into Altium's positive workspace.");
+        }
       } else if (/\.step$/i.test(f.name)) fidelity.add("STEP sidecar","kept",{file:f.name},"The PcbDoc uses this emitted model file.");
-      outputs.push({name:f.name,...(d ? {documentId:d.id,kind:d.kind} : {}),counts:f.counts || {}});
+      outputs.push({name:f.name,...(d ? {documentId:d.id,kind:d.kind} : {}),counts:f.counts || {},...(off ? {offset:off} : {})});
     }
     for (const d of docs.values()) if (!written.has(d)) skipDocument(fidelity,d,"The ASCII project writer omitted an empty document.");
     const primary = scope === "document" ? files.find(f => f.document === doc.id) : null;
-    const details = {name:primary?.name || result.name,counts:primary?.counts || result.counts,outputs,diagnostics:result.diagnostics,
+    const boardOffsets = outputs.filter(o => o.kind === "pcb" && o.offset);
+    const offset = result.offset || observer.documents.get(doc)?.offset || (boardOffsets.length === 1 ? boardOffsets[0].offset : null);
+    const diagnostics = [...result.diagnostics, ...shiftNotes];
+    const details = {name:primary?.name || result.name,counts:primary?.counts || result.counts,outputs,diagnostics,
       ...(result.fidelity?.length ? {fidelity:result.fidelity} : {}),
-      ...((result.offset || observer.documents.get(doc)?.offset) ? {offset:result.offset || observer.documents.get(doc).offset} : {}),...(scope !== "document" ? {archivePrefix:result.name.replace(/-altium-ascii\.zip$/i,"")} : {})};
+      ...(offset ? {offset} : {}),...(scope !== "document" ? {archivePrefix:result.name.replace(/-altium-ascii\.zip$/i,"")} : {})};
     exportNotes(fidelity,details.diagnostics);
     return {files:files.map(output),details};
   }

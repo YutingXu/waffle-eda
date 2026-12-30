@@ -47,18 +47,26 @@ globalThis.WaffleFabProfiles = (() => {
   const PRESET_EXTRAS = {"jlcpcb-2l": {short:"JLC 2L", layers:[1, 2], maxAspect:8, thickness:[.4, .6, .8, 1, 1.2, 1.6, 2], copper:[1, 2]},
     "jlcpcb-4l": {short:"JLC 4L", maxAspect:10, thickness:[.8, 1, 1.2, 1.6, 2], copper:[1, 2], innerCopper:[.5, 1]},
     "jlcpcb-6l": {short:"JLC 6L", maxAspect:10, thickness:[1.6], copper:[1], innerCopper:[.5]}};
+  function profileFromPreset(p, extras) {
+    const FP = globalThis.WaffleFabPresets, L = p && FP?.limits?.(p);
+    if (!L) return null;
+    const x = extras || PRESET_EXTRAS[p.id] || PRESET_EXTRAS[p.base] || {};
+    const isFlex = !!p.stackup?.main?.flex;
+    return P({id:p.id, vendor:p.vendor, name:p.name, short:x.short || p.name, layers:x.layers || (p.layers <= 2 && isFlex ? [1, 2] : [p.layers, p.layers]),
+      track:L.track, space:L.space,
+      viaDrill:L.viaDrill, viaDiameter:L.viaDiameter, viaDrillPreferred:L.viaDrillPreferred, viaDiameterPreferred:L.viaDiameterPreferred, annularRing:L.viaRing, pthRing:L.pthRing, minHole:L.minHole, maxHole:L.maxHole, holeToHole:L.holeToHoleVia,
+      maxAspect:x.maxAspect ?? (p.layers >= 4 ? 10 : 8), maskExpansion:L.maskExpansion, maskWeb:L.maskWeb, silkWidth:L.silkWidth, silkHeight:L.silkHeight, silkToPad:L.silkToPad,
+      edgeClearance:L.edgeClearance, blind:!!L.blind, buried:!!L.buried, microvia:!!L.microvia, viaInPad:!!L.viaInPad, backdrill:!!L.backdrill,
+      ...(x.thickness ? {thickness:x.thickness} : {}), ...(x.copper ? {copper:x.copper} : {}), ...(x.innerCopper ? {innerCopper:x.innerCopper} : {}),
+      ...(isFlex ? {stackup:Object.freeze({main:Object.freeze({flex:true})})} : {}),
+      preset:Object.freeze({id:p.id, dataVersion:p.dataVersion, retrieved:p.retrieved, hash:p.hash}), sources:p.sources,
+      notes:[p.summary, "From the " + p.vendor + " fab preset " + p.id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Fab profiles…."].filter(Boolean)});
+  }
   function fromPresets() {
     const FP = globalThis.WaffleFabPresets, out = [];
     for (const [id, x] of Object.entries(PRESET_EXTRAS)) {
-      const p = FP?.get?.(id), L = p && FP.limits(p);
-      if (!L) continue;
-      out.push(P({id, vendor:p.vendor, name:p.name, short:x.short, layers:x.layers || [p.layers, p.layers], track:L.track, space:L.space,
-        viaDrill:L.viaDrill, viaDiameter:L.viaDiameter, viaDrillPreferred:L.viaDrillPreferred, viaDiameterPreferred:L.viaDiameterPreferred, annularRing:L.viaRing, pthRing:L.pthRing, minHole:L.minHole, maxHole:L.maxHole, holeToHole:L.holeToHoleVia,
-        maxAspect:x.maxAspect, maskExpansion:L.maskExpansion, maskWeb:L.maskWeb, silkWidth:L.silkWidth, silkHeight:L.silkHeight, silkToPad:L.silkToPad,
-        edgeClearance:L.edgeClearance, blind:!!L.blind, buried:!!L.buried, microvia:!!L.microvia, viaInPad:!!L.viaInPad, backdrill:!!L.backdrill,
-        thickness:x.thickness, copper:x.copper, ...(x.innerCopper ? {innerCopper:x.innerCopper} : {}),
-        preset:Object.freeze({id, dataVersion:p.dataVersion, retrieved:p.retrieved, hash:p.hash}), sources:p.sources,
-        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Fab profiles…."].filter(Boolean)}));
+      const built = profileFromPreset(FP?.get?.(id), x);
+      if (built) out.push(built);
     }
     return out;
   }
@@ -239,6 +247,11 @@ globalThis.WaffleFabProfiles = (() => {
         holeMin:p.microvia && p.microviaDrill ? p.microviaDrill : p.viaDrill, holePreferred:round(Math.max(p.viaDrill, .2)), holeMax:null}),
       base("holeSize", "Hole Size", {min:holeMin, max:p.maxHole || 6.35}),
       base("annularRing", "Annular Ring", {min:p.annularRing}),
+      ...(p.pthRing > 0 && Math.abs(p.pthRing - p.annularRing) > EPS ? [{
+        ...base("annularRing", "Annular Ring (PTH)", {min:p.pthRing}),
+        id:"fab-" + p.id + "-pthring", presetKey:"fab-" + p.id + "-pthring",
+        scope:globalThis.WaffleDesignQueryRecord.create("pad"), priority:0
+      }] : []),
       base("solderMask", "Solder Mask Expansion", {expansion:p.maskExpansion ?? .05})
     ];
     if (p.holeToHole > 0) out.push(base("holeToHole", "Hole To Hole", {gap:p.holeToHole}));
@@ -321,13 +334,18 @@ globalThis.WaffleFabProfiles = (() => {
   // The profile of a board: its own record, else that of the preset it has; a variant has none of its own and takes its base's.
   function ofBoard(board) {
     if (board?.fabProfile) return board.fabProfile;
-    const preset = WaffleFabPresets.get(board?.fabPreset?.id), p = preset && (get(preset.id) || get(preset.base));
+    const FP = globalThis.WaffleFabPresets;
+    const preset = FP?.get?.(board?.fabPreset?.id);
+    if (!preset) return null;
+    const p = get(preset.id) || get(preset.base) || profileFromPreset(preset);
     return p ? limitsOf(p) : null;
   }
   // The profile of a board house for a board: the board's own when it is of that house, else the one for its copper count.
   function ofHouse(board, vendor, defs) {
-    const own = get(ofBoard(board)?.id);
-    return own?.vendor === vendor ? own : WaffleFabPresets.nearest(board, copperCount(board, defs) || 2, vendor, BUILTIN);
+    const id = ofBoard(board)?.id, FP = globalThis.WaffleFabPresets;
+    const own = get(id) || (id && profileFromPreset(FP?.get?.(id)));
+    if (own?.vendor === vendor) return own;
+    return FP.nearest(board, copperCount(board, defs) || 2, vendor, BUILTIN);
   }
   const templatesOf = (board, p) => (board.viaTemplates?.list || []).filter(t => String(t.id).startsWith("fab-" + p.id + "-"));
   const otherPreset = (board, p) => !!board.fabPreset && board.fabPreset.id !== p.preset?.id;
@@ -357,13 +375,28 @@ globalThis.WaffleFabProfiles = (() => {
   function thicknessOf(board, defs) {
     try {return globalThis.WaffleStackup ? WaffleStackup.thickness(board, defs) : null;} catch {return null;}
   }
-  // Copper closer to the outline than the profile allows. Distance from each
-  // copper feature's edge to the nearest outline segment.
+  // Copper closer to the outline (or interior cutouts) than the profile allows. Distance from each
+  // copper feature's edge to the nearest boundary segment.
   function edgeCheck(board, defs, limit, cap = 200) {
     const out = [], ol = Array.isArray(board?.outline) ? board.outline : [];
-    if (!(limit > 0) || !(cap > 0) || ol.length < 3) return out;
-    const A = globalThis.Waffle, segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
-    const finiteOutline = segs.length > 16 && ol.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    if (!(limit > 0) || !(cap > 0)) return out;
+    const BS = globalThis.WaffleBoardShape, shape = BS?.fresh?.(board);
+    const segs = [];
+    const addLoop = pts => {
+      if (!Array.isArray(pts) || pts.length < 3) return;
+      for (let i = 0; i < pts.length; i++) segs.push([pts[i], pts[(i + 1) % pts.length]]);
+    };
+    if (shape && BS?.profileContours && BS?.flattenContour) {
+      for (const contour of BS.profileContours(shape)) {
+        const flat = BS.flattenContour(contour);
+        const pts = flat.length > 1 && flat[0][0] === flat.at(-1)[0] && flat[0][1] === flat.at(-1)[1] ? flat.slice(0, -1) : flat;
+        addLoop(pts);
+      }
+    }
+    if (!segs.length) addLoop(ol);
+    if (!segs.length) return out;
+    const A = globalThis.Waffle;
+    const finiteOutline = segs.length > 16 && segs.every(([a, b]) => Number.isFinite(a[0]) && Number.isFinite(a[1]) && Number.isFinite(b[0]) && Number.isFinite(b[1]));
     const index = finiteOutline
       ? WaffleSpatial.create(segs, ([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], Math.max(1, limit * 4))
       : null;
@@ -469,19 +502,39 @@ globalThis.WaffleFabProfiles = (() => {
     if (edge.length) say("error", [edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than ", L(p.edgeClearance), " to the board edge."]);
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
-      const kit = R().kit, PCB = globalThis.WafflePCBAppearance;
+      const kit = R().kit, PCB = globalThis.WafflePCBAppearance, RL = globalThis.WaffleResolvedLand;
+      const cuLayers = globalThis.WaffleStackup ? WaffleStackup.copperLayers(board, defs) : ["Top", "Bottom"];
       let thin = 0, least = Infinity;
+      const checkPad = (pad, parent) => {
+        if (pad.holeOnly || !(pad.drill > 0)) return;
+        if (RL?.padPlated ? !RL.padPlated(pad, parent) : pad.plated === false) return;
+        const padLyr = globalThis.WaffleLayers?.padLayer ? WaffleLayers.padLayer(parent, pad) : (pad.layer || "Multi");
+        const layers = padLyr === "Multi" ? (globalThis.WaffleLayers?.holeLayers?.(pad, parent, board) || cuLayers) : cuLayers.includes(padLyr) ? [padLyr] : [];
+        if (!layers.length) return;
+        const isSlot = pad.slotLength > pad.drill;
+        const axis = RL?.padDrillCore ? RL.padDrillCore(pad, parent) : null;
+        let minRing = Infinity, checked = false;
+        for (const lyr of layers) {
+          const land = RL?.geometry ? RL.geometry(pad, lyr, cuLayers) : pad;
+          if (!land || !(land.w > 0 && land.h > 0)) continue;
+          checked = true;
+          let ring;
+          if (RL?.wallRing && RL?.core && RL?.place && axis) {
+            const {at, angle, mirror} = RL.place(land, parent);
+            ring = Math.max(0, RL.wallRing(RL.core(land, at, angle, mirror, .000005), axis, pad.drill / 2));
+          } else {
+            const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, parent), pad.drill / 2, [land], parent) : null;
+            ring = slot != null ? Math.max(0, slot) : Math.max(0, (Math.min(land.w, land.h) - pad.drill) / 2);
+          }
+          if (ring < minRing) minRing = ring;
+        }
+        if (checked && minRing + EPS < p.pthRing) {thin++; least = Math.min(least, minRing);}
+      };
       for (const i of board.items || []) {
+        if (i.kind === "pad") { checkPad(i, null); continue; }
         if (i.kind !== "part") continue;
         const def = PCB?.readDefinition ? PCB.readDefinition(defs, i.def, board, i) : defs.get(i.def);
-        for (const pad of (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint)?.pads || []) {
-          if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
-          const isSlot = pad.slotLength > pad.drill;
-          if (pad.drill >= Math.min(pad.w, pad.h) - EPS) continue;
-          const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, i), pad.drill / 2, [pad], i) : null;
-          const ring = slot != null ? Math.max(0, slot) : (Math.min(pad.w, pad.h) - pad.drill) / 2;
-          if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
-        }
+        for (const pad of (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint)?.pads || []) checkPad(pad, i);
       }
       if (thin) say("warning", [thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below ", L(p.pthRing), " (smallest ", L(least), ")."]);
     }
@@ -493,13 +546,18 @@ globalThis.WaffleFabProfiles = (() => {
   // A profile from the board's current board-wide rules (Save current rules as profile).
   function fromBoard(board, name, o = {}) {
     const q = (type, obj = {}) => {try {return R().query(board, type, obj, {project:o.project});} catch {return null;}};
-    const vs = q("viaStyle", {net:""}) || {}, fp = board?.fabProfile || {};
+    const vs = q("viaStyle", {net:""}) || {}, fp = ofBoard(board) || {};
+    const base = fp.id ? (get(fp.id) || profileFromPreset(globalThis.WaffleFabPresets?.get?.(fp.id))) : null;
+    const viaRing = q("annularRing", {kind:"via", net:"", layer:"Multi"})?.min ?? q("annularRing", {net:"", layer:"Multi"})?.min ?? .1;
+    const padRing = q("annularRing", {kind:"pad", net:"", layer:"Multi"})?.min;
+    const pthRing = padRing != null ? (Math.abs(padRing - viaRing) > EPS ? padRing : undefined) : base?.pthRing;
     return cleanProfile({name, vendor:"User", short:o.short || name,
       track:q("width", {net:""})?.min ?? .15, space:q("clearance", {net:"", net2:""})?.gap ?? .2,
-      viaDrill:vs.holeMin ?? .3, viaDiameter:vs.diameterMin ?? round((vs.holeMin ?? .3) + 2 * (q("annularRing", {net:""})?.min ?? .1)),
-      annularRing:q("annularRing", {net:"", layer:"Multi"})?.min ?? .1, minHole:q("holeSize", {net:""})?.min, maxHole:q("holeSize", {net:""})?.max ?? undefined,
+      viaDrill:vs.holeMin ?? .3, viaDiameter:vs.diameterMin ?? round((vs.holeMin ?? .3) + 2 * viaRing),
+      annularRing:viaRing, ...(pthRing != null ? {pthRing} : {}), minHole:q("holeSize", {net:""})?.min, maxHole:q("holeSize", {net:""})?.max ?? undefined,
       holeToHole:q("holeToHole", {net:""})?.gap, maskExpansion:q("solderMask", {net:"", layer:"Top"})?.expansion ?? .05,
-      silkToPad:q("silkToMask", {net:""})?.gap, silkWidth:q("silkToSilk", {net:""})?.gap, edgeClearance:fp.edgeClearance ?? undefined,
+      silkToPad:q("silkToMask", {net:""})?.gap, silkWidth:q("silkToSilk", {net:""})?.gap,
+      edgeClearance:q("boardOutlineClearance", {net:""})?.gap ?? fp.edgeClearance ?? undefined,
       maxAspect:fp.maxAspect ?? 8, microviaAspect:fp.microviaAspect ?? 1, microviaDrill:fp.microviaDrill ?? undefined,
       blind:!!fp.blind, buried:!!fp.buried, microvia:!!fp.microvia, viaInPad:!!fp.viaInPad, backdrill:!!fp.backdrill,
       layers:[1, Math.max(2, copperCount(board, o.defs) || 2)], approximate:false,

@@ -213,7 +213,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   const k=S.kicad(doc);
   assert.deepEqual(k.copper.map(c=>c.slice(0,3)),[[0,"F.Cu","signal"],[1,"In1.Cu","power"],[2,"In2.Cu","power"],[31,"B.Cu","signal"]]);
   const text=k.stackup.join("\n");
-  assert.match(text,/^\(stackup/);assert.match(text,/\(layer "F\.Mask" \(type "Top Solder Mask"\) \(thickness 0\.01016\) \(epsilon_r 3\.5\)\)/);
+  assert.match(text,/^\(stackup/);assert.match(text,/\(layer "F\.Mask" \(type "Top Solder Mask"\) \(thickness 0\.01016\) \(epsilon_r 3\.5\) \(loss_tangent 0\.025\)\)/);
   assert.match(text,/\(layer "dielectric 2" \(type "core"\) \(thickness 1\.04\) \(material "FR-4"\) \(epsilon_r 4\.8\) \(loss_tangent 0\.02\)\)/);
   assert.equal((text.match(/type "copper"/g)||[]).length,4);close(k.thickness,1.6,.005);
   doc.stackup=S.build(["Signal","Signal","Signal"]);assert.equal(S.kicad(doc).stackup,null);

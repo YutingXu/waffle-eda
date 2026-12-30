@@ -181,9 +181,11 @@ globalThis.WaffleTranslators = (() => {
     // release: the host keeps the originals, so the import lets their bytes go once they are read (translator-adapters.js).
     if (options.release) for (const file of input) file.bytes = null;
     const selectedSheet=files.some(f=>/\.schdoc$/i.test(f.name));
+    const selectedAltium=files.some(f=>/\.(prjpcb|schdoc|pcbdoc|schlib|pcblib|intlib)$/i.test(f.name)) || options.translator==="altium";
     const selectedDbLib=files.some(f=>/\.(dblib|svndblib)$/i.test(f.name)) || options.translator==="altium-dblib";
     const detected = files.map(file => {
       if(selectedSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))return format("altium","import");
+      if(selectedAltium && /\.(harness|outjob)$/i.test(file.name))return format("altium","import");
       if(selectedDbLib && /\.(csv|tsv|txt|xlsx)$/i.test(file.name))return format("altium-dblib","import");
       const descriptor = R.detect(file.name, file.bytes);
       if (descriptor) return descriptor;
@@ -192,11 +194,12 @@ globalThis.WaffleTranslators = (() => {
       throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
     });
     const explicit = options.translator == null ? null : format(options.translator, "import");
+    const companionsOf = row => row.id === "kicad" ? [...new Set([...(row.companions || []), "step"])] : (row.companions || []);
     const members = [...new Set(detected)], designs = members.filter(row => row.group === "design");
-    const companionOwner = designs.find(row => members.some(member => row.companions?.includes(member.id)));
+    const companionOwner = designs.find(row => members.some(member => companionsOf(row).includes(member.id)));
     const main = explicit || members.find(row => row.id === "altium-dblib") || companionOwner || designs[0] || members[0], hasMain = members.includes(main);
     const allowed = row => row === main || main.group && (row.group === main.group ||
-      members.some(member => member.group === main.group && member.companions?.includes(row.id)));
+      members.some(member => member.group === main.group && companionsOf(member).includes(row.id)));
     if (!hasMain || !members.every(allowed)) throw Error("The selected files cannot be opened together by the " + main.label + " translator.");
     // Design sets may mix Altium, KiCad, Eagle and EasyEDA, for example a board and its
     // library. Companion STEP files are read only as references by the design importer.

@@ -266,6 +266,7 @@ globalThis.WaffleFabPresets = (() => {
       base("mask", "solderMask", "Solder Mask Expansion", {expansion: L.maskExpansion}),
       base("silk", "silkToMask", "Silk To Mask", {gap: L.silkToPad})
     ];
+    if (L.silkWidth > 0) out.push(base("silk2silk", "silkToSilk", "Silk To Silk", {gap: round(Math.max(L.silkWidth, .1))}));
     if (flexible(p)) {
       const [static1, static2, staticMulti] = L.bendStatic, [dynamic1, dynamic2, dynamicMulti] = L.bendDynamic;
       out.push(base("flexvias", "flexVias", "Flex Via Keepout", {allowInFlex: true, bendKeepout: L.viaToBend}),
@@ -445,6 +446,13 @@ globalThis.WaffleFabPresets = (() => {
   }
 
   // ---------------------------------------------------------------- outputs
+  // Vendor-specific flex layout extras shared with fab-profiles.js so both return one layout.
+  const VENDOR_LAYOUT_EXTRAS = Object.freeze({
+    JLCPCB: Object.freeze({
+      coverlayMask: true,
+      stiffeners: Object.freeze([{material:/polyimide|\bPI\b/i, code:"pi", mm:[.1, .15, .2, .225, .25]}, {material:/FR-?4/i, code:"fr4", mm:[.1, .2, .4, .6, .8, 1, 1.2, 1.6]}, {material:/steel/i, code:"gp", mm:[.1, .2, .3]}])
+    })
+  });
   // The upload layout output-jobs.js (vendor bundles) and fab-profiles.js read.
   function outputLayout(vendor) {
     const d = data.get(vendor);
@@ -453,7 +461,7 @@ globalThis.WaffleFabPresets = (() => {
     if (!o) return null;
     const src = Object.values(d.sources).map(s => s.url);
     return Object.freeze({vendor, gerberZip: val(o.gerber.zip), gerberUnits: val(o.gerber.units), drillUnits: val(o.drill.units), x2: val(o.gerber.x2),
-      gerberFormat: val(o.gerber.format), sources: Object.freeze(src), orderNotes: "{stem}-Order-Notes.txt",
+      gerberFormat: val(o.gerber.format), ...(VENDOR_LAYOUT_EXTRAS[vendor] || {}), sources: Object.freeze(src), orderNotes: "{stem}-Order-Notes.txt",
       pnp: Object.freeze({style: o.cpl.style, name: o.cpl.name}), bom: Object.freeze({style: o.bom.style, format: o.bom.format, name: o.bom.name}),
       notes: Object.freeze(["Upload the Gerber zip for the PCB, then " + o.bom.name.replace("{stem}", "*") + " and " + o.cpl.name.replace("{stem}", "*") + " for assembly.",
         "BOM columns: " + val(o.bom.columns).join(", ") + " (from an LCSC/JLC part number parameter).",
@@ -468,7 +476,7 @@ globalThis.WaffleFabPresets = (() => {
     return {name: p.name + " order", fabPreset: p.id, package: {mode: "vendor", vendor: p.vendor}, folder: "{project}-{rev}-" + p.vendor + "-{date}",
       description: "The files " + p.vendor + " asks for, from the " + p.name + " preset.", gates: {dfm: true}, outputs: [
         o("drc", {failOver: 0, format: "html"}),
-        o("gerber", {units: L.gerberUnits, drillUnits: L.drillUnits, readme: false, pack: L.gerberZip, x2: L.x2}, {folder: ""}),
+        o("gerber", {units: L.gerberUnits, drillUnits: L.drillUnits, readme: false, pack: L.gerberZip, x2: L.x2, ...(L.coverlayMask ? {coverlayMask: true} : {})}, {folder: ""}),
         o("bom", {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name}, {folder: ""}),
         o("pnp", pnpOpts, {folder: ""}),
         o("notes", {vendor: p.vendor}, {folder: ""}), o("readme")]};

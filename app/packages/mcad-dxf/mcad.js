@@ -615,22 +615,22 @@ globalThis.WaffleMCAD = (() => {
     }
   }
   // A designator the board repeats (REF**, or none) names the nearest of its parts not yet matched; an empty one only a part in place.
-  function nearestByRef(parts, seen) {
-    const refs = new Map(), trees = new Map();
-    for (const p of parts) { const l = refs.get(p.ref); if (l) l.push(p); else refs.set(p.ref, [p]); }
-    return c => {
-      const list = refs.get(c.ref);
+  function nearestByRef(parts, seen, normRef = null) {
+    const refs = new Map(), alt = normRef && new Map(), trees = new Map(), altTrees = alt && new Map();
+    for (const p of parts) {
+      const l = refs.get(p.ref); if (l) l.push(p); else refs.set(p.ref, [p]);
+      if (alt) { const s = normRef(p.ref); if (s !== p.ref) { const a = alt.get(s); if (a) a.push(p); else alt.set(s, [p]); } }
+    }
+    const pick = (c, map, tmap) => {
+      const list = map.get(c.ref);
       if (!list) return;
       const limit = c.ref ? Infinity : EPS;
-      if (list.length > 32) {
-        let tree = trees.get(c.ref);
-        if (!tree) trees.set(c.ref, tree = nearestTree(list));
-        return tree(c, limit, p => seen.has(p.key))?.key;
-      }
+      if (list.length > 32) { let tree = tmap.get(c.ref); if (!tree) tmap.set(c.ref, tree = nearestTree(list)); return tree(c, limit, p => seen.has(p.key))?.key; }
       let best, d = limit;
       for (const p of list) { const e = Math.hypot(c.x - p.x, c.y - p.y); if (!seen.has(p.key) && e <= d) { best = p; d = e; } }
       return best?.key;
     };
+    return c => pick(c, refs, trees) ?? (alt ? pick(c, alt, altTrees) : undefined);
   }
   // The same search over many parts: a k-d tree (Bentley 1975) whose nodes keep the bounds of the parts still in them, so
   // it stays fast however far off the point is and wherever the parts lie. Of equally near parts the last listed wins, as above.
@@ -806,7 +806,8 @@ globalThis.WaffleMCAD = (() => {
   const fileThickness = (doc, design, snap) => design.board?.thickness || design.source === "idx" && peek(doc)?.baseline?.thickness || snap.board.thickness;
   // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied. Returns component key -> its proposal.
   function compareParts(doc, design, snap, {seen, add}) {
-    const byRef = nearestByRef(snap.parts, seen), heights = new Map(), unread = new Set(), seats = new Map(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
+    const normRef = design.source === "idf" ? s => String(s ?? "").replace(/"/g, "'").replace(/[\r\n]/g, " ") : null;
+    const byRef = nearestByRef(snap.parts, seen, normRef), heights = new Map(), unread = new Set(), seats = new Map(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
     // MCAD has a component's outline as it was sent last, from the side the component was on then. A file of Waffle says so itself.
     const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
     const under = [];   // the angles of components on the bottom of an IDF file: [the file's, the board's]
@@ -845,7 +846,7 @@ globalThis.WaffleMCAD = (() => {
     if (seats.size) add("info", null, null, ["MCAD has another mounting height over the board: ", few([...seats.values()]), " (not applied)."], null, null);
     // Parts left out by a full file that has others. One the file lists as unplaced is named in its notes.
     if (design.full && design.parts?.length) {
-      const unplaced = new Set(design.unplaced), missing = snap.parts.filter(p => !seen.has(p.key) && !unplaced.has(p.ref)).map(p => p.ref || p.key);
+      const unplaced = new Set(design.unplaced), missing = snap.parts.filter(p => !seen.has(p.key) && !unplaced.has(p.ref) && !(normRef && unplaced.has(normRef(p.ref)))).map(p => p.ref || p.key);
       if (missing.length) add("info", null, null, ["MCAD's file does not have ", few(missing), " (not applied; delete in Waffle if intended)."], null, null);
     }
     return moves;

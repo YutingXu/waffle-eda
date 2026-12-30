@@ -349,8 +349,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     }
   }
   assert.ok(pads >= 12, "pads " + pads);
-  // Free pads become one-pad footprints, as kicad-export writes them.
-  assert.equal(b2.items.filter(i => i.kind === "part" && /^ATR_PAD/.test(i.ref)).length, board.items.filter(i => i.kind === "pad").length);
+  // Free pads wrapped in synthetic Waffle:BoardPad (ATR_PAD*) footprints unwrap back to standalone pads.
+  assert.equal(b2.items.filter(i => i.kind === "pad").length, board.items.filter(i => i.kind === "pad").length);
+  assert.equal(b2.items.filter(i => i.kind === "part" && /^ATR_PAD/.test(i.ref)).length, 0);
   // Tracks: the same set of copper segments, layers, widths and nets.
   const segs = doc => doc.items.filter(i => i.kind === "track").flatMap(t => t.points.slice(1).map((p, k) => {
     const a = t.points[k].map(v => v.toFixed(3)).join(","), b = p.map(v => v.toFixed(3)).join(",");
