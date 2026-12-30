@@ -218,8 +218,20 @@ globalThis.WaffleAgentStore = (() => {
     return [...memoryStore.values()].filter(r => r.scopeKey === key);
   }
 
-  async function listThreads(scope) {
-    const rows = await rawScopeRows(scopeKey(scope));
+  // The threads of a project that stays open behind another one, as they stand: what waits and what was applied there still
+  // holds. The database keeps them for the next start, when no revision and no Undo step is what it was.
+  const parked = new Map();
+  /** owner(): its session while the same project and draft is open (WaffleProjectSession.holdDraft). */
+  function park(key, threads, owner) {
+    for (const [other, p] of parked) if (!p.owner()) parked.delete(other);
+    parked.set(key, {threads, owner});
+  }
+
+  /** The threads of a scope, the newest first. session: the project session that is in front. */
+  async function listThreads(scope, session) {
+    const key = scopeKey(scope), live = parked.get(key);
+    if (live && live.owner()?.id === session) return live.threads;
+    const rows = await rawScopeRows(key);
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .map(r => ({...r, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
@@ -287,6 +299,6 @@ globalThis.WaffleAgentStore = (() => {
   return Object.freeze({
     DB_NAME, MAX_THREADS_PER_SCOPE, MAX_TURNS_PER_THREAD, MAX_THREAD_BYTES,
     scopeKey, createThreadRecord, serializeTurn, hydrateTurn, deriveTitle,
-    listThreads, saveThread, deleteThread, clearMemory
+    listThreads, park, saveThread, deleteThread, clearMemory
   });
 })();

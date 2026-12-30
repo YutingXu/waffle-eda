@@ -143,11 +143,12 @@ globalThis.WaffleAgentSteps = (() => {
   }
 
   /** What the ticks choose, for WaffleProposal and the review: the proposal as it goes into this design, the operation numbers (undefined
-   *  for all of them), the chosen steps, and the checked operations in their order. */
+   *  for all of them), the chosen steps with the documents they change, and the checked operations in their order. */
   function picked({result: {proposal}, enabledOps}, project) {
+    const names = row => [...new Set(row.ops.map(n => proposal.ops[n].document ?? proposal.ops[n].id))].map(id => project.documents.find(d => d.id === id)?.name).filter(Boolean).join(", ");
     const on = enabledOps ?? new Set(proposal.ops.keys()), chosen = rows(proposal).filter(row => isOn(row, on));
     return {proposal: placed(proposal, project), select: on.size === proposal.ops.length ? undefined : [...on].sort((a, b) => a - b),
-      steps: proposal.steps && chosen.map(row => ({title: row.title, state: "done", changes: row.ops.length})),
+      steps: proposal.steps && chosen.map(row => ({title: row.title, state: "done", result: names(row), changes: row.ops.length})),
       sorted: checked => { const by = new Map(checked.map(c => [c.index, c])); return chosen.flatMap(row => row.ops.flatMap(n => by.get(n) ?? [])); }};
   }
 

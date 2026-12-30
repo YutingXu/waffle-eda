@@ -682,7 +682,8 @@ globalThis.WaffleAgentOverlay = (() => {
   // the names, each view goes back to where they had it.
   function look(mark) {
     clearTimeout(lookTimer);
-    lookTimer = setTimeout(mark ? () => bring(mark, G.WaffleSplitFollow.visit) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
+    // (of a change, also what is too small to see it on)
+    lookTimer = setTimeout(mark ? () => bring(mark, (pane, box, how) => G.WaffleSplitFollow.visit(pane, box, {...how, near: !!mark.proposal})) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
   }
   /** The views stay where they are now. */
   function stay() { clearTimeout(lookTimer); G.WaffleSplitFollow.stay(); }

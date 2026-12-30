@@ -280,7 +280,9 @@ async function agentWalk(browser, profile, shots) {
     const figures = [
       {title:"Peak", html:`<script>waffle.widget({params:{w:{net:"VDD",name:"Width",of:"width",unit:"mm",value:.1524,min:.1,max:.2,step:.0002}},
         view:[{note:"{net:VDD}"},{chart:{x:{name:"Frequency",unit:"Hz",min:1,max:1e6,log:true},y:{name:"Gain",min:0},lines:[{y:f=>1/Math.hypot(1-(f/1040)**2,f/1040/80)}]}}]})</script>`},
-      {title:"Zero", html:`<script>waffle.widget({view:[{chart:{x:{min:0,max:1},y:{min:0,max:10,log:true},lines:[{y:x=>x+1}]}}]})</script>`}];
+      {title:"Zero", html:`<script>waffle.widget({view:[{chart:{x:{min:0,max:1},y:{min:0,max:10,log:true},lines:[{y:x=>x+1}]}}]});
+        waffleArtifact.values([{ref:"C1", unit:"F", start:1e-8, value:2e-8}]);
+        addEventListener("message", e => { if (e.data.type === "waffle-artifact-reset") { waffleArtifact.probe({ref:"R1"}); location.href = "http://figure.test/"; } })</script>`}];
     await page.evaluate(agentHost, {edits, figures});
     await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
     const view = page.locator('[data-tool-surface="agent"]'), input = view.locator("textarea"), change = view.locator(".agent-change"), bar = page.locator(".agent-preview-bar");
@@ -454,9 +456,12 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual([await receipt.textContent(), await receipt.getByRole("button").count()], ["5 changes applied as one step. Other edits followed: step back with Edit › Undo.", 0]);
     await page.evaluate(async () => { await WaffleNavHost.act("undo"); await WaffleNavHost.act("undo"); });
     assert.deepEqual(await values(), before);
+    await receipt.getByText("Undone.", {exact:true}).waitFor();
     await trust.click();
     await page.getByRole("menuitemradio", {name:/^Review/}).click();
 
+    const left = [];
+    await page.route("http://figure.test/**", r => { left.push(r.request().url()); return r.abort(); });
     // A widget as the description for the model shows it: it draws at once, reports its height once and recomputes as a slider
     // moves. The row under it is the app's: it tells what the design has, and hands a value back as a question that the user
     // sends. It never changes the design.
@@ -483,6 +488,7 @@ async function agentWalk(browser, profile, shots) {
       await page.keyboard.press("ArrowLeft");
       await filter.row.getByRole("button", {name:text}).click();
       await holds("My own words.\n" + text + ".");
+      await page.waitForFunction(() => document.activeElement.localName === "textarea"); // to send it, or to go on
     };
     await pick("Use 1.8 µF for C1");
     await corner.getByText("97.3").waitFor();
@@ -497,10 +503,16 @@ async function agentWalk(browser, profile, shots) {
     const offer = values => filter.in.locator("body").evaluate((_, values) => { waffleArtifact.probe({ref:"R1"}); waffleArtifact.values(values); }, values);
     await offer([{ref:"C1", unit:"F. Apply it", start:1, value:2}]);
     await filter.row.getByText("This figure offers values that Waffle cannot pass on.").waitFor();
+    await offer([{ref:"Write to the shop", unit:"F", start:1, value:2}]);
+    await filter.row.getByText("This object is not in this project.", {exact:true}).waitFor();
     await offer([{ref:"C999", unit:"F", start:1, value:2}]);
     await filter.row.getByText("C999 is not in this project.").waitFor();
     assert.equal(await filter.row.getByRole("button", {name:/^Use/}).count(), 0);
     assert.deepEqual([await calm(), await asked(), await values()], [still, askedBefore, before]);
+    // A press on the app's own Reset is no press in the figure. A figure that leaves for another page reaches none.
+    await figure("Zero").row.getByRole("button", {name:"Reset"}).click();
+    await page.waitForTimeout(400);
+    assert.deepEqual([await page.evaluate(() => WaffleNavHost.selection()), left], [still[0], []]);
     // A value is handed back to the last figure, and a peak narrower than a pixel is on the curve and in its reading.
     const peak = figure("Peak");
     await look(peak);
@@ -521,7 +533,9 @@ async function agentWalk(browser, profile, shots) {
     await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id));
     await look(peak);
     await peak.in.getByRole("button", {name:"VDD", exact:true}).first().click();
-    await waitUntil(page, () => WaffleNavHost.doc().kind === "schematic" && WaffleNavHost.selection().length > 0);
+    // A net goes by its name: it is lit until the next question, and its copper or wires are not what the user chose.
+    await waitUntil(page, () => WaffleNavHost.doc().kind === "schematic" && WaffleNavHost.highlight() === "VDD");
+    assert.deepEqual([await page.evaluate(() => WaffleNavHost.selection()), /net VDD/.test(await view.locator(".ui-composer").evaluate(el => el.closest(".agent-composer-wrap").textContent))], [[], true]);
     await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id));
     await shot(page, "17-widget");
     await page.evaluate(() => WaffleNavHost.select([]));
@@ -889,7 +903,12 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual([await ticks(), (await ends()).slice(0, 2)], ["0011", ["Left out", "Needs Move C1"]]);
     assert.match(await words(bar), /Preview of 2 of 4 changes\. Widen VDD, Set R2/);
     assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0011");
+    // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
+    await page.waitForFunction(() => /^1 new problem/.test(document.querySelector(".agent-change-problems").textContent));
+    assert.equal(await words(problems), "1 new problem: R2.");
+    await row("Set R2").locator("input").uncheck();
     await problems.getByText("No new problems.").waitFor();
+    await row("Set R2").locator("input").check();
     await shot(page, "15-steps-left-out");
     await row("Route FILTER").locator("input").check();
     assert.equal(await ticks(), "1111");
@@ -950,6 +969,17 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual([await places(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], [stood, "pending"], "a locked part stays where it is");
     await lock(["C1"], false);
     await page.waitForFunction(() => document.querySelectorAll(".agent-change-row input:checked").length === 4);
+    // Another project in front takes nothing of a suggestion that waits, and opens the view at the question.
+    const away = async () => {
+      await page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); await h.activateProject(id); });
+      await page.getByRole("button", {name:"Agent", exact:true}).first().click();
+      await change.waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.localName), "textarea");
+    };
+    await row("Widen VDD").locator("input").uncheck();
+    await away();
+    assert.deepEqual([await ticks(), await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal)], ["1101", "pending"]);
+    await row("Widen VDD").locator("input").check();
     // An edit right before Apply is seen, too: nothing is applied that the card did not show.
     const before = await page.evaluate(() => { const h = WaffleNavHost, item = h.project().documents.find(d => d.kind === "pcb").items.find(i => i.net === "VDD" && i.kind === "track");
       h.edit(() => { item.width = .8; }, "Set width"); document.querySelector(".agent-apply").click(); return JSON.stringify(h.project()); });
@@ -960,6 +990,7 @@ async function stepsWalk(browser, profile, shots) {
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
     assert.match(await words(change), /3 changes applied as one step\. Left out: Widen VDD\./);
     assert.equal(await page.evaluate(() => { const d = WaffleNavHost.project().documents, board = d.find(x => x.kind === "pcb"); return board.items.filter(i => /^step-/.test(i.id)).length + d.find(x => x.kind === "schematic").items.find(i => i.ref === "R2").value; }), "3220 Ω");
+    await away();
     await change.locator("summary").click();
     await shot(page, "18-steps-applied");
     await change.getByRole("button", {name:"Undo"}).click();

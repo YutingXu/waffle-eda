@@ -7,7 +7,7 @@ globalThis.WaffleAgentView = (() => {
   const t = G.WaffleI18n.define({
     "agentView.checking": "Looking for new problems…", "agentView.unchecked": "Not checked for new problems.", "agentView.partly": "Not everything could be checked.",
     "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved",
-    "agentView.and": "and", "agentView.more": "and more", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
+    "agentView.and": "and", "agentView.more": "and {count} more", "agentView.by": "by {distance}", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
   });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -53,6 +53,7 @@ globalThis.WaffleAgentView = (() => {
   const markOf = t => ({docId: t.documentId, itemIds: t.ids ?? (t.id ? [t.ownerId ?? t.id] : []), net: t.net, bounds: t.bounds});
   /** What a name does, in the project that host() has open. */
   function leads(host) {
+    let lit = null; // the net that a name has lit
     /** Marks what is pointed at in the view; it selects nothing. went: the views go to it, and back to where they were. */
     function point(named, went) {
       const target = locate(host(), named);
@@ -69,10 +70,18 @@ globalThis.WaffleAgentView = (() => {
       if (!owner()) return;
       G.WaffleAgentOverlay.stay();
       if (target.ids) h.select(h.doc().items.filter(i => target.ids.includes(i.id)).map(i => i.id));
-      else if ((target.id || target.net || target.url) && (await G.WaffleIntelUI.probe(target, {focus: !!target.url})).status !== "found") return;
+      else if (target.net) h.select([]); // a net is lit and goes by its name: its copper is not what the user chose
+      if ((target.id || target.net || target.url) && (await G.WaffleIntelUI.probe(target, {focus: !!target.url, ...(target.net && {order: ["highlight", "zoom"]})})).status !== "found") return;
+      lit = target.net || null;
       if (!target.url) G.WaffleAgentOverlay.setInspectionHalo({...markOf(target), followAgent: !!(target.bounds || target.ids)});
     }
-    return {point, go};
+    /** Takes back what a name has lit and marked, unless the user has lit something else since. */
+    function clear() {
+      if (lit && host().highlight() === lit) host().setHighlight("");
+      lit = null;
+      G.WaffleAgentOverlay.clearInspectionHalo();
+    }
+    return {point, go, clear};
   }
   // The name that is pointed at, and whether the user went to it: they moved the pointer onto it, or came with Tab. A name can
   // also get the focus back (a window or a palette closed) or slide under a still pointer. That moves no view.
@@ -376,17 +385,22 @@ globalThis.WaffleAgentView = (() => {
   }
   const cut = say => say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
   const KIND = {netlabel: "label", polygon: "pour", item: "object", library: "library part", document: "setting", project: "setting"};
+  /** How far operations take the one part that they move, or "". */
+  function distance(ops) {
+    const by = field => { const op = ops.find(op => op.path[0] === field); return op ? op.after - op.before : 0; }, far = Math.round(Math.hypot(by("x"), by("y")) * 1e4) / 1e4;
+    return far ? t("agentView.by", {distance: Waffle.units.sentence([far], G.WaffleNavHost.units())}) : "";
+  }
   /** A step of several operations as one row: how many objects of which kind, and what happened to them. */
   function stepRow(step, index, of) {
     const left = of.filter(({op}) => op.op !== "remove"), gone = of.length - left.length, kinds = new Map(), one = of.length === 1 && of[0];
     const did = new Set(of.map(({op}) => op.op !== "set" ? op.op : /^(x|y|angle|points)$/.test(op.path[0]) ? "move" : "set"));
     for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(op.id ?? op.value?.id)); }
-    const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), layers = listed(of.map(({item}) => LAYER(item?.layer)));
+    const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), moved = did.size === 1 && did.has("move") && kinds.size === 1 && [...kinds.values()][0].size === 1 && distance(of.map(({op}) => op));
     const counts = [...kinds].map(([kind, ids]) => plural(ids.size, kind)), alone = kinds.size === 1 && [...kinds.values()][0].size === 1 && of[0].item?.ref; // the title names the part
     const valued = of.find(({op}) => op.path?.[0] === "value")?.said;
-    const detail = [...(alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
+    const detail = [...(moved ? [moved] : alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
     const value = one && one.op.op === "set" && typeof (one.op.after ?? "") !== "object", ids = of.filter(({op}) => op.target === "item").map(({op}) => op.id ?? op.value.id);
-    return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? one.detail : detail, full: [step.title, detail, layers].filter(Boolean).join(", "),
+    return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? [one.detail, moved].filter(Boolean).join(", ") : detail,
       did: did.size > 1 ? "Changed" : {add: "Added", remove: "Removed", move: "Moved", set: "Changed"}[[...did][0]], target: ids.length ? {documentId: of.find(({op}) => op.target === "item").op.document, ids} : null,
       place: listed(of.map(({doc}) => doc?.name))};
   }
@@ -402,7 +416,7 @@ globalThis.WaffleAgentView = (() => {
       const field = String(op.path?.[0] || ""), caption = FIELD[field] || field, said = figures(op), name = opName(item, op);
       const track = item?.kind === "track" && item.points, length = track ? Math.round(lengthOf(item.points) * 10) / 10 + " mm long" : "";
       const row = {index, ops: [index], needs: [], op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
-        detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption), full: [name, capital(caption), track && LAYER(item.layer), length].filter(Boolean).join(", ")};
+        detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption)};
       each.push({...row, item, doc});
       if (!proposal.steps) put(op.document, doc?.name || "", row);
       if (op.op === "set" && !/^position/.test(caption) && !(proposal.steps && typeof op.after === "object")) tags[index] = (said.from ? said.from + " → " : "") + said.after;
@@ -418,7 +432,7 @@ globalThis.WaffleAgentView = (() => {
     const once = titles => titles.filter(title => !titles.some(other => other.startsWith(title + ", ")));
     const say = proposal.steps ? once([...new Set(taken.map(step => step.title))]) : [...clauses.values()].map(c => c.text(c.ids.size)), shown = cut(say);
     const where = !proposal.steps && say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
-    return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
+    return {title: capital(shown.join(", ") + where) || (chosen && all.length ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
   }
   // The end of a row: the two values, or what stays when the change is left out and why it is.
   function valueCell(row, on, unfit, missing) {
@@ -461,7 +475,7 @@ globalThis.WaffleAgentView = (() => {
         show(); shown.push(show);
         if (!row.firstChild) row.append(K.el("span", null, r.name));
         row.classList.add("agent-change-row");
-        row.title = [r.full, unfit?.text.replace(/\.$/, "") || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
+        row.title = unfit?.text || (r.needs.length ? "Needs " + listed(r.needs.map(i => all[i].title)) + "." : ""); // what is cut off has a tooltip of its own
         row.append(K.el("span", "ui-row-detail", r.detail), cell);
         pointing(row, pending ? r : r.target, pending ? mark : act.point);
         box.append(row);
@@ -472,7 +486,7 @@ globalThis.WaffleAgentView = (() => {
   }
   /** The line of the problems that the ticked changes would bring (WaffleAgentChange). Its names are live: the place is
    *  marked while one is pointed at, and shown when it is pressed. */
-  function problemLine(line, found, {point, go}) {
+  function problemLine(line, found, {point, go}, all = false) {
     if (!found) { line.replaceChildren(); return; }
     if (found.busy) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
     if (found.why) { line.replaceChildren(K.statusLine(t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
@@ -480,14 +494,22 @@ globalThis.WaffleAgentView = (() => {
     const {introduced: {total, items}, resolved, complete} = found, say = K.el("p", "agent-change-doc"), places = new Map();
     for (const v of items) { const name = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ") || v.title; if (!places.has(name)) places.set(name, v); }
     say.append(t("agentView.newProblems", {count: total}) + (total ? ": " : resolved ? ", " + t("agentView.solved", {count: resolved}) + "." : "."));
-    [...places].slice(0, 3).forEach(([name, v], i) => {
+    const shown = [...places].slice(0, all ? places.size : 3);
+    shown.forEach(([name, v], i) => {
       const target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
       const b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-mention", name));
-      b.type = "button"; b.dataset.quiet = ""; b.title = [v.title, v.detail].filter(Boolean).join(". ");
+      b.type = "button"; b.dataset.quiet = ""; b.title = v.title;
       b.addEventListener("click", () => go(target));
       say.append(i ? ", " : "", pointing(b, target, point));
     });
-    if (total) say.append((places.size > 3 || total > items.length ? " " + t("agentView.more") : "") + ".");
+    const rest = places.size - shown.length;
+    if (rest) {
+      const more = K.el("button", "ui-mention", t("agentView.more", {count: rest}));
+      more.type = "button"; more.dataset.quiet = "";
+      more.addEventListener("click", () => { problemLine(line, found, {point, go}, true); line.querySelectorAll("button")[shown.length].focus(); });
+      say.append(" ", more);
+    } else if (total > items.length) say.append(" " + t("agentView.more", {count: total - items.length}));
+    if (total) say.append(".");
     if (!complete) say.append(" " + t("agentView.partly"));
     line.replaceChildren(say);
   }

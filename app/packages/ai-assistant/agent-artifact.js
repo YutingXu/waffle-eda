@@ -1,9 +1,11 @@
 "use strict";
 // Interactive Sandboxed HTML Artifacts for the Agent view (WaffleAgentArtifact).
-// Renders offline-first, zero-network interactive visualizations inline in the transcript
+// Renders interactive visualizations inline in the transcript
 // (flush transparent layout, auto-height <= 540px narrow / 720px wide) or in a dedicated
 // tearable WaffleToolSurface pane, with live Waffle theme token synchronization and
-// validated spatial canvas cross-probing via window.waffleArtifact.probe(...). Every frame holds the widget kit
+// validated spatial canvas cross-probing via window.waffleArtifact.probe(...). A figure needs no network. Its policy
+// (CSP_POLICY) blocks requests and that of index.html blocks leaving the page. A browser still lets through what neither
+// covers: the servers of an RTCPeerConnection, and in Chromium the page of a <link rel=prerender>. Every frame holds the widget kit
 // (agent-widget-kit.js). A widget tells which quantities of the design are tried in it; the row under the frame, which is
 // the app's own, compares them with the design and hands one to the composer as a question.
 // Pure helpers (buildDocument, normalizeSpec, extractFencedArtifacts, validateProbeTarget, validateValues)
@@ -472,6 +474,7 @@ globalThis.WaffleAgentArtifact = (() => {
     })};
     return rec.facts.list;
   }
+  const NAME = /^[\w+\-~./#$[\]]{1,32}$/; // of a part or net. Other words of a figure are not repeated in the app's own row
   /** The row under a figure: how its values stand to the design, and what the user may take from it. */
   function paintValues(rec) {
     const {bar, values} = rec;
@@ -481,7 +484,7 @@ globalThis.WaffleAgentArtifact = (() => {
     const list = facts(rec), name = c => c.ref ?? c.net, tried = values.map((c, i) => ({c, ...list[i]})), moved = tried.filter(({c}) => !Num.same(c.value, c.start));
     const lost = tried.filter(q => !q.found), other = tried.filter(({c, value}) => value != null && !Num.same(c.start, value)), unread = tried.filter(q => q.found && q.value == null);
     rec.asked = moved.filter(({c, found, value}) => found && (value == null || !Num.same(c.value, value))).map(q => q.c);
-    const said = lost.length ? lost.map(({c}) => G.WaffleAgentView.missing(name(c))) : other.map(({c, value}) => t("agent.widget_other", {name: name(c), value: Num.full(value, c.unit)}));
+    const said = lost.length ? lost.map(({c}) => G.WaffleAgentView.missing(NAME.test(name(c)) ? name(c) : undefined)) : other.map(({c, value}) => t("agent.widget_other", {name: name(c), value: Num.full(value, c.unit)}));
     const names = [...new Set((unread.length ? unread : tried).map(({c}) => name(c)))].join(", ");
     if (!said.length && !moved.length) said.push(unread.length ? t("agent.widget_unchecked", {names}) : t("agent.widget_same", {names}));
     bar.note.textContent = said.join(" ");
@@ -491,8 +494,9 @@ globalThis.WaffleAgentArtifact = (() => {
   }
   function valuesBar(doc, rec) {
     const K = G.WaffleUIKit, row = K.el("div", "agent-artifact-values", null, doc), note = K.el("span", "ui-section-note", null, doc);
-    const reset = K.button(t("agent.widget_reset"), {variant: "quiet", size: "sm", doc, run: () => { rec.iframe.focus(); rec.iframe.contentWindow.postMessage({type: "waffle-artifact-reset"}, "*"); }});
+    const reset = K.button(t("agent.widget_reset"), {variant: "quiet", size: "sm", doc, run: () => { row.focus(); rec.iframe.contentWindow.postMessage({type: "waffle-artifact-reset"}, "*"); }});
     const use = K.button(t("agent.widget_use_all"), {size: "sm", doc, run: () => take(rec)});
+    row.tabIndex = -1; // Reset goes away under the focus. The figure does not get it: that would count as a press in it
     row.hidden = true; row.append(note, reset, use);
     return {row, note, reset, use};
   }

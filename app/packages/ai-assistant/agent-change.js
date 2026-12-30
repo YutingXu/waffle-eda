@@ -171,7 +171,7 @@ globalThis.WaffleAgentChange = (() => {
       if (turn.proposal !== "pending" || !turn.enabledOps.size) return;
       const chosen = Steps.picked(turn, prep.project), {proposal, select, steps, sorted} = chosen, all = proposal.ops.length;
       const outcome = await U.review({title: "Review suggested change", warning,
-        source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
+        source: "From " + turn.providerLabel + (steps ? "" : " · " + h.doc().name),
         rows: () => sorted(prep.AI.inspect(proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
         note: !steps && select ? "Chosen: " + select.length + " of " + View.plural(all, "suggested change") + ". The others are left out."
           : all > 1 && Steps.whole(proposal) ? "Connected wires move with the component, so the changes apply together." : undefined,
