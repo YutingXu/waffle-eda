@@ -4,9 +4,10 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
-  "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
+  "model", "signals", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
   "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas",
-  "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs"
+  "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs", "polygon-pour",
+  "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -301,6 +302,30 @@ function worldBoxOf(project, doc, item) {
   const off = runJob({notFitted: false});
   assert.equal(off.report.ok, true);
   assert.ok(!latin1(off.files[0].data).toLowerCase().includes(utf16Hex("Not fitted")), "Output Jobs PDF honors notFitted: false");
+}
+
+// An empty assembly variant must keep the same filled copper as the base board (#1009).
+// The polygon outline stays either way, so the check is the filled interior.
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const {projectFromRecords} = require("../support/native-cad.cjs");
+  const dir = path.join(__dirname, "../../mcp/examples/sensor-interface");
+  const read = file => new Uint8Array(fs.readFileSync(path.join(dir, file)));
+  const boardProject = projectFromRecords(WaffleFormat2Model.parse(read("Board.waffle")), read, {nativeAssets: true});
+  const board = boardProject.documents.find(d => d.kind === "pcb");
+  const defs = new Map(boardProject.library.map(d => [d.id, d]));
+  WafflePolygonPour.apply(board, defs, {project: boardProject, reuse: false});
+  assert.equal(WaffleCopper.regions(board).length, 1, "the sensor board pour is current before export");
+  V.create(boardProject, {name: "Test"});
+  const filled = variant => {
+    const built = PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant, attachments: false});
+    assert.deepEqual(built.notes, []);
+    const page = built.pages.find(p => p.kind === "pcb");
+    return page.list.filter(op => op.k === "p" && op.fill).length;
+  };
+  const baseFilled = filled(null);
+  assert.ok(baseFilled > 0, "the base bottom page draws the filled pour");
+  assert.equal(filled("Test"), baseFilled, "an empty variant keeps the same filled copper as the base board");
 }
 
 console.log("print-variants: ok");

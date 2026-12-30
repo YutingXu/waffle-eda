@@ -245,6 +245,10 @@ globalThis.WaffleVariants = (() => {
     const copy = {...project, documents: project.documents.map(d => ({...d, items: d.items.map(item => copyPart(item, d))}))};
     delete copy.activeVariant;
     copy.variantApplied = variantApplied;
+    // The copied boards are new objects, so they lose the source project's owner.
+    // Pour validity looks that owner up; without it a current fill is treated as
+    // stale and outputs keep the polygon outline with no copper.
+    globalThis.WaffleSignals?.attach(copy);
     return copy;
   }
   function forOutput(project, variant) {
