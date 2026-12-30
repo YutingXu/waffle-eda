@@ -15,7 +15,7 @@
 // Store: engines publish what they found per document (or "project") and source; the Problems view,
 // F8, the status bar and MCP `check` read one list. Conversion to findings is lazy and cached
 // per published list, so an online DRC pass costs nothing extra here.
-//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) summary(filter) on(fn) clear(scope?)
+//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) listed(project, filter) on(fn) clear(scope?)
 //
 // What runs the live checks after an edit, a change of document or pane, and when: WaffleFollow (kernel/jobs/follow.js),
 // of which each engine's live check is a client.
@@ -196,11 +196,6 @@ globalThis.WaffleChecks = (() => {
     if (!v || m === v.check) return false;
     const set = shadows();
     return bySpot(m) ? set.has(F.groupKeyOf(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
-  }
-  function summary(f = {}) {
-    const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
-    for (const v of violations(f)) { c[v.severity]++; c.total++; }
-    return c;
   }
   const meta = (scope, source) => layers.get(scope + "|" + source)?.meta || null;
   const sources = () => [...layers.values()].map(l => ({scope: l.scope, source: l.source, count: l.raw.length, meta: l.meta, at: l.at}));
@@ -590,6 +585,28 @@ globalThis.WaffleChecks = (() => {
     lastProblems = report;
     return report;
   }
+  const docNames = p => new Map(p.documents.map(d => [d.id, d.name]));
+  const pageSize = a => Math.min(500, Math.max(1, a.limit || 100));
+  // A page of findings and how many there are, by severity and by check.
+  function paged(items, docs, a) {
+    const counts = {fatal: 0, error: 0, warning: 0, hint: 0}, by_check = {};
+    for (const v of items) { counts[v.severity]++; by_check[v.check] = (by_check[v.check] || 0) + 1; }
+    const off = Math.max(0, a.offset | 0), lim = pageSize(a);
+    return {total: items.length, counts, by_check, items: items.slice(off, off + lim).map(v => plainViolation(v, docs)), next_offset: off + lim < items.length ? off + lim : null};
+  }
+  const plainStale = w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc});
+  // The problems of the open project as Problems lists them, for whoever asks: Check Design's own line, an extension, an
+  // agent. Nothing is checked again. Without a filter, total is the count in the status bar: the findings, without an
+  // assembly's hints, and the waivers to review. status says what is still checked, failed or left out; else null.
+  // a: {domains, severity, checks, offset, limit}.
+  function listed(project, a = {}) {
+    const r = problemReport(project), of = a.domains?.length ? v => a.domains.includes(v.domain ?? v.check?.split(".")[0]) : () => true;
+    const wanted = v => of(v) && (!a.severity?.length || a.severity.includes(v.severity || "warning")) && F.takes(a.checks, v.check, v.alias);
+    const page = paged(r.active.filter(wanted), docNames(project), a), stale = r.stale.filter(wanted);
+    const hints = r.assemblyHints && r.active.filter(v => wanted(v) && v.domain === "assembly" && v.severity === "hint").length;
+    page.counts.warning += stale.length;
+    return {...page, total: page.total + stale.length - hints, ...(hints ? {assembly_hints: hints} : {}), stale_waivers: stale.map(plainStale), status: status() || unchecked()?.text || null};
+  }
 
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
@@ -696,7 +713,7 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const s = summary(domains.length === 1 ? {domain: domains[0]} : {}), ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
+    const {counts, total} = listed(p, {domains}), s = {...counts, total}, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
     if (unavailable.size) {
       s.unavailable = [...unavailable];
       const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");
@@ -760,7 +777,7 @@ globalThis.WaffleChecks = (() => {
     return o;
   }
   function checkRun(p, a, env) {
-    const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
+    const W = G.WaffleWaivers, docs = docNames(p);
     const {list, notes, diagnostics, notChecked, examined} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
@@ -783,17 +800,14 @@ globalThis.WaffleChecks = (() => {
   }
   function headless(op, a = {}, env) {
     if (op === "check") {
-      const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
-      for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
-      const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
+      const p = env.project(), r = checkRun(p, a, env), {total, counts, by_check, items, next_offset} = paged(r.items, r.docs, a);
       const notChecked = [...new Set(r.notChecked || [])];
       const showVariant = hasAssemblyRows(p) && (G.Waffle?.variants?.list?.(p)?.length > 0 || a.variant !== undefined);
-      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
+      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total, counts, by_check, waived: r.waived, examined: r.examined, units: "mm",
         ...(showVariant ? {variant: variantLabelOf(p, a.variant)} : {}),
-        items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
-        stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc})), notes: r.notes,
+        items, next_offset, stale_waivers: r.stale.map(plainStale), notes: r.notes,
         ...(notChecked.length ? {not_checked: notChecked} : {}),
-        ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),
+        ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, pageSize(a))} : {}),
         note: "One list for every check: ERC, DRC, DFM (origin fab), design insights (severity hint) and product assemblies. Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
     }
     if (op === "waive") {
@@ -837,7 +851,7 @@ globalThis.WaffleChecks = (() => {
         created: x.created || null, objects: x.objects.map(o => o.id), ...(x.places ? {places: x.places} : {}), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
       if (a.ids?.length) { const want = new Set(a.ids); recs = recs.filter(x => want.has(x.id)); }
-      const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
+      const off = Math.max(0, a.offset | 0), lim = pageSize(a);
       return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null,
         ...(r.diagnostics.length ? {complete: false, diagnostics: r.diagnostics.slice(0, lim)} : {})};
     }
@@ -988,7 +1002,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, violations, problemReport, listed, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));
