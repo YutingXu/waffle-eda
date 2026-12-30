@@ -198,6 +198,9 @@ async function othersKnown(t, w) {
   const asks = (page, action) => page.evaluate(async action => {
     const h = WaffleNavHost;
     if (h.refusal(action)) return;
+    // (Its code first: another message can take the place of "Loading…", and its own would then be the next command's.)
+    const code = await WaffleLazy.forAction(action, h.doc().kind);
+    if (code) await WaffleLazy.need(code);
     window.__said.length = 0; h.act(action);
     await new Promise(resolve => setTimeout(resolve, 40));
     while (/^Loading/.test(document.querySelector("#status").textContent)) await new Promise(resolve => setTimeout(resolve, 40));
