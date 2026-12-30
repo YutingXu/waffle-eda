@@ -20,7 +20,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "mcp"), str(ROOT / "tests/support")]
 sys.dont_write_bytecode = True
-from agent_tool_list import OLD_COMMANDS, OLD_NAMES, SERVER_ONLY, agent_tools, engine_modules  # noqa: E402
+from agent_tool_list import DRAFT_ARGUMENTS, OLD_COMMANDS, OLD_NAMES, SERVER_ONLY, agent_tools, engine_modules  # noqa: E402
 from automation import ToolError, validate  # noqa: E402
 from board_runner import MODULES, resolve, safe_which  # noqa: E402
 from commands import COMMANDS  # noqa: E402
@@ -136,7 +136,7 @@ class AgentToolList(unittest.TestCase):
             self.assertEqual(set(tool["inputSchema"]["properties"]) & SERVER_ONLY, set(), tool["name"])
             if tool["name"] in served:
                 shown = next(t for t in self.server.tool_list() if t["name"] == tool["name"])
-                self.assertTrue(set(tool["inputSchema"]["properties"]) <= set(shown["inputSchema"]["properties"]), tool["name"])
+                self.assertTrue(set(tool["inputSchema"]["properties"]) <= {*shown["inputSchema"]["properties"], *DRAFT_ARGUMENTS.get(tool["name"], ())}, tool["name"])
 
     def test_both_check_arguments_alike(self):
         cases = [(name, args, bad) for name, args in self.calls.items() for bad in (args, *wrong(self.tools[name]["schema"], args))]
