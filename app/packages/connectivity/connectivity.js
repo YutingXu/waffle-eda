@@ -870,8 +870,9 @@ globalThis.WaffleConnectivity = (() => {
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
       // (every field a pass sets later, so that entities share one shape; pin: the land of an unplated hole, terminals())
-      // A stroke of an imported hatched pour joins and shorts as its pour's copper does, and makes no island of its own.
-      const entity={key,id,label,net,kind:i.kind,pour:i.sourcePour!=null,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
+      // stroke: one of an imported hatched pour. It joins and shorts as any track does, and makes no island to route. (pour is
+      // for regions: the pour check reports their shorts, and knows nothing of strokes.)
+      const entity={key,id,label,net,kind:i.kind,stroke:i.sourcePour!=null,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
       entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;
@@ -1108,7 +1109,7 @@ globalThis.WaffleConnectivity = (() => {
     for(let n=0;n<entities.length;n++){
       const e=entities[n],r=union.root(n);
       if(!roots.has(r))roots.set(r,[]);roots.get(r).push(e);
-      if(!e.net||e.pour)continue;
+      if(!e.net||e.pour||e.stroke)continue;
       if(e.pin)pinned.add(e.net);
       if(!byNet.has(e.net))byNet.set(e.net,new Map());
       const groups=byNet.get(e.net);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(e);

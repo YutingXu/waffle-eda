@@ -1367,7 +1367,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // answered again (retie). null when a contact leaves the islands in hand (the pass assembles the
   // whole board).
   function update(kept,gone,come,swap){
-    for(const e of come)if(e.pour)return null;   // (copper of a pour makes no island of its own: not kept)
+    for(const e of come)if(e.stroke)return null;   // (a hatched pour's stroke makes no island to route: not kept)
     const dirty=new Set(),went=new Set(),came=[],K=kept.ties,seeds=new Set();
     const touch=(N,key)=>{dirty.add(N);N.ver=(N.ver||0)+1;if(key)(N.touched||=new Set()).add(key);};
     for(const e of gone)if(e.tie){seeds.add(e.tie.tie);dropPart(K,e);}
@@ -1889,7 +1889,7 @@ globalThis.WaffleConnectivityLive = (() => {
     for(let n=0;n<entities.length;n++){
       if(n&&(n&2047)===0){yield;if(!current())return;}
       const e=entities[n];
-      if(!e.net||e.pour)continue;
+      if(!e.net||e.pour||e.stroke)continue;
       if(e.pin)pinned.add(e.net);
       const r=union.root(n),key=top?.get(r)??r;
       let groups=byNet.get(e.net);if(!groups)byNet.set(e.net,groups=new Map());
@@ -1937,7 +1937,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // Unplated lands: groups are the ratsnest's terminals (connectivity.js terminals()); the counts take every island.
     const names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g);
     const same=(a,b)=>{if(!b||a.length!==b.length)return false;for(let k=0;k<a.length;k++){const x=a[k],y=b[k];if(x.length!==y.length)return false;for(let j=0;j<x.length;j++)if(x[j]!==y[j])return false;}return true;};
-    const air=new Map(),canKeep=!artwork.length&&!entities.some(e=>e.pour)&&delta?.seq!=null&&outer!=null&&(!linked||based);
+    const air=new Map(),canKeep=!artwork.length&&!entities.some(e=>e.stroke)&&delta?.seq!=null&&outer!=null&&(!linked||based);
     let keeping=null;
     const nets=[],airwires=[];
     if(canKeep){

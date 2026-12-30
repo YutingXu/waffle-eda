@@ -324,5 +324,6 @@ if(process.argv.includes("--fixtures")){
   assert.equal(inspect([...pads,stroke("h1","N",[[0,0],[10,0]]),stray]).airwires.length,0,"a stranded stroke asks for no wire");
   assert.equal(inspect([...pads,stray]).airwires.length,1,"the pads no stroke joins still do");
   assert.deepEqual(inspect([...pads,stroke("h1","M",[[0,0],[4,0]])]).shorts.map(s=>s.nets.join()),["M,N"],"a stroke on another net's pad is a short");
+  assert.deepEqual(C.islands(board([...pads,stray]),defs).map(g=>g.map(e=>e.id).join()),["a","b","h2"],"the strokes are copper of the islands a room copies");
   console.log("ok - a hatched pour's strokes join and short, and make no island of their own");
 }
