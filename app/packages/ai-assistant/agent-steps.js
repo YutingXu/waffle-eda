@@ -2,7 +2,7 @@
 // A suggestion in steps (WaffleAgentSteps). The agent's draft hands over its steps in the order they were made,
 // {steps: [{id, title, tool, needs: [stepId], ops: [WaffleProposal operation]}]}, each on the result of those before it.
 // Here they become one proposal whose rows can be ticked: proposal.steps = [{id, title, note?, ops: [operation number],
-// needs: [row number], synced}]. Steps on the same object are one row, since only their joined result can be applied; what
+// needs: [row number], synced, made: [stepId]}]. Steps on the same object are one row, since only their joined result can be applied; what
 // leaves it in its place (its value, its width) is apart from what moves it. A
 // row needs the earlier ones that it was built on, so a set of ticks that holds what its rows need is a design of its own.
 // synced: an update of the board from the schematic is in the row. Headless.
@@ -111,7 +111,7 @@ globalThis.WaffleAgentSteps = (() => {
     const kept = steps.flatMap((_, i) => mine[i].length ? [i] : []); // a row that came to nothing is left out
     const rows = kept.map(i => {
       const made = steps.filter((_, n) => rowOf[n] === i);
-      return {id: steps[i].id, title: titleOf(made), ops: mine[i], needs: kept.flatMap((other, n) => other !== i && needs[i].has(other) ? [n] : []), synced: made.some(step => step.tool === "update_board"), ...(made.some(step => step.note) && {note: [...new Set(made.map(step => step.note).filter(Boolean))].join(". ")})};
+      return {id: steps[i].id, title: titleOf(made), ops: mine[i], needs: kept.flatMap((other, n) => other !== i && needs[i].has(other) ? [n] : []), synced: made.some(step => step.tool === "update_board"), made: made.map(step => step.id), ...(made.some(step => step.note) && {note: [...new Set(made.map(step => step.note).filter(Boolean))].join(". ")})};
     });
     const documents = new Set(ops.map(op => op.document ?? (op.target === "document" ? op.id : null)));
     return {format: "atrium-ai", version: 2, project: project.name ?? "", document_ids: project.documents.map(d => d.id).filter(id => documents.has(id)), source_sha256: null, ...head, ops, steps: rows};
@@ -129,6 +129,34 @@ globalThis.WaffleAgentSteps = (() => {
     const all = rows(proposal), put = i => { for (const op of all[i].ops) if (yes) on.add(op); else on.delete(op); };
     put(n);
     all.forEach((row, i) => { if (yes ? all[n].needs.includes(i) : row.needs.includes(n)) put(i); });
+  }
+
+  // ------------------------------------------------------------------ the question after it
+
+  /** The suggestion that the next question goes on from: the newest that waits and came from a draft (turn.result.draft: its steps). */
+  const waiting = turns => turns.findLast(turn => turn.proposal === "pending" && turn.result?.draft);
+  const landed = turn => turn.proposal === "applied" || turn.proposal === "undone";
+  /** The steps of these rows, by ID. */
+  const madeOf = list => new Set(list.flatMap(row => row.made));
+  /** Where the draft of that question starts (WaffleAgentDraft.open): the steps that are ticked, under their own IDs. */
+  function goOn(turn) {
+    const {proposal, draft} = turn.result, out = madeOf(rows(proposal).filter(row => turn.enabledOps && !isOn(row, turn.enabledOps))), steps = [];
+    for (const step of draft) if (out.has(step.id) || step.needs.some(id => out.has(id))) out.add(step.id); else steps.push(step);
+    return {steps, serial: Math.max(...draft.map(step => Number(step.id.slice(1)))), waits: () => !landed(turn)};
+  }
+  /** What a question made of the suggestion that it went on from (turn.from) takes its place, also when it took all of it
+   *  back. made: how its draft ended, or nothing where it left it as it was. What the user left out meanwhile stays out. */
+  function replace(turn, made) {
+    const {from: old, result: {proposal}} = turn;
+    delete turn.from;
+    if (!old || landed(old) || !made || made.suggestionRefused) return;
+    const out = madeOf(rows(old.result.proposal).filter((row, i) => old.enabledOps && !isOn(row, old.enabledOps) && !old.held?.has(i)));
+    if (proposal) {
+      turn.enabledOps = new Set(proposal.ops.keys());
+      proposal.steps.forEach((row, n) => { if (row.made.some(id => out.has(id))) tick(proposal, turn.enabledOps, n, false); });
+    }
+    old.proposal = "replaced";
+    delete old.result.draft;
   }
 
   /** The operations with a place in this design for each new object. The one that it stands behind can be gone since: a step taken
@@ -232,5 +260,5 @@ globalThis.WaffleAgentSteps = (() => {
     return true;
   }
 
-  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, placed, picked, refresh});
+  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, waiting, goOn, replace, placed, picked, refresh});
 })();

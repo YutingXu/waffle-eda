@@ -106,6 +106,18 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move the part", []], ["Route VDD, Widen the new track", [0]], ["Widen the track", []], ["Place a part", []], ["Wire it", [3]], ["Update the board", [3, 4]]]);
   S.tick(proposal, on, 0, false); assert.equal(ticks(), "001111", "what needs the row goes with it");
   S.tick(proposal, on, 1, true); assert.equal(ticks(), "111111", "what the row needs comes with it");
+  // The next question goes on from what is ticked, under the same step IDs, and what it makes takes the place of this suggestion:
+  // a row stays out that the user unticks while it works. Once the design has the steps, they are none of the draft.
+  turn.result.draft = steps;
+  S.tick(proposal, on, 1, false);
+  const from = S.goOn(turn);
+  assert.deepEqual([from.steps.map(s => s.id), from.serial, from.waits(), S.waiting([turn, {proposal: "applied", result: {draft: steps}}])], [["s0", "s2", "s4", "s5", "s6"], 6, true, turn]);
+  const kept = steps.filter(s => from.steps.includes(s)), later = {from: turn, result: {proposal: S.suggestion({steps: kept}, live)}}, old = {proposal: "pending", enabledOps: new Set(on), result: {proposal, draft: steps}};
+  assert.deepEqual([(S.replace({from: old, result: {}}, null), old.proposal), (S.replace({from: old, result: {}}, {suggestionRefused: "No."}), old.proposal)], ["pending", "pending"], "an answer that changed nothing leaves it");
+  later.from = old; S.tick(proposal, old.enabledOps, 2, false); S.replace(later, {proposal: later.result.proposal});
+  assert.deepEqual([old.proposal, later.result.proposal.steps.filter(r => !S.isOn(r, later.enabledOps)).map(r => r.title)], ["replaced", ["Widen the track"]]);
+  assert.equal(S.goOn({...turn, proposal: "applied"}).waits(), false);
+  S.tick(proposal, on, 1, true); delete turn.result.draft;
   // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood
   // behind: that one goes to the end, and to its own place again after Undo.
   const order = () => { const out = A.clone(live), {proposal: placed, select} = S.picked(turn, live); P.apply(out, placed, {select}); return of(out, "pcb").items.map(i => i.id); };

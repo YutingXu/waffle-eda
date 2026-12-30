@@ -273,7 +273,7 @@ globalThis.WaffleAgentBridge = (() => {
   /** A tool of the draft (agent-draft.js). Its steps are the suggestion of this question. It follows the edits of the
    *  user, so only another project or draft of it ends it (rt.current). */
   async function onDraft(rt, tool, input, hear) {
-    const D = await need("WaffleAgentDraft"), draft = rt.draft ??= D.open(), before = draft.steps(), answer = await draft.run(tool, input, hear);
+    const D = await need("WaffleAgentDraft"), draft = rt.draft ??= D.open(rt.from), before = draft.steps(), answer = await draft.run(tool, input, hear);
     if (rt.draft === draft && draft.steps() !== before) rt.emit({type: "proposal_staged", proposal: {version: 2, ops: G.WaffleProposal.compose(draft.steps().map(s => s.ops))}});
     return answer;
   }
@@ -340,24 +340,26 @@ globalThis.WaffleAgentBridge = (() => {
   function createSession(host, options = {}) {
     const listeners = new Set(options.onEvent ? [options.onEvent] : []), capture = () => G.WaffleProjectSession.capture(host, {object: false});
     const rt = {
-      host, options, draft: null, artifacts: 0, isCurrent: capture(),
+      host, options, draft: null, from: undefined, artifacts: 0, isCurrent: capture(),
       mode: () => options.trustMode?.() || "read",
       emit: event => { for (const fn of listeners) fn(event); },
       /** The open project, while it is the one of this question. */
       current: () => rt.isCurrent() ? host.project() : refuse("stale_source")
     };
-    function clear() { rt.draft?.close(); Object.assign(rt, {draft: null, artifacts: 0, isCurrent: capture()}); }
-    const steps = () => rt.isCurrent() && rt.draft?.steps() || [];
+    function clear() { rt.draft?.close(); Object.assign(rt, {draft: null, from: undefined, artifacts: 0, isCurrent: capture()}); }
+    const steps = () => rt.isCurrent() && rt.draft?.changed() ? rt.draft.steps() : null; // none while they are what it started from
     return Object.freeze({
       handleRequest: (request, hear) => handleSessionRequest(rt, request, hear),
-      /** A question starts: its worker starts too, while the agent still reads. */
-      begin() { clear(); onDraft(rt, "get_context", {}).catch(() => { /* silent: probe (the first tool of the agent says what is wrong) */ }); },
-      hasSteps: () => steps().length > 0,
-      /** Ends the question: {proposal} (WaffleAgentSteps), {suggestionRefused} with the reason, or nothing. */
+      /** A question starts, from the steps of the suggestion that waits (WaffleAgentSteps.goOn): its worker starts too, while the agent still reads. */
+      begin(from) { clear(); rt.from = from; onDraft(rt, "get_context", {}).catch(() => { /* silent: probe (the first tool of the agent says what is wrong) */ }); },
+      hasSteps: () => !!steps()?.length,
+      /** Ends the question: {proposal, draft: its steps} (WaffleAgentSteps), {suggestionRefused} with the reason, {} where all
+       *  was taken back, or null where it left the draft as it was. */
       finish(head) {
         const made = steps(), project = host.project();
         clear();
-        try { const proposal = made.length && G.WaffleAgentSteps.suggestion({steps: made}, project, head); return proposal ? {proposal} : {}; }
+        if (!made) return null;
+        try { const proposal = made.length && G.WaffleAgentSteps.suggestion({steps: made}, project, head); return proposal ? {proposal, draft: made} : {}; }
         catch (error) { return {suggestionRefused: report(error).reason}; }
       },
       clear,

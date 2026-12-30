@@ -3,7 +3,8 @@
 globalThis.WaffleAgentAccessUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const t = G.WaffleI18n.define({"agentAccess.connected": "Connected", "agentAccess.changed": "Changed on disk", "agentAccess.again": "Connect again…",
-    "agentAccess.confined": "{names} {count, plural, one {works} other {work}} with Waffle's tools only and {count, plural, one {sees} other {see}} no files or commands."});
+    "agentAccess.confined": "{names} {count, plural, one {works} other {work}} with Waffle's tools only and {count, plural, one {sees} other {see}} no files or commands.",
+    "agentAccess.account": "{name} also tells its model the email address of your account, and has no setting to stop that."});
   const smBtn = (label, run, opts = {}) => K.button(label, {variant: "quiet", size: "sm", run, ...opts});
   const hasDesktopAgent = () => !!(G.WaffleHost?.agentAvailable && typeof G.WaffleHost.agentList === "function");
 
@@ -111,6 +112,8 @@ globalThis.WaffleAgentAccessUI = (() => {
 
   const confined = adapters => { const shut = adapters.filter(a => a.confined).map(a => a.label); return shut.length ? t("agentAccess.confined", {names: G.WaffleAgentView.listed(shut), count: shut.length}) : ""; };
 
+  const account = adapters => adapters.filter(a => a.tellsAccount).map(a => t("agentAccess.account", {name: a.label})).join(" ");
+
   /** The agents that this computer has and those that are connected, as ai-ui.js offers them. */
   async function localReadiness(Adapters) {
     const desktopAgent = hasDesktopAgent(), detected = new Map(), localProviders = [];
@@ -147,7 +150,7 @@ globalThis.WaffleAgentAccessUI = (() => {
       actions: [K.button("Extensions…", {size: "sm", run: () => G.WaffleExtensions?.openManager?.()})]});
     const hit = code === "local-detected" ? [...state.detected.entries()].map(([id, path]) => ({adapter: Adapters.get(id), path})).find(x => x.adapter) : null;
     if (hit) return G.WaffleAgentView.page({title: "Connect " + hit.adapter.label,
-      text: "It is on this computer. Connected, it can read the open design, answer questions about it and suggest changes that you review. " + ownTools([hit.adapter]),
+      text: "It is on this computer. Connected, it can read the open design, answer questions about it and suggest changes that you review. " + [ownTools([hit.adapter]), account([hit.adapter])].filter(Boolean).join(" "),
       actions: [K.button("Connect " + hit.adapter.label + "…", {variant: "primary", run: () => pinLocalCli(host, refresh, hit.adapter, hit.path)}),
         K.button("Other agents", {variant: "quiet", run: () => setTab("access")})],
       hint: "Found at " + hit.path});
@@ -191,7 +194,7 @@ globalThis.WaffleAgentAccessUI = (() => {
           actions: [K.button("Choose…", {variant: "quiet", size: "sm", run: () => pinLocalCli(host, refresh, a)})]})), {role: "list", label: "Other agents"}));
       foot.before(others);
     }
-    foot.before(K.el("p", "ui-section-note", confined(all) + " " + ownTools(all) + " Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
+    foot.before(K.el("p", "ui-section-note", [confined(all), ownTools(all), account(all)].filter(Boolean).join(" ") + " Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
     return section;
   }
 

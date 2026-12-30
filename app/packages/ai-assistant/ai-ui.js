@@ -9,7 +9,7 @@ globalThis.WaffleAskUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const Overlay = G.WaffleAgentOverlay, Bridge = G.WaffleAgentBridge;
   const NDJSON = G.WaffleNDJSONStream, Adapters = G.WaffleCLIAdapters;
-  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView;
+  const Artifact = G.WaffleAgentArtifact, Store = G.WaffleAgentStore, Snip = G.WaffleAgentSnip, Brief = G.WaffleAgentBrief, AccessUI = G.WaffleAgentAccessUI, View = G.WaffleAgentView, Steps = G.WaffleAgentSteps;
   G.WaffleI18n.scope('[data-tool-surface="agent"], .agent-preview-bar, .agent-dialog', ["agent"]);
   const host = () => G.WaffleNavHost;
   /** The user looks at the program as it is now and connects it again; the question that it held up goes out once more. */
@@ -621,7 +621,8 @@ globalThis.WaffleAskUI = (() => {
 
   function turnParts(turn) {
     const parts = [], project = host()?.project?.(), working = turn.status === "working", sources = View.sourcesOf(turn.result?.citations, project, toolName);
-    const add = (key, sig, build) => parts.push({key, sig: String(sig), build});
+    const add = (key, sig, build) => parts.push({key, sig: String(sig), build}), {first, told} = Brief.reach(pastTurns(), project);
+    if (turn === told) add("told", "", () => View.edge("agentView.questionsOnly")); else if (turn === first) add("first", "", () => View.edge("agentView.forgotten"));
     add("question", "", () => View.question(turn.prompt));
     if (turn.context || turn.reads?.some(r => r.state !== "running")) add("activity", (turn.reads || []).map(r => r.state).join() + turn.status, was => {
       const names = sources.filter(s => s.citation.evidence?.tool === "inspect_component").map(s => s.name);
@@ -732,6 +733,7 @@ globalThis.WaffleAskUI = (() => {
     const h = host(), adapter = Adapters.get(turn.provider.slice("local:".length)), made = turn.kind === "local" && bridgeSession?.finish({tool: "agent." + adapter?.id, summary: "Suggested by " + adapter?.label});
     turn.result = {...result, ...made};
     if (turn.result.proposal) Object.assign(turn, {proposal: "pending", proposalBaseRevision: h?.authoredRevision?.() ?? h?.revision?.()});
+    Steps.replace(turn, made);
   }
   /** A question that ends without its answer keeps what was written, and what waited for it goes back to the field.
    *  detail: how the program told the failure. Some write it as an answer too, and that is not kept as one. */
@@ -894,17 +896,14 @@ globalThis.WaffleAskUI = (() => {
     const turn = entry.turn, h = host();
     if (turn.status !== "working") { Overlay.clearInspectionHalo(); render(); return; }
     if (!entry.owner()) { settleTurn(turn, {ok: false, code: "stale_source"}); return; }
-    const hasStaged = !!bridgeSession?.hasSteps();
     const outcome = Adapters.resolveLocalTurnOutcome({
       exitEv, streamError: entry.streamError, stderrBuf: entry.stderrBuf,
-      text: turn.streamText, hasStaged, drew: turn.artifacts.length > 0, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
+      text: turn.streamText, hasStaged: !!bridgeSession?.hasSteps(), drew: turn.artifacts.length > 0, acpDone: entry.acpDone, loginCmd: entry.adapter.loginCmd
     });
     if (!outcome.ok) { settleTurn(turn, outcome); return; }
     settleTurn(turn, {
       ok: true,
-      result: {
-        status: "answered", text: outcome.text, citations: [], proposalRevision: h?.authoredRevision?.() ?? h?.revision?.()
-      },
+      result: {status: "answered", text: outcome.text, citations: [], proposalRevision: h?.authoredRevision?.() ?? h?.revision?.()},
       partial: outcome.truncated ? "CLI output exceeded size cap and was truncated." : null
     });
   }
@@ -914,7 +913,7 @@ globalThis.WaffleAskUI = (() => {
     turn.turnId = turnId;
     turn.reads = [];
     turn.streamText = "";
-    ensureBridge()?.begin();
+    ensureBridge()?.begin(turn.from && Steps.goOn(turn.from));
     ensureAgentEventListener();
     const spec = Adapters.buildTurnSpec({agentId: provider.agentId, turnId, prompt: promptToSend});
     const entry = {
@@ -955,10 +954,10 @@ globalThis.WaffleAskUI = (() => {
   const restate = revision => Brief.restate(turns, host().project(), revision);
 
   /** The record of the thread and what the editor shows, as it goes out before a question. */
-  function briefing(provider, about) {
+  function briefing(provider, {about, from}) {
     const h = host(), project = h.project(), doc = h.doc(), past = pastTurns(provider), chosenIds = new Set(h.selection().slice(0, MAX_SELECTION));
     restate();
-    return Brief.context({turns: past, project, attachments: [...attachments, ...about], trust, ...(provider.kind === "local" && {doc, net: litNet(), problems: View.problemCount(h),
+    return Brief.context({turns: past, project, open: from, attachments: [...attachments, ...about], trust, ...(provider.kind === "local" && {doc, net: litNet(), problems: View.problemCount(h),
       selection: chosenIds.size ? doc.items.filter(i => chosenIds.has(i.id)) : []})});
   }
 
@@ -1008,7 +1007,8 @@ globalThis.WaffleAskUI = (() => {
       if (turn.status !== "working") return;
       render();
     }
-    const before = briefing(provider, about);
+    if (local) { Change.refit(); turn.from = Steps.waiting(turns); } // it goes on from what still fits
+    const before = briefing(provider, turn);
     clearLead(); // the next answer lights its own
     if (local) { await sendLocal(turn, provider, Brief.message(before, raw), owner); return; }
     let outcome;

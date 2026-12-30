@@ -25,6 +25,15 @@ require("../support/async-suite.cjs")(async () => {
   const png = Buffer.from(picture, "base64"), width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png.readUInt32BE(33);
   assert.equal(inflateSync(png.subarray(41, 41 + size)).length, (width * 4 + 1) * height);
   WaffleAgentDraft.rest(); assert.equal(page.alive(), 0, "no worker is left");
+  // What the user has open names the chosen variant with its changes, since the draft is of the base design.
+  for (const name of ["agent-brief", "variants"]) require(appFile(name + ".js"));
+  const sees = () => { const said = WaffleAgentBrief.context({project, doc: front}).split("\n").find(l => l.startsWith("{")); return JSON.parse(said).variant; }, V = WaffleVariants;
+  assert.equal(sees(), undefined);
+  const cheap = V.create(project, {name: "Low cost"}), key = ref => V.keyOf(front.items.find(i => i.ref === ref));
+  assert.equal(sees(), "none, the base design is shown");
+  V.setActive(project, cheap.id);
+  V.setParts(project, cheap.id, [key("C2")], {fitted: false}); V.setParts(project, cheap.id, [key("C1")], {alternate: {value: "22 nF"}});
+  assert.deepEqual(sees(), {name: "Low cost", changes: ["C1 10 nF to 22 nF", "C2 not fitted"]});
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;
