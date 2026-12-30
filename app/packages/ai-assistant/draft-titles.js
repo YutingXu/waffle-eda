@@ -21,7 +21,7 @@ globalThis.WaffleDraftTitles = (() => {
   const NAMES = 3, short = name => String(name).length > 40 ? String(name).slice(0, 39) + "…" : String(name);
   // The schematic's own objects are named as it names them (WaffleSchObjects.LABELS).
   const kind = k => t("draft.kind", {kind: k}) || WaffleI18n.text(WaffleSchObjects.kindLabel(k, "lower")) || k;
-  const counted = (k, count) => kind(k) ? t("draft.counted", {count, kind: kind(k), kinds: kind(k).replace(/y$/, "ie") + "s"}) : t("draft.objects", {count}); // (one that is gone has no kind any more)
+  const counted = (k, count) => kind(k) ? t("draft.counted", {count, kind: kind(k), kinds: kind(k).replace(/y$/, "ie").replace(/s$/, "se") + "s"}) : t("draft.objects", {count}); // (one that is gone has no kind any more)
   const listed = names => names.length > NAMES ? t("draft.more", {names: names.slice(0, NAMES).join(", "), count: names.length - NAMES}) : names.join(", ");
   function what({parts: named = [], objects = [], nets = [], count}) {
     const parts = [...new Set(named)], all = [...parts, ...objects.map(o => o.name)].filter(Boolean), names = [...new Set([...all, ...nets].filter(Boolean).map(short))];

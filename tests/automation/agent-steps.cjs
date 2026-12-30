@@ -5,7 +5,7 @@
 //   node tests/automation/agent-steps.cjs [SEED]      or      scripts/test-jsc.sh agent-steps
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
-  "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "i18n-core", "generic-parts", "change-titles", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "i18n-core", "generic-parts", "change-titles", "draft-titles", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // The page side of the draft, whose worker is not asked for anything here.
 Object.assign(globalThis, {WaffleJobs: {work() {}, kind() {}}, WaffleDesignCopy: {}, WaffleAgentTools: {}});
 require(require("../support/app-source-paths.cjs").appFile("agent-draft.js"));
@@ -113,6 +113,7 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   const ticks = () => rows.map(r => Number(S.isOn(r, on))).join("");
   assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move " + part.ref + " 1 mm", []], [other.net + " tracks to 0.7 mm", []], ["Add R3", []], ["Route VDD", [0]]], "each row tells its result, and a part is one on its sheet and its board");
   assert.equal(WaffleChangeTitles.heading(rows), "Move " + part.ref + " 1 mm, " + other.net + " tracks to 0.7 mm, add R3, 1 more change");
+  assert.deepEqual([...WaffleSchObjects.KINDS].map(kind => WaffleDraftTitles.counted(kind, 2)).filter(said => /(?:s|[^aeiou]y)s$/.test(said)), [], "each kind of a sheet has its plural");
   // Apply takes whole rows with what they need, whoever asks: not a share of one, and not one without the row that it stands on.
   const applied = select => { const p = A.clone(live), undo = []; try { WaffleAI.apply({...ctxOf(p), edit: fn => { undo.push(1); fn(); }}, proposal, select); return "applied"; } catch (e) { assert.deepEqual([JSON.stringify(p), undo], [JSON.stringify(live), []]); return e.message; } };
   assert.ok(rows[2].ops.length > 2);
