@@ -185,6 +185,8 @@ def json_type(value):
 def mentions(text, word):
     """word appears whole: a number not inside a longer number, a name not inside a longer name."""
     word = str(word)
+    if word not in text:  # Python would compile, and keep, a pattern of each over-long value: gigabytes in all
+        return False
     if re.fullmatch(r"-?[\d.]+(e[+-]?\d+)?", word):
         return re.search(r"(?<![\w.-])" + re.escape(word) + r"(?![\w]|\.\d)", text) is not None
     return re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text) is not None
