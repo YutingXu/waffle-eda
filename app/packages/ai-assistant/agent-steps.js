@@ -129,17 +129,30 @@ globalThis.WaffleAgentSteps = (() => {
     all.forEach((row, i) => { if (yes ? all[n].needs.includes(i) : row.needs.includes(n)) put(i); });
   }
 
-  /** The proposal with a place in this design for each new object. Where the one that it stood behind is gone, it goes to the
-   *  end of its list: an order that no one saw is no clash. The suggestion keeps its own places, which are good again after Undo. */
-  function placed(proposal, project) {
-    if (!proposal.steps) return proposal;
-    const made = new Set(proposal.ops.map(op => op.op === "add" ? op.value.id : null)), none = [], gone = new Map();
-    const listOf = op => (op.target === "library" ? project.library : project.documents.find(d => d.id === op.document)?.items) ?? none;
-    const stands = op => op.op === "add" && op.after_id != null && !made.has(op.after_id);
-    for (const op of proposal.ops) if (stands(op)) get(gone, listOf(op), () => new Set()).add(op.after_id);
-    for (const [list, ids] of gone) for (const {id} of list) ids.delete(id);
-    if (![...gone.values()].some(ids => ids.size)) return proposal;
-    return {...proposal, ops: proposal.ops.map(op => stands(op) && gone.get(listOf(op)).has(op.after_id) ? {...op, after_id: listOf(op).at(-1)?.id ?? null} : op)};
+  /** The operations with a place in this design for each new object. The one that it stands behind can be gone since: a step taken
+   *  back, or an edit of the user. Then it goes to the end of its list: an order that no one saw is no clash. The suggestion keeps
+   *  its own places, which are good again after Undo. */
+  function placed(ops, p) {
+    const lists = new Map();
+    let moved = false;
+    const out = ops.map(o => {
+      if (o.op === "set") return o;
+      const key = o.target + "/" + (o.document ?? "");
+      let ids = lists.get(key);
+      if (!ids) lists.set(key, ids = new Set((o.target === "library" ? p.library : o.target === "document" ? p.documents : p.documents.find(d => d.id === o.document)?.items || []).map(x => x.id)));
+      if (o.op === "remove") { ids.delete(o.id); return o; }
+      const stands = o.after_id == null || ids.has(o.after_id), after_id = stands ? o.after_id : [...ids].at(-1) ?? null;
+      ids.add(o.value.id);
+      moved ||= !stands;
+      return stands ? o : {...o, after_id};
+    });
+    return moved ? out : ops;
+  }
+
+  /** The suggestion as it goes into this design. */
+  function fitted(proposal, project) {
+    const ops = proposal.steps ? placed(proposal.ops, project) : proposal.ops;
+    return ops === proposal.ops ? proposal : {...proposal, ops};
   }
 
   /** What the ticks choose, for WaffleProposal and the review: the proposal as it goes into this design, the operation numbers (undefined
@@ -147,7 +160,7 @@ globalThis.WaffleAgentSteps = (() => {
   function picked({result: {proposal}, enabledOps}, project) {
     const names = row => [...new Set(row.ops.map(n => proposal.ops[n].document ?? proposal.ops[n].id))].map(id => project.documents.find(d => d.id === id)?.name).filter(Boolean).join(", ");
     const on = enabledOps ?? new Set(proposal.ops.keys()), chosen = rows(proposal).filter(row => isOn(row, on));
-    return {proposal: placed(proposal, project), select: on.size === proposal.ops.length ? undefined : [...on].sort((a, b) => a - b),
+    return {proposal: fitted(proposal, project), select: on.size === proposal.ops.length ? undefined : [...on].sort((a, b) => a - b),
       steps: proposal.steps && chosen.map(row => ({title: row.title, state: "done", result: names(row), changes: row.ops.length})),
       sorted: checked => { const by = new Map(checked.map(c => [c.index, c])); return chosen.flatMap(row => row.ops.flatMap(n => by.get(n) ?? [])); }};
   }
@@ -179,7 +192,7 @@ globalThis.WaffleAgentSteps = (() => {
     });
     let test;
     const said = ops => {
-      try { (test ??= P().inspector(placed(proposal, project), project))(ops); return null; }
+      try { (test ??= P().inspector(fitted(proposal, project), project))(ops); return null; }
       catch (error) { return {text: error.message, short: "No longer fits"}; /* silent: probe */ }
     };
     const why = locked.find(Boolean) || said(proposal.ops.keys());
@@ -217,5 +230,5 @@ globalThis.WaffleAgentSteps = (() => {
     return true;
   }
 
-  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, picked, refresh});
+  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, placed, picked, refresh});
 })();

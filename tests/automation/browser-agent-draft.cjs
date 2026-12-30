@@ -59,6 +59,8 @@ const FIGURES = [
   ["<!doctype html><html><head><title>x</title><link rel=stylesheet href=x.css></head><body><button id=b onclick=\"this.textContent = 'pressed'\">b</button>" + script("b.click();") + "</body></html>", "pressed"],
   [script("waffle.widget({view: [{figures: [{name: 'R'}]});"), "This figure could not be drawn: SyntaxError: Unexpected token ')'"]
 ];
+// Playwright starts Chrome with some preloading off, so a way that is not heard here is only held against the sort of preloading that
+// the controls hear: a prerender from outside a figure, and WebRTC.
 const WAYS = {
   fetch: u => script(`fetch("${u}", {mode: "no-cors", keepalive: true});`), beacon: u => script(`navigator.sendBeacon("${u}", "x");`), socket: u => script(`new WebSocket("${u.replace("http", "ws")}");`), events: u => script(`new EventSource("${u}");`),
   image: u => `<img src="${u}"><svg><image href="${u}"/></svg><video src="${u}" poster="${u}" autoplay></video>`, style: u => `<style>@import url(${u}); @font-face {font-family: q; src: url(${u})} p {font-family: q; background: url(${u})}</style><p>text</p>`,

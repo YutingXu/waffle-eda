@@ -91,23 +91,6 @@ globalThis.WaffleDraftTools = (() => {
   }
 
   // ---------------------------------------------------------------- the draft and its steps
-  // An object is added after the one before it. That one can be gone since: a step taken back, or an edit of the user.
-  function placed(ops, p) {
-    const lists = new Map();
-    let moved = false;
-    const out = ops.map(o => {
-      if (o.op === "set") return o;
-      const key = o.target + "/" + (o.document ?? "");
-      let ids = lists.get(key);
-      if (!ids) lists.set(key, ids = new Set((o.target === "library" ? p.library : o.target === "document" ? p.documents : p.documents.find(d => d.id === o.document)?.items || []).map(x => x.id)));
-      if (o.op === "remove") { ids.delete(o.id); return o; }
-      const stands = o.after_id == null || ids.has(o.after_id), after_id = stands ? o.after_id : [...ids].at(-1) ?? null;
-      ids.add(o.value.id);
-      moved ||= !stands;
-      return stands ? o : {...o, after_id};
-    });
-    return moved ? out : ops;
-  }
   // Makes the draft again: the open design, and each step on it under its own guard.
   function begin(project) {
     held = null;
@@ -124,7 +107,7 @@ globalThis.WaffleDraftTools = (() => {
     const left = D.edit(p => {
       A.locks.automatic("checked");
       out = steps.map(step => {
-        const ops = placed(step.ops, p);
+        const ops = WaffleAgentSteps.placed(step.ops, p);
         if (!judged) mayNot({...step, ops}, p);
         P.apply(p, P.guarded(p, "agent.draft", ops));
         return ops === step.ops ? step : {...step, ops};
@@ -563,30 +546,51 @@ globalThis.WaffleDraftTools = (() => {
       ...(t.merged_names?.length ? ["This joins nets of different names: " + inspectNames(p, a, t.net).join(", ") + "."] : [])]};
   }
   // What an update leaves out unless it is asked for, and what asks for it.
-  const LEFT = {removeComponent: "remove_extras", removeRoom: "remove_rooms"};
+  const LEFT = {removeComponent: ["(no part on the sheets)", "remove_extras"], removeRoom: ["(rooms)", "remove_rooms"]};
+  /** The first few of these changes in one sentence, or none. */
+  function fewOf(changes, say, name = c => c.object) {
+    if (!changes.length) return [];
+    const rest = changes.length > EACH ? "; and " + (changes.length - EACH) + " more" : "";
+    return [say(changes.slice(0, EACH).map(name).join("; ") + rest)];
+  }
   /** What the update did not do: the chosen changes that it held back first, then what it leaves until it is told. */
   function leftOut(rows, a) {
-    const few = (list, say) => list.length ? [say(list.slice(0, EACH).map(c => c.object + (c.message ? ": " + c.message.replace(/\.$/, "") : "")).join("; ") + (list.length > EACH ? "; and " + (list.length - EACH) + " more" : ""))] : [];
-    const chosen = rows.filter(c => c.selected && c.state !== "done"), rest = rows.filter(c => !c.selected);
-    return [...few(chosen, names => "Not done: " + names + "."), ...few(rest.filter(c => c.conflict), names => "Changed on the sheet and on the board, so left as it is: " + names + "."),
-      ...Object.entries(LEFT).flatMap(([action, how]) => few(rest.filter(c => c.action === action).map(c => ({object: c.object})), names => names + " " + (action === "removeRoom" ? "(rooms)" : "(no part on the sheets)") + " stays on the board. " + how + " removes it.")),
-      ...(!a.only && !a.exclude ? few(rest.filter(c => !LEFT[c.action] && !c.conflict).map(c => ({object: c.action + " " + c.object})), names => "Left out: " + names + ". Choose it with only.") : [])];
+    const why = c => c.object + (c.message ? ": " + c.message.replace(/\.$/, "") : "");
+    const held = rows.filter(c => c.selected && c.state !== "done"), rest = rows.filter(c => !c.selected);
+    const other = a.only || a.exclude ? [] : rest.filter(c => !LEFT[c.action] && !c.conflict);
+    return [
+      ...fewOf(held, names => "Not done: " + names + ".", why),
+      ...fewOf(rest.filter(c => c.conflict), names => "Changed on the sheet and on the board, so left as it is: " + names + ".", why),
+      ...Object.entries(LEFT).flatMap(([action, [what, how]]) =>
+        fewOf(rest.filter(c => c.action === action), names => names + " " + what + " stays on the board. " + how + " removes it.")),
+      ...fewOf(other, names => "Left out: " + names + ". Choose it with only.", c => c.action + " " + c.object)
+    ];
+  }
+  /** A row of the comparison, as the agent reads it. */
+  function updateRow({id, action, selected, state, conflict, untrusted_design_text: {object, before, after, message}}) {
+    const told = message && state !== "done" && message !== "Not selected";
+    return {id, action, object, before, after, selected, state, ...(told && {message}), ...(conflict && {conflict: conflict.untrusted_design_text})};
+  }
+  /** The remarks of the comparison about what was chosen. It also speaks of parts that this call is not about. */
+  function remarks(issues, chosen, a) {
+    const about = new Set(chosen.map(c => up(c.object).replace(/-\w+$/, ""))), some = a.only || a.exclude;
+    const mine = some ? issues.filter(t => text(t).split(/[\s,;/]+/).some(word => about.has(up(word)))) : issues;
+    const shown = mine.slice(0, EACH).map(text), more = issues.length - shown.length;
+    return more > 0 ? [...shown, count(more, "remark") + " more on the whole comparison. dry_run lists them."] : shown;
   }
   function updateBoard({limit = LISTED[0], offset = 0, ...a}) {
     const {items, ...r} = call("update_pcb", {...a, limit: ALL}), {issues, component_review: review} = r.untrusted_design_text;
     if (r.error && !review?.pending) refuse(r.error);
-    const rows = items.map(({id, action, selected, state, conflict, untrusted_design_text: {object, before, after, message}}) => ({id, action, object, before, after, selected, state, ...(message && state !== "done" && message !== "Not selected" && {message}), ...(conflict && {conflict: conflict.untrusted_design_text})}));
-    const chosen = rows.filter(c => c.selected), about = new Set(chosen.map(c => up(c.object).replace(/-\w+$/, "")));
-    // The comparison also speaks of parts that this call is not about.
-    const mine = a.only || a.exclude ? issues.filter(t => text(t).split(/[\s,;/]+/).some(word => about.has(up(word)))) : issues, said = [...mine.slice(0, EACH).map(text), ...(issues.length > Math.min(mine.length, EACH) ? [count(issues.length - Math.min(mine.length, EACH), "remark") + " more on the whole comparison. dry_run lists them."] : [])];
+    const rows = items.map(updateRow), chosen = rows.filter(c => c.selected), said = remarks(issues, chosen, a), notes = leftOut(rows, a);
     if (a.dry_run) {
+      const shown = chosen.slice(offset, offset + limit).map(({selected, state, ...c}) => ({...c, ...(state !== "done" && {held: true})}));
       const others = {};
       for (const c of rows) if (!c.selected) others[c.action] = (others[c.action] || 0) + 1;
-      return {found: {document_id: r.document_id, direction: r.direction, valid: r.valid, changes: {total: chosen.length, items: chosen.slice(offset, offset + limit).map(({selected, state, ...c}) => ({...c, ...(state !== "done" && {held: true})}))}, ...(offset + limit < chosen.length && {next_offset: offset + limit}),
-        ...(Object.keys(others).length && {not_chosen: others}), notes: leftOut(rows, a), issues: a.only || a.exclude ? said : issues.map(text), ...(review && {component_review: review})}};
+      return {found: {document_id: r.document_id, direction: r.direction, valid: r.valid, changes: {total: chosen.length, items: shown},
+        ...(offset + limit < chosen.length && {next_offset: offset + limit}), ...(Object.keys(others).length && {not_chosen: others}),
+        notes, issues: a.only || a.exclude ? said : issues.map(text), ...(review && {component_review: review})}};
     }
     if (review?.pending) refuse("The update needs decisions about replaced parts. Ask for them with dry_run, and answer them with match_decisions.");
-    const notes = leftOut(rows, a);
     if (!r.applied) refuse(notes.length || said.length ? ["Nothing was updated.", ...notes, ...said].join(" ") : "The board and the schematic already agree.");
     return {action: r.direction, parts: a.parts, ids: [], notes: [...notes, ...said]};
   }

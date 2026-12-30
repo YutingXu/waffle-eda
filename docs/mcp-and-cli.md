@@ -45,7 +45,7 @@ The Debian package also installs a `waffle-mcp` launcher. Existing client config
 
 ## What the assistant can do
 
-The agent in the app uses the same tools under the same names. A renamed tool still answers to its old name, listed in the [tool reference](../mcp/README.md#renamed-tools).
+The agent in the app uses the same tools under the same names. A renamed tool still answers to its old name, listed in the [tool reference](../mcp/README.md#renamed-tools). A client that blocks or allows tools by name must use the new names.
 
 - **Inspect & workspace:** `list_workspace_projects`, `open_project`, `project_summary`, `list_documents`, `list_sheets`, `find_objects`, `inspect_board`, `list_items`, `inspect_item`, `inspect_library_def`, `list_components`, `list_nets`, `list_library`, `board_connectivity`, `compare_git_head`, `project_history`.
 - **Check:** `check` (ERC, DRC, DFM, insights and — on projects with `assembly.*` rows — product assembly checks in one list, with stable keys, `domains` including `"assembly"`, optional `variant`, `paths` beside `objects`, `not_checked` for unplaced assemblies, and `unassessed` diagnostics for partial/broken clearance), `waive` and `waivers` (with optional `variant`, `places` on assembly waivers, and a required reason for `assembly.*` findings), `run_erc` and `run_drc` (unchanged on single-board projects; on projects with `assembly.*` rows they add the note `"Connections between boards are checked by check."`), `list_rules`, `get_rule`, `net_lengths`, `matched_length_report`, `stackup_get`, `impedance_plan` (can the stack-up reach 90 Ω diff or 50 Ω, layer by layer, with suggestions; read-only), `via_stub_report`, `calculate`.
