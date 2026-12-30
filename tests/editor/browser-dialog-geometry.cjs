@@ -645,27 +645,41 @@ async function dismiss(page) {
   });
 }
 
+// Surfaces that show what happens while they are open, so they need not come to rest.
+const LOGS = new Set(["Input diagnostics", "Extension console"]);
+
 // Waits until a surface has not changed for `rest` ms and nothing is under way: a module, a worker's or IndexedDB's
-// answer (geometryOwed), what aria-busy marks, a status such as "Checking…". One that never rests, such as a running
-// log, gets 5 s.
-async function atRest(locator, rest) {
-  await locator.evaluate((node, rest) => new Promise(resolve => {
+// answer (geometryOwed), what aria-busy marks, a status such as "Checking…" or "Making previews: 2 of 6…" (a button's
+// label or a shortened hash in a status also ends in "…"). Returns what is still under way at the limit, else null.
+async function atRest(locator, rest, limit) {
+  return locator.evaluate((node, {rest, limit}) => new Promise(resolve => {
     const began = performance.now();
-    let since = began, place;
-    const changes = new MutationObserver(() => { since = performance.now(); });
+    let since = began, place, changed = "";
+    const changes = new MutationObserver(records => {
+      since = performance.now();
+      changed = records.at(-1).target.parentElement?.className || records.at(-1).type;
+    });
     changes.observe(node, {subtree:true, childList:true, characterData:true, attributes:true});
-    const working = () => geometryOwed.size || WaffleLazy.pending(WaffleLazy.modules()) || node.querySelector('[aria-busy="true"]') ||
-      [...node.querySelectorAll(".ui-status-text,[role=status]")].some(status => status.textContent.endsWith("…"));
+    const underWay = () => {
+      const modules = WaffleLazy.modules().filter(name => WaffleLazy.pending([name]));
+      if (modules.length) return `loading ${modules}`;
+      if (geometryOwed.size) return `no answer from ${[...geometryOwed].map(owed => owed.constructor.name)}`;
+      // An action that waits for its question in another dialog is the user's, not work.
+      const asks = document.activeElement?.closest("dialog"), busy = node.querySelector('[aria-busy="true"]');
+      if (busy && !(asks && asks !== node)) return `aria-busy on ${busy.className || busy.tagName}`;
+      const status = [...node.querySelectorAll(".ui-status-text,[role=status]")].find(status => /^\w+ing\b.*…$/.test(status.textContent.trim()));
+      return status ? `"${status.textContent.trim()}"` : null;
+    };
     const look = () => {
-      const now = performance.now(), {x, y, width, height} = node.getBoundingClientRect(), last = place;
+      const now = performance.now(), {x, y, width, height} = node.getBoundingClientRect(), last = place, work = underWay();
       place = [x, y, width, height].join();
-      if (place !== last || working()) since = now;
-      if (now - since < rest && now - began < 5000) return requestAnimationFrame(look);
+      if (place !== last || work) since = now;
+      if (now - since < rest && now - began < limit) return requestAnimationFrame(look);
       changes.disconnect();
-      resolve();
+      resolve(now - since < rest ? work || `changes in ${changed}` : null);
     };
     look();
-  }), rest);
+  }), {rest, limit});
 }
 
 async function auditDialogs(page, session, report, action, context, original) {
@@ -681,7 +695,8 @@ async function auditDialogs(page, session, report, action, context, original) {
         continue;
       }
       // The small windows are not measured after the full one here, which would have given the surface time to fill.
-      await atRest(locator, report.windows === "small" ? 500 : 100);
+      const log = LOGS.has(surface.name), underWay = await atRest(locator, report.windows === "small" ? 500 : 100, log ? 1000 : 15000);
+      if (underWay && !log) report.errors.push(`${context}/${action}: ${surface.name} does not come to rest: ${underWay}`);
       if (report.windows === "small") {
         const measurements = await G.fitMinimum(page, session, locator);
         report.dialogs.push({...surface, action, context, measurements, failures:G.failures(measurements)});
