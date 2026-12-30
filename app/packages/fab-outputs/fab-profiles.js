@@ -471,17 +471,19 @@ globalThis.WaffleFabProfiles = (() => {
     if (p.pthRing > 0) {
       const kit = R().kit, PCB = globalThis.WafflePCBAppearance;
       let thin = 0, least = Infinity;
+      const checkPad = (pad, parent) => {
+        if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) return;
+        const isSlot = pad.slotLength > pad.drill;
+        if (pad.drill >= Math.min(pad.w, pad.h) - EPS) return;
+        const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, parent), pad.drill / 2, [pad], parent) : null;
+        const ring = slot != null ? Math.max(0, slot) : (Math.min(pad.w, pad.h) - pad.drill) / 2;
+        if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
+      };
       for (const i of board.items || []) {
+        if (i.kind === "pad") { checkPad(i, null); continue; }
         if (i.kind !== "part") continue;
         const def = PCB?.readDefinition ? PCB.readDefinition(defs, i.def, board, i) : defs.get(i.def);
-        for (const pad of (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint)?.pads || []) {
-          if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
-          const isSlot = pad.slotLength > pad.drill;
-          if (pad.drill >= Math.min(pad.w, pad.h) - EPS) continue;
-          const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, i), pad.drill / 2, [pad], i) : null;
-          const ring = slot != null ? Math.max(0, slot) : (Math.min(pad.w, pad.h) - pad.drill) / 2;
-          if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
-        }
+        for (const pad of (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint)?.pads || []) checkPad(pad, i);
       }
       if (thin) say("warning", [thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below ", L(p.pthRing), " (smallest ", L(least), ")."]);
     }
@@ -493,13 +495,17 @@ globalThis.WaffleFabProfiles = (() => {
   // A profile from the board's current board-wide rules (Save current rules as profile).
   function fromBoard(board, name, o = {}) {
     const q = (type, obj = {}) => {try {return R().query(board, type, obj, {project:o.project});} catch {return null;}};
-    const vs = q("viaStyle", {net:""}) || {}, fp = board?.fabProfile || {};
+    const vs = q("viaStyle", {net:""}) || {}, fp = ofBoard(board) || {}, base = fp.id ? get(fp.id) : null;
+    const viaRing = q("annularRing", {kind:"via", net:"", layer:"Multi"})?.min ?? q("annularRing", {net:"", layer:"Multi"})?.min ?? .1;
+    const padRing = q("annularRing", {kind:"pad", net:"", layer:"Multi"})?.min;
+    const pthRing = padRing != null ? (Math.abs(padRing - viaRing) > EPS ? padRing : undefined) : base?.pthRing;
     return cleanProfile({name, vendor:"User", short:o.short || name,
       track:q("width", {net:""})?.min ?? .15, space:q("clearance", {net:"", net2:""})?.gap ?? .2,
-      viaDrill:vs.holeMin ?? .3, viaDiameter:vs.diameterMin ?? round((vs.holeMin ?? .3) + 2 * (q("annularRing", {net:""})?.min ?? .1)),
-      annularRing:q("annularRing", {net:"", layer:"Multi"})?.min ?? .1, minHole:q("holeSize", {net:""})?.min, maxHole:q("holeSize", {net:""})?.max ?? undefined,
+      viaDrill:vs.holeMin ?? .3, viaDiameter:vs.diameterMin ?? round((vs.holeMin ?? .3) + 2 * viaRing),
+      annularRing:viaRing, ...(pthRing != null ? {pthRing} : {}), minHole:q("holeSize", {net:""})?.min, maxHole:q("holeSize", {net:""})?.max ?? undefined,
       holeToHole:q("holeToHole", {net:""})?.gap, maskExpansion:q("solderMask", {net:"", layer:"Top"})?.expansion ?? .05,
-      silkToPad:q("silkToMask", {net:""})?.gap, silkWidth:q("silkToSilk", {net:""})?.gap, edgeClearance:fp.edgeClearance ?? undefined,
+      silkToPad:q("silkToMask", {net:""})?.gap, silkWidth:q("silkToSilk", {net:""})?.gap,
+      edgeClearance:q("boardOutlineClearance", {net:""})?.gap ?? fp.edgeClearance ?? undefined,
       maxAspect:fp.maxAspect ?? 8, microviaAspect:fp.microviaAspect ?? 1, microviaDrill:fp.microviaDrill ?? undefined,
       blind:!!fp.blind, buried:!!fp.buried, microvia:!!fp.microvia, viaInPad:!!fp.viaInPad, backdrill:!!fp.backdrill,
       layers:[1, Math.max(2, copperCount(board, o.defs) || 2)], approximate:false,

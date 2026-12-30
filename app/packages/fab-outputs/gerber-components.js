@@ -52,8 +52,8 @@ globalThis.WaffleGerberComponents = (() => {
     const apertures = APERTURES[o.units], readParams = globalThis.WaffleVariants.appliedParameters(model.project, model.defs) || A.partParameters.parameters;
     const pinName = F.pinNamer(model.defs), refs = new Map(), features = [];
     for (const p of list) {
-      const {item, def, fp} = p, ref = String(p.ref).trim() || "UNNAMED", C = field(ref);
-      refs.set(ref, (refs.get(ref) || 0) + 1);
+      const {item, def, fp} = p, C = field(String(p.ref ?? "").trim()) || "UNNAMED";
+      refs.set(C, (refs.get(C) || 0) + 1);
       const data = A.partParameters.fieldOf(readParams(item, def)), height = heightOf(model, item, def, fp);
       const text = v => field(String(v ?? "").trim()) || null;
       const supplier = text(data.supplier), order = text(data.supplierPn);
@@ -63,30 +63,61 @@ globalThis.WaffleGerberComponents = (() => {
       const outline = outlineOf(p);
       if (outline) features.push({t: "contour", contour: outline.contour, aperture: apertures.outline, fn: "ComponentOutline," + outline.type, attributes: {C}});
       for (const pad of fp.pads || []) {
-        const number = String(pad.number ?? "").trim();
-        if (!number || pad.kind === "via" || pad.thermalVia) continue;
-        const name = pinName(item, number), key = /^A?1$/i.test(number);
+        const number = String(pad.number ?? "").trim(), pin = field(number);
+        if (!pin || pad.kind === "via" || pad.thermalVia) continue;
+        const pName = field(pinName(item, number)), key = /^A?1$/i.test(number);
         features.push({t: "flash", at: PCB.padCenter(pad, item), aperture: key ? apertures.key : apertures.pin, fn: "ComponentPin",
-          attributes: {C, P: C + "," + field(number) + (name ? "," + field(name) : ""), N: field(PCB.padNet(pad, item)) || "N/C"}});
+          attributes: {C, P: C + "," + pin + (pName ? "," + pName : ""), N: field(PCB.padNet(pad, item)) || "N/C"}});
       }
     }
-    return {title, fileFunction: fileFunction(model, side), polarity: "Positive", attributes: ATTRIBUTES, features,
+    return {title, fileFunction: fileFunction(model, side), polarity: "Positive", attributes: ATTRIBUTES, projectId: projectIdOf(model, o), features,
       count: list.length, warnings: [...refs].filter(([, n]) => n > 1).map(([ref, n]) => n + " fitted components on the " + side.toLowerCase() + " side are named " + ref +
         ". A component file tells components apart by designator, so give each its own.")};
+  }
+
+  function projectIdOf(model, o) {
+    const revision = o.revision ?? WaffleRevisionRecord.working(model.project)?.letter.trim() ?? "";
+    return {Name: field(model.doc.name) ? model.doc.name : "Board", GUID: WaffleUUID.v5(model.doc.id), Revision: revision};
+  }
+  function materialStackup(board, model, round) {
+    if (!WaffleStackup.stored?.(board)) return null;
+    const layers = model.physicalStack?.layers || WaffleStackup.get(board, model.defs)?.layers || [];
+    if (!layers.length) return null;
+    let seenCu = 0;
+    return layers.map(l => {
+      const topSide = seenCu === 0;
+      if (WaffleStackup.isCopper(l)) seenCu++;
+      const Type = l.type === "Overlay" ? "Legend"
+        : l.type === "Solder Mask" ? "SolderMask"
+        : l.type === "Coverlay" ? "CoverLay"
+        : WaffleStackup.isCopper(l) ? "Copper"
+        : l.type === "Dielectric" ? "Dielectric"
+        : "Other";
+      const fallbackName = l.type === "Overlay" ? (topSide ? "Top Silk Screen" : "Bottom Silk Screen")
+        : l.type === "Solder Mask" ? (topSide ? "Top Solder Mask" : "Bottom Solder Mask") : "";
+      const entry = {Type};
+      if (l.name || fallbackName) entry.Name = l.name || fallbackName;
+      if (l.material) entry.Material = l.material;
+      if (Number.isFinite(l.thickness) && l.thickness > 0) entry.Thickness = round(l.thickness);
+      if (Number.isFinite(l.dk) && l.dk > 0) entry.DielectricConstant = round(l.dk);
+      if (Number.isFinite(l.df) && l.df > 0) entry.LossTangent = round(l.df);
+      return entry;
+    });
   }
 
   // The Gerber job file (Ucamco, Gerber Job File Format): which file is which layer, and the board's size and thickness.
   // The revision is the output job's (option `revision`), else the project's working revision.
   function jobFile(model, plan) {
     const board = model.panel ? model.panel.instances[0]?.board ?? model.doc : model.doc, b = model.extents || [0, 0, 0, 0], round = v => +v.toFixed(4);
-    const revision = plan.options.revision ?? WaffleRevisionRecord.working(model.project)?.letter.trim() ?? "";
     const gerbers = plan.files.flatMap(f => f.layer ? [[f.name, f.layer.fileFunction, f.layer.polarity]]
       : f.kind === "drillmap" ? [[f.name, "Drillmap", "Positive"]]
       : f.kind === "components" && f.side ? [[f.name, fileFunction(model, f.side), "Positive"]] : []);
+    const stackup = materialStackup(board, model, round);
     return JSON.stringify({
       Header: {GenerationSoftware: {Vendor: "Waffle", Application: "Waffle", Version: F.VERSION}, CreationDate: F.isoDate(plan.options.date)},
-      GeneralSpecs: {ProjectId: {Name: model.doc.name, GUID: WaffleUUID.v5(model.doc.id), Revision: revision},
+      GeneralSpecs: {ProjectId: projectIdOf(model, plan.options),
         Size: {X: round(b[2] - b[0]), Y: round(b[3] - b[1])}, LayerNumber: model.stack.length, BoardThickness: round(WaffleStackup.thickness(board, model.defs))},
+      ...(stackup ? {MaterialStackup: stackup} : {}),
       FilesAttributes: gerbers.map(([Path, FileFunction, FilePolarity]) => ({Path, FileFunction, FilePolarity}))}, null, 2) + "\n";
   }
 

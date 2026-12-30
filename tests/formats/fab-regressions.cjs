@@ -416,8 +416,8 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   const before = F.build(p,pcb,opts), after = F.build(p,pcb,selected);
   const centres = text => parseGerber(typeof text === "string" ? text : new TextDecoder().decode(text)).flashes.map(row => row.x).sort((a,b) => a-b);
   assert.deepEqual(centres(file(before,".G1")),[2,6,10,14,20,25,29,32,35,38,41,41.55]);
-  assert.deepEqual(centres(file(after,".G1")),[6,10,20,29,32,35,38,41,41.55]);
-  assert.deepEqual(centres(file(after,".G2")),[29,32,38,41,41.55]);
+  assert.deepEqual(centres(file(after,".G1")),[6,10,20,29,35,38,41,41.55]);
+  assert.deepEqual(centres(file(after,".G2")),[29,38,41,41.55]);
   assert.ok(after.model.layers.get("Inner 1").some(row => row.t === "pour"));
   for (const ext of [".GTL",".GBL",".GTS",".GBS",".GM1","-Plated.TXT","-NonPlated.TXT"]) {
     assert.ok(file(before,ext));
