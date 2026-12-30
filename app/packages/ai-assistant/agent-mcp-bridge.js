@@ -9,6 +9,8 @@ if (typeof require === "function") {
   if (!globalThis.WaffleProjectSession) require("../../kernel/runtime/project-session.js");
   if (!globalThis.WaffleProposal) require("../../kernel/transactions/proposal.js");
   if (!globalThis.WaffleAgentTools) require("./agent-tools.js");
+  if (!globalThis.WaffleGenericParts) require("../library/generic-parts.js");
+  if (!globalThis.WaffleChangeTitles) require("./change-titles.js");
   if (!globalThis.WaffleAgentSteps) require("./agent-steps.js");
   if (!globalThis.WaffleAgentArtifact) require("./agent-artifact.js");
 }
@@ -357,7 +359,7 @@ globalThis.WaffleAgentBridge = (() => {
       finish(head) {
         const made = steps(), project = host.project();
         clear();
-        try { const proposal = made.length && G.WaffleAgentSteps.suggestion({steps: made}, project, head); return proposal ? {proposal} : {}; }
+        try { const proposal = made.length && G.WaffleAgentSteps.suggestion({steps: made}, project, head, G.WaffleNavHost.units()); return proposal ? {proposal} : {}; }
         catch (error) { return {suggestionRefused: report(error).reason}; }
       },
       clear,

@@ -5,7 +5,7 @@
 //   node tests/automation/agent-steps.cjs [SEED]      or      scripts/test-jsc.sh agent-steps
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
-  "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "i18n-core", "generic-parts", "change-titles", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, P = WaffleProposal, S = WaffleAgentSteps, U = WaffleUndoStore, W = WaffleSchAuthor;
 const base = WaffleParts.example(), of = (p, kind) => p.documents.find(d => d.kind === kind);
 let seed = Number(process.argv[2]) || 1;
@@ -69,7 +69,7 @@ for (let round = 0; round < 60; round++) {
   const {steps, draft} = draftOf(base, 2 + Math.floor(random() * 9)), proposal = S.suggestion({steps}, base, {tool: "test"});
   if (!proposal) continue;
   const rows = S.rows(proposal);
-  assert.deepEqual(rows.flatMap(r => r.ops).sort((a, b) => a - b), [...proposal.ops.keys()], "each operation is in one row");
+  assert.deepEqual([...new Set(rows.flatMap(r => r.ops))].sort((a, b) => a - b), [...proposal.ops.keys()], "each operation is in a row");
   assert.equal(new Set(proposal.ops.filter(op => op.op !== "set").map(keyOf)).size, proposal.ops.filter(op => op.op !== "set").length);
   for (let n = 0; n < 12; n++) {
     const on = new Set(n % 2 ? proposal.ops.keys() : []);
@@ -103,27 +103,30 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   made("update_board", "Update the board", p => WaffleECO.execute(p, WaffleECO.plan(p, {board: board.id, direction: "pcb"}), null, {}));
   const proposal = S.suggestion({steps}, live), rows = S.rows(proposal), turn = {proposal: "pending", result: {proposal}}, on = turn.enabledOps = new Set(proposal.ops.keys());
   const ticks = () => rows.map(r => Number(S.isOn(r, on))).join("");
-  assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move the part", []], ["Route VDD, Widen the new track", [0]], ["Widen the track", []], ["Place a part", []], ["Wire it", [3]], ["Update the board", [3, 4]]]);
-  S.tick(proposal, on, 0, false); assert.equal(ticks(), "001111", "what needs the row goes with it");
-  S.tick(proposal, on, 1, true); assert.equal(ticks(), "111111", "what the row needs comes with it");
+  assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Move " + part.ref + " 1 mm", []], [other.net + " tracks to 0.7 mm", []], ["Add R3", []], ["Route VDD", [0]]], "each row tells its result, and a part is one on its sheet and its board");
+  assert.equal(WaffleChangeTitles.heading(rows), "Move " + part.ref + " 1 mm, " + other.net + " tracks to 0.7 mm, add R3, 1 more change");
+  S.tick(proposal, on, 0, false); assert.equal(ticks(), "0110", "what needs the row goes with it");
+  S.tick(proposal, on, 0, true); assert.equal(ticks(), "1111", "and is back with it");
+  S.tick(proposal, on, 3, false); S.tick(proposal, on, 0, false); S.tick(proposal, on, 0, true); assert.equal(ticks(), "1110", "but not what the user had left out");
+  S.tick(proposal, on, 0, false); S.tick(proposal, on, 3, true); assert.equal(ticks(), "1111", "what the row needs comes with it");
   // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood
   // behind: that one goes to the end, and to its own place again after Undo.
   const order = () => { const out = A.clone(live), {proposal: placed, select} = S.picked(turn, live); P.apply(out, placed, {select}); return of(out, "pcb").items.map(i => i.id); };
   const [neighbour] = board.items.splice(-1), value = parts(sheet)[0].value;
   parts(sheet)[0].value = "mine";
-  assert.equal(S.refresh(turn, live, 1), false); assert.equal(ticks(), "111111"); assert.equal(turn.proposal, "pending");
+  assert.equal(S.refresh(turn, live, 1), false); assert.equal(ticks(), "1111"); assert.equal(turn.proposal, "pending");
   assert.equal(order().filter(id => id === "new-1").length, 1);
   board.items.push(neighbour); parts(sheet)[0].value = value;
   assert.deepEqual(order(), of(now, "pcb").items.map(i => i.id), "the draft's order");
   // One on the same object takes only its row away, and gives the tick back with Undo.
   const track0 = tracks(board).find(i => i.id === other.id), was = track0.width; track0.width = 1.5;
-  assert.equal(S.refresh(turn, live, 2), true); assert.equal(ticks(), "110111"); assert.match(turn.unfit[2].text, /has changed/);
+  assert.equal(S.refresh(turn, live, 2), true); assert.equal(ticks(), "1011"); assert.match(turn.unfit[1].text, /has changed/);
   assert.equal(P.apply(A.clone(live), S.picked(turn, live).proposal, {select: [...on]}), on.size, "the rest applies");
-  track0.width = was; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "111111"); assert.equal(turn.unfit, null);
+  track0.width = was; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "1111"); assert.equal(turn.unfit, null);
   // What the user has locked since is not changed: its row does not fit while the lock is there, and neither does one that needs it. What the
   // locks let through (Waffle.locks) still goes: a text about the part, a wire on its pins, a net that the schematic renames.
-  part.locked = true; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "001111"); assert.deepEqual([turn.unfit[0].text, turn.unfit[1].short], [part.ref + " is locked.", part.ref + " is locked"]);
-  delete part.locked; S.refresh(turn, live, 3); assert.equal(ticks(), "111111");
+  part.locked = true; assert.equal(S.refresh(turn, live, 3), true); assert.equal(ticks(), "0110"); assert.deepEqual([turn.unfit[0].text, turn.unfit[3].short], [part.ref + " is locked.", part.ref + " is locked"]);
+  delete part.locked; S.refresh(turn, live, 3); assert.equal(ticks(), "1111");
   const board0 = p => of(p, "pcb").items, sheet0 = p => of(p, "schematic").items, named = (list, id) => list.find(i => i.id === id);
   const r1 = parts(sheet).find(i => i.ref === "R1"), pins = A.pins(r1, live.library.find(l => l.id === r1.def), "schematic").map(pin => String(pin.at));
   const lead = sheet.items.find(i => i.kind === "wire" && i.points.some(at => pins.includes(String(at)))), shift = w => { w.points = w.points.map(([x, y]) => [x + 10, y]); };
@@ -146,8 +149,30 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   const added = {...live, documents: [...live.documents, {id: "sheet-2", kind: "schematic", name: "Two", items: []}]};
   assert.throws(() => S.suggestion({steps: [{id: "s", tool: "any", title: "Add a sheet", needs: [], ops: P.diff(live, added)}]}, live), /cannot add or remove a whole sheet/);
   // A row goes with one that it needs; with none left the suggestion is out of date, and a proposal without steps always goes as a whole.
-  board.items.splice(board.items.findIndex(i => i.id === part.id), 1); S.refresh(turn, live, 4); assert.equal(ticks(), "001111");
+  board.items.splice(board.items.findIndex(i => i.id === part.id), 1); S.refresh(turn, live, 4); assert.equal(ticks(), "0110");
   const wires = {proposal: "pending", result: {proposal: {...proposal, steps: undefined}}}; S.refresh(wires, live, 4);
   assert.deepEqual([wires.proposal, wires.enabledOps.size], ["stale", 0]); assert.match(wires.proposalError, /not in this project/);
+}
+
+// ---- New parts on a sheet and its board: whatever is ticked, the two stay in step ----
+{
+  const live = A.clone(base), board = of(live, "pcb").id, sheet = of(live, "schematic").id, steps = [], at = {};
+  let now = A.clone(live);
+  const made = (tool, title, change) => { const next = A.clone(now); change(next); steps.push({id: "s" + steps.length, tool, title, needs: [], ops: P.diff(now, next)}); now = next; };
+  const place = (name, x) => made("place_part", "Place " + name, p => { W.placePart(p, {sheet, def: "std-r", x, y: 400}); const placed = parts(of(p, "schematic")).at(-1); placed.ref = name; at[name] = A.pins(placed, p.library.find(l => l.id === placed.def), "schematic").map(pin => pin.at); });
+  const label = (name, [x, y]) => made("connect_pins", "Connect " + name, p => W.addNetLabel(p, {sheet, x, y, text: name}));
+  place("R51", 200); place("R52", 300); place("R53", 400);
+  label("IN_A", at.R51[0]); label("VDD", at.R53[0]); label("GND", at.R53[1]); label("GND", at.R52[1]);
+  made("connect_pins", "Connect MID", p => W.addWire(p, {sheet, points: [at.R51[1], [at.R51[1][0], 440], [at.R52[0][0], 440], at.R52[0]]}));
+  made("update_board", "Update the board", p => WaffleECO.execute(p, WaffleECO.plan(p, {board, direction: "pcb"}), null, {}));
+  const proposal = S.suggestion({steps}, live), rows = S.rows(proposal), open = p => WaffleECO.plan(p, {board, direction: "pcb"}).changes.length;
+  assert.deepEqual(rows.map(r => [r.title, r.needs]), [["Add R51", [1]], ["Add R52", [0]], ["Add R53", []]], "the wire between two parts holds them together, a label does not");
+  assert.equal(WaffleChangeTitles.heading(rows), "Add R51, R52 and R53");
+  for (const [n, yes, ticks] of [[2, false, "110"], [0, false, "000"], [2, true, "001"], [1, true, "111"]]) {
+    const on = (at.on ??= new Set(proposal.ops.keys())), p = A.clone(live);
+    S.tick(proposal, on, n, yes); assert.equal(rows.map(r => Number(S.isOn(r, on))).join(""), ticks);
+    if (on.size) P.apply(p, S.picked({result: {proposal}, enabledOps: on}, live).proposal, {select: [...on]});
+    assert.equal(open(p), open(live), "in step with " + ticks);
+  }
 }
 console.log("agent-steps ok: " + subsets + " sets, " + partly + " partial");

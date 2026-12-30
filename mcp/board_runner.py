@@ -445,7 +445,8 @@ MODULES = ModuleTable({
     # The agent's draft in the page's design worker (packages/ai-assistant/agent-draft.js): this dispatcher on a private copy.
     # What the tools of the list need besides is in agent_tool_list.py (engine_modules); bundle-worker.py puts both together.
     "agent-draft-tools": (HERE / "agent-draft-tools.js", ("model", "proposal", "copper", "draft-titles", "agent-steps"), False),
-    "agent-steps": _app("packages/ai-assistant/agent-steps", "model", "proposal"),  # what a step may not change: locked objects
+    "agent-steps": _app("packages/ai-assistant/agent-steps", "model", "geometry", "proposal", "change-titles"),  # what a step may not change: locked objects
+    "change-titles": _app("packages/ai-assistant/change-titles", "model", "i18n-core", "generic-parts"),
     "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core"),
     "i18n-core": _app("shell/prefs-theme-i18n/i18n-core"),
     "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate",
