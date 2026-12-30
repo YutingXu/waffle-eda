@@ -1,20 +1,25 @@
 "use strict";
-// Interactive Sandboxed HTML Artifacts for the Agent Workbench (WaffleAgentArtifact).
-// Renders offline-first, zero-network interactive visualizations inline in the transcript
-// (flush transparent layout, auto-height <= 450px narrow / 720px wide) or in a dedicated
+// Interactive Sandboxed HTML Artifacts for the Agent view (WaffleAgentArtifact).
+// Renders interactive visualizations inline in the transcript
+// (flush transparent layout, auto-height <= 540px narrow / 720px wide) or in a dedicated
 // tearable WaffleToolSurface pane, with live Waffle theme token synchronization and
-// validated spatial canvas cross-probing via window.waffleArtifact.probe(...).
-// Pure helpers (buildDocument, normalizeSpec, extractFencedArtifacts, validateProbeTarget)
+// validated spatial canvas cross-probing via window.waffleArtifact.probe(...). A figure needs no network. Its policy
+// (CSP_POLICY) blocks requests and that of index.html blocks leaving the page. A browser still lets through what neither
+// covers: the servers of an RTCPeerConnection, and in Chromium the page of a <link rel=prerender>. Every frame holds the widget kit
+// (agent-widget-kit.js). A widget tells which quantities of the design are tried in it; the row under the frame, which is
+// the app's own, compares them with the design and hands one to the composer as a question.
+// Pure helpers (buildDocument, normalizeSpec, extractFencedArtifacts, validateProbeTarget, validateValues)
 // run headless without DOM access.
+if (!globalThis.WaffleAgentWidgetKit && typeof require === "function") require("./agent-widget-kit.js");
 globalThis.WaffleAgentArtifact = (() => {
   const G = globalThis;
   const MAX_HTML_BYTES = 256 * 1024;
   const MAX_TITLE = 120;
-  const MAX_LABEL = 120;
   const MAX_ID = 120;
+  const MAX_VALUES = 8;
   const MIN_HEIGHT = 56;
   const DEFAULT_INLINE_HEIGHT = 120;
-  const INLINE_CAP_NARROW = 450;
+  const INLINE_CAP_NARROW = 540;
   const INLINE_CAP_WIDE = 720;
   const CSP_POLICY = [
     "default-src 'none'",
@@ -29,9 +34,31 @@ globalThis.WaffleAgentArtifact = (() => {
     "form-action 'none'"
   ].join("; ");
 
+  const t = G.WaffleI18n.define({
+    "agent.widget_use": "Use {value} for {name}", "agent.widget_use_of": "Use {value} for the {what} of {name}", "agent.widget_use_all": "Use these values", "agent.widget_reset": "Reset",
+    "agent.widget_same": "As in the design: {names}.", "agent.widget_other": "{name} is {value} in the design.", "agent.widget_unchecked": "Not compared with the design: {names}.",
+    "agent.widget_refused": "This figure offers values that Waffle cannot pass on.", "agent.widget_left": "The project has changed since this figure was drawn.",
+    "agent.widget_width": "width", "agent.widget_gap": "gap", "agent.widget_clearance": "clearance", "agent.widget_length": "length", "agent.widget_diameter": "diameter", "agent.widget_drill": "drill",
+    "agent.widget_voltage": "voltage", "agent.widget_current": "current", "agent.widget_power": "power", "agent.widget_frequency": "frequency",
+    "agent.widget_start": "{value} at the start", "agent.widget_band": "Too fine to draw, shown as its range", "agent.widget_range": "{from} to {to}",
+    "agent.widget_unknown": "not known", "agent.widget_over": "over {value}", "agent.widget_under": "under {value}",
+    "agent.widget_max": "max {value}", "agent.widget_min": "min {value}", "agent.widget_on": "On", "agent.widget_off": "Off", "agent.widget_chart": "chart",
+    "agent.widget_against": "{y} against {x}", "agent.widget_number": "Enter a number, such as 4.7k", "agent.widget_failed": "This figure could not be drawn: {reason}"
+  });
+  // What of a part or net a value is, in words. The kit's own list says which there are.
+  const PROPERTY = {width: () => t("agent.widget_width"), gap: () => t("agent.widget_gap"), clearance: () => t("agent.widget_clearance"), length: () => t("agent.widget_length"), diameter: () => t("agent.widget_diameter"),
+    drill: () => t("agent.widget_drill"), voltage: () => t("agent.widget_voltage"), current: () => t("agent.widget_current"), power: () => t("agent.widget_power"), frequency: () => t("agent.widget_frequency")};
+  // The words of the kit. What it fills in itself stays as {value} or {reason}.
+  const kitWords = () => {
+    const hole = {value: "{value}", x: "{x}", y: "{y}", reason: "{reason}", from: "{from}", to: "{to}"};
+    return {start: t("agent.widget_start", hole), band: t("agent.widget_band"), range: t("agent.widget_range", hole), unknown: t("agent.widget_unknown"),
+      over: t("agent.widget_over", hole), under: t("agent.widget_under", hole), max: t("agent.widget_max", hole), min: t("agent.widget_min", hole),
+      on: t("agent.widget_on"), off: t("agent.widget_off"), chart: t("agent.widget_chart"), against: t("agent.widget_against", hole), number: t("agent.widget_number"), failed: t("agent.widget_failed", hole)};
+  };
+
   const mounted = new Map();
   const winListeners = new Map();
-  let offTheme = null, paneHandle = null, paneArtifact = null, paneBody = null, idSeq = 0;
+  let offTheme = null, offChange = null, paneHandle = null, paneArtifact = null, paneBody = null, idSeq = 0;
 
   function utf8Bytes(str) {
     let bytes = 0;
@@ -150,12 +177,14 @@ globalThis.WaffleAgentArtifact = (() => {
       "--primary": "#0974e0", "--on-primary": "#ffffff", "--button": "#3c3c3c", "--button-line": "#989898",
       "--focus": "#45a2ff", "--success": "#9fe0b0", "--warning": "#f0c46a", "--error": "#ffa29e",
       "--info": "#7cc2ff", "--insight": "#b7a2ff",
+      "--focus-edge-light": "#fff", "--r-sm": "2px", "--r-md": "4px", "--input-line": "#929292", "--field": "#222", "--menu-bg": "#2d2d2d", "--elev-1": "0 2px 8px #0007", "--button-face": "#3c3c3c",
+      "--button-face-hover": "#4a4a4a", "--segment-on": "#5e5e5e", "--fs-scale": "1", "--motion-toggle": "160ms", "--motion-move": "1",
       "--font-ui": "system-ui, -apple-system, sans-serif", "--mono": "ui-monospace, monospace", "--r-lg": "6px", "--r-pill": "999px"
     };
     const root = targetDoc?.documentElement;
     const cs = root && G.getComputedStyle ? G.getComputedStyle(root) : null;
-    const themeAttr = root?.getAttribute("data-theme") || "dark";
-    const dark = themeAttr !== "light" && themeAttr !== "paper";
+    // The scheme the theme declares: a frame of the other scheme gets an opaque ground of its own.
+    const dark = cs?.colorScheme !== "light";
     const get = name => safeCssValue(cs?.getPropertyValue(name)?.trim() || fallbackDark[name] || "");
     const app = get("--app"), panel = get("--panel"), soft = get("--soft"), raised = get("--raised");
     const line = get("--line"), ink = get("--ink"), muted = get("--muted"), faint = get("--faint");
@@ -191,17 +220,18 @@ globalThis.WaffleAgentArtifact = (() => {
         "--warning": warning,
         "--error": error,
         "--info": info,
+        // The one accent, then the ink. Status colours are for states only, so no series wears one.
         "--chart-1": accent,
-        "--chart-2": success,
-        "--chart-3": warning,
-        "--chart-4": error,
-        "--chart-5": insight,
-        "--chart-6": info,
+        "--chart-2": ink,
+        "--chart-3": insight,
+        "--chart-4": muted,
         "--font-ui": fontUi,
         "--font-mono": mono,
         "--r-lg": get("--r-lg"), "--r-pill": get("--r-pill"),
         "--app": app, "--panel": panel, "--soft": soft, "--raised": raised, "--line": line,
-        "--ink": ink, "--muted": muted, "--mono": mono
+        "--ink": ink, "--muted": muted, "--mono": mono,
+        "--popover": get("--menu-bg"), "--motion-toggle": "calc(" + get("--motion-toggle") + "*" + get("--motion-move") + ")",
+        ...Object.fromEntries(["--elev-1", "--focus-edge-light", "--r-sm", "--r-md", "--input-line", "--field", "--button-face", "--button-face-hover", "--segment-on", "--fs-scale"].map(name => [name, get(name)]))
       }
     };
   }
@@ -216,9 +246,11 @@ globalThis.WaffleAgentArtifact = (() => {
 
   // Compact, offline-first Waffle-aligned styling inside the sandboxed frame.
   function baseStyleSheet(placement) {
-    const bg = placement === "pane" ? "var(--background)" : "transparent";
-    const pad = placement === "pane" ? "14px 16px" : "0";
+    const bg = placement === "pane" ? "var(--surface)" : "transparent";
+    // Inline, the frame stands 3 px out on each side (ai-workbench.css), so that a focus ring at its edge is whole.
+    const pad = placement === "pane" ? "14px 16px" : "3px";
     return [
+      ":root{--paper:var(--surface)}",
       "*,*::before,*::after{box-sizing:border-box}",
       "html,body{margin:0;padding:0;min-width:0;background:" + bg + ";color:var(--foreground);font:12px/1.45 var(--font-ui);-webkit-font-smoothing:antialiased}",
       "body{padding:" + pad + ";overflow-x:hidden}",
@@ -240,7 +272,8 @@ globalThis.WaffleAgentArtifact = (() => {
       ".wa-num{font-variant-numeric:tabular-nums}",
       ".wa-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:var(--r-pill);font-size:12px;border:1px solid var(--border);background:var(--surface)}",
       ".wa-probe,[data-waffle-probe],[data-probe-ref],[data-probe-net]{cursor:default;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}",
-      ".wa-probe:hover,[data-waffle-probe]:hover,[data-probe-ref]:hover,[data-probe-net]:hover{color:var(--accent)}"
+      ".wa-probe:hover,[data-waffle-probe]:hover,[data-probe-ref]:hover,[data-probe-net]:hover{color:var(--accent)}",
+      G.WaffleAgentWidgetKit.CSS
     ].join("\n");
   }
 
@@ -260,29 +293,38 @@ globalThis.WaffleAgentArtifact = (() => {
     const isInline = placement !== "pane";
     return [
       "(function(){",
-      "var ID=" + idJson + ",lastH=0,raf=0;",
+      "var ID=" + idJson + ",lastH=0,raf=0,seen=0;",
       "function post(msg){try{parent.postMessage(msg,'*');}catch(e){}}",
       "function measure(){",
       "  raf=0;",
       "  if(!" + (isInline ? "true" : "false") + ")return;",
       "  var b=document.body,d=document.documentElement;",
-      "  if(!b)return;",
+      "  if(!b||!seen||b.clientWidth!==seen)return;", // what is drawn to a width is not drawn yet, the observer comes back
       "  var h=Math.ceil(Math.max(b.scrollHeight,b.offsetHeight,d?d.offsetHeight:0));",
       "  if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post({type:'waffle-artifact-resize',instanceId:ID,height:h});}",
       "}",
       "function schedule(){if(!raf)raf=requestAnimationFrame(measure);}",
-      "function triggerProbe(el){",
+      "function triggerProbe(el,type,went){",
       "  var ref=el.getAttribute('data-probe-ref')||el.getAttribute('data-waffle-probe')||'';",
       "  var net=el.getAttribute('data-probe-net')||'';",
       "  var docId=el.getAttribute('data-probe-doc')||'';",
-      "  if(ref||net)window.waffleArtifact.probe({ref:ref||undefined,net:net||undefined,documentId:docId||undefined,label:el.getAttribute('data-probe-label')||undefined});",
+      "  if(ref||net)post({type:type,instanceId:ID,target:{ref:ref||undefined,net:net||undefined,documentId:docId||undefined},went:went===true});",
+      "}",
+      "var over=null,gone=false;", // as pointing() in agent-view.js
+      "function pointAt(node,went){",
+      "  var el=node&&node.closest?node.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
+      "  if(el===over&&(gone||!went||!el))return;",
+      "  over=el;gone=!!el&&went;",
+      "  if(el)triggerProbe(el,'waffle-artifact-point',went);else post({type:'waffle-artifact-point',instanceId:ID,target:null});",
       "}",
       "window.waffleArtifact=Object.freeze({",
       "  probe:function(target){if(target&&typeof target==='object')post({type:'waffle-artifact-probe',instanceId:ID,target:target});},",
+      "  values:function(values){if(Array.isArray(values))post({type:'waffle-artifact-values',instanceId:ID,values:values});},",
       "  resize:schedule",
       "});",
       "window.addEventListener('message',function(ev){",
-      "  var m=ev&&ev.data;if(!m||m.type!=='waffle-artifact-theme'||!m.vars)return;",
+      "  var m=ev&&ev.data;if(m&&m.type==='waffle-artifact-reset')window.dispatchEvent(new Event('widgetreset'));",
+      "  if(!m||m.type!=='waffle-artifact-theme'||!m.vars)return;",
       "  var r=document.documentElement;if(!r)return;",
       "  var ks=Object.keys(m.vars);",
       "  for(var i=0;i<ks.length;i++)r.style.setProperty(ks[i],m.vars[ks[i]]);",
@@ -292,16 +334,21 @@ globalThis.WaffleAgentArtifact = (() => {
       "});",
       "document.addEventListener('click',function(ev){",
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
-      "  if(el)triggerProbe(el);",
+      "  if(el)triggerProbe(el,'waffle-artifact-probe');",
       "});",
+      "document.addEventListener('pointermove',function(ev){if(ev.pointerType!=='touch')pointAt(ev.target,true);});",
+      "document.addEventListener('keyup',function(ev){if(ev.key==='Tab'&&!ev.ctrlKey&&!ev.altKey&&!ev.metaKey)pointAt(ev.target,true);});",
+      "document.addEventListener('focusin',function(ev){pointAt(ev.target,false);});",
+      "document.addEventListener('focusout',function(){pointAt(null);});",
+      "document.documentElement.addEventListener('pointerleave',function(){pointAt(null);});",
       "document.addEventListener('keydown',function(ev){",
       "  if(ev.key!=='Enter'&&ev.key!==' ')return;",
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
       "  if(!el||el.tagName==='BUTTON'||el.tagName==='A'||el.tagName==='INPUT')return;",
-      "  ev.preventDefault();triggerProbe(el);",
+      "  ev.preventDefault();triggerProbe(el,'waffle-artifact-probe');",
       "});",
       "if(typeof ResizeObserver==='function'){",
-      "  var ro=new ResizeObserver(schedule);",
+      "  var ro=new ResizeObserver(function(){seen=document.body.clientWidth;schedule();});",
       "  if(document.body)ro.observe(document.body);else document.addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);schedule();});",
       "}",
       "window.addEventListener('load',schedule);",
@@ -312,7 +359,7 @@ globalThis.WaffleAgentArtifact = (() => {
 
   // Always wrap inside a fresh, outer HTML document whose very first <head> element is our CSP <meta>,
   // so comments or attribute values containing "<head>" can NEVER smuggle or suppress the CSP.
-  function buildDocument(spec, {instanceId = "wa-preview", theme = null, placement = null} = {}) {
+  function buildDocument(spec, {instanceId = "", theme = null, placement = null} = {}) {
     const norm = normalizeSpec(spec);
     const mode = placement || norm.placement || "inline";
     const t = theme || readThemeTokens();
@@ -325,7 +372,7 @@ globalThis.WaffleAgentArtifact = (() => {
       '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(CSP_POLICY) + '">',
       '<style id="waffle-artifact-theme">' + themeCssBlock(t) + "\n" + baseStyleSheet(mode) + "</style>",
       "<script>" + LOCK + "<\/script>",
-      "<script>" + bootstrapScript(instanceId, mode) + "<\/script>"
+      "<script>" + bootstrapScript(instanceId, mode) + "\n" + G.WaffleAgentWidgetKit.source(kitWords()) + "<\/script>"
     ].join("\n");
     const themeClass = t.dark ? "dark" : "light";
     return '<!DOCTYPE html><html class="' + themeClass + '"><head>\n' + headInject + "\n</head><body>\n" + cleaned + "\n</body></html>";
@@ -338,12 +385,10 @@ globalThis.WaffleAgentArtifact = (() => {
     const net = clampStr(raw.net, MAX_ID);
     const itemId = clampStr(raw.itemId || raw.id, MAX_ID);
     const documentId = clampStr(raw.documentId || raw.docId, MAX_ID);
-    const label = clampStr(raw.label, MAX_LABEL);
     if (ref) out.ref = ref;
     if (net) out.net = net;
     if (itemId) out.itemId = itemId;
     if (documentId) out.documentId = documentId;
-    if (label) out.label = label;
     if (Array.isArray(raw.bounds) && raw.bounds.length === 4 && raw.bounds.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1e6)) {
       out.bounds = raw.bounds.slice();
     }
@@ -351,7 +396,29 @@ globalThis.WaffleAgentArtifact = (() => {
     return out;
   }
 
+  // The quantities of the design that are tried in a widget: of a part or net, what of it, the number, its unit and the number
+  // it started with. No text of the frame goes any further: the words are the app's, the name is looked up in the design.
+  const Num = G.WaffleAgentWidgetKit.numbers;
+  function validateValues(raw) {
+    if (!Array.isArray(raw) || !raw.length || raw.length > MAX_VALUES) return null;
+    const out = [];
+    for (const c of raw) {
+      const {ref, net, of, unit, start, value} = c || {}, id = ref ?? net;
+      if (typeof id !== "string" || !id.trim() || id.length > MAX_ID || /\p{C}/u.test(id) || ref != null && net != null) return null;
+      if (!Number.isFinite(value) || !Number.isFinite(start) || typeof unit !== "string" || !Num.unitOf(unit).known) return null;
+      if (of != null && !G.WaffleAgentWidgetKit.PROPERTIES.includes(of)) return null;
+      out.push({[ref != null ? "ref" : "net"]: id, unit: unit.trim(), start, value, ...(of != null && {of})});
+    }
+    return out;
+  }
+  const wordsOf = c => { const value = Num.full(c.value, c.unit), name = c.ref ?? c.net; return c.of ? t("agent.widget_use_of", {value, name, what: PROPERTY[c.of]()}) : t("agent.widget_use", {value, name}); };
+
   // ------------------------------------------------------------------ live DOM host, multi-window message & theme sync
+  // What is known of a figure when the page is drawn again, by its id: its height, so that nothing moves as it comes into
+  // view, and what it asked for, so that a new pick takes the place of the last one.
+  const known = new Map();
+  const kept = id => known.get(id) || known.set(id, {}).get(id);
+
   function applyInlineHeight(rec, rawHeight) {
     if (!rec || rec.placement !== "inline" || !rec.iframe?.isConnected) return;
     if (Number.isFinite(rawHeight) && rawHeight > 0) rec.lastHeight = rawHeight;
@@ -361,6 +428,7 @@ globalThis.WaffleAgentArtifact = (() => {
     const cap = narrow ? INLINE_CAP_NARROW : INLINE_CAP_WIDE;
     const clamped = Math.max(MIN_HEIGHT, Math.min(cap, Math.ceil(h)));
     rec.iframe.style.height = clamped + "px";
+    kept(rec.id).height = clamped;
     if (rec.overflowNote) rec.overflowNote.hidden = h <= cap + 8;
   }
 
@@ -382,6 +450,7 @@ globalThis.WaffleAgentArtifact = (() => {
     }
     if (!mounted.size && offTheme) {
       offTheme(); offTheme = null;
+      offChange?.(); offChange = null;
     }
   }
 
@@ -395,6 +464,65 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
+  /** A frame may only move the user's view when they pressed something in it. The browser gives a sandboxed frame the focus
+   *  only for a press, and tells how fresh the last one is. */
+  const pressed = ({iframe}) => { const d = iframe.ownerDocument; return d.activeElement === iframe && d.defaultView.navigator.userActivation.isActive; };
+
+  // ------------------------------------------------------------------ the values that are tried in a figure
+  const FAMILY = {"Ω": "resistor", F: "capacitor", H: "inductor", Hz: "crystal", A: "fuse"};
+  /** The main value of a part, in the unit asked for, or null where it cannot be told from its text. */
+  function valueIn(item, doc, {of, unit}) {
+    const h = G.WaffleNavHost, u = Num.unitOf(unit), family = !of && item && FAMILY[u.base];
+    if (!family) return null;
+    const shown = G.WaffleVariants?.displayItem(h.project(), doc, item, h.defs()) ?? item, read = G.WaffleGenericParts.parseValue(shown.value || h.defs().get(shown.def)?.value, family);
+    return read ? read.value / u.mul : null;
+  }
+  /** What the design says of the values of a figure, looked up again only when the design or the names changed. */
+  function facts(rec) {
+    const h = G.WaffleNavHost, key = [h.revision(), h.project().id, h.doc()?.id, ...rec.values.map(c => [c.ref, c.net, c.of, c.unit].join())].join("\n");
+    if (rec.facts?.key !== key) rec.facts = {key, list: rec.values.map(c => {
+      const at = G.WaffleAgentView.locate(h, c), doc = at && h.project().documents.find(d => d.id === at.documentId);
+      return {found: !!at, value: at ? valueIn(doc.items.find(i => i.id === at.id), doc, c) : null};
+    })};
+    return rec.facts.list;
+  }
+  const NAME = /^[\w+\-~./#$[\]]{1,32}$/; // of a part or net. Other words of a figure are not repeated in the app's own row
+  /** The row under a figure: how its values stand to the design, and what the user may take from it. */
+  function paintValues(rec) {
+    const {bar, values} = rec;
+    if (!bar) return;
+    bar.row.hidden = false;
+    if (!values) { bar.note.textContent = t("agent.widget_refused"); bar.reset.hidden = bar.use.hidden = true; return; }
+    const list = facts(rec), name = c => c.ref ?? c.net, tried = values.map((c, i) => ({c, ...list[i]})), moved = tried.filter(({c}) => !Num.same(c.value, c.start));
+    const lost = tried.filter(q => !q.found), other = tried.filter(({c, value}) => value != null && !Num.same(c.start, value)), unread = tried.filter(q => q.found && q.value == null);
+    rec.asked = moved.filter(({c, found, value}) => found && (value == null || !Num.same(c.value, value))).map(q => q.c);
+    const said = lost.length ? lost.map(({c}) => G.WaffleAgentView.missing(NAME.test(name(c)) ? name(c) : undefined)) : other.map(({c, value}) => t("agent.widget_other", {name: name(c), value: Num.full(value, c.unit)}));
+    const names = [...new Set((unread.length ? unread : tried).map(({c}) => name(c)))].join(", ");
+    if (!said.length && !moved.length) said.push(unread.length ? t("agent.widget_unchecked", {names}) : t("agent.widget_same", {names}));
+    bar.note.textContent = said.join(" ");
+    bar.reset.hidden = !moved.length;
+    bar.use.hidden = !rec.asked.length;
+    if (rec.asked.length) bar.use.textContent = rec.asked.length > 1 ? t("agent.widget_use_all") : t("agent.widget_use", {value: Num.full(rec.asked[0].value, rec.asked[0].unit), name: name(rec.asked[0])});
+  }
+  function valuesBar(doc, rec) {
+    const K = G.WaffleUIKit, row = K.el("div", "agent-artifact-values", null, doc), note = K.el("span", "ui-section-note", null, doc);
+    const reset = K.button(t("agent.widget_reset"), {variant: "quiet", size: "sm", doc, run: () => { row.focus(); rec.iframe.contentWindow.postMessage({type: "waffle-artifact-reset"}, "*"); }});
+    const use = K.button(t("agent.widget_use_all"), {size: "sm", doc, run: () => take(rec)});
+    row.tabIndex = -1; // Reset goes away under the focus. The figure does not get it: that would count as a press in it
+    row.hidden = true; row.append(note, reset, use);
+    return {row, note, reset, use};
+  }
+  /** The values that were tried, as the words of a question in the composer. The user sends it. */
+  async function take(rec) {
+    if (rec.guard && !rec.guard()) { G.WaffleNavHost.info(t("agent.widget_left")); return; }
+    paintValues(rec); // the design may have changed under the row
+    if (!rec.asked.length) return;
+    const text = rec.asked.map(c => wordsOf(c) + ".").join("\n"), instead = kept(rec.id).asked;
+    kept(rec.id).asked = text;
+    const Ask = G.WaffleAskUI ?? await G.WaffleLazy.need("WaffleAskUI");
+    if (!rec.guard || rec.guard()) await Ask.open({request: {text, instead}});
+  }
+
   function handleWindowMessage(ev) {
     const data = ev?.data;
     if (!data || typeof data !== "object" || typeof data.instanceId !== "string") return;
@@ -402,11 +530,17 @@ globalThis.WaffleAgentArtifact = (() => {
     if (!rec || !rec.iframe?.isConnected || ev.source !== rec.iframe.contentWindow) return;
     if (data.type === "waffle-artifact-resize" && rec.placement === "inline") {
       applyInlineHeight(rec, Number(data.height));
+    } else if (data.type === "waffle-artifact-point") {
+      // Its look at an object lasts while the pointer rests in the figure, or the keyboard is there.
+      if (!rec.guard || rec.guard()) rec.point?.(validateProbeTarget(data.target), data.went === true && (rec.iframe.matches(":hover") || rec.iframe.ownerDocument.activeElement === rec.iframe));
     } else if (data.type === "waffle-artifact-probe") {
       const target = validateProbeTarget(data.target);
-      if (!target) return;
-      if (rec.guard && !rec.guard()) return;
-      rec.onProbe?.(target);
+      if (!target || !pressed(rec)) return;
+      if (rec.guard && !rec.guard()) { G.WaffleNavHost.info(t("agent.widget_left")); return; }
+      rec.go?.(target);
+    } else if (data.type === "waffle-artifact-values") {
+      rec.values = validateValues(data.values);
+      paintValues(rec);
     }
   }
 
@@ -415,6 +549,7 @@ globalThis.WaffleAgentArtifact = (() => {
       const onTheme = () => pushThemeToAll();
       G.addEventListener("atrium-theme", onTheme);
       offTheme = () => G.removeEventListener("atrium-theme", onTheme);
+      offChange = G.WaffleNavHost.on("change", () => { for (const rec of mounted.values()) if (rec.values && rec.iframe.isConnected) paintValues(rec); }, {frame: true});
     }
     const win = targetWin || G;
     if (win && typeof win.addEventListener === "function" && !winListeners.has(win)) {
@@ -423,22 +558,22 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
-  function createIframe(spec, {doc = G.document, placement = "inline", onProbe = null, guard = null, overflowNote = null} = {}) {
+  function createIframe(spec, {doc = G.document, placement = "inline", go = null, point = null, guard = null, overflowNote = null} = {}) {
     pruneDisconnected();
     const instanceId = nextInstanceId();
     const iframe = doc.createElement("iframe");
     iframe.className = placement === "pane" ? "agent-artifact-frame agent-artifact-frame-pane" : "agent-artifact-frame";
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("referrerpolicy", "no-referrer");
-    iframe.setAttribute("title", spec.title || "Interactive visual");
+    iframe.setAttribute("aria-label", spec.title); // a title would show as a tooltip over the figure
     iframe.setAttribute("loading", "eager");
     if (placement === "inline") {
-      iframe.style.height = (spec.height || DEFAULT_INLINE_HEIGHT) + "px";
+      iframe.style.height = (kept(spec.id).height || spec.height || DEFAULT_INLINE_HEIGHT) + "px";
     }
     const win = doc.defaultView || G;
     const theme = readThemeTokens(doc);
     iframe.srcdoc = buildDocument(spec, {instanceId, theme, placement});
-    const rec = {iframe, win, placement, onProbe, guard, overflowNote, lastHeight: spec.height || 0, widthRo: null};
+    const rec = {id: spec.id, iframe, win, placement, go, point, guard, overflowNote, lastHeight: spec.height || 0, widthRo: null};
     if (placement === "inline" && typeof win.ResizeObserver === "function") {
       let lastWide = (iframe.clientWidth || 360) >= 520;
       const ro = new win.ResizeObserver(() => {
@@ -448,31 +583,10 @@ globalThis.WaffleAgentArtifact = (() => {
       ro.observe(iframe);
       rec.widthRo = ro;
     }
+    rec.bar = valuesBar(doc, rec);
     mounted.set(instanceId, rec);
     ensureListeners(win);
-    return {iframe, instanceId};
-  }
-
-  function defaultProbe(target) {
-    const h = G.WaffleNavHost;
-    if (!h || !target) return;
-    const project = h.project?.(), activeDoc = h.doc?.();
-    const doc = target.documentId ? project?.documents?.find(d => d.id === target.documentId) : activeDoc;
-    if (!doc) return;
-    let itemIds = [];
-    if (target.itemId) {
-      itemIds = [target.itemId];
-    } else if (target.ref) {
-      const hit = (doc.items || []).find(i => i.kind === "part" && i.ref === target.ref);
-      if (hit) itemIds = [hit.id];
-    }
-    const label = target.label || (target.ref ? "Artifact · " + target.ref : target.net ? "Artifact · net " + target.net : "Artifact");
-    G.WaffleAgentOverlay?.setInspectionHalo?.({
-      docId: doc.id, itemIds, net: target.net || null, bounds: target.bounds || null, label, followAgent: true
-    });
-    if (itemIds.length && G.WaffleIntelUI?.probe) {
-      G.WaffleIntelUI.probe({documentId: doc.id, id: itemIds[0]}, {focus: false});
-    }
+    return {iframe, instanceId, values: rec.bar.row};
   }
 
   function downloadHtml(spec) {
@@ -505,13 +619,14 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
-  function renderInline(rawSpec, {doc = G.document, onProbe = defaultProbe, guard = null} = {}) {
+  /** A figure in the conversation. go(target) and point(target or null, went): what its names do, {ref, net, itemId, bounds, documentId}. */
+  function renderInline(rawSpec, {doc = G.document, ...links} = {}) {
     const K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);
     const wrap = K.el("figure", "agent-artifact", null, doc);
     wrap.dataset.artifactId = spec.id;
     if (spec.placement === "pane") {
-      const openBtn = K.button("Open pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+      const openBtn = K.button("Open pane", {size: "sm", doc, run: () => openPane(spec, links)});
       wrap.append(K.notice({
         title: spec.title + ".",
         text: spec.summary || "It opens in a pane of its own.",
@@ -522,31 +637,31 @@ globalThis.WaffleAgentArtifact = (() => {
 
     const head = K.el("figcaption", "agent-artifact-head", null, doc);
     const title = K.el("span", "ui-section-title", spec.title, doc);
-    const expandBtn = K.iconButton("popout", "Open in a pane", {size: "sm", doc, run: () => openPane(spec, {onProbe, guard})});
+    const expandBtn = K.iconButton("popout", "Open in a pane", {size: "sm", doc, run: () => openPane(spec, links)});
     head.append(title, expandBtn);
 
     const overflowNote = K.el("div", "agent-artifact-overflow", null, doc);
     overflowNote.hidden = true;
     overflowNote.append(
       K.el("span", "ui-section-note", "Only the top is shown here.", doc),
-      K.button("Open in a pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, {onProbe, guard})})
+      K.button("Open in a pane", {variant: "quiet", size: "sm", doc, run: () => openPane(spec, links)})
     );
 
-    const {iframe} = createIframe(spec, {doc, placement: "inline", onProbe, guard, overflowNote});
-    wrap.append(head, iframe, overflowNote);
+    const {iframe, values} = createIframe(spec, {doc, placement: "inline", ...links, overflowNote});
+    wrap.append(head, iframe, values, overflowNote);
     return wrap;
   }
 
-  function paintPane(ctx, {spec, onProbe = defaultProbe, guard = null}) {
+  function paintPane(ctx, {spec, ...links}) {
     if (!paneBody || !spec) return;
     paneArtifact = spec;
     ctx?.setTitle?.(spec.title);
     const d = paneBody.ownerDocument;
-    const {iframe} = createIframe(spec, {doc: d, placement: "pane", onProbe, guard});
-    paneBody.replaceChildren(iframe);
+    const {iframe, values} = createIframe(spec, {doc: d, placement: "pane", ...links});
+    paneBody.replaceChildren(iframe, values);
   }
 
-  async function openPane(rawSpec, {onProbe = defaultProbe, guard = null} = {}) {
+  async function openPane(rawSpec, links = {}) {
     const h = G.WaffleNavHost, K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);
     const cmd = G.WaffleProjectSession.command(h, {live: true});
@@ -560,7 +675,7 @@ globalThis.WaffleAgentArtifact = (() => {
       tearable: true,
       defaultSize: {w: 720, h: 560},
       minSize: {w: 340, h: 280},
-      args: {spec, onProbe, guard},
+      args: {spec, ...links},
       isCurrent: cmd.isCurrent,
       build(ctx) {
         const d = ctx.doc();
@@ -569,7 +684,7 @@ globalThis.WaffleAgentArtifact = (() => {
           K.button("Export HTML…", {variant: "quiet", size: "sm", doc: d, run: () => paneArtifact && downloadHtml(paneArtifact)})
         ]);
         paneBody = K.el("div", "agent-artifact-pane-body", null, d);
-        paintPane(ctx, {spec, onProbe, guard});
+        paintPane(ctx, {spec, ...links});
         return {content: paneBody};
       },
       onReuse(ctx, args) {
@@ -577,6 +692,7 @@ globalThis.WaffleAgentArtifact = (() => {
         return true;
       },
       onClose() {
+        links.point?.(null);
         paneHandle = null; paneBody = null; paneArtifact = null;
         pruneDisconnected();
       }
@@ -591,7 +707,7 @@ globalThis.WaffleAgentArtifact = (() => {
   return Object.freeze({
     CSP_POLICY, MAX_HTML_BYTES, INLINE_CAP_NARROW, INLINE_CAP_WIDE,
     normalizeSpec, extractFencedArtifacts, readThemeTokens, buildDocument,
-    validateProbeTarget, renderInline, openPane, closePane, pushThemeToAll,
+    validateProbeTarget, validateValues, renderInline, openPane, closePane, pushThemeToAll,
     _mountedCount: () => { pruneDisconnected(); return mounted.size; },
     _windowListenerCount: () => { pruneDisconnected(); return winListeners.size; }
   });

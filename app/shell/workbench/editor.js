@@ -47,7 +47,8 @@
     else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
     viewsLater();
   }
-  function navRender(d,info){let o=null;for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}return o;}
+  // What the renderers add to a frame. overlay: drawn in turn; over: drawn after all of those, so that no veil lies on it.
+  function navRender(d,info){let o=null,over=[];for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="over")over.push(r.over);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}if(over.length)o.overlay=[...o.overlay||[],...over];return o;}
   function assignSelection(ids,primary=null,keepHighlight=false){
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
     selectedIds=new Set(ids);selectionVersion++;selectedFrom=inputPanel;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;
@@ -125,7 +126,7 @@
         transientGeometry:same&&!!drag?.before,routing:false,width:routeWidth,netByWire,schematicHighlightIds,...navRender(d,{active:false,same}),editorPane:true};
     },
     beforePaneSwitch:()=>settle(),
-    rememberDocumentView,
+    rememberDocumentView,placeOf,
     getLivePaneState:()=>({refScale,hidden:new Set(hidden),layer,layerMode}),
     resetTools,
     adoptActivePane:p=>{activePane=p;view=p.view;canvas=p.canvas;current=p.docId;({refScale,hidden,layer,layerMode}=p.state);layerCache=null;},
@@ -1290,9 +1291,10 @@
     syncChecks();syncToolCursor();
     if(globalThis.WaffleViewConfig){if(pcb())WaffleViewConfig.refresh();else WaffleViewConfig.close();}
   }
+  function placeOf(v){return globalThis.WaffleSplitFollow?.placeOf(v)??v.camera();} // not where it only looks at something
   function rememberDocumentView(){
     if(openFit?.view===view&&openFit.doc===doc())return;
-    documentViews.set(current,{view:view.camera(),refScale,hidden,layer,layerMode});
+    documentViews.set(current,{view:placeOf(view),refScale,hidden,layer,layerMode});
   }
   function restoreDocumentView(fitMissing=true){
     const saved=documentViews.get(current);
@@ -3615,6 +3617,7 @@
       readOnly:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);return readOnly();},
       only2D,refused,boardTurn,drag:drag3D,
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
+      marked:()=>{const d=paneDoc();return d&&globalThis.WaffleAgentOverlay?.marked(d)||[];}, // the parts that the agent looks at
       // What a press on an object selects in 3D. The filter counts; the layers hidden in 2D do not.
       pick:id=>{if(p!==activePane&&panes.includes(p))activatePane(p);installPCBEdit();return picked(doc().items.find(i=>i.id===id),i=>!pcbEdit||pcbEdit.selectable(i));},
       select:ids=>{if(p!==activePane&&panes.includes(p))activatePane(p);const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();}};

@@ -1,4 +1,4 @@
-/* Placement only for the Ask AI, Query, Macros and Links surfaces (butter-intel-ui.js).
+/* Placement only for the Agent, Query, Macros and Links surfaces (butter-intel-ui.js).
    Every face comes from the UI library (app/shell/ui/components.css, app/shell/ui/controls.css). */
 .intel-panel {display:flex;flex-direction:column;min-block-size:0}
 .intel-panel[hidden] {display:none}
@@ -12,7 +12,7 @@
 .intel-panel > .intel-foot {flex:none;display:grid;gap:var(--s-6);padding:var(--s-8) var(--s-12);border-block-start:1px solid var(--line)}
 .intel-panel [hidden] {display:none}
 
-/* Ask AI */
+/* Agent */
 .intel-composer-input {min-block-size:calc(var(--field-height) * 1.75);resize:vertical}
 .intel-composer-row {display:flex;align-items:center;gap:var(--s-8)}
 .intel-composer-context {flex:1 1 auto;min-inline-size:0;color:var(--muted);font-size:var(--fs-11);

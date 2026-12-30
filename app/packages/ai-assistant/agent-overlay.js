@@ -1,14 +1,15 @@
 "use strict";
-// Spatial Bench Canvas Overlay for the Agent Workbench:
-//   1. Live Inspection Halo: corner brackets and a small tag on the component or the bounding box
-//      that an agent tool is inspecting, or a net's own copper lit, without moving the user's
-//      camera unless followAgent is explicitly enabled.
+// What the Agent view draws on the canvas:
+//   1. What the agent reads or the user chose: corner brackets on a part, a net's own copper or wires
+//      lit, and a small tag with its name. The camera follows only when followAgent is on.
 //   2. Ghost Proposals for pending WaffleProposal ops. What stays in its place keeps its drawing in
 //      sight: a thin ring on its outline (or on the copper that a track gains) and a tag with the
 //      two values, one for a run of equal changes. What moves, comes or goes is drawn as a ghost
 //      (dashed for before and removed), with a move arrow and its length. Toggling per-op
 //      checkboxes updates it live; applying, cancelling or leaving clears it cleanly.
-//   3. The object that is pointed at in the panel: the same ring, with no tag.
+//   3. The object that is pointed at in the panel: the same ring, with no tag. Where it is out of
+//      view, the views go to it and back again.
+// 1 and 3 are drawn in every open sheet, board and 3D view that shows the object (inDoc).
 // Everything takes the drawing's own inks (--canvas-*, on a schematic --sheet-*).
 // Pure geometry helpers (resolveTargetBounds, projectProposalGhosts, formatDelta) run headless.
 globalThis.WaffleAgentOverlay = (() => {
@@ -173,6 +174,7 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   // ------------------------------------------------------------------ canvas rendering
+  const repaint = () => host?.invalidate?.(); // the other pane too
   let host = null, offRenderer = null, offDoc = null, offDrop = null, offLeft = null;
   let halo = null, haloGuard = null;
   let preview = null, previewGuard = null, pointed = null;
@@ -611,25 +613,106 @@ globalThis.WaffleAgentOverlay = (() => {
   }
   const spotsOf = (sides, boxes) => sides.length ? sides.flatMap(sideSpots) : boxes.slice(0, 6).filter(b => b?.every?.(Number.isFinite)).flatMap(boxSpots);
 
-  function paintPointed(ctx, doc, defs, px, env, tokens) {
-    if (!pointed || pointed.docId && pointed.docId !== doc.id) return;
-    if (pointed.net) { if (canRing(ctx)) ring(ctx, netShape(doc, defs, pointed.net), doc, defs, env, px, tokens.mark, {line: tokens.hc ? 2.5 : 1.5}); return; }
-    const ids = new Set(pointed.itemIds), hits = ids.size ? doc.items.filter(i => ids.has(i.id)) : [], b = pointed.bounds;
+  // ------------------------------------------------------------------ one object, in every document that shows it
+  // A mark names an object of the design: {docId, itemIds, net, bounds}. A sheet and a board show each other's parts and nets,
+  // as cross-probing finds them. The nets of a sheet are those of the compiled project, which the design worker makes. Until
+  // that is here a net goes by its name.
+  const markOf = spec => ({docId: spec.docId ?? host?.doc?.()?.id ?? null, itemIds: Array.isArray(spec.itemIds) ? spec.itemIds.slice() : [], net: spec.net ?? null,
+    bounds: Array.isArray(spec.bounds) ? spec.bounds.slice(0, 4) : null, follow: false, hierarchy: null, asked: null, seen: new Map()});
+  function readNets(mark, revision) {
+    if (mark.asked === revision || typeof G.document === "undefined") return;
+    mark.asked = revision;
+    const L = G.WaffleLiveSchematic, h = host, ready = L?.peek(h)?.hierarchy;
+    if (ready) { mark.hierarchy = ready; return; } // else the nets as they were, until the new ones are here
+    (L ? Promise.resolve(L) : G.WaffleLazy.need("WaffleLiveSchematic")).then(api => api.request(h)).then(({hierarchy}) => {
+      if (h !== host || mark.asked !== revision || mark !== halo && mark !== pointed) return;
+      mark.hierarchy = hierarchy;
+      if (mark.follow) bring(mark);
+      repaint();
+    }, () => { /* silent: optional-cache, the net goes by its name */ });
+  }
+  /** What the document shows of a mark: {itemIds, nets, bounds}, or null. */
+  function inDoc(mark, doc) {
+    if (!mark || !doc) return null;
+    const own = !mark.docId || mark.docId === doc.id, sheet = doc.kind === "schematic";
+    if (own && !(mark.net && sheet)) return {itemIds: mark.net ? [] : mark.itemIds, nets: mark.net ? [mark.net] : [], bounds: mark.bounds};
+    const X = G.WaffleCrossProbe, project = host?.project?.(), from = own ? doc : project?.documents.find(d => d.id === mark.docId);
+    if (!X || !from || !sheet && doc.kind !== "pcb") return null;
+    const revision = host.revision?.();
+    if (mark.net) readNets(mark, revision);
+    const known = mark.seen.get(doc.id), {hierarchy} = mark, defs = host.defs();
+    if (known?.revision === revision && known.hierarchy === hierarchy) return known.shown;
+    let itemIds = [], nets = [];
+    if (mark.net) {
+      nets = X.netCandidates(project, defs, from, mark.net, undefined, hierarchy);
+      if (sheet) { itemIds = [...new Set([...X.netObjectsBatch(doc, defs, nets, {project, compiled: true, hierarchy, idsOnly: true}).values()].flatMap(row => row.ids))]; nets = []; }
+    } else if (from.kind !== doc.kind) itemIds = X.mirror(project, defs, from.id, partsOf(from, mark.itemIds), doc.id, null);
+    const shown = itemIds.length || nets.length ? {itemIds, nets, bounds: null} : null;
+    mark.seen.set(doc.id, {revision, hierarchy, shown});
+    return shown;
+  }
+  const partsOf = (doc, ids) => { const want = new Set(ids); return doc.items.filter(i => i.kind === "part" && want.has(i.id)).map(i => i.id); };
+  const boxOf = (shown, doc) => {
+    const defs = host.defs?.(), {itemIds, bounds} = shown;
+    return shown.nets.length ? shown.nets.reduce((box, net) => unionBox(box, resolveTargetBounds(doc, defs, {net})), null) : resolveTargetBounds(doc, defs, {itemIds, bounds});
+  };
+  /** The parts that are marked on a board, for its 3D view. */
+  function marked(doc) { return [halo, pointed].flatMap(mark => { const shown = inDoc(mark, doc); return shown?.itemIds.length ? partsOf(doc, shown.itemIds) : []; }); }
+  // The mark has the name of its object, and none where it stands for a place or for several.
+  function nameOf(mark) {
+    if (mark.net) return mark.net;
+    const doc = mark.itemIds.length === 1 && host?.project?.()?.documents.find(d => d.id === mark.docId);
+    return doc ? doc.items.find(i => i.id === mark.itemIds[0])?.ref || "" : "";
+  }
+
+  // ------------------------------------------------------------------ the views go to it
+  // As Follow goes (split-follow.js): what is well in view stays where it is, and nothing comes closer than it reads.
+  // Of a preview ({proposal, ops}) it is what those operations change.
+  function bring(mark, go = G.WaffleSplitFollow.glide) {
+    if (host.drag?.()) return;
+    for (const pane of host.panes().filter(p => !p.covered)) {
+      const doc = host.docById(pane.docId), shown = !mark.proposal && inDoc(mark, doc);
+      const box = mark.proposal ? projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops).bounds : shown && boxOf(shown, doc);
+      if (box) go(pane, box, {kind: doc.kind});
+    }
+  }
+  const REST = 300, LEAVE = 200;
+  let lookTimer = 0;
+  // A name that is passed over moves nothing; one that the user rests on brings its object into view. Once they have left
+  // the names, each view goes back to where they had it.
+  function look(mark) {
+    clearTimeout(lookTimer);
+    // (of a change, also what is too small to see it on)
+    lookTimer = setTimeout(mark ? () => bring(mark, (pane, box, how) => G.WaffleSplitFollow.visit(pane, box, {...how, near: !!mark.proposal})) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
+  }
+  /** The views stay where they are now. */
+  function stay() { clearTimeout(lookTimer); G.WaffleSplitFollow.stay(); }
+
+  const lineOf = tokens => tokens.hc ? 2.5 : 1.5;
+  /** A line round what is marked: along copper and wires, on the box of anything else. */
+  function paintShown(ctx, shown, doc, defs, px, env, tokens) {
+    for (const net of shown.nets) if (canRing(ctx)) ring(ctx, netShape(doc, defs, net), doc, defs, env, px, tokens.mark, {line: lineOf(tokens)});
+    const ids = new Set(shown.itemIds), hits = ids.size ? doc.items.filter(i => ids.has(i.id)) : [], b = shown.bounds;
     if (!hits.length && b) hits.push({kind: "box", x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, w: b[2] - b[0], h: b[3] - b[1]});
     markItems(ctx, hits.map(item => ({item})), doc, defs, env, px, tokens);
+    return hits;
+  }
+  function paintPointed(ctx, doc, defs, px, env, tokens) {
+    const shown = inDoc(pointed, doc);
+    if (shown) paintShown(ctx, shown, doc, defs, px, env, tokens);
   }
 
   function paintHalo(ctx, doc, defs, px, env, tokens) {
-    if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; return; }
-    if (!halo || (halo.docId && halo.docId !== doc.id)) return;
-    // A net is its copper or its wires, not the box round them.
-    const shape = halo.net && canRing(ctx) ? netShape(doc, defs, halo.net) : null;
-    if (shape && !isEmpty(shape)) {
-      ring(ctx, shape, doc, defs, env, px, tokens.mark, {line: tokens.hc ? 2.5 : 1.5});
-      placeTag(ctx, halo.net, spotsOf(longest(shape.sides, env), []), halo.label, px, env, tokens, doc, defs, []);
+    const shown = inDoc(halo, doc);
+    if (!shown) return;
+    if (halo.net || shown.itemIds.length > 1) {
+      const hits = paintShown(ctx, shown, doc, defs, px, env, tokens);
+      if (!halo.net) return;
+      const sides = shown.nets.length ? netShape(doc, defs, shown.nets[0]).sides : shapeOf(hits.filter(isRun).map(item => ({item}))).sides;
+      placeTag(ctx, halo.net, spotsOf(longest(sides, env), hits.map(item => itemBox(doc, defs, item))), nameOf(halo), px, env, tokens, doc, defs, []);
       return;
     }
-    const box = resolveTargetBounds(doc, defs, halo);
+    const box = boxOf(shown, doc);
     if (!box) return;
     const pad = 6 * px;
     const x0 = box[0] - pad, y0 = box[1] - pad, x1 = box[2] + pad, y1 = box[3] + pad;
@@ -648,7 +731,7 @@ globalThis.WaffleAgentOverlay = (() => {
     } finally {
       ctx.restore();
     }
-    if (halo.label) drawTag(ctx, x0, y0, halo.label, px, env, tokens);
+    drawTag(ctx, x0, y0, nameOf(halo), px, env, tokens);
   }
 
   // One entry per object, with how much of its shape a change leaves alone: its place (a value, a name), its line (only
@@ -736,8 +819,7 @@ globalThis.WaffleAgentOverlay = (() => {
     if (!doc) return false;
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; }
     if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); }
-    if (pointed && (!pointed.docId || pointed.docId === doc.id)) return true;
-    if (halo && (!halo.docId || halo.docId === doc.id)) return true;
+    if (inDoc(pointed, doc) || inDoc(halo, doc)) return true;
     if (preview?.proposal?.ops?.some(op => op.target === "item" && op.document === doc.id)) return true;
     return false;
   }
@@ -751,17 +833,15 @@ globalThis.WaffleAgentOverlay = (() => {
 
   function captureGuard() {
     if (!host || typeof G.document === "undefined") return null;
-    return G.WaffleProjectSession.capture(host, {document: true});
+    return G.WaffleProjectSession.capture(host);
   }
 
   function attach(h) {
     if (!h || host === h) return;
     detach();
     host = h;
-    if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {overlay: (ctx, env) => paint(ctx, env, doc)} : null);
+    if (h.addRenderer) offRenderer = h.addRenderer(doc => hasWork(doc) ? {over: (ctx, env) => paint(ctx, env, doc)} : null);
     offDoc = h.on?.("document", () => {
-      pointed = null;
-      if (halo) clearInspectionHalo();
       if (preview && !previewTargetsDoc(h.doc?.())) removePreviewBar();
       else if (preview?.bar) mountPreviewBar();
     });
@@ -774,44 +854,37 @@ globalThis.WaffleAgentOverlay = (() => {
     offDoc?.(); offDoc = null;
     offDrop?.(); offDrop = null;
     offLeft?.(); offLeft = null;
-    halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null;
+    halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null; stay();
     preview = null; previewGuard = null;
     removePreviewBar();
     host = null;
   }
 
+  /** Marks an object ({docId, itemIds, net, bounds}) until the next one. followAgent: the views go to it. */
   function setInspectionHalo(spec) {
     if (!spec) { clearInspectionHalo(); return null; }
-    halo = {
-      docId: spec.docId ?? host?.doc?.()?.id ?? null,
-      itemIds: Array.isArray(spec.itemIds) ? spec.itemIds.slice() : [],
-      net: spec.net ?? null,
-      bounds: Array.isArray(spec.bounds) ? spec.bounds.slice(0, 4) : null,
-      label: typeof spec.label === "string" ? spec.label : "Agent · inspecting",
-      followAgent: spec.followAgent === true
-    };
+    halo = markOf(spec);
+    halo.follow = spec.followAgent === true;
     haloGuard = captureGuard();
     armWhenLeft();
-    if (halo.followAgent && host && !host.drag?.() && (!halo.docId || halo.docId === host.doc?.()?.id)) {
-      const doc = host.doc?.();
-      const box = resolveTargetBounds(doc, host.defs?.(), halo);
-      if (box) host.zoomTo?.(box);
-    }
-    host?.redraw?.();
+    if (halo.follow) { stay(); bring(halo); }
+    repaint();
     return halo;
   }
 
   function clearInspectionHalo() {
     if (!halo) return;
     halo = null; haloGuard = null;
-    host?.redraw?.();
+    repaint();
   }
 
-  /** The object that is pointed at in the panel ({docId, itemIds, net, bounds}), or null: a ring and nothing else. */
-  function point(spec) {
+  /** The object that is pointed at in the panel ({docId, itemIds, net, bounds}), or null: a ring, for as long as it is.
+   *  go: the user went to its name, so the views go to it. */
+  function point(spec, go = false) {
     if (!spec && !pointed) return;
-    pointed = spec ? {docId: spec.docId ?? null, itemIds: spec.itemIds || [], net: spec.net ?? null, bounds: spec.bounds ?? null} : null;
-    host?.redraw?.();
+    pointed = spec ? markOf(spec) : null;
+    look(go ? pointed : null);
+    repaint();
   }
 
   function setProposalPreview(proposal, enabledOpIds, {focused = null, tone = "accent", bar = null, tags = null} = {}) {
@@ -829,31 +902,40 @@ globalThis.WaffleAgentOverlay = (() => {
     previewGuard = captureGuard();
     armWhenLeft();
     mountPreviewBar();
-    host?.redraw?.();
+    repaint();
     return preview;
   }
 
-  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of another proposal. */
-  function focusProposal(proposal, focused) {
+  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of
+   *  another proposal. go: the user went to them, so the views go to what they change. */
+  function focusProposal(proposal, focused, go = false) {
     if (preview?.proposal !== proposal) return false;
     preview.focused = focused;
-    host?.redraw?.();
+    look(go && focused ? {proposal, ops: focused} : null);
+    repaint();
     return true;
+  }
+  /** The views go to what the preview changes. near: the user asked for it, so also closer than it needs to be seen at all. */
+  function goToProposal(near = false) {
+    if (!preview) return;
+    stay();
+    bring({proposal: preview.proposal, ops: preview.enabledOpIds}, (pane, box, how) => G.WaffleSplitFollow.glide(pane, box, {...how, near}));
   }
 
   function clearProposalPreview() {
     removePreviewBar();
     if (!preview) return;
     preview = null; previewGuard = null;
-    host?.redraw?.();
+    repaint();
   }
 
   function clearAll() {
     removePreviewBar();
     const dirty = !!(halo || preview || pointed);
     halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null;
+    clearTimeout(lookTimer); G.WaffleSplitFollow.visitBack();
     preview = null; previewGuard = null;
-    if (dirty) host?.redraw?.();
+    if (dirty) repaint();
   }
 
   function state() {
@@ -864,8 +946,8 @@ globalThis.WaffleAgentOverlay = (() => {
 
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   return Object.freeze({
-    attach, detach, setInspectionHalo, clearInspectionHalo, point,
-    setProposalPreview, focusProposal, clearProposalPreview, clearAll, state,
+    attach, detach, setInspectionHalo, clearInspectionHalo, point, stay, marked,
+    setProposalPreview, focusProposal, goToProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });
 })();

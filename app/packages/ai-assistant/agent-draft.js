@@ -11,7 +11,7 @@
 //     project   the draft as a design, for what the page itself runs on it: the open one where there is no step. To read only
 //     stop      ends the call that runs and those that wait. The draft stays as it was before them
 //   check(ops, {signal}) -> {introduced: {total, items: [finding]}, resolved, complete}   the problems that these operations bring to the
-//               open design as it is now, or a refusal. A finding: {title, detail, document_id, at, objects: [{id, name}]}
+//               open design as it is now, counted as the app's own list counts them, or a refusal. A finding: {type, title, document_id, at, objects: [{id, name}]}
 //   rest()      ends the worker. It stays for a while after its last use, for the next question or choice of steps
 globalThis.WaffleAgentDraft = (() => {
   const G = globalThis, T = G.WaffleAgentTools, WORK = "agent.draft", CHANGED = "The design changed while the draft was sent.", KEEP = 60000; // ms
@@ -81,7 +81,7 @@ globalThis.WaffleAgentDraft = (() => {
     return Object.freeze({run, steps: () => steps, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
   }
   const check = async (ops, {signal = new AbortController().signal} = {}) => {
-    const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, steps: []}));
+    const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, hints: G.WafflePref.get("insights.enabled", true) !== false, steps: []}));
     return value.answer || value;
   };
   return Object.freeze({open, check, rest});

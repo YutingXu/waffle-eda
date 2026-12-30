@@ -2601,7 +2601,7 @@ globalThis.WaffleHeadless = (() => {
   }
   // The agent's draft (agent-draft-tools.js) keeps this session: base is its copy of the open design, work what it has
   // changed. own: view, how its reads see the boards (reading), and tell, which hears how far a long route is.
-  const draft = {design, asSaved, base: () => S.base, again() { S.views.delete(S.base); S.baseCache.clear(); },   // again: the base is viewed anew
+  const draft = {design, asSaved, reading, drcOf, base: () => S.base, again() { S.views.delete(S.base); S.baseCache.clear(); },   // again: the base is viewed anew
     edit(change) { const out = dispatch(() => { change(mutable()); touched(); return {}; }, {}); left = {version: S.version}; return out; },
     hold(base, work, own) {
       if (S.base !== base) S.baseCache.clear();

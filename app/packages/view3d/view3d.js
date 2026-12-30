@@ -609,7 +609,9 @@ void main(){
     const s = String(hex || "").trim(), m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
     if (m) { const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1]; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
     const r = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
-    return r ? [r[1] / 255, r[2] / 255, r[3] / 255] : fallback;
+    if (r) return [r[1] / 255, r[2] / 255, r[3] / 255];
+    const mixed = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/.exec(s); // what color-mix() computes to
+    return mixed ? [+mixed[1], +mixed[2], +mixed[3]] : fallback;
   }
   // Copper seen through the solder mask: a lighter shade of the mask, as it reflects more than laminate does (a white
   // mask hides it). Bare copper is left only where the mask opens (kind "opening").
@@ -1111,7 +1113,7 @@ void main(){
     let scene = null, built = {doc: null, revision: null, project: null, mesh: null, layers: null}, cam = null, anim = null;
     let rafId = 0, dirty = true, colorsDirty = true, sceneDirty = false;
     let renderedSize = null, renderedDpr, queuedDraw = null, openingReady = false;
-    let hover = null, selected = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
+    let hover = null, selected = new Set(), marked = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
     let lastStats = {draws: 0, ms: 0}, buildMs = 0, rebuildTimer = 0, journalTimer = 0, journalIdle = 0;
     let rendererPending = false, contextLost = false, bodyJob = null, preparing = null;
     let releaseOpening, releaseInput, inputTimer = 0;
@@ -1688,7 +1690,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), markC = rgb(cssVar("--agent-mark"), selC), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -1698,6 +1700,7 @@ void main(){
           let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
+          else if (x.id && marked.has(x.id)) c = c.map((v, i) => v * 0.1 + markC[i] * 0.9); // pale: on a black body it would pass for a grey part
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
         }
@@ -1839,9 +1842,9 @@ void main(){
 
     // ---- selection
     function syncSelection() {
-      const ids = ctx.selection?.() || [], sig = ids.join("\u0001");
+      const ids = ctx.selection?.() || [], marks = ctx.marked?.() || [], sig = [ids.join("\u0001"), ...marks].join("\u0002");
       if (sig === selSig) return false;
-      selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
+      selSig = sig; selected = new Set(ids); marked = new Set(marks); colorsDirty = true; invalidate(); return true;
     }
     // What is selected now: the editor may have changed it since the last frame.
     function selection() { syncSelection(); return selected; }

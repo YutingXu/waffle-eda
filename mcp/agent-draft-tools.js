@@ -7,7 +7,7 @@
 //     project()  the copy of the open design. stamp: the state of the draft that the page asks about. A worker that does
 //                not hold it says missing, and is given the steps. steps: what the draft is now, called next from then on
 //     shapes     the check measures 3D bodies: the page sends the STEP files too, and says so with shaped
-//   work({tool: "check_changes", ops}, project) -> {answer: {introduced, resolved, complete}}   what these operations bring to the open design
+//   work({tool: "check_changes", ops, hints}, project) -> {answer: {introduced, resolved, complete}}   what these operations bring to the open design
 //   What a tool refuses is thrown with `refused` set, reason and help as Waffle.refuse has them, and changes nothing. Any
 //   other error is a fault.
 // A step is {id, title, tool, needs: [step IDs], ops: [WaffleProposal operations]}. The operations of all steps, in order,
@@ -15,7 +15,7 @@
 // and in the page once the steps are applied.
 globalThis.WaffleDraftTools = (() => {
   const A = globalThis.Waffle, P = globalThis.WaffleProposal, H = globalThis.WaffleHeadless, D = H.draft;
-  const MAX_OPS = 5000, ROWS = 20, EACH = 5, CHECKED = 10000;   // operations of a draft, findings of a check and of each type in turn, objects of a document that each step checks
+  const MAX_OPS = 5000, ROWS = 20, SHOWN = 100, EACH = 5, CHECKED = 10000;   // operations of a draft, findings of a check, for the user and of each type in turn, objects of a document that each step checks
   const LISTED = [40, 15, 5], LONG = 16000, ALL = 1e9;   // rows of the lists of an answer: the first number that keeps it under so many characters
   const refuse = message => { throw Object.assign(Error(message), {refused: true}); };
   const defsOf = p => new Map(p.library.map(d => [d.id, d])), up = s => String(s ?? "").trim().toUpperCase();
@@ -330,13 +330,19 @@ globalThis.WaffleDraftTools = (() => {
     });
     return {total: result.count, rows, ...(result.cursor && {cursor: result.cursor}), ...(result.summaries?.length && {summaries: result.summaries}), ...(unknown.length && {notes: unknown})};
   }
-  // Findings with the names of their objects, and the ID of those that a name does not tell apart (whole: of all). An
+  // Findings with the names of their objects, and the ID of those that a name does not tell apart. An
   // object that the draft took away is named from the open design.
-  function named(p, rows, whole = false) {
+  function named(p, rows) {
     const asked = new Set(rows.flatMap(row => [row.id, row.other_id])), docs = new Map(p.documents.map(d => [d.id, docOf(d)]));
     const items = new Map([D.base(), p].flatMap(q => q.documents.flatMap(d => d.items.filter(i => asked.has(i.id)).map(i => [i.id, i]))));
-    return rows.map(({id, other_id, rule_id, limit, document_id, ...row}) => ({...row, ...(document_id && {document_id: whole ? document_id : docs.get(document_id) ?? document_id}),
-      objects: [...new Set([id, other_id])].filter(Boolean).map(x => { const i = items.get(x); return {...(!(i?.kind === "part" && i.ref) || whole ? {id: x} : {}), ...(i && {name: nameOf(i)})}; })}));
+    return rows.map(({id, other_id, rule_id, limit, document_id, ...row}) => ({...row, ...(document_id && {document_id: docs.get(document_id) ?? document_id}),
+      objects: [...new Set([id, other_id])].filter(Boolean).map(x => { const i = items.get(x); return {...(!(i?.kind === "part" && i.ref) && {id: x}), ...(i && {name: nameOf(i)})}; })}));
+  }
+  // The rows of x that y does not have, each counted as often as it is there.
+  function minus(x, y, key) {
+    const left = new Map();
+    for (const v of y) left.set(key(v), (left.get(key(v)) || 0) + 1);
+    return x.filter(v => { const n = left.get(key(v)) || 0; if (n) left.set(key(v), n - 1); return !n; });
   }
   const NONE = {total: 0, items: []};
   /** Findings in the one order of every page: the worst type first, one of each type, then a few more of each in turn. rank(type): lower is worse. */
@@ -348,16 +354,16 @@ globalThis.WaffleDraftTools = (() => {
   // Copper that joins two nets, and pads that nothing joins, are what a board fails by. Then the order of the rules.
   const WORST = ["short", "unrouted"], drcRank = type => { const at = WORST.indexOf(type), of = WaffleRules.ORDER.indexOf(type); return at >= 0 ? at : of < 0 ? 1000 : 10 + of; };
   /** The design rule check, with the open track ends that the editor shows beside it. */
-  function runDrc({whole, mine_only, limit = ROWS, offset = 0, ...a}) {
-    const r = call("drc", {limit: ALL, antennae: !a.rules, ...a}), p = seen(), told = ({total, items}) => ({total, items: named(p, items.slice(0, limit), whole)});
+  function runDrc({mine_only, limit = ROWS, offset = 0, ...a}) {
+    const r = call("drc", {limit: ALL, antennae: !a.rules, ...a}), p = seen(), told = ({total, items}) => ({total, items: named(p, items.slice(0, limit))});
     const {rows, by_type} = inTurn(r.items.filter(v => !v.waived), drcRank), next = offset + limit;
-    return {document_id: whole ? r.document_id : docOf(p.documents.find(d => d.id === r.document_id)), passed: r.passed, introduced: told(r.introduced || NONE), resolved: told(r.resolved || NONE),
-      open: {total: rows.length, ...(rows.length && {by_type}), ...(!mine_only && {items: named(p, rows.slice(offset, next), whole)})}, ...(!mine_only && next < rows.length && {next_offset: next}), ...pick(r, "comparison"),
+    return {document_id: docOf(p.documents.find(d => d.id === r.document_id)), passed: r.passed, introduced: told(r.introduced || NONE), resolved: told(r.resolved || NONE),
+      open: {total: rows.length, ...(rows.length && {by_type}), ...(!mine_only && {items: named(p, rows.slice(offset, next))})}, ...(!mine_only && next < rows.length && {next_offset: next}), ...pick(r, "comparison"),
       // What the check cannot judge, and whether that is as it was: then the comparison with the open design holds.
       ...(r.complete === false && {not_checked: more([...(r.diagnostics || []), ...(r.unassessed || [])].map(text), ROWS)}), ...((r.comparison || r.more_unassessed) && {compared: false})};
   }
   const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  function runErc({whole, mine_only, ...a}) {
+  function runErc({mine_only, ...a}) {
     const sheet = a.document_id ?? null, classes = a.classes || CLASSES.slice(0, 3), known = WaffleERC.CHECKS.map(c => c.id), none = (a.checks || []).filter(c => !known.includes(c));
     if (none.length) refuse("run_erc has no check " + none.join(", ") + ". Its checks are " + known.join(", ") + ".");
     const rows = p => {
@@ -367,15 +373,11 @@ globalThis.WaffleDraftTools = (() => {
         .map(m => ({type: m.check, severity: m.class, title: m.text, document_id: m.documentId ?? null, id: m.objectId, ...(m.point && {at: point(m.point)})}))};
     };
     const now = rows(seen()), was = rows(D.base());
-    const minus = (x, y) => {
-      const key = v => [v.type, v.title, v.document_id, v.id].join("\0"), left = new Map();
-      for (const v of y) left.set(key(v), (left.get(key(v)) || 0) + 1);
-      return x.filter(v => { const n = left.get(key(v)) || 0; if (n) left.set(key(v), n - 1); return !n; });
-    };
-    const listed = rows => ({total: rows.length, items: named(seen(), rows.slice(0, a.limit ?? ROWS), whole)}), worst = new Map();
+    const added = (x, y) => minus(x, y, v => [v.type, v.title, v.document_id, v.id].join("\0"));
+    const told = rows => ({total: rows.length, items: named(seen(), rows.slice(0, a.limit ?? ROWS))}), worst = new Map();
     for (const {type, severity} of now.list) worst.set(type, Math.min(worst.get(type) ?? 9, CLASSES.indexOf(severity)));
     const {rows: open, by_type} = inTurn(now.list, type => worst.get(type));
-    return {passed: now.passed, introduced: listed(minus(now.list, was.list)), resolved: listed(minus(was.list, now.list)), open: {total: open.length, ...(open.length && {by_type}), ...(!mine_only && {items: listed(open).items})},
+    return {passed: now.passed, introduced: told(added(now.list, was.list)), resolved: told(added(was.list, now.list)), open: {total: open.length, ...(open.length && {by_type}), ...(!mine_only && {items: told(open).items})},
       ...(!now.complete && {complete: false, ...(was.complete && {compared: false})})};
   }
   function showPicture(a) {
@@ -626,17 +628,27 @@ globalThis.WaffleDraftTools = (() => {
     } catch (error) { D.hold(base, was === base ? null : was); throw error; }
   }
 
-  // What some operations bring to the open design, by the checks of the documents that they touch.
-  function checkChanges(base, ops) {
+  // The problems of design p that the app lists (WaffleChecks): of the project, its sheets and these boards, waived ones left out.
+  function listed(p, boards, hints) {
+    const docs = p.documents.filter(d => d.kind === "schematic" || boards.has(d.id));
+    const r = WaffleFindings.run(p, {domains: ["schematic", "layout"], documents: docs, whole: true, hints}, {drcOf: (doc, options) => D.drcOf(doc, {...options, antennae: true}, p)});
+    return {open: WaffleWaivers.match(p, WaffleFindings.merge(r.list)).active, gaps: r.diagnostics.map(text)};
+  }
+  // What some operations bring to the open design, by every check of the app. A board that they do not touch stays as it is.
+  function checkChanges(base, ops, hints) {
     begin(base); lay([{ops}], true);
-    const p = seen(), touched = new Set(P.footprint({version: 2, ops}).documents), docs = p.documents.filter(d => touched.has(d.id));
-    const found = docs.filter(d => d.kind === "pcb").map(d => runDrc({document_id: d.id, whole: true}));
-    if (docs.some(d => d.kind === "schematic")) found.push(runErc({whole: true}));
-    return {introduced: {total: found.reduce((n, r) => n + r.introduced.total, 0), items: found.flatMap(r => r.introduced.items.map(v => ({document_id: r.document_id, ...v})))},
-      resolved: found.reduce((n, r) => n + r.resolved.total, 0), complete: found.every(r => r.compared !== false)};
+    const p = D.reading(seen()), touched = new Set(P.footprint({version: 2, ops}).documents), boards = new Set(p.documents.filter(d => d.kind === "pcb" && touched.has(d.id)).map(d => d.id));
+    for (const id of boards) call("drc", {document_id: id, antennae: true, limit: 1});   // (it asks for the 3D models that the rules want)
+    const now = listed(p, boards, hints), was = listed(D.reading(base), boards, hints), added = minus(now.open, was.open, v => v.key);
+    const items = new Map([base, p].flatMap(q => q.documents.flatMap(d => d.items.map(i => [i.id, i])))), on = v => x => (x.doc ?? v.doc) === v.doc;
+    return {introduced: {total: added.length, items: added.slice(0, SHOWN).map(v => ({type: v.check, title: v.text, document_id: v.doc, at: v.at.find(on(v))?.point ?? null,
+        objects: v.objects.filter(on(v)).map(({id}) => ({id, ...(items.has(id) && {name: nameOf(items.get(id))})}))}))},
+      resolved: minus(was.open, now.open, v => v.key).length,
+      // What was not checked before either is no news. The connections between the boards of a product are checked in its own view.
+      complete: !minus(now.gaps, was.gaps, text => text).length && !WaffleChecks.hasAssemblyRows(p)};
   }
 
-  async function work({stamp, next, serial = 0, steps, ops, shaped: models = false, tool, args = {}, engine}, project, progress) {
+  async function work({stamp, next, serial = 0, steps, ops, hints, shaped: models = false, tool, args = {}, engine}, project, progress) {
     const fresh = held !== stamp;
     if (fresh && !steps) return {missing: true};
     if (fresh) { list = steps; held = null; }
@@ -645,7 +657,7 @@ globalThis.WaffleDraftTools = (() => {
     shaped = models; hear = progress; followed = [];
     const answer = said => { held = list === sent ? stamp : next; return {answer: said, ...(list !== sent && {steps: list})}; };
     try {
-      if (tool === "check_changes") return {answer: checkChanges(project(), ops)};
+      if (tool === "check_changes") return {answer: checkChanges(project(), ops, hints)};
       if (tool === "compare_draft") return {answer: {...readable(compare(list, project())), untrusted_design_text: true}};
       if (tool === "undo_step") {
         const {first, gone, left} = undo(list, args), out = answer({step: brief(first), undone: gone.map(({id, title}) => ({id, title}))});

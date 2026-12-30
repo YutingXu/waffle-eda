@@ -38,7 +38,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   for (const g of document.querySelectorAll("dialog[open]")) try { g.close(); } catch { /* closed */ }
   WafflePower.setMode(efficiency);
   try { WafflePrefs?.set?.("display.renderer", gpu ? "gpu" : "2d"); } catch { /* no preference */ }
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H);
+  globalThis.WaffleProblemMarks?.setVisible(false);
   // Overlay animations (marker fades, undo pulses) run on the clock, which the reference paint a moment
   // later would not match: animations off, so every picture is a function of the state alone.
   document.documentElement.setAttribute("data-motion", "off");

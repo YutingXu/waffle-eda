@@ -32,10 +32,10 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `add-pcb` | Project › Add PCB layout… | Add PCB layout… | — | project | — | — |
 | `add-schematic` | Project › Add schematic sheet… | Add schematic sheet… | — | project | — | — |
 | `add-stiffener` | — / Design › Board planning › Add stiffener | — / Add stiffener | — | — | — | — |
-| `agent-mode-toggle` | — | Toggle EDA / agent view | — | — | — | — |
+| `agent-mode-toggle` | — | Agent layout | — | — | — | — |
 | `agent-new-thread` | — | New agent thread | — | — | — | — |
 | `agent-snip-region` | — | Snip canvas region for agent | — | — | — | — |
-| `agent-toggle` | Window › Panels › Agent | Agent workbench | ⌘I | part, track, via, pour, frame, wire, region, object, marker, pad | yes | — |
+| `agent-toggle` | Window › Panels › Agent | Agent | ⌘I | part, track, via, pour, frame, wire, region, object, marker, pad | yes | — |
 | `align-bottom` | Edit › Align › Align bottom | Align bottom | ⇧⌘B | — | — | — |
 | `align-dialog` | Edit › Align › Align objects… | Align objects… | E, G, A | — | — | — |
 | `align-grid` | Edit › Align › Align to grid | Align to grid | ⇧⌘D | — | — | — |
@@ -175,7 +175,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `drc-explain` | — | — | — | marker | — | — |
 | `drc-fix` | — | — | — | marker | — | — |
 | `drc-ignore` | — | — | — | marker | — | — |
-| `drc-markers` | — / View › Overlays › DRC markers | — / Overlays: DRC markers | — | marker / marker, canvas | — | — |
+| `drc-markers` | — / View › Overlays › Problem markers | — / Overlays: Problem markers | — | marker, canvas | — | — |
 | `drc-next` | — / Tools › Rule checks › Next violation | — / Next violation | F8 | — | — | — |
 | `drc-online` | — / Tools › Rule checks › Online DRC | — / Online DRC | — | — | — | — |
 | `drc-prev` | — / Tools › Rule checks › Previous violation | — / Previous violation | ⇧F8 | — | — | — |

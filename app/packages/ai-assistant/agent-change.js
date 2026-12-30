@@ -10,25 +10,23 @@ globalThis.WaffleAgentChange = (() => {
 
   /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads,
    *  for one suggestion after another, the newest first.
-   *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, {nothing} where nothing
-   *  is ticked, or null until it is checked. */
-  function problemsOf({turns, isOpen, point}) {
+   *  turn.problems: {introduced, resolved, complete}, {why} where it could not look, {nothing} where nothing is ticked, or
+   *  null until it is checked. */
+  function problemsOf({turns, isOpen, keepEnd}) {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
     let looking = null, soon = 0; // looking: {turn, stop}
-    function tell(turn, problems) { turn.problems = problems; lines.get(turn)?.(problems); }
-    function stop() {
-      const was = looking;
-      looking = null; was?.stop.abort();
-      if (was?.turn.problems?.busy) tell(was.turn, null);
-    }
+    function tell(turn, problems) { turn.problems = problems; keepEnd(() => lines.get(turn)?.(problems)); }
+    function stop() { looking?.stop.abort(); looking = null; }
+    /** What is known without a look: with no tick there is nothing to look for. */
+    const unlooked = turn => turn.enabledOps?.size === 0 ? {nothing: true} : null;
     async function check(turn) {
       stop();
       const run = looking = {turn, stop: new AbortController()}, project = host()?.project(), waits = project && turn.proposal === "pending" && turn.result?.proposal;
       const {proposal, select} = waits ? Steps.picked(turn, project) : {}, ops = select ? select.map(n => proposal.ops[n]) : proposal?.ops;
       let found = {nothing: true};
       if (ops?.length) {
-        tell(turn, {busy: true});
+        tell(turn, null);
         try { const answer = await (await G.WaffleLazy.need("WaffleAgentDraft")).check(ops, {signal: run.stop.signal}); found = answer.refused ? notice(answer.reason) : answer; }
         catch (error) { found = notice(error.message); }
       }
@@ -46,22 +44,12 @@ globalThis.WaffleAgentChange = (() => {
     }
     /** What was found holds no longer: for turn, whose ticks changed, or for every suggestion, after an edit. */
     function checkSoon(turn) {
-      const old = turn ? [turn] : turns.filter(t => t.problems);
+      const old = turn ? [turn] : turns.filter(t => t.problems || t === looking?.turn);
       if (old.includes(looking?.turn)) stop();
-      for (const t of old) tell(t, null);
+      for (const t of old) tell(t, unlooked(t));
       clearTimeout(soon); soon = 0; next(); // once the ticks or the design stand still
     }
-    /** The place of a problem on its document, with what is there already selected: the rest is still a suggestion. */
-    async function show({document_id, objects, at}) {
-      const h = host(), current = G.WaffleProjectSession.capture(h, {object: false}), doc = h.project().documents.find(d => d.id === document_id), ids = new Set(objects.map(o => o.id));
-      point(null);
-      if (!doc) return;
-      if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-      if (!current() || h.currentId() !== doc.id) return;
-      h.select(doc.items.filter(i => ids.has(i.id)).map(i => i.id));
-      if (at) { const m = doc.kind === "pcb" ? 3 : 10; h.zoomTo([at[0] - m, at[1] - m, at[0] + m, at[1] + m]); }
-    }
-    return {check, checkSoon, show, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) next(); }};
+    return {check, checkSoon, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) next(); }};
   }
 
   /** What applying a turn's change needs, or null where the design moved on meanwhile. */
@@ -79,9 +67,9 @@ globalThis.WaffleAgentChange = (() => {
   }
 
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
-   *   mine:() => boolean, point:(target:any) => void, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
+   *   keepEnd:(grow:() => void) => void, mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
-    const {turns, render, focusIn} = page, {check, checkSoon, show, draw} = problemsOf(page);
+    const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 
     /** The canvas shows the newest change that waits, while the conversation is open. focused: the operations that stand
      *  out; told: View.describe() of it, where the caller has it. */
@@ -108,9 +96,10 @@ globalThis.WaffleAgentChange = (() => {
     async function arrived(turn, unasked) {
       const moved = refit([turn]); // then what is left is for the user to see first
       if (turn.proposal !== "pending") return;
+      if (page.follows()) Overlay.goToProposal();
       if (moved || !unasked()) { void check(turn); return; }
       turn.applying = true; render(); // what is asked next waits for it
-      do await check(turn); while (turn.proposal === "pending" && (!turn.problems || turn.problems.busy) && unasked()); // again where an edit came between
+      do await check(turn); while (turn.proposal === "pending" && !turn.problems && unasked()); // again where an edit came between
       turn.applying = false;
       if (turn.problems?.introduced?.total === 0 && turn.problems.complete && unasked()) await apply(turn); else { page.save(); render(); }
     }
@@ -127,11 +116,15 @@ globalThis.WaffleAgentChange = (() => {
     }
 
     // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
-    function togglePreview(turn) {
-      if (page.covered()) { turn.ghostHidden = false; preview(); host()?.act?.(page.drawer().id === "navigator" ? "toggle-left" : "toggle-right"); return; }
-      turn.ghostHidden = !turn.ghostHidden;
-      render();
-      focusIn(".agent-change-preview");
+    async function togglePreview(turn) {
+      const h = host(), covered = page.covered();
+      turn.ghostHidden = !covered && !turn.ghostHidden;
+      if (covered) { preview(); h?.act?.(page.drawer().id === "navigator" ? "toggle-left" : "toggle-right"); }
+      else { render(); focusIn(".agent-change-preview"); }
+      if (turn.ghostHidden) return;
+      const places = turn.result.proposal.ops.filter(op => op.target === "item").map(op => op.document);
+      if (places.length && !h.panes().some(pane => !pane.covered && places.includes(pane.docId))) await h.selectDocument(places[0]);
+      Overlay.goToProposal(true);
     }
 
     async function commit({h, AI, ctx}, turn, {proposal, select}) {
@@ -197,7 +190,7 @@ globalThis.WaffleAgentChange = (() => {
       if (turn.proposal !== "pending" || !turn.enabledOps.size) return;
       const chosen = Steps.picked(turn, prep.project), {proposal, select, steps, sorted} = chosen, all = proposal.ops.length;
       const outcome = await U.review({title: "Review suggested change", warning,
-        source: "From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
+        source: "From " + turn.providerLabel + (steps ? "" : " · " + h.doc().name),
         rows: () => sorted(prep.AI.inspect(proposal, prep.project, {select})), steps, applyLabel: steps && "Apply " + (steps.length === 1 ? "change" : steps.length + " changes"),
         note: !steps && select ? "Chosen: " + select.length + " of " + View.plural(all, "suggested change") + ". The others are left out."
           : all > 1 && Steps.whole(proposal) ? "Connected wires move with the component, so the changes apply together." : undefined,
@@ -213,8 +206,11 @@ globalThis.WaffleAgentChange = (() => {
 
     // What the drawn change can do.
     const acts = {
-      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, show,
-      focus: (turn, ops) => { if (turn.proposal === "pending" && !Overlay.focusProposal(turn.result.proposal, ops)) preview(turn, ops); },
+      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, go: page.go,
+      focus: (turn, ops, went) => {
+        const {proposal} = turn.result;
+        if (turn.proposal === "pending" && !Overlay.focusProposal(proposal, ops, went)) { preview(turn, ops); Overlay.focusProposal(proposal, ops, went); }
+      },
       ticked: (turn, ...about) => { preview(turn, ...about); checkSoon(turn); },
       problems: draw,
       undone: (turn, pressed) => { turn.proposal = "undone"; page.save(); render(); if (pressed) focusIn(".agent-change summary"); }

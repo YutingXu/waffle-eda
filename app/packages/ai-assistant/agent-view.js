@@ -7,7 +7,7 @@ globalThis.WaffleAgentView = (() => {
   const t = G.WaffleI18n.define({
     "agentView.checking": "Looking for new problems…", "agentView.unchecked": "Not checked for new problems.", "agentView.partly": "Not everything could be checked.",
     "agentView.newProblems": "{count, plural, =0 {No new problems} one {# new problem} other {# new problems}}", "agentView.solved": "{count} solved",
-    "agentView.and": "and", "agentView.more": "and more"
+    "agentView.and": "and", "agentView.more": "and {count} more", "agentView.by": "by {distance}", "agentView.missing": "{name} is not in this project.", "agentView.object": "This object"
   });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const capital = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -18,25 +18,83 @@ globalThis.WaffleAgentView = (() => {
   }
 
   // ------------------------------------------------------------------ the names of the design
-  // Parts by designator and nets by name, the open document first. A name that is also a word stays text.
+  // Parts by designator and nets by name. Where a name leads is found when it is used (locate). A name that is also a word stays text.
   const WORD = /[+~]?\w[\w+\-.]*[\w+]/g, COMMON = new Set(["IN", "OUT", "ON", "OFF", "TOP", "NO", "NC", "OK", "IC", "PCB", "AC", "DC", "OR", "AND", "THE", "MCP", "AI", "BOM"]);
   let known = null;
   function names(h) {
     const project = h?.project?.(), open = h?.doc?.(), revision = h?.revision?.();
     if (known && known.project === project && known.open === open && known.revision === revision) return known.map;
     const map = new Map();
-    const add = (name, target) => { if (typeof name === "string" && name.length > 1 && /[A-Z0-9_]/.test(name) && !/^[\d.]+$|^[A-Z][a-z]+$/.test(name) && !COMMON.has(name) && !map.has(name)) map.set(name, {name, ...target}); };
-    for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) for (const i of d.items || []) {
-      if (i.kind === "part") add(i.ref, {documentId: d.id, id: i.id});
-      add(i.net, {documentId: d.id, net: i.net});
+    const add = (name, kind) => { if (typeof name === "string" && name.length > 1 && /[A-Z0-9_]/.test(name) && !/^[\d.]+$|^[A-Z][a-z]+$/.test(name) && !COMMON.has(name) && !map.has(name)) map.set(name, {[kind]: name}); };
+    for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) {
+      for (const i of d.items || []) if (i.kind === "part") add(i.ref, "ref");
+      for (const net of new Set(netsOn(h, d))) add(net, "net");
     }
     known = {project, open, revision, map};
     return map;
   }
-  /** Give a node that names an object its life: it is marked on the canvas while the pointer or the focus is on it. */
+  /** The nets of a document by name: of a sheet also those that only its wires make, of a board also those of its pins alone. */
+  const netsOn = (h, d) => d.kind === "schematic" ? G.Waffle.sheetNets(h.project(), d, h.defs(), h).nets.map(n => n.name) : (d.items || []).flatMap(i => i.pinNets ? Object.values(i.pinNets) : i.net || []);
+  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | kind: "net", net | bounds}, in the open
+   *  document if it is there, else in the first other one that has it, or null. What says its objects or its address already leads there. */
+  function locate(h, target) {
+    if (!target || target.id || target.ids || target.url) return target || null;
+    const {documentId, itemId, ref, net, bounds} = target, open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => d && (!documentId || d.id === documentId));
+    if (!itemId && !ref && !net) return docs[0] ? {documentId: docs[0].id, bounds} : null;
+    for (const d of docs) {
+      const item = (itemId || ref) && d.items?.find(i => itemId ? i.id === itemId : i.kind === "part" && i.ref === ref);
+      if (item) return {documentId: d.id, id: item.id};
+      if (!itemId && !ref && netsOn(h, d).includes(net)) return {documentId: d.id, kind: "net", net};
+    }
+    return null;
+  }
+  const missing = (name = t("agentView.object")) => t("agentView.missing", {name});
+  // What is named, in an answer, a widget, a problem, a mention or an attachment: {documentId, id | net | bounds}, or {url}.
+  const markOf = t => ({docId: t.documentId, itemIds: t.ids ?? (t.id ? [t.ownerId ?? t.id] : []), net: t.net, bounds: t.bounds});
+  /** What a name does, in the project that host() has open. */
+  function leads(host) {
+    let lit = null; // the net that a name has lit
+    /** Marks what is pointed at in the view; it selects nothing. went: the views go to it, and back to where they were. */
+    function point(named, went) {
+      const target = locate(host(), named);
+      G.WaffleAgentOverlay.point(target && !target.url ? markOf(target) : null, went);
+    }
+    /** Goes to what is named: its document opens, and it is selected, marked and brought into view. Of several, what is in the design
+     *  already is selected: the rest is still a suggestion. */
+    async function go(named) {
+      if (!named) return;
+      const h = host(), owner = G.WaffleProjectSession.capture(h), target = locate(h, named);
+      if (!target) { h.info(missing(named.ref || named.net)); return; }
+      point(null);
+      if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
+      if (!owner()) return;
+      G.WaffleAgentOverlay.stay();
+      if (target.ids) h.select(h.doc().items.filter(i => target.ids.includes(i.id)).map(i => i.id));
+      else if (target.net) h.select([]); // a net is lit and goes by its name: its copper is not what the user chose
+      if ((target.id || target.net || target.url) && (await G.WaffleIntelUI.probe(target, {focus: !!target.url, ...(target.net && {order: ["highlight", "zoom"]})})).status !== "found") return;
+      lit = target.net || null;
+      if (!target.url) G.WaffleAgentOverlay.setInspectionHalo({...markOf(target), followAgent: !!(target.bounds || target.ids)});
+    }
+    /** Takes back what a name has lit and marked, unless the user has lit something else since. */
+    function clear() {
+      if (lit && host().highlight() === lit) host().setHighlight("");
+      lit = null;
+      G.WaffleAgentOverlay.clearInspectionHalo();
+    }
+    return {point, go, clear};
+  }
+  // The name that is pointed at, and whether the user went to it: they moved the pointer onto it, or came with Tab. A name can
+  // also get the focus back (a window or a palette closed) or slide under a still pointer. That moves no view.
+  let at = null, went = false;
+  /** Give a node that names an object its life: point(target, went) while the pointer or the focus is on it, and point(null) after. */
   function pointing(node, target, point) {
     if (!target || !point) return node;
-    for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focus", true], ["blur", false]]) node.addEventListener(event, () => point(on ? target : null));
+    const on = go => { if (at !== node || go && !went) { at = node; went = go; point(target, go); } };
+    const off = () => { if (at === node || at && !at.isConnected) { at = null; point(null); } };
+    node.addEventListener("pointermove", e => { if (e.pointerType !== "touch") on(true); });
+    node.addEventListener("keyup", e => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) on(true); });
+    node.addEventListener("focusin", () => on(false));
+    for (const event of ["pointerleave", "focusout"]) node.addEventListener(event, off);
     return node;
   }
 
@@ -70,7 +128,12 @@ globalThis.WaffleAgentView = (() => {
       rest = rest.slice(m.index + all.length);
       if (ticket) before = before.replace(/\s+$/, "");
       if (before) plain(parent, before, x);
-      if (code) parent.append(K.el("code", "ui-code", code.slice(1, -1)));
+      if (code) {
+        // Agents often write a net as code. A name of the design is a name there, too.
+        const name = code.slice(1, -1), node = x?.link && !x.seen.has(name) && x.link(name);
+        if (node) x.seen.set(name, node);
+        parent.append(node || (x?.seen.has(name) ? name : K.el("code", "ui-code", name)));
+      }
       else if (bold) { const n = K.el("strong"); inline(n, bold.slice(2, -2), x && {...x, bold: true}); parent.append(n); }
       else if (em) { const n = K.el("em"); inline(n, em.slice(1, -1), x); parent.append(n); }
       else if (value) parent.append(K.el("span", "ui-value", value));
@@ -156,7 +219,7 @@ globalThis.WaffleAgentView = (() => {
       doc: doc?.name ?? toolName(citation.evidence?.tool), target, citation};
   });
   /** An answer with its names live. A source that the text names is carried by that name; the others keep a raised number.
-   *  go(target, source) selects, point(target) only marks. The first mention of a name in the answer is a Tab stop. */
+   *  go(target) selects, point(target) only marks. The first mention of a name in the answer is a Tab stop. */
   function answer(text, sources, {host, go, point, live, label}) {
     const index = names(host), claimed = new WeakMap(), placed = new Set(), stops = new Set();
     let n = 0;
@@ -167,14 +230,14 @@ globalThis.WaffleAgentView = (() => {
       b.type = "button"; b.dataset.quiet = ""; b.title = "Show " + name + " on the canvas";
       if (stops.has(name)) b.tabIndex = -1;
       stops.add(name);
-      b.addEventListener("click", () => { const s = claimed.get(b); go(s?.target ?? target, s); });
+      b.addEventListener("click", () => { const s = claimed.get(b); go(s?.target ?? target); });
       return pointing(b, target, point);
     };
     const claim = (node, s) => { claimed.set(node, s); placed.add(s); node.dataset.cite = ""; node.title = "Source: " + s.name + ", " + s.doc; };
     const mark = s => {
       if (!s.n) s.n = ++n;
       placed.add(s);
-      return pointing(K.cite(s.n, {label: "Source " + s.n + ": " + s.name, run: () => go(s.target, s)}), s.target?.id && s.target, point);
+      return pointing(K.cite(s.n, {label: "Source " + s.n + ": " + s.name, run: () => go(s.target)}), s.target?.id && s.target, point);
     };
     const cite = (ticket, seen) => {
       const s = sources.find(x => x.ticket === ticket), node = s && seen.get(s.name);
@@ -203,7 +266,7 @@ globalThis.WaffleAgentView = (() => {
       b.disabled = !s.target;
       if (s.n) b.append(K.el("span", "ui-source-n", String(s.n)));
       b.append(s.name);
-      b.addEventListener("click", () => go(s.target, s));
+      b.addEventListener("click", () => go(s.target));
       li.append(pointing(b, s.target?.id && s.target, point));
       list.append(li);
     }
@@ -322,17 +385,22 @@ globalThis.WaffleAgentView = (() => {
   }
   const cut = say => say.length > 3 ? [...say.slice(0, 2), plural(say.length - 2, "more change")] : say;
   const KIND = {netlabel: "label", polygon: "pour", item: "object", library: "library part", document: "setting", project: "setting"};
+  /** How far operations take the one part that they move, or "". */
+  function distance(ops) {
+    const by = field => { const op = ops.find(op => op.path[0] === field); return op ? op.after - op.before : 0; }, far = Math.round(Math.hypot(by("x"), by("y")) * 1e4) / 1e4;
+    return far ? t("agentView.by", {distance: Waffle.units.sentence([far], G.WaffleNavHost.units())}) : "";
+  }
   /** A step of several operations as one row: how many objects of which kind, and what happened to them. */
   function stepRow(step, index, of) {
     const left = of.filter(({op}) => op.op !== "remove"), gone = of.length - left.length, kinds = new Map(), one = of.length === 1 && of[0];
     const did = new Set(of.map(({op}) => op.op !== "set" ? op.op : /^(x|y|angle|points)$/.test(op.path[0]) ? "move" : "set"));
     for (const {op, item} of gone < of.length ? left : of) { const kind = KIND[item?.kind ?? op.target] ?? item.kind; kinds.set(kind, (kinds.get(kind) || new Set()).add(op.id ?? op.value?.id)); }
-    const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), layers = listed(of.map(({item}) => LAYER(item?.layer)));
+    const length = of.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), moved = did.size === 1 && did.has("move") && kinds.size === 1 && [...kinds.values()][0].size === 1 && distance(of.map(({op}) => op));
     const counts = [...kinds].map(([kind, ids]) => plural(ids.size, kind)), alone = kinds.size === 1 && [...kinds.values()][0].size === 1 && of[0].item?.ref; // the title names the part
     const valued = of.find(({op}) => op.path?.[0] === "value")?.said;
-    const detail = [...(alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
+    const detail = [...(moved ? [moved] : alone ? [valued ? valued.from + " → " + valued.after : of[0].item.value] : counts), length && Math.round(length * 10) / 10 + " mm long", left.length && gone && gone + " removed"].filter(Boolean).join(", ");
     const value = one && one.op.op === "set" && typeof (one.op.after ?? "") !== "object", ids = of.filter(({op}) => op.target === "item").map(({op}) => op.id ?? op.value.id);
-    return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? one.detail : detail, full: [step.title, detail, layers].filter(Boolean).join(", "),
+    return {index, ops: step.ops, needs: step.needs, op: value ? one.op : null, said: value ? one.said : null, name: step.title, detail: value ? [one.detail, moved].filter(Boolean).join(", ") : detail,
       did: did.size > 1 ? "Changed" : {add: "Added", remove: "Removed", move: "Moved", set: "Changed"}[[...did][0]], target: ids.length ? {documentId: of.find(({op}) => op.target === "item").op.document, ids} : null,
       place: listed(of.map(({doc}) => doc?.name))};
   }
@@ -348,7 +416,7 @@ globalThis.WaffleAgentView = (() => {
       const field = String(op.path?.[0] || ""), caption = FIELD[field] || field, said = figures(op), name = opName(item, op);
       const track = item?.kind === "track" && item.points, length = track ? Math.round(lengthOf(item.points) * 10) / 10 + " mm long" : "";
       const row = {index, ops: [index], needs: [], op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
-        detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption), full: [name, capital(caption), track && LAYER(item.layer), length].filter(Boolean).join(", ")};
+        detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption)};
       each.push({...row, item, doc});
       if (!proposal.steps) put(op.document, doc?.name || "", row);
       if (op.op === "set" && !/^position/.test(caption) && !(proposal.steps && typeof op.after === "object")) tags[index] = (said.from ? said.from + " → " : "") + said.after;
@@ -364,7 +432,7 @@ globalThis.WaffleAgentView = (() => {
     const once = titles => titles.filter(title => !titles.some(other => other.startsWith(title + ", ")));
     const say = proposal.steps ? once([...new Set(taken.map(step => step.title))]) : [...clauses.values()].map(c => c.text(c.ids.size)), shown = cut(say);
     const where = !proposal.steps && say.length && places.size < groups.size ? " in " + listed([...places].map(id => groups.get(id).name)) : "";
-    return {title: capital(shown.join(", ") + where) || (chosen ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
+    return {title: capital(shown.join(", ") + where) || (chosen && all.length ? "No change chosen" : "Suggested change"), count: all.length, chosen: taken.length, groups: [...groups.values()], tags};
   }
   // The end of a row: the two values, or what stays when the change is left out and why it is.
   function valueCell(row, on, unfit, missing) {
@@ -386,11 +454,16 @@ globalThis.WaffleAgentView = (() => {
         const row = pending && !whole ? K.checkbox(r.name, {checked: isOn(), disabled: !!unfit, onChange: on => {
           Steps.tick(proposal, turn.enabledOps, r.index, on);
           for (const other of shown) other();
-          mark(true);
+          mark(true, true);
           onChange(isOn() ? r.ops : null);
         }}) : K.el("div", null, null);
         // A chosen row is seen among the others on the canvas; of one that is left out, the objects as they are.
-        const mark = on => { act.focus(turn, on && isOn() ? r.ops : null); if (proposal.steps) act.point(on && !isOn() ? r.target : null); };
+        const mark = (on, went) => {
+          const out = on && !isOn();
+          if (out) act.focus(turn, null);
+          if (proposal.steps) act.point(out ? r.target : null, went);
+          if (!out) act.focus(turn, on ? r.ops : null, went);
+        };
         let cell, was;
         const show = () => {
           const on = isOn(), needed = missing(), now = on + " " + needed, box = row.querySelector("input");
@@ -402,10 +475,9 @@ globalThis.WaffleAgentView = (() => {
         show(); shown.push(show);
         if (!row.firstChild) row.append(K.el("span", null, r.name));
         row.classList.add("agent-change-row");
-        row.title = [r.full, unfit?.text.replace(/\.$/, "") || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
+        row.title = unfit?.text || (r.needs.length ? "Needs " + listed(r.needs.map(i => all[i].title)) + "." : ""); // what is cut off has a tooltip of its own
         row.append(K.el("span", "ui-row-detail", r.detail), cell);
-        if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => mark(on));
-        else pointing(row, r.target, act.point);
+        pointing(row, pending ? r : r.target, pending ? mark : act.point);
         box.append(row);
       }
     }
@@ -414,28 +486,36 @@ globalThis.WaffleAgentView = (() => {
   }
   /** The line of the problems that the ticked changes would bring (WaffleAgentChange). Its names are live: the place is
    *  marked while one is pointed at, and shown when it is pressed. */
-  function problemLine(line, found, {point, show}) {
-    if (!found || found.nothing) { line.replaceChildren(); return; }
-    if (found.busy) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
+  function problemLine(line, found, {point, go}, all = false) {
+    if (found?.nothing) { line.replaceChildren(); return; }
+    if (!found) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
     if (found.why) { line.replaceChildren(K.statusLine(t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
     // By the objects that meet: several problems of the same two are one place to look at, and its tooltip says what is wrong.
     const {introduced: {total, items}, resolved, complete} = found, say = K.el("p", "agent-change-doc"), places = new Map();
     for (const v of items) { const name = [...new Set(v.objects.map(o => o.name).filter(Boolean))].slice(0, 2).join(" " + t("agentView.and") + " ") || v.title; if (!places.has(name)) places.set(name, v); }
     say.append(t("agentView.newProblems", {count: total}) + (total ? ": " : resolved ? ", " + t("agentView.solved", {count: resolved}) + "." : "."));
-    [...places].slice(0, 3).forEach(([name, v], i) => {
+    const shown = [...places].slice(0, all ? places.size : 3);
+    shown.forEach(([name, v], i) => {
       const target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
       const b = /** @type {HTMLButtonElement} */ (K.el("button", "ui-mention", name));
-      b.type = "button"; b.dataset.quiet = ""; b.title = [v.title, v.detail].filter(Boolean).join(". ");
-      b.addEventListener("click", () => show(v));
+      b.type = "button"; b.dataset.quiet = ""; b.title = v.title;
+      b.addEventListener("click", () => go(target));
       say.append(i ? ", " : "", pointing(b, target, point));
     });
-    if (total) say.append((places.size > 3 || total > items.length ? " " + t("agentView.more") : "") + ".");
+    const rest = places.size - shown.length;
+    if (rest) {
+      const more = K.el("button", "ui-mention", t("agentView.more", {count: rest}));
+      more.type = "button"; more.dataset.quiet = "";
+      more.addEventListener("click", () => { problemLine(line, found, {point, go}, true); line.querySelectorAll("button")[shown.length].focus(); });
+      say.append(" ", more);
+    } else if (total > items.length) say.append(" " + t("agentView.more", {count: total - items.length}));
+    if (total) say.append(".");
     if (!complete) say.append(" " + t("agentView.partly"));
     line.replaceChildren(say);
   }
   /** What the answer suggests, told by what it does. Pending, it can be narrowed, reviewed and applied here; applied, it
    *  folds into its receipt. act: apply, review, preview, focus(turn, operation numbers), ticked(turn, operation numbers, describe()),
-   *  problems(turn, tell), point, show(problem), again and undone. */
+   *  problems(turn, tell), point, go, again and undone. */
   function change(turn, project, act) {
     const proposal = turn.result.proposal, pending = turn.proposal === "pending";
     if (!turn.enabledOps) turn.enabledOps = new Set((proposal.ops || []).map((_, i) => i));
@@ -497,6 +577,7 @@ globalThis.WaffleAgentView = (() => {
   const agentName = label => String(label || "The agent").replace(/ \(Local\)$/, "");
   const FAILURES = {
     permission_denied: {title: "This project or tool is not allowed.", text: "Check Access.", tone: "danger", action: "access"},
+    project_incomplete: {title: "Not asked.", text: "", tone: "danger", action: "retry"},
     stale_source: {title: "The selection, project or permission changed while asking.", text: "Nothing from this request was kept.", tone: "warning", action: "retry"},
     cancelled: {title: "Stopped.", text: turn => turn.result?.text ? "The answer so far is kept." : turn.kind === "local" ? "" : "The provider's answer, if it arrives, is discarded.", tone: undefined, action: "retry"},
     credential_missing: {title: "No key is saved for this provider.", text: "Add one in Access.", tone: "danger", action: null},
@@ -657,7 +738,7 @@ globalThis.WaffleAgentView = (() => {
     const grade = G.WaffleFindings.SEVERITY[f.severity];
     return {name: f.text || label, mark: grade && G.WaffleMessages.mark(f.severity), detail: grade?.word || ""};
   }
-  function mentionRows(menu, items, active, {doc, onPick}) {
+  function mentionRows(menu, items, active, {doc, onPick, target, point}) {
     let last = null;
     const nodes = [];
     items.forEach((item, i) => {
@@ -678,11 +759,11 @@ globalThis.WaffleAgentView = (() => {
       opt.append(lead, K.el("span", "ui-row-title", name, doc));
       if (detail) opt.append(K.el("span", "ui-row-detail", detail, doc));
       opt.addEventListener("mousedown", e => { e.preventDefault(); onPick(item); });
-      nodes.push(opt);
+      nodes.push(pointing(opt, target(item), point));
     });
     menu.replaceChildren(...nodes);
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, leads, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

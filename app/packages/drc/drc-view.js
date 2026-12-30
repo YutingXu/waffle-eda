@@ -531,7 +531,7 @@ globalThis.WaffleDRCView = (() => {
     // What is drawn before the publication; outside a drag updateWhileDragging shows the list here, once.
     const active = shown.get(d.id), waived = waivedShown.get(d.id), publication = markerPublications.has(d.id), drawn = showing(d);
     if (updateWhileDragging(d, () => show(d, list, false, online))) return;
-    if (globalThis.WaffleDRCMarkers?.visible?.() === false) return;
+    if (!globalThis.WaffleProblemMarks.visible()) return;
     const pub = markerPublications.get(d.id);
     if (visibleMarkersChanged(active, shown.get(d.id), pub?.delta) || visibleMarkersChanged(waived, waivedShown.get(d.id), pub?.waivedDelta) ||
         publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);

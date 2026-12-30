@@ -448,7 +448,8 @@ MODULES = ModuleTable({
     "agent-steps": _app("packages/ai-assistant/agent-steps", "model", "proposal"),  # what a step may not change: locked objects
     "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core"),
     "i18n-core": _app("shell/prefs-theme-i18n/i18n-core"),
-    "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate", "agent-draft-tools"), False),
+    "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate",
+                          "drc", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross", "agent-draft-tools"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),

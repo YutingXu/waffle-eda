@@ -1,5 +1,5 @@
 "use strict";
-// Activity, Access views, and credential / local-CLI pinning actions for Agent Workbench (WaffleAgentAccessUI).
+// Activity, Access views, and credential / local-CLI pinning actions for the Agent view (WaffleAgentAccessUI).
 globalThis.WaffleAgentAccessUI = (() => {
   const G = globalThis, K = G.WaffleUIKit, U = G.WaffleIntelUI;
   const smBtn = (label, run, opts = {}) => K.button(label, {variant: "quiet", size: "sm", run, ...opts});
@@ -106,7 +106,7 @@ globalThis.WaffleAgentAccessUI = (() => {
   // What is connected first, then what this computer has, then the rest by name.
   function renderLocalCliSection({state, adapters, host, refresh}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = K.button("Copy MCP configuration", {size: "sm", run: () => copyText(host, snippet, "Copied external MCP config snippet (mcp/server.py).")});
+    const copyBtn = K.button("Copy MCP configuration", {size: "sm", run: () => copyText(host, snippet, "Copied the MCP configuration.")});
     if (!state?.desktopAgent) {
       return K.section("Agents on this computer", {foot: [copyBtn],
         note: "Agents run inside the Waffle desktop app. Here, connect a client of your own over MCP."});

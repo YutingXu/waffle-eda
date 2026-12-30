@@ -361,16 +361,17 @@ globalThis.WaffleLazy = (() => {
     WaffleNDJSONStream: {scripts: ["shared/parsers/ndjson-stream.js"]},
     WaffleCLIAdapters: {scripts: ["packages/ai-assistant/cli-adapters.js"], deps: ["WaffleAgentTools", "WaffleAgentBrief"]},
     WaffleAgentBrief: {scripts: ["packages/ai-assistant/agent-brief.js"]},
-    WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"], deps: ["WaffleLandContours", "WaffleSchFields"]},
+    WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"], deps: ["WaffleLandContours", "WaffleSchFields", "WaffleSplitFollow"]},
     WaffleAgentTools: {scripts: ["packages/ai-assistant/agent-tool-list.js", "packages/ai-assistant/agent-tools.js"], deps: ["WaffleButter"]},
     WaffleAgentDraft: {scripts: ["packages/ai-assistant/agent-draft.js"], deps: ["WaffleAgentTools", "WaffleDesignSession", "WaffleProposal"]},
     WaffleAgentBridge: {scripts: ["packages/ai-assistant/agent-mcp-bridge.js"], deps: ["WaffleBase64", "WaffleProposal", "WaffleAgentArtifact", "WaffleAgentTools", "WaffleAgentSteps"]},
-    WaffleAgentArtifact: {scripts: ["packages/ai-assistant/agent-artifact.js"], deps: ["WaffleUIKit", "WaffleToolSurface"]},
+    WaffleAgentWidgetKit: {scripts: ["packages/ai-assistant/agent-widget-kit.js"]},
+    WaffleAgentArtifact: {scripts: ["packages/library/generic-parts.js", "packages/ai-assistant/agent-artifact.js"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleAgentWidgetKit", "WaffleAgentView"]},
     WaffleAgentStore: {scripts: ["packages/ai-assistant/agent-store.js"]},
     WaffleAgentSnip: {scripts: ["packages/ai-assistant/agent-snip.js"], deps: ["WaffleAgentOverlay"]},
     WaffleAgentAccessUI: {scripts: ["packages/ai-assistant/agent-access-ui.js"], deps: ["WaffleUIKit", "WaffleIntelUI"]},
     WaffleAgentSteps: {scripts: ["packages/ai-assistant/agent-steps.js"], deps: ["WaffleProposal"]},
-    WaffleAgentView: {scripts: ["packages/ai-assistant/agent-view.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleMessages", "WaffleAgentSteps", "WaffleAgentTools"]},
+    WaffleAgentView: {scripts: ["packages/ai-assistant/agent-view.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleAgentOverlay", "WaffleMessages", "WaffleAgentSteps", "WaffleAgentTools"]},
     WaffleAgentChange: {scripts: ["packages/ai-assistant/agent-change.js"], deps: ["WaffleIntelUI", "WaffleAgentOverlay", "WaffleAgentView", "WaffleAgentSteps"]},
     WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "shell/ui/conversation.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleNDJSONStream", "WaffleCLIAdapters", "WaffleAgentBrief", "WaffleAgentOverlay", "WaffleAgentBridge", "WaffleAgentArtifact", "WaffleAgentStore", "WaffleAgentSnip", "WaffleAgentAccessUI", "WaffleAgentView", "WaffleAgentChange"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
@@ -672,7 +673,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleLengthUI"], "length", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "phase-tune-static", "meander-retune", "meander-regenerate", "meander-remove");
   on(["WaffleLogo"], "logo", "waffle-icon", "waffle-typemark", "waffle-lockup", "waffle-icon-copper");
   on(["WaffleLength"], "timing-vision", "timing-vision-live");
-  on(["WaffleDRCMarkers"], "drc-markers");
+  on(["WaffleChecks"], "drc-markers");
   on(["WaffleDRCInspector"], "drc-next", "drc-prev");
   on(["WaffleLasso"], "lasso-select");
   on(["WaffleGuides"], "align-left", "align-right", "align-top", "align-bottom", "align-hcenter", "align-vcenter", "distribute-h", "distribute-v",
@@ -1060,7 +1061,7 @@ globalThis.WaffleLazy = (() => {
   const richShapes = f => f?.shapes?.some?.(richText);
   const richBoard = project => !!project?.documents?.some?.(d => d?.kind === "pcb" && (d.items?.some?.(i => richText(i) || richShapes(i?.footprint)) ||
     Object.values(d.pcbDrawing?.annotations || {}).some(rows => Array.isArray(rows) && rows.some(richText)))) || !!project?.library?.some?.(def => richShapes(def?.footprint));
-  // What Timing vision and DRC markers have stored: their menu entries show it before the tool loads.
+  // What Timing vision and the problem markers have stored: their menu entries show it before the tool loads.
   function toolSettings(key) {
     try { return JSON.parse(globalThis.localStorage?.getItem(key) || "null") || {}; }
     catch { return {}; } // silent: probe: storage is off, or the text is the tool's to report
@@ -1217,7 +1218,7 @@ globalThis.WaffleLazy = (() => {
     globalThis.addEventListener?.("storage", ({key}) => {
       if (key === "atrium.prefs") followed();
       // When another window switches one of these two, the tool loads here too and shows what is stored.
-      const name = {"atrium-timing-vision": "WaffleTiming", "atrium-drc-markers": "WaffleDRCMarkers"}[key], H = globalThis.WaffleNavHost;
+      const name = {"atrium-timing-vision": "WaffleTiming", "atrium-drc-markers": "WaffleChecks"}[key], H = globalThis.WaffleNavHost;
       if (name && !has(name)) need(name).then(() => H.invalidate(), e => H.info(e.message));
     });
   }

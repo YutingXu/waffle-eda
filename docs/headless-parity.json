@@ -131,7 +131,7 @@
     "agent-mode-toggle"
    ],
    "labels": [
-    "Toggle EDA / agent view"
+    "Agent layout"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
@@ -179,9 +179,7 @@
     "agent-toggle"
    ],
    "labels": [
-    "Agent",
-    "Open agent workbench",
-    "Agent workbench"
+    "Agent"
    ],
    "menus": [
     "window",
@@ -3032,15 +3030,14 @@
    "action": "drc-markers",
    "commands": [],
    "labels": [
-    "DRC markers"
+    "Problem markers"
    ],
    "menus": [
     "view"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
-    "index.html",
-    "packages/drc/drc-markers.js registerAction"
+    "index.html"
    ],
    "status": "interactive"
   },

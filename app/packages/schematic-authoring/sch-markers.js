@@ -141,7 +141,7 @@ globalThis.WaffleSchMarkers = (() => {
     P().paintBadges(ctx, a, list, "schematic", colours());
   }
   function render(d) {
-    if (d?.kind !== "schematic") return null;
+    if (d?.kind !== "schematic" || !P().visible()) return null;
     const rows = visibleRows(d, list(d.id)), proj = badges(d);
     if (!rows.length && !proj.length) return null;
     const own = rows.length ? overlay(d, rows) : null;
@@ -150,7 +150,7 @@ globalThis.WaffleSchMarkers = (() => {
   // The merged marker under a screen point: {rep, members, at} (problem-marks.js cluster), or null.
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
-    if (d?.kind !== "schematic") return null;
+    if (d?.kind !== "schematic" || !P().visible()) return null;
     const rows = visibleRows(d, list(d.id));
     if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = P();

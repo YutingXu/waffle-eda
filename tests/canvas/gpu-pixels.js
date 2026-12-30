@@ -315,7 +315,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
   const probe = (() => { try { const g = document.createElement("canvas").getContext("webgl2"); if (!g) return null;
     const x = g.getExtension("WEBGL_debug_renderer_info"); const r = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); g.getExtension("WEBGL_lose_context")?.loseContext(); return r; } catch { return null; } })();
   if (!probe) return {skipped: "no WebGL2 context", ua: navigator.userAgent};
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleProblemMarks?.setVisible(false);
   document.documentElement.setAttribute("data-motion", "off");
 
   // Object-class masks: an interior difference is counted against the class whose colour the 2D pixel (else the
@@ -445,7 +445,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     const t0 = performance.now();
     const info = await (boards[name] ? boards[name]() : boards.fixture(name));
     if (!info) { out.boards[name] = {skipped: "board did not open"}; out.failures.push(name + ": board did not open"); continue; }
-    globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+    globalThis.WaffleProblemMarks?.setVisible(false);
     act("fit"); await settle(800);
     for (let n = 0; n < 200 && PP?.live?.busy; n++) await wait(50);
     // Idle-time indexes and batches of the 2D path (canvas.js LOD, canvas-fast.js pour rings) build after a

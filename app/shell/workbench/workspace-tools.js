@@ -1,5 +1,5 @@
 "use strict";
-// Shared surface for the Butter intelligence features: Ask AI, Query, Macros and Links.
+// Shared surface for the Butter intelligence features: Agent, Query, Macros and Links.
 // One entry model (the "/" palette and the Command list), one dock-panel shell, one
 // cross-probe for every result, citation and link target, and one proposal review that
 // shows before and after values and applies the reviewed operations as one Undo step.
@@ -57,7 +57,8 @@ globalThis.WaffleIntelUI = (() => {
 
   // ------------------------------------------------------------------ cross-probe
   // One behaviour for a query row, an AI citation, a link target and a palette jump:
-  // open the document, activate the occurrence, select the object, frame it and light its net.
+  // open the document, activate the occurrence, select the object, light its net and bring it into view as
+  // Follow does (split-follow.js): what is well in view and large enough to read stays, and nothing comes closer than it reads.
   // Focus stays where the user is working, so a list can be walked with the arrow keys
   // while the canvas follows. current() is the caller's project and revision guard.
   // status(hit, doc) owns the success text. order and focus keep each caller's sequence.
@@ -83,8 +84,8 @@ globalThis.WaffleIntelUI = (() => {
       return {status:"missing-document"};
     }
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-    const ready = G.WaffleCrossProbe ?? await L.need("WaffleCrossProbe");
-    const key = qualifiedKey(target);
+    if (!G.WaffleSplitFollow) await L.need("WaffleSplitFollow"); // with WaffleCrossProbe
+    const ready = G.WaffleCrossProbe, key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
@@ -99,7 +100,7 @@ globalThis.WaffleIntelUI = (() => {
     for (const step of order ?? ["select", "highlight", "zoom"]) {
       if (step === "highlight" && hit.net) h.setHighlight(hit.net);
       else if (step === "select" && hit.ids.length) h.select(hit.ids);
-      else if (step === "zoom" && hit.box) h.zoomTo(hit.box);
+      else if (step === "zoom") G.WaffleSplitFollow.glide(h.panes().find(p => p.active && !p.covered), hit.box, {kind:doc.kind, near:true});
       else if (step === "focus" && focus) G.WaffleShell?.focusEditor?.();
     }
     if (focus && !order) G.WaffleShell?.focusEditor?.();
@@ -215,15 +216,15 @@ globalThis.WaffleIntelUI = (() => {
   }
   const authored = (h = host()) => h?.authoredRevision?.() ?? h?.revision?.();
   // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. rest: a sentence on what was left out. Undone, here or in the
-  // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply.
+  // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply, null where it is not known.
   function receipt(slot, {count, what = "change", rest = "", revision = authored()}, onUndo) {
-    const h = host(), session = G.WaffleProjectSession.hold(h), last = () => session()?.id === h.activeProjectId() && authored(h) === revision;
+    const h = host(), session = G.WaffleProjectSession.hold(h), mine = () => session()?.id === h.activeProjectId(), last = () => mine() && authored(h) === revision;
     const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step." + (rest && " " + rest);
-    const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + " Other edits followed: step back with Edit › Undo."}));
+    const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + (revision == null ? "" : " Other edits followed: step back with Edit › Undo.")}));
     if (!last()) { followed(); return; }
     let pressed = false;
     const off = h.onEdit(edit => {
-      if (last()) return;
+      if (slot.isConnected && (!mine() || last())) return; // an edit of another project is not one that follows
       off();
       if (!slot.isConnected) return;
       if (!pressed && edit?.source !== "undo") { followed(); return; }
@@ -231,6 +232,7 @@ globalThis.WaffleIntelUI = (() => {
       onUndo?.(pressed);
     });
     const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
+      if (!mine()) { h.info("This change is in another project. Open that project to undo it."); return; }
       pressed = true;
       try { await h.act("undo"); } finally { pressed = false; }
     }});
@@ -249,7 +251,7 @@ globalThis.WaffleIntelUI = (() => {
   // classic palette, the menus' command search and shortcuts reach it too.
   const commands = new Map(), installed = new Set();
   const SURFACES = {
-    ai:[{id:"assist.ask-ai", title:"Ask AI…", run:() => open("ai")}],
+    ai:[{id:"assist.ask-ai", title:"Ask agent…", run:() => open("ai")}],
     query:[{id:"assist.design-query", title:"Design query", run:() => open("query")}],
     macros:[{id:"assist.macros", title:"Macros", run:() => open("macros")}],
     links:[{id:"assist.open-link", title:"Open Waffle link…", run:() => view("links").then(ui => ui.openPrompt())}]
@@ -270,7 +272,7 @@ globalThis.WaffleIntelUI = (() => {
     registerPalette.done = P;
     P.registerProvider("intel", {label:"Assist", entries:() => [], stream(request, emit) { emit(paletteRows(request.query)); }});
   }
-  // Free text offers Ask AI (it only fills the composer); a pasted waffle:// address offers Open link.
+  // Free text offers Ask agent (it only fills the composer); a pasted waffle:// address offers Open link.
   function paletteRows(query) {
     const text = String(query || "").trim();
     if (!text || /^[>@:]/.test(text)) return [];
@@ -278,8 +280,8 @@ globalThis.WaffleIntelUI = (() => {
     const url = /^waffle:\/\/\S+$/i.test(text) ? text : null;
     if (url && enabled("links")) rows.push({key:"intel:link", kind:"command", source:"Links", label:"Open link", detail:url,
       run:() => probe({url}, {focus:true})});
-    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Ask AI",
-      label:"Ask AI: " + text.slice(0, 120), detail:"Opens Ask AI with this question. Nothing is sent until you choose Ask.",
+    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Agent",
+      label:"Ask agent: " + text.slice(0, 120), detail:"Opens Agent with this question. Nothing is sent until you choose Ask.",
       run:() => open("ai", {prompt:text})});
     return rows;
   }

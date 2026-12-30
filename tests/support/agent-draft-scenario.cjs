@@ -54,8 +54,8 @@ module.exports = async function agentDraftScenario() {
     ok((await ask("show_picture", {part: "R2", document_id: sheet().id})).kind === "schematic", "and one of a sheet");
     // ---- the ticked steps alone, against the open design: all of them, or the deletion without the new route
     const ticked = steps => WaffleAgentDraft.check(P.compose(steps.map(s => s.ops))), whole = await ticked(draft.steps()), alone = await ticked(draft.steps().slice(0, 1));
-    same([whole.introduced.items.some(v => v.type === "unrouted"), whole.complete], [false, true], "the route closes what the deletion opened");
-    const opened = alone.introduced.items.find(v => v.type === "unrouted");
+    same([whole.introduced.items.some(v => v.type === "layout.unrouted"), whole.complete], [false, true], "the route closes what the deletion opened");
+    const opened = alone.introduced.items.find(v => v.type === "layout.unrouted");
     ok(alone.introduced.total > 0 && opened.title && opened.at && opened.document_id === board().id && opened.objects.every(o => o.id && o.name), "a problem that can be pointed at: " + JSON.stringify(opened));
     same((await ask("get_context")).steps.length, 6, "and the draft goes on");
     // ---- a part from the library, through the sheet to the board
@@ -108,9 +108,10 @@ module.exports = async function agentDraftScenario() {
     // ---- a new track ends on a part that the user moves before Apply
     await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1"]);
     const bring = async () => (await ticked(draft.steps())).introduced.items.map(v => [v.type, v.objects.map(o => o.name)]), stood = part("J2").x;
-    same(await bring(), [], "the route brings no problem");
+    const unsynced = ["cross.sync", ["R1"]];
+    same(await bring(), [unsynced], "the route brings no problem, and the value that only the board has is one of the project");
     user(d => { d.items.find(i => i.ref === "J2").x += 3; }, [part("J2")]);
-    same(await bring(), [["netAntennae", ["track VOUT"]]], "its open end is one");
+    same(await bring(), [["layout.netAntennae", ["track VOUT"]], unsynced], "its open end is one");
     user(d => { d.items.find(i => i.ref === "J2").x = stood; }, [part("J2")]);
     same((await ask("undo_step")).step.id, "s19", "taken back as the first call after an edit");
     // ---- the board update goes through locked copper, wherever its step is judged, and says what it leaves
@@ -118,7 +119,7 @@ module.exports = async function agentDraftScenario() {
     hold(true);
     await change("set_values", {changes: [{object_id: label.id, text: "OUT"}]}, "Change net label BUF", []);
     await change("update_board", {}, "Update the board from the schematic", ["s18", "s20"]);
-    same([(await bring()).map(([type]) => type), (await ask("run_drc", {mine_only: true})).open.items], [["unrouted"], undefined], "the check and the replay let it through: only the deleted track is missed");
+    same([(await bring()).map(([type]) => type), (await ask("run_drc", {mine_only: true})).open.items], [["layout.unrouted"], undefined], "the check and the replay let it through: only the deleted track is missed");
     await refusal("delete_objects", {ids: [held[0].id]}, /is locked\. Only the user can unlock/);
     same((await ask("undo_step", {step_id: "s20"})).undone.length, 2, "and it can be taken back");
     hold(false);
