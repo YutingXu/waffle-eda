@@ -26,6 +26,12 @@ const P = require("../support/app-source-paths.cjs");
 const part = process.env.POUR_AREA_PART || "area", walk = part === "solvers" ? require("../support/freed-rings.cjs") : null;
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "undo-store"]) require(P.appFile(m + ".js"));
+// What a refill is compared with is poured by the Rust core where it is built, the refill itself by the JS core. The two
+// give the same bytes (tests/pcb/engine-pour.cjs), and the Rust one takes about a quarter of the time.
+try { require("../../app/engine-core.js"); } catch { /* the JS core for both */ }
+const rust = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : undefined;
+globalThis.WaffleEngine = undefined;
+async function reference(pour) { globalThis.WaffleEngine = rust; try { return await pour(); } finally { globalThis.WaffleEngine = undefined; } }
 walk?.loaded();
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, I = PP._internal;
@@ -358,7 +364,7 @@ async function run(label, project, {seed, steps, worker = false, resend = false,
       inc = PP.repourAll(doc, defs, {project: ed.project, reuse: false, area});
       regions = inc.regions; signatures = inc.signatures;
     }
-    const full = PP.repourAll(doc, defs, {project: ed.project, reuse: false});
+    const full = await reference(() => PP.repourAll(doc, defs, {project: ed.project, reuse: false}));
     assert.equal(inc.failed.length, 0, label + " seed " + seed + " step " + step + ": failed " + JSON.stringify(inc.failed));
     const a = regions.map(regionKey), b = full.regions.map(regionKey);
     if (a.length !== b.length || a.some((x, k) => x !== b[k])) {
@@ -382,7 +388,7 @@ async function run(label, project, {seed, steps, worker = false, resend = false,
         if (worker) {
           const copy = A.clone(ed.project), d2 = docOf({project: copy});
           d2.pcbDrawing = {annotations: {}}; delete d2.sourcePourSignature;
-          const w2 = await workerRefill({project: copy, derive: fn => fn()}, d2, {...d2, items: d2.items.map(i => JSON.parse(JSON.stringify(i)))}, {sessions: new Map(), dirtyBoxes: null, changedItems: null}, new WeakMap());
+          const w2 = await reference(() => workerRefill({project: copy, derive: fn => fn()}, d2, {...d2, items: d2.items.map(i => JSON.parse(JSON.stringify(i)))}, {sessions: new Map(), dirtyBoxes: null, changedItems: null}, new WeakMap()));
           assert.equal(w2.failed.length, 0);
           assert.deepEqual(savedPours(ed.project), savedPours(copy), label + " seed " + seed + " step " + step + ": saved pour records differ from a full refill's");
           islandStats.saved++;
@@ -516,5 +522,5 @@ require("../support/async-suite.cjs")(async () => {
   if (!only && part === "area") assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
   console.log("how each kind of edit reached the solver (stage: modes):");
   for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(40) + JSON.stringify(h));
-  console.log(passed + " pour-area-random tests passed");
+  console.log(passed + " pour-area-random tests passed (compared with the " + (rust ? "Rust" : "JS") + " core's copper)");
 });
