@@ -456,6 +456,9 @@ function concat(list) {
   assert.ok(projExp.diagnostics.some(m => /impedance profile/i.test(m)), "reports dropped impedance profile");
   assert.ok(projExp.diagnostics.some(m => /length-tuning meander/i.test(m)), "reports dropped parametric meander");
   assert.ok(projExp.diagnostics.some(m => /coordinates were shifted/i.test(m)), "reports non-zero board coordinate shift");
+  const shifted = units => X.exportProject({...p, units}).diagnostics.find(m => /coordinates were shifted/i.test(m)).match(/\((.*)\)/)[1];
+  assert.match(shifted("mil"), /^[\d.-]+ mil, [\d.-]+ mil$/, "a design in mil is told its shift in mil");
+  assert.match(shifted("mm"), /^[\d.-]+ mm, [\d.-]+ mm$/);
   assert.ok(Array.isArray(projExp.offset) && (projExp.offset[0] !== 0 || projExp.offset[1] !== 0), "exportProject surfaces board offset");
 
   const pcbFile1 = projExp.files.find(f => /\.PcbDoc$/i.test(f.name));
