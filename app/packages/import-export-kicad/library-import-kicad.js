@@ -125,7 +125,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       prefix: prefixOf(props.Reference), value: str(props.Value || plain(entry.name)), symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}),
       ...(setting("in_bom") === "no" ? {excludeFromBOM: true} : {}),
       ...(footprint ? {footprintName: footprint.split(":").pop()} : {}), parameters,
-      state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today()}};
+      state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today(), ...(/^[^:]+:./.test(footprint) ? {footprintRef: footprint} : {})}};
     F()?.scrub?.({library: [def], notes: []}, bodyAudit?.sink);
     const unkept = Object.keys(UNKEPT).filter(key => (setting(key) ?? UNKEPT[key][0]) !== UNKEPT[key][0]);
     return {def, footprint, fpFilters, unkept, derived: chain.length > 1};
@@ -193,8 +193,28 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const entry = footprintName(o.path || o.file || o.name, t), library = o.library ?? footprintLibrary(o.path || name);
     F()?.resetBudget?.();
     // The board reader converts pads, graphics and text; a footprint file is a board with this one footprint at the origin.
+    // Scan pad padstacks and backdrills so inner copper layers exist when readBoard decodes them.
+    let maxInner = 0;
+    for (const pad of S().all(t, "pad")) {
+      const ps = S().one(pad, "padstack");
+      if (ps) {
+        if (S().val(ps, "mode") === "front_inner_back") maxInner = Math.max(maxInner, 1);
+        for (const l of S().all(ps, "layer")) {
+          if (l[1] === "Inner") maxInner = Math.max(maxInner, 1);
+          const m = /^In(\d+)\.Cu$/.exec(String(l[1] || ""));
+          if (m && +m[1] <= 30) maxInner = Math.max(maxInner, +m[1]);
+        }
+      }
+      for (const bd of [S().one(pad, "backdrill"), S().one(pad, "tertiary_drill")]) {
+        for (const ln of (S().one(bd, "layers") || []).slice(1)) {
+          const m = /^In(\d+)\.Cu$/.exec(String(ln || ""));
+          if (m && +m[1] <= 30) maxInner = Math.max(maxInner, +m[1]);
+        }
+      }
+    }
+    const synthLayers = maxInner > 0 ? [["layers", ["0", "F.Cu", "signal"], ...Array.from({length: maxInner}, (_, i) => [String(i + 1), "In" + (i + 1) + ".Cu", "signal"]), ["31", "B.Cu", "signal"]]] : [];
     const audit = o.audit || K().observations(o.fidelity, name);
-    const board = K().readBoard(baseName(name), ["kicad_pcb", ["version", String(S().val(t, "version") || "20240108")], t], o.fidelity, true, audit);
+    const board = K().readBoard(baseName(name), ["kicad_pcb", ["version", String(S().val(t, "version") || "20240108")], ...synthLayers, t], o.fidelity, true, audit);
     const parsed = board.library[0];
     if (!parsed?.footprint) throw Error(baseName(name) + " has no footprint.");
     const fp = parsed.footprint;

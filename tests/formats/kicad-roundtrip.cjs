@@ -243,7 +243,8 @@ const back = reimport(out), b2 = back.board;
 const s1 = summary(board), s2 = summary(b2);
 // Every pour, teardrop and net fill comes back as a pour; the Waffle-only pour tags (teardrop) do not.
 assert.equal(s2.pours, nonCutPours.length + teardrops.length + 1, "pours back");
-assert.equal(s2.parts, s1.parts + board.items.filter(i => i.kind === "pad").length, "footprints (free pads become one-pad footprints)");
+assert.equal(s2.parts, s1.parts, "footprints (synthetic BoardPad wrappers unwrap back to free pads)");
+assert.equal(b2.items.filter(i => i.kind === "pad").length, board.items.filter(i => i.kind === "pad").length, "free pads back");
 assert.equal(s2.tracks, s1.tracks, "track segments");
 assert.equal(s2.vias, s1.vias, "vias");
 assert.equal(s2.nets, s1.nets, "nets");
