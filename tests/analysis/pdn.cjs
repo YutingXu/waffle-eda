@@ -3,7 +3,7 @@
 // 1D track, two vias in parallel, an L-shaped trace with the corner square), the return net,
 // setup normalisation and the speed of a 100 × 160 mm four-layer pour.
 const assert = require("node:assert/strict");
-for (const m of ["pdn", "stackup", "pcb-pours"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["pdn", "stackup", "pcb-pours", "ipc2152"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const P = WafflePDN, S = WaffleStackup;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
@@ -20,6 +20,34 @@ const fourLayer = () => ({version: 1, layers: S.build(["Signal", "Plane", "Plane
 const board = (items, stackup = twoLayer(), outline = [[0, 0], [100, 0], [100, 100], [0, 100]]) => ({kind: "pcb", id: "b", name: "PDN", grid: .25, outline, notes: [], stackup, items});
 const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key === "Top").thickness;
 const setup = (extra = {}) => P.normalize({temperature: T, ...extra});
+
+// ---- 0. the vias of a part ----------------------------------------------------------------------
+{
+  // Current from a part's surface land to the strip below, through two vias. However a library names them, vias of the
+  // part are the same copper as vias of the board: the same drop, loss, currents and limits, also in the current capacity
+  // check. The land below, of the same pin, takes no current from the part.
+  const hole = (x, extra) => ({x, y: 0, w: .6, h: .6, shape: "round", drill: .3, layer: "Multi", ...extra});
+  const lands = [rect(1, 0, 0, 4, 4, {layer: "Top"}), rect(1, 0, 0, 4, 4, {layer: "Bottom"})];
+  const strip = {id: "s", kind: "track", net: "V", layer: "Bottom", fill: true, closed: true, width: 0, points: [[0, -1], [50, -1], [50, 1], [0, 1]]};
+  const run = (own, free) => {
+    const defs = new Map([["pad1", def("pad1", [rect(1, 0, 0, 2, 2)])], ["fet", def("fet", [...lands, ...own])]]);
+    const doc = board([strip, part("j", "J1", "pad1", 50, 0, {1: "V"}, {layer: "Bottom"}), part("q", "Q1", "fet", 0, 0, {1: "V"}), ...free]);
+    const net = {id: "v", net: "V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "Q1", current: 10}]}, {report} = P.analyze(doc, defs, net, setup());
+    P.write(doc, {...setup(), nets: [net]});
+    const capacity = WaffleIPC2152.check(doc, defs, {source: "pdn"}).rows.filter(r => r.kind === "via").map(r => [r.current, r.allowed, r.ok]);
+    return {notes: report.notes, same: [report.loads[0].drop, report.power, report.vias.map(v => [v.at, v.current, v.limit, v.status]), capacity]};
+  };
+  const want = run([], [-1, 1].map(x => ({id: "v" + x, kind: "via", x, y: 0, diameter: .6, drill: .3, layer: "Multi", net: "V"}))).same;
+  near(want[2].reduce((sum, v) => sum + v[1], 0), 10, 1e-3, "the vias carry the whole load");
+  assert.deepEqual([want[2].map(v => v[3]), want[3].map(r => r[2])], [["fail", "fail"], [false, false]], "5 A is too much for a 0.3 mm via");
+  for (const [name, extra, told] of [["Altium", {kind: "via", number: "", diameter: .6, net: "V"}, 0], ["marked", {number: "", thermalVia: true, net: "V"}, 0], ["KiCad", {number: "1"}, 1]]) {
+    const {same, notes} = run([-1, 1].map(x => hole(x, extra)), []);
+    assert.deepEqual(same, want, name + ": vias of the part");
+    assert.equal(notes.filter(n => /read as vias.*Q1/.test(n)).length, told, name);
+  }
+  // A lead soldered in its hole is no via.
+  assert.deepEqual(run([hole(0, {number: "2", net: "V"})], []).same.slice(2), [[], []]);
+}
 
 // ---- 1. uniform strip: R = ρL/(wt) -------------------------------------------------------------
 {

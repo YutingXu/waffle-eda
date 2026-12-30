@@ -32,8 +32,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // replicatePlan()/applyReplicate() copy a reference room's placement and routing to the
 // other rooms of the same sheet (Altium's Copy Room Formats), as one edit, turned and mirrored
 // per room as its outline shows or as the caller gives (detectTurn).
-// sheetParts(), ercParts() and netlist() give ECO, ERC, BOM and the netlist the expanded
-// channels. Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
+// sheetParts() and ercParts() give ECO, ERC and BOM the expanded channels.
+// Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleMultichannel = (() => {
   const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, B = () => globalThis.WaffleBoardEdit, ST = () => globalThis.WaffleStackup;
@@ -279,31 +279,6 @@ globalThis.WaffleMultichannel = (() => {
     if (!hasChannels(all)) return null;
     return sheets.flatMap(s => (sheetParts(project, s, {instances:all}) || s.items.filter(isPart)).map(i => ({i, doc:s})));
   }
-  // JSON netlist over every channel (the format of WaffleAPI's netlist, plus channel).
-  function netlist(project, defs = new Map(project.library.map(d => [d.id, d]))) {
-    if (!H() || !hasChannels(instances(project).instances)) return null;
-    const hier = H().compile(project, {defs}), insts = decorate(project, hier.instances);
-    const comps = [], nets = new Map();
-    for (const inst of insts) {
-      const map = hier.byInstance.get(inst.id);
-      for (const item of inst.doc.items) {
-        if (!isPart(item)) continue;
-        const v = virtual(item, inst), def = defs.get(item.def);
-        const pins = (A().geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
-        const rows = pins.map(pin => {
-          const net = map?.byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + v.ref + "_" + pin.number;
-          if (!nets.has(net)) nets.set(net, []);
-          nets.get(net).push(v.ref + "." + pin.number);
-          return {number:String(pin.number), name:pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn:pin.fn} : {}), ...(pin.part ? {unit:pin.part} : {})};
-        }).sort((a, b) => natural(a.number, b.number));
-        comps.push({id:item.id, ref:v.ref, value:item.value || "", definition:def?.name || "", footprint:Waffle.placedFootprint(defs, item)?.name || null, sheet:inst.doc.id,
-          channel:inst.suffix ? inst.suffix.slice(1) : null, pins:rows});
-      }
-    }
-    comps.sort((a, b) => natural(a.ref, b.ref));
-    return {project:project.name, components:comps, nets:[...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
-  }
-
   // ------------------------------------------------------------------ board sync
   function bboxOf(points) {return R().bbox(points);}
   // Footprint extent at the origin, unrotated.
@@ -833,7 +808,7 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};

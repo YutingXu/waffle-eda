@@ -38,6 +38,16 @@ const nl = api.project.netlist(), spice = api.project.netlist({format: "spice"})
 assert.ok(nl.components.length === 7 && nl.components.every(c => c.pins.every(p => p.net)) && nl.nets.find(n => n.name === "FILTER").pins.includes("R1.2"));
 for (const re of [/^\* /, /\n\.end\n$/, /^R1 VIN FILTER \S+$/m, /^C1 FILTER 0 10n$/m]) assert.match(spice, re);
 assert.ok(!/GND/.test(spice.split("\n").filter(l => /^C\d/.test(l)).join(" ")));
+{ // A device's nodes go by what its pins do; a line that could not be right is left out in words. A net tie tells the pins it joins.
+  const p = cl(), s = docOf(p, "schematic");
+  for (const [ref, extra, fns] of [["D91", {}, ["K", "A"]], ["D92", {}, []], ["NT91", {componentKind: "Net Tie (No BOM)"}, []]]) {
+    const def = {id: ref, name: ref, ...extra, symbol: {shapes: [], pins: [0, 1].map(i => ({number: String(i + 1), name: String(i + 1), x: 5.08 * i, y: 0, ...(fns[i] && {fn: fns[i]})}))}};
+    p.library.push(def); s.items.push({...A.instantiate(p, def, [900, 900 + s.items.length * 10]), ref, value: "1N4148"});
+  }
+  const {text, components} = scriptHost(p).api.project.netlist({format: "spice"});
+  assert.match(text, /^D91 NC_D91_2 NC_D91_1 1N4148$/m); assert.match(text, /^\* D92 1N4148 left out: its pins do not say which is which/m); assert.match(text, /^RNT91 NC_NT91_1 NC_NT91_2 1u$/m);
+  eq(components.filter(c => c.tied).map(c => [c.ref, c.tied]), [["NT91", [["1", "2"]]]]);
+}
 { // Alt footprint, full-diff oracle for repeated moves & stale approval check.
   const p = cl(), r1 = itemByRef(p, sheet, "R1"), def = p.library.find(d => d.id === r1.def);
   def.footprints = [def.footprint, {...def.footprint, name: "R_ALT"}]; r1.footprintName = "R_ALT";

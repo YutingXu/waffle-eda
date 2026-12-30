@@ -521,7 +521,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
 
   // What Altium's component kinds and the part's own setting leave out of the parts list (bom.js notInBOM).
-  const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(o?.componentKind));
+  const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(Waffle.componentKind(o)));
   // The attributes of a footprint: how it is mounted (KiCad's position files and library go by it), and
   // what the part says of itself.
   function attributes(file, o, footprint, def = o) {
@@ -530,9 +530,9 @@ globalThis.WaffleKiCadFootprint = (() => {
     return names.length ? ["(attr " + names.join(" ") + ")"] : [];
   }
   // The pads a net tie joins on purpose, which KiCad else reports as a short.
-  function netTies(file, def, footprint) {
+  function netTies(file, def, footprint, item = null) {
     const tie = def && {...def, footprint};
-    if (!WaffleNetTies.isTieDef(tie)) return [];
+    if (!WaffleNetTies.isTieDef(tie, item)) return [];
     const groups = WaffleNetTies.groups(tie, "pcb").filter(list => list.length > 1);
     if (groups.length && !file.library) file.note("Net ties carry KiCad 7's pad groups: KiCad 6 cannot open the board.");
     return groups.length ? ["(net_tie_pad_groups " + groups.map(list => q(list.join(","))).join(" ") + ")"] : [];

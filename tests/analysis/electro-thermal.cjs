@@ -282,7 +282,7 @@ const analyzeCoupled = (doc, defs, setup, opts) => TH.analyze(doc, defs, setup, 
   // Without the PDN module the map is solved and says what it lacks.
   const savedPDN = globalThis.WafflePDN;
   globalThis.WafflePDN = undefined;
-  try { assert.ok(TH.analyze(docCold, new Map(), TH.normalize({pitch: 2})).report.notes.includes("PDN losses need the PDN analyser module.")); }
+  try { assert.ok(TH.analyze(docOut, defsOut, TH.normalize({pitch: 2})).report.notes.includes("PDN losses need the PDN analyser module.")); }
   finally { globalThis.WafflePDN = savedPDN; }
 }
 

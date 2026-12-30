@@ -267,10 +267,10 @@ globalThis.WaffleLength = (() => {
       if (!i.net || (only && i.net !== only)) return;
       const rec = padRecord(board, i, null, i.net, -1, copper); if (!rec) return;
       bucketOf(nets, i.net).pads.push(rec);
-    } else if (i.kind === "part" && i.pinNets) {
+    } else if (i.kind === "part") {
       const fp = Waffle.placedFootprint(defs, i); if (!fp?.pads) return;
       for (let j = 0; j < fp.pads.length; j++) {
-        const p = fp.pads[j], net = i.pinNets[p.number]; if (!net || (only && net !== only)) continue;
+        const p = fp.pads[j], net = WaffleResolvedLand.padNet(p, i); if (!net || (only && net !== only)) continue;
         const rec = padRecord(board, p, i, net, j, copper); if (!rec) continue;
         bucketOf(nets, net).pads.push(rec);
       }

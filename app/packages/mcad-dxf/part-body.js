@@ -137,9 +137,9 @@ globalThis.WafflePartBody = (() => {
   // Whether nothing stands where a part is: it is left out of the bill of materials, or a net tie, and has no body, no model and
   // no height (a fiducial, a test point). shown: its bodySource.
   function isEmpty(part, shown) {
-    const def = shown.mDef, item = shown.item || part, kind = String(item.componentKind ?? def?.componentKind ?? "");
+    const def = shown.mDef, item = shown.item || part;
     if (!shown.fp || shown.records || shown.m3 || paramHeight(item, def)) return false;
-    return globalThis.Waffle.partParameters.notInBOM(item, def) || /^(3|net ?tie)$/i.test(kind) || globalThis.WaffleNetTies.isTieDef(def);
+    return globalThis.Waffle.partParameters.notInBOM(item, def) || globalThis.WaffleNetTies.isTieDef(def, item);
   }
 
   // ---------------------------------------------------------------- height

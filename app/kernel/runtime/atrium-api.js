@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../model/sch-semantics.js");
+if (!globalThis.WaffleHierarchy && typeof require === "function") require("../model/hierarchy.js");
+if (!globalThis.WaffleNetTies && typeof require === "function") require("../model/net-ties.js");
 if (!globalThis.WaffleAPICalls && typeof require === "function") require("./api-calls.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
 if (!globalThis.WaffleCommit && typeof require === "function") require("../transactions/commit.js");
@@ -402,32 +404,48 @@ globalThis.WaffleAPI = (() => {
     if (list.length > MAX_ITEMS && !f.count) throw Error(list.length + " objects match. Request at most " + MAX_ITEMS + " per call with limit and offset, or narrow the query.");
     return list;
   }
+  // The netlist of the compiled design (WaffleHierarchy): one component for each placement of a sheet, on the nets that its
+  // place gives it, whether a sheet repeats or two sheets use the same names.
   function buildNetlist(S, o = {}) {
-    const A = S.A, p = S.project(), sheets = o.doc ? [S.docOf(o.doc)] : p.documents.filter(d => d.kind === "schematic");
-    if (!sheets.length || sheets.some(d => d.kind !== "schematic")) throw Error("A netlist needs a schematic sheet.");
-    const comps = [], nets = new Map(), channels = !o.doc && Host.get("multichannel")?.netlist(p, S.defs());
-    for (const d of channels ? [] : sheets) {
-      const c = A.connectivity(d, S.defs());
+    const A = S.A, p = S.project(), only = o.doc ? S.docOf(o.doc) : null;
+    if (only ? only.kind !== "schematic" : !p.documents.some(d => d.kind === "schematic")) throw Error("A netlist needs a schematic sheet.");
+    const comps = [], nets = new Map(), ties = globalThis.WaffleNetTies, {instances, byInstance} = globalThis.WaffleHierarchy.compileCached(p, {defs: S.defs(), publish: false});
+    if (!Host.get("multichannel") && new Set(instances.map(i => i.doc)).size < instances.length) throw Error("Load multichannel design before listing the nets of a sheet that is used more than once.");
+    for (const inst of instances) {
+      const d = inst.doc, {byPin} = byInstance.get(inst.id);
+      if (only && d.id !== only.id) continue;
       for (const item of d.items) {
         if (item.kind !== "part") continue;
-        const def = S.defs().get(item.def), pins = (A.geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
-        const rows = pins.map(pin => { const net = c.byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + item.ref + "_" + pin.number; (nets.get(net) || nets.set(net, []).get(net)).push(item.ref + "." + pin.number); return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})}; }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
-        comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(S.defs(), item, d)?.name || null, sheet: d.id, pins: rows});
+        const def = S.defs().get(item.def), ref = inst.designator ? inst.designator(item) : item.ref + inst.suffix, pins = (A.geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
+        const rows = pins.map(pin => {
+          const net = byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + ref + "_" + pin.number;
+          (nets.get(net) || nets.set(net, []).get(net)).push(ref + "." + pin.number);
+          return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})};
+        }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
+        comps.push({id: item.id, ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(S.defs(), item, d)?.name || null, sheet: d.id, ...(inst.suffix ? {channel: inst.suffix.slice(1)} : {}), ...(ties.isTieDef(def, item) ? {tied: ties.groups(def, "schematic")} : {}), pins: rows});
       }
     }
     comps.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}));
-    const json = channels || {project: p.name, components: comps, nets: [...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
+    const json = {project: p.name, components: comps, nets: [...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
     if ((o.format || "json") === "json") return json;
     if (o.format !== "spice") throw Error("Netlist formats are json and spice.");
     const node = n => (/^(0|gnd|agnd|dgnd|pgnd|ground|vss)$/i.test(n) ? "0" : n.replace(/[^A-Za-z0-9_]/g, "_"));
     const val = v => String(v).replace(/\s+/g, "").replace(/[Ωω]|ohms?$/gi, "").replace(/^(\d+)([kKmMuUnNpPgGrR])(\d+)$/, (_, a, u, b) => a + "." + b + (/[rR]/.test(u) ? "" : u)).replace(/µ|μ/g, "u").replace(/([\d.]|[pnumkKMG])[FH]$/, "$1") || "0";
-    const byName = (pins, ord) => (ord.map(n => pins.find(q => q.name.toUpperCase() === n)).every(Boolean) ? ord.map(n => pins.find(q => q.name.toUpperCase() === n)) : pins);
+    // The pins in the order SPICE gives a device its nodes, by what they do or their name; null when that does not tell them
+    // all, or there are others.
+    const byRole = (pins, ord) => { const row = ord.map(n => pins.find(q => q.fn?.toUpperCase() === n) || pins.find(q => q.name.toUpperCase() === n)); return row.every(Boolean) && new Set(row).size === pins.length ? row : null; };
     const lines = ["* " + p.name + " (Waffle netlist)"];
     for (const c of comps) {
       const k = (c.ref.match(/^[A-Za-z]+/)?.[0] || "X").toUpperCase(), nodes = l => l.map(q => node(q.net)).join(" ");
-      if (/^(R|C|L)$/.test(k) && c.pins.length === 2) lines.push(c.ref + " " + nodes(c.pins) + " " + val(c.value));
-      else if (k === "D" && c.pins.length === 2) lines.push(c.ref + " " + nodes(byName(c.pins, ["A", "K"])) + " " + (c.value || "D"));
-      else if (k === "Q" && c.pins.length === 3) lines.push(c.ref + " " + nodes(byName(c.pins, ["C", "B", "E"])) + " " + (c.value || "Q"));
+      if (c.tied) {
+        const joined = c.tied.map(list => [...new Set(c.pins.filter(q => list.includes(q.number)).map(q => node(q.net)))]).flatMap(nets => nets.slice(1).map(n => nets[0] + " " + n));
+        joined.forEach((l, i) => lines.push("R" + c.ref + (joined.length > 1 ? "_" + (i + 1) : "") + " " + l + " 1u"));
+      }
+      else if (/^(R|C|L)$/.test(k) && c.pins.length === 2) lines.push(c.ref + " " + nodes(c.pins) + " " + val(c.value));
+      else if (k === "D" && byRole(c.pins, ["A", "K"])) lines.push(c.ref + " " + nodes(byRole(c.pins, ["A", "K"])) + " " + (c.value || "D"));
+      else if (k === "Q" && byRole(c.pins, ["C", "B", "E"])) lines.push(c.ref + " " + nodes(byRole(c.pins, ["C", "B", "E"])) + " " + (c.value || "Q"));
+      else if (k === "Q" && byRole(c.pins, ["D", "G", "S"])) lines.push("M" + c.ref + " " + nodes(byRole(c.pins, ["D", "G", "S", "S"])) + " " + (c.value || "M"));
+      else if (k === "D" && c.pins.length === 2 || k === "Q" && c.pins.length === 3) lines.push("* " + c.ref + " " + (c.value || c.definition).replace(/\s+/g, " ") + " left out: its pins do not say which is which. " + c.pins.map(q => q.number + ":" + node(q.net)).join(" "));
       else lines.push((k === "X" ? "" : "X") + c.ref + " " + nodes(c.pins) + " " + (c.value || c.definition || "SUBCKT").replace(/\s+/g, "_") + "  ; pins " + c.pins.map(q => q.number + (q.name ? ":" + q.name : "")).join(" "));
     }
     return {...json, text: lines.join("\n") + "\n.end\n"};

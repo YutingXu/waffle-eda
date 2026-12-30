@@ -1403,7 +1403,15 @@ globalThis.WaffleDRCView = (() => {
     if (F.extras && state.extrasF !== F) {state.extrasF = F; state.extras = F.extras();}
     return F.online(d, host.defs(), list, state.extras, journal).filter(v=>R().checkSelected(d,v.type,onlineMode));
   }
-  function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => netWideSet().has(x.type))) : [];}
+  // Whether online checking leaves a type to the batch check of this board: net-wide, or not selected for online.
+  const batchAlone = (d, type) => netWideSet().has(type) || R().BATCH_ONLY.has(type) || !R().checkSelected(d, type === "pourClearance" ? "clearance" : type, onlineMode);
+  // What a batch check found that the online findings do not hold (those of poured copper come all together).
+  function netWideOf(d) {
+    if (!batchCurrent(d)) return [];
+    const alone = new Map(), poured = !checksPours(d);
+    const left = ({type}) => { let a = alone.get(type); if (a === undefined) alone.set(type, a = batchAlone(d, type)); return a; };
+    return unwaived(d, (last.result.violations || []).filter(x => x.poured ? poured : left(x)));
+  }
   function setEnabled(on) {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
     if (enabled) { cancelChecks(); checks = new WeakMap(); cleared = new WeakMap(); if (host) { invalidateResults(); schedule(); bindAdaptiveSensors(); } }
@@ -1924,7 +1932,7 @@ globalThis.WaffleDRCView = (() => {
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,
     refresh, setEnabled, enabled: () => enabled, budget: () => budget,
     setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); save(); if (host) { checks = new WeakMap(); schedule(); } },
-    retype, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
+    retype, batchAlone: (docId, type) => { const d = docOf(docId); return !!d && batchAlone(d, type); }, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
     netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); if (!d) return EMPTY; if (batchCurrent(d)) return netWideOf(d);
       const list = unwaived(d, onlineNetWide(d) || EMPTY); return half(d) ? fresh(d, list) : list; },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),

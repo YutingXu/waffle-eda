@@ -178,6 +178,10 @@ interface WaffleModelAPI {
     displayName(name: unknown): boolean;
     refOK(reference: NotebookAssetRef | null | undefined, allowed: ReadonlySet<string>): boolean;
   };
+  /** Altium's component types, by their number. */
+  COMPONENT_KINDS: readonly string[];
+  /** The component type of a part, else of its definition. */
+  componentKind(item: {componentKind?: string | number} | null | undefined, def?: {componentKind?: string | number} | null, other?: unknown): string;
   partParameters: {
     clean(value: unknown): string;
     upper(value: unknown): string;
@@ -414,6 +418,8 @@ interface WaffleModelAPI {
     byName(project: Project, name: string): AssemblyVariant | null;
     find(project: Project, ref: VariantRef): AssemblyVariant | null;
     current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    /** The name of the variant a project is read as; null for the base design. */
+    nameOf(project: Project | null | undefined, requested?: VariantRef): string | null;
     /** What an output that follows the active variant says when that variant is gone, else "". */
     lost(project: Project): string;
     outputVariant(project: Project, requested?: VariantRef): AssemblyVariant | null;

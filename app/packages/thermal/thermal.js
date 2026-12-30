@@ -579,7 +579,7 @@ globalThis.WaffleThermal = (() => {
     const spiceOverrides = !!opts?.spiceOverrides;
     const manualSet = opts?.manualOverrideRefs instanceof Set ? opts.manualOverrideRefs : null;
     const matchedUpper = new Set(), matchedRefs = [], skippedDnpRefs = [];
-    let matchedTotalW = 0;
+    let matchedTotalW = 0, fitted = 0, unknown = 0;
     for (const i of c.parts) {
       const ref = String(i.ref || i.id), uRef = ref.toUpperCase(), r = c.resolvedOf(i);
       const unfitted = r ? r.fitted === false : (i.dnp === true || i.fitted === false);
@@ -587,6 +587,7 @@ globalThis.WaffleThermal = (() => {
         if (spice?.byUpperRef.has(uRef)) { matchedUpper.add(uRef); skippedDnpRefs.push(ref); }
         continue;
       }
+      fitted++;
       const spHit = spice?.byUpperRef.get(uRef);
       const hasPanel = panelByUpper.has(uRef);
       const preferSpice = !!spHit && spiceOverrides && !(manualSet && manualSet.has(uRef));
@@ -622,9 +623,9 @@ globalThis.WaffleThermal = (() => {
         hit = {ref, id: i.id, power: w, source: name + " " + k};
         break;
       }
-      if (hit && hit.power > 0) out.push(hit);
+      if (!hit) unknown++; else if (hit.power > 0) out.push(hit);
     }
-    out.ignored = ignored;
+    Object.assign(out, {ignored, fitted, unknown});
     if (spice) {
       const unmatchedRefs = [];
       for (const [uKey, rec] of spice.byUpperRef) if (!matchedUpper.has(uKey)) unmatchedRefs.push(rec.ref);
@@ -803,6 +804,9 @@ globalThis.WaffleThermal = (() => {
         }
         sources.parts.push({ref: pw.ref, id: pw.id, power: pw.power, boardPower: q0, source: pw.source, ...(pw.spice ? {spice: pw.spice} : {}), pkg, pads: pads || null});
       }
+      if (list.unknown) notes.push("Fitted parts without a known power: " + list.unknown + " of " + list.fitted + ". Their own heat is not in this result.");
+      const rated = list.filter(p => p.source.startsWith("library "));
+      if (rated.length) notes.push("The power of " + rated.slice(0, 8).map(p => p.ref).join(", ") + (rated.length > 8 ? " …" : "") + " is the library's: that is often the most a part may dissipate, not what it does here.");
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
     }
     addPDNSources(doc, defs, S, opts.pdn, q, G, index, opts.tempField, ctx, sources, tMap);
@@ -940,6 +944,7 @@ globalThis.WaffleThermal = (() => {
     }
     return part && fin(part.x) && fin(part.y) ? sample(res, li, [part.x, part.y]) : NaN;
   }
+  const heatOf = ({parts, pdn, pdnSeries = 0}) => parts.reduce((s, p) => s + p.power, 0) + pdn + pdnSeries;
   function report(doc, defs, j, res, opts = {}) {
     const S = j.meta.setup, ctx = opts._ctx || partContext(doc, defs, opts.project);
     const hs = hotspots(res, j.layers, opts).map(x => { const p = partAt(doc, x.at, ctx.parts); return {layer: x.layer, rise: r2(x.rise), temperature: r2(S.ambient + x.rise), at: [r4(x.at[0]), r4(x.at[1])], ref: p?.ref || null, id: p?.id || null}; });
@@ -963,9 +968,7 @@ globalThis.WaffleThermal = (() => {
     });
     const maxTj = partRows.reduce((m, p) => p.tj != null && p.tj > m ? p.tj : m, -Infinity);
     const overTj = partRows.filter(p => p.status === "fail").length;
-    const totalPower = j.meta.sources.parts.reduce((s, p) => s + p.power, 0) + j.meta.sources.pdn + (j.meta.sources.pdnSeries || 0);
-    const notes = [...j.meta.notes, ...(res.notes || [])];
-    if (!(totalPower > 0)) notes.push("No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN analyser's losses.");
+    const totalPower = heatOf(j.meta.sources), notes = [...j.meta.notes, ...(res.notes || [])];
     if (Math.abs(res.balance) > .02 && res.power > 0) notes.push("Energy balance is off by " + (res.balance * 100).toFixed(1) + " %; raise the solver accuracy (finer pitch).");
     const hasTwoResistor = j.meta.sources.parts.some(s => s.pkg?.rTop != null);
     const assumptions = [
@@ -1124,6 +1127,8 @@ globalThis.WaffleThermal = (() => {
       const tell = label => ({progress: coupled ? {label: "Iteration " + (iter + 1) + " of " + rounds + ", " + label} : {label, done: done++, total}});
       const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell, coupled) : {out: [], reports: [], notes: [], failed: []};
       const iterJob = state.buildIterJob(pdn);
+      // No heat is not a cool board: nothing is known of its temperatures.
+      if (!(heatOf(iterJob.meta.sources) > 0) && !S.sinks.some(k => k.mode === "fixed" && k.rise)) throw Error(["No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN analyser's losses.", ...pdn.notes].join(" "));
       yield tell("temperatures");
       const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);
       if (!coupled) return {job: iterJob, result: res, report: state.reported(iterJob, res)};
@@ -1150,7 +1155,7 @@ globalThis.WaffleThermal = (() => {
     if (a.spice_losses != null) normalizeSpiceLosses(a.spice_losses, {strict: true});
     const r = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})});
     const R = r.report;
-    return {document_id: doc.id, estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled
         ? "ESTIMATE. Coupled electro-thermal steady-state iteration (spatial ρ(T) PDN ↔ 2D/3D finite-volume thermal grid + two-resistor Tj package model)."
         : "ESTIMATE. Steady-state 2D finite-volume grid per copper layer with through-plane coupling, via-barrel I²R and two-resistor component junction temperature (Tj) model.",
