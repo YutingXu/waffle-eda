@@ -106,6 +106,12 @@ module.exports=async function sourceRuleViews(browser){
       });
       const kept={count:41,scope:"InNetClass('1A')",priority:"1",clean:true,adopted:0,linked:0,checks:false};
       assert.deepEqual(await check(),kept);
+      const findings=()=>page.evaluate(async()=>{
+        await WaffleLazy.need("WaffleConnectivity");
+        const p=WaffleNavHost.project(),b=p.documents.find(d=>d.kind==="pcb"),defs=WaffleNavHost.defs();
+        return WaffleRules.drc(b,defs,WaffleRules.stored(b,p),{project:p,connections:()=>WaffleConnectivity.inspect(b,defs)}).total;
+      });
+      assert.equal(await findings(),52,"Waffle's default clearance is wider than the board's");
       await page.locator(".msg-panel .msg-extra > button",{hasText:"Use the board's rules"}).waitFor({state:"attached"});
       const rules=editor(page);
       const search=rules.getByRole("searchbox",{name:"Find Altium rules"});
@@ -148,11 +154,7 @@ module.exports=async function sourceRuleViews(browser){
       }
       await rules.waitFor({state:"hidden"});
       assert.deepEqual(await check(),{...kept,adopted:28,linked:28,checks:true});
-      assert.equal(await page.evaluate(async()=>{
-        await WaffleLazy.need("WaffleConnectivity");
-        const p=WaffleNavHost.project(),b=p.documents.find(d=>d.kind==="pcb"),defs=WaffleNavHost.defs();
-        return WaffleRules.drc(b,defs,WaffleRules.stored(b,p),{project:p,connections:()=>WaffleConnectivity.inspect(b,defs)}).total;
-      }),2,"the same two stub-track findings occur under the board's own rules");
+      assert.equal(await findings(),0,"none under the board's own rules, as in Altium's report of it (tests/checks/drc-altium-report.cjs)");
       await stepHistory(page);
       assert.deepEqual(await check(),kept);
       await stepHistory(page,true);
