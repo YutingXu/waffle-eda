@@ -841,11 +841,13 @@ globalThis.WafflePCBDraw = (() => {
       pts.forEach((p, k) => { const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], n = normalOf(a, b); left.push(P([p[0] + n[0] * r, p[1] + n[1] * r])); right.push(P([p[0] - n[0] * r, p[1] - n[1] * r])); });
       return [[...left, ...right.reverse()]];
     }
-    for (let k = 1; k < pts.length; k++) {
-      const a = pts[k - 1], b = pts[k], u = unit([b[0] - a[0], b[1] - a[1]]), n = [u[1], -u[0]];
+    const band = (a, b) => {
+      const u = unit([b[0] - a[0], b[1] - a[1]]), n = [u[1], -u[0]];
       const s0 = [a[0] - u[0] * r, a[1] - u[1] * r], s1 = [b[0] + u[0] * r, b[1] + u[1] * r];
       out.push([[s0[0] + n[0] * r, s0[1] + n[1] * r], [s1[0] + n[0] * r, s1[1] + n[1] * r], [s1[0] - n[0] * r, s1[1] - n[1] * r], [s0[0] - n[0] * r, s0[1] - n[1] * r]].map(P));
-    }
+    };
+    for (let k = 1; k < pts.length; k++) band(pts[k - 1], pts[k]);
+    if (item.closed && pts.length > 2 && dist(pts[0], pts.at(-1)) > 1e-9) band(pts.at(-1), pts[0]);
     return out;
   }
   /** Canvas painter for a keep-out on one copper layer: hatched area or a translucent band with a dashed spine. */

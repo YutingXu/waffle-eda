@@ -575,6 +575,10 @@ const PAD = {
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
+    die_length:{held:(v, t) => near(t.dieLength, N(v), 1e-6)},
+    thermal_bridge_width:{held:(v, t) => near(t.thermalBridgeWidth, N(v), 1e-6)},
+    thermal_gap:{held:(v, t) => near(t.thermalGap, N(v), 1e-6)},
+    thermal_bridge_angle:{held:(v, t) => near(t.thermalBridgeAngle, N(v), 1e-6)},
     locked:CHILD_LOCK,
     uuid:{outside:ID}
   }
@@ -849,7 +853,9 @@ const PROJECT = {
       // KiCad's class track width is the width new tracks get, not a limit: only a preferred width holds it.
       track_width:{held:(v, c, e, ctx) => classRule(ctx, c, "width", r => near(r.preferred, v))},
       via_diameter:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.diameterPreferred, v))},
-      via_drill:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.holePreferred, v))}
+      via_drill:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.holePreferred, v))},
+      diff_pair_width:{held:(v, c, e, ctx) => classRule(ctx, c, "diffPairsRouting", r => near(r.widthPreferred, v))},
+      diff_pair_gap:{held:(v, c, e, ctx) => classRule(ctx, c, "diffPairsRouting", r => near(r.gapPreferred, v))}
     }
   },
   "kicad_pro/net_settings/netclass_assignments":{locate:() => ({}), fields:{"*":{held:(v, t, e, ctx, name) => (ctx.model.signals?.nets?.[name]?.tags || []).includes(v)}}},

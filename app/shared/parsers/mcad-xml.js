@@ -30,6 +30,11 @@ globalThis.WaffleXML = (() => {
 
   const IDX_ENTITY = /&([^;&\s]{1,12});/g;
   const IPC_ENTITY = /&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g;
+  const CHAR_REF = /^#(?:\d+|x[0-9a-fA-F]+)$/;
+  const ROOT_NS = Object.freeze(Object.assign(Object.create(null), {xml: XML_NS}));
+  const setAttr = (obj, k, v) => k === "__proto__"
+    ? Object.defineProperty(obj, k, {value: v, enumerable: true, configurable: true, writable: true})
+    : (obj[k] = v);
   function decode(s, at, ipc = false) {
     if (s.indexOf("&") < 0) return s;
     if (ipc) {
@@ -38,8 +43,9 @@ globalThis.WaffleXML = (() => {
     } else if (/&(?![^;&\s]{1,12};)/.test(s)) throw new XMLError("A bare & near offset " + at + ".");
     return s.replace(ipc ? IPC_ENTITY : IDX_ENTITY, (all, e) => {
       if (e[0] === "#") {
-        const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-        if (!ipc && (!Number.isFinite(n) || n < 1 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff))) throw new XMLError("Bad character reference near offset " + at + ".");
+        if (!CHAR_REF.test(e)) throw new XMLError(ipc ? ("XML line " + at + ": bad character reference " + all) : ("Bad character reference near offset " + at + "."));
+        const n = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        if (!Number.isFinite(n) || n < 1 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) throw new XMLError(ipc ? ("XML line " + at + ": bad character reference " + all) : ("Bad character reference near offset " + at + "."));
         return String.fromCodePoint(n);
       }
       if (Object.hasOwn(PREDEFINED, e)) return PREDEFINED[e];
@@ -126,10 +132,8 @@ globalThis.WaffleXML = (() => {
         if (v.includes("<")) fail("A < inside an attribute value", "'<' in attribute " + an + " on <" + name + ">");
         if (ipc ? Object.hasOwn(attrs, an) : raw.some(r => r[0] === an)) fail("Duplicate attribute " + an, "duplicate attribute " + an + " on <" + name + ">");
         const value = decode(v, ipc ? line : k, ipc);
-        if (ipc) {
-          if (an === "__proto__") Object.defineProperty(attrs, an, {value, enumerable: true, configurable: true, writable: true});
-          else attrs[an] = value;
-        } else {
+        if (ipc) setAttr(attrs, an, value);
+        else {
           raw.push([an, value]);
           if (raw.length > L.attributes) fail("Too many attributes on <" + name + ">");
         }
@@ -144,10 +148,10 @@ globalThis.WaffleXML = (() => {
         if (++count > L.elements) throw new XMLError("The XML has more than " + L.elements + " elements.");
         if (stack.length + 1 > L.depth) throw new XMLError("The XML nests deeper than " + L.depth + " levels.");
         // Namespace scope. IDX canonical prefixes (opts.prefixes) and LIMITS stay on this path.
-        const parentNs = stack.length ? stack[stack.length - 1].nsMap : {xml: XML_NS};
+        const parentNs = stack.length ? stack[stack.length - 1].nsMap : ROOT_NS;
         let nsMap = parentNs;
         for (const [an, v] of raw) {
-          if (an === "xmlns" || an.startsWith("xmlns:")) { if (nsMap === parentNs) nsMap = {...parentNs}; nsMap[an === "xmlns" ? "" : an.slice(6)] = v; }
+          if (an === "xmlns" || an.startsWith("xmlns:")) { if (nsMap === parentNs) nsMap = Object.assign(Object.create(null), parentNs); nsMap[an === "xmlns" ? "" : an.slice(6)] = v; }
         }
         const split = q => { const c = q.indexOf(":"); return c < 0 ? ["", q] : [q.slice(0, c), q.slice(c + 1)]; };
         const [pfx, local] = split(name);
@@ -159,7 +163,7 @@ globalThis.WaffleXML = (() => {
           const [ap, al] = split(an);
           const ans = ap ? nsMap[ap] : "";
           if (ap && ans == null) fail("Undeclared namespace prefix " + ap + ":");
-          node.attrs[ap ? qOf(ans, al, an) : al] = v;
+          setAttr(node.attrs, ap ? qOf(ans, al, an) : al, v);
         }
       }
       if (stack.length) stack[stack.length - 1].children.push(node);
@@ -275,7 +279,7 @@ globalThis.WaffleXML = (() => {
     const text = node.children.filter(k => typeof k !== "object").map(fmt).join("");
     const local = node.q.includes(":") ? node.q.slice(node.q.indexOf(":") + 1) : node.q;
     const attrs = {};
-    for (const [k, v] of Object.entries(node.attrs)) if (v != null && !k.startsWith("xmlns")) attrs[k] = fmt(v);
+    for (const [k, v] of Object.entries(node.attrs)) if (v != null && !k.startsWith("xmlns")) setAttr(attrs, k, fmt(v));
     return {name: node.q, local, ns: "", q: node.q, attrs, children: kids, text};
   }
 

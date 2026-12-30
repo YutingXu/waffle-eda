@@ -784,25 +784,29 @@ globalThis.WaffleGeometry = (() => {
   const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const roundPoint6 = p => [round6(p[0]), round6(p[1])];
   const circleInRange = (c, r) => r > 0 && r < 1e8 && c.every(v => Math.abs(v) < 1e8);
+  function circle3Local(a, b, c) {
+    const bx = b[0] - a[0], by = b[1] - a[1], cx = c[0] - a[0], cy = c[1] - a[1];
+    const b2 = bx * bx + by * by, c2 = cx * cx + cy * cy, d = 2 * (bx * cy - by * cx);
+    if (Math.abs(d) <= 1e-14 * Math.max(b2, c2)) return null;
+    const ux = (cy * b2 - by * c2) / d, uy = (bx * c2 - cx * b2) / d, r = Math.hypot(ux, uy);
+    if (!Number.isFinite(ux) || !Number.isFinite(uy) || !(r > 0)) return null;
+    return {ux, uy, c: [a[0] + ux, a[1] + uy], r};
+  }
   function circle3(a, b, c) {
-    const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-    if (Math.abs(d) < 1e-12) return null;
-    const a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1], c2 = c[0] * c[0] + c[1] * c[1];
-    const x = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
-    const y = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
-    return {c: [x, y], r: Math.hypot(a[0] - x, a[1] - y)};
+    const k = circle3Local(a, b, c);
+    return k && {c: k.c, r: k.r};
   }
   function through3(a, m, b) {
-    const k = circle3(a, m, b);
+    const k = circle3Local(a, m, b);
     if (!k) return null;
-    const ang = p => Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) * 180 / Math.PI, n = x => ((x % 360) + 360) % 360;
+    const ang = p => Math.atan2((p[1] - a[1]) - k.uy, (p[0] - a[0]) - k.ux) * 180 / Math.PI, n = x => ((x % 360) + 360) % 360;
     const s = ang(a), e = ang(b), ccw = n(ang(m) - s) < n(e - s);
     return {c: k.c, r: k.r, start: s, end: e, sweep: ccw ? n(e - s) || 360 : -(n(s - e) || 360)};
   }
   function arcFrom3(a, m, b) {
     const k = through3(a, m, b);
     if (!k || !circleInRange(k.c, k.r)) return null;
-    return {kind: /** @type {"arc"} */ ("arc"), c: roundPoint6(k.c), r: k.r, start: -k.start, end: -k.end, ccw: k.sweep < 0};
+    return {kind: /** @type {"arc"} */ ("arc"), c: k.c, r: k.r, start: -k.start, end: -k.end, ccw: k.sweep < 0};
   }
   function chordCircle(a, b, angle) {
     const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);

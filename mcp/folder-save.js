@@ -59,30 +59,6 @@ globalThis.WaffleMCPFolderSave = (() => {
     for (const row of delta.file.records()) if (!file.get(row.id)) check(null, row);
   }
 
-  // Compare the same projection on both sides. Existing records preserve their
-  // original IDs and bytes if the authored value did not change.
-  function libraryRecordDelta(base, before, after) {
-    const key = row => row.kind === "projectSetting" ? row.kind + ":" + row.key :
-      ["documentSettings", "librarySettings"].includes(row.kind) ? row.kind : row.id;
-    const get = file => new Map(Array.from(file.records(), row => [key(row), row]));
-    const previous = get(before), desired = get(after), exact = get(base);
-    const put = [], remove = [];
-    for (const identity of new Set([...previous.keys(), ...desired.keys()])) {
-      const a = previous.get(identity), b = desired.get(identity);
-      if (P.equal(a, b)) continue;
-      let prior = exact.get(identity);
-      if (a && !prior) prior = Array.from(exact.values()).find(row => row.kind === a.kind && row.side === a.side &&
-        row.order === a.order && P.equal(row.value, a.value));
-      if (a && !prior) throw Error("A changed record could not be matched to its saved ID: " + a.id + ".");
-      if (b) {
-        if (!a && prior) throw Error("A new record would replace an existing ID: " + b.id + ".");
-        put.push(prior ? {...prior, ...b, id: prior.id,
-          ...(a.order === b.order && Object.hasOwn(prior, "order") && {order: prior.order})} : b);
-      } else remove.push(prior.id);
-    }
-    return {put, remove};
-  }
-
   function deltaDocument(file, before, after, changes, itemPositions, held) {
     const itemOps = changes.filter(op => op.target === "item");
     const put = new Set(itemOps.filter(op => op.op !== "remove").map(op => op.id ?? op.value.id));
@@ -187,14 +163,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       let delta, file;
       if (old) {
         if (isDoc) delta = deltaDocument(old, prior, next, changes, itemPositions, held);
-        else if (changes.some(op => op.path?.includes("model3d") || op.path?.includes("bodyModels"))) {
-          const edits = M.libraryEdits(old, next, held);
-          delta = F.applyDelta(old,edits);
-        } else {
-          const desired = M.createLibrary(next);
-          delta = F.applyDelta(old, {...libraryRecordDelta(old, M.createLibrary(prior), desired),
-            header: {...old.header, name: desired.header.name}});
-        }
+        else delta = F.applyDelta(old, M.libraryEdits(old, next, held));
         file = delta.file;
       } else file = isDoc ? M.createDocument(next, held) : M.createLibrary(next, held);
       if (isDoc && F.tableFeature) {

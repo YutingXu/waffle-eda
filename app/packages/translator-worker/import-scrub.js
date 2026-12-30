@@ -7,17 +7,63 @@ globalThis.WaffleImportScrub = (() => {
   const fin = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT;
   const okPoint = p => Array.isArray(p) && p.length === 2 && fin(p[0]) && fin(p[1]);
   const okXY = o => fin(o.x) && fin(o.y) && (o.angle == null || fin(o.angle));
+  const okArc = s => !!s && typeof s === "object" && s.kind === "arc" && okPoint(s.c) && fin(s.r) && s.r > 0 && fin(s.start) && fin(s.end) && typeof s.ccw === "boolean";
+  const okSchArc = s => !!s && typeof s === "object" && s.kind == null && okXY(s) && fin(s.r) && s.r > 0 && fin(s.start) && fin(s.end);
+  const okContour = c => Array.isArray(c) && c.length > 0 && c.length <= 1e6 && c.every(g => g && typeof g === "object" &&
+    (g.kind === "line" ? okPoint(g.a) && okPoint(g.b) : g.kind === "arc" && okArc(g)));
+  const okRegion = r => !!r && typeof r === "object" && r.version === 1 && Array.isArray(r.cutouts) &&
+    (r.sig == null || typeof r.sig === "string") && okContour(r.contour) && r.cutouts.every(okContour);
+  const okBoardShape = s => {
+    if (!s || typeof s !== "object" || s.version !== 1 || !okContour(s.contour)) return false;
+    if (s.cutouts != null && (!Array.isArray(s.cutouts) || !s.cutouts.every(okContour))) return false;
+    if (s.cutoutRegions != null) {
+      if (typeof s.cutoutRegions !== "object" || Array.isArray(s.cutoutRegions)) return false;
+      for (const [k, r] of Object.entries(s.cutoutRegions)) {
+        if (!/^(0|[1-9]\d*)$/.test(k) || !s.cutouts?.[+k] || !r || r.cutoutRegions != null || !okRegion(r)) return false;
+      }
+    }
+    return (s.source == null || typeof s.source === "string") && (s.sig == null || typeof s.sig === "string");
+  };
+  const okRatio = r => r == null || fin(r) && r >= 0 && r <= 0.5;
+  const okPadFields = p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 &&
+    (p.drill == null || fin(p.drill) && p.drill >= 0) &&
+    (p.holeOnly == null || typeof p.holeOnly === "boolean" && (!p.holeOnly || fin(p.drill) && p.drill > 0)) &&
+    (p.slotLength == null || fin(p.slotLength) && fin(p.drill) && p.drill > 0 && p.slotLength >= p.drill) &&
+    (p.slotAngle == null || fin(p.slotAngle)) &&
+    okRatio(p.roundrectRadiusRatio) &&
+    (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint));
+  const okVec3 = v => Array.isArray(v) && v.length === 3 && v.every(fin);
+  const TEXT_KINDS = new Set(["label", "netlabel", "power", "port", "offsheet"]);
+  function scrubModel3d(m) {
+    if (!m || typeof m !== "object") return;
+    const clean = entry => {
+      if (!entry || typeof entry !== "object") return;
+      if (entry.offset != null && !okVec3(entry.offset)) entry.offset = [0, 0, 0];
+      if (entry.rotation != null && !okVec3(entry.rotation)) entry.rotation = [0, 0, 0];
+      if (entry.scale != null && (!okVec3(entry.scale) || entry.scale.some(v => v <= 0))) delete entry.scale;
+    };
+    clean(m);
+    if (Array.isArray(m.more)) {
+      m.more = m.more.filter(e => e && typeof e === "object");
+      for (const e of m.more) clean(e);
+    }
+  }
   // Leaves out the mask, paste and land values of one object that are no usable number, so the object itself stays: its
   // openings follow the rules, and a layer has the pad's or via's own size, on the hole. Returns how many.
   function settleLands(o) {
     let left = 0;
     for (const k of ["maskExpansion", "pasteExpansion"]) if (o[k] != null && !fin(o[k])) { delete o[k]; left++; }
+    if (o.tent != null) {
+      if (typeof o.tent !== "object" || Array.isArray(o.tent)) { delete o.tent; left++; }
+      else for (const side of ["top", "bottom"]) if (o.tent[side] != null && typeof o.tent[side] !== "boolean") { delete o.tent[side]; left++; }
+    }
     if (o.padStack && typeof o.padStack === "object") for (const land of Object.values(o.padStack)) {
       if (!land) continue;
-      const bad = k => land[k] != null && !fin(land[k]);
-      if (bad("diameter")) { land.diameter = o.diameter; left++; }
-      if (bad("w") || bad("h")) { land.w = o.w; land.h = o.h; left++; }
-      if (bad("x") || bad("y")) { delete land.x; delete land.y; left++; }
+      const badDim = k => land[k] != null && (!fin(land[k]) || land[k] < 0);
+      if (badDim("diameter")) { land.diameter = o.diameter; left++; }
+      if (badDim("w") || badDim("h") || (land.w != null && land.h != null && (land.w === 0) !== (land.h === 0))) { land.w = o.w; land.h = o.h; left++; }
+      if ((land.x != null && !fin(land.x)) || (land.y != null && !fin(land.y))) { delete land.x; delete land.y; left++; }
+      if (land.roundrectRadiusRatio != null && !okRatio(land.roundrectRadiusRatio)) { delete land.roundrectRadiusRatio; left++; }
     }
     return left;
   }
@@ -26,28 +72,41 @@ globalThis.WaffleImportScrub = (() => {
     const keep = (list, test) => { const out = list.filter(o => { const ok = test(o); if (!ok) fidelity?.reject(o); return ok; }); dropped += list.length - out.length; return out; };
     const widthOk = o => o.width == null || fin(o.width) && o.width >= 0;
     const shapeOk = sh => widthOk(sh) && (sh.size == null || fin(sh.size) && sh.size > 0) && (sh.kind !== "text" || typeof sh.text === "string") &&
+      (sh.arc == null || typeof sh.arc === "boolean" || okArc(sh.arc) || okSchArc(sh.arc)) &&
+      (sh.regionShape == null || sh.kind === "path" && okRegion(sh.regionShape)) &&
       (sh.points != null ? Array.isArray(sh.points) && sh.points.length > 0 && sh.points.every(okPoint) : okXY(sh) && (sh.kind !== "circle" || fin(sh.r) && sh.r > 0));
+    const itemOk = i => {
+      if (TEXT_KINDS.has(i.kind) && typeof i.text !== "string") return false;
+      if (i.arc != null && typeof i.arc !== "boolean" && !okArc(i.arc)) return false;
+      if (i.regionShape != null && !((i.kind === "graphic" || i.kind === "polygon") && okRegion(i.regionShape))) return false;
+      if (i.points != null) return Array.isArray(i.points) && i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i);
+      if (!okXY(i)) return false;
+      if (i.kind === "pad") return okPadFields(i);
+      if (i.kind === "via") return fin(i.diameter) && i.diameter > 0 && (i.drill == null || fin(i.drill) && i.drill >= 0);
+      return (i.diameter == null || fin(i.diameter) && i.diameter > 0) &&
+        (i.w == null || fin(i.w) && i.w > 0) && (i.h == null || fin(i.h) && i.h > 0) &&
+        (i.r == null || fin(i.r) && i.r > 0) && (i.drill == null || fin(i.drill) && i.drill >= 0) &&
+        (i.size == null || fin(i.size) && i.size > 0) && widthOk(i);
+    };
     const str = (o, k, d = "") => { if (typeof o[k] !== "string") o[k] = o[k] == null ? d : String(o[k]); };
-    for (const def of result.library || []) { str(def, "name", "Imported"); str(def, "value"); str(def, "prefix", "U"); }
+    for (const def of result.library || []) { str(def, "name", "Imported"); str(def, "value"); str(def, "prefix", "U"); scrubModel3d(def.model3d); }
     for (const def of result.library || []) {
-      for (const g of [def.symbol, def.footprint].filter(Boolean)) {
+      for (const g of [def.symbol, def.footprint, ...(def.footprints || [])].filter(Boolean)) {
         g.shapes = keep(g.shapes || [], shapeOk);
         if (g.pins) { g.pins = keep(g.pins, okXY); for (const pin of g.pins) { str(pin, "number"); str(pin, "name"); } }
-        if (g.pads) g.pads = keep(g.pads, p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 && (p.drill == null || fin(p.drill) && p.drill >= 0) &&
-          (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint)));
+        if (g.pads) g.pads = keep(g.pads, p => okPadFields(p) && (p.diameter == null || fin(p.diameter) && p.diameter > 0));
         for (const o of [...g.shapes, ...g.pads || []]) settled += settleLands(o);
+        scrubModel3d(g.model3d);
       }
       // The text of a skipped pin goes with it.
       if (def.schDrawing?.pins) def.schDrawing.pins = def.schDrawing.pins.filter(t => okPoint(t.start) && okPoint(t.end));
     }
     for (const doc of result.documents || []) {
-      for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); }
-      doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") &&
-        (i.points != null ? Array.isArray(i.points) && i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i) : okXY(i) &&
-        (i.diameter == null || fin(i.diameter) && i.diameter > 0) && (i.w == null || fin(i.w) && i.w > 0) && (i.h == null || fin(i.h) && i.h > 0) &&
-        (i.r == null || fin(i.r)) && (i.size == null || fin(i.size) && i.size > 0) && (i.width == null || fin(i.width) && i.width >= 0)));
+      for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); scrubModel3d(i.model3d); }
+      doc.items = keep(doc.items, itemOk);
       for (const i of doc.items) settled += settleLands(i);
       doc.outline = doc.outline == null ? doc.outline : Array.isArray(doc.outline) && doc.outline.every(okPoint) ? doc.outline : [];
+      if (doc.boardShape != null && !okBoardShape(doc.boardShape)) { delete doc.boardShape; dropped++; }
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");
     }
     for (const note of [dropped && dropped + (dropped === 1 ? " object with invalid coordinates or sizes was" : " objects with invalid coordinates or sizes were") + " skipped.",

@@ -126,7 +126,11 @@ globalThis.WaffleImportFormats = (() => {
         if (seg) input.push({seg, id: "e" + i});
       });
       try {
-        const r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        let r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        if (!r.shape && r.gaps?.some(g => g.distance <= 0.05)) {
+          const bridged = sources.fromSegments(input, {source: "import", closeGaps: 0.05, collectSourceIds: !!observe});
+          if (bridged.shape) r = bridged;
+        }
         if (r.shape) {
           const flat = BS.flatten(r.shape);
           if (flat.outline.length >= 3) {

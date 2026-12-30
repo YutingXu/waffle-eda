@@ -77,7 +77,7 @@ globalThis.WaffleFrameConversion = (() => {
       };
       for (const c of g.pins) add("pin",c.i.id,String(c.pin.number),inst.designator ? inst.designator(c.i) : c.i.ref+inst.suffix);
       for (const w of g.wires) add("wire",w.id);
-      for (const s of g.sources) if (s.item.kind !== "wire") add("name",s.item.id);
+      for (const s of g.sources) if (s.item.kind !== "wire" && !s.implicit) add("name",s.item.id);
       for (const e of g.entries) if (e.symbol.id !== wrapper) add("entry",e.symbol.id,e.entry.id);
     }
     return result;
@@ -155,7 +155,7 @@ globalThis.WaffleFrameConversion = (() => {
       const rec = interfaceGroup(); groups.set(g,rec);
       const add = (item, at) => anchor(rec,contained.has(item) ? "child" : "parent",at);
       for (const c of g.pins) add(c.i,c.pin.at);
-      for (const s of g.sources) if (s.item.kind !== "wire") {
+      for (const s of g.sources) if (s.item.kind !== "wire" && !s.implicit) {
         add(s.item,point(s.item));
         if (contained.has(s.item) && ["port","offsheet"].includes(s.type) && scope === "hierarchical") rec.relays.push(s);
       }
@@ -416,7 +416,8 @@ globalThis.WaffleFrameConversion = (() => {
       // original name on the edited circuit also restores that unrelated net.
       if (!here) continue;
       const {net:g,inst} = here;
-      const at = g.pins[0]?.pin.at || g.wires[0]?.points[0] || (g.sources[0] ? point(g.sources[0].item) : S.entryPoint(g.entries[0].symbol,g.entries[0].entry));
+      const explicitSource = g.sources.find(s => !s.implicit);
+      const at = g.pins[0]?.pin.at || g.wires[0]?.points[0] || (explicitSource ? point(explicitSource.item) : S.entryPoint(g.entries[0].symbol,g.entries[0].entry));
       const suffix = inst.suffix && (scope !== "global" || inst.channelScope) ? inst.suffix : "";
       const text = suffix && old.name.endsWith(suffix) ? old.name.slice(0,-suffix.length) : old.name;
       const existing = inst.doc.items.find(i => i.kind === "netlabel" && i.text === text && equal(point(i),at));

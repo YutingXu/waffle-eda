@@ -501,14 +501,19 @@ globalThis.Waffle = (() => {
   const pcbMirror = (() => {
     const opposite = {Top: "Bottom", Bottom: "Top", Silk: "Bottom silk", "Bottom silk": "Silk", "Top mask": "Bottom mask", "Bottom mask": "Top mask",
       "Top paste": "Bottom paste", "Bottom paste": "Top paste", "Top coverlay": "Bottom coverlay", "Bottom coverlay": "Top coverlay", "Top stiffener": "Bottom stiffener", "Bottom stiffener": "Top stiffener"};
+    const DRAWN = {"Mechanical 13": "Mechanical 14", "Mechanical 15": "Mechanical 16", "Mechanical 17": "Mechanical 18"};
+    for (const [k1, k2] of Object.entries(DRAWN)) DRAWN[k2] = k1;
     const angle = a => ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360 || 0, reflect = p => [-p[0], p[1]], keep = n => n;
     const layer = (name, inner = 0) => { if (name == null) return name; if (Object.hasOwn(opposite, name)) return opposite[name]; const m = /^Inner (\d+)$/.exec(name); return m && inner > 0 && +m[1] <= inner ? "Inner " + (inner + 1 - +m[1]) : name; };
+    const sideWith = twin => (name, inner) => { const m = layer(name, inner); return m === name ? twin(name) : m; };
+    const drawnLayer = sideWith(n => DRAWN[n] || n);
     const lettering = (item, l = item.layer) => typeof item.mirrored === "boolean" ? item.mirrored : /^Bottom/.test(l || "");
-    const labelRows = (rows, inner) => rows.map(a => ({...a, at: reflect(a.at), angle: angle(-a.angle), layer: layer(a.layer, inner), mirrored: !a.mirrored}));
+    const labelRows = (rows, inner, side = layer) => rows.map(a => ({...a, at: reflect(a.at), angle: angle(-a.angle), layer: side(a.layer, inner), mirrored: !a.mirrored}));
     const partText = (part, inner = 0) => {
       for (const k of ["refAt", "valueAt"]) if (Array.isArray(part[k])) part[k] = reflect(part[k]);
       if (Number.isFinite(part.designator?.x)) part.designator = {...part.designator, x: -part.designator.x, angle: angle(-(part.designator.angle || 0))};
-      for (const k of ["boardLabels", "hiddenBoardLabels"]) if (Array.isArray(part[k])) part[k] = labelRows(part[k], inner);
+      const side = /^components(?:6)?\/data#\d+$/.test(part.sourceRecord || "") ? layer : drawnLayer;
+      for (const k of ["boardLabels", "hiddenBoardLabels"]) if (Array.isArray(part[k])) part[k] = labelRows(part[k], inner, side);
     };
     const padArtwork = (p, inner, side = layer) => ({
       ...p, ...(Array.isArray(p.poly) && {poly: p.poly.map(reflect)}), ...(Array.isArray(p.pasteApertures) && {pasteApertures: p.pasteApertures.map(q => Number.isFinite(q?.x) ? {...q, x: -q.x} : q)}),
@@ -614,8 +619,6 @@ globalThis.Waffle = (() => {
       return {defs, uses, root};
     }
     const lying = (proj, {uses, root} = placements(proj)) => { const unplaced = proj?.documents?.some(d => d.kind === "pcb") ? undefined : "Top"; return of => { const {def, over} = root(of); return drawnBelow(def, uses.get(def?.id)?.side ?? unplaced) !== over ? "Bottom" : "Top"; }; };
-    const DRAWN = {"Mechanical 13": "Mechanical 14", "Mechanical 15": "Mechanical 16", "Mechanical 17": "Mechanical 18"};
-    for (const [k1, k2] of Object.entries(DRAWN)) DRAWN[k2] = k1;
     function mechanicalTwin(def, names) {
       const word = /bottom|bot(?![a-z])|top/i, sided = Object.entries(names || {}).filter(([, name]) => word.test(name));
       if (def.category !== "PCB footprints" && !sided.length) return name => DRAWN[name] || name;
@@ -633,7 +636,7 @@ globalThis.Waffle = (() => {
         return {...out, ...bodiesDrawn({model3d: def.model3d}, def, defs, true), footprint: draw(def.footprint), ...(def.footprints && {footprints: def.footprints.map(draw)})};
       };
     }
-    const mirrored = (def, inner = 0) => ({...def, mirrorOf: def.id, modelTurned: !def.mirrorOf || def.modelTurned === false, footprint: footprint(def.footprint, inner), ...(Array.isArray(def.footprints) && {footprints: def.footprints.map(fp => footprint(fp, inner))})});
+    const mirrored = (def, inner = 0) => { const side = sideWith(mechanicalTwin(def)); return {...def, mirrorOf: def.id, modelTurned: !def.mirrorOf || def.modelTurned === false, footprint: footprint(def.footprint, inner, false, side), ...(Array.isArray(def.footprints) && {footprints: def.footprints.map(fp => footprint(fp, inner, false, side))})}; };
     function inPlaceOf(other, def, defs, bottom) {
       if (!other?.footprint) return other;
       const at = {layer: bottom ? "Bottom" : "Top"}, on = drawnBelow(other) === bottom ? other : mirrored(other), over = turned(def, defs, at);

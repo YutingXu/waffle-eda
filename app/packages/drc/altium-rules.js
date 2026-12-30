@@ -4,11 +4,14 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 
 globalThis.WaffleAltiumRules = (() => {
   const terminator = /(?:¶\s*)?[\r\n]+/;
-  const limits = {
+  const limits = Object.assign(Object.create(null), {
     width: {field:"MINLIMIT", key:"trackWidth", label:"Track width"},
     routingvias: {field:"MINHOLEWIDTH", key:"viaDrill", label:"Via drill"},
     clearance: {field:"GAP", key:"clearance", label:"Copper clearance"}
-  };
+  });
+  const legacySelectors = Object.assign(Object.create(null), {
+    net:"InNet", netclass:"InNetClass", component:"InComponent", componentclass:"InComponentClass", layer:"OnLayer"
+  });
   function properties(line) { return WaffleAltiumRecords.properties(line, false, true); }
   function legacyScope(fields, side) {
     const prefix="SCOPE"+side,count=fields[prefix+"COUNT"];
@@ -17,7 +20,7 @@ globalThis.WaffleAltiumRules = (() => {
     if(count!=="1"||indexed.some(k=>k!==prefix+"_0_KIND"&&k!==prefix+"_0_VALUE"))return "Legacy scope "+side+" (unrecognised conditions)";
     const kind=fields[prefix+"_0_KIND"],value=fields[prefix+"_0_VALUE"]||"";
     if(/^board$/i.test(kind)&&(!value||/^board$/i.test(value)))return "All";
-    const fn={net:"InNet",netclass:"InNetClass",component:"InComponent",componentclass:"InComponentClass",layer:"OnLayer"}[String(kind).toLowerCase()];
+    const fn=legacySelectors[String(kind).toLowerCase()];
     return fn&&value?fn+"('"+value.replace(/'/g,"''")+"')":"Legacy scope "+side+" (unrecognised selector)";
   }
   function validate(lines) {
@@ -29,7 +32,7 @@ globalThis.WaffleAltiumRules = (() => {
     if (bytes[0] === 0xff && bytes[1] === 0xfe) text = new TextDecoder("utf-16le").decode(bytes);
     else if (bytes[0] === 0xfe && bytes[1] === 0xff) text = new TextDecoder("utf-16be").decode(bytes);
     else {try {text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);} catch {text = new TextDecoder("windows-1252").decode(bytes);}}
-    const lines = text.replace(/^\uFEFF/,"").trimEnd().replace(/¶$/,"").split(terminator).filter(s=>s.trim());
+    const lines = text.replace(/^\uFEFF/,"").trimEnd().replace(/¶$/,"").split(terminator).map(s=>s.replace(/^\|/,"")).filter(s=>s.trim());
     if (!lines.length) throw Error("No Altium design rules found in the file.");
     if (/^DRC Rules Export File\b/i.test(lines[0].trim())) {
       throw Error("This file is an Altium Gerber DRC summary export, which omits rule scopes and units. Export the full rules from Altium (Design \u2192 Rules \u2192 Export Rules\u2026) instead.");
@@ -72,9 +75,9 @@ globalThis.WaffleAltiumRules = (() => {
   }
   function write(lines) { return validate(lines).map(s=>s.replace(/^\|/,"")+"¶\r\n").join(""); }
   function minimum(text) {
-    const m = /^([+]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|mil|inch|in|um|µm)$/i.exec(text||"");
+    const m = /^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|inch|in|um|µm)$/i.exec(text||"");
     if (!m) return null;
-    const n = Number(m[1])*({mm:1,mil:.0254,inch:25.4,in:25.4,um:.001,"µm":.001})[m[2].toLowerCase()];
+    const n = Number(m[1])*({mm:1,mil:.0254,mils:.0254,inch:25.4,in:25.4,um:.001,"µm":.001})[m[2].toLowerCase()];
     return n>0 && n<=1000 ? Number(n.toFixed(10)) : null;
   }
   function describe(line) {
