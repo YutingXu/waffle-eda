@@ -3,7 +3,7 @@
 // splits, return-path vias, the crosstalk model against its formula, diff-pair coupling, the
 // MCP op and speed on the 25k-object benchmark board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "variants", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const S = WaffleStackup, I = WaffleImpedance, R = WaffleRules, SI = WaffleSI;
 const close = (a, b, tol, m) => assert.ok(Math.abs(a - b) <= tol, (m || "") + " " + a + " differs from " + b);
@@ -204,6 +204,9 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   const cap = {id: "c1", kind: "part", ref: "C7", def: "x", x: 23, y: 6, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
   n = SI.analyzeNet(SI.context(board([...mixed, cap]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "capacitor"); assert.equal(n.returns[0].by, "C7");
+  // Not fitted: the answer names it as counted, and not one that no return path goes through.
+  const open = board([...mixed, {...cap, dnp: true}, {...cap, id: "c2", ref: "C8", x: 55, y: 35, dnp: true}]);
+  assert.deepEqual(SI.headless({nets: ["SIG"]}, {project: () => projectOf(open), board: () => open, defsOf: () => defs}).notes.filter(t => /^Not fitted/.test(t)), ["Not fitted, but counted as a return path: C7."]);
   // Top → Inner 2 sharing Inner 1? (Top refs Inner 1; a Top-to-Top via has no layer change.)
 }
 

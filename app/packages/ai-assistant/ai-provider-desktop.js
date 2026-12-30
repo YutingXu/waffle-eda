@@ -61,8 +61,8 @@ globalThis.WaffleAIProvidersDesktop = (() => {
     unsubscribe.push(permission?.onChange(check));
     function close() { policyListeners.delete(check); for (const off of unsubscribe) off?.(); }
     const selection = (context.selection ?? []).slice(0,8).filter(id => doc.items.some(item => item.id === id));
-    const domains = [["run_erc","schematic"],["run_drc","layout"]].filter(([tool]) => policy.tools.includes(tool)).map(([,domain]) => domain);
-    const found = domains.length ? G.WaffleChecks?.listed(project, {documents:[documentId],domains,limit:1}) : null, findingCounts = found && {...found.counts,total:found.total};
+    const sources = ["erc","drc"].filter(source => policy.tools.includes("run_" + source));
+    const found = sources.length ? G.WaffleChecks?.listed(project, {documents:[documentId],sources,limit:1}) : null, findingCounts = found && {...found.counts,total:found.total};
     return {
       close,
       async prepare() {

@@ -5767,6 +5767,7 @@
   "thermal.no_thermal_solution_yet": "No thermal solution yet",
   "thermal.node_cap": "Node cap",
   "thermal.none_of_its_current_is_counted": "None of its current is counted.",
+  "thermal.not_analysed": "Not analysed.",
   "thermal.nothing_to_report": "Nothing to report.",
   "thermal.object": "Object",
   "thermal.off": "Off",

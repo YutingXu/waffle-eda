@@ -598,10 +598,10 @@ globalThis.WaffleChecks = (() => {
   // The problems of the open project as Problems lists them, for whoever asks: Check Design's own line, an extension, an
   // agent. Nothing is checked again. Without a filter, total is the count in the status bar: the findings, without an
   // assembly's hints, and the waivers to review. status says what is still checked, failed or left out; else null.
-  // a: {domains, documents (ids), severity, checks, offset, limit}.
+  // a: {domains, sources (the engines that report), documents (ids), severity, checks, offset, limit}.
   function listed(project, a = {}) {
     const r = problemReport(project), of = a.domains?.length ? v => a.domains.includes(v.domain ?? v.check?.split(".")[0]) : () => true;
-    const wanted = v => of(v) && (!a.documents?.length || a.documents.includes(v.doc)) && (!a.severity?.length || a.severity.includes(v.severity || "warning")) && F.takes(a.checks, v.check, v.alias);
+    const wanted = v => of(v) && (!a.sources?.length || a.sources.includes(v.source ?? F.check(v.check)?.source)) && (!a.documents?.length || a.documents.includes(v.doc)) && (!a.severity?.length || a.severity.includes(v.severity || "warning")) && F.takes(a.checks, v.check, v.alias);
     const page = paged(r.active.filter(wanted), docNames(project), a), stale = r.stale.filter(wanted);
     const hints = r.assemblyHints && r.active.filter(v => wanted(v) && v.domain === "assembly" && v.severity === "hint").length;
     page.counts.warning += stale.length;

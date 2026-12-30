@@ -3158,8 +3158,9 @@ globalThis.WaffleSI = (() => {
     let nets = rep.nets;
     if (a.failing_only) nets = nets.filter(n => n.status !== "ok");
     const page = host.page || ((items) => ({items}));
-    // (capacitors are read from the layout, fitted or not)
-    const fits = globalThis.WaffleVariants?.includer(p, undefined, defs), open = fits ? (doc.items || []).filter(i => capOf(i) && !fits(i)).map(i => i.ref) : [];
+    // Capacitors are read from the layout, fitted or not: those that a return path goes through and the variant leaves out.
+    const through = new Set(rep.returns.filter(r => r.kind === "capacitor").map(r => r.by)), fits = through.size && globalThis.WaffleVariants?.includer(p, undefined, defs);
+    const open = fits ? (doc.items || []).filter(i => i.kind === "part" && through.has(i.ref) && !fits(i)).map(i => i.ref) : [];
     const notes = open.length ? [...rep.notes, "Not fitted, but counted as a return path: " + open.slice(0, 20).join(", ") + (open.length > 20 ? " and " + (open.length - 20) + " more" : "") + "."] : rep.notes;
     return {document_id: doc.id, variant: Waffle.variants.nameOf(p), units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
       options: rep.options, stats: rep.stats, notes,

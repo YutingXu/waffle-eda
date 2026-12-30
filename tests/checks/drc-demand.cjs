@@ -187,6 +187,10 @@ async function oneCount() {
   const told = await same(result);
   assert.ok(told.by_check["layout.viaStyle"] && told.by_check["layout.width"] && told.by_check["layout.netAntennae"], JSON.stringify(told.by_check));
   assert.equal(K.listed(project, {checks:["layout.viaStyle"], limit:1}).items[0].objects[0], "drill");
+  const hint = {key:"insights:one", check:"insights.one", source:"insights", severity:"hint", domain:"layout", doc:board.id, text:"A design hint."};
+  K.publish(board.id, "insights", [hint], WaffleFindings.make);
+  assert.deepEqual([{domains:["layout"]}, {sources:["drc"]}].map(a => K.listed(project, {documents:[board.id], ...a}).total), [result.total + 1, result.total], "the DRC's findings can be asked for alone");
+  K.publish(board.id, "insights", [], WaffleFindings.make);
   WaffleDRCWaivers.add(board, result.violations.find(v => v.type === "viaStyle"), {note:"checked with the fab"});
   J.record(project);
   board.items[0].width = .09;
