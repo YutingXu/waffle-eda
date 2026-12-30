@@ -931,6 +931,7 @@ async function agentWalk(browser, profile, shots) {
     assert.match(await view.locator(".ui-exchange").last().textContent(), /Stopped\..*What it had drafted until then is suggested below\./s);
     await change.locator(".agent-apply").click();
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    assert.doesNotMatch(await view.locator(".ui-exchange").last().textContent(), /is suggested below/);
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await input.fill("Shell first.");
     await input.press("Enter");
@@ -1004,6 +1005,7 @@ async function stepsWalk(browser, profile, shots) {
     // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
     await page.waitForFunction(() => /^1 new problem/.test(document.querySelector(".agent-change-problems").textContent));
     assert.equal(await words(problems), "1 new problem: Out of sync at R2.");
+    assert.equal(await problems.locator(".ui-dot").getAttribute("data-tone"), "warning", "marked by how bad it is");
     await row(/^R2/).locator("input").uncheck();
     await problems.getByText("No new problems.").waitFor();
     await row(/^R2/).locator("input").check();

@@ -241,7 +241,7 @@ globalThis.WaffleAgentSteps = (() => {
       turn.enabledOps = new Set(proposal.ops.keys());
       proposal.steps.forEach((row, n) => { if (row.ops.some(i => out.has(now(proposal.ops[i])))) tick(proposal, turn.enabledOps, n, false); });
     }
-    old.proposal = "replaced";
+    old.proposal = proposal ? "replaced" : "withdrawn";
     delete old.result.draft;
   }
 

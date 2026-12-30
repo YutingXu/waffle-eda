@@ -640,7 +640,7 @@ globalThis.WaffleAskUI = (() => {
     if (broken) add("rest", sig, () => answer()[1]);
     if (!working) {
       if (turn.status === "answered") answerParts(turn, sources, add);
-      else add("failure", turn.code, () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
+      else add("failure", [turn.code, turn.proposal === "pending"], () => View.failure(turn, {again: askAgain, access: () => setTab("access"), connect: () => void connectAgain(Adapters.get(turn.provider.slice("local:".length)), turn), copy: cmd => AccessUI.copyText(host, cmd, "Copied: " + cmd)}));
       changePart(turn, add);
     } else {
       const now = steady(turn, View.progress(turn, project)), note = turn.reads?.findLast(r => r.note)?.note;

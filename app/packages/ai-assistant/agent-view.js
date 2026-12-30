@@ -15,7 +15,7 @@ globalThis.WaffleAgentView = (() => {
     "agentView.moving": "Moving {what}", "agentView.changing": "Changing {what}", "agentView.placing": "Placing {what}", "agentView.connecting": "Connecting {what}",
       "agentView.routing": "Routing {what}", "agentView.pouring": "Pouring {what}", "agentView.more": "and {count} more", "agentView.missing": "{name} is not in this project.",
       "agentView.object": "This object",
-    "agentView.replaced": "A later answer went on from this suggestion.",
+    "agentView.replaced": "A later answer went on from this suggestion.", "agentView.withdrawn": "A later answer took this suggestion back.",
     "agentView.questionsOnly": "Of what is above, the agent gets your questions, but no longer its answers.", "agentView.forgotten": "The agent no longer gets what is above."
   });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
@@ -582,6 +582,7 @@ globalThis.WaffleAgentView = (() => {
     const waits = act.undecided ? t("agentView.undecided") + " " : act.waits && !clean(found) ? t("agentView.waits") + " " : "";
     if (found.why) { line.replaceChildren(K.statusLine(waits + t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
     const {total, items} = found.introduced, say = K.el("p", "agent-change-doc"), places = placesOf(items), shown = places.slice(0, all ? places.length : SHOWN);
+    if (total) { const dot = K.el("span", "ui-dot"); dot.dataset.tone = G.WaffleFindings.SEVERITY[items[0].severity].tone; say.append(dot); }
     say.append(waits + t("agentView.newProblems", {count: total}) + (total ? ": " : "."));
     shown.forEach(([name, here], i) => {
       const [v] = here, target = {documentId: v.document_id, ids: v.objects.map(o => o.id), ...(v.at && {bounds: [v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]})};
@@ -618,7 +619,7 @@ globalThis.WaffleAgentView = (() => {
       else if (turn.proposal === "applied") U.receipt(slot, {count: proposal.steps ? about.chosen : turn.applied,
         rest: [turn.brought && t("agentView.newProblems", {count: turn.brought}) + ".", left.length && "Left out: " + listed(left) + "."].filter(Boolean).join(" "),
         revision: turn.appliedRevision ?? null}, pressed => act.undone(turn, pressed));
-      else slot.append(K.notice({text: turn.proposal === "replaced" ? t("agentView.replaced") : "Undone."}));
+      else slot.append(K.notice({text: {replaced: t("agentView.replaced"), withdrawn: t("agentView.withdrawn")}[turn.proposal] ?? "Undone."}));
       return done;
     }
     const block = K.section(about.title, {quiet: true}), state = K.el("div", "agent-change-state"), count = K.el("span", "agent-change-count"), foot = K.el("div", "agent-change-foot");
@@ -695,7 +696,7 @@ globalThis.WaffleAgentView = (() => {
     if (info.action === "retry") actions.push(K.button("Ask again", {size: "sm", variant: actions.length ? "quiet" : "secondary", run: () => again(turn)}));
     else if (info.action === "connect") actions.push(K.button("Connect again…", {size: "sm", run: () => connect(turn)}));
     else if (info.action === "access") actions.push(K.button("Access", {size: "sm", run: access}));
-    const text = K.el("span", null, [typeof info.text === "function" ? info.text(turn) : info.text, turn.result?.proposal && t("agentView.kept")].filter(Boolean).join(" ")),
+    const text = K.el("span", null, [typeof info.text === "function" ? info.text(turn) : info.text, turn.proposal === "pending" && t("agentView.kept")].filter(Boolean).join(" ")),
       said = plainly(turn.errorDetail), detail = said && said !== info.text ? K.el("span", "ui-notice-code", said) : null;
     if (detail) text.append(detail);
     return K.notice({tone: info.tone, title: typeof info.title === "function" ? info.title(agentName(turn.providerLabel)) : info.title, text, actions});

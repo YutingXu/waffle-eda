@@ -103,13 +103,13 @@ Safety
     for (const [turn, state] of news) Object.assign(turn, {proposal: state, appliedRevision: revision});
     return news.length > 0;
   }
-  const STATES = {applied: "applied", undone: "applied, then undone", pending: "suggested, not applied", replaced: "taken up in a later answer"};
+  const STATES = {applied: "applied", undone: "applied, then undone", pending: "suggested, not applied", replaced: "taken up in a later answer", withdrawn: "taken back in a later answer"};
   const stateOf = (turn, open) => turn === open ? "still open" : STATES[turn.proposal] || "not applied: " + (turn.proposalError || "out of date");
   /** open: the suggestion that the draft of the question starts with. */
   function changeOf(turn, find, open) {
     const proposal = turn.result?.proposal, state = proposal && stateOf(turn, open);
     if (!proposal) return turn.result?.suggestionRefused ? {state: "refused: " + turn.result.suggestionRefused} : null;
-    if (turn.proposal === "replaced") return {state};
+    if (turn.proposal === "replaced" || turn.proposal === "withdrawn") return {state};
     const all = proposal.ops || [], took = new Set(chosen(turn)), unfit = new Set((turn.unfit || []).flatMap((why, n) => why ? (proposal.steps?.[n].ops || [n]).map(i => all[i]).filter(op => !took.has(op)) : []));
     const say = op => {
       const item = find(op) || op.value || op.before, name = item?.ref || [item?.net || LISTS[op.target] && item?.name, item?.kind || op.target].filter(Boolean).join(" ");

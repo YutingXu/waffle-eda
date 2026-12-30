@@ -133,6 +133,7 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   const old = waiting(), later = {from: old, took: next.took, result: {proposal: S.suggestion({steps: [...from.steps, steps[1], steps[3]]}, live)}};
   S.tick(proposal, old.enabledOps, 1, false); S.replace(later, {proposal: later.result.proposal});
   assert.deepEqual([old.proposal, S.rows(later.result.proposal).filter(r => !S.isOn(r, later.enabledOps)).map(r => r.title)], ["replaced", [rows[1].title]]);
+  const undone = waiting(); S.replace({from: undone, took: next.took, result: {}}, {}); assert.equal(undone.proposal, "withdrawn", "an answer that took all of it back leaves nothing to go on from");
   assert.equal(S.goOn({from: {...turn, proposal: "applied"}}).waits(), false);
   // Write mode applies what is made in it, and nothing that still waited for the user before: that stays theirs until it is taken back.
   const [first, second] = [{waits: true}, {}].map(more => { const made = {from: {...waiting(), ...more}, result: {draft: steps}}; S.goOn(made); return made; });
@@ -223,6 +224,7 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
     [both((part, d) => { part("C1").x += d.kind === "pcb" ? 1 : 20; }), ["Move C1 1 mm, moved on its sheet"]],
     [both((part, d) => { part("R1").ref = "R9"; if (d.kind === "pcb") part("R9").x += 1; }), ["Move R1 1 mm, now R9"]],
     [both(part => { part("C1").parameters = {Tolerance: "5%"}; }), ["C1 Tolerance to 5%"]],
+    [both(part => Object.assign(part("C1"), {value: "47nF", parameters: {CAPACITANCE: "47 nF", Tolerance: "5%"}})), ["C1 10 nF to 47 nF, Tolerance to 5%"]],
     [both(part => { part("C1").parameters = {MPN: "ABC-1"}; }), ["C1 part number ABC-1"]],
     [both((part, d) => { part("R1").value = d.kind === "pcb" ? "1 kΩ" : "47 kΩ"; }), [/^R1 .* to (1 kΩ and 47 kΩ|47 kΩ and 1 kΩ)$/]],
     [both((part, d) => { if (d.kind === "pcb") Object.assign(part("C1"), {def: "std-c-m", layer: "Bottom"}); }), ["Move C1 to the bottom"]]

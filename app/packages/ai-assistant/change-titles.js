@@ -51,9 +51,9 @@ globalThis.WaffleChangeTitles = (() => {
     const rows = ops.flatMap(({path, before, after}) => path.length > 1 ? [[path.at(-1), before, after]] : Object.keys({...before, ...after}).map(key => [key, before?.[key], after?.[key]]));
     return [...new Map(rows.filter(([, was, now]) => was !== now).map(row => [row[0], row])).values()];
   }
-  /** What becomes of the parameters of a part: its part number, one or two others with their values, or how many. */
-  function parametersSay(ops) {
-    const rows = parametersOf(ops), isNumber = ([key, , now]) => now && !!fieldsOf({[key]: now}).mpn, others = rows.filter(row => !isNumber(row));
+  /** What becomes of the parameters of a part: its part number, one or two others with their values, or how many. Another one that repeats its new value (values) is not told. */
+  function parametersSay(ops, values) {
+    const rows = parametersOf(ops), isNumber = ([key, , now]) => now && !!fieldsOf({[key]: now}).mpn, others = rows.filter(row => !isNumber(row) && !(row[2] && values.includes(value(row[2]))));
     const said = others.map(([name, before, now]) => {
       const after = now == null || now === "" ? "—" : short(now);
       return before ? t("changeTitle.from", {name, before: short(before), after}) : t("changeTitle.to", {name, after});
@@ -84,7 +84,7 @@ globalThis.WaffleChangeTitles = (() => {
       for (const [key,, now] of parametersOf(sets("parameters").filter(p => p.id === op.id))) if (now == null) delete parameters[key]; else parameters[key] = now;
       const number = short(Part().orderNumber(defs.get(op.after), {parameters}));
       say(null, t("changeTitle.to", {name, after: number}), t("changeTitle.number", {number}));
-    } else for (const what of parametersSay(sets("parameters"))) say(null, t("changeTitle.of", {name, what}), what);
+    } else for (const what of parametersSay(sets("parameters"), values.map(op => value(op.after)))) say(null, t("changeTitle.of", {name, what}), what);
     if (dnp) say(dnp.after ? "unfit" : "fit", null, t(dnp.after ? "changeTitle.unfitted" : "changeTitle.fitted"));
     // Where it is on the board, or on its sheet when only that is new.
     const board = distances(on.filter(op => !sheets.has(op.document)), units), sheet = distances(on.filter(op => sheets.has(op.document)), units), far = listed(board.length ? board : sheet), side = sets("layer")[0];

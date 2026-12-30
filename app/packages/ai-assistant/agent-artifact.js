@@ -39,7 +39,7 @@ globalThis.WaffleAgentArtifact = (() => {
 
   const t = G.WaffleI18n.define({
     "agent.widget_use": "Use {value} for {name}", "agent.widget_use_of": "Use {value} for the {what} of {name}", "agent.widget_use_all": "Use these values", "agent.widget_reset": "Reset",
-    "agent.widget_same": "As in the design: {names}.", "agent.widget_other": "{name} is {value} in the design.", "agent.widget_unchecked": "Not compared with the design: {names}.",
+    "agent.widget_same": "Unchanged from the design: {names}.", "agent.widget_other": "{name} is {value} in the design.", "agent.widget_unchecked": "Not compared with the design: {names}.",
     "agent.widget_refused": "This figure offers values that Waffle cannot pass on.", "agent.widget_left": "The project has changed since this figure was drawn.",
     "agent.widget_width": "width", "agent.widget_gap": "gap", "agent.widget_clearance": "clearance", "agent.widget_length": "length", "agent.widget_diameter": "diameter", "agent.widget_drill": "drill",
     "agent.widget_voltage": "voltage", "agent.widget_current": "current", "agent.widget_power": "power", "agent.widget_frequency": "frequency",

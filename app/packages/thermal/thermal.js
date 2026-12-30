@@ -1158,7 +1158,7 @@ globalThis.WaffleThermal = (() => {
     try { R = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(pdnSetup ? {pdnSetup} : {}), ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})}).report; }
     catch (e) {
       if (!e.noHeat) throw e;
-      R = {summary: null, layers: [], hotspots: [], parts: [], boundaries: null, assumptions: [], notes: ["Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator) or setups (as pdn_analyze takes them), give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.", ...e.noHeat]};
+      R = {summary: null, layers: [], hotspots: [], parts: [], boundaries: null, assumptions: [], notes: ["Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator), setups (as pdn_analyze takes them) or, on the MCP server, spice_losses, give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.", ...e.noHeat]};
     }
     return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, solved: !!R.summary, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled

@@ -50,6 +50,7 @@
 .agent-change > .ui-section-head {margin:0;min-block-size:0}
 .agent-change > .ui-section-head > .ui-section-title {white-space:normal;text-wrap:pretty}
 .agent-change-count,.agent-change-doc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
+.agent-change-doc > .ui-dot {margin-inline-end:var(--s-6)}
 .agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
 .agent-change-list {display:grid;grid-auto-rows:max-content;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
