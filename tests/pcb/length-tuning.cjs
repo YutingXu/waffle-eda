@@ -1079,4 +1079,76 @@ test("a plan applied with the caller's index equals one applied by reading the l
   }
 });
 
+test("autoTune honours Format-2 project.rules clearances instead of falling back to defaults", () => {
+  const b = board([
+    part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 25, 0, {"1": "S"}),
+    track("S", "Top", [[0, 0], [25, 0]], .2),
+    part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 33, 20, {"1": "REF"}),
+    track("REF", "Top", [[0, 20], [33, 20]], .2),
+    track("AGGR", "Top", [[2, 2.2], [23, 2.2]], .2),
+    track("AGGR", "Top", [[2, -2.2], [23, -2.2]], .2)
+  ]);
+  delete b.rules;
+  b.id = "f2-board";
+  b.lengthTuning = {version: 1, groups: [{name: "F2", members: ["S", "REF"], tolerance: .1}], targets: {}};
+  const project = {
+    id: "f2-proj", name: "F2", documents: [b], library: [...defs.values()],
+    rules: {version: 3, units: "mm", list: [
+      {id: "clr-wide", type: "clearance", name: "Wide", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}}
+    ]}
+  };
+  const r = L.autoTune(b, defs, {project, style: "accordion", amplitude: 1.6, maxAmplitude: 1.8, gap: .3});
+  L.applyPlan(b, r.plan);
+  const tr = b.items.find(i => i.kind === "track" && i.net === "S");
+  const maxY = Math.max(...tr.points.map(p => Math.abs(p[1])));
+  // AGGR center at y = +-2.2 (hw=0.1), S hw=0.1, required clearance=1.5 -> max |y| <= 2.2 - 0.1 - 0.1 - 1.5 = 0.5
+  assert.ok(maxY <= 0.5 + 1e-3, `autoTune must honour Format-2 1.5mm project clearance (got max |y|=${maxY.toFixed(4)}, limit 0.5)`);
+});
+
+test("obstacles() includes board copper graphics and footprint copper shapes (including mirrored parts)", () => {
+  // 1. Board-level filled copper graphic on Top blocks meanders on both sides of S
+  const b1 = board([
+    part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 25, 0, {"1": "S"}),
+    track("S", "Top", [[0, 0], [25, 0]], .2),
+    part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 32, 20, {"1": "REF"}),
+    track("REF", "Top", [[0, 20], [32, 20]], .2),
+    {id: "cgTop", kind: "graphic", layer: "Top", net: "GND", fill: true, closed: true, width: 0, points: [[2, .35], [23, .35], [23, 5], [2, 5]]},
+    {id: "cgBot", kind: "graphic", layer: "Top", net: "GND", fill: true, closed: true, width: 0, points: [[2, -5], [23, -5], [23, -.35], [2, -.35]]}
+  ]);
+  b1.lengthTuning = {version: 1, groups: [{name: "G1", members: ["S", "REF"], tolerance: .1}], targets: {}};
+  const r1 = L.autoTune(b1, defs, {style: "accordion", amplitude: 1.5, maxAmplitude: 2, gap: .3});
+  L.applyPlan(b1, r1.plan);
+  const tr1 = b1.items.find(i => i.kind === "track" && i.net === "S");
+  assert.ok(Math.max(...tr1.points.map(p => Math.abs(p[1]))) <= 0.1 + 1e-3, "meander must not enter board copper graphic");
+
+  // 2. Footprint copper shapes (filled polygon & circle, plus mirrored bottom part) block meanders
+  const cuDef = {id: id(), name: "CuPart", footprint: {name: "CuPart", pads: [{number: "1", x: 0, y: 2, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: [
+    {kind: "path", layer: "Top", fill: true, closed: true, width: 0, points: [[-10, .35], [10, .35], [10, 5], [-10, 5]]},
+    {kind: "path", layer: "Top", fill: true, closed: true, width: 0, points: [[-10, -5], [10, -5], [10, -.35], [-10, -.35]]}
+  ]}};
+  defs.set(cuDef.id, cuDef);
+  const b2 = board([
+    part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 25, 0, {"1": "S"}),
+    track("S", "Top", [[0, 0], [25, 0]], .2),
+    part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 32, 20, {"1": "REF"}),
+    track("REF", "Top", [[0, 20], [32, 20]], .2),
+    part("F1", cuDef.id, 12.5, 0, {"1": "GND"})
+  ]);
+  b2.lengthTuning = {version: 1, groups: [{name: "G2", members: ["S", "REF"], tolerance: .1}], targets: {}};
+  const r2 = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.5, maxAmplitude: 2, gap: .3});
+  L.applyPlan(b2, r2.plan);
+  const tr2 = b2.items.find(i => i.kind === "track" && i.net === "S");
+  assert.ok(Math.max(...tr2.points.map(p => Math.abs(p[1]))) <= 0.1 + 1e-3, "meander must not enter footprint copper shape");
+
+  // 3. Mirrored bottom-side footprint copper circle & polygon are checked at mirrored coordinates on Bottom
+  const asymDef = {id: id(), name: "AsymCu", footprint: {name: "AsymCu", pads: [], shapes: [
+    {kind: "circle", layer: "Bottom", x: 4, y: 0, r: .8, width: .2, fill: true}
+  ]}};
+  defs.set(asymDef.id, asymDef);
+  const b3 = board([part("M1", asymDef.id, 10, 0, {}, {layer: "Bottom", mirror: true})]);
+  const chkBot = L.obstacles(b3, defs, {}).checker({net: "S", layer: "Bottom", clearance: .2, gap: .2});
+  assert.equal(chkBot(5.5, 0, 6.5, 0, .1), false, "mirrored bottom-side footprint copper circle blocks at x=6 on Bottom");
+  assert.equal(chkBot(13.5, 0, 14.5, 0, .1), true, "unmirrored ghost at x=14 is clear on Bottom");
+});
+
 console.log("PASS " + passed + " length-tuning tests");

@@ -454,4 +454,37 @@ function validateProject(project) {
   assert.equal(JSON.stringify(doc.items), snap, "failed subtracts leave document untouched");
 }
 
+// ------------------------------------------------------------ 6. Slice interior hole must NOT erase unrelated overlapping pours
+{
+  // 6a. Targeted slice (opts.ids) producing an interior hole over an unrelated overlapping pour on the same layer
+  const outer = PP.make(rect(5, 5, 55, 55), {id: "outer", name: "GND", net: "GND", layer: "Top", pourIndex: 1});
+  const inner = PP.make(rect(20, 20, 40, 40), {id: "inner", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 0});
+  const proj = makeProject([via("v1", 8, 8, "GND"), via("v2", 52, 52, "GND"), via("v3", 30, 30, "+3V3"), outer, inner]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+  const innerBefore = totalCopper(doc, "inner");
+  ok(innerBefore > 350, "inner +3V3 pour has full copper before slice");
+
+  const res = PP.slicePolygons(doc, new Map(), [[22, 30], [38, 30]], {ids: ["outer"], gap: 2, project: proj});
+  assert.equal(res.ok, true, "interior gapped slice succeeds");
+  assert.equal(res.cutouts.length, 0, "slice must not emit layer-wide cutout over unrelated overlapping pour");
+  near(totalCopper(doc, "inner"), innerBefore, 1e-2, "unrelated overlapping +3V3 pour keeps 100% of its copper");
+  ok(res.created.length >= 1, "holed sliced polygon split into hole-free pieces");
+  validateProject(proj);
+
+  // 6b. Locked overlapping pour on the same layer is skipped and must NOT be erased by a cutout from slicing outer
+  const outer2 = PP.make(rect(5, 5, 55, 55), {id: "outer2", name: "GND", net: "GND", layer: "Top", pourIndex: 1});
+  const lockedInner = PP.make(rect(20, 20, 40, 40), {id: "lockedInner", name: "5V", net: "+5V", layer: "Top", pourIndex: 0, locked: true});
+  const proj2 = makeProject([via("v1", 8, 8, "GND"), via("v2", 52, 52, "GND"), via("v3", 30, 30, "+5V"), outer2, lockedInner]);
+  const doc2 = getBoard(proj2);
+  PP.apply(doc2, new Map(), {project: proj2});
+  const lockedBefore = totalCopper(doc2, "lockedInner");
+  const res2 = PP.slicePolygons(doc2, new Map(), [[22, 30], [38, 30]], {gap: 2, project: proj2});
+  assert.equal(res2.ok, true, "unlocked outer sliced while locked inner skipped");
+  assert.deepEqual(res2.skippedLocked, ["lockedInner"]);
+  assert.equal(res2.cutouts.length, 0, "no layer-wide cutout emitted over locked overlapping pour");
+  near(totalCopper(doc2, "lockedInner"), lockedBefore, 1e-2, "locked overlapping pour keeps 100% of its copper");
+  validateProject(proj2);
+}
+
 console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");

@@ -3861,7 +3861,15 @@ globalThis.WaffleRouter = (() => {
     const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset();
     const ids = o.ids ? new Set(o.ids) : null;
-    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && !isArcTrack(i) && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
+    // Skip tracks belonging to length-tuning meanders so glossing does not flatten matched delays.
+    const meanderIds = new Set();
+    for (const d of board?.lengthTuning?.meanders || []) {
+      if (d?.source?.trackId) meanderIds.add(d.source.trackId);
+      if (d?.source?.partnerTrackId) meanderIds.add(d.source.partnerTrackId);
+      if (Array.isArray(d?.source?.itemIds)) for (const id of d.source.itemIds) meanderIds.add(id);
+    }
+    const isMeander = i => (typeof i.groupId === "string" && i.groupId.startsWith("meander:")) || meanderIds.has(i.id);
+    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && !isArcTrack(i) && !isMeander(i) && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
     const modify = [], remove = new Set();
     const key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     // Merge pairs of tracks that meet end to end where nothing else connects.
@@ -3892,25 +3900,36 @@ globalThis.WaffleRouter = (() => {
         owner.set(uf.root(a), a);
       }
     }
-    for (const {t, points, ids: mergedIds} of work.values()) {
-      let pts = simplify(points);
-      if (o.shortcut !== false && pts.length > 2) {
+    try {
+      for (const {t, points, ids: mergedIds} of work.values()) {
+        let pts = simplify(points);
         const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
-        if (nid === NONET) {
-          W.scene.reset();
+        const shortcutRan = o.shortcut !== false && pts.length > 2;
+        if (shortcutRan) {
+          if (nid === NONET) {
+            for (const mid of mergedIds) {
+              const own = W.ownerById.get(mid);
+              if (own != null) W.scene.set(own, {kind:"track", points:[pts[0]], width:0, layer:t.layer, net:NONET});
+            }
+          }
+          const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
+          c.until = clock() + (o.budgetMs || 20);
+          const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
+          pts = o.effort === "weak" ? optimize(c, pts, style, 120, false, (2 * t.width + c.maxClr) ** 2 * 2) : optimize(c, pts, style, 300);
+        }
+        const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
+        if (o.shortcut !== false && (changed || nid === NONET && shortcutRan)) {
+          const ownT = W.ownerById.get(t.id);
           for (const mid of mergedIds) {
             const own = W.ownerById.get(mid);
-            if (own != null) W.scene.set(own, {kind:"track", points:[pts[0]], width:0, layer:t.layer, net:NONET});
+            if (own != null && own !== ownT) W.scene.set(own, {kind:"track", points:[pts[0]], width:0, layer:t.layer, net:W.owners[own].net});
           }
+          if (ownT != null) W.scene.set(ownT, {kind:"track", points:pts, width:t.width, layer:t.layer, net:W.owners[ownT].net});
         }
-        const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
-        c.until = clock() + (o.budgetMs || 20);
-        const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
-        pts = o.effort === "weak" ? optimize(c, pts, style, 120, false, (2 * t.width + c.maxClr) ** 2 * 2) : optimize(c, pts, style, 300);
-        if (nid === NONET) W.scene.reset();
+        if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
       }
-      const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
-      if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
+    } finally {
+      W.scene.reset();
     }
     return {add:[], remove:[...remove], modify};
   }

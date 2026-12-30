@@ -64,14 +64,11 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Whether a path draws anything: a line with a width, or a filled outline.
   const drawsInk=s=>+s.width>0||!!(s.fill&&s.closed);
-  // Same transform as Waffle.world: rotate about the origin, then translate.
-  function world(x,y,frame){
-    if(!frame)return [x,y];
-    const q=frame.angle?Waffle.rotate([x,y],frame.angle):[x,y];return [q[0]+frame.x,q[1]+frame.y];
-  }
+  // Same transform as Waffle.world: mirror X (if set), rotate about the origin, then translate.
+  function world(x,y,frame){return frame?Waffle.world([x,y],frame):[x,y];}
   const curves=WaffleGeometryCurves;
   const pathArc=item=>!item.fill&&Waffle.pathArc(item);
-  const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
+  const placedArc=(edge,part)=>part?curves.placeEdge(edge,curves.artworkFrame(part)):edge;
   // The points of a packed row (WafflePackedBoard) as x, y, x, y… in out, without the pairs that reading
   // row.points makes, and how many; -1 for a row whose points are to be read as they are.
   const flatPoints=(row,out)=>globalThis.WafflePackedBoard.readPoints(row,out);
@@ -7031,7 +7028,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(res.status==="missed"||res.status==="invalid")continue;
       if(poly.locked){skippedLocked.push(poly.id);continue;}
       if(res.status==="empty"){emptied.push(poly.id);continue;}
-      plans.push({poly,pieces:res.pieces.slice().sort((a,b)=>islandArea(b)-islandArea(a))});
+      // Split any holed island into simple hole-free pieces rather than emitting a layer-wide
+      // cutout polygon (which would erase unrelated overlapping pours on the same layer).
+      const pieces=res.pieces.flatMap(p=>p.holes?.length?splitHoledIsland(p):[p]).sort((a,b)=>islandArea(b)-islandArea(a));
+      plans.push({poly,pieces});
     }
     if(!plans.length){
       if(skippedLocked.length){
@@ -7067,12 +7067,6 @@ globalThis.WafflePolygonPour=(()=>{
         doc.items.splice(idx+1,0,...clones);
       }
       if(!poly.shelved)unshelvedTouched.push(poly.id,...clones.map(c=>c.id));
-      for(const piece of pieces){
-        for(const h of piece.holes||[]){
-          const cut=makeHoleCutout(poly.layer,h);
-          if(cut){doc.items.push(cut);cutouts.push(cut.id);}
-        }
-      }
     }
     const postIds=[...unshelvedTouched,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
@@ -7428,7 +7422,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {reset,mix,field,value,points,record,term:old?wordsTerm5:wordsTerm,w0:()=>h0>>>0,w1:()=>h1>>>0,words:()=>[h0>>>0,h1>>>0],hex:()=>(h0>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0")};
   }
-  const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
+  const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","mirror"];
   const POINTS_FIELD=geometryFields.indexOf("points");
   const geometryFieldWords=geometryFields.map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
   const FIELD_IDX=new Int32Array(geometryFields.length),FIELD_VAL=new Array(geometryFields.length);
@@ -7477,6 +7471,7 @@ globalThis.WafflePolygonPour=(()=>{
     if((v=i.backdrill)!==undefined){FIELD_IDX[n]=38;FIELD_VAL[n++]=v;}
     if((v=i.tent)!==undefined){FIELD_IDX[n]=39;FIELD_VAL[n++]=v;}
     if((v=i.ipc4761)!==undefined){FIELD_IDX[n]=40;FIELD_VAL[n++]=v;}
+    if((v=i.mirror)!==undefined){FIELD_IDX[n]=41;FIELD_VAL[n++]=v;}
     return n;
   }
   function landExtent(p){
@@ -7517,11 +7512,11 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(i.kind==="part"){
       const fp=fpOpt!==undefined?fpOpt:partFp(defs,i);
-      const ang=i.angle||0,rad=ang?ang*Math.PI/180:0,cs=ang?Math.cos(rad):1,sn=ang?Math.sin(rad):0,ix=i.x,iy=i.y;
+      const ang=i.angle||0,rad=ang?ang*Math.PI/180:0,cs=ang?Math.cos(rad):1,sn=ang?Math.sin(rad):0,ix=i.x,iy=i.y,mx=i.mirror?-1:1;
       let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       const pads=fp?.pads;
       if(pads)for(let k=0,len=pads.length;k<len;k++){
-        const p=pads[k],s=landExtent(p)*.75,px=+p.x||0,py=+p.y||0;
+        const p=pads[k],s=landExtent(p)*.75,px=(+p.x||0)*mx,py=+p.y||0;
         const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
         if(cx-s<x0)x0=cx-s;if(cy-s<y0)y0=cy-s;if(cx+s>x1)x1=cx+s;if(cy+s>y1)y1=cy+s;
       }
@@ -7532,13 +7527,13 @@ globalThis.WafflePolygonPour=(()=>{
           const pts=s.points;
           if(Array.isArray(pts)){
             for(let j=0,pl=pts.length;j<pl;j++){
-              const q=pts[j],px=+q[0]||0,py=+q[1]||0;
+              const q=pts[j],px=(+q[0]||0)*mx,py=+q[1]||0;
               const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
               if(!finite(cx)||!finite(cy))continue;
               if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;
             }
           }else if(finite(s.x)){
-            const px=+s.x||0,py=+s.y||0;
+            const px=(+s.x||0)*mx,py=+s.y||0;
             const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
             if(finite(cx)&&finite(cy)){if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;}
           }
@@ -12467,7 +12462,7 @@ globalThis.WafflePolygonPour=(()=>{
       gx0,gy0,TS,cols:Math.max(1,Math.ceil((gx1-gx0)/TS)),rows:Math.max(1,Math.ceil((gy1-gy0)/TS)),pack:packJob(job)};
   }
   // What an item contributes to a pour, compared field by field (references first).
-  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","points","w","h","width","diameter","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","footprintName","sourcePour","r","style","pourIndex"])];
+  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","mirror","points","w","h","width","diameter","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","footprintName","sourcePour","r","style","pourIndex"])];
   const fpPrints=new WeakMap();
   function fpPrint(defs,i){
     if(i.kind!=="part")return null;
@@ -12482,7 +12477,7 @@ globalThis.WafflePolygonPour=(()=>{
     track:["kind","points","width","layer","net","fill","closed","keepout","keepoutRestrictions","sourcePour"],
     via:["kind","x","y","diameter","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill","tent","ipc4761"],
     pad:["kind","x","y","w","h","diameter","angle","shape","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill"],
-    part:["kind","x","y","angle","def","footprintName","pinNets","layer","ref","value"],
+    part:["kind","x","y","angle","mirror","def","footprintName","pinNets","layer","ref","value"],
     label:["kind","x","y","angle","size","text","layer","font","fontWidth","width","strokeFont","family","bold","italic","justify","align","upright","mirrored","lineSpacing","inverted","frame","margin","barcode","sourceTextBox","keepout"],
     polygon:["kind","points","outline","layer","cutout"]};
   KIND_FIELDS.graphic=KIND_FIELDS.track;

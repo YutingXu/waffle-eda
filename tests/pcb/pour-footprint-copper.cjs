@@ -184,4 +184,48 @@ test("a saved board's joined tab is current, and a pad that changes net makes it
   assert.deepEqual(P.stale(doc, again.defs, {project: saved}), ["pour"]);
   fill(again);for (const at of b.points) assert.ok(!covered(again, at) && gap(again, at) >= GAP - 1e-3);
 });
+
+test("mirrored parts pour, clear, bound and invalidate at mirrored coordinates", () => {
+  const arcPts = [];
+  for (let i = 0; i <= 8; i++) { const a = (i / 8) * Math.PI / 2; arcPts.push([4 + Math.cos(a), 5 - Math.sin(a)]); }
+  const fp = {
+    name: "AsymMirror",
+    pads: [pad("1", 2, 0)],
+    shapes: [
+      region(rect(3, -1, 6, 1)),
+      {kind: "circle", layer: "Top", x: 5, y: -4, r: .7, width: .2},
+      {kind: "path", layer: "Top", width: .3, points: arcPts, arc: {kind: "arc", c: [4, 5], r: 1, start: 0, end: 90, ccw: true}},
+      region(rect(7, -1, 9, 1), {keepout: true}),
+      {kind: "path", layer: "Top", width: 0, closed: true, cutout: true, points: rect(7, 2, 9, 4)}
+    ]
+  };
+  for (const angle of [0, 90]) {
+    const project = Waffle.project("Mirrored pour"), doc = project.documents.find(d => d.kind === "pcb");
+    project.library.push({id: "asym", name: "asym", footprint: Waffle.clone(fp)});
+    doc.outline = rect(0, 0, 40, 40);
+    doc.items = [
+      Object.assign(P.make(rect(1, 1, 39, 39), {layer: "Top", net: "OTHER", clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+      {id: "part", kind: "part", def: "asym", ref: "U1", value: "", x: 20, y: 20, angle, layer: "Top", mirror: true, pinNets: {1: "A"}}
+    ];
+    WaffleSignals.attach(project);
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const part = doc.items[1], unmirrored = {...part, mirror: false};
+    const b = {project, doc, defs};
+    fill(b);
+    const locals = [[4.5, 0], [5, -4], [4.7, 4.3], [8, 0], [8, 3]];
+    const box = I.itemBox(part, defs);
+    for (const loc of locals) {
+      const mPt = Waffle.world(loc, part), uPt = Waffle.world(loc, unmirrored);
+      assert.equal(covered(b, mPt), false, `angle=${angle} mirrored point ${loc} -> ${mPt} must be cleared`);
+      assert.equal(covered(b, uPt), true, `angle=${angle} unmirrored ghost ${loc} -> ${uPt} must stay filled`);
+      assert.ok(mPt[0] >= box[0] - 1e-6 && mPt[0] <= box[2] + 1e-6 && mPt[1] >= box[1] - 1e-6 && mPt[1] <= box[3] + 1e-6,
+        `angle=${angle} itemBox ${JSON.stringify(box)} must contain mirrored point ${JSON.stringify(mPt)}`);
+    }
+    assert.deepEqual(P.stale(doc, defs, {project}), [], `angle=${angle} fresh after fill`);
+    const sigMirrored = WafflePCBPours.signature(doc, defs, project);
+    part.mirror = false;
+    assert.notEqual(WafflePCBPours.signature(doc, defs, project), sigMirrored, `angle=${angle} WafflePCBPours.signature must change when item.mirror toggles`);
+    assert.deepEqual(P.stale(doc, defs, {project}), ["pour"], `angle=${angle} pour must become stale when item.mirror toggles`);
+  }
+});
 console.log(passed + " pour-footprint-copper tests passed");

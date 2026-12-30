@@ -522,7 +522,7 @@ globalThis.WaffleLengthUI = (() => {
         : "Click a track to tune its length." + keys("amplitude", "gap", "mitre", "rounding"));
     });
     for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) host.registerAction(a, () => command(a));
-    host.registerAction("phase-tune-static", () => WaffleLength.matchPhase(host.doc(), host.defs(), {rounding: prefs.rounding, edit: host.edit, info: host.info}));
+    host.registerAction("phase-tune-static", () => WaffleLength.matchPhase(host.doc(), host.defs(), {project: host.project?.(), rounding: prefs.rounding, edit: host.edit, info: host.info}));
     host.redraw();
   });
 

@@ -2191,6 +2191,44 @@ test("a long way of the pointer is thinned, and its last place kept", () => {
   const {session, whole} = s.restart(); assert.ok(whole); assert.ok(moves <= 64, moves + " moves"); assert.deepEqual(session.commit().add[0].points.at(-1), s.commit().add[0].points.at(-1));
 });
 
+test("gloss updates W.scene across multiple tracks so opposing shortcuts cannot short", () => {
+  // Multi-track glossing: two tracks 2.6mm apart whose independent 45-deg shortcuts cross in the middle
+  for (const [netA, netB] of [["A", "B"], ["", ""]]) {
+    const b = {kind:"pcb", outline:[[-10, -10], [18, -10], [18, 15], [-10, 15]], items:[
+      {id:"tA", kind:"track", net:netA, layer:"Top", width:.2, points:[[0, 0], [0, -2], [1, -3], [10, -3], [10, 4]]},
+      {id:"tB", kind:"track", net:netB, layer:"Top", width:.2, points:[[8, 6], [8, 8], [-3, 8], [-4, 7], [-4, 3], [-1, 3]]}
+    ]};
+    const plan = R.gloss(b, new Map(), {rules:{clearance:.2}});
+    R.apply(b, plan);
+    const ta = b.items.find(i => i.id === "tA"), tb = b.items.find(i => i.id === "tB");
+    let minGap = Infinity;
+    for (let i = 1; i < ta.points.length; i++) for (let j = 1; j < tb.points.length; j++) {
+      minGap = Math.min(minGap, Math.sqrt(WaffleGeometry.segmentDistanceSquared(...ta.points[i - 1], ...ta.points[i], ...tb.points[j - 1], ...tb.points[j])) - .2);
+    }
+    assert.ok(minGap >= .2 - 1e-4, `gloss (${netA || "NONET"}/${netB || "NONET"}) must not short tracks (minGap=${minGap.toFixed(4)})`);
+  }
+});
+
+test("gloss preserves tuned length-matching meanders while still glossing ordinary tracks", () => {
+  // Gloss must not flatten tuned length-matching meanders (registered in lengthTuning.meanders or groupId meander:*)
+  const meanderPts = [[0, 0], [3, 0], [3, 2], [4, 2], [4, 0], [5, 0], [5, 2], [6, 2], [6, 0], [12, 0]];
+  const meanderPts2 = [[0, 6], [3, 6], [3, 8], [4, 8], [4, 6], [5, 6], [5, 8], [6, 8], [6, 6], [12, 6]];
+  const wigglyPts = [[0, -6], [3, -6], [3, -8], [9, -8], [9, -6], [12, -6]];
+  const bm = {
+    kind:"pcb", outline:[[-5, -12], [20, -12], [20, 12], [-5, 12]],
+    lengthTuning:{version:1, meanders:[{id:"m1", kind:"single", net:"M1", layer:"Top", source:{trackId:"tm1", a:[0, 0], b:[12, 0]}}]},
+    items:[
+      {id:"tm1", kind:"track", net:"M1", layer:"Top", width:.2, points:meanderPts.map(p => [...p])},
+      {id:"tm2", kind:"track", net:"M2", layer:"Top", width:.2, groupId:"meander:m2", points:meanderPts2.map(p => [...p])},
+      {id:"tw", kind:"track", net:"W", layer:"Top", width:.2, points:wigglyPts.map(p => [...p])}
+    ]
+  };
+  const mPlan = R.gloss(bm, new Map(), {rules:{clearance:.2}});
+  assert.ok(!mPlan.modify.some(m => m.id === "tm1"), "meander registered in lengthTuning.meanders must not be flattened by gloss");
+  assert.ok(!mPlan.modify.some(m => m.id === "tm2"), "meander tagged with groupId meander:* must not be flattened by gloss");
+  assert.ok(mPlan.modify.some(m => m.id === "tw"), "ordinary non-meander wiggly track is still glossed");
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }
