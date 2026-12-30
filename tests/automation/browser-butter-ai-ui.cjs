@@ -254,6 +254,12 @@ async function agentWalk(browser, profile, shots) {
     await input.fill("And then?");
     assert.deepEqual(await primaries(), ["Ask"]);
     await input.fill("");
+    // With nothing chosen there is nothing to say how many of, and no accent.
+    const ticked = await change.locator(".agent-change-row input:checked").elementHandles(), apply = change.locator(".agent-apply");
+    for (const box of ticked) await box.uncheck();
+    assert.deepEqual([await apply.textContent(), await apply.isDisabled(), await primaries()], ["Apply", true, []]);
+    for (const box of ticked) await box.check();
+    assert.deepEqual(await primaries(), ["Apply 3 changes"]);
 
     // Apply hands the focus to its Undo, and Undo to what it left.
     await change.getByRole("button", {name:"Apply 3 changes"}).click();
@@ -356,33 +362,46 @@ async function agentWalk(browser, profile, shots) {
     assert.ok(dragged.held && dragged.marked && rest.items > 800);
     assert.ok(dragged.again > 0 && dragged.again <= 5 * 2, "a drag reads what it holds, not the board: " + dragged.again);
     assert.equal(dragged.differs, 0);
+    // The same with the whole board in the hand: the net keeps its line.
+    await page.evaluate(() => { const h = WaffleNavHost; h.select(h.doc().items.map(i => i.id)); });
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await page.mouse.move(at[0] + 30, at[1] + 40, {steps:4});
+    const all = await reading();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.ok(all.held && all.marked && all.again > 800);
+    assert.equal(all.differs, 0);
 
+    // A changed part has its tag at every zoom, also a lying one, whose name and value stand over the middle of its sides.
     // No tag lies on the writing of a sheet, nor does its stem cross it.
-    const covered = await page.evaluate(async () => {
-      await WaffleLazy.need("WaffleSchFields");
-      const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "schematic"), defs = h.defs(), part = doc.items.find(i => i.ref === "C1");
-      const words = doc.items.flatMap(i => i.kind === "part" ? WaffleSchFields.list(i, defs.get(i.def), WaffleCanvas.referencePositions(i, defs.get(i.def), "schematic"), doc).map(f => [f.text, Waffle.bounds(WaffleSchFields.quad(f))])
-        : i.kind === "netlabel" ? [[i.text, WaffleSchAppearance.labelBox(i, doc)]] : []);
-      const ctx = Object.assign(document.createElement("canvas"), {width:900, height:900}).getContext("2d"), P = CanvasRenderingContext2D.prototype, {fillText, moveTo, lineTo} = P, bad = [];
-      let boxes = [], from = null, tags = 0;
-      WaffleAgentOverlay.setProposalPreview({ops:[{op:"set", target:"item", document:doc.id, id:part.id, path:["value"], before:part.value, after:"100 nF"}]}, null, {tags:["10 → 100 nF"]});
-      P.fillText = function (text, ...rest) { const m = this.getTransform(); tags++; boxes.push([m.e, m.f, m.e + this.measureText(text).width + 14, m.f + 18]); return fillText.call(this, text, ...rest); };
-      P.moveTo = function (x, y) { from = [x, y]; return moveTo.call(this, x, y); };
-      P.lineTo = function (x, y) { if (this === ctx && this.getTransform().a === 1) boxes.push([Math.min(from[0], x), Math.min(from[1], y), Math.max(from[0], x), Math.max(from[1], y)]); return lineTo.call(this, x, y); };
-      try {
-        for (let s = 2; s < 40; s *= 1.06) {
-          boxes = [];
-          const [x, y] = [450 - part.x * s, 450 - part.y * s];
-          ctx.setTransform(s, 0, 0, s, x, y);
-          WaffleAgentOverlay.paint(ctx, {scale:s, dpr:1, worldToScreen:q => [q[0] * s + x, q[1] * s + y]}, doc);
-          for (const [l, t, r, b] of boxes) for (const [text, w] of words)
-            if (Math.min(r, w[2] * s + x) - Math.max(l, w[0] * s + x) > 0 && Math.min(b, w[3] * s + y) - Math.max(t, w[1] * s + y) > 0) bad.push(text + " at " + s.toFixed(1));
-        }
-      } finally { Object.assign(P, {fillText, moveTo, lineTo}); WaffleAgentOverlay.clearProposalPreview(); }
-      return {tags, bad};
-    });
-    assert.ok(covered.tags > 40, covered.tags + " tags");
-    assert.deepEqual(covered.bad, []);
+    for (const [ref, after, tag] of [["C1", "100 nF", "10 → 100 nF"], ["R2", "220 Ω", "100 → 220 Ω"]]) {
+      const covered = await page.evaluate(async ([ref, after, tag]) => {
+        await WaffleLazy.need("WaffleSchFields");
+        const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "schematic"), defs = h.defs(), part = doc.items.find(i => i.ref === ref);
+        const words = doc.items.flatMap(i => i.kind === "part" ? WaffleSchFields.list(i, defs.get(i.def), WaffleCanvas.referencePositions(i, defs.get(i.def), "schematic"), doc).map(f => [f.text, Waffle.bounds(WaffleSchFields.quad(f))])
+          : i.kind === "netlabel" ? [[i.text, WaffleSchAppearance.labelBox(i, doc)]] : []);
+        const ctx = Object.assign(document.createElement("canvas"), {width:900, height:900}).getContext("2d"), P = CanvasRenderingContext2D.prototype, {fillText, moveTo, lineTo} = P, bad = [];
+        let boxes = [], from = null, tagged = false;
+        WaffleAgentOverlay.setProposalPreview({ops:[{op:"set", target:"item", document:doc.id, id:part.id, path:["value"], before:part.value, after}]}, null, {tags:[tag]});
+        P.fillText = function (text, ...rest) { const m = this.getTransform(); tagged = true; boxes.push([m.e, m.f, m.e + this.measureText(text).width + 14, m.f + 18]); return fillText.call(this, text, ...rest); };
+        P.moveTo = function (x, y) { from = [x, y]; return moveTo.call(this, x, y); };
+        P.lineTo = function (x, y) { if (this === ctx && this.getTransform().a === 1) boxes.push([Math.min(from[0], x), Math.min(from[1], y), Math.max(from[0], x), Math.max(from[1], y)]); return lineTo.call(this, x, y); };
+        try {
+          for (let s = 2; s < 40; s *= 1.06) {
+            boxes = []; tagged = false;
+            const [x, y] = [450 - part.x * s, 450 - part.y * s];
+            ctx.setTransform(s, 0, 0, s, x, y);
+            WaffleAgentOverlay.paint(ctx, {scale:s, dpr:1, worldToScreen:q => [q[0] * s + x, q[1] * s + y]}, doc);
+            if (!tagged) bad.push("no tag at " + s.toFixed(1));
+            for (const [l, t, r, b] of boxes) for (const [text, w] of words)
+              if (Math.min(r, w[2] * s + x) - Math.max(l, w[0] * s + x) > 0 && Math.min(b, w[3] * s + y) - Math.max(t, w[1] * s + y) > 0) bad.push(text + " at " + s.toFixed(1));
+          }
+        } finally { Object.assign(P, {fillText, moveTo, lineTo}); WaffleAgentOverlay.clearProposalPreview(); }
+        return bad;
+      }, [ref, after, tag]);
+      assert.deepEqual(covered, [], ref);
+    }
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

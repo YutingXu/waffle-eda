@@ -29,7 +29,7 @@
 .agent-workbench > .ui-tool-foot:has(> [data-over]) {border-block-start-color:var(--line)}
 :is(.ui-composer-notice,.ui-composer-status,.agent-shares):empty,.agent-composer-wrap > .ui-composer-note:not(:has(> :not(:empty))) {display:none}
 .agent-composer-wrap > .ui-composer-note {padding-inline:var(--s-12)}
-.agent-shares {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-shares {display:block;overflow-wrap:anywhere}
 .agent-pick[data-tone=warning] {color:var(--warning)}
 .agent-pick {flex:0 1 auto;min-inline-size:0;max-inline-size:11rem}
 .agent-trust {flex:none}

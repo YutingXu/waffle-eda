@@ -428,7 +428,7 @@ globalThis.WaffleAgentView = (() => {
       const on = turn.enabledOps.size;
       block.querySelector(".ui-section-title").textContent = title();
       count.textContent = "Suggested change" + (all === 1 ? "" : "s") + ". " + (on === all ? "Nothing is applied yet." : on + " of " + all + " chosen.");
-      apply.textContent = "Apply " + (on === 1 ? "change" : plural(on, "change"));
+      apply.textContent = !on ? "Apply" : "Apply " + (on === 1 ? "change" : plural(on, "change"));
       apply.disabled = !on || !!turn.applying;
     };
     const preview = K.button(turn.ghostHidden || act.covered() ? "Show on canvas" : "Hide preview", {variant: "quiet", size: "sm", run: () => act.preview(turn)});

@@ -349,8 +349,9 @@ globalThis.WaffleAgentOverlay = (() => {
   // ------------------------------------------------------------------ what is on the drawing
   // Read once for each document and kept until an edit: what a tag should not cover, the writing that a mark goes round and
   // the copper of each net. A drag moves things without an edit, so what it holds is left out of that and read for each paint.
+  // The revision is key enough: it counts every edit, Undo and outside change, and a refused edit or a cancelled drag puts the same objects back as they were.
   const WORDS = 8; // what covering writing costs a tag, where a part costs 1 and a pad 2
-  const HELD_MAX = 200; // a larger selection is left out only: reading it would slow the drag
+  const HELD_MAX = 2000; // a larger selection is left out only: reading it would slow the drag (2000 take about 6 ms a paint, 10,000 take 48)
   let kept = new WeakMap(), hand = null, frame = null;
   // What a drag has moved so far (dragHint in editor.js).
   const heldBy = d => [d.item, ...(d.resize?.affected || d.segment?.followers?.map(f => f.wire) || d.translation?.affected || []), ...(d.mirrorItems || [])].filter(Boolean);
@@ -507,9 +508,9 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   // ------------------------------------------------------------------ tags beside what they speak of
-  // Where a stem can leave an object: [point, the way out], in world units. The middle of a side of its box, or the middle
-  // and the quarters of a track.
-  const boxSpots = b => { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; return [[[b[2], y], [1, 0]], [[b[0], y], [-1, 0]], [[x, b[3]], [0, 1]], [[x, b[1]], [0, -1]]]; };
+  // Where a stem can leave an object: [point, the way out], in world units. The middle of a side of its box, on its top and
+  // bottom also near the ends (the name and value of a lying part stand over the middle), or the middle and the quarters of a track.
+  const boxSpots = b => { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, q = (b[2] - b[0]) * .4; return [[[b[2], y], [1, 0]], [[b[0], y], [-1, 0]], ...[0, -q, q].flatMap(d => [[[x + d, b[3]], [0, 1]], [[x + d, b[1]], [0, -1]]])]; };
   const sideSpots = ([a, b, half]) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, n = [-dy / len, dx / len];
     return [.5, .25, .75].flatMap(t => [1, -1].map(k => [[a[0] + dx * t + k * n[0] * half, a[1] + dy * t + k * n[1] * half], [k * n[0], k * n[1]]]));

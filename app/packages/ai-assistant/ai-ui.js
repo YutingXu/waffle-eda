@@ -1216,7 +1216,7 @@ globalThis.WaffleAskUI = (() => {
     if (!GROWS) { ui.input.style.blockSize = "auto"; ui.input.style.blockSize = ui.input.scrollHeight + "px"; }
     // One next step at a time: what is typed, else the newest change that waits.
     const waiting = [...ui.ask.querySelectorAll(".agent-apply")];
-    for (const b of waiting) b.dataset.variant = b === waiting.at(-1) && !ui.input.value.trim() ? "primary" : "secondary";
+    for (const b of waiting) b.dataset.variant = b === waiting.at(-1) && !b.disabled && !ui.input.value.trim() ? "primary" : "secondary";
     ui.trustPick.set(trustName(), trust === "write" ? "warning" : null);
     ui.providerPick.b.hidden = (state?.providers?.length ?? 0) < 2;
     ui.providerPick.set(agent);
@@ -1338,6 +1338,7 @@ globalThis.WaffleAskUI = (() => {
     const body = K.el("div", "agent-body pane-scroll", null, d), ask = K.el("div", "agent-page", null, d), sub = K.el("div", "agent-page", null, d);
     body.addEventListener("scroll", syncEdge, {passive: true});
     body.append(ask, sub);
+    ask.addEventListener("change", syncComposer); // with nothing chosen, Apply gives up the accent
     body.addEventListener("toggle", syncEdge, true);
     if (G.ResizeObserver) { const sizes = new G.ResizeObserver(syncEdge); for (const n of [body, ask, sub]) sizes.observe(n); }
     const content = K.el("div", "agent-root", null, d);
