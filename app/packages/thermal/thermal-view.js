@@ -674,7 +674,7 @@ globalThis.WaffleThermalView = (() => {
     // Results tabs & table (or clean centered empty state before solve)
     if (!R) {
       right.append(WaffleUIKit.empty({title: "No thermal solution yet", centred: true,
-        text: "Click Analyse temperatures to compute steady-state board temperatures, hotspot locations and copper heat spreading."}));
+        text: refusal() || "Click Analyse temperatures to compute steady-state board temperatures, hotspot locations and copper heat spreading."}));
     } else {
       const rBody = el("div", null, "thm-res-body");
       const rTabs = WaffleUIKit.tabs([["hotspots", "Hotspots (" + R.report.hotspots.length + ")"], ["parts", "Parts (" + R.report.parts.length + ")"], ["model", "Model"]],
@@ -713,6 +713,8 @@ globalThis.WaffleThermalView = (() => {
     if (job) ui.run.disabled = true;
     ui.footEnd.append(ui.run);
   }
+  // Why the last analysis gave no temperatures, as long as nothing it read has changed.
+  const inputs = () => JSON.stringify([docId, H.revision(), TH().normalize(setup)]), refusal = () => state.refused?.inputs === inputs() ? state.refused.reason : "";
   function current() {
     const doc = board(), R = state.map;
     return doc && R && R.docId === doc.id ? R : null;
@@ -721,12 +723,16 @@ globalThis.WaffleThermalView = (() => {
   // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
   async function analyse(kind, input) {
     H.putMoveBack();
-    const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
+    const of = inputs(), handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
     job = handle;
     const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, ui.run === activeDoc().activeElement ? ui.run : null);
     if (ui?.run) ui.run.disabled = true;
     try { return await handle.done; }
-    catch (e) { if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard(input.doc) + e.message, e.cancelled ? "" : "error"); return null; }
+    catch (e) {
+      if (job !== handle) return null;
+      if (kind === "thermal.map" && !e.cancelled) state.refused = {inputs: of, reason: e.message};
+      say(e.cancelled ? "Analysis cancelled." : ofBoard(input.doc) + e.message, e.cancelled ? "" : "error"); return null;
+    }
     finally { if (job === handle) { job = null; if (ui?.run) { ui.run.disabled = false; back?.(ui.run); } } }
   }
   async function solveMap() {
@@ -738,7 +744,7 @@ globalThis.WaffleThermalView = (() => {
       doc, setup: TH().normalize(setup),
       opts: {project: H.project(), ...(spice ? {spiceLosses: spice, spiceOverrides: true, manualOverrideRefs: new Set(state.spiceEdited)} : {})}
     });
-    if (!out) return;
+    if (!out) { if (refusal() && !current()) { say("Not analysed.", "error"); paint(); } return; }
     const {result, report, coupled: c} = out.value, rs = report.summary, ms = now() - t0;
     state.map = {docId: doc.id, revision: out.revision, res: result, report, stamp: ++stamp, ms};
     images.clear();

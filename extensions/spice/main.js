@@ -109,22 +109,16 @@ exports.activate = function (api, context) {
     const parts = [];
     for (const doc of info.documents.filter(d => d.kind === "schematic"))
       parts.push(...await api.items.list({doc: doc.id, kind: "part", fields: ["id", "ref", "value", "def", "unit", "part", "parameters", "dnp", "doNotPopulate", "populate", "fitted", "sim"]}));
-    const defs = await api.defs.list({fields: ["id", "name", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
+    const defs = await api.defs.list({fields: ["id", "name", "description", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
     const sch = new Set((netlist.components || []).map(c => c.id)), schParts = parts.filter(p => sch.has(p.id));
-    let fitted = {}, variant = null, overrides = null;
     const names = new Set();
     for (const p of [...schParts, ...defs]) for (const k of Object.keys(p.parameters || {})) if (X.isSimParam(k)) names.add(k.toUpperCase().replace(/[_\s]+/g, " "));
-    try {
-      const r = await api.bom({source: "schematic", showDnp: true, groupBy: [], columns: ["designator", "dnp", ...[...names].map(n => "p:" + n)]});
-      variant = r.variant || null; overrides = {};
-      for (const row of r.rows || []) {
-        const ref = String(row[0]).toUpperCase();
-        if (row[1]) fitted[ref] = false;
-        const o = {}; [...names].forEach((n, i) => { if (row[i + 2] !== "" && row[i + 2] != null) o[n] = row[i + 2]; });
-        if (Object.keys(o).length) overrides[ref] = o;
-      }
-    } catch {
-      for (const p of schParts) if (p.dnp === true || p.doNotPopulate === true || p.populate === false || p.fitted === false || /^(dnp|dni|dnf)$/i.test(String(p.value || "").trim())) fitted[String(p.ref).toUpperCase()] = false;
+    const r = await api.bom({source: "schematic", showDnp: true, groupBy: [], columns: ["designator", "dnp", ...[...names].map(n => "p:" + n)]}), fitted = {}, overrides = {};
+    for (const row of r.rows || []) {
+      const ref = String(row[0]).toUpperCase();
+      if (row[1]) fitted[ref] = false;
+      const o = {}; [...names].forEach((n, i) => { if (row[i + 2] !== "" && row[i + 2] != null) o[n] = row[i + 2]; });
+      if (Object.keys(o).length) overrides[ref] = o;
     }
     const simModels = {};
     try {
@@ -134,7 +128,7 @@ exports.activate = function (api, context) {
         if (full?.text) { simModels[m.key] = full.text; if (m.sha256) simModels[m.sha256] = full.text; }
       }
     } catch {}
-    return {title: info.name, netlist, parts: schParts, defs, fitted, variant, overrides, simModels};
+    return {title: info.name, netlist, parts: schParts, defs, fitted, variant: r.variant || null, overrides, simModels};
   }
   function analysisSpec() {
     lib();

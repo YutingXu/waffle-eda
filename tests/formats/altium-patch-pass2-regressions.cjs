@@ -662,7 +662,7 @@ const MINIMAL_STEP = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Synthetic'),'2;
     {name: "Bus.Harness", bytes: harnessBytes}
   ]);
   assert.equal(imp.model.documents.length, 1, "board imported alongside OutJob and Harness sidecars");
-  const sidecarRow = imp.report.kinds.find(k => k.kind === "Project sidecar");
+  const sidecarRow = imp.report.kinds.find(k => k.kind === "Project member");
   assert.ok(sidecarRow && sidecarRow.dropped === 2, "both sidecar files recorded as skipped in fidelity report");
   console.log("PASS 11: P1/P2 WaffleTranslators.import skips Altium .OutJob and .Harness sidecars cleanly");
 }

@@ -538,19 +538,32 @@
     }
     return /^(U|IC)$/.test(alpha) && has("V+") ? "load" : null;
   }
+  // Whether a transistor is the N or the P kind (N-channel, NPN; P-channel, PNP), as the part itself says: its type field, else
+  // its name and value, else its description and other fields. null when none says, or they say both.
+  const N_KIND = /(?<![a-z])(?:n[ -]?ch(?:an(?:nel)?)?|nmos(?:fet)?|nfet|npn)(?![a-z])/i, P_KIND = /(?<![a-z])(?:p[ -]?ch(?:an(?:nel)?)?|pmos(?:fet)?|pfet|pnp)(?![a-z])/i;
+  function polarity(c, def, params) {
+    const rows = Object.entries({polarity: def?.generic?.params?.polarity, ...params}).filter(([, v]) => v != null && typeof v !== "object");
+    const typed = rows.filter(([k]) => /^(?:(?:fet|transistor|channel)[ _-]*)?(?:type|polarity)$/i.test(k.trim())).map(([, v]) => (/^[np]$/i.test(String(v).trim()) ? v + "-ch" : v));
+    for (const said of [typed, [def?.name, c.value], [def?.description, ...rows.map(r => r[1])]]) {
+      const text = said.join(" | "), n = N_KIND.test(text), p = P_KIND.test(text);
+      if (n !== p) return n ? "N" : "P";
+      if (n) return null;
+    }
+    return null;
+  }
   function fromPart(id, c, def, params) {
     const p = {}, pMap = new Map();
     for (const [n, v] of Object.entries(params || {})) { const k = n.toLowerCase().replace(/[\s_.]/g, ""); if (v != null && String(v).trim() !== "" && !pMap.has(k)) pMap.set(k, String(v)); }
     const get = k => pMap.get(k.toLowerCase().replace(/[\s_.]/g, "")) ?? null;
     const set = (k, v, note) => { if (v != null && String(v).trim() !== "") p[k] = {v: String(v), src: "user", ...(note ? {note} : {})}; };
-    const gp = def?.generic?.params || {}, value = String(c.value || "");
+    const gp = def?.generic?.params || {}, kind = polarity(c, def, params), value = String(c.value || "");
     const rr = {input: "RRI", output: "RRO", "input and output": "RRIO"};
     switch (id) {
       case "opamp": set("GBW", get("GBW")); set("Rails", rr[String(get("Rail-to-rail") || "").toLowerCase()] || null); set("Supply", get("Supply")); break;
       case "comparator": set("Hyst", get("Hysteresis")); set("Supply", get("Supply")); if (gp.output) set("Output", gp.output); break;
       case "ldo": set("Vout", get("Vout") || get("Output voltage")); if (get("Iout")) p.Ido = {v: get("Iout"), src: "derived", note: "dropout current taken as the rated output current"}; break;
-      case "mosfet": set("Rds", get("Rds(on)")); set("Polarity", gp.polarity ? String(gp.polarity).toUpperCase() : /p-?ch|pmos/i.test(def?.name + " " + value) ? "P" : null); break;
-      case "bjt": set("Polarity", gp.polarity ? String(gp.polarity).toUpperCase() : /pnp/i.test(def?.name + " " + value) ? "PNP" : null); break;
+      case "mosfet": set("Rds", get("Rds(on)")); set("Polarity", kind); break;
+      case "bjt": set("Polarity", kind && {N: "NPN", P: "PNP"}[kind]); break;
       case "capacitor": set("C", value, "the part value"); set("Vrated", get("Voltage")); set("Dielectric", (get("Dielectric") || "").replace(/\s.*$/, "") || null); set("Case", def?.generic?.package || def?.package || null); break;
       case "inductor": set("L", value, "the part value"); set("Irated", get("Current")); break;
       case "ferrite": set("Z100", (/(\d[\d.]*\s*[kM]?)\s*(Ω|ohm)?\s*@\s*100\s*MHz/i.exec(value) || [])[1] || null, "the part value"); set("Irated", get("Current")); break;
@@ -595,7 +608,7 @@
   }
 
   const BUILTIN_NOTE = "Generic (Waffle approximation): rounded typical values, not the vendor's model and not checked against a datasheet";
-  const api = {RUNGS, SOURCES, SOURCE_LABEL, TEMPLATES: T, BUILTIN_NOTE, hnum, supply, rec, chip, norm, SYN, template, values, rungOf, instantiate, benchCheck, suggest, fromPart, mapPins, fitJunction, cross, PLACEHOLDER};
+  const api = {RUNGS, SOURCES, SOURCE_LABEL, TEMPLATES: T, BUILTIN_NOTE, hnum, supply, rec, chip, norm, SYN, template, values, rungOf, instantiate, benchCheck, suggest, polarity, fromPart, mapPins, fitJunction, cross, PLACEHOLDER};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceModels = api;
 })();

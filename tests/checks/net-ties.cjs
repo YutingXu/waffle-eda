@@ -34,6 +34,14 @@ const defs = new Map([[tie.id, tie]]);
   assert.deepEqual(r.airwires, [], "both nets are routed");
   assert.deepEqual(r.nets.map(n => [n.name, n.islands, n.shorted]), [["AGND", 1, false], ["DGND", 1, false]]);
 }
+// A part whose component type says so (Altium's Net Tie types, which its boards store as 3 and 4) is one, whatever its
+// footprint says: its copper is no short, and its symbol joins its nets for ERC.
+for (const componentKind of ["netTieNoBom", "4"]) {
+  const plain = {...tie, footprint: {...tie.footprint, netTie: undefined}}, own = new Map([[tie.id, plain]]);
+  const typed = kind => { const b = board(); Object.assign(b.items[0], {componentKind: kind}); return C.inspect(b, own); };
+  assert.equal(typed("standard").shorts.length, 1, "an ordinary part with the same copper is a short");
+  assert.deepEqual([typed(componentKind).shorts, typed(componentKind).ties.map(t => t.ref)], [[], ["NT1"]], componentKind);
+}
 {
   // Without the module the same copper is a short (connectivity stays usable without net-ties.js).
   const keep = globalThis.WaffleNetTies; delete globalThis.WaffleNetTies;

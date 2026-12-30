@@ -177,21 +177,20 @@ globalThis.WaffleTranslators = (() => {
   }
 
   function importFiles(input, options = {}) {
-    const files = readFiles(input);
+    const selection = readFiles(input), files = selection.filter(f => !R.isUnread(f.name)), unread = selection.filter(f => R.isUnread(f.name));
+    if (!files.length) throw R.unrecognised(selection[0].name);
     // release: the host keeps the originals, so the import lets their bytes go once they are read (translator-adapters.js).
     if (options.release) for (const file of input) file.bytes = null;
     const selectedSheet=files.some(f=>/\.schdoc$/i.test(f.name));
-    const selectedAltium=files.some(f=>/\.(prjpcb|schdoc|pcbdoc|schlib|pcblib|intlib)$/i.test(f.name)) || options.translator==="altium";
     const selectedDbLib=files.some(f=>/\.(dblib|svndblib)$/i.test(f.name)) || options.translator==="altium-dblib";
     const detected = files.map(file => {
       if(selectedSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))return format("altium","import");
-      if(selectedAltium && /\.(harness|outjob)$/i.test(file.name))return format("altium","import");
       if(selectedDbLib && /\.(csv|tsv|txt|xlsx)$/i.test(file.name))return format("altium-dblib","import");
       const descriptor = R.detect(file.name, file.bytes);
       if (descriptor) return descriptor;
       const named = R.forName(file.name, null);
       if (named && !named.import) format(named.id, "import");
-      throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
+      throw R.unrecognised(file.name);
     });
     const explicit = options.translator == null ? null : format(options.translator, "import");
     const companionsOf = row => row.id === "kicad" ? [...new Set([...(row.companions || []), "step"])] : (row.companions || []);
@@ -205,6 +204,7 @@ globalThis.WaffleTranslators = (() => {
     // library. Companion STEP files are read only as references by the design importer.
     for (const row of members) if (row !== main && row.group && row.group === main.group) load(row, "import");
     const formats = detected.map(row => row.id), sink = fidelity(main, "import", members.map(row => row.id));
+    for (const f of unread) sink.add("Project member", "dropped", {file: f.path || f.name}, "Waffle does not read this file of the project. The design is opened without it.");
     const result = adapter(main, "import")(files, {...options, formats}, sink);
     if (!result?.model || !Array.isArray(result.model.documents) || !Array.isArray(result.model.library) || !result.provenance)
       throw Error(main.label + " returned an incomplete import.");

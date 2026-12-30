@@ -74,10 +74,5 @@ globalThis.WaffleDRCBodies = (() => {
     function drop() { if (kept) { kept = null; G.WaffleCollision3D?.letGo(0); } }
     return {steps, drop, due: () => kept ? kept.ledger.due.size : 0};
   }
-  /** The ids of the parts of a board that are not fitted. */
-  const unfit = (doc, defs, project) => {
-    const fits = G.WaffleVariants?.includer(project, undefined, defs);
-    return fits ? doc.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id) : [];
-  };
-  return Object.freeze({session, checks, unfit});
+  return Object.freeze({session, checks});
 })();

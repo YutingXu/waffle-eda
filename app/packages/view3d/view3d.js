@@ -781,7 +781,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false, modelChanges,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, bodiless: model.missing.filter(p => p.reason === S.NO_BODY).length, loadingModels: false, modelChanges,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
@@ -1937,7 +1937,10 @@ void main(){
       const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + (warnings.length - 1 === 1 ? " more shape" : " more shapes") + " could not be displayed." : warnings[0],
         more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();
-      if (!busy) { hud.textContent = text; return; }
+      if (!busy) {
+        const bodiless = !text && !preview && opt.components && built.mesh?.bodiless;
+        hud.textContent = bodiless ? WaffleI18n.plural(bodiless, "part has no 3D body", "parts have no 3D body") + "." : text; return;
+      }
       // The library's status line: a small spinner and what is still on its way (docs/ui-library.md#progress).
       const line = el("span", "ui-status-line"), spin = el("span", "ui-spinner");
       spin.setAttribute("data-size", "sm"); spin.setAttribute("aria-hidden", "true");

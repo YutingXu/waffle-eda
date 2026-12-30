@@ -147,7 +147,6 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       const firstSave=commits;await page.evaluate(()=>WaffleNavHost.saveAll());assert.equal(commits,firstSave);unchanged(destination);
       const count=exportCount;await action("save-project-zip");await page.waitForFunction(n=>globalThis.testArchiveCount>n,count);
       const offlineGrant=nextGrant();picked="zip";await action("open");
-      await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
       assert.deepEqual(await opened(offlineGrant),[2,2,20,62,92,255,1]);
       const offline=path.dirname(extracted);unchanged(offline);
       assert.equal(await exportedAngle(),"12.1234567894");
@@ -279,7 +278,6 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
     await action("save-project-zip");await exportsAtLeast(5);
     // Select the untouched first export. The later width edit can legitimately repour copper.
     zip=first;picked="zip";await action("open");
-    await page.getByRole("button",{name:"Extract and open…",exact:true}).click();
     await page.waitForFunction(()=>globalThis.WaffleNavHost.folderProject()?.grant==="grant-1");
     assert.deepEqual(fs.readFileSync(path.join(path.dirname(extracted),logical)),input);
     assert.equal(fs.readFileSync(path.join(path.dirname(extracted),".waffle/.gitignore"),"utf8"),custom);

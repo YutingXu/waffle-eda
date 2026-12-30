@@ -10,9 +10,9 @@ globalThis.WaffleDRCLive = (() => {
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
   });
 
-  // Net-wide checks are settled by a batch run alone: online checking reports only those it can follow.
+  // Checks that online checking leaves out, or follows only in part, are settled by a batch run alone.
   function covers(doc, check) {
-    if (check?.netWide) return !!K.meta(doc, "drc-net")?.batch;
+    if (check?.netWide || check && V()?.batchAlone?.(doc, check.id.replace(/^layout\./, ""))) return !!K.meta(doc, "drc-net")?.batch;
     const online = K.meta(doc, "drc");
     return !!online && !online.pending;
   }

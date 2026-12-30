@@ -14,7 +14,7 @@ if (!globalThis.WaffleSchCurves && typeof require === "function") require("../sc
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = globalThis.Waffle, {footprintsOf, displayModesOf, itemDisplayMode} = A, primaryFootprintOf = def => A.resolveFootprint(def);
-  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, modelFolder, unused, sanitizeFileStem, noBom, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, modelFolder, unused, sanitizeFileStem, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -312,11 +312,11 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       }
       counts.properties += propLines.length;
 
-      const isGraphical = def.componentKind === "graphical";
+      const isGraphical = Waffle.componentKind(def) === "graphical";
       const headerFlags = [
         ...units.flags,
         "(exclude_from_sim " + (isGraphical ? "yes" : "no") + ")",
-        "(in_bom " + (noBom(def) ? "no" : "yes") + ")",
+        "(in_bom " + (Waffle.partParameters.leftOutByKind(def) ? "no" : "yes") + ")",
         "(on_board " + (isGraphical ? "no" : "yes") + ")"
       ];
 

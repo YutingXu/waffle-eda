@@ -65,7 +65,7 @@ def app_source_name(app, path):
 
 
 def app_source_files(app, pattern, *, include_toolkit=False):
-    """Return first-party app sources in their established source order."""
+    """Return first-party app sources in their established source order, without the bundles generated from them."""
     app = Path(app)
     files = []
     for path in app.rglob("*." + pattern.rsplit(".", 1)[-1]):
@@ -74,6 +74,8 @@ def app_source_files(app, pattern, *, include_toolkit=False):
         if not path.is_file() or any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in parts) or parts[0] in ("locales", "fab-presets"):
             continue
         if parts[0] == "extensions" and (len(parts) < 3 or parts[1] != "host"):
+            continue
+        if len(parts) == 1 and (path.name.endswith("worker-source.js") or path.name == "translator-worker-modules.js"):
             continue
         if not include_toolkit and relative.as_posix() in APP_TOOLKIT_SOURCES:
             continue

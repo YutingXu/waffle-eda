@@ -21,7 +21,8 @@ const answers = new WeakMap(); // one answer for a board, however many boards it
 function ask(p, name) {
   if (!answers.has(p)) answers.set(p, {});
   const [op, args] = ANALYSES[name](p), all = answers.get(p);
-  return all[name] ??= args.setups?.length === 0 ? {} : H.mcp(p, op, args).result;
+  // (without a net to feed or a part to heat there is nothing to ask, and both refuse)
+  return all[name] ??= [args.setups, args.power].some(x => x && !Object.keys(x).length) ? {} : H.mcp(p, op, args).result;
 }
 // Where two answers differ, or null: numbers within 1 % (or 0.01) are the same.
 function differ(a, b, at = "") {

@@ -236,6 +236,7 @@ async function pairedRepour() {
     "a proof from the edited conversion cannot impersonate the source");
   await offGridArcs();
   await emptyStoredPolygon(dir);
+  await kindReadSince(dir);
   await importOfAnEarlierBuild();
   await advancedEdits(dir);
   console.log("PASS paired Altium source and native repour keep independent precision, certified contours, owner and original bytes");
@@ -366,5 +367,27 @@ async function emptyStoredPolygon(dir) {
   WafflePolygonPour.apply(pcb,defs,{project:saved.model});
   const out=await C.export("altium-source-copy",saved.model,{documentId:pcb.id,provenance:[saved.retained],original:thinned});
   assert.ok(out.details.diagnostics.some(line=>/has no stored fill record/.test(line)),out.details.diagnostics.join("\n"));
+}
+// A sheet states Standard (No BOM) in a field that earlier imports did not read: a project saved from one has the plain type, and
+// one definition for parts that are two now. It still gives its source back, and takes an edit.
+async function kindReadSince(dir) {
+  const sheet="PiDP11IOExpander.SchDoc",file=WaffleSourceFile.open(new Uint8Array(fs.readFileSync(path.join(dir,sheet)))),R=WaffleAltiumRecords;
+  const bytes=Buffer.from(file.read("FileHeader")),blocks=[];
+  for(let pos=0;pos<bytes.length;){const end=pos+4+(bytes.readUInt32LE(pos)&0xffffff);blocks.push(bytes.subarray(pos,end));pos=end;}
+  const at=blocks.findIndex(b=>/\|RECORD=1\|LibReference=MCS04020C1801FE000\|/i.test(b.toString("latin1")));
+  blocks[at]=R.textBlock(blocks[at].toString("latin1",4).replace(/\0$/,"")+"|ComponentKindVersion2=5");
+  const source={name:sheet,bytes:file.write(new Map([["FileHeader",R.concatBytes(blocks)]]))};
+  const {model,retained}=reopenAltium(received(await C.import([source],{translator:"altium"})),source,undefined,{loadModels:false});
+  const doc=model.documents.find(d=>d.items.length),[typed]=model.library.filter(d=>d.componentKind),twin=model.library.find(d=>d.name===typed.name&&d!==typed);
+  assert.equal(typed.componentKind,"standardNoBom");
+  const copy=async()=>(await C.export("altium-source-copy",model,{documentId:doc.id,provenance:[retained],original:source})).files[0].bytes;
+  assert.deepEqual(await copy(),source.bytes);
+  for(const i of doc.items)if(i.def===typed.id)i.def=twin.id;
+  model.library=model.library.filter(d=>d!==typed);
+  assert.deepEqual(await copy(),source.bytes,"a project saved by an earlier import");
+  doc.items.find(i=>i.kind==="part").ref+="9";
+  assert.notDeepEqual(await copy(),source.bytes);
+  twin.componentKind="mechanical";
+  await assert.rejects(copy,/library definition/,"a type that was changed since");
 }
 require("../support/async-suite.cjs")(()=>main().finally(end));

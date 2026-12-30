@@ -84,6 +84,7 @@ function installWorkerPool() {
           }
           if (state.loseLoad > 0 && msg.work !== "assembly.begin" && msg.work !== "assembly.needs" && msg.work !== "assembly.child") {
             state.loseLoad--;
+            state.onLose?.();
             this.onmessage?.({data: {type: "result", id: msg.id, value: {refused: {message: "Worker lost.", code: "not-loaded"}}}});
             return;
           }
@@ -517,6 +518,16 @@ require("../support/async-suite.cjs")(async () => {
     // Persistent loss (fails again after reload): rejects with code "worker-lost".
     pool.loseLoad = 2;
     await assert.rejects(reader.ask("assembly.report", {product: given}), err => err.code === "worker-lost");
+
+    // A read for a later design that starts meanwhile stays the last one: the question for the older design reads nothing again.
+    const later = structuredClone(given), row = Object.values(later).find(r => r?.revision && r.revision !== "working");
+    row.revision = "working";
+    let read;
+    pool.loseLoad = 1; pool.onLose = () => { read = reader.load(later, {fresh: true}); };
+    await reader.ask("assembly.report", {product: given});
+    pool.onLose = null; await read;
+    assert.deepEqual((await reader.ask("assembly.report", {product: later})).missing, [], "the boards of the later design are still read");
+    await reader.load(given, {fresh: true});
 
     // Real WaffleJobHost double worker crash (onerror twice) also rejects with code "worker-lost".
     pool.crashNext = 2;

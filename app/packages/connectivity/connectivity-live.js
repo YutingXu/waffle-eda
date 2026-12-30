@@ -39,7 +39,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // A definition's copper print: the hash of the fields the builder (resolveFootprint) and the net ties
   // read; its lifecycle, symbol, parameters and the rest never reach the copper. (1 + the hash: 0 is no
   // definition.)
-  const printNumber=d=>1+hashText(JSON.stringify([d.footprint,d.footprints,d.activeFootprint,d.footprintName,d.netTie,d.netTieGroups]));
+  const printNumber=d=>1+hashText(JSON.stringify([d.footprint,d.footprints,d.activeFootprint,d.footprintName,d.netTie,d.netTieGroups,d.componentKind]));
   // A feature as the graph keeps it: its box, layers and contacts. Its geometry (points, radius, hole, packed
   // pieces), which only a contact test and a short's marker read, is the builder's feature at its place
   // (ord) in the record's shapes: there from the pass that built it until a pass publishes, and built again

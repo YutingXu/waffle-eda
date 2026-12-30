@@ -198,17 +198,19 @@ globalThis.WaffleTranslatorAdapters = (() => {
     for (const f of assets) fidelity.add("STEP model", used.has(f) ? "kept" : "dropped", {file: fileName(f)},
       used.has(f) ? undefined : (reasons.get(f) || "No unique, readable selected asset matched a board or footprint body."));
   }
+  // use: "use" converts the board's own rules here. "after" says that the host converts them as it opens the design, with the same
+  // converter, so that the report counts them so. Otherwise they stay source records.
   function rules(model, use, results, files, fidelity) {
-    const summaries = [], defs = new Map(model.library.map(d => [d.id,d]));
+    const summaries = [], defs = new Map(model.library.map(d => [d.id,d])), told = use === "use" || use === "after";
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
       const base = {document_id:doc.id, tool:"Altium", count:doc.sourceRules.length};
-      const converted = use && WaffleImportRules.apply(doc,model,defs,undefined,{deferRepour:true});
+      const converted = use === "use" && WaffleImportRules.apply(doc,model,defs,undefined,{deferRepour:true});
       const rows = converted ? converted.report : WaffleAltiumRuleConversion.sourceReport(doc.sourceRules, doc);
       for (const row of rows) {
-        const status = !use || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
+        const status = !told || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
         const diagnostics=(row.scopeDiagnostics || []).map(d=>"Scope "+d.side+" ["+d.span.join(",")+"]. "+d.message);
-        const reason=!use ? "Original rule retained in import data. The active rule book uses its existing rules." : row.reason;
+        const reason=!told ? "Original rule retained in import data. The active rule book uses its existing rules." : row.reason;
         fidelity.add("Design rule",status,{file:fileName(files[i]),object:result.ruleRefs?.[row.record-1] || "Rules record " + row.record},
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
@@ -244,7 +246,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     if (designs.filter(f=>/\.prjpcb$/i.test(f.name)).length > 1 || designs.filter(f=>/\.kicad_pro$/i.test(f.name)).length > 1)
       throw Error("Choose one project manifest of each format at a time.");
     const libraryOrigins = new Map();
-    const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb|harness|outjob)$/i.test(f.name));
+    const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
@@ -344,6 +346,17 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
     for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
+    // An integrated library beside a design is where its parts came from, not one of its documents: only the parts placed from it join.
+    // The sheets and boards draw their own copies, and name the library and the part that each was placed from.
+    const placed = new Set(all.flatMap(r => r.placedFrom || []).filter(Boolean)), defs = new Map(p.library.map(d => [d.id, d]));
+    for (const e of docs.length ? entries.filter(e => /\.intlib$/i.test(e.name)) : []) {
+      const key = id => WaffleAltiumRecords.libraryPart(e.name, defs.get(id).name), unused = new Set(e.library.filter(id => !placed.has(key(id))));
+      if (unused.size < e.library.length) sink.add("Library part","kept",{file:fileName(e)},undefined,e.library.length - unused.size);
+      if (!unused.size) continue;
+      p.library = p.library.filter(d => !unused.has(d.id)); e.library = e.library.filter(id => !unused.has(id));
+      provenance.identityBindings = provenance.identityBindings?.filter(([, id]) => !unused.has(id));
+      sink.add("Library part","dropped",{file:fileName(e)},"The design does not use this part. Open the integrated library on its own to add its parts.",unused.size);
+    }
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     for (const {board, note} of WaffleImportLink.settleComponentClasses(p, docs) || []) {
       const line = (board.sourceName || board.name) + " — " + note; notes.push(line); sink.note(line);
@@ -355,18 +368,21 @@ globalThis.WaffleTranslatorAdapters = (() => {
       // basename only when the file and the requested basename are each unambiguous.
       const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
       const base = n => key(n).split("/").pop();
-      const refs = [...manifest.paths,...(manifest.modelPaths || [])];
+      const refs = [...manifest.paths,...(manifest.modelPaths || [])], integrated = manifest.integratedLibraries || [];
       const counts = new Map();
-      for (const ref of refs) counts.set(base(ref),(counts.get(base(ref))||0)+1);
+      for (const ref of [...refs,...integrated]) counts.set(base(ref),(counts.get(base(ref))||0)+1);
       const exact = new Map(), flat = new Map();
       for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
+      const selected = ref => exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+      for (const ref of integrated) sink.add("Project member",selected(ref)?"kept":"dropped",{file:fileName(manifestFile),object:ref},
+        selected(ref) ? undefined : "The library was not in the selection. The design has its own copies of the parts that it uses.");
       for (const ref of refs) {
-        const found = exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+        const found = selected(ref);
         sink.add("Project member",found?"kept":"dropped",{file:fileName(manifestFile),object:ref},found ? undefined : "Referenced file was not in the selection.");
         if (!found) notes.push("Referenced file could not be opened: " + ref);
       }
     }
-    provenance.sourceRules = rules(p, options.source_rules === "use", all, designs, sink);
+    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink);
     if (!provenance.pairing && options.role === "library") {
       const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {

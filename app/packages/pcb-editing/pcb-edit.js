@@ -131,7 +131,7 @@ globalThis.WafflePCBEdit = (() => {
   };
   const BOOL_FALSE_DEF = new Set(["mirror", "note", "closed"]);
   const BOOL_TRUE_DEF = new Set(["plated", "showRef", "showValue", "showName", "border", "enabled"]);
-  function read(i, key, doc) {
+  function read(i, key, doc, library) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
     if (BOOL_FALSE_DEF.has(key)) return !!i[key];
@@ -139,7 +139,7 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "fill") return doc?.kind === "schematic" && i.kind === "graphic" ? !!i.fill : i.fill || (i.note ? "#ffffd5" : "#ffffff");
     if (key === "color") return i.color || (Array.isArray(i.checks) && i.checks.length ? "#d97706" : "#ff0000");
     if (key === "symbol") return i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross");
-    if (key === "componentKind") return globalThis.WaffleSchObjects?.componentKind?.(i) || i.componentKind || "standard";
+    if (key === "componentKind") return Waffle.componentKind(i, library?.get(i.def));
     if (key === "io") return A()?.offsheetIO?.(i.io) || i.io || "unspecified";
     if (key === "style") return i.style || "gnd";
     if (key === "direction") return String(i.direction ?? 0);
@@ -166,8 +166,9 @@ globalThis.WafflePCBEdit = (() => {
     return "";
   }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). A caller that
-   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read. */
-  function sharedFields(doc, ids, given) {
+   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read.
+   *  library: the definitions by id, for what a part has from its symbol. */
+  function sharedFields(doc, ids, given, library) {
     const s = ids instanceof Set ? ids : new Set(ids), items = given || doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
     for (const i of items) {
       const k = bucketKind(doc, i);
@@ -190,7 +191,7 @@ globalThis.WafflePCBEdit = (() => {
       const scope = board ? items.filter(i => !lacks(i, key)) : items;
       if (!scope.length) return [];
       if (key === "layer" && kind === "polygon" && items.every(i => i.cutout)) type = "cutoutlayer";
-      const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+      const first = read(scope[0], key, doc, library), same = scope.every(i => { const v = read(i, key, doc, library); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return [{key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES}];
     });
     return {kinds, byKind, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
@@ -400,7 +401,8 @@ globalThis.WafflePCBEdit = (() => {
       case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
       case "note": case "closed": setOrDelete(i, key, !!value); return;
       case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
-      case "componentKind": setOrDelete(i, key, (value !== "standard" || i.sourceRecord && i[key]) && value); return;
+      // A type is stated where the part would be of another one without it: by its symbol, or by its record in the source file.
+      case "componentKind": setOrDelete(i, key, (value !== Waffle.componentKind(null, defs.get(i.def)) || i.sourceRecord && i[key]) && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
       case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;

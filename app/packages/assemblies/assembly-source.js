@@ -594,7 +594,8 @@ globalThis.WaffleAssemblySource = (() => {
   async function askWorker(ctx, work, input = {}, {signal, progress} = {}) {
     const isCurrent = G.WaffleProjectSession.capture(ctx.host, {object: false}), checkAlive = makeGuard(ctx, isCurrent, signal);
     checkAlive();
-    if (!LOAD_WORKS.has(work)) {
+    const loadsEnd = async () => {
+      if (LOAD_WORKS.has(work)) return;
       let pending = ctx.loadChain;
       while (pending) {
         if (signal) {
@@ -611,36 +612,38 @@ globalThis.WaffleAssemblySource = (() => {
         checkAlive();
         pending = ctx.loadChain !== pending ? ctx.loadChain : null;
       }
-    }
-    const send = () => ctx.jobs.ask(work, {...input, load: ctx.currentLoad}, {signal, progress});
-    try {
-      const result = await send();
-      checkAlive();
-      return result;
-    } catch (error) {
-      if (error?.code !== "not-loaded" || !ctx.lastProduct) throw error;
-      checkAlive();
-      // Worker was lost: reload children once (and re-hydrate STEP models/enclosures if previously loaded), then retry once.
-      const product = input.product || ctx.lastProduct;
-      await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
-      checkAlive();
-      if (ctx.modelHydrations.size && work !== "assembly.wanted" && work !== "assembly.files" && !ctx.recoveringModels) {
-        ctx.recoveringModels = true;
-        try {
-          for (const req of [...ctx.modelHydrations.values()]) {
-            const variant = input.variant !== undefined ? input.variant : req.variant;
-            await loadModels(ctx, product, {...req, ...(variant !== undefined && {variant}), signal, progress});
-            checkAlive();
-          }
-        } finally { ctx.recoveringModels = false; }
-      }
+    };
+    for (let reread = false;;) {
+      await loadsEnd();
+      const asked = ctx.loadChain;
       try {
-        const retried = await send();
+        const result = await ctx.jobs.ask(work, {...input, load: ctx.currentLoad}, {signal, progress});
         checkAlive();
-        return retried;
-      } catch (second) {
-        if (second?.code === "not-loaded") throw Object.assign(Error("The assembly worker was lost. Try again."), {code: "worker-lost"});
-        throw second;
+        return result;
+      } catch (error) {
+        if (error?.code !== "not-loaded" || !ctx.lastProduct) throw error;
+        checkAlive();
+        // Worker was lost. A load that came after this question reads what the product is now: another one, for what it
+        // was, would take those boards away again. Without one, the children are read once more.
+        const product = input.product || ctx.lastProduct;
+        if (ctx.loadChain !== asked) await loadsEnd();
+        else if (reread) throw Object.assign(Error("The assembly worker was lost. Try again."), {code: "worker-lost"});
+        else {
+          reread = true;
+          await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
+          checkAlive();
+        }
+        // STEP models and enclosures that were loaded went with the worker too.
+        if (ctx.modelHydrations.size && work !== "assembly.wanted" && work !== "assembly.files" && !ctx.recoveringModels) {
+          ctx.recoveringModels = true;
+          try {
+            for (const req of [...ctx.modelHydrations.values()]) {
+              const variant = input.variant !== undefined ? input.variant : req.variant;
+              await loadModels(ctx, product, {...req, ...(variant !== undefined && {variant}), signal, progress});
+              checkAlive();
+            }
+          } finally { ctx.recoveringModels = false; }
+        }
       }
     }
   }

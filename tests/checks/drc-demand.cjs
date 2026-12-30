@@ -164,6 +164,42 @@ async function waivedIsNoProblem() {
   jobs.clear();
   console.log("PASS a violation waived on the board leaves the problems");
 }
+// One count with one meaning: the batch report, the status bar, Problems and what an agent is told, also of a check
+// that online checking leaves out. A waiver of such a check stays valid while only online checking runs.
+async function oneCount() {
+  const board = deck("one-count");
+  board.items[0].width = .08;
+  board.items.push({kind:"via", id:"drill", net:"VIA", x:5, y:5, diameter:.6, drill:.1, layer:"Multi"});
+  board.ruleCheckSelection = {batch:[], online:["viaStyle", "netAntennae", "clearance"]};
+  panes = [board]; install(board);
+  project.rules = WaffleRules.create();
+  project.rules.list.find(r => r.type === "viaStyle").holeMin = .25;
+  J.record(project);
+  const same = async result => {
+    K.changed(); await Promise.resolve(); // (the status bar answers after the publication)
+    const {active, stale, total} = K.problemReport(project), told = K.listed(project);
+    assert.deepEqual([active.length + stale.length, told.total, Object.values(told.by_check).reduce((a, b) => a + b, told.stale_waivers.length)], [total, total, total]);
+    if (result) assert.equal(result.total, total, "the batch report and the status bar count the same");
+    assert.equal(badge["aria-label"], K.t("checks.status.open", {summary:K.t(total === 1 ? "checks.status.one" : "checks.status.many", {count:total})}));
+    return told;
+  };
+  let result = await V.run();
+  const told = await same(result);
+  assert.ok(told.by_check["layout.viaStyle"] && told.by_check["layout.width"] && told.by_check["layout.netAntennae"], JSON.stringify(told.by_check));
+  assert.equal(K.listed(project, {checks:["layout.viaStyle"], limit:1}).items[0].objects[0], "drill");
+  const hint = {key:"insights:one", check:"insights.one", source:"insights", severity:"hint", domain:"layout", doc:board.id, text:"A design hint."};
+  K.publish(board.id, "insights", [hint], WaffleFindings.make);
+  assert.deepEqual([{domains:["layout"]}, {sources:["drc"]}].map(a => K.listed(project, {documents:[board.id], ...a}).total), [result.total + 1, result.total], "the DRC's findings can be asked for alone");
+  K.publish(board.id, "insights", [], WaffleFindings.make);
+  WaffleDRCWaivers.add(board, result.violations.find(v => v.type === "viaStyle"), {note:"checked with the fab"});
+  J.record(project);
+  board.items[0].width = .09;
+  J.record(project);
+  emit("change"); settle();
+  assert.deepEqual((await same()).stale_waivers, [], "online checking alone does not settle the waiver");
+  jobs.clear();
+  console.log("PASS every count of the problems is the same count");
+}
 async function manualPublicationContinues() {
   const board = deck("manual-publication");
   board.items[0].width = .08;
@@ -388,6 +424,6 @@ function checkRuleScopes() {
   console.log("PASS rule scopes: cold validators and detached pour retain version, disabled-set and severity policy");
 }
 require("../support/async-suite.cjs")(async () => {
-  await test().then(manualOnlineSelection).then(waivedIsNoProblem).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes);
+  await test().then(manualOnlineSelection).then(waivedIsNoProblem).then(oneCount).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes);
   console.log("SHIM-OK");
 });

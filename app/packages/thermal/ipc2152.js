@@ -341,7 +341,7 @@ globalThis.WaffleIPC2152 = (() => {
       for (let q = 0; q < pad0.sections.length; q++) {
         for (let p = 0; p < parts.length; p++) { const cur = parts[p].sign * parts[p].res.pads[k].sections[q].i; vals[p] = cur === cur ? cur : 0; }
         const hit = evalSubset(vals);
-        if (hit) put(out.vias, id.id, {current: hit.best, at: id.at, net: id.net || m0.net, partial: true, rails: hit.rails});
+        if (hit) put(out.vias, id.key, {current: hit.best, at: id.at, net: id.net || m0.net, partial: true, rails: hit.rails});
       }
     });
   }
@@ -355,12 +355,12 @@ globalThis.WaffleIPC2152 = (() => {
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const lost = (n, reason) => { out.failed.push({net: n.net || "(no net)", reason}); out.notes.push("PDN " + n.net + ": " + reason); };
     for (const n of setup) if (!n.net) lost(n, "Choose the power net.");
-    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, currents: true, byRail: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan, {byRail: true});
+    const plan = P.prepareSystem(doc, defs, saved, {project: opts.project, autoUpstream: true, currents: true, byRail: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan, {byRail: true});
     // A rail that feeds no other reuses its basis jobs from the plan, solved once.
     const rails = setup.flatMap(n => {
       const s = plan?.supplyJobs.get(n.id), r = plan?.returnJobs.find(x => x.rails.some(y => y.id === n.id)), feeds = s?.loads.some(l => l.derivedFrom);
       if (!s) return [];
-      const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
+      const alone = which => { try { return P.job(doc, defs, n, saved, which, {project: opts.project}); } catch (e) { return e.message; } };
       const rf = r?.railFlows?.find(f => f.rail?.id === n.id);
       return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (r.railFlows ? rf?.job || null : alone("return"))]}];
     });
@@ -413,7 +413,7 @@ globalThis.WaffleIPC2152 = (() => {
         }
         if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: it.net, sampled: true, ...set});
       }
-      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: id.net || m.net, ...set}); });
+      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.key, {current: Math.abs(p.i), at: id.at, net: id.net || m.net, ...set}); });
     };
     let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
     const together = new Set(all.jobs), single = new Map(); // return net -> the rails whose own return in it was solved: [{rail, whole}]
@@ -492,32 +492,34 @@ globalThis.WaffleIPC2152 = (() => {
           current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
       });
     }
-    // Vias: the barrel.
-    for (const it of doc.items || []) {
-      if (it.kind !== "via" || !it.net || !Number.isFinite(it.x)) continue;
-      const o = {id:it.id, item:it, kind:"via", net:it.net, layer:"Multi",
-        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], it, null, doc, regions) ?? [0,127], at:[it.x,it.y]};
+    // Vias, of the board and of a part: the barrel. key: how the PDN's currents name it. read: what makes a part's hole a via.
+    const barrel = (it, part, net, at, key, read) => {
+      const id = (part || it).id, o = {id, item:it, ...(part && {part, definition:defs?.get(part.def), component:part.ref}), kind:"via", net, layer:"Multi",
+        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it, part, "via") ?? [0,127], it, part, doc, regions) ?? [0,127], at};
       const r = ruleFor(o);
-      if (!r || r.checkVias === false) continue;
-      const {id, net, x, y} = it, drill = +it.drill || .3, plating = (+r.plating || 25) / 1000;
-      add(r, net, "via", id, c => {
+      if (!r || r.checkVias === false) return;
+      const drill = +it.drill || .3, plating = (+r.plating || 25) / 1000, label = "Via " + (part ? "of " + (part.ref || part.id) + " " : "") + net;
+      add(r, net, "via", key, c => {
         const v = via({drill, plating, rise: r.maxRise, current: c.current, method: r.method === "ipc2221" ? "ipc2221" : "ipc2152"});
-        return {kind: "via", id, net, layer: "Multi", label: "Via " + net, drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: v.current, rise: v.rise,
-          maxRise: r.maxRise, method: v.method, at: [x, y], rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
+        return {kind: "via", id, net, layer: "Multi", label, inLand: read === "inLand", drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: v.current, rise: v.rise,
+          maxRise: r.maxRise, method: v.method, at, rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
       });
-    }
+    };
+    for (const it of doc.items || []) if (it.kind === "via" && it.net && Number.isFinite(it.x)) barrel(it, null, it.net, [it.x, it.y], it.id);
     // Pads: the narrowest copper cross-section of the pad (a neck where a track enters it).
-    const fpOf = part => Waffle.placedFootprint(defs, part, doc);
     for (const it of doc.items || []) {
-      const list = it.kind === "part" ? (fpOf(it)?.pads || []).map(p => ({p, parent: it, net: it.pinNets && own(it.pinNets, p.number) ? it.pinNets[p.number] : ""}))
+      const pads = it.kind === "part" && Waffle.placedFootprint(defs, it, doc)?.pads || [];
+      const list = it.kind === "part" ? pads.map((p, n) => ({p, parent: it, net: WaffleResolvedLand.padNet(p, it), n}))
         : it.kind === "pad" ? [{p: it, parent: null, net: it.net || ""}] : [];
-      for (const {p, parent, net} of list) {
+      for (const {p, parent, net, n} of list) {
         if (!net) continue;
+        const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
+        const via = parent && WaffleResolvedLand.partVia(p, pads);
+        if (via) { barrel(p, parent, net, at, globalThis.WafflePDN?.partViaKey(parent, n), via); continue; }
         const w = Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0);
         if (!(w > 0)) continue;
         const here = WaffleLayers.holeLayers(p, parent, doc, regions), bottom = parent?.layer === "Bottom";
         const key = p.layer && p.layer !== "Multi" ? p.layer : (bottom ? here?.at(-1) : here?.[0]) ?? (bottom ? "Bottom" : "Top"), L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
-        const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
         const o = {id:parent?.id || p.id, item:p, part:parent, definition:parent && defs?.get(parent.def),
           net, layer:L.key, span:spanOf(L.key), kind:"pad", component:parent?.ref, pin:p.number==null?undefined:String(p.number), at};
         const r = ruleFor(o);
@@ -537,12 +539,12 @@ globalThis.WaffleIPC2152 = (() => {
     rows.sort((a, b) => (a.ok - b.ok) || (b.current / b.allowed) - (a.current / a.allowed));
     return {rows, failing: rows.filter(r => !r.ok), notes: currents?.notes || [], failed: currents?.failed || [], left: currents?.left || [], pdnRan: !!currents?.ran};
   }
-  function evaluate(doc, defs, {ruleFor, set, journal}) {
+  function evaluate(doc, defs, {ruleFor, set, journal, project}) {
     const collected = collect(doc, defs, {ruleFor, set});
-    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal}) : null);
+    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal, project}) : null);
   }
   const pdnTag = x => x.partial ? " (PDN, some rails off" + (x.rails?.length ? ": " + x.rails.join(", ") : "") + ")" : x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "";
-  const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")"];
+  const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")" + (x.inLand ? ". The hole lies in a surface land of its pin and is read as a via, without a soldered lead." : "")];
 
   // ---------------------------------------------------------------- DRC hook (rules.js currentCapacity)
   let capture = null;   // check() takes what a DRC run collects, and finishes it
@@ -554,7 +556,7 @@ globalThis.WaffleIPC2152 = (() => {
     const cap = capture, only = cap?.only, src = cap?.opts?.source;
     const ruleFor = o => { if (only && !only.has(o.net)) return null; const r = ctx.first("currentCapacity", o); if (!r) return null; const p = byRule.get(r) || params(r); return src ? {...p, source: src} : p; };
     if (cap) { cap.collected = collect(doc, defs, {ruleFor, set: ctx.set}); cap.journal = ctx.journal; return 0; }
-    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal});
+    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal, project: ctx.project});
     const byName = new Map(rules.map(r => [r.name, r]));
     for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at, subject: globalThis.WaffleRules.kit.subjectNets(x),
       current: {actual: r4(x.current), allowed: r4(x.allowed), rise: r4(x.rise), maxRise: x.maxRise, basis: x.basis, method: x.method}});
@@ -591,7 +593,7 @@ globalThis.WaffleIPC2152 = (() => {
       collected = collect(doc, defs, {ruleFor: o => only && !only.has(o.net) ? null : base, set});
       notes.push("No current capacity rule on this board: every net with a current (net or class currents" + (base.source !== "rule" ? ", or PDN analyser currents" : "") + ") is checked at " + base.maxRise + " °C.");
     }
-    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal}}) : null);
+    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal, project}}) : null);
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     const currency = WaffleCopper.currencyNote(doc, defs, {project});
     if (currency.note) notes.push(currency.note);

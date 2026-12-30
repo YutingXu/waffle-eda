@@ -144,6 +144,12 @@ module.exports = async function analysisDialogs(browser) {
       await WaffleLazy.need("WaffleThermalView"); H.act("thermal-map");
     });
     const thermal = page.locator('[data-tool-surface="thermal"]'), status = thermal.locator(".ui-split-foot-start .ui-status-line"), map = thermal.getByRole("button", {name: "Analyse temperatures", exact: true});
+    // Without any heat there is no map: the reason stands in its place, whole, until an input changes.
+    await map.focus(); await page.keyboard.press("Enter"); await status.getByText("Not analysed.", {exact: true}).waitFor();
+    assert.match(await thermal.locator(".ui-empty[data-centred]").textContent(), /No heat source: .* or include the PDN analyser's losses\./);
+    assert.equal(await map.evaluate(b => b === document.activeElement), true, "the button keeps the focus");
+    await page.evaluate(() => { const H = WaffleNavHost, doc = H.doc(), heated = {...WaffleThermal.read(doc), power: {[doc.items.find(i => i.kind === "part").ref]: .5}}; H.edit(() => { WaffleThermal.write(doc, heated); }, "Part power", H.touchedAll); });
+    await thermal.getByText(/^Click Analyse temperatures/).waitFor();
     const net = await page.evaluate(() => WaffleNavHost.doc().pdn.nets[0].net);
     await page.evaluate(() => { Worker = class { postMessage() {} terminate() {} }; });
     await map.focus(); await page.keyboard.press("Enter"); await thermal.locator(".ui-progress-row").waitFor();
