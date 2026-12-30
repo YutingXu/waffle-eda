@@ -241,6 +241,9 @@ globalThis.WafflePCBText = (() => {
   // Properties
   const JUSTIFY = PCB.textAnchors;
   const num = (v, d) => typeof v === "number" && Number.isFinite(v) ? v : d;
+  // Whether a recorded ink box can be that of its text. Altium leaves the box of an earlier text or size in some records. The size
+  // of a TrueType text is its whole cell, room for descenders included, so capitals alone never fill it.
+  const holdsInk = (box, text) => box.height <= box.size * (box.font !== "stroke" && /^[A-Z0-9 ]+$/.test(text) ? .9 : 2 * text.split(/\r?\n/).length);
   // Normalised properties of an item (label or footprint text shape).
   function props(item, layer) {
     const font = item.font === "truetype" || item.font === "barcode" ? item.font : "stroke";
@@ -263,7 +266,7 @@ globalThis.WafflePCBText = (() => {
     return {
       normalised: true, font, height, justify,
       fontWidth,
-      sourceBox: sameStyle && sourceBox.text === item.text && sourceBox.mode !== "frame" ? sourceBox : null,
+      sourceBox: sameStyle && sourceBox.text === item.text && sourceBox.mode !== "frame" && holdsInk(sourceBox, String(item.text)) ? sourceBox : null,
       projectGrid: sameStyle && font==="stroke" ? importedGrid(item,sourceBox,height) : 0,
       sourceMode: native ? sourceBox.mode || "" : "",
       letters: sameStyle && item[sourceLetters] || null,
