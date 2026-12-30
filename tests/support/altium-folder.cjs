@@ -17,8 +17,7 @@ function encodeModel(raw) {
   if (!encoded.has(id)) encoded.set(id, WaffleFormat2Models.encode(raw));
   return encoded.get(id);
 }
-// The project as a folder keeps it, and what the import records of its original: the previous entry when there is one.
-function adoptAltium(project, original, previous) {
+function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const editor = project.model || project;
   const documents = editor.documents.map(d => d.id), library = editor.library.map(d => d.id);
   const input = {name:original.name, bytes:original.bytes, sha256:WaffleSourceFile.sha256(original.bytes), documents, library};
@@ -30,13 +29,6 @@ function adoptAltium(project, original, previous) {
     report:project.report || {translator:"altium",version:1,kinds:[]}, provenance, residuals:native.residuals};
   // As the product does once a draft binds an import (foreign-drafts.js begin): the entry has its own scope.
   if (!previous) delete provenance.precision;
-  const models = new Map(modelStores.get(entry));
-  for (const row of native.models) models.set(row.path,row.bytes);
-  modelStores.set(entry,models);
-  return {native,entry,models};
-}
-function reopenAltium(project, original, previous, {loadModels=true}={}) {
-  const {native,entry,models} = adoptAltium(project,original,previous);
   const index = S.prepareSync([entry]);
   const root = F.edit(native.manifest,{put:index.refs});
   const manifest = M.parse(F.serialize(root));
@@ -44,6 +36,9 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const restored = S.restore(S.parse(index.files.get(ref.path),ref));
   const retained = S.exportProvenance(restored);
   const files = new Map(native.files.map(row=>[row.path,F.serialize(row.file)]));
+  const models = new Map(modelStores.get(entry));
+  for (const row of native.models) models.set(row.path,row.bytes);
+  modelStores.set(entry,models);
   let modelReads = 0;
   const modelText = ref => {
     modelReads++;
@@ -65,4 +60,4 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   return {model:design,project:P.toLegacy(design,retained),retained,entry,models,files,
     get modelReads(){return modelReads;},withModels:()=>P.toLegacy(readDesign(true),retained)};
 }
-module.exports = {adoptAltium,reopenAltium};
+module.exports = {reopenAltium};
