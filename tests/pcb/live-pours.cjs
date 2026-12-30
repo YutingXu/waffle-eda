@@ -241,6 +241,21 @@ async function incremental() {
     PP.apply(d,defs,{});d.items.push(PP.make(rect(2,2,6,6),{net:"GND",layer:"Bottom",pourIndex:5}));assert.equal(PP.current(d,defs),false,"a pour never poured");
     PP.apply(d,defs,{});const cu=d.pcbDrawing.pours.find(r=>r.net==="GND"),[x,y]=cu.bounds;d.pcbDrawing.pours.push(WafflePCBPours.region([rect(x+1,y+1,x+2,y+2)],cu.layer,"GND"));assert.equal(PP.current(d,defs),false,"imported copper is replaced by Repour All");
   }
+  // Pours that change each other's islands without end (polygon-boolean-actions.cjs 9j): the refill in the page ends too.
+  {
+    const d=A.sheet("pcb","Endless");d.outline=rect(-20,-20,60,60);
+    const pour=(name,net,pourIndex,points)=>PP.make(points,{id:name,net,layer:"Top",pourIndex});
+    d.items.push(via("w",25,27,"W",.8),via("g",35,5,"G",.8),pour("held","G",0,rect(10,0,20,10)),pour("v_","V",1,[[13,-8],[17,-8],[17,12],[30,12],[30,16],[13,16]]),
+      pour("w_","W",2,rect(24,-5,26,30)),pour("holds","G",3,rect(19.9,0,40,10)));
+    PP.apply(d,defs,{});
+    const H=editor({name:"Endless",documents:[d]});PP.live.reset();PP.live.setMode("live");WaffleFollowHost.attach(H); PP.live.attach(H);
+    const before=JSON.stringify(H.doc().pcbDrawing.pours),revision=H.revision();
+    H.edit(()=>{H.doc().items.push(via("v",15,-6,"V",.8));});
+    await until(settled,"the refill of pours that never agree ends",{attempts:500});
+    assert.deepEqual([H.revision()-revision,JSON.stringify(H.doc().pcbDrawing.pours)],[2,before],"one edit, one refill, the copper there was");
+    assert.deepEqual(Object.keys(PP.failures(H.doc())).sort(),["held","holds","v_","w_"]);
+    PP.live.reset();
+  }
   // 9. Main-thread budget on a 4-layer board with 10 pours: one track move.
   {
     const d=A.sheet("pcb","Budget");d.outline=rect(0,0,100,80);d.rules=rules;

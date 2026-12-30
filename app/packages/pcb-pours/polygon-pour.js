@@ -9553,7 +9553,7 @@ globalThis.WafflePolygonPour=(()=>{
       const reason=String(e?.message||e).replace(/\.$/,"");
       result={regions:WaffleCopper.regions(doc),failed:polygons(doc).filter(p=>ids.includes(p.id)).map(p=>failedPour(p,reason))};
     }
-    return {...pourOutcome(result),touched:ids};
+    return {...pourOutcome(result),touched:result?.only||ids};
   }
   const failedPour=(p,reason)=>({id:p.id,name:p.name||"",layer:p.layer,net:p.net||"",reason});
   // The editor's message after a run that committed with failed pours (else the given text).
@@ -9599,7 +9599,7 @@ globalThis.WafflePolygonPour=(()=>{
   // The run's shared state: pours in order, their dependencies, the copper of each as it is done.
   function runContext(doc,defs,options){
     options=heldRules(doc,options);
-    const list=polygons(doc),connect=options.connect||(list.length?connectContext(doc,defs,options):null);
+    const {onDone}=options,list=polygons(doc),connect=options.connect||(list.length?connectContext(doc,defs,options):null);
     options={...options,connect,ruleReach:ruleReach(doc,pourRules(doc,options),options)};
     // One reading of the board for the whole run: each pour then prepares from its layer's items.
     if(!options.items&&options.byLayer===undefined)options.byLayer=runItemsByLayer(doc,defs,options);
@@ -9611,28 +9611,44 @@ globalThis.WafflePolygonPour=(()=>{
     for(const r of previous){const rows=byPour.get(r.polygon);if(rows)rows.push(r);else byPour.set(r.polygon,[r]);}
     // (Poured again in this run, what it was poured into just now comes first.)
     const regionsOf=new Array(list.length),earlierRounds=[];
-    options.priorCopper=id=>{const j=list.findIndex(p=>p.id===id);return [...regionsOf[j]||[],...earlierRounds.slice(0,-1).flatMap(round=>round[j]),...copperOf(id)];};
-    if(options.only&&unverified?.length){
-      const pending=new Set(unverified),selected=new Set(options.only);
-      list.forEach((p,j)=>{if(pending.has(p.id)&&!selected.has(p.id))unavailable[j]=1;});
+    options.priorCopper=id=>{const j=list.findIndex(p=>p.id===id);return [...regionsOf[j]||earlierRounds.at(-1)?.[j]||[],...earlierRounds.slice(0,-1).flatMap(round=>round[j]),...copperOf(id)];};
+    // The pours the run fills (none: every one). settleIslandsSteps adds to them.
+    const only=options.only?new Set(options.only):null;
+    if(only&&unverified?.length){
+      const pending=new Set(unverified);
+      list.forEach((p,j)=>{if(pending.has(p.id)&&!only.has(p.id))unavailable[j]=1;});
     }
     const deps=pourDependencies(doc,defs,list,options,unverified?.length?previous:null);
-    return {doc,defs,rc,list,deps,regionsOf,options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous),dropped:[],rounds:earlierRounds,held:null,boxes:null};
+    return {doc,defs,rc,list,only,onDone,reads:new Map(),deps,regionsOf,took:[],options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous),dropped:[],rounds:earlierRounds,held:null,boxes:null};
+  }
+  function takePour(ctx,j,r){ctx.regionsOf[j]=r.regions;ctx.took[j]=r;ctx.onDone?.(ctx.list[j].id,r.regions);}
+  // A run: the pours asked for, then what settleIslandsSteps adds. fill(js) pours those, each as the pours before it are
+  // done, and gives each result to takePour.
+  function* runSteps(ctx,fill){
+    const {list,only}=ctx,asked=list.map((p,j)=>j).filter(j=>!only||only.has(list[j].id));
+    list.forEach((p,j)=>{if(only&&!only.has(p.id))ctx.regionsOf[j]=ctx.copperOf(p.id);});
+    yield* fill(asked);
+    yield* settleIslandsSteps(ctx,fill);
+  }
+  // only: the pours a run of some took, as its caller must count them (filledBy).
+  function runResult(ctx,stats){
+    const {list,only,took,rc}=ctx,unverified=unverifiedPours(ctx),polygons={},ids=accept=>list.filter((p,j)=>accept(p,j)).map(p=>p.id);
+    list.forEach((p,j)=>{if(took[j]?.stats)polygons[p.id]=took[j].stats;});
+    return {regions:ctx.regionsOf.flat(),...(only&&{only:ids(p=>only.has(p.id))}),
+      failed:list.flatMap((p,j)=>took[j]?.failed?[failedPour(p,took[j].failed)]:[]),blocked:ids((p,j)=>took[j]?.blocked),unverified,
+      stats:{...stats,polygons,reuseSeq:rc?rc.seq:null}};
   }
   // A failed root can leave a later pour's old signature unchanged (it still hashes the
   // retained copper). Carry this evidence even for dependents not selected in this run.
-  function unverifiedPours(ctx,stats,blocked){
+  function unverifiedPours(ctx){
     if(!ctx.unavailable.some(Boolean))return [];
     // A moved upstream outline can lose a current dependency while its retained copper still
     // occupies the old site. A result calculated against its intended position is unverified too.
     const deps=pourDependencies(ctx.doc,ctx.defs,ctx.list,ctx.options,ctx.previous);
-    const eligible=WaffleCopper.evaluated(ctx.doc),selected=ctx.options.only?new Set(ctx.options.only):null,ids=[];
+    const eligible=WaffleCopper.evaluated(ctx.doc),selected=ctx.only,ids=[];
     forwardMarkPrerequisites(ctx.list,deps,(p,j)=>!ctx.unavailable[j]&&(!selected||eligible.has(p.id)||selected.has(p.id)),i=>ctx.unavailable[i],(p,j)=>{
       ctx.unavailable[j]=1;
-      if(stats[p.id]){
-        ctx.regionsOf[j]=ctx.copperOf(p.id);
-        delete stats[p.id];blocked.push(p.id);
-      }
+      if(ctx.took[j]?.stats)takePour(ctx,j,{regions:ctx.copperOf(p.id),blocked:true});
     });
     ctx.list.forEach((p,j)=>{if(ctx.unavailable[j])ids.push(p.id);});
     return ids;
@@ -9651,55 +9667,58 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return due;
   }
+  // What each pour of a layer reads of the others' copper, in the words the stale check signs it with.
+  function copperReadSteps(ctx,layer,copper){
+    const o=ctx.options,at=ctx.list.map((p,j)=>j).filter(j=>ctx.list[j].layer===layer);
+    const rows=at.map(j=>{const p=ctx.list[j],P=settings(p);return {p,net:P.net,area:signatureArea(P,o.ruleReach),words:[0,0]};});
+    return regionSignatureSteps(Object.assign(rows,{ends:new Map(),beside:new Set(),holed:new Set()}),at.flatMap(copper),o.slices?SLICE_CHUNK:Infinity);
+  }
+  // A run of some pours takes in each poured one that the new copper would leave stale: what the others dropped is known
+  // only of the pours in the run, and a chain of islands through them would else come back one island a run.
+  function* widenSteps(ctx){
+    const {list,regionsOf,only}=ctx;if(!only)return [];
+    const was=j=>ctx.copperOf(list[j].id),poured=WaffleCopper.evaluated(ctx.doc),added=[];
+    const out=j=>!only.has(list[j].id)&&poured.has(list[j].id)&&!ctx.unavailable[j];
+    const layers=new Set(list.filter((p,j)=>only.has(p.id)&&(was(j).length!==regionsOf[j].length||regionsOf[j].some((r,k)=>r!==was(j)[k]))).map(p=>p.layer));
+    for(const layer of layers){
+      if(!list.some((p,j)=>p.layer===layer&&out(j)))continue;
+      if(!ctx.reads.has(layer))ctx.reads.set(layer,yield* copperReadSteps(ctx,layer,was));
+      const before=ctx.reads.get(layer),after=yield* copperReadSteps(ctx,layer,j=>regionsOf[j]);
+      list.forEach((p,j)=>{if(p.layer===layer&&out(j)&&before[p.id]!==after[p.id])added.push(j);});
+    }
+    for(const j of added)only.add(list[j].id);
+    return added;
+  }
   // Pours those pours again, and the pours of other nets that clear them, until the copper stays as it is. Copper of one
-  // net needs one round. Pours of several nets can change each other's islands without end: then no copper is right, and
-  // they fail (guardedPourSteps) with what their nets hold. done(j, result) hears of each pour.
-  function* settleIslandsSteps(ctx,only,perPolygon,failed,blocked,done){
-    const {list,regionsOf,deps,rounds}=ctx,open=j=>!(only&&!only.has(list[j].id))&&!ctx.unavailable[j];
-    const next=()=>paced(ctx.options,unsettledSteps(ctx,open)),as=round=>round.every((rows,j)=>rows.length===regionsOf[j].length&&rows.every((r,k)=>r===regionsOf[j][k]));
+  // net needs one round. Pours of several nets can change each other's islands without end, which a state that comes back
+  // tells: then no copper is right, and they fail (guardedPourSteps) with what their nets hold.
+  function* settleIslandsSteps(ctx,fill){
+    const {list,regionsOf,deps,rounds,only}=ctx,open=j=>!(only&&!only.has(list[j].id))&&!ctx.unavailable[j];
+    const next=()=>paced(ctx.options,unsettledSteps(ctx,open)),as=round=>round.open===only?.size&&round.every((rows,j)=>rows.length===regionsOf[j].length&&rows.every((r,k)=>r===regionsOf[j][k]));
     for(;;){
+      const added=yield* paced(ctx.options,widenSteps(ctx));
       let due=yield* next();
+      for(const j of added)due.add(j);
       // (Copper a round left as it was is settled: a contact at the limit of TOUCH can read otherwise once it is stored.)
       if(!due.size||rounds.length&&as(rounds.at(-1)))return;
-      const endless=rounds.some(as)||rounds.length>2*list.length;
-      if(!endless)rounds.push(regionsOf.slice());
+      const islands=[...regionsOf,...ctx.dropped].reduce((n,rows)=>n+(rows?.length||0),0),endless=rounds.some(as)||rounds.length>2*(list.length+islands);
+      if(!endless)rounds.push(Object.assign(regionsOf.slice(),{open:only?.size}));
       list.forEach((p,j)=>{if(open(j)&&deps[j].some(i=>due.has(i)&&(list[i].net||"")!==(p.net||"")))due.add(j);});
-      if(!endless){
-        for(const j of [...due].sort((a,b)=>a-b)){
-          if(ctx.options.slices)yield PAUSE;
-          const p=list[j],r=yield* guardedPourSteps(ctx,j);
-          regionsOf[j]=r.regions;if(r.blocked){if(!blocked.includes(p.id))blocked.push(p.id);}else perPolygon[p.id]=r.stats;
-          if(r.failed)failed.push(failedPour(p,r.failed));
-          done?.(j,r);
-        }
-        continue;
-      }
+      if(!endless){yield* fill([...due].sort((a,b)=>a-b));continue;}
       for(;due.size;due=yield* next())for(const j of due){
-        const p=list[j],reason="the pours change each other's islands without end";
-        ctx.unavailable[j]=1;ctx.dropped[j]=null;regionsOf[j]=ctx.copperOf(p.id);
-        perPolygon[p.id]={polygon:p.id,failed:reason};failed.push(failedPour(p,reason));
-        done?.(j,{regions:regionsOf[j],failed:reason});
+        const id=list[j].id,reason="the pours change each other's islands without end";
+        ctx.unavailable[j]=1;ctx.dropped[j]=null;
+        takePour(ctx,j,{regions:ctx.copperOf(id),stats:{polygon:id,failed:reason},failed:reason});
       }
       return;
     }
   }
   function* repourSteps(doc,defs,options={}){
-    const t0=now(),only=options.only?new Set(options.only):null,previous=WaffleCopper.regions(doc);
-    const ctx=runContext(doc,defs,options),{list,regionsOf,rc}=ctx,perPolygon={},failed=[],blocked=[];
-    let paused=!options.slices;
-    for(let j=0;j<list.length;j++){
-      const p=list[j];
-      if(only&&!only.has(p.id)){regionsOf[j]=ctx.copperOf(p.id);continue;}
-      if(!paused)yield PAUSE;
-      paused=!options.slices;
-      const r=yield* guardedPourSteps(ctx,j);
-      regionsOf[j]=r.regions;if(r.blocked)blocked.push(p.id);else perPolygon[p.id]=r.stats;
-      if(r.failed)failed.push(failedPour(p,r.failed));
-    }
-    yield* settleIslandsSteps(ctx,only,perPolygon,failed,blocked);
-    const unverified=unverifiedPours(ctx,perPolygon,blocked);
-    const poured=[];for(const r of regionsOf)poured.push(...r);
-    return {regions:poured,failed,blocked,unverified,stats:{ms:now()-t0,polygons:perPolygon,reuseSeq:rc?rc.seq:null}};
+    const t0=now(),ctx=runContext(doc,defs,options);
+    yield* runSteps(ctx,function*(js){
+      for(const j of js){if(options.slices&&j!==js[0])yield PAUSE;takePour(ctx,j,yield* guardedPourSteps(ctx,j));}
+    });
+    return runResult(ctx,{ms:now()-t0});
   }
   // Solves here; a solve that throws is thrown into the pour's steps (guardedPourSteps). tell({solved}) hears of each,
   // and of each phase of one.
@@ -9934,10 +9953,10 @@ globalThis.WafflePolygonPour=(()=>{
     return base!=null&&changes&&!lost?{token,base,changed:Int32Array.from(changes)}:{token};
   }
   async function repourParallel(doc,defs,options={},pool=solvePool()){
-    const t0=now(),only=options.only?new Set(options.only):null,previous=WaffleCopper.regions(doc),control=options.control;
+    const t0=now(),control=options.control;
     const active=()=>!control?.stopped&&(!options.active||options.active());
-    const ctx=runContext(doc,defs,{...options,slices:true}),{list,regionsOf,rc}=ctx,n=list.length;
-    const statsOf=new Array(n),gens=new Array(n),send=new Array(n),state=new Uint8Array(n),started=new Uint8Array(n),failed=[],blocked=[];// 0 runnable, 1 solving, 2 waiting, 3 done
+    const ctx=runContext(doc,defs,{...options,slices:true}),{list,only,regionsOf}=ctx,n=list.length;
+    const gens=new Array(n),send=new Array(n),state=new Uint8Array(n).fill(3),started=new Uint8Array(n);// 0 runnable, 1 solving, 2 waiting, 3 done
     const budget=options.budgetMs??POUR_BUDGET_MS;
     // To a worker, tasks go packed (CORE.pack: two transferred buffers instead of a structured clone).
     // The reassembled component records are transferred too; a crash retry rebuilds them (rebuild).
@@ -10021,15 +10040,10 @@ globalThis.WafflePolygonPour=(()=>{
       for(let j=n-1;j>=0;j--)for(const i of ctx.deps[j])if(cost[i]<cost[j])cost[i]=cost[j];
       order.sort((a,b)=>cost[b]-cost[a]||a-b);
     }
-    let left=n,error=null,wake=null,main=0,longest=0;
-    for(let j=0;j<n;j++){
-      if(only&&!only.has(list[j].id)){regionsOf[j]=ctx.copperOf(list[j].id);state[j]=3;left--;}
-      else gens[j]=guardedPourSteps(ctx,j);
-    }
+    let left=0,error=null,wake=null,main=0,longest=0;
     // Solves waiting for a free slot (conc), best first: in view, then pour order, stage 2 before stage 1.
     const queued=[];let flying=0;
     const cancel=()=>{queued.length=0;for(const entry of held)release(entry);wake?.();};
-    if(control)control.cancel=cancel;
     const rank=new Int32Array(n);order.forEach((j,k)=>rank[j]=k);
     const better=(x,y)=>rank[x.j]<rank[y.j]||rank[x.j]===rank[y.j]&&x.stage>y.stage;
     const routeOf=q=>q.id!=null?{id:q.id,stage:q.stage,part:q.part}:null;
@@ -10095,56 +10109,52 @@ globalThis.WafflePolygonPour=(()=>{
       }
     };
     const ready=j=>state[j]===0||state[j]===2&&ctx.deps[j].every(i=>regionsOf[i]!==undefined);
-    try{while(left>0){
-      if(!active()||error)break;
-      const waiting=options.beforeSlice?.();if(waiting){await waiting;continue;}
-      const t=now();let ran=false;
-      // Keep at most one prepared task per worker waiting in memory (room): a pour starts only while
-      // there is room, but a pour already started always goes on (its solve came back, it paused, the
-      // pours it waits for are done), so finishing it and posting its next stage never wait for the
-      // solves of others to be taken.
-      for(;;){
-        let j=-1;const fresh=room();
-        for(const k of order)if(gens[k]&&state[k]!==1&&state[k]!==3&&(fresh||started[k])&&ready(k)){j=k;break;}
-        if(j<0)break;
-        ran=true;started[j]=1;
-        const v=send[j];send[j]=undefined;
-        let r;
-        try{r=v&&v[FAIL]?gens[j].throw(v[FAIL]):gens[j].next(v);}catch(e){error=e;break;}
-        if(r.done){
-          regionsOf[j]=r.value.regions;statsOf[j]=r.value.stats;state[j]=3;gens[j]=null;left--;
-          if(r.value.blocked)blocked.push(list[j].id);
-          else if(r.value.failed)failed.push(failedPour(list[j],r.value.failed));
-          options.onDone?.(list[j].id,r.value.regions);options.onProgress?.({done:n-left,total:n});
+    const fill=async js=>{
+      left=js.length;
+      for(const j of js){regionsOf[j]=undefined;gens[j]=guardedPourSteps(ctx,j);state[j]=started[j]=0;}
+      if(control)control.cancel=cancel;
+      try{while(left>0){
+        if(!active()||error)break;
+        const waiting=options.beforeSlice?.();if(waiting){await waiting;continue;}
+        const t=now();let ran=false;
+        // Keep at most one prepared task per worker waiting in memory (room): a pour starts only while
+        // there is room, but a pour already started always goes on (its solve came back, it paused, the
+        // pours it waits for are done), so finishing it and posting its next stage never wait for the
+        // solves of others to be taken.
+        for(;;){
+          let j=-1;const fresh=room();
+          for(const k of order)if(gens[k]&&state[k]!==1&&state[k]!==3&&(fresh||started[k])&&ready(k)){j=k;break;}
+          if(j<0)break;
+          ran=true;started[j]=1;
+          const v=send[j];send[j]=undefined;
+          let r;
+          try{r=v&&v[FAIL]?gens[j].throw(v[FAIL]):gens[j].next(v);}catch(e){error=e;break;}
+          if(r.done){
+            takePour(ctx,j,r.value);state[j]=3;gens[j]=null;left--;
+            if(!ctx.rounds.length)options.onProgress?.({done:n-left,total:n});
+          }
+          else if(r.value===WAIT)state[j]=2;
+          else if(r.value===PAUSE)state[j]=0;
+          else{state[j]=1;if(slotted)r.value.slot=r.value.id!=null?pool.slotFor(routeOf(r.value),r.value.task):-1;queued.push(r.value);pump();}
+          if(now()-t>=POOL_SLICE_MS)break;
         }
-        else if(r.value===WAIT)state[j]=2;
-        else if(r.value===PAUSE)state[j]=0;
-        else{state[j]=1;if(slotted)r.value.slot=r.value.id!=null?pool.slotFor(routeOf(r.value),r.value.task):-1;queued.push(r.value);pump();}
-        if(now()-t>=POOL_SLICE_MS)break;
-      }
-      main+=now()-t;longest=Math.max(longest,now()-t);
-      if(left<=0||error||!active())break;
-      const more=order.some(k=>gens[k]&&state[k]!==1&&(started[k]||room())&&ready(k));
-      if(more||ran&&now()-t>=POOL_SLICE_MS)await yieldTurn();
-      else if(options.idle&&flying){const ti=now(),go=options.idle(POOL_SLICE_MS);main+=now()-ti;if(go)await yieldTurn();else await new Promise(r=>{wake=()=>{wake=null;r();};});}
-      else if(flying)await new Promise(r=>{wake=()=>{wake=null;r();};});
-      else throw Error("The polygon pour could not continue.");
-    }}finally{if(control?.cancel===cancel)control.cancel=null;cancel();}
-    if(error){if(!active())return null;throw error;}
-    if(!active())return null;
-    const perPolygon={};
-    for(let j=0;j<n;j++)if(statsOf[j])perPolygon[list[j].id]=statsOf[j];
-    const gen=settleIslandsSteps(ctx,only,perPolygon,failed,blocked,(j,r)=>options.onDone?.(list[j].id,r.regions));
-    for(let step=gen.next();!step.done;){
-      if(step.value===PAUSE||step.value===WAIT){await yieldTurn();if(!active())return null;step=gen.next();continue;}
-      const answer=await (async()=>run(step.value.task,null,routeOf(step.value)))().then(v=>()=>gen.next(v),e=>()=>gen.throw(e));
+        main+=now()-t;longest=Math.max(longest,now()-t);
+        if(left<=0||error||!active())break;
+        const more=order.some(k=>gens[k]&&state[k]!==1&&(started[k]||room())&&ready(k));
+        if(more||ran&&now()-t>=POOL_SLICE_MS)await yieldTurn();
+        else if(options.idle&&flying){const ti=now(),go=options.idle(POOL_SLICE_MS);main+=now()-ti;if(go)await yieldTurn();else await new Promise(r=>{wake=()=>{wake=null;r();};});}
+        else if(flying)await new Promise(r=>{wake=()=>{wake=null;r();};});
+        else throw Error("The polygon pour could not continue.");
+      }}finally{if(control?.cancel===cancel)control.cancel=null;cancel();}
+      if(error&&active())throw error;
+    };
+    const steps=runSteps(ctx,function*(js){yield {fill:js};});
+    for(let step=steps.next();!step.done;step=steps.next()){
+      if(step.value.fill)await fill(step.value.fill);else await yieldTurn();
       if(!active())return null;
-      step=answer();
     }
-    const unverified=unverifiedPours(ctx,perPolygon,blocked),poured=[];
-    for(const r of regionsOf)poured.push(...r);
     // main: this thread's time in the run (prepare, reuse checks, finish), for the energy figures.
-    return {regions:poured,failed,blocked,unverified,stats:{ms:now()-t0,main,longest,polygons:perPolygon,parallel:pool?pool.size:0,reuseSeq:rc?rc.seq:null}};
+    return runResult(ctx,{ms:now()-t0,main,longest,parallel:pool?pool.size:0});
   }
   // A step generator run in slices of about POOL_SLICE_MS (signatures, path warming before a commit).
   async function driveSlices(gen,still){
@@ -10479,14 +10489,14 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The pours a run filled. Failed and skipped dependent pours keep their old copper and stamps for display and undo.
   function filledBy(doc,options,result){
-    const ids=new Set(options.only||polygons(doc).map(p=>p.id));
+    const ids=new Set(result.only||options.only||polygons(doc).map(p=>p.id));
     for(const f of result.failed||[])ids.delete(f.id);
     for(const id of result.blocked||[])ids.delete(id);
     return ids;
   }
   function canPlanCommit(doc,options){
     if(sourceMode(doc)==="fill")return false;
-    const repoured=new Set(options.only||polygons(doc).map(p=>p.id));
+    const repoured=new Set(options.result?.only||options.only||polygons(doc).map(p=>p.id));
     return !(doc.items||[]).some(i=>i.sourcePour!=null&&repoured.has(i.sourcePour));
   }
   // The plan of a commit still to come (storedPlanSteps), or null where apply() has first to adopt a source fill or
@@ -11665,7 +11675,7 @@ globalThis.WafflePolygonPour=(()=>{
     // Connection descriptions can contain every pad on the board. The editor's
     // live statistics use aggregate timings; the dialog computes details on demand.
     for(const stats of Object.values(result.stats.polygons))delete stats.connections;
-    return {ids,all,next,drawing:view.pcbDrawing,stamp:view.sourcePourSignature,
+    return {ids:result.only,all,next,drawing:view.pcbDrawing,stamp:view.sourcePourSignature,
       stats:result.stats,failed:result.failed,signatures:sigs,unverified:result.unverified,bases:[...result.bases]};
   }
   const liveEnabled=()=>liveMode()==="live"&&editorVisible();
@@ -12237,7 +12247,7 @@ globalThis.WafflePolygonPour=(()=>{
         const committedRev=revisionOf(H);
         live.cache={doc,rev:committedRev,defs,all:staleAfter,ids:next,runnable:true};
         if(!next.length){tileSettled(doc,committedRev);wakeVerifying(doc);}
-        live.last={ids,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
+        live.last={ids:result.only,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
         return next.length>0;
       }};
     }catch(e){
@@ -12469,9 +12479,9 @@ globalThis.WafflePolygonPour=(()=>{
     const filled=new Set();
     for(let guard=active.length+1;ids.length;guard--){
       if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
-      const {signatures,failed}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
+      const {signatures,failed,only}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
       if(failed.length)throw Error("The copper pours could not be filled, so no outputs were made: "+failed[0].reason+".");
-      for(const id of ids)filled.add(id);
+      for(const id of only)filled.add(id);
       ids=requested(staleFromSignatures(view,signatures));
     }
     const regions=[...WaffleCopper.regions(view)];
