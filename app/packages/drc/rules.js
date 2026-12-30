@@ -2777,6 +2777,13 @@ globalThis.WaffleRules = (() => {
     return held.slice(0,all?held.indexOf(all)+1:undefined).some(stockRule);
   }
   const checkOff=(list,type,rules)=>!!list&&(list.includes(type)||offByDefault(list,type,rules));
+  /** The checks with a rule in effect that a batch run makes of a board and online checking leaves out by its settings, by type. */
+  function onlyInBatch(doc,options={}){
+    const online=doc?.ruleCheckSelection?.online;
+    if(!online?.length)return [];
+    const set=stored(doc,options.project)??create(),selected=(type,checkMode)=>checkSelected(doc,type,{...options,checkMode});
+    return [...new Set(set.list.filter(r=>ruleActive(set,r)).map(r=>r.type))].filter(type=>selected(type,"batch")&&!selected(type,"online"));
+  }
 
   // ---------------------------------------------------------------- design rule check
   // The Short-Circuit findings of a connectivity result's shorts, for the rules R holds: flag(rule,
@@ -4163,7 +4170,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,checkBoardSteps,drcSteps,drain,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,measuresBodies,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,checkSelected,onlyInBatch,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,rulesReadingPours,pourChecks,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit},

@@ -681,6 +681,14 @@ test("the status bar says beside its count which documents have not been checked
     const checked = id => { for (const engine of ["drc", "insights"]) K.publish(id, engine, [], v => v); emit("panes"); };
     checked("b"); assert.equal(text(), "0 problems · Carrier to check");
     checked("c"); assert.deepEqual([text(), line.dataset.state], ["0 problems", "ok"]);
+    // An edit made while a board is out of view takes its findings back, until a check answers for the board as it is now.
+    K.publish("c", "drc", [], v => v, {pending: true}); emit("panes"); assert.deepEqual([text(), line.dataset.state], ["0 problems · Carrier to check", "hint"]);
+    checked("c");
+    // What an imported board has set for Check Design alone is named beside the count, and is no longer once that has run.
+    more.ruleCheckSelection = {online: ["width", "holeToHole", "courtyard"], batch: ["width"]};
+    const named = () => (emit("panes"), [text(), K.leftText(K.listed(host.project()).left)]), left = "Check Design adds Hole To Hole Clearance of Carrier";
+    assert.deepEqual(named(), ["0 problems", left]); assert.ok(line.title.includes(left));
+    K.publish("c", "drc-net", [], v => v, {batch: true}); assert.deepEqual(named(), ["0 problems", ""]);
   } finally {
     globalThis.WaffleDRCView = view; globalThis.document = saved; if (!saved) delete globalThis.document;
     WaffleFollow.reset(); K.clear(); U.reset();
