@@ -1187,16 +1187,10 @@ globalThis.WaffleAltiumExport = (() => {
       } else {
         let ring = raw ? raw[0] : points.length > 3 && sameTick(points[0], points.at(-1)) ? points.slice(0,-1) : points;
         if (!raw && ring.length >= 3 && !extra.some(f => f[0] === "WAFFLE.CUSTOMPAD")) {
-          // Match pcb-import.js bridgeHoles winding (area >= 0 in screen coords) and canonicalize start vertex for fixed-point export.
+          // The winding pcb-import.js bridgeHoles gives a ring; where it starts is left as it is.
           let area = 0;
           for (let k = 0; k < ring.length; k++) { const a = ring[k], b = ring[(k + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; }
-          ring = area >= 0 ? ring.slice() : ring.slice().reverse();
-          let best = 0;
-          for (let k = 1; k < ring.length; k++) {
-            const p = ring[k], q = ring[best];
-            if (p[0] < q[0] - 1e-9 || (Math.abs(p[0] - q[0]) <= 1e-9 && p[1] < q[1] - 1e-9)) best = k;
-          }
-          if (best) ring = [...ring.slice(best), ...ring.slice(0, best)];
+          if (area < 0) ring = ring.slice().reverse();
         }
         fields.push(["MAINCONTOURVERTEXCOUNT",ring.length]);vertices(ring,"M");
       }

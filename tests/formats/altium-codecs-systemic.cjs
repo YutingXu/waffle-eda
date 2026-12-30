@@ -471,6 +471,11 @@ function concat(list) {
   const pcbFile2 = X.exportBoard(pBack, back1);
   const regLine = s => s.split(/\r?\n/).find(l => l.startsWith("|RECORD=Region|"));
   assert.equal(regLine(pcbFile1.content), regLine(pcbFile2.content), "flat Region MVX/MVY contour is fixed-point invariant");
+  // (the outline starts where the design starts it: a plot of the board read back is the plot of the board)
+  const start = pts => pts.map(q => q.map(v => +v.toFixed(3)).join()).join(" ");
+  const region = d => d.items.find(i => i.fill && i.closed && i.layer === "Top" && i.points.length >= 4).points;
+  const drawn = b.items.find(i => i.id === "cw-reg").points, shift = [0, 1].map(k => region(back1)[0][k] - drawn[0][k]);
+  assert.equal(start(region(back1).slice(0, 4)), start(drawn.map(q => [q[0] + shift[0], q[1] + shift[1]])), "a region keeps its first vertex");
 }
 
 // ------------------------------------------------------------------ 14. Schematic port angles (0, 90, 180, 270) do not short adjacent components
