@@ -25,7 +25,7 @@ module.exports = async function agentDraftScenario() {
   try {
     // ---- the findings about one thing, and pads on opposite sides
     const flipped = await change("set_values", {changes: [{designator: "R1", layer: "Bottom"}], document_id: board().id}, "Change R1", []);
-    ok(/^Un-Routed Net/.test(flipped.problems.new[0]), "the worst problem is the first: " + flipped.problems.new.join("; "));
+    ok(/^UnRoutedNet: /.test(flipped.problems.new[0]), "the worst problem is the first: " + flipped.problems.new.join("; "));
     const near = await ask("run_drc", {part: "R1", mine_only: true}), far = await ask("run_drc", {part: "J2", mine_only: true});
     ok(near.introduced.total && near.introduced.items.every(v => v.objects.some(o => o.name === "R1")) && !far.introduced.total, "only what is about the part");
     const across = await change("route_connection", {net: "FILTER", from: {component: "C1", pad: "1"}, to: {component: "R1", pad: "2"}}, "Route FILTER", ["s1"]);

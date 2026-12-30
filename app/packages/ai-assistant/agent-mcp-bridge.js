@@ -11,6 +11,7 @@ if (typeof require === "function") {
   if (!globalThis.WaffleAgentTools) require("./agent-tools.js");
   if (!globalThis.WaffleAgentSteps) require("./agent-steps.js");
   if (!globalThis.WaffleAgentArtifact) require("./agent-artifact.js");
+  if (!globalThis.WaffleAgentProblems) require("./agent-problems.js");
 }
 globalThis.WaffleAgentBridge = (() => {
   const G = globalThis, T = G.WaffleAgentTools;
@@ -220,6 +221,14 @@ globalThis.WaffleAgentBridge = (() => {
       return {...answer, open: open && {id: open.id, kind: open.kind, name: open.name},
         selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};
+    },
+    /** The problems of the open design, as the status bar counts them and the Messages panel names them. */
+    list_problems(rt, {document_id, type, severity, limit, offset}) {
+      const C = G.WaffleChecks, project = rt.current(), doc = document_id == null ? null : G.Waffle.findDocument(project, document_id) || refuse("not_found", document_id);
+      const {findings, review} = C.listed(project), unread = [C.status(), C.unchecked()?.text, C.note()].filter(Boolean);
+      const all = [...findings, ...review.map(r => ({check: r.check, severity: "warning", doc: r.doc, objects: r.objects, at: r.record?.at ? [{point: r.record.at, doc: r.doc}] : [], text: C.reviewText(r)}))];
+      const about = v => !doc || v.doc === doc.id || v.objects.some(o => o.doc === doc.id), on = v => about(v) && (!severity || v.severity === severity) && (!type || G.WaffleAgentProblems.typeOf(v.check) === type);
+      return {...G.WaffleAgentProblems.told(all.filter(on), {limit, offset}, [project]), ...(unread.length && {not_checked: unread})};
     },
     async spice_sim(rt, {analysis = "op", ...given}) {
       const lacks = (NEEDS[analysis] || []).filter(key => given[key] == null);

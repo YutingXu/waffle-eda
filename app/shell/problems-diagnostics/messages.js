@@ -270,7 +270,7 @@ globalThis.WaffleMessages = (() => {
     }
     const stales = new Map();
     for (const r of stale) {
-      const text = (r.title || WaffleFindings.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
+      const text = C.reviewText(r), objectId = r.objects[0]?.id || null, point = r.record?.at || null;
       const docName = docs.get(r.doc) || ((r.check || "").startsWith("assembly.") ? "Assembly" : "");
       const shown = JSON.stringify([r.id, text, r.doc, docName, objectId, point]);
       let m = kept.stale.get(shown);

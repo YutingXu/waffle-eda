@@ -596,6 +596,12 @@ globalThis.WaffleChecks = (() => {
     lastProblems = report;
     return report;
   }
+  /** The problems as the user counts them: the total of the status bar, and what it is made of. review: waivers to look at again, each a warning. */
+  function listed(project) {
+    const report = problemReport(project), hint = v => v.domain === "assembly" && v.severity === "hint";
+    return {total: report.total - report.assemblyHints, worst: report.worst, review: report.stale, get findings() { return report.assemblyHints ? report.active.filter(v => !hint(v)) : report.active; }};
+  }
+  const reviewText = r => (r.title || F.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse";
 
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
@@ -952,7 +958,7 @@ globalThis.WaffleChecks = (() => {
         const textNode = line.querySelector?.(".status-problems-label") || line;
         const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
-          const {total: listed, worst, assemblyHints} = problemReport(h.project?.()), total = listed - assemblyHints;
+          const {total, worst} = listed(h.project?.());
           const said = statusInfo(), failed = fault(), checking = said?.kind === "checking" || [...engines.values()].some(e => e.loading?.());
           // What an engine has not looked at matters most when there is nothing else to tell.
           const rawNote = !checking && !failed && unchecked(), note = !total && rawNote;
@@ -994,7 +1000,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, brief, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, brief, violations, summary, problemReport, listed, reviewText, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

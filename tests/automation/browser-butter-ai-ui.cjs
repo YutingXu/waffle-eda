@@ -549,8 +549,11 @@ async function agentWalk(browser, profile, shots) {
     await page.waitForFunction(() => WaffleAskUI.turns.length === 0);
 
     // Between questions the tools answer too, under their older names.
-    const checks = await page.evaluate(() => Promise.all(["list_findings", "run_erc"].map(async name => JSON.parse((await WaffleAskUI.bridge().handleRequest({jsonrpc:"2.0", id:name, method:"tools/call", params:{name, arguments:{}}})).result.content[0].text))));
-    assert.deepEqual(checks.map(c => [c.passed, c.open.total]), [[true, 0], [true, 0]]);
+    const checks = await page.evaluate(() => Promise.all(["list_findings", "run_erc", "list_problems"].map(async name => JSON.parse((await WaffleAskUI.bridge().handleRequest({jsonrpc:"2.0", id:name, method:"tools/call", params:{name, arguments:{}}})).result.content[0].text))));
+    assert.deepEqual(checks.slice(0, 2).map(c => c.passed), [true, true]);
+    // A total is the number that the user reads in the status bar, and a title the row of the Messages panel.
+    const [counted, titles] = await page.evaluate(() => [Number(/\d+/.exec(document.getElementById("status-problems").textContent)?.[0] ?? 0), WaffleChecks.listed(WaffleNavHost.project()).findings.map(v => v.text).sort()]);
+    assert.deepEqual([checks[0].open.total + checks[1].open.total, checks[2].total, checks[2].items.map(v => v.title).sort()], [counted, counted, titles]);
 
     // Each question keeps what it shared and its mode. A double click on Ask is one question, and Stop never waits.
     const hold = async () => { await input.fill("Hold on."); const b = await view.getByRole("button", {name:"Ask", exact:true}).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };

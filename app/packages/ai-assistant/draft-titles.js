@@ -3,6 +3,9 @@
 //   title(tool, {action, parts, objects, nets, count, value})   action: which of the tool's actions. parts, nets: the names it is
 //                                               about, objects: [{kind, name, net}]; else count, how many. value: the one that they all get
 //   kind(kind)                                  an object's kind, inside a sentence: "pour", "net label"
+// and what the agent's tools call things, since a model reads each letter:
+//   object(item)                                a part by its designator, another object by its kind and its net, name or text
+//   document(project, doc)                      a board or sheet by its name, where that is its own, else by its ID
 globalThis.WaffleDraftTitles = (() => {
   const t = WaffleI18n.define({
     "draft.move": "Move {what}", "draft.change": "Change {what}", "draft.set": "Set {what} to {value}", "draft.delete": "Delete {what}", "draft.place": "Place {what}",
@@ -40,5 +43,7 @@ globalThis.WaffleDraftTitles = (() => {
     if (tool === "set_values" && about.value) return t("draft.set", {what: what(about), value: short(about.value)});
     return t(typeof row === "string" ? row : row[about.action], {what: what(about)});
   }
-  return Object.freeze({title, kind});
+  const object = i => { const net = i.net || Waffle.netTagName(i), said = net || String(i.name || i.text || "").slice(0, 60); return i.kind === "part" ? i.ref || i.id : kind(i.kind) + (said && " " + said); };
+  const document = ({documents}, doc) => documents.some(d => d !== doc && d.name?.toLowerCase() === doc.name?.toLowerCase()) || !doc.name ? doc.id : doc.name;
+  return Object.freeze({title, kind, object, document});
 })();

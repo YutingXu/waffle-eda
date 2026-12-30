@@ -142,10 +142,11 @@ DRAFT_ABOUT = {
     "find_objects": ABOUT["find_objects"] + " A part is on no net itself, its pads are: pad in net GND. = matches a text with its capitals, like ignores them. "
         "total counts all matches; ask for fields or the next page only when you need them.",
     "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
-    "run_drc": "Run the design rule check on a board. introduced and resolved are the violations that your draft brought or solved. open counts all of them by type, shorts and open connections first, "
-        "and lists the first of each type and then more of each, with what was found and what the rule asks for. Without rules, all of them; rules narrows it to rule types, names or IDs; part, net and region to what is about them; and offset pages on.",
-    "run_erc": "Run the electrical rules check on the schematics. introduced and resolved are the messages that your draft brought or solved. open counts all of them by type and lists the first few of each. "
-        "checks or limit gives more.",
+    "run_drc": "Check a board of your draft: its design rules and what else the app lists for a board, such as hints and what is out of date with the schematic. The totals are complete and count as the user's list does. "
+        "introduced and resolved are what your draft brought or solved. open counts all by severity and type, and items lists the first of each type and then more of each, shorts and open connections first, with what was found and what the rule asks for. "
+        "passed: no error or warning; hints do not count. rules narrows it to types, rule names or rule IDs, also of rules that an imported board leaves out; part, net and region to what is about them; offset pages on.",
+    "run_erc": "Check the schematics of your draft: the electrical rules and what else the app lists for sheets. The totals are complete and count as the user's list does. introduced and resolved are what your draft brought or solved. "
+        "open counts all by severity and type and lists the first of each type, then more of each. checks narrows it to types; offset pages on. passed: no error.",
     "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text). "
         "where can choose such objects too, all of one kind.",
     "show_picture": ABOUT["show_picture"] + " part or net frames that part, or all of that net, and brings it out.",
@@ -244,6 +245,11 @@ Lead with the figure that answers the question, then one chart or drawing, at mo
 APP_ONLY = [
     ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
         "Call it first.", {}, []),
+    ("list_problems", "read", "List the problems of the open design just as the user has them: the total is the number in the status bar, and each title is a row of the Messages panel. "
+        "Use it when the user asks about their problems, or names one. Your draft is not in it: run_drc and run_erc check that.",
+        {"document_id": S(256, DOCUMENT + " Default: the whole project."), "type": S(100, "Only this type, by its name in by_type.", minLength=1),
+         "severity": {"enum": ["fatal", "error", "warning", "hint"], "description": "Only this severity."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."}, "offset": {"type": "integer", "minimum": 0, "maximum": 1000000}}, []),
     ("inspect_net", "read", "Read one net by name, on every sheet and board that has it: its pins with the value of their part and the net at its other end, the length, width and layers of its tracks, its vias and pours, "
         "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
         {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),

@@ -23,21 +23,22 @@ globalThis.WaffleDraftTools = (() => {
   const pick = (o, ...keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const more = (rows, n) => rows.length > n ? [...rows.slice(0, n), {more: rows.length - n}] : rows;
   const page = (rows, a = {}) => ({total: rows.length, items: rows.slice(0, Math.max(1, Math.min(500, a.limit ?? ROWS)))});
-  let held = null, list = [], shaped = false, hear = null, followed = [];   // followed: what followed the edits of this call (WaffleCommit)
+  let held = null, list = [], shaped = false, hear = null, hinted = true, followed = [];   // followed: what followed the edits of this call (WaffleCommit)
   let refilled = new Map();   // the pours of imported boards that the draft had to fill again, as Apply will: by document
 
   // One operation of the dispatcher: {...its answer, body}. What it asks its host for is no answer.
   function call(op, args, body) {
     const text = H(JSON.stringify({op, args}), body), at = text.indexOf("\n"), out = JSON.parse(at < 0 ? text : text.slice(0, at));
     if (out.read_only_revision) released();
-    if (out.modelsWanted) {
-      if (!shaped) throw Object.assign(Error("The check needs the 3D models."), {shapes: true});
-      for (const file of out.modelsWanted) call("model_shape", file);   // it could not be read, and the check says so
-      return call(op, args, body);
-    }
+    if (out.modelsWanted) { learn(out.modelsWanted); return call(op, args, body); }
     if (out.followModules || out.assemblyWanted) throw TypeError("The draft cannot run " + op + ": " + text.slice(0, 200));
     followed.push(...(out.followNotes || []), ...(out.settlementModules ? ["Calculated number fields are worked out when the change is applied."] : []));
     return at < 0 ? out : {...out, body: text.slice(at + 1)};
+  }
+  /** The 3D models that a check wants: the page sends them, and one that it did not could not be read, which the check says. */
+  function learn(files) {
+    if (!shaped) throw Object.assign(Error("The check needs the 3D models."), {shapes: true});
+    for (const file of files) call("model_shape", file);
   }
   function edit(change) {
     const out = D.edit(change);
@@ -222,10 +223,7 @@ globalThis.WaffleDraftTools = (() => {
     return {doc, part: A.findPart(doc, key)};
   }
   const netOf = i => (i.net || A.netTagName?.(i) || "");
-  const nameOf = i => i.kind === "part" ? i.ref || i.id : WaffleDraftTitles.kind(i.kind) + (netOf(i) ? " " + netOf(i) : i.name || i.text ? " " + String(i.name || i.text).slice(0, 60) : "");
-  const seen = () => D.design();
-  // A model reads each letter: a document goes by its name where that is its own, and a part by its designator.
-  const docOf = d => { try { if (A.findDocument(seen(), d.name) === d) return d.name; } catch { /* silent: probe */ } return d.id; };
+  const nameOf = WaffleDraftTitles.object, seen = () => D.design(), docOf = d => WaffleDraftTitles.document(seen(), d);
   const facts = (doc, i) => ({id: i.id, document_id: docOf(doc), kind: i.kind, name: nameOf(i), ...(netOf(i) && {net: netOf(i)}), ...(i.layer ? {layer: i.layer} : i.kind === "part" && doc.kind === "pcb" && {layer: "Top"}), ...(i.value && {value: i.value}),
     ...(Number.isFinite(i.x) ? {at: point([i.x, i.y])} : i.points?.length && {from: point(i.points[0]), to: point(i.points.at(-1))}), ...(i.width && {width: i.width}), ...(i.locked && {locked: true})});
   // The answer of an analysis, short enough to read: a longer list ends with how many more there are, and a document goes by its name.
@@ -315,72 +313,74 @@ globalThis.WaffleDraftTools = (() => {
     });
     return {total: result.count, rows, ...(result.cursor && {cursor: result.cursor}), ...(result.summaries?.length && {summaries: result.summaries}), ...(unknown.length && {notes: unknown})};
   }
-  // Findings with the names of their objects, and the ID of those that a name does not tell apart. An
-  // object that the draft took away is named from the open design.
-  function named(p, rows) {
-    const asked = new Set(rows.flatMap(row => [row.id, row.other_id])), docs = new Map(p.documents.map(d => [d.id, docOf(d)]));
-    const items = new Map([D.base(), p].flatMap(q => q.documents.flatMap(d => d.items.filter(i => asked.has(i.id)).map(i => [i.id, i]))));
-    return rows.map(({id, other_id, rule_id, limit, document_id, ...row}) => ({...row, ...(document_id && {document_id: docs.get(document_id) ?? document_id}),
-      objects: [...new Set([id, other_id])].filter(Boolean).map(x => { const i = items.get(x); return {...(!(i?.kind === "part" && i.ref) && {id: x}), ...(i && {name: nameOf(i)})}; })}));
-  }
   // The rows of x that y does not have, each counted as often as it is there.
   function minus(x, y, key) {
     const left = new Map();
     for (const v of y) left.set(key(v), (left.get(key(v)) || 0) + 1);
     return x.filter(v => { const n = left.get(key(v)) || 0; if (n) left.set(key(v), n - 1); return !n; });
   }
-  const NONE = {total: 0, items: []};
-  /** Findings in the one order of every page: the worst type first, one of each type, then a few more of each in turn. rank(type): lower is worse. */
-  function inTurn(rows, rank) {
-    const types = [...Map.groupBy(rows, row => row.type)].sort(([a], [b]) => rank(a) - rank(b)), out = types.map(([, of]) => of[0]);
-    for (let at = 1; out.length < rows.length; at += EACH) for (const [, of] of types) out.push(...of.slice(at, at + EACH));
-    return {rows: out, by_type: Object.fromEntries(types.map(([type, of]) => [type, of.length]))};
+  // ---------------------------------------------------------------- the problems, as the app lists and counts them
+  const Problems = globalThis.WaffleAgentProblems, listings = new WeakMap();   // of the open design, by its boards
+  /** The problems of design p that the app lists (WaffleChecks): of the project, its sheets and these boards, waived ones left out. all: with the checks that an imported board leaves out. */
+  function listed(p, boards, all = false) {
+    const key = [...boards].sort().join() + "|" + all + "|" + hinted, known = p === D.reading(D.base()) ? listings.get(p) || listings.set(p, new Map()).get(p) : null;
+    if (known?.has(key)) return known.get(key);
+    const docs = p.documents.filter(d => d.kind === "schematic" || boards.has(d.id)), rules = new Map(docs.filter(d => d.kind === "pcb").map(d => [d, boardCheck(d, {antennae: true, ...(all && {checkMode: "all"})}, p)]));
+    const r = WaffleFindings.run(p, {domains: ["schematic", "layout"], documents: docs, whole: true, hints: hinted}, {drcOf: doc => rules.get(doc)});
+    const out = {open: WaffleWaivers.match(p, WaffleFindings.merge(r.list)).active, gaps: r.diagnostics.map(text)};
+    if (known) known.set(key, out);
+    return out;
   }
-  // Copper that joins two nets, and pads that nothing joins, are what a board fails by. Then the order of the rules.
-  const WORST = ["short", "unrouted"], drcRank = type => { const at = WORST.indexOf(type), of = WaffleRules.ORDER.indexOf(type); return at >= 0 ? at : of < 0 ? 1000 : 10 + of; };
-  /** Which findings of a board are about one part, one net or one place: a test of a finding, or nothing when all are asked for. */
+  function boardCheck(doc, options, p) {
+    try { return D.drcOf(doc, options, p); }
+    catch (error) { if (!error.files) throw error; learn(error.files); return D.drcOf(doc, options, p); }
+  }
+  /** The problems of the draft, those of the open design before it, and by their difference what the draft brought and solved. */
+  function weighed(boards, all) {
+    const now = listed(D.reading(seen()), boards, all), was = listed(D.reading(D.base()), boards, all);
+    return {now, brought: minus(now.open, was.open, v => v.key), solved: minus(was.open, now.open, v => v.key), compared: !minus(now.gaps, was.gaps, text => text).length};
+  }
+  /** What run_drc and run_erc answer of them. on: a test of a finding. */
+  function judged({now, brought, solved, compared}, on, {limit = ROWS, offset, most, mine_only}) {
+    const designs = [seen(), D.base()], told = (rows, page) => Problems.told(rows.filter(on), {limit, ...page}, designs), few = rows => pick(told(rows), "total", "items"), open = told(now.open, {offset, most});
+    return {introduced: few(brought), resolved: few(solved), open: mine_only ? pick(open, "total", "by_severity", "by_type") : open,
+      // What a check could not judge, and whether that is as it was: then the comparison with the open design holds.
+      ...(now.gaps.length && {not_checked: more(now.gaps, ROWS)}), ...(!compared && {compared})};
+  }
+  /** Which findings of a board are about one part, one net or one place: tests of a finding. */
   function about(p, doc, {part, net, region}) {
     const tests = [];
-    if (part != null) { const {id} = partOf(p, part, doc.id).part; tests.push(v => v.id === id || v.other_id === id); }
+    if (part != null) { const {id} = partOf(p, part, doc.id).part; tests.push(v => v.objects.some(o => o.id === id)); }
     if (net != null) {
       onBoard(doc, net);
       // The finding of a pad has the ID of its part, and says the net in its words.
       const words = text => " " + up(text).replace(/[\s,()]+/g, " ").trim() + " ", ids = new Set(doc.items.filter(i => up(netOf(i)) === up(net)).map(i => i.id)), word = words(net);
-      tests.push(v => ids.has(v.id) || ids.has(v.other_id) || words(v.title + " " + (v.detail || "")).includes(word));
+      tests.push(v => v.objects.some(o => ids.has(o.id)) || words(v.text + " " + (v.detail || "")).includes(word));
     }
-    if (region) { const [x0, y0, x1, y1] = A.bounds([region.slice(0, 2), region.slice(2)]); tests.push(v => !!v.at && v.at[0] >= x0 && v.at[0] <= x1 && v.at[1] >= y0 && v.at[1] <= y1); }
-    return tests.length ? v => tests.every(test => test(v)) : null;
+    if (region) { const [x0, y0, x1, y1] = A.bounds([region.slice(0, 2), region.slice(2)]); tests.push(v => v.at.some(({point: [x, y]}) => x >= x0 && x <= x1 && y >= y0 && y <= y1)); }
+    return tests;
   }
-  /** The design rule check, with the open track ends that the editor shows beside it. */
-  function runDrc({mine_only, limit = ROWS, offset = 0, part, net, region, ...a}) {
-    const r = call("drc", {limit: ALL, antennae: !a.rules, ...a}), p = seen(), doc = p.documents.find(d => d.id === r.document_id), filter = about(p, doc, {part, net, region}), on = filter || (() => true);
-    const told = ({items}) => { const {rows} = inTurn(items.filter(on), drcRank); return {total: rows.length, items: named(p, rows.slice(0, limit))}; };
-    const {rows, by_type} = inTurn(r.items.filter(v => !v.waived && on(v)), drcRank), next = offset + limit;
-    return {document_id: docOf(doc), [filter ? "whole_board_passed" : "passed"]: r.passed, introduced: told(r.introduced || NONE), resolved: told(r.resolved || NONE),
-      open: {total: rows.length, ...(rows.length && {by_type}), ...(!mine_only && {items: named(p, rows.slice(offset, next))})}, ...(!mine_only && next < rows.length && {next_offset: next}), ...pick(r, "comparison"),
-      // What the check cannot judge, and whether that is as it was: then the comparison with the open design holds.
-      ...(r.complete === false && {not_checked: more([...(r.diagnostics || []), ...(r.unassessed || [])].map(text), ROWS)}), ...((r.comparison || r.more_unassessed) && {compared: false})};
+  /** The names of these checks as a test of a finding. Unknown ones go to refuse. */
+  function ofChecks(asked, unknown) {
+    const names = new Set(asked.map(up)), known = new Set(WaffleFindings.checks().flatMap(c => [c.id, Problems.typeOf(c.id)]).map(up)), none = asked.filter(name => !known.has(up(name)));
+    if (none.length) unknown(none);
+    return v => [v.check, Problems.typeOf(v.check), v.ruleName, v.ruleId].some(name => name && names.has(up(name)));
   }
-  const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  function runErc({mine_only, ...a}) {
-    const sheet = a.document_id ?? null, classes = a.classes || CLASSES.slice(0, 3), known = WaffleERC.CHECKS.map(c => c.id), none = (a.checks || []).filter(c => !known.includes(c));
-    if (none.length) refuse("run_erc has no check " + none.join(", ") + ". Its checks are " + known.join(", ") + ".");
-    const rows = p => {
-      const r = WaffleERC.run(p), found = r.messages.filter(m => m.check !== "summary" && (!sheet || m.documentId === sheet));
-      return {passed: r.complete !== false && !found.some(m => m.class === "Fatal" || m.class === "Error"), complete: r.complete !== false,
-        list: found.filter(m => classes.includes(m.class) && (!a.checks || a.checks.includes(m.check)))
-        .map(m => ({type: m.check, severity: m.class, title: m.text, document_id: m.documentId ?? null, id: m.objectId, ...(m.point && {at: point(m.point)})}))};
-    };
-    const now = rows(seen()), was = rows(D.base());
-    const added = (x, y) => minus(x, y, v => [v.type, v.title, v.document_id, v.id].join("\0"));
-    const ranked = list => {
-      const worst = new Map();
-      for (const {type, severity} of list) worst.set(type, Math.min(worst.get(type) ?? 9, CLASSES.indexOf(severity)));
-      return inTurn(list, type => worst.get(type));
-    };
-    const told = list => ({total: list.length, items: named(seen(), ranked(list).rows.slice(0, a.limit ?? ROWS))}), {total, items} = told(now.list), {by_type} = ranked(now.list);
-    return {passed: now.passed, introduced: told(added(now.list, was.list)), resolved: told(added(was.list, now.list)), open: {total, ...(total && {by_type}), ...(!mine_only && {items})},
-      ...(!now.complete && {complete: false, ...(was.complete && {compared: false})})};
+  const passes = ({open, gaps}, on, severities) => !gaps.length && !open.some(v => on(v) && severities.includes(v.severity));
+  function runDrc({document_id, rules, all_checks, max_per_rule: most, part, net, region, ...page}) {
+    const p = seen(), doc = documentOf(p, document_id, d => d.kind === "pcb", "The project has no board.");
+    if (doc.kind !== "pcb") refuse(called_(doc) + " is not a board.");
+    const here = v => v.doc === doc.id, tests = [...about(p, doc, {part, net, region}), ...(rules ? [ofChecks(rules, none => call("drc", {document_id: doc.id, rules: none, limit: 1}))] : [])];
+    const found = weighed(new Set([doc.id]), !!(all_checks || rules));
+    return {document_id: docOf(doc), [tests.length ? "whole_board_passed" : "passed"]: passes(found.now, here, ["fatal", "error", "warning"]), ...judged(found, v => here(v) && tests.every(test => test(v)), {...page, most})};
+  }
+  const CLASSES = {Fatal: "fatal", Error: "error", Warning: "warning", Info: "hint"};
+  function runErc({document_id: sheet, classes, checks, ...page}) {
+    const boards = new Set(seen().documents.filter(d => d.kind === "pcb").map(d => d.id)), here = v => sheet ? v.doc === sheet : !boards.has(v.doc);
+    const known = () => WaffleFindings.checks().map(c => c.id).filter(id => !id.startsWith("layout.")).map(Problems.typeOf);
+    const tests = [here, ...(classes ? [v => classes.some(c => CLASSES[c] === v.severity)] : []), ...(checks ? [ofChecks(checks, none => refuse("run_erc has no check " + none.join(", ") + ". Its checks are " + known().join(", ") + "."))] : [])];
+    const found = weighed(new Set());
+    return {passed: passes(found.now, here, ["fatal", "error"]), ...judged(found, v => tests.every(test => test(v)), page)};
   }
   function showPicture(a) {
     const p = seen(), defs = defsOf(p), marked = [];
@@ -642,20 +642,17 @@ globalThis.WaffleDraftTools = (() => {
   const CHANGES = {move_parts: moveParts, set_values: setValues, delete_objects: deleteObjects, route_connection: routeConnection, autoroute_nets: autorouteNets, place_part: placePart,
     connect_pins: connectPins, update_board: updateBoard, pour_copper: pourCopper, stitch_vias: stitchVias};
 
-  // The problems of what the step touched, counted against the open design: those of its first board, else of the sheets.
-  // A large document is checked when asked for.
-  function problems(documents) {
-    const p = seen(), docs = p.documents.filter(d => documents.has(d.id)), board = docs.find(d => d.kind === "pcb");
-    if (docs.some(d => d.items.length > CHECKED)) return null;
-    const r = board ? runDrc({document_id: board.id, limit: 3}) : docs.some(d => d.kind === "schematic") ? runErc({}) : null;
-    const rest = board ? docs.filter(d => d !== board).map(called_) : [];
-    if (rest.length) followed.push("The problems are those of " + called_(board) + ". Not checked: " + rest.join(", ") + ".");
-    if (board && refilled.has(board.id) && !list.some(s => s.ops.some(o => o.document === board.id))) followed.push("The pours that came with the imported board are filled again, as with every first change of it. What that alone brings or clears is not counted as introduced or resolved.");
-    if (r?.compared === false) followed.push("Not everything could be checked. " + (board ? "run_drc" : "run_erc") + " says what.");
-    return r && {introduced: r.introduced.total, resolved: r.resolved.total, open: r.open.total, ...(r.introduced.total && {new: r.introduced.items.slice(0, 3).map(wrong)})};
+  // The problems that the draft has now, of its sheets and of the boards that this step touched, counted against the open design as run_drc
+  // and run_erc count them. A large document is checked when asked for.
+  function problems(ops, documents) {
+    if (seen().documents.some(d => d.items.length > CHECKED && (documents.has(d.id) || d.kind === "schematic"))) return null;
+    const boards = boardsOf(ops), {introduced, resolved, open, compared} = judged(weighed(boards), () => true, {limit: 3});
+    if ([...boards].some(id => refilled.has(id) && !list.some(s => s.ops.some(o => o.document === id)))) followed.push("The pours that came with the imported board are filled again, as with every first change of it. What that alone brings or clears is not counted as introduced or resolved.");
+    if (compared === false) followed.push("Not everything could be checked. " + (boards.size ? "run_drc" : "run_erc") + " says what.");
+    return {introduced: introduced.total, resolved: resolved.total, open: open.total, ...(introduced.total && {new: introduced.items.map(wrong)})};
   }
   // What is wrong, and by how much: a finding is titled by its objects.
-  const wrong = v => [WaffleRules.types[v.type]?.title, v.title].filter(Boolean).join(": ") + (v.actual != null && v.required != null ? " (" + v.actual + ", " + (v.limit === "max" ? "at most " : "at least ") + v.required + ")" : v.detail ? " (" + v.detail + ")" : "");
+  const wrong = v => v.title + (v.actual != null && v.required != null ? " (" + v.actual + ", " + (v.limit === "max" ? "at most " : "at least ") + v.required + ")" : v.detail ? " (" + v.detail + ")" : "");
   function change(tool, args, serial) {
     const base = D.base(), was = D.design();
     try {
@@ -671,45 +668,34 @@ globalThis.WaffleDraftTools = (() => {
       if (total > MAX_OPS) refuse("A draft holds at most " + MAX_OPS + " changes, and this would make " + total + ". Hand over what is ready first, or change less at once.");
       const step = {id: "s" + (serial + 1), title: WaffleDraftTitles.title(tool, {...pick(did, "action", "parts", "nets", "objects", "value"), count: did.ids.length || ops.length}), tool, needs: needs(tool, ops, did.ids, list, now), ops, ...pick(did, "ordered")};
       const added = ops.filter(o => o.op === "add" && o.target === "item").map(o => facts(now.documents.find(d => d.id === o.document), o.value));
-      const said = brief(step), found = problems(new Set(P.footprint({version: 2, ops}).documents)), notes = [...(did.notes || []), ...new Set(followed)].filter(Boolean).map(text).slice(0, 20);
+      const said = brief(step), found = problems(ops, new Set(P.footprint({version: 2, ops}).documents)), notes = [...(did.notes || []), ...new Set(followed)].filter(Boolean).map(text).slice(0, 20);
       if (!found) notes.push("The document is large. Check it with run_drc or run_erc.");
       list = noted([...list, step], now);
       return {step: said, ...(added.length && {added: more(added, 2 * EACH)}), ...did.made, ...(notes.length && {notes}), ...(found && {problems: found})};
     } catch (error) { D.hold(base, was === base ? null : was); throw error; }
   }
 
-  // The problems of design p that the app lists (WaffleChecks): of the project, its sheets and these boards, waived ones left out.
-  function listed(p, boards, hints) {
-    const docs = p.documents.filter(d => d.kind === "schematic" || boards.has(d.id));
-    const r = WaffleFindings.run(p, {domains: ["schematic", "layout"], documents: docs, whole: true, hints}, {drcOf: (doc, options) => D.drcOf(doc, {...options, antennae: true}, p)});
-    return {open: WaffleWaivers.match(p, WaffleFindings.merge(r.list)).active, gaps: r.diagnostics.map(text)};
-  }
-  // The worst first: copper that joins two nets and pads that nothing joins, then by severity.
-  const rank = v => { const at = WORST.indexOf(v.check.replace(/^layout\./, "")); return at >= 0 ? at - WORST.length : WaffleFindings.RANK[v.severity] ?? 9; };
   // What some operations bring to the open design, by every check of the app. A board that they do not touch stays as it is.
-  function checkChanges(base, ops, hints) {
-    begin(base); lay([{ops}], true);
-    const p = D.reading(seen()), touched = new Set(P.footprint({version: 2, ops}).documents), boards = new Set(p.documents.filter(d => d.kind === "pcb" && touched.has(d.id)).map(d => d.id));
-    for (const id of boards) call("drc", {document_id: id, antennae: true, limit: 1});   // (it asks for the 3D models that the rules want)
-    const now = listed(p, boards, hints), was = listed(D.reading(base), boards, hints), added = minus(now.open, was.open, v => v.key);
-    const items = new Map([base, p].flatMap(q => q.documents.flatMap(d => d.items.map(i => [i.id, i])))), on = v => x => (x.doc ?? v.doc) === v.doc;
-    return {introduced: {total: added.length, items: added.toSorted((a, b) => rank(a) - rank(b)).slice(0, SHOWN).map(v => ({type: v.check, title: v.text, document_id: v.doc, at: v.at.find(on(v))?.point ?? null,
-        objects: v.objects.filter(on(v)).map(({id}) => ({id, ...(items.has(id) && {name: nameOf(items.get(id))})}))}))},
-      resolved: minus(was.open, now.open, v => v.key).length,
-      // What was not checked before either is no news. The connections between the boards of a product are checked in its own view.
-      complete: !minus(now.gaps, was.gaps, text => text).length && !WaffleChecks.hasAssemblyRows(p)};
+  const boardsOf = ops => { const touched = new Set(P.footprint({version: 2, ops}).documents); return new Set(seen().documents.filter(d => d.kind === "pcb" && touched.has(d.id)).map(d => d.id)); };
+  function changed(base, ops) { begin(base); lay([{ops}], true); return weighed(boardsOf(ops)); }
+  // What was not checked before either is no news. The connections between the boards of a product are checked in its own view.
+  const complete = ({compared}) => compared && !WaffleChecks.hasAssemblyRows(seen());
+  function checkChanges(base, ops) {
+    const found = changed(base, ops), named = Problems.names([seen(), D.base()]), on = v => x => (x.doc ?? v.doc) === v.doc;
+    return {introduced: {total: found.brought.length, items: Problems.worst(found.brought).slice(0, SHOWN).map(v => ({type: v.check, title: v.text, document_id: v.doc, at: v.at.find(on(v))?.point ?? null,
+        objects: v.objects.filter(on(v)).map(({id}) => ({id, ...pick(named.object(id) || {}, "name")}))}))},
+      resolved: found.solved.length, complete: complete(found)};
   }
 
   /** The problems that the user is shown beside the draft. It leaves the draft to be made again. */
-  function handover(base, hints) {
+  function handover(base) {
     if (!list.length) return {};
     const ops = P.compose(list.map(s => s.ops)), touched = new Set(P.footprint({version: 2, ops}).documents), large = base.documents.filter(d => d.items.length > CHECKED && (d.kind === "schematic" || touched.has(d.id)));
     if (large.length) return {notes: ["Its problems were not looked for here, since " + large.map(called_).join(" and ") + (large.length > 1 ? " are" : " is") + " large. Check it with run_drc or run_erc."]};
     held = null;
     try {
-      const {introduced: {total, items}, resolved, complete} = checkChanges(base, ops, hints);
-      const docs = new Map(seen().documents.map(d => [d.id, docOf(d)]));
-      return {problems: {introduced: {total, items: items.map(({document_id, objects, ...v}) => ({...v, document_id: docs.get(document_id) ?? document_id, objects: objects.map(o => o.name || o.id)}))}, resolved, ...(!complete && {complete})}};
+      const found = changed(base, ops), {introduced, resolved} = judged(found, () => true, {limit: SHOWN});
+      return {problems: {introduced, resolved: {...resolved, items: resolved.items.slice(0, ROWS)}, ...(!complete(found) && {complete: false})}};
     } catch (error) {
       if (error.shapes || !plain(error)) throw error;
       return {notes: ["The draft no longer fits the open design: " + worded(error)]};
@@ -722,11 +708,11 @@ globalThis.WaffleDraftTools = (() => {
     if (fresh) { list = steps; held = null; }
     const sent = list;
     if (fresh) begin(project());
-    shaped = models; hear = progress; followed = [];
+    shaped = models; hear = progress; followed = []; hinted = hints;
     const answer = said => { held = list === sent ? stamp : next; return {answer: said, ...(list !== sent && {steps: list})}; };
     try {
-      if (tool === "check_changes") return {answer: checkChanges(project(), ops, hints)};
-      if (tool === "compare_draft") return {answer: {...readable({...compare(list, project()), ...handover(project(), hints)}), untrusted_design_text: true}};
+      if (tool === "check_changes") return {answer: checkChanges(project(), ops)};
+      if (tool === "compare_draft") return {answer: {...readable({...compare(list, project()), ...handover(project())}), untrusted_design_text: true}};
       if (tool === "undo_step") {
         const {first, gone, left} = undo(list, args), out = answer({step: brief(first), undone: gone.map(({id, title}) => ({id, title}))});
         // The step is gone in any case. Another one can keep the rest from fitting, and is the next to take back.
