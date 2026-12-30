@@ -2,6 +2,7 @@
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
+if (!globalThis.WaffleVariants && typeof require === "function") require("../editor-tools/variants.js");
 // SI-lite in-design analysis (Tools › Signal integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
@@ -30,7 +31,7 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //    are compared. A shared reference needs nothing; the same net on two layers needs a
 //    stitching via (or plated hole) of that net spanning both within `returnRadius`
 //    (default 1 mm); different nets need a stitching capacitor between them within
-//    `capRadius` (default 5 mm).
+//    `capRadius` (default 5 mm). A capacitor that the assembly variant leaves out is none.
 //  * Crosstalk (an ESTIMATE): backward (near-end) crosstalk with the saturation model
 //        Kb = 1/4 (Cm/C + Lm/L),  NEXT = Kb · min(1, 2·Lc / (v·Tr)),  Lsat = v·Tr / 2
 //    and forward (far-end) crosstalk  FEXT = Lc / (2·v·Tr) · |Cm/C − Lm/L|  (zero in a
@@ -768,12 +769,16 @@ globalThis.WaffleSI = (() => {
     }
     return out;
   }
-  const capOf = i => i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets ? {id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))} : null;
+  // Reads an object as a capacitor that can carry a return current: one that the assembly variant fits. null for all else.
+  function capReader(project, doc, defs) {
+    const fits = globalThis.WaffleVariants.fitter(project, doc, defs);
+    return i => i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets && fits(i) ? {id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))} : null;
+  }
   // options (besides the analysis options): items, the objects to read instead of the board's (in
   // the board's order: a context of the objects around what a caller works out); fills, cutouts and
   // pours (Maps by layer), the board's drawn copper when the items are not all of it; facts
   // (boardFacts); trust, a Set of the layers whose kept copper index (options.copper) is current;
-  // boardNets, the board's nets ({has}).
+  // boardNets, the board's nets ({has}); capOf, the board's capReader.
   function* buildContext(doc, defs, options, sig) {
     const t0 = now(), St = S(), F = options.facts || boardFacts(doc, defs, options), notes = new Set();
     const {stack, keys, order, layerOf, typeOf, zOf, subs, regions, pairs, pairOf} = F;
@@ -784,7 +789,7 @@ globalThis.WaffleSI = (() => {
     const segs = [], byNet = new Map(), vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
     const given = !!options.fills, fills = given ? options.fills : new Map(), cutouts = given ? options.cutouts || new Map() : new Map();
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
-    const last = keys.length - 1, planeDoc = options.boardNetsDoc || doc;
+    const last = keys.length - 1, planeDoc = options.boardNetsDoc || doc, capOf = options.capOf || capReader(options.project, doc, defs);
     let seen = 0;
     for (const i of options.items || doc.items || []) {
       if ((++seen & 2047) === 0 && due()) { yield; pace.t = now(); }
@@ -2073,6 +2078,7 @@ globalThis.WaffleSI = (() => {
   function kept(doc, defs, options = {}) {
     const facts = boardFacts(doc, defs, {project: options.project, pure: true}), {order, keys, typeOf, pairOf} = facts, last = keys.length - 1;
     const opts = {...DEFAULTS, ...clean(options)}, copper = options.copper instanceof Map ? options.copper : new Map(), trust = new Set();
+    const capOf = capReader(options.project, doc, defs); // (which parts are fitted stands while it is kept: see the callers' stamp)
     const base = {doc, defs, opts, pure: facts.pure, cache: new Map(), subs: facts.subs, zOf: facts.zOf, pairOf, pairs: facts.pairs, order, keys};
     returnCopper(base); // (what follow compares the board's return copper with)
     const stackSig = JSON.stringify(facts.stack.layers);
@@ -2386,7 +2392,7 @@ globalThis.WaffleSI = (() => {
       try { K.gen = globalThis.WaffleSignals?.index?.(doc, options.project)?.gen ?? null; } catch { K.gen = null; }
       return K;
     };
-    const contextOptions = () => ({...options, facts, copper, trust, fills, cutouts, pours});
+    const contextOptions = () => ({...options, facts, copper, trust, fills, cutouts, pours, capOf});
     K.context = function* () { pace.t = now(); return yield* buildContext(doc, defs, contextOptions(), null); };
     // ---- what each object gave
     const used = r => r.status !== "ok";
@@ -3158,12 +3164,8 @@ globalThis.WaffleSI = (() => {
     let nets = rep.nets;
     if (a.failing_only) nets = nets.filter(n => n.status !== "ok");
     const page = host.page || ((items) => ({items}));
-    // Capacitors are read from the layout, fitted or not: those that a return path goes through and the variant leaves out.
-    const through = new Set(rep.returns.filter(r => r.kind === "capacitor").map(r => r.by)), fits = through.size && globalThis.WaffleVariants?.includer(p, undefined, defs);
-    const open = fits ? (doc.items || []).filter(i => i.kind === "part" && through.has(i.ref) && !fits(i)).map(i => i.ref) : [];
-    const notes = open.length ? [...rep.notes, "Not fitted, but counted as a return path: " + open.slice(0, 20).join(", ") + (open.length > 20 ? " and " + (open.length - 20) + " more" : "") + "."] : rep.notes;
     return {document_id: doc.id, variant: Waffle.variants.nameOf(p), units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
-      options: rep.options, stats: rep.stats, notes,
+      options: rep.options, stats: rep.stats, notes: rep.notes,
       summary: {nets: rep.nets.length, failing: rep.nets.filter(n => n.status === "fail").length, warnings: rep.nets.filter(n => n.status === "warn").length,
         reference_events: rep.events.length, return_path_issues: rep.returns.filter(r => r.status !== "ok").length, crosstalk_flags: rep.crosstalk.filter(x => x.status !== "ok").length},
       crosstalk: rep.crosstalk.slice(0, 50).map(x => ({victim: x.victim, aggressor: x.aggressor, relation: x.relation, length: x.length, min_gap: x.minGap, kb: r4(x.kb), next_pct: x.nextPct, fext_pct: x.fextPct, status: x.status})),
@@ -3654,6 +3656,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, makeCapQuery, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, makeCapQuery, capReader, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

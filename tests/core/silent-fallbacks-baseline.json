@@ -335,7 +335,7 @@
   "packages/pcb-editing/pcb-draw.js|catch": 2,
   "packages/pcb-editing/pcb-edit.js|catch": 1,
   "packages/pcb-editing/pcb-layer-bar.js|dependency": 5,
-  "packages/pcb-editing/pcb-list.js|dependency": 5,
+  "packages/pcb-editing/pcb-list.js|dependency": 3,
   "packages/pcb-editing/pcb-selection-inspector.js|dependency": 3,
   "packages/pcb-editing/pcb-text-inspector.js|.catch": 1,
   "packages/pcb-editing/pcb-text-inspector.js|catch": 1,

@@ -139,7 +139,7 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "fill") return doc?.kind === "schematic" && i.kind === "graphic" ? !!i.fill : i.fill || (i.note ? "#ffffd5" : "#ffffff");
     if (key === "color") return i.color || (Array.isArray(i.checks) && i.checks.length ? "#d97706" : "#ff0000");
     if (key === "symbol") return i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross");
-    if (key === "componentKind") return globalThis.WaffleSchObjects?.componentKind?.(i) || i.componentKind || "standard";
+    if (key === "componentKind") return Waffle.componentKind(i);
     if (key === "io") return A()?.offsheetIO?.(i.io) || i.io || "unspecified";
     if (key === "style") return i.style || "gnd";
     if (key === "direction") return String(i.direction ?? 0);

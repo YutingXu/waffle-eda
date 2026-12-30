@@ -47,6 +47,13 @@ const setup = (extra = {}) => P.normalize({temperature: T, ...extra});
   }
   // A lead soldered in its hole is no via.
   assert.deepEqual(run([hole(0, {number: "2", net: "V"})], []).same.slice(2), [[], []]);
+  // Without a lead in it, the hole of a part joins the layers through its plating alone, as a plated pad of the board does.
+  const socket = new Map([["pad1", def("pad1", [rect(1, 0, 0, 2, 2)])], ["pin", def("pin", [hole(0, {number: "1"})])]]);
+  const drop = joint => P.analyze(board([{...strip, points: strip.points.map(p => [p[0] - 1, p[1]])}, {...strip, id: "t", layer: "Top", points: [[-50, -1], [1, -1], [1, 1], [-50, 1]]}, joint,
+    part("j", "J1", "pad1", -45, 0, {1: "V"}), part("u", "U1", "pad1", 45, 0, {1: "V"}, {layer: "Bottom"})]), socket, {net: "V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1}]}, setup()).report.loads[0].drop;
+  const pin = more => part("x", "X1", "pin", 0, 0, {1: "V"}, more), plated = drop({...hole(0, {number: "1"}), id: "x", kind: "pad", net: "V"});
+  assert.equal(drop(pin({dnp: true})), plated, "the hole of a part that is not fitted");
+  assert.ok(drop(pin()) < plated, "the lead of a fitted part");
 }
 
 // ---- 1. uniform strip: R = ρL/(wt) -------------------------------------------------------------

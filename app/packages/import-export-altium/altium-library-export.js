@@ -489,7 +489,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         ["OWNERPARTID", part], ...(mode ? [["OWNERPARTDISPLAYMODE", mode]] : []), ...fields.slice(1)
       ]);
 
-      const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
+      const kindCode = AR.COMPONENT_KIND_TO_CODE[Waffle.componentKind(def)] || (sym.netTie ? 3 : 0);
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
         ...(def.description ? [["COMPONENTDESCRIPTION", String(def.description)]] : []),

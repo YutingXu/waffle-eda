@@ -318,7 +318,7 @@ globalThis.WaffleReturnPath = (() => {
       const here = globalThis.WaffleLayers.holeLayers(i, part, doc, holeRegions);
       return here ? here.length ? spanOf(here[0], here.at(-1)) : [0, -1] : span;
     };
-    const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeIdx = makeBoxIndex(CELL);
+    const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeIdx = makeBoxIndex(CELL), capOf = SI.capReader(proj, doc, defs);
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const addHole = h => {
       holes.push(h);
@@ -340,7 +340,8 @@ globalThis.WaffleReturnPath = (() => {
       } else if (i.kind === "pad" && i.drill > 0 && i.plated !== false && !i.holeOnly && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: holeSpan(i, null, [0, keys.length - 1])});
       } else if (i.kind === "part") {
-        if (/^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
+        const cap = capOf(i);
+        if (cap) caps.push(cap);
         const res = partPins(i, defs);
         if (res) for (const p of res.pins) {
           if (p.drill > 0 && p.plated !== false && !p.holeOnly && p.at && p.net) {

@@ -176,7 +176,7 @@ globalThis.WaffleDRCWorker = (() => {
     state.pours = pours;
     return marked(state,request,{result,pours,poured:engine.poured(),list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
       wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null,
-      ...(bodies && (doc.mcad?.enclosure || rules.list?.some(r => r.type === "componentClearance" && r.enabled !== false)) ? {unfit:bodies.unfit(doc,defs,project).join()} : null)},
+      ...(doc.mcad?.enclosure || rules.list?.some(r => (r.impedanceProfile || ["componentClearance","returnPath","currentCapacity"].includes(r.type)) && r.enabled !== false) ? {unfit:WaffleVariants.leftOut(project,doc,defs).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);
   }
   return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};

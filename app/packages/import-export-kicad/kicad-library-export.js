@@ -297,7 +297,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       }
       counts.properties += propLines.length;
 
-      const isGraphical = def.componentKind === "graphical";
+      const isGraphical = Waffle.componentKind(def) === "graphical";
       const headerFlags = [
         ...units.flags,
         "(exclude_from_sim " + (isGraphical ? "yes" : "no") + ")",

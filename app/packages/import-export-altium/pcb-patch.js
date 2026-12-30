@@ -2028,7 +2028,7 @@ globalThis.WafflePCBPatch = (() => {
         ["GROUPNUM",0],["COUNT",0],
         ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
         ...(Number.isFinite(item.height)?[["HEIGHT",milText(units(item.height,label))]]:[]),
-        ...R.componentKindFields(item.componentKind),
+        ...R.componentKindFields(Waffle.componentKind(item)),
         ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
         ["UNIQUEID",compUid]
       ];

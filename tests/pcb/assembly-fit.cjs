@@ -341,7 +341,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   // So are lands that a component holds and nothing stands on, and those of a part that is not fitted.
   const lone = (name, layer, more, def = D.component(name, ["1"])) => { const p = board(name, [part(def, "J1", 5, 5, {layer})], [Object.assign(def, more)], [10, 10]); publish(p, "Pad", [contact("P", "", boardOf(p).items[0].id, "1")]); return p; };
   const soldered = (...two) => { const q = product(["Base", two[0]], ["Module", two[1]]).place("Base", [0, 0, 0]); q.seat(q.connect("Solder", ["Base", "Pad"], ["Module", "Pad"])); return q; };
-  const cast = soldered(lone("Base", "Top", {componentKind: 3}), lone("Module", "Bottom", {componentKind: 3})).fit();
+  const cast = soldered(lone("Base", "Top", {componentKind: "mechanical"}), lone("Module", "Bottom", {componentKind: "netTie"})).fit();
   assert.deepEqual([cast.complete, kinds(cast)], [true, []]);
   const guessed = soldered(lone("Base", "Top"), lone("Module", "Bottom")).fit();
   assert.deepEqual([guessed.complete, kinds(guessed), guessed.mates[0].compression], [false, ["fit-unchecked/size", "fit-unchecked/size", "fit-unchecked/height"], null], "a guessed size tells no compression");

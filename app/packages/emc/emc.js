@@ -2,6 +2,7 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
+if (!globalThis.WaffleVariants && typeof require === "function") require("../editor-tools/variants.js");
 // EMC Geometric Screening Engine (app/packages/emc/emc.js)
 // DOM-free headless analyzer performing 8 quantitative geometric EMC checks directly on PCB copper:
 //   1. plane_split_crossing  — signal/switching traces crossing reference-plane voids, cutouts, or splits
@@ -248,7 +249,8 @@ globalThis.WaffleEMC = (() => {
     }
     return {evaluated, pouredIds, decodedPours};
   }
-  function prepareBoard(doc, defs) {
+  // leftOut: the ids of the parts that are not fitted. Their lands and holes are there, but no current runs through them.
+  function prepareBoard(doc, defs, project) {
     const S = globalThis.WaffleStackup;
     let rawLayers = null;
     if (S?.get) { try { rawLayers = S.get(doc, defs).layers; } catch { /* silent: probe */ rawLayers = null; } }
@@ -326,7 +328,7 @@ globalThis.WaffleEMC = (() => {
         }
       }
     }
-    return {cuLayers, cuLayerKeys, outline, outlineBox: outline ? ringBox(outline) : null, boardCutouts, tracks, vias, polygons, cutouts, parts, pads};
+    return {leftOut: new Set(globalThis.WaffleVariants.leftOut(project, doc, defs)), cuLayers, cuLayerKeys, outline, outlineBox: outline ? ringBox(outline) : null, boardCutouts, tracks, vias, polygons, cutouts, parts, pads};
   }
 
   // Reference copper on each layer: explicit polygons/pours on ground/power nets OR solid Plane layers.
@@ -438,7 +440,7 @@ globalThis.WaffleEMC = (() => {
     const gndTrackIndex = gndTracks.length > 16 ? SP().create(gndTracks, t => segBox(t.a, t.b), 4) : null;
     const partIdsByNet = new Map(), gndPadsByPart = new Map();
     for (const p of bd.pads) {
-      if (!p.partId) continue;
+      if (!p.partId || bd.leftOut.has(p.partId)) continue;
       if (p.net) {
         if (!partIdsByNet.has(p.net)) partIdsByNet.set(p.net, new Set());
         partIdsByNet.get(p.net).add(p.partId);
@@ -547,12 +549,12 @@ globalThis.WaffleEMC = (() => {
     const capRe = /^C\d/i;
     const padsByPart = new Map();
     for (const p of bd.pads) {
-      if (p.free) continue;
+      if (p.free || bd.leftOut.has(p.partId)) continue;
       if (!padsByPart.has(p.partId)) padsByPart.set(p.partId, []);
       padsByPart.get(p.partId).push(p);
     }
     const isActiveIc = p => {
-      if (p.free || nonIcRe.test(p.ref)) return false;
+      if (p.free || bd.leftOut.has(p.partId) || nonIcRe.test(p.ref)) return false;
       if (icRe.test(p.ref)) return true;
       return /^Q\d+/i.test(p.ref) && (padsByPart.get(p.partId)?.length || 0) >= 3;
     };
@@ -977,7 +979,7 @@ globalThis.WaffleEMC = (() => {
     }
     for (const k of Object.keys(DEFAULTS)) if (fin(opts[k])) cfg[k] = opts[k];
     const enabled = new Set(Array.isArray(opts.checks) && opts.checks.length ? opts.checks : CHECKS);
-    const bd = prepareBoard(doc, defs);
+    const bd = prepareBoard(doc, defs, opts.project);
     const refMap = buildReferenceMap(bd);
     const findings = [];
     const emit = f => { findings.push({id: "emc-" + (findings.length + 1), ...f}); };
@@ -1013,6 +1015,7 @@ globalThis.WaffleEMC = (() => {
   function headless(a, host) {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p);
     const res = screen(doc, defs, {
+      project: p,
       checks: Array.isArray(a.checks) ? a.checks : undefined,
       switchingNets: Array.isArray(a.switching_nets) ? a.switching_nets : undefined,
       victimNets: Array.isArray(a.victim_nets) ? a.victim_nets : undefined,

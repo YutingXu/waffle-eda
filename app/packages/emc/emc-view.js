@@ -64,7 +64,7 @@ globalThis.WaffleEMCView = (() => {
     if (!doc) return;
     try {
       H.putMoveBack();
-      const res = E().screen(doc, H.defs(), {thresholds: {...thresholds}});
+      const res = E().screen(doc, H.defs(), {project: H.project(), thresholds: {...thresholds}});
       result = {docId: doc.id, revision: H.revision(), res};
       view.selected = res.findings[0] || null;
       const s = res.summary;

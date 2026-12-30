@@ -999,7 +999,7 @@ globalThis.WaffleInsights = (() => {
         for (const ids of [dirty, stood.reading || []]) for (const id of ids) { st.lands.delete(id); st.landBoxes.delete(id); }
         stood.reading = dirty; st.reading = null;
       }
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo, cursor, pours, since, moved} : null, change: full ? null : change});
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, inputStamps, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo, cursor, pours, since, moved} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of

@@ -355,12 +355,12 @@ globalThis.WaffleIPC2152 = (() => {
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const lost = (n, reason) => { out.failed.push({net: n.net || "(no net)", reason}); out.notes.push("PDN " + n.net + ": " + reason); };
     for (const n of setup) if (!n.net) lost(n, "Choose the power net.");
-    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, currents: true, byRail: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan, {byRail: true});
+    const plan = P.prepareSystem(doc, defs, saved, {project: opts.project, autoUpstream: true, currents: true, byRail: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan, {byRail: true});
     // A rail that feeds no other reuses its basis jobs from the plan, solved once.
     const rails = setup.flatMap(n => {
       const s = plan?.supplyJobs.get(n.id), r = plan?.returnJobs.find(x => x.rails.some(y => y.id === n.id)), feeds = s?.loads.some(l => l.derivedFrom);
       if (!s) return [];
-      const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
+      const alone = which => { try { return P.job(doc, defs, n, saved, which, {project: opts.project}); } catch (e) { return e.message; } };
       const rf = r?.railFlows?.find(f => f.rail?.id === n.id);
       return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (r.railFlows ? rf?.job || null : alone("return"))]}];
     });
@@ -538,9 +538,9 @@ globalThis.WaffleIPC2152 = (() => {
     rows.sort((a, b) => (a.ok - b.ok) || (b.current / b.allowed) - (a.current / a.allowed));
     return {rows, failing: rows.filter(r => !r.ok), notes: currents?.notes || [], failed: currents?.failed || [], left: currents?.left || [], pdnRan: !!currents?.ran};
   }
-  function evaluate(doc, defs, {ruleFor, set, journal}) {
+  function evaluate(doc, defs, {ruleFor, set, journal, project}) {
     const collected = collect(doc, defs, {ruleFor, set});
-    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal}) : null);
+    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal, project}) : null);
   }
   const pdnTag = x => x.partial ? " (PDN, some rails off" + (x.rails?.length ? ": " + x.rails.join(", ") : "") + ")" : x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "";
   const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")"];
@@ -555,7 +555,7 @@ globalThis.WaffleIPC2152 = (() => {
     const cap = capture, only = cap?.only, src = cap?.opts?.source;
     const ruleFor = o => { if (only && !only.has(o.net)) return null; const r = ctx.first("currentCapacity", o); if (!r) return null; const p = byRule.get(r) || params(r); return src ? {...p, source: src} : p; };
     if (cap) { cap.collected = collect(doc, defs, {ruleFor, set: ctx.set}); cap.journal = ctx.journal; return 0; }
-    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal});
+    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal, project: ctx.project});
     const byName = new Map(rules.map(r => [r.name, r]));
     for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at, subject: globalThis.WaffleRules.kit.subjectNets(x),
       current: {actual: r4(x.current), allowed: r4(x.allowed), rise: r4(x.rise), maxRise: x.maxRise, basis: x.basis, method: x.method}});
@@ -592,7 +592,7 @@ globalThis.WaffleIPC2152 = (() => {
       collected = collect(doc, defs, {ruleFor: o => only && !only.has(o.net) ? null : base, set});
       notes.push("No current capacity rule on this board: every net with a current (net or class currents" + (base.source !== "rule" ? ", or PDN analyser currents" : "") + ") is checked at " + base.maxRise + " °C.");
     }
-    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal}}) : null);
+    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal, project}}) : null);
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     const currency = WaffleCopper.currencyNote(doc, defs, {project});
     if (currency.note) notes.push(currency.note);

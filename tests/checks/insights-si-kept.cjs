@@ -381,6 +381,22 @@ test("what a via reads of its tracks is kept as a few numbers and shared referen
   assert.ok(Math.max(...bytes) <= 200, "a track of one piece takes " + Math.max(...bytes) + " bytes");
   assert.equal(new Set(runs.flatMap(o => of(o, "refs").list)).size, 2, "one list of references for each of the two layers");
 });
+test("a capacitor carries a return current only while it is fitted, which its schematic and the variant say too", () => {
+  // CLK1 changes from Top (over GND) to Inner 4's side (over P3V3) at v1; C1, 1 mm off, joins the two planes.
+  const V = globalThis.WaffleVariants, place = {kind: "part", def: "c0402", ref: "C1", value: "100n", angle: 0, link: "c1"}, s = session(() => {
+    const p = plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+      track("t2", "CLK1", "Inner 4", [[20, 10], [40, 10]]), {...place, id: "b1", x: 21, y: 11, pinNets: {"1": "GND", "2": "P3V3"}}]), sheet = A.sheet("schematic", "Sheet");
+    sheet.items.push({...place, id: "s1", x: 0, y: 0});
+    p.documents.push(sheet);
+    return p;
+  });
+  const change = res => res.insights.some(x => x.check === "returnPlane" && x.objects.includes("v1")), told = [change(s.check("open"))];
+  const inSheet = dnp => { const sheet = s.ed.project.documents[1]; s.ed.edit(() => { sheet.items[0].dnp = dnp; }, {doc: sheet, items: [sheet.items[0]]}); };
+  inSheet(true); told.push(change(s.check("not fitted in the schematic")));
+  inSheet(false); told.push(change(s.check("fitted again")));
+  s.ed.edit(p => { V.create(p, {name: "Bare"}); V.setParts(p, V.find(p, "Bare").id, ["c1"], {fitted: false}); V.setActive(p, "Bare"); }); told.push(change(s.check("left out by the variant")));
+  assert.deepEqual(told, [false, true, false, true]);
+});
 test("a via reads past an escape stub inside its antipad, and again when the track that carries on from the stub changes", () => {
   // CLK1 changes from Top to Bottom at v1. On Bottom a 0.5 mm stub ends inside the clearance cut in the
   // plane above it (Inner 4), and a separate track carries on from the stub's end: the via's reference

@@ -252,7 +252,7 @@ globalThis.WaffleAssemblyCable = (() => {
     let synth = null, padSide = null;
     if (part && pads.length && pads[0].terminal !== undefined) {
       const item = doc.items.find(i => i.id === part), def = item && chosen.project.library.find(d => d.id === item.def);
-      const bare = def?.componentKind === 3 || face.contacts.every(c => c.land === true) || !def?.footprint?.bodies3d?.length && !def?.footprint?.model3d;
+      const bare = face.contacts.every(c => c.land === true) || !def?.footprint?.bodies3d?.length && !def?.footprint?.model3d;
       const sig = numbered(pads);
       if (!bare || !sig.length) return null;
       const sides = new Set(sig.map(q => q.pad.side));

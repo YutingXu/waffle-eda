@@ -204,9 +204,10 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   const cap = {id: "c1", kind: "part", ref: "C7", def: "x", x: 23, y: 6, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
   n = SI.analyzeNet(SI.context(board([...mixed, cap]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "capacitor"); assert.equal(n.returns[0].by, "C7");
-  // Not fitted: the answer names it as counted, and not one that no return path goes through.
-  const open = board([...mixed, {...cap, dnp: true}, {...cap, id: "c2", ref: "C8", x: 55, y: 35, dnp: true}]);
-  assert.deepEqual(SI.headless({nets: ["SIG"]}, {project: () => projectOf(open), board: () => open, defsOf: () => defs}).notes.filter(t => /^Not fitted/.test(t)), ["Not fitted, but counted as a return path: C7."]);
+  // One that is not fitted carries no return current.
+  const open = board([...mixed, {...cap, dnp: true}]);
+  n = SI.analyzeNet(SI.context(open, defs, {project: projectOf(open)}), "SIG");
+  assert.equal(n.returns[0].kind, "net-change");
   // Top → Inner 2 sharing Inner 1? (Top refs Inner 1; a Top-to-Top via has no layer change.)
 }
 
