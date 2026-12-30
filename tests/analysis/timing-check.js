@@ -35,41 +35,22 @@ const cpuNow = typeof process.threadCpuUsage === "function" ? () => {
   return (user + system) / 1000;
 } : now;
 
-function calibrationSlice(seed) {
-  for (let i = 0; i < 1_000_000; i++) seed = Math.imul(seed + i, 1664525) ^ (seed >>> 13);
-  return seed;
-}
-
-// JSC has a wall clock only. The fastest tenth of fixed CPU slices estimates
-// an uninterrupted slice. The mean includes time given to competing processes.
-function loadFactor() {
-  let seed = 1;
-  for (let i = 0; i < 32; i++) seed = calibrationSlice(seed);
-  const samples = [];
-  for (let i = 0; i < 96; i++) {
-    const start = now();
-    seed = calibrationSlice(seed);
-    samples.push(now() - start);
+// `measure` keeps within its budget, and its time does not grow as the square of its input: `small` is the same measure of
+// an input `scale` times smaller, and the limit is twice what linear growth takes. The two are taken in turns, so a slow or
+// busy machine changes both alike. The budget needs a clock of the thread's own work. JavaScriptCore has a wall
+// clock only, on which a slower machine reads like slower code, so there the growth alone is checked.
+function checkThroughput(measure, label, budget, small, scale = 8) {
+  const result = cpuNow === now ? measure(now) : retryTiming(() => measure(cpuNow), ({ms}) =>
+    ms < budget ? "" : label + " " + ms.toFixed(1) + " ms (budget < " + budget + " ms)");
+  let least = Infinity, most = Infinity;
+  for (let k = 0, start = now(); k < 4 || now() - start < 1500; k++) {
+    least = Math.min(least, small(cpuNow).ms);
+    most = Math.min(most, measure(cpuNow).ms);
   }
-  assert.equal(seed, -2136148743);
-  samples.sort((a, b) => a - b);
-  const uninterrupted = samples[9];
-  const mean = samples.reduce((sum, ms) => sum + ms, 0) / samples.length;
-  return uninterrupted > 0 ? Math.max(1, mean / uninterrupted) : 1;
-}
-
-function checkThroughput(measure, label, budget) {
-  const run = () => measure(cpuNow);
-  return retryTiming(run, ({ms, load = 1}) => {
-    const adjusted = ms / load;
-    return adjusted < budget ? "" : label + " " + adjusted.toFixed(1) + " ms (budget < " + budget + " ms)";
-  }, () => {
-    if (cpuNow !== now) return run();
-    const before = loadFactor(), result = run();
-    const load = Math.min(before, loadFactor());
-    console.log("timing calibration: " + result.ms.toFixed(1) + " ms wall, " + load.toFixed(2) + "× load");
-    return {...result, load};
-  });
+  const growth = label + " " + (most / least).toFixed(1) + " times as long for " + +scale.toFixed(1) + " times the input";
+  assert.ok(most < 2 * scale * least, growth);
+  console.log("  " + growth);
+  return result;
 }
 
 module.exports = {now, cpuNow, retryTiming, retrySamples, checkThroughput};
