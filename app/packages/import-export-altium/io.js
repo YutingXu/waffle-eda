@@ -39,7 +39,7 @@ globalThis.WaffleAltiumIO = (() => {
       const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8";
       let data;
       try{data=new TextDecoder(encoding,{fatal:true}).decode(bytes);}catch{data=new TextDecoder("windows-1252").decode(bytes);}
-      const paths=[],modelPaths=[],seen=new Set();let documentSection=true,section="Project";
+      const paths=[],modelPaths=[],integratedLibraries=[],seen=new Set();let documentSection=true,section="Project";
       const evidence=options.fidelity,reportedSections=new Set();
       for(const line of data.split(/\r\n|\r|\n/)){
         const s=line.trim();
@@ -66,6 +66,7 @@ globalThis.WaffleAltiumIO = (() => {
           if(/\.(SchDoc|PcbDoc|SchLib|PcbLib)$/i.test(path))paths.push(path);
           else if(/^notebook-[0-9a-f]{64}\.png$/.test(path))modelPaths.push(path);
           else if(/\.(stp|step)$/i.test(path)&&!/^\/|:|(?:^|\/)\.\.(?:\/|$)/.test(key))modelPaths.push(path);
+          else if(/\.intlib$/i.test(path))integratedLibraries.push(path);
           else evidence?.add("Project member","dropped",{file:name,object:section+"/"+path},"Unsupported project member type or external model path.");
           seen.add(key);
         }
@@ -153,7 +154,7 @@ globalThis.WaffleAltiumIO = (() => {
       }
       const {drill:drillPlots,profile:profilePlots}=globalThis.WafflePCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
-        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{}),
+        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(integratedLibraries.length?{integratedLibraries}:{}),...(Object.keys(parameters).length?{parameters}:{}),
         ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
     }
     function unpackIntLibStream(raw) {

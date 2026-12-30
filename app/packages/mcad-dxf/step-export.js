@@ -563,7 +563,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           lacks(common, reason); record(base, "missing", told + " It is left out.");
           if (o.instead) parts.push(...solids("envelope"));
         };
-        if (b.type === "extruded" || envelope) {
+        if (b.type === "extruded" || envelope || globalThis.Waffle.isUprightCylinder(b)) {
           const drawn = solids(envelope ? "envelope" : "extruded");
           if (!drawn.length) { lost(UNDRAWN, "a 3D body has no closed outline or no thickness."); continue; }
           record(base, envelope ? "simplified" : "real");
@@ -620,7 +620,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const generatedBody = () => {
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
           const b = outlineOf(i, bodyFp) || (bodyFp !== fp ? outlineOf(i, fp) : null);
-          if (!b) return null;
+          // A part that names no model is drawn from its body outline, or the courtyard round its terminals. The extents of the pads,
+          // and a courtyard round one land (a hole, a fiducial, a test point), say only how much room is taken: Altium shows
+          // nothing there, and measures such a part by its box and its Height in the checks.
+          if (!b || !o.estimates && !m3 && (isEmpty(i, shown) || b.from === "pads" || b.from === "courtyard" && new Set(bodyFp.pads?.map(p => p.number)).size < 2)) return null;
           const h = paramHeight(dispItem, mDef) ?? packageHeight(dispItem, mDef);
           const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
           return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
@@ -663,7 +666,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (why || !body && o.generated !== false && !isEmpty(i, shown)) lacks(base, why ? UNREAD : NO_BODY);
         if (why) record(base, body ? "simplified" : "missing", why + fate(body));
         else record(base, body ? "simplified" : "missing", body ? "the part has no 3D model. A body drawn from the footprint stands in for it." : o.generated === false ? "the part has no 3D model." :
-          "the part has no 3D model, and its footprint has no pads or body outline to draw a body from.", !!body || o.generated === false);
+          "the part has no 3D model, and its footprint draws no body.", !!body || o.generated === false || isEmpty(i, shown));
       }
     }
 
@@ -1492,6 +1495,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, NO_BODY, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
     loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, placement, matrixPlacement, eulerPlacement, limits: reader.LIMITS});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

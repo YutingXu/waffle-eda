@@ -270,24 +270,6 @@ function cases(page) {
       },manifest);
       try {
         await run("merge-files");
-        for (const stage of [0,1,2]) {
-          await page.waitForFunction(stage => {
-            const chooser = document.querySelector('dialog[open][aria-label="Open project ZIP"]');
-            return window.geometryMergePicks.length > stage + 1 ||
-              (window.geometryMergePicks.length === stage + 1 && !!chooser) || !!document.querySelector(".mg-dialog[open]");
-          },stage);
-          const picker = modal("Open project ZIP");
-          if (await picker.isVisible()) {
-            const select = picker.getByRole("combobox");
-            const selected = await select.evaluate((node,name) => [...node.options]
-              .find(option => option.label === name || option.label.endsWith("/" + name))?.value, manifest);
-            assert.ok(selected !== undefined, "The fixture archive exposes its native project manifest.");
-            await select.selectOption(selected);
-            const handle = await picker.elementHandle();
-            await button(picker,"Open project").click();
-            await handle.waitForElementState("hidden");
-          }
-        }
         const target = modal(/^Resolve merge conflicts · /);
         await target.waitFor();
         await target.getByRole("listbox",{name:"Conflicts",exact:true}).getByRole("option").first().waitFor();

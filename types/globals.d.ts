@@ -167,6 +167,8 @@ interface WaffleModelAPI {
   isRichTextFrame(item: {kind?: string} | null | undefined): boolean;
   /** True when a schematic textframe is classified as a Note (plain note, sticky, callout or ink). */
   isNoteTextFrame(item: {kind?: string} | null | undefined): boolean;
+  /** True for the 3D body record of an Altium cylinder that stands upright. */
+  isUprightCylinder(body: {modelType?: string; rotation: number[]}): boolean;
   notebookImage: {
     readonly MEDIA: ReadonlySet<string>;
     valid(image: object): boolean;

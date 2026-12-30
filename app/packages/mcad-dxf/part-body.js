@@ -281,7 +281,7 @@ globalThis.WafflePartBody = (() => {
       const p = n.c ? n.a : s.b;
       s.b = p; n.a = p;
     }
-    return out.length >= 2 ? out : null;
+    return out.length > 2 || out.length === 2 && out.some(s => s.c) ? out : null;   // two lines enclose nothing
   }
   function shapeLoop(contour) {
     const S = globalThis.WaffleBoardShape, segs = [];
