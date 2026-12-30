@@ -205,9 +205,18 @@ async function settle(){
   }
 }
 // The errors, status texts (seen) and missing features on the page up to the last judgement. What comes after it, while
-// the page is cleaned up or settles, fails the next action.
+// the page is cleaned up or settles, fails the next action, or after the last one that one (lastLook).
 let judged=0,shown=0;
-const judge=()=>{judged=__errs.length;shown=missingCount();return seen.splice(0);};
+const judge=(errs,marks)=>{
+  const errors=__errs.slice(errs),missing=seen.splice(0).filter(t=>MISSING.test(t)).map(t=>t.slice(0,90)),now=missingCount();
+  if(now>marks)missing.push(("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]).slice(0,90));
+  judged=__errs.length;shown=now;
+  return {errors,missing};
+};
+const lastLook=r=>{
+  const {errors,missing}=judge(judged,shown);
+  return errors.length||missing.length?{...r,ok:false,skip:undefined,missing:[...r.missing||[],...missing],errors:[...r.errors||[],...errors]}:r;
+};
 async function runOne(a,loadWait){
   const errs=judged,marks=Math.min(shown,missingCount());
   toKind();await wait(5);await settle();
@@ -296,12 +305,11 @@ async function runOne(a,loadWait){
     similar ? (similarReady() ? "selection hint or matching dialog shown" : "") :
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :
     suffixes?exportOutcome(a,from,s,suffixes):null;
-  const e=__errs.slice(errs);
-  const late=missingCount()>marks,missing=judge().filter(t=>MISSING.test(t));if(late)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
+  const {errors:e,missing}=judge(errs,marks);
   if(/^Loading/.test(s))e.push("still loading");
   return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||quiet):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
     ...(outcome===null?{}:{outcome,downloadRequests:downloadRequests.slice(from)}),
-    missing:missing.map(t=>t.slice(0,90)),ms:Math.round(performance.now()-t0),errors:e};
+    missing,ms:Math.round(performance.now()-t0),errors:e};
 }
 async function runAction(a,loadWait){
   if(a!=="insert-palette")return runOne(a,loadWait);
@@ -336,10 +344,11 @@ async function probe(){
     for(let i=0;i<500&&welcome.open;i++)await wait(10);
     if(welcome.open)throw Error("Welcome did not finish opening the editor");
   }
-  toKind();await wait(50);judge();
-  if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);await settleWorkers();parent.postMessage({one:r},"*");return {one:r};}
+  toKind();await wait(50);judge(0,0);
+  if(ONE){cleanup();await wait(50);let r=await runAction(ONE,500);await settleWorkers();r=lastLook(r);parent.postMessage({one:r},"*");return {one:r};}
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
+  await settle();out.push(lastLook(out.pop()));
   return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
     renderer:globalThis.WaffleCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
 }
