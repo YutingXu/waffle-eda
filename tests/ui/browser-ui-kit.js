@@ -860,7 +860,9 @@ async function fieldText(page) {
       const c = range.getBoundingClientRect(), line = probe.getBoundingClientRect().height;
       probe.remove();
       // The content box is the line, centred --field-text-lift above the middle of the space inside the border.
-      const lift = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--field-text-lift")) || 11 / 32;
+      field.style.insetBlockStart = "var(--field-text-lift)";
+      const lift = parseFloat(getComputedStyle(field).top);
+      field.style.insetBlockStart = "";
       const content = b.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (field.closest(".ui-stepper,.ui-field-measure") ? 0 : 2);
       return {kind, height, size:cs.fontSize, pad:[parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)], line:cs.lineHeight, lineBox:line, content, lift,
         box:(field.closest(".ui-stepper,.ui-field-measure") || field).getBoundingClientRect().height, middle:(b.top + b.bottom) / 2,
@@ -885,8 +887,11 @@ async function fieldText(page) {
 // chevron keep the 0.5 px limit everywhere.
 async function alignmentScales(browser, touch) {
   for (const deviceScaleFactor of [1, 2]) {
-    const page = await browser.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
+    // On Linux an emulated scale leaves some of a font's lines as they are at scale 1, so the browser itself has the scale.
+    const scaled = await browser.browserType().launch({args:process.platform === "linux" ? ["--force-device-scale-factor=" + deviceScaleFactor] : [],
+      ...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"})});
     try {
+      const page = await scaled.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
       await page.goto(appURL, {waitUntil:"domcontentloaded"});
       await page.locator("dialog.sp-dialog[open]").waitFor();
       await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
@@ -929,7 +934,7 @@ async function alignmentScales(browser, touch) {
         assert.ok(Math.abs(offset) <= .5, `without the cap unit, ${pairing} sits ${offset.toFixed(2)} px off ${where}`);
       await olderEngine(page, "relative colours");
       assert.deepEqual(await wellContrast(page, false), [true, true, true, true], "L2 without relative colours: the plain inks read at 4.5:1");
-    } finally { await page.close(); }
+    } finally { await scaled.close(); }
   }
 }
 

@@ -502,15 +502,26 @@ module.exports = async function gallery(browser) {
       });
       failures.push(...stepperOff.map(m => profile.name + ": " + m));
       failures.push(...(await checkSeverityCells(page)).map(m => profile.name + ": " + m));
-      // The computed face of every specimen root.
+      // The computed face of every specimen root. A block padding that places capitals follows the font (1cap, a "normal"
+      // line, the lift of its fields), so it is read for one font on every machine: capitals of .7 em, such a line of 20 px.
       styles[profile.name] = await page.evaluate(FACE => {
         const out = {};
+        const padding = n => {
+          const cs = getComputedStyle(n), style = n.getAttribute("style"), size = parseFloat(cs.fontSize), line = cs.lineHeight;
+          n.style.transition = "none"; n.style.scrollMarginTop = "1cap";
+          const cap = parseFloat(cs.scrollMarginTop);
+          n.style.lineHeight = line === "normal" ? "20px" : line; n.style.setProperty("--field-text-lift", "0px");
+          if (cap) n.style.fontSize = .7 * size * size / cap + "px";
+          const top = +parseFloat(cs.paddingTop).toFixed(2) + "px";
+          if (style === null) n.removeAttribute("style"); else n.setAttribute("style", style);
+          return top;
+        };
         for (const fam of document.querySelectorAll(".ui-gallery-family")) {
           fam.querySelectorAll(".ui-gallery-specimen").forEach((spec, i) => {
             const label = fam.dataset.family + "/" + spec.querySelector(".ui-gallery-caption").textContent;
             [...spec.querySelector(".ui-gallery-stage").children].forEach((n, j) => {
               const cs = getComputedStyle(n);
-              out[label + "/" + j] = n.localName + "." + [...n.classList].sort().join(".") + " " + FACE.map(p => cs.getPropertyValue(p)).join("|");
+              out[label + "/" + j] = n.localName + "." + [...n.classList].sort().join(".") + " " + FACE.map(p => p === "padding-top" ? padding(n) : cs.getPropertyValue(p)).join("|");
             });
           });
         }
