@@ -86,7 +86,8 @@ async function open(browser) {
     const mouse = (target, type, x, y, o) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, pointerId: 1, isPrimary: true, clientX: x, clientY: y, ...o}));
     const at = p => { const c = host.canvas(), box = c.getBoundingClientRect(), [x, y] = host.view().worldToScreen(p); return [c, box.x + x, box.y + y]; };
     const click = p => { const [c, x, y] = at(p); mouse(c, "pointermove", x, y); mouse(c, "pointerdown", x, y, {buttons: 1}); mouse(c, "pointerup", x, y); };
-    const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; } };
+    const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; }
+      while ([...document.querySelectorAll("dialog[open] [role=progressbar]")].some(shown)) await wait(15); };
     const field = s => [...s.querySelectorAll("input:not([type=hidden]):not([type=radio]):not([type=file]):not([type=color]),textarea")].find(c => shown(c) && !c.disabled && !c.readOnly && !/filter|search|find/i.test(c.type + nameOf(c) + c.placeholder));
     const change = (c, text) => {
       if (c.type === "checkbox") return c.click();
