@@ -443,10 +443,17 @@ function measureHeadEdges(root) {
 }
 
 // A keycap in a sentence stands a space from the words beside it; only a mark that ends or closes follows it directly.
+// In a row that is laid out (flex or grid) no space is drawn: there the gap itself is measured, half a space at least.
 function measureCapRoom(root) {
+  const apart = (cap, text) => {
+    if (!/flex|grid/.test(getComputedStyle(cap.parentElement).display)) return false;
+    const words = document.createRange(), box = cap.getBoundingClientRect(); words.selectNodeContents(text);
+    const at = words.getBoundingClientRect();
+    return Math.max(box.left - at.right, at.left - box.right) >= 2;
+  };
   return [...root.querySelectorAll(".ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap])")].filter(cap => cap.checkVisibility()).flatMap(cap =>
     [[cap.previousSibling, /[\s(]$/], [cap.nextSibling, /^[\s.,;:)…]/]].filter(([text]) => text?.nodeType === Node.TEXT_NODE && text.data)
-      .map(([text, open]) => ({kind:"words clear of a keycap", label:cap.parentElement.textContent.trim(), actual:Number(open.test(text.data)), expected:1})));
+      .map(([text, open]) => ({kind:"words clear of a keycap", label:cap.parentElement.textContent.trim(), actual:Number(open.test(text.data) || apart(cap, text)), expected:1})));
 }
 
 async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {

@@ -42,7 +42,7 @@ globalThis.WaffleLength = (() => {
     if (layer === "Multi") return [0, 127];
     const n = layerIndex(layer); return n < 0 ? null : [n, n];
   }
-  // copper: WaffleLandContours.copperLookup of the board.
+  // copper: WaffleLandContours.copperLookup of the board. (An unplated hole joins none of its lands: `loose`.)
   function padRecord(board, p, part, net, index, copper) {
     const PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p), span = spanOf(layer);
     if (!span) return null;
@@ -50,13 +50,13 @@ globalThis.WaffleLength = (() => {
     const unplated = p.drill > 0 && p.plated === false;
     const stacked = PCB.hasPadRows(p);
     if (!nominal && !stacked && !(p.drill > 0)) return null;
-    const layers = PCB.padPlanes(p, layer, copper, part), lands = [];
+    const layers = PCB.padPlanes(p, layer, copper, part), lands = [], loose = [];
     const physical = stacked ? (layer === "Multi" ? layers : copper()) : null;
     for (const key of layers) {
       const land = key == null ? nominal : L.geometry(p, key, physical);
-      if (!land || land.holeOnly || unplated) continue;
+      if (!land || land.holeOnly) continue;
       const {at, angle, mirror} = L.place(land, part), l = layerIndex(key);
-      lands.push({land, at, angle, mirror, radius: L.radius(land), lo: key == null ? span[0] : l, hi: key == null ? span[1] : l});
+      (unplated ? loose : lands).push({land, at, angle, mirror, radius: L.radius(land), lo: key == null ? span[0] : l, hi: key == null ? span[1] : l});
     }
     // A track is joined to the wall of its drill where no land covers it: the hole stands in for the land.
     const bare = L.bareLayers(p, part, copper, board);
@@ -70,7 +70,7 @@ globalThis.WaffleLength = (() => {
     // Package pin length (mm) and/or delay (ps), e.g. from Design › xSignals… › Import pin delays.
     const pd = +(part?.pinDelays?.[num] ?? p.pinDelay ?? NaN), dieDelay = Number.isFinite(pd) ? pd : null;
     const die = +(part?.pinLengths?.[num] ?? part?.packageLengths?.[num] ?? p.packageLength ?? p.dieLength ?? (dieDelay != null ? dieDelay / (Math.sqrt(DEFAULT_DK) / C0) : 0)) || 0;
-    return {id: part ? part.id : p.id, ref: part ? part.ref : "", number: num, net, x: at[0], y: at[1], lands,
+    return {id: part ? part.id : p.id, ref: part ? part.ref : "", number: num, net, x: at[0], y: at[1], lands, loose,
       holeOnly: unplated || !lands.length && (p.holeOnly === true || nominal?.holeOnly), lo: span[0], hi: span[1], die, dieDelay, index};
   }
   function touches(placed, x, y, tol) {
@@ -1130,7 +1130,7 @@ globalThis.WaffleLength = (() => {
       if(hole&&(holeOnly||rules?.holeClearance))bore({ck:"hole",mechanical:holeOnly});
       if(hole?.bare&&!holeOnly)bore();
       else if(hole&&!holeOnly)for(const l of WaffleLayers.holeBeyond(pad,parent,copper(),copper.here(pad,parent)).map(layerIndex))capsule(rec.net,rec.id,-1,l,l,...hole.from,...hole.to,hole.r,subject);
-      for(const {land,at,angle,mirror,lo,hi} of rec.lands){
+      for(const {land,at,angle,mirror,lo,hi} of [...rec.lands,...rec.loose]){
         const {core,r}=WaffleResolvedLand.core(land,at,angle,mirror);
         withoutSpans(lo,hi,bd,(a,b)=>{
           if(core.length>2)polygon(rec.net,rec.id,a,b,core,r,subject);
