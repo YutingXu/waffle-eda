@@ -8,7 +8,12 @@ globalThis.WaffleFormat2Values = (() => {
   const stackupScalar = wordSet("dkFreq resinPct rq rz topRq bottomRq hurayRadius hurayN hurayAhex sr rfLossFactor conductivity freq fGHz");
   const STACKUP_OWNERS = wordSet("stackup impedanceProfiles roughness dkTable");
   const STACKUP_LAYER_TYPES = new Set(["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish", "Coverlay", "Adhesive", "Stiffener"]);
-  const geometryOwners = wordSet("value sheet clip crop ink regionShape pathArc arc body bodies3d symbol footprint stackup padStack boardShape pcbDrawing schDrawing drawing panel cells options outputs rules list designator boardLabels hiddenBoardLabels view shape shapes outline cutouts contours solids holes segments layers");
+  const geometryOwners = wordSet("value sheet clip crop ink regionShape pathArc arc body bodies3d symbol footprint footprints stackup padStack boardShape pcbDrawing schDrawing drawing panel cells options outputs rules list designator boardLabels hiddenBoardLabels view views shape shapes outline contour cutouts cutoutRegions contours solids holes segments layers bends regions stiffeners dimensions dimension model3d more pins pads axis sourceTextBox schPaint ref crossReferences bezier powerPlane pad via frame annotations tools sourceDrillDrawing lengthTuning meanders viaFences");
+  const nonGeometryOwners = wordSet("params parameters properties fields notes");
+  const GEOM_PARAM_ARRAYS = wordSet("meanders viaFences"), PAINT_OWNERS = wordSet("schPaint paint");
+  const childGeometry = (geometry, name, ctx) => geometry && (ctx === 3 || !nonGeometryOwners.has(name) || ctx === 1 && name === "params" || ctx === 2 && name === "parameters");
+  const childContext = (name, ctx) => ctx === 3 ? 0 : ctx === 2 && name === "parameters" ? 3 : PAINT_OWNERS.has(name) ? 2 : 0;
+  const rootContext = (key, ctx) => ctx || (PAINT_OWNERS.has(key) ? 2 : 0);
   const NUMBER = "$number", LITERAL = "$literal", AT = [["at", 0], ["at", 1]];
   const jsonObject = v => !!v && typeof v === "object" && !Array.isArray(v);
   const isLayerRecord = (v, d) => d === 0 && jsonObject(v) && STACKUP_LAYER_TYPES.has(v.type) && v.thickness !== undefined;
@@ -18,8 +23,18 @@ globalThis.WaffleFormat2Values = (() => {
   function nativeField(kind, path) {
     const names = path.filter(k => typeof k === "string");
     if (!names.length || names.some(k => k.startsWith("x-"))) return;
+    if (kind === "datasheetRef" || kind === "datasheetAnnotation" || kind === "widget" && path[0] === "widget") return;
     const key = names.pop();
-    if (names.some(n => !geometryOwners.has(n)) || kind === "widget" && path[0] === "widget") return;
+    for (let i = 0; i < names.length; i++) {
+      const n = names[i], prev = i ? names[i - 1] : "";
+      if (geometryOwners.has(n)) continue;
+      if (prev === "cutoutRegions" && /^(?:0|[1-9]\d*)$/.test(n)) continue;
+      if (prev === "padStack" || prev === "annotations") continue;
+      if (n === "params" && GEOM_PARAM_ARRAYS.has(prev)) continue;
+      if (n === "parameters" && PAINT_OWNERS.has(prev)) continue;
+      if (i >= 2 && PAINT_OWNERS.has(names[i - 2]) && prev === "parameters") continue;
+      return;
+    }
     if (lengths.has(key) || clockwise.has(key) || vectors.has(key) || key === "rotation" || key === "sweep" || key === "bendAngle" || kind === "math" && key === "em") return "integer";
   }
   function physical(value, kind, path, onResidual) {
@@ -46,8 +61,9 @@ globalThis.WaffleFormat2Values = (() => {
     delete bend.bendAngle; return bend;
   }
   // Walker 1: encode
-  function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
+  function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false, isRoot = true, context = 0) {
     if (isExtKey(key)) return value;
+    if (isRoot && geometry && nonGeometryOwners.has(key)) geometry = false;
     if (typeof value === "number") {
       if (geometry) {
         if (lengths.has(key)) return physical(value, "length", path, onResidual);
@@ -61,18 +77,19 @@ globalThis.WaffleFormat2Values = (() => {
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return mapVector(value, "length", path, onResidual);
       if (geometry && key === "rotation") return mapVector(value, "angle", path, onResidual);
-      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", n = value.length, out = new Array(n);
-      for (let i = 0; i < n; i++) { const p = value[i]; path.push(i); const res = encode(p, "", path, onResidual, geometry, nextStackup); path.pop(); out[i] = folds && jsonObject(p) ? encodeFold(p, res) : res; }
+      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", itemCtx = GEOM_PARAM_ARRAYS.has(key) ? 1 : 0, n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) { const p = value[i]; path.push(i); const res = encode(p, "", path, onResidual, geometry, nextStackup, false, itemCtx); path.pop(); out[i] = folds && jsonObject(p) ? encodeFold(p, res) : res; }
       return out;
     }
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length), result = Object.create(null);
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length), curCtx = rootContext(key, context), result = Object.create(null);
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean", keys = Object.keys(value);
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i], part = value[name]; if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      path.push(name); result[name] = encode(part, name, path, onResidual, geometry, nextStackup); path.pop();
+      path.push(name); result[name] = encode(part, name, path, onResidual, childGeometry(geometry, name, curCtx), nextStackup, false, childContext(name, curCtx)); path.pop();
     }
     if (arc) {
-      const dir = value.ccw ? 1 : -1, delta = (dir * (value.end - value.start) % 360 + 360) % 360, turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      const dir = value.ccw ? 1 : -1, delta = (dir * (value.end - value.start) % 360 + 360) % 360;
+      const turn = delta === 0 ? 360 : U.angle(delta, {signed: true}).value ? delta : 1e-9;
       result.start = physical(value.start, "angle", [...path, "start"], onResidual); result.sweep = physical(dir * turn, "sweep", [...path, "sweep"], onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
@@ -83,8 +100,9 @@ globalThis.WaffleFormat2Values = (() => {
     return out;
   }
   // Walker 2: decode
-  function decode(value, key = "", literal = false, geometry = true, omit, stackup = false, isRoot = true) {
+  function decode(value, key = "", literal = false, geometry = true, omit, stackup = false, isRoot = true, context = 0) {
     if (isExtKey(key)) return value;
+    if (isRoot && geometry && nonGeometryOwners.has(key)) geometry = false;
     if (typeof value === "number") {
       if (!geometry) return value;
       if (lengths.has(key)) return U.mm(value);
@@ -96,20 +114,20 @@ globalThis.WaffleFormat2Values = (() => {
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
       if (geometry && key === "rotation") return decodeVector(value, U.degrees);
-      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", n = value.length, out = new Array(n);
-      for (let i = 0; i < n; i++) { const res = decode(value[i], "", false, geometry, undefined, nextStackup, false); out[i] = folds ? decodeFold(value[i], res) : res; }
+      const nextStackup = stackup || STACKUP_OWNERS.has(key), folds = geometry && stackup && key === "bends", itemCtx = GEOM_PARAM_ARRAYS.has(key) ? 1 : 0, n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) { const res = decode(value[i], "", false, geometry, undefined, nextStackup, false, itemCtx); out[i] = folds ? decodeFold(value[i], res) : res; }
       return out;
     }
     const keys = Object.keys(value);
     if (!literal && keys.length === 1) {
       if (Object.hasOwn(value, NUMBER) && U.isDecimal(value[NUMBER])) return Number(value[NUMBER]);
-      if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry, omit, stackup, isRoot);
+      if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry, omit, stackup, isRoot, context);
     }
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1);
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1), curCtx = rootContext(key, context);
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.sweep === "number", result = {};
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i]; if (omit?.has(name) || arc && (name === "start" || name === "sweep")) continue;
-      const part = decode(value[name], name, false, geometry, undefined, nextStackup, false);
+      const part = decode(value[name], name, false, childGeometry(geometry, name, curCtx), undefined, nextStackup, false, childContext(name, curCtx));
       if (name === "__proto__") Object.defineProperty(result, name, {value: part, writable: true, enumerable: true, configurable: true}); else result[name] = part;
     }
     if (arc) { result.start = U.degrees(value.start); result.end = U.degrees((value.start + value.sweep + TURN) % TURN); result.ccw = value.sweep > 0; }

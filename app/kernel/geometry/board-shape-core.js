@@ -312,13 +312,16 @@ globalThis.WaffleBoardShape = (() => {
   function fresh(doc) {
     const s = doc?.boardShape; if (!s || !Array.isArray(doc.outline) || doc.outline.length < 3) return null;
     const sig = signature(doc.outline), hit = freshCache.get(s); if (hit && hit.sig === sig) return hit.ok ? s : null;
-    let ok = true;
+    let ok = true, subNm = false;
     try { validate(s); } catch { ok = false; } // silent: probe: invalid boardShape falls back to outline polygon
     if (ok) {
-      if (s.sig != null) ok = s.sig === sig;
-      else { const slack = TOL * 1.05 + 1e-6, b = contourBounds(s.contour), q = boundsOf(doc.outline); ok = b.every((v, i) => Math.abs(v - q[i]) <= slack) && Math.abs(Math.abs(polyArea(doc.outline)) - Math.abs(signedArea(s.contour))) <= contourLength(s.contour) * slack; }
+      if (s.sig != null) {
+        ok = s.sig === sig;
+        if (!ok && doc.outline.some(p => r6(p[0]) !== p[0] || r6(p[1]) !== p[1])) { ok = s.sig === signature(doc.outline.map(P)); subNm = ok; }
+      } else { const slack = TOL * 1.05 + 1e-6, b = contourBounds(s.contour), q = boundsOf(doc.outline); ok = b.every((v, i) => Math.abs(v - q[i]) <= slack) && Math.abs(Math.abs(polyArea(doc.outline)) - Math.abs(signedArea(s.contour))) <= contourLength(s.contour) * slack; }
     }
-    freshCache.set(s, {sig, ok}); return ok ? s : null;
+    if (!subNm) freshCache.set(s, {sig, ok});
+    return ok ? s : null;
   }
   function outlineProblem(before, next) {
     if (!next.contour?.length || !(Math.abs(signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
