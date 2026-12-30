@@ -1557,7 +1557,7 @@ globalThis.WaffleHeadless = (() => {
       removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
-    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_pcb: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
+    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_board: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
     let select = null;
     if (a.only || a.exclude) {
       const only = a.only && new Set(a.only), exclude = new Set(a.exclude || []);

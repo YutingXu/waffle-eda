@@ -691,7 +691,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
       return {document_id: doc.id, ...S.syncEntries(s, child, doc, defsOf(p))};
     }},
-    edit_components: {run(p, a) {
+    set_values: {run(p, a) {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
       const defs = defsOf(p), PA = globalThis.WafflePCBAppearance, D = globalThis.WaffleDesignators;
@@ -936,7 +936,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, action: a.action, added: r.added, removed: r.removed, skipped: (plan.skipped || []).length,
         skipped_reasons: (plan.skipped || []).slice(0, 50).map(s => ({at: s.at ? s.at.map(v => round(v)) : null, reason: s.reason || null}))};
     }},
-    via_fence: {readWhen: a => a?.action === "status", run(p, a) {
+    stitch_vias: {readWhen: a => a?.action === "status", run(p, a) {
       const F = need("WaffleViaFence", "packages/pcb-editing/via-fence.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), opts = {project: p};
       if (a.action === "status") return {document_id: doc.id, fences: F.status(doc, defs, opts)};
       let plan;
@@ -944,6 +944,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       else if (a.action === "regenerate") plan = F.regenerate(doc, defs, a.fence_ids, {...opts, staleOnly: !!a.stale_only});
       else {
         if (!a.kind) fail("Give the fence kind: path, edge, area or return.");
+        if (a.kind !== "path" && (a.ids || a.designators)) fail("ids and designators choose the tracks of a path; " + a.kind + " stitching takes neither.");
         const source = {...(a.source || {})};
         if (a.kind === "path" && !source.trackIds && !source.net && !source.netClass && !source.pair && picked(a)) source.trackIds = targets(doc, a);
         plan = F.plan(doc, defs, {kind: a.kind, name: a.name, source, params: {...(a.params || {}), ...(a.net ? {net: a.net} : {})}}, opts);

@@ -409,7 +409,7 @@ function mcp() {
   assert.ok(planes.created >= 1, JSON.stringify(planes)); assert.equal(planes.regions, 0); assert.match(planes.failed[0].reason, /design rule could not be applied/);
   assert.deepEqual(planes.blocked, ["late Bottom"], "a pour that waits for a stopped plane is named");
   call("load", {digest: "near-d"}, JSON.stringify(c.project));
-  const fence = call("command", {command: "via_fence", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
+  const fence = call("command", {command: "stitch_vias", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
   assert.ok(fence.added > 0, JSON.stringify(fence)); assert.equal(fence.pours.repoured, 0); assert.match(fence.pours.failed[0].reason, /design rule could not be applied/);
   console.log("ok - an MCP client is told which rule stopped the pour");
 }

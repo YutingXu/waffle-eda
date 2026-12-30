@@ -46,7 +46,7 @@ if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.
 //   WaffleThermal.report(doc, defs, job, result, opts) -> {summary, layers, hotspots, parts, notes, assumptions}
 //   WaffleThermal.analyze(doc, defs, setup, {project, pdn, coupled}) -> {job, result, report, coupled?}   (here and now)
 //   Job "thermal.map" {doc, defs, setup, opts}: the same run for WaffleJobHost, which solves it in a worker (the panel)
-//   WaffleThermal.headless(args, host)                -> MCP thermal_map
+//   WaffleThermal.headless(args, host)                -> MCP thermal_analyze
 // Units: mm, W, °C (rise above ambient), W/m·K, W/m²·K.
 
 // Solver core: self-contained (serialised into a Blob worker next to WafflePDNCore, whose raster
@@ -1139,7 +1139,7 @@ globalThis.WaffleThermal = (() => {
       'const raster = WaffleCopperRasterCore();\nWaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});'].join("\n"),
     file: "packages/thermal/thermal-worker.js"})});
   const analyze = (doc, defs, setup, opts) => J.runNow("thermal.map", {doc, defs, setup, opts});
-  // MCP thermal_map (read-only).
+  // MCP thermal_analyze (read-only).
   function headless(a, host) {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p), saved = read(doc);
     const setup = normalize({...saved, ...(a.ambient != null ? {ambient: a.ambient} : {}), ...(a.air ? {air: a.air} : {}), ...(a.h_top != null || a.h_bottom != null ? {air: "custom", hTop: a.h_top ?? saved.hTop, hBottom: a.h_bottom ?? saved.hBottom} : {}),

@@ -8,6 +8,8 @@ LABELS = {
     "add-schematic": ["Add schematic sheet…"],
     "add-stiffener": ["Add stiffener"],
     "agent-mode-toggle": ["Toggle EDA / agent view"],
+    "agent-new-thread": ["New agent thread"],
+    "agent-snip-region": ["Snip canvas region for agent"],
     "agent-toggle": ["Agent", "Open agent workbench", "Agent workbench"],
     "align-bottom": ["Align bottom"],
     "align-dialog": ["Align objects…"],

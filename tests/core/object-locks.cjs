@@ -78,9 +78,9 @@ test("journal lockedChanges, scripts, commands, tools, automatic work, editOrThr
   eq([JSON.stringify(h.project), h.steps.length, h.host.revision(), said], [snap, 0, 0, ["N via is locked — unlock in Inspector"]]);
   assert.ok(h.host.edit(() => { items()[1].x = 5; }) !== false && h.host.edit(() => { delete items()[0].locked; items()[0].x = 5; }) !== false && h.steps.length === 2);
   const run = (name, args) => { const bp = board([pt("a", "R1", 0, {locked: true}), pt("b", "R2", 9)]); WaffleCommandsHeadless.run(bp.p, name, {document_id: bp.d.id, ...args}); return bp.d.items; };
-  throwsAll([[() => run("swap_components", {ids: ["a", "b"]}), /R1 is locked/], [() => run("edit_components", {changes: [{component_id: "a", value: "2k", x: 5}]}), /R1 is locked/]]);
-  eq([new Set(run("union", {ids: ["a", "b"], op: "create"}).map(i => i.unionId || i.id)).size, run("edit_components", {changes: [{component_id: "a", value: "2k"}]})[0].value,
-    run("edit_components", {changes: [{component_id: "a", x: 5}], include_locked: true})[0].x, run("edit_components", {changes: [{component_id: "b", value: "2k"}]})[1].value,
+  throwsAll([[() => run("swap_components", {ids: ["a", "b"]}), /R1 is locked/], [() => run("set_values", {changes: [{component_id: "a", value: "2k", x: 5}]}), /R1 is locked/]]);
+  eq([new Set(run("union", {ids: ["a", "b"], op: "create"}).map(i => i.unionId || i.id)).size, run("set_values", {changes: [{component_id: "a", value: "2k"}]})[0].value,
+    run("set_values", {changes: [{component_id: "a", x: 5}], include_locked: true})[0].x, run("set_values", {changes: [{component_id: "b", value: "2k"}]})[1].value,
     run("set_locked", {ids: ["a"], locked: false})[0].locked], [1, "2k", 5, "2k", undefined]);
   const tune = locked => {
     const {d: td} = board([20, 24, 30].map((x, n) => ({id: "t" + n, kind: "track", layer: "Top", width: .2, net: "D" + n,

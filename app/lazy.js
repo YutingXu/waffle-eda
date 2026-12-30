@@ -362,6 +362,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCLIAdapters: {scripts: ["packages/ai-assistant/cli-adapters.js"], deps: ["WaffleAgentBridge", "WaffleAgentBrief"]},
     WaffleAgentBrief: {scripts: ["packages/ai-assistant/agent-brief.js"]},
     WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"], deps: ["WaffleLandContours", "WaffleSchFields"]},
+    WaffleAgentTools: {scripts: ["packages/ai-assistant/agent-tool-list.js", "packages/ai-assistant/agent-tools.js"], deps: ["WaffleButter"]},
     WaffleAgentDraft: {scripts: ["packages/ai-assistant/agent-draft.js"], deps: ["WaffleDesignSession", "WaffleProposal"]},
     WaffleAgentBridge: {scripts: ["packages/ai-assistant/agent-mcp-bridge.js"], deps: ["WaffleBase64", "WaffleProposal", "WaffleAgentArtifact"]},
     WaffleAgentArtifact: {scripts: ["packages/ai-assistant/agent-artifact.js"], deps: ["WaffleUIKit", "WaffleToolSurface"]},

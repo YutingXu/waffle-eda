@@ -1,5 +1,5 @@
 "use strict";
-// One property, every route: Properties (one and several), the List, Find and Replace and the edit_components
+// One property, every route: Properties (one and several), the List, Find and Replace and the set_values
 // command set the same thing on the same object, refuse the same things for the same reason, and leave alone
 // what a lock holds. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
@@ -71,16 +71,16 @@ const ROUTES = {
     return h.said;
   },
   "Pours panel"(s, row) { try { WafflePourManager.setField(s.d, "own", row.key, row.value, undefined, s.defs); return ""; } catch (e) { return e.message; } },
-  edit_components(s, row) {
-    try { H.run(s.p, "edit_components", {document_id: s.d.id, changes: [{component_id: "own", ...row.mcp}]}); return ""; } catch (e) { return e.message; }
+  set_values(s, row) {
+    try { H.run(s.p, "set_values", {document_id: s.d.id, changes: [{component_id: "own", ...row.mcp}]}); return ""; } catch (e) { return e.message; }
   }
 };
-const MCP = "edit_components", FIND = "Find and Replace", LIST = "List";
+const MCP = "set_values", FIND = "Find and Replace", LIST = "List";
 const PART_TEXT = "Part text", POURS = "Pours panel";
 const COPPER = /only copper/i, NO_LAYER = /board has no layer/, NO_HOLE = /no hole/, FILLED = /filled shape has no line width/;
 const tmb = (outer, mid) => ({Top: {diameter: outer}, Mid: {diameter: mid}, Bottom: {diameter: outer}});
 // kind, property and value; list: the List's column (typed: the text); find: also by Find and Replace; mcp: the
-// edit_components fields. becomes: what changes on the object (undefined removes), or refused: why nothing does.
+// set_values fields. becomes: what changes on the object (undefined removes), or refused: why nothing does.
 const TABLE = [
   {on: "track", key: "width", value: .5, list: "width", becomes: {width: .5}},
   {on: "track", key: "layer", value: "Bottom", list: "layer", becomes: {layer: "Bottom"}},
@@ -247,7 +247,7 @@ const SIDE = {
   Properties: (s, side) => { for (const i of [s.own, s.twin]) E.setField(host(s), [i], "side", side); },
   "Properties, several": (s, side) => E.setField(host(s), [s.own, s.twin], "side", side),
   "layer of a component": (s, side) => E.applyField(s.d, s.p, ["own", "twin"], "layer", side, s.defs),
-  edit_components: (s, side) => H.run(s.p, MCP, {document_id: s.d.id, changes: ["own", "twin"].map(id => ({component_id: id, layer: side}))})
+  set_values: (s, side) => H.run(s.p, MCP, {document_id: s.d.id, changes: ["own", "twin"].map(id => ({component_id: id, layer: side}))})
 };
 for (const angle of [0, 90, 180, 270, 33.3]) for (const side of ["Bottom", "Top"]) for (const [route, set] of Object.entries(SIDE)) check(["side", side, "at " + angle, route].join(" · "), () => {
   const make = () => {

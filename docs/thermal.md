@@ -9,7 +9,7 @@ Waffle has three thermal tools for board layouts:
 | **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Design rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
 | **Tools › Calculators › Current capacity** | The calculator for width ↔ current ↔ rise, with the three methods side by side. |
 
-The MCP server has the read-only tools `current_capacity_check` and `thermal_map`.
+The MCP server has the read-only tools `current_capacity_check` and `thermal_analyze`.
 
 ## Current capacity (IPC-2152)
 
