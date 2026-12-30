@@ -64,7 +64,7 @@ globalThis.WaffleAgentDraft = (() => {
       if (closed) return T.refused("stopped");
       const {signal} = stopping, next = ++stamps;
       return queue(signal, async ask => {
-        const value = await ask({stamp, next, serial, tool, args, engine: T.request(tool, args, "draft"), steps}, hear);
+        const value = await ask({stamp, next, serial, tool, args, engine: T.request(tool, args, "draft"), hints: hints(), steps}, hear);
         if (value.refused) return value;
         if (value.steps) { steps = value.steps; stamp = next; }
         if (value.answer.step && !value.answer.undone) serial++;
@@ -80,8 +80,9 @@ globalThis.WaffleAgentDraft = (() => {
     }
     return Object.freeze({run, steps: () => steps, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
   }
+  const hints = () => G.WafflePref?.get("insights.enabled", true) !== false;
   const check = async (ops, {signal = new AbortController().signal} = {}) => {
-    const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, hints: G.WafflePref.get("insights.enabled", true) !== false, steps: []}));
+    const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, hints: hints(), steps: []}));
     return value.answer || value;
   };
   return Object.freeze({open, check, rest});

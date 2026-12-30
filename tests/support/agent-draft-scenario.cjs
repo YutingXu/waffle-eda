@@ -8,7 +8,7 @@ module.exports = async function agentDraftScenario() {
   const board = () => H.project().documents.find(d => d.kind === "pcb"), sheet = () => H.project().documents.find(d => d.kind === "schematic"), part = ref => board().items.find(i => i.ref === ref);
   const user = (change, items) => H.edit(() => change(board()), "Edit", [{doc: board(), items, fields: []}]);
   const pages = () => JSON.stringify(H.project().documents.map(d => d.items));
-  const draft = WaffleAgentDraft.open();
+  let draft = WaffleAgentDraft.open();
   const ask = async (tool, args) => { used.add(tool); const a = await draft.run(tool, args, e => heard.push({tool, ...e})); if (a.refused) throw Error(tool + " was refused: " + a.reason); return a; };
   const refusal = async (tool, args, words) => {
     const before = draft.steps(), a = await draft.run(tool, args);
@@ -23,6 +23,14 @@ module.exports = async function agentDraftScenario() {
     return a;
   };
   try {
+    // ---- the findings about one thing, and pads on opposite sides
+    const flipped = await change("set_values", {changes: [{designator: "R1", layer: "Bottom"}], document_id: board().id}, "Change R1", []);
+    ok(/^Un-Routed Net/.test(flipped.problems.new[0]), "the worst problem is the first: " + flipped.problems.new.join("; "));
+    const near = await ask("run_drc", {part: "R1", mine_only: true}), far = await ask("run_drc", {part: "J2", mine_only: true});
+    ok(near.introduced.total && near.introduced.items.every(v => v.objects.some(o => o.name === "R1")) && !far.introduced.total, "only what is about the part");
+    const across = await change("route_connection", {net: "FILTER", from: {component: "C1", pad: "1"}, to: {component: "R1", pad: "2"}}, "Route FILTER", ["s1"]);
+    same([across.added.filter(i => i.kind === "via").length, (await ask("run_drc", {net: "FILTER"})).open.by_type?.unrouted], [1, undefined], "a via joins them, and the answer names it");
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
@@ -60,7 +68,8 @@ module.exports = async function agentDraftScenario() {
     same((await ask("get_context")).steps.length, 6, "and the draft goes on");
     // ---- a part from the library, through the sheet to the board
     ok((await ask("find_parts", {query: "100 nF"})).items.some(p => p.def_id === "std-c"), "a part is found");
-    await change("place_part", {def: "std-c", sheet: sheet().id, x: 180, y: 100}, "Place C3", []);
+    const c3made = await change("place_part", {def: "std-c", sheet: sheet().id, x: 180, y: 100}, "Place C3", []);
+    same([c3made.added.map(i => i.name), c3made.definition_id, c3made.pins.map(p => p.number)], [["C3"], "std-c", ["1", "2"]], "what was placed, and where its pins are");
     await change("connect_pins", {net: "VDD", pins: [{designator: "C3", pin: "1"}]}, "Connect VDD", ["s7"]);
     await change("connect_pins", {net: "GND", pins: [{designator: "C3", pin: "2"}]}, "Connect GND", ["s7"]);
     await change("update_board", {}, "Update the board from the schematic", ["s7", "s8", "s9"]);
@@ -68,6 +77,7 @@ module.exports = async function agentDraftScenario() {
     same((await ask("run_erc")).introduced.total, 0, "the sheet stands");
     const compared = await ask("compare_draft");
     same([compared.steps.length, compared.objects.items.filter(o => o.name === "C3").map(o => o.change)], [11, ["added", "added"]], "what the draft changes");
+    same(compared.problems.introduced.total, (await ticked(draft.steps())).introduced.total, "with the problems that the user sees");
     same(pages(), untouched, "the open design is as it was");
     // ---- the steps are the draft: in order, on a copy of the open design
     const copy = A.clone(H.project());

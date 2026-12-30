@@ -89,7 +89,7 @@ globalThis.WaffleAuthorV2 = (() => {
   function findParts(a, ctx) {
     const proj = ctx.project(), hits = search(proj, {...a, placeable: a.placeable_only !== false});
     return {...ctx.page(hits.map(h => row(h, proj)), a),
-      note: "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
+      note: (hits.length || a.match?.value == null ? "" : "No part has the value " + a.match.value + ". A generic resistor, capacitor or inductor takes any: find one without the value, and give the value where you place it. ") + "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
   }
   // A definition ID in the project library for `def` (ID or name) or the best match of query/match.
   function requireExactFamilyMatch(matches) {
@@ -152,7 +152,9 @@ globalThis.WaffleAuthorV2 = (() => {
     const p = ctx.mutable(), doc = W.documentOf(p, a.sheet, "schematic"), net = String(a.net ?? "").trim();
     if (!net) fail("Name the net.");
     if (globalThis.WaffleSchObjects?.isBus?.(net)) fail("connect joins single nets; " + net + " is a bus name.");
-    const style = a.style === "auto" || !a.style ? (POWER.test(net) ? "power" : "label") : a.style;
+    // A net that the sheets name with labels keeps to them, whatever its name looks like: VBUS_S can be a sensed voltage.
+    const names = kind => p.documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === kind && (i.net ?? i.text) === net));
+    const style = a.style === "auto" || !a.style ? (names("power") || !names("netlabel") && POWER.test(net) ? "power" : "label") : a.style;
     const pins = a.pins || [], seen = new Set();
     if (!pins.length) fail("List the pins to connect.");
     for (const x of pins) { const k = up(x.designator) + "/" + up(x.pin); if (seen.has(k)) fail(x.designator + " pin " + x.pin + " is listed twice."); seen.add(k); }
@@ -276,5 +278,5 @@ globalThis.WaffleAuthorV2 = (() => {
 
   const OPS = {find_parts: findParts, add_library_part: addLibraryPart, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
   function headless(op, a, ctx, body) { return (OPS[op] || fail("Unknown authoring operation " + op + "."))(a || {}, ctx, body); }
-  return Object.freeze({headless, search, resolve, POWER});
+  return Object.freeze({headless, search, resolve, partNumbers, POWER});
 })();

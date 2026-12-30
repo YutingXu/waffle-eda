@@ -1,7 +1,7 @@
 "use strict";
 // A suggestion in steps (WaffleAgentSteps). The agent's draft hands over its steps in the order they were made,
 // {steps: [{id, title, tool, needs: [stepId], ops: [WaffleProposal operation]}]}, each on the result of those before it.
-// Here they become one proposal whose rows can be ticked: proposal.steps = [{id, title, ops: [operation number],
+// Here they become one proposal whose rows can be ticked: proposal.steps = [{id, title, note?, ops: [operation number],
 // needs: [row number], synced}]. Steps on the same object are one row, since only their joined result can be applied. A
 // row needs the earlier ones that it was built on, so a set of ticks that holds what its rows need is a design of its own.
 // synced: an update of the board from the schematic is in the row. Headless.
@@ -109,7 +109,7 @@ globalThis.WaffleAgentSteps = (() => {
     const kept = steps.flatMap((_, i) => mine[i].length ? [i] : []); // a row that came to nothing is left out
     const rows = kept.map(i => {
       const made = steps.filter((_, n) => rowOf[n] === i);
-      return {id: steps[i].id, title: titleOf(made), ops: mine[i], needs: kept.flatMap((other, n) => other !== i && needs[i].has(other) ? [n] : []), synced: made.some(step => step.tool === "update_board")};
+      return {id: steps[i].id, title: titleOf(made), ops: mine[i], needs: kept.flatMap((other, n) => other !== i && needs[i].has(other) ? [n] : []), synced: made.some(step => step.tool === "update_board"), ...(made.some(step => step.note) && {note: [...new Set(made.map(step => step.note).filter(Boolean))].join(". ")})};
     });
     const documents = new Set(ops.map(op => op.document ?? (op.target === "document" ? op.id : null)));
     return {format: "atrium-ai", version: 2, project: project.name ?? "", document_ids: project.documents.map(d => d.id).filter(id => documents.has(id)), source_sha256: null, ...head, ops, steps: rows};

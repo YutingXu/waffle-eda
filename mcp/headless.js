@@ -474,7 +474,7 @@ globalThis.WaffleHeadless = (() => {
         const n = left.get(key(v)) || 0;
         if (n) left.set(key(v), n - 1); else rows.push(v);
       }
-      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
+      return {total: rows.length, items: rows.slice(0, a.limit ?? 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
     };
     const text = g => g.type + (g.text || g.message), known = new Set([...base.diagnostics, ...base.unassessed].map(text)), more = gaps.filter(g => !known.has(text(g))).length;
     return {introduced: minus(open, base.open), resolved: minus(base.open, open), ...(more && {more_unassessed: more})};
@@ -1117,8 +1117,7 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- routing
-  // Each router returns an edit plan {add, remove, modify?} that is applied to
-  // the working copy, so the proposal lists exactly the new tracks and vias.
+  // Each router returns an edit plan {add, remove, modify?} for the working copy.
   const layerNames = (doc, defs) => need("WaffleStackup", "packages/pcb-stackup/stackup.js").layerNames(doc, defs);
   function endpoint(doc, defs, end, name) {
     if (!end) fail("Give the connection's " + name + " point.");
@@ -1144,10 +1143,9 @@ globalThis.WaffleHeadless = (() => {
     return {tracks: add.filter(i => i.kind === "track").length, vias: add.filter(i => i.kind === "via").length,
       removed: (plan.remove || []).length, modified: (plan.modify || []).length};
   }
-  // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
-  // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
-  // then fails with the router's time-limit text rather than returning what a spent budget would. times: how many
-  // times the call spends the budget (multi_route: once for each member).
+  // time_limit_ms is a budget of routing work on a reference machine (WaffleRouter.core.clock), so a result repeats on
+  // any machine. Real time stops a call only here, at ten times the budget, and the call then fails with the router's
+  // time-limit text. times: how often the call spends the budget (multi_route: once for each member).
   function effort(R, a, fallbackMs, fn, times = 1) {
     const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * times * (a.time_limit_ms ?? fallbackMs)});
     if (r?.timeout) fail(r.statusText + ".");
@@ -1158,9 +1156,9 @@ globalThis.WaffleHeadless = (() => {
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
     const net = a.net ?? (from.net || to.net), layer = a.layer ? layerNames(doc, defs).read(a.layer) : from.layer || to.layer || "Top";
-    const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
-    if (a.width != null) o.width = a.width;
-    // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
+    const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000, ...(a.width != null && {width: a.width})};
+    if (from.layer && to.layer && from.layer !== to.layer) Object.assign(o, {method: "grid", layers: [...new Set([from.layer, layer, to.layer])], fromLayer: from.layer, toLayer: to.layer}); // it needs a via
+    // Route in Corridor: a polygon, or the shape of a room (rooms.js).
     if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
     if (a.room != null) {
       const rooms = Array.isArray(doc.rooms) ? doc.rooms : [], room = rooms.find(r => r.id === a.room) || rooms.find(r => r.name === a.room);

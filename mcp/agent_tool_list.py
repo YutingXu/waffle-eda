@@ -64,7 +64,7 @@ ABOUT = {
     "delete_objects": "Delete objects by ID, parts by designator, or what a design query (where) finds in document_id. Designators need document_id, or "
         "all_documents to delete the part on the sheet and on the board alike. A locked object is refused.",
     "route_connection": "Route one connection on a board between two pads (or points in mm) with Waffle's router: round what is in the way, on one layer or with vias, "
-        "by the board's rules. Answers with the new tracks and vias, or with why there is no way.",
+        "by the board's rules. Pads on opposite sides are joined with a via. Answers with the new tracks and vias, or with why there is no way.",
     "autoroute_nets": "Route the open connections of nets or components (without either, of the whole board) with the autorouter. "
         "Answers with the connections it routed and those it could not.",
     "place_part": "Place a part on a schematic sheet, x and y in mm. Name it with def (a library ID or name, a starter part such as starter-led-0603, or a built-in part "
@@ -73,7 +73,7 @@ ABOUT = {
         "the sheet's snap is off (see snap). The designator of a part with several gates places its next gate. "
         "Answers with the new part's ID, its definition, the runners-up and the position of every pin.",
     "connect_pins": "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires from pin to pin, with one label or "
-        "power port naming the net) or auto (power ports for names such as GND, VCC, +3V3, VBUS; labels otherwise). stub draws a short "
+        "power port naming the net) or auto (as the sheets name that net already; for a new one, power ports for names such as GND, VCC, +3V3, VBUS, and labels otherwise). stub draws a short "
         "wire out of each pin, in mm, and puts the label at its end. Answers with the new objects and with any pin that ended on another name (a conflict).",
     "update_board": "Bring a board up to date with its schematics: add footprints for new parts beside the board edge, change designators, values, "
         "footprints and parameters, and add, rename and remove nets. Footprints without a part on a sheet stay unless remove_extras is set, and rooms "
@@ -143,7 +143,7 @@ DRAFT_ABOUT = {
         "total counts all matches; ask for fields or the next page only when you need them.",
     "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
     "run_drc": "Run the design rule check on a board. introduced and resolved are the violations that your draft brought or solved. open counts all of them by type, shorts and open connections first, "
-        "and lists the first of each type and then more of each, with what was found and what the rule asks for. Without rules, all of them; rules narrows it to rule types, names or IDs, and offset pages on.",
+        "and lists the first of each type and then more of each, with what was found and what the rule asks for. Without rules, all of them; rules narrows it to rule types, names or IDs; part, net and region to what is about them; and offset pages on.",
     "run_erc": "Run the electrical rules check on the schematics. introduced and resolved are the messages that your draft brought or solved. open counts all of them by type and lists the first few of each. "
         "checks or limit gives more.",
     "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text). "
@@ -155,7 +155,9 @@ DRAFT_ABOUT = {
 }
 MINE = {"mine_only": {"type": "boolean", "description": "true lists only what your draft brought or solved."}}
 DRAFT_ARGUMENTS = {
-    "run_drc": MINE, "run_erc": MINE,
+    "run_drc": {**MINE, "part": S(256, "Designator or ID of a part: only the findings about it.", minLength=1), "net": S(256, "Only the findings about this net.", minLength=1),
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only the findings in it."}},
+    "run_erc": MINE,
     "set_values": {"all_documents": {"type": "boolean", "description": "true changes the part on every sheet and board that has it."}},
     "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
     "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
@@ -246,7 +248,7 @@ APP_ONLY = [
         "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
         {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
     ("compare_draft", "read", "Compare your draft with the open design: your steps so far, and the objects they add, change and delete. "
-        "Call it before you hand over. run_drc and run_erc say which problems they solve and bring.", {}, []),
+        "problems lists the new problems that the user sees beside it, by every check of the app. Call it before you hand over.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
         {"step_id": S(64, "ID of the step, from the answer of the tool that made it.", minLength=1)}, []),
     ("spice_sim", "read", "Simulate the schematic of your draft with SPICE: op (operating point), dc (source is swept from start to stop by step), ac (from fstart to fstop, driven by source) "
