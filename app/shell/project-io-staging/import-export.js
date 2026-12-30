@@ -388,7 +388,8 @@ globalThis.WaffleImportExport = (() => {
       if (!current()) return stale();
       activeProject = getProject?.() || project;
     }
-    const revision = session.revision?.(), reviewed = () => current() && revision === session.revision?.();
+    let revision = session.revision?.();
+    const reviewed = () => current() && revision === session.revision?.();
     let groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
     const binaryDoc = binaryAltiumDocument(session, activeProject, groups);
     const singleBoard = !binaryDoc ? singleKicadBoard(session, activeProject) : null;
@@ -400,8 +401,15 @@ globalThis.WaffleImportExport = (() => {
       plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       if (plan.details?.binding) {
         if (!reviewed()) return stale();
-        await G.WaffleImportReports?.bindSource?.(activeProject, binaryDoc, plan.details.binding);
-        groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
+        const reports = G.WaffleImportReports;
+        if (reports?.bindSource) {
+          let boundRevision;
+          try { boundRevision = await reports.bindSource(activeProject, binaryDoc, plan.details.binding); }
+          catch (error) { if (!reviewed()) return stale(); throw error; }
+          if (boundRevision !== undefined && session.revision) revision = boundRevision;
+        }
+        if (!reviewed()) return stale();
+        groups = reports?.provenance?.() ?? session.entry.provenance;
         activeProject = getProject?.() || activeProject;
         plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       }

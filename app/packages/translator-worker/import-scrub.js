@@ -74,12 +74,12 @@ globalThis.WaffleImportScrub = (() => {
     const shapeOk = sh => widthOk(sh) && (sh.size == null || fin(sh.size) && sh.size > 0) && (sh.kind !== "text" || typeof sh.text === "string") &&
       (sh.arc == null || typeof sh.arc === "boolean" || okArc(sh.arc) || okSchArc(sh.arc)) &&
       (sh.regionShape == null || sh.kind === "path" && okRegion(sh.regionShape)) &&
-      (sh.points ? sh.points.length > 0 && sh.points.every(okPoint) : okXY(sh) && (sh.kind !== "circle" || fin(sh.r) && sh.r > 0));
+      (sh.points != null ? Array.isArray(sh.points) && sh.points.length > 0 && sh.points.every(okPoint) : okXY(sh) && (sh.kind !== "circle" || fin(sh.r) && sh.r > 0));
     const itemOk = i => {
       if (TEXT_KINDS.has(i.kind) && typeof i.text !== "string") return false;
       if (i.arc != null && typeof i.arc !== "boolean" && !okArc(i.arc)) return false;
       if (i.regionShape != null && !((i.kind === "graphic" || i.kind === "polygon") && okRegion(i.regionShape))) return false;
-      if (i.points) return i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i);
+      if (i.points != null) return Array.isArray(i.points) && i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i);
       if (!okXY(i)) return false;
       if (i.kind === "pad") return okPadFields(i);
       if (i.kind === "via") return fin(i.diameter) && i.diameter > 0 && (i.drill == null || fin(i.drill) && i.drill >= 0);
@@ -105,7 +105,7 @@ globalThis.WaffleImportScrub = (() => {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); scrubModel3d(i.model3d); }
       doc.items = keep(doc.items, itemOk);
       for (const i of doc.items) settled += settleLands(i);
-      doc.outline = (doc.outline || []).every(okPoint) ? doc.outline : [];
+      doc.outline = doc.outline == null ? doc.outline : Array.isArray(doc.outline) && doc.outline.every(okPoint) ? doc.outline : [];
       if (doc.boardShape != null && !okBoardShape(doc.boardShape)) { delete doc.boardShape; dropped++; }
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");
     }

@@ -2655,7 +2655,7 @@ globalThis.WaffleFabOutputs = (() => {
   // Generate every planned file. Returns {name, files:[{name, content, kind}], warnings, model}.
   // Objects on layers, and holes on drill spans, that the layer stack does not
   // allow: [{kind: "layer", layer, count} | {kind: "drillPair", from, to, count}].
-  const layerCheck = (project, requested) => analyse(project, requested).layerIssues;
+  const layerCheck = (project, requested, options) => analyse(project, requested, options?.variant !== undefined ? {variant:options.variant} : undefined).layerIssues;
   function* packageSteps(model, options) {
     const p = plan(model, options), files = [];
     for (const f of p.files) {
@@ -2666,7 +2666,7 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // onProgress(x): while it fills the copper pours that the board does not hold.
   function build(project, requested, options, onProgress) {
-    const steps = packageSteps(analyse(project, requested, {strictLayers:options?.strictLayers, provenance:options?.provenance,
+    const steps = packageSteps(analyse(project, requested, {variant:options?.variant, strictLayers:options?.strictLayers, provenance:options?.provenance,
       omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads, onProgress}), options);
     let r; do { r = steps.next(); } while (!r.done); return r.value;
   }

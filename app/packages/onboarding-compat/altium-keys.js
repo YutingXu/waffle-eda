@@ -353,8 +353,8 @@ globalThis.WaffleAltiumKeys = (() => {
       if (!host.selection().includes(item.id)) host.select(ids, item.id);
     }
     if (!item) return;
-    host.beginStickyMove(item, p, {detach: sel});
-    host.info((sel ? move : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
+    if (host.beginStickyMove(item, p, {detach: sel}))
+      host.info((sel ? move : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
   }
   // Edit the selection in the Properties panel, or with nothing selected the object under the pointer (a double-click on a
   // board, E in the KiCad-like keys).

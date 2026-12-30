@@ -39,8 +39,8 @@ globalThis.WaffleKiCad = (() => {
     // KiCad compares a net's name without case, and reads * and ? in it as wildcards.
     function isNet(value,X){
       if(!sq(value))return null;
-      const like=RegExp("^"+value.replace(/[\\^$.|+()[\]{}]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".")+"$","i");
-      for(const net of netNames)if(net!==value&&like.test(net))beyond.add("nets "+value+" and "+net);
+      const low=value.toLowerCase();
+      for(const net of netNames)if(net!==value&&KR.wildcard(low,net.toLowerCase()))beyond.add("nets "+value+" and "+net);
       return X+".NetName == "+sq(value);
     }
     const netsCond=(nets,X)=>nets.length&&nets.every(sq)?"("+nets.map(v=>isNet(v,X)).join(" || ")+")":null;
@@ -551,8 +551,8 @@ globalThis.WaffleKiCad = (() => {
     const kicadBoard=/\.kicad_pcb$/i.test(doc.sourceName||"")||doc.layerConvention==="kicad"||doc.stackup?.source==="KiCad";
     let technical=kicadBoard;
     const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint"||def.layerConvention==="kicad");
-    const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
-    const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
+    const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch(e){addNote("Design rules could not be resolved ("+(e?.message||"error")+"); default clearances were used.");return null;}})();
+    const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch(e){addNote("A design rule could not be evaluated ("+(e?.message||"error")+"); default clearances were used.");return null;}};
     const base=name||observer?.fileStem?.(doc)||nameFor(doc.name,""),design=designRules(doc,project,names.slice(1),base,observer,copperLayers);
     // The files of the parts' 3D models go beside the board, unless the board's file alone is asked for.
     const exported=observer?.primaryOnly?null:modelFolder(base,project,addNote);
@@ -966,9 +966,9 @@ globalThis.WaffleKiCad = (() => {
     pours.forEach((r,i)=>{
       if(r.polygon!=null&&itemsById.has(r.polygon))return;
       const l=standardLayer(r.layer);if(!isCu(l))return;
-      let rings;try{rings=contours(r);}catch{return;}
+      let rings;try{rings=contours(r);}catch(e){addNote("A stored pour fill could not be read ("+(e?.message||"error")+") and was left out; refill zones in KiCad.",pourName(r));return;}
       const sizes=rings.map(x=>Math.abs(signedArea(x))),outer=rings[sizes.indexOf(Math.max(...sizes))]||[],f=storedFill(r);
-      if(outer.length<3||!f)return;
+      if(outer.length<3||!f){if(outer.length<3)addNote("A stored pour fill had no valid outline and was left out; refill zones in KiCad.",pourName(r));return;}
       boardObjects.push(zone({key:"pour/"+i,layers:[l],net:r.net,name:"Imported fill",priority:0,connect:"yes",clearance:rule("clearance",{net:r.net||"",layer:r.layer})?.gap??.2,outline:outer,fills:[[l,f]],fill:{island:1}}));
       counts.zones++;counts.zoneFills++;addNote("Read-only imported pour fills became zones around their outer edge, filled with the imported copper. A KiCad refill pours them again from that outline.");
     });

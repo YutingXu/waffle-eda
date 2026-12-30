@@ -215,7 +215,7 @@ globalThis.WaffleSchHarness = (() => {
       for (const {c, e, at, subType, subNet} of gEntries.get(g)) {
         if (subNet) {
           if (subNet.members.length) for (const m of subNet.members) g.bindings.push({connector: c, entry: e, member: e.name + "." + m, subMember: m, subNetId: subNet.id, at});
-          else g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
+          g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
           continue;
         }
         const bus = !!so.isBus(e.name);
@@ -278,12 +278,30 @@ globalThis.WaffleSchHarness = (() => {
       if (!flat) for (const se of hn.sheetEntries) if (!repeatEntry(se.name)) for (const c of children(inst, se.symbol)) join("H:" + c.id + ":" + se.name, g);
     }
     const of = (inst, hnId) => { const r = root(id(inst, hnId)); if (!sets.has(r)) sets.set(r, new Set()); return sets.get(r); };
+    of.port = (inst, name) => sets.get(root("H:" + inst.id + ":" + name)) || new Set();
     for (const [inst, hn] of all) for (const m of [...hn.members, ...hn.types.flatMap(t => [...byType.get(t.toUpperCase()) || []])]) of(inst, hn.id).add(m);
     for (let pass = 0, changed = true; pass < 8 && changed; pass++) {
       changed = false;
-      for (const [inst, hn] of all) for (const {prefix, subNetId} of hn.nestedLinks) {
+      for (const [inst, hn] of all) {
         const set = of(inst, hn.id);
-        for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        for (const {prefix, subNetId} of hn.nestedLinks) {
+          for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        }
+        if (!flat && (hn.ports.length || hn.nestedSources.length || hn.sheetEntries.some(e => !repeatEntry(e.name)))) {
+          for (const se of hn.sheetEntries) {
+            const base = repeatEntry(se.name);
+            if (!base) continue;
+            for (const c of children(inst, se.symbol)) {
+              const chNum = c.channel ? c.channel.number : "";
+              if (chNum === "") continue;
+              for (const m of [...of.port(c, base)]) {
+                if (set.has(m + chNum)) continue;
+                const full = base + chNum + "." + m;
+                if (!set.has(full)) { set.add(full); changed = true; }
+              }
+            }
+          }
+        }
       }
     }
     return of;
@@ -323,17 +341,25 @@ globalThis.WaffleSchHarness = (() => {
         });
         busLinks.push({inst, item: p.item, keys});
       }
+      const repCount = hn.sheetEntries.reduce((n, se) => n + (repeatEntry(se.name) ? 1 : 0), 0);
       for (const se of hn.sheetEntries) {
         const rep = repeatEntry(se.name), base = rep || se.name, keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
         if (!flat) for (const c of children(inst, se.symbol)) {
           const chNum = rep && c.channel ? c.channel.number : "";
-          allMembers.forEach((m, i) => {
+          const childSet = rep ? harnessMembers.port?.(c, base) : null;
+          const entryMembers = rep && childSet?.size ? [...childSet] : allMembers;
+          entryMembers.forEach((m, i) => {
+            const repKey = rep && repCount > 1 && c.channel ? make("HNR:" + inst.id + ":" + hn.id + ":" + c.channel.index + ":" + m) : null;
             const k = rep
               ? (chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
                 : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)
-                : named(inst, base + chNum + "." + m))
+                : repKey || named(inst, base + chNum + "." + m))
               : keys[i];
             if (rep) keys.push(k);
+            if (repKey) {
+              if (k !== repKey) J(k, repKey);
+              if (chNum !== "" && loc.netNamed?.has(base + chNum + "." + m)) J(k, named(inst, base + chNum + "." + m));
+            }
             J(k, "H:" + c.id + ":" + base + "." + m);
             addFallback(k, (rep ? base + chNum : base) + "." + m);
           });

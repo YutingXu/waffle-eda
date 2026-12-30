@@ -395,13 +395,17 @@ globalThis.WaffleImportReports = (() => {
     const values = {sourceSha256: check.sourceSha256};
     if (binding.sourceRules) values.sourceRules = binding.sourceRules;
     const fields = [{type: "document", id: doc.id, values}, ...binding.identities.map(({id, ...v}) => ({type: "item", id, values: v}))];
-    host.edit(() => {
+    let applied = false;
+    const edited = host.edit(() => {
       const old = state(), bound = {...entry, binding:{fields:[...(entry.binding?.fields || []), ...fields]}};
       const byDocument = new Map(old.byDocument);
       for (const id of entry.documents) if (byDocument.get(id) === entry) byDocument.set(id, bound);
       sessions.set(host.fileSession(), {...old, all:old.all.map(r => r === entry ? bound : r), byDocument});
+      applied = true;
     }, "Link Altium source", NOTHING);
+    if (!applied || edited === false) throw Error("Could not link the Altium source because the design cannot be edited.");
     host.fileSession().folder?.markSidecarsDirty?.();
+    return host.revision?.();
   }
   // Reports › Import report, the project's ⋯ menu and the import notice: the document's report, with
   // its boards' source rules and Restore source appearance…, never Properties. A design without a retained

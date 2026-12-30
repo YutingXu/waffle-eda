@@ -602,7 +602,7 @@ globalThis.WaffleDRCView = (() => {
   const owesCopper = d => !!globalThis.WafflePolygonPour?.live?.owes?.(d);
   const copperSettled = d => globalThis.WafflePolygonPour?.live?.settled?.(d);
   // Whether a finding depends on the poured copper: the board worker says of which rule types they do (rules.js poured).
-  const ofCopper = (state, v) => isPourFinding(v) || v.type === "short" || v.type === "unrouted" || !!state.poured?.includes(v.type);
+  const ofCopper = (state, v) => isPourFinding(v) || v.type === "short" || v.type === "unrouted" || v.type === "netAntennae" || !!state.poured?.includes(v.type);
   // The first half is of the board as it is, and the second is not, or not yet.
   const half = d => { const state = d && checks.get(d); return !!state && state.readyAt !== stamp(d) && state.errorAt !== stamp(d) && state.onlineAt === authored(d) && halves(d); };
   // Of a list of the board's findings, those that are current. The same list while it is the same.
@@ -1003,7 +1003,7 @@ globalThis.WaffleDRCView = (() => {
   // and one being dragged have no kept verdict (polygon-pour.js inspectCopper).
   function copperRead(d) {
     const P = globalThis.WafflePolygonPour;
-    if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
+    if (!P?.inspectCopper || !(P.hasLinkedPours ? P.hasLinkedPours(d.pcbDrawing?.pours) : d.pcbDrawing?.pours?.some(r => r.links?.length > 1))) return null;
     const report = P.inspectCopper(d, host.defs(), {project: host.project()});
     if (report.state === "pending") return "pending";
     return {state: report.state, regions: WaffleCopper.currentRegions(report)};
@@ -1277,14 +1277,13 @@ globalThis.WaffleDRCView = (() => {
       return r;
     }
     if (engine.wantsStore?.()) WaffleFollow.plan("drc-certs", {doc: d});
-    // Pour-only rule results can change while the authored nets and components used by the extras stay current.
     const hint = ch?.ids && ch.seq != null ? {from, to:ch.seq, ids:ch.ids, items:ch.items, outer} : null;
     const x = state.extra, F = extrasFor(d);
     const reuse = !hint?.ids.size && outer != null && x?.outer === outer && x.F === F &&
-      (r.mode === "copper" || r.mode === "none" && x.list === r.violations);
+      r.mode === "none" && x.list === r.violations;
     let list;
     // The extras read the journal from where their last update ended, so a pass that leaves them out needs no word to them.
-    if (reuse) list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
+    if (reuse) list = x.out;
     else list = extraChecks(d, r.violations, U && {store:U, project:host.project(), settle:false});
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
     adoptNetState(state, r.netWide, version);

@@ -92,6 +92,24 @@ globalThis.WaffleKiCadRecords = (() => {
   const unescapeString = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
   const stripOverbar = s => String(s ?? "").replace(/~\{([^}]*)\}/g, "$1");
   const plain = s => stripOverbar(unescapeString(s));
+  // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
+  // `cost` (optional {steps, max}) caps the total work of many matches.
+  function wildcard(pattern, text, cost) {
+    const p = String(pattern), t = String(text);
+    let pi = 0, ti = 0, star = -1, mark = 0;
+    while (ti < t.length) {
+      if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
+      if (pi < p.length && (p[pi] === "?" || p[pi] === t[ti])) { pi++; ti++; }
+      else if (pi < p.length && p[pi] === "*") { star = pi++; mark = ti; }
+      else if (star >= 0) { pi = star + 1; ti = ++mark; }
+      else return false;
+    }
+    while (pi < p.length && p[pi] === "*") {
+      if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
+      pi++;
+    }
+    return pi === p.length;
+  }
 
   // ---------------------------------------------------------------- deterministic UUIDv5 (owned by WaffleUUID.v5)
   const uid = name => globalThis.WaffleUUID.v5(name);
@@ -416,7 +434,7 @@ globalThis.WaffleKiCadRecords = (() => {
   return Object.freeze({
     KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
+    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, PAD_FILMS_FROM_KICAD,

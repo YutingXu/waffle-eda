@@ -589,7 +589,10 @@ globalThis.WaffleKiCadFootprint = (() => {
       if (!(d > 0) || bareHole || landKey(land) === landKey(front ? lands[0] : lands.at(-1))) { layers.push(side + "Mask"); continue; }
       // KiCad opens the mask around the land it is given: a side with another one has its opening beside the pad.
       const M = WaffleMaskOpenings, open = M.expandPad(M.padLand(o, front ? "Top" : "Bottom"), Number.isFinite(o.maskExpansion) ? o.maskExpansion : boardMask);
-      if (open) openings.push([side + "Mask", [p[0] + open.x - o.x, p[1] + open.y - o.y], landRecord(file, {...open, roundrectRadiusRatio: open.r / open.min}, o, turn, 0)]);
+      if (open) {
+        const rec = landRecord(file, {...open, roundrectRadiusRatio: open.min > 0 ? open.r / open.min : 0}, o, turn, 0);
+        if (rec) openings.push([side + "Mask", [p[0] + open.x - o.x, p[1] + open.y - o.y], rec]);
+      }
     }
     if (layers.at(-2) === "F.Mask" && layers.at(-1) === "B.Mask") layers.splice(-2, 2, "*.Mask");
     if (maskOnlyNpth && !layers.length) layers.push("*.Cu");

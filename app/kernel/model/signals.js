@@ -197,7 +197,7 @@ globalThis.WaffleSignals = (() => {
   function schematicIndex(project, o = {}) {
     const U = o.store || G.WaffleJournal, defs = o.defs || defsOf(project, null) || new Map(), sheets = (project?.documents || []).filter(d => d?.kind === "schematic");
     const sig = sheets.map(s => s.id + ":" + (s.items?.length || 0)).join(",") + "|" + (U?.outer?.() ?? ""), prev = project && schIndexes.get(project);
-    let hier = null; try { hier = (G.WaffleHierarchy?.compileCached ?? G.WaffleHierarchy?.compile)?.(project, {defs, publish: false}) || null; } catch {}
+    const hier = (G.WaffleHierarchy?.compileCached ?? G.WaffleHierarchy?.compile)?.(project, {defs, publish: false}) || null;
     if (prev && (U?.outer?.() != null || hier != null) && prev.sig === sig && prev.hier === hier && prev.defs === defs) return prev;
     const I = makeIdx({items: null, key: sig, seq: null, gen: (prev?.gen || 0) + 1, sig, hier, defs}), byPart = new Map();
     const recordPin = (part, pinNum, net) => { if (!part?.id || !net) return; let rec = byPart.get(part.id);
@@ -651,7 +651,7 @@ globalThis.WaffleSignals = (() => {
     let defs = null, hier;
     const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = Host.get("schObjects"), soVer = Host.version("schObjects"), niVer = Host.version("netIntent");
     const wireGraph = ver => { if (hier !== undefined) return hier; defs = defsOf(project, ver) || new Map();
-      try { hier = (hierarchy?.compileCached ?? hierarchy?.compile)?.(project, {defs, publish: false}) || null; } catch { hier = null; } return hier; };
+      hier = (hierarchy?.compileCached ?? hierarchy?.compile)?.(project, {defs, publish: false}) || null; return hier; };
     for (const sheet of project.documents) if (sheet?.kind === "schematic" && Array.isArray(sheet.items)) {
       const vk = versionKey(sheet, project, o), hit = directiveCache.get(sheet);
       if (hit && vk.key && hit.key === vk.key && hit.items === sheet.items && hit.name === sheet.name && hit.soVer === soVer && hit.niVer === niVer && (!hit.needsGraph || hit.graph && hit.graph === wireGraph(vk.library))) { records.push(...hit.records);

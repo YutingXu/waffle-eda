@@ -81,7 +81,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const L = globalThis.WaffleLength;
     if (L?.groups) {
       try {
-        for (const g of L.groups(doc, defs)) {
+        for (const g of L.groups(doc, defs, {project: options.project})) {
           if (g.kind === "class" && options.lengthGroups == null) continue;
           if (options.lengthGroups && !options.lengthGroups.includes(g.key)) continue;
           for (const m of g.members) for (const n of m.nets || []) { const i = id.get(n); if (i > 0) job.nets[i].priority = Math.max(job.nets[i].priority || 0, 200); }
@@ -259,7 +259,7 @@ globalThis.WaffleAutorouterV2 = (() => {
       try {
         // Matched Lengths rule groups and the board's own groups; net classes and the automatic
         // differential-pair groups only when named (pair tuning adds uncoupled length).
-        const doc2 = fresh(), keys = options.lengthGroups || LT.groups(doc2, defs).filter(g => g.kind === "matched" || g.kind === "custom").map(g => g.key);
+        const doc2 = fresh(), keys = options.lengthGroups || LT.groups(doc2, defs, {project: options.project}).filter(g => g.kind === "matched" || g.kind === "custom").map(g => g.key);
         if (keys.length) {
           const r = LT.autoTune(doc2, defs, {keys, project: options.project});
           let tuned = 0, reverted = 0;

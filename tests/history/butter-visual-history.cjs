@@ -66,5 +66,40 @@ require("../support/async-suite.cjs")(async () => {
   locked = false; lateLock = true; deq([await paste(), released.length, staged.length, target.items.length], [{ids: []}, 1, 0, 0]); lateLock = false; const res = await paste();
   deq([res.ids.length, transfers.length, staged.length, scopes.map(sc => sc.documents), active.items.length, target.items[0].x, target.items[0].y],
     [1, 2, 1, [[target.id], [target.id]], 1, 10, 20]);
-  WaffleClipHistory.clear(true); console.log("PASS butter visual history & cross-document clipboard");
+  WaffleClipHistory.clear(true);
+
+  // P0-25: foreign-Git git-preview / git-compare with omitted signal must not throw TypeError.
+  const prevDoc = globalThis.document, prevURL = globalThis.URL, prevPool = globalThis.WaffleWorkerPool, prevHost = globalThis.WaffleHost, prevLazy = globalThis.WaffleLazy, prevSummary = globalThis.WaffleHistorySummary;
+  try {
+    globalThis.document = {currentScript: null, baseURI: "file:///app/", querySelector: () => null};
+    if (typeof globalThis.URL !== "function") globalThis.URL = class URL { constructor(p, b) { this.href = String(b || "") + String(p); } };
+    globalThis.WaffleHistorySummary = {unchanged: () => ({}), empty: () => ({documents: [], library: []}), key: (...a) => a.join(":")};
+    load("project-history-data");
+    const rev = "a".repeat(40), blob = "b".repeat(40);
+    const snap = Waffle.project("Foreign snap");
+    globalThis.WaffleWorkerPool = {
+      script: () => {
+        const w = {onmessage: null, onerror: null, terminate() {}, postMessage() { queueMicrotask(() => w.onmessage?.({data: {result: snap}})); }};
+        return w;
+      }
+    };
+    globalThis.WaffleHost = {
+      historyPath: "/foreign/repo", projectGeneration: 1,
+      async historyQuery(op) {
+        if (op === "projectBlobs") return {blobs: {[rev]: blob}};
+        if (op === "sourceRevision") return {blob, files: []};
+        throw Error("Unexpected op: " + op);
+      }
+    };
+    globalThis.WaffleLazy = {need: async () => undefined, forContent: () => null};
+    const edRead = (cid, args) => WaffleButter.invoke(descriptor.feature, byId.get(cid), args, {source: "editor", scope: project, project, mode: "read", allowWrite: false}, r => r.result);
+    const previewRes = await edRead("git-preview", {revision: rev});
+    eq(previewRes.exists, true);
+    const compareRes = await edRead("git-compare", {revision: rev});
+    eq(compareRes.beforeExists, true);
+  } finally {
+    globalThis.document = prevDoc; globalThis.URL = prevURL; globalThis.WaffleWorkerPool = prevPool; globalThis.WaffleHost = prevHost;
+    globalThis.WaffleLazy = prevLazy; globalThis.WaffleHistorySummary = prevSummary;
+  }
+  console.log("PASS butter visual history & cross-document clipboard");
 });

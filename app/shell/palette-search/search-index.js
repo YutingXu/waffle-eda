@@ -246,6 +246,7 @@ globalThis.WaffleSearchIndex = (() => {
       const keep = recs.filter(Boolean);
       recs.length = 0; byKey.clear(); tokId.clear(); tokStr.length = 0; tokPost.length = 0; libraryPost.length = 0; tokMask.length = 0;
       byFirst.clear(); byLen.length = 0; labels.clear(); byKind.clear(); smallIds.clear(); live = 0; dead = 0;
+      preparedLibrary = wideLibrary = null; libraryVersion++; labelMasks.fill(0); cache.clear();
       for (const r of keep) put(r);
     }
     // Replace a whole small source (commands, files, settings…) by key; unchanged entries stay.
@@ -350,7 +351,7 @@ globalThis.WaffleSearchIndex = (() => {
       const cache = {heads:new Map(),tokens:[[],[]],touched:[]}, revision = libraryVersion;
       let count = 0;
       for (const id of byKind.get("library") || []) {
-        if (++count % 64 === 0) yield;
+        if (++count % 64 === 0) { yield; if (revision !== libraryVersion) return; }
         if (recs[id]?.terms) prepareRecord(cache,recs[id]);
       }
       if (revision === libraryVersion) preparedLibrary = cache;
@@ -364,7 +365,7 @@ globalThis.WaffleSearchIndex = (() => {
       const widest = [];
       for (let id=0; id<libraryPost.length; id++) {
         if (libraryPost[id]?.length > BROAD) widest.push(id);
-        if (id % 4096 === 4095) yield;
+        if (id % 4096 === 4095) { yield; if (version !== libraryVersion) return; }
       }
       widest.sort((a,b) => libraryPost[b].length-libraryPost[a].length || a-b);
       for (const token of widest.slice(0,WIDE_TERMS)) {
@@ -375,7 +376,7 @@ globalThis.WaffleSearchIndex = (() => {
         const profiles = [null,profile(),profile()];
         const posts = libraryPost[token];
         for (let i=0; i<posts.length; i++) {
-          if (i % 192 === 191) yield;
+          if (i % 192 === 191) { yield; if (version !== libraryVersion) return; }
           const code = posts[i], id = code >> 2, field = code & 3, r = recs[id];
           if (!r) continue;
           for (const view of [1,2]) {

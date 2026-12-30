@@ -70,8 +70,9 @@ globalThis.WaffleAskUI = (() => {
     offBridge = bridgeSession.on(ev => {
       if (ev.type === "canvas_highlight") {
         Overlay.setInspectionHalo({docId: ev.docId, itemIds: ev.itemIds, net: ev.net, bounds: ev.bounds, label: ev.label, followAgent});
-      } else if (ev.type === "proposal_staged" && ev.proposal) {
-        Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"});
+      } else if (ev.type === "proposal_staged") {
+        if (ev.proposal) Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"});
+        else Overlay.clearProposalPreview();
       }
     });
     return bridgeSession;
@@ -553,14 +554,15 @@ globalThis.WaffleAskUI = (() => {
     const proposal = turn.result.proposal, slot = K.el("div", "intel-proposal-state");
     const ops = proposal.ops || [];
     if (!turn.enabledOps) turn.enabledOps = new Set(ops.map((_, i) => i));
-    const isWholeOnly = !!proposal.editor_source || ops.some(op => op.op !== "set" || op.path?.[0] === "points");
+    const isWholeOnly = Bridge.isWholeOnlyProposal(proposal);
     const opList = K.el("div", "agent-proposal-ops");
     opList.setAttribute("role", "list");
     const proj = host()?.project?.();
     ops.forEach((op, index) => {
-      const doc = proj?.documents?.find(d => d.id === op.document);
-      const item = doc?.items?.find(i => i.id === op.id);
-      const label = (item?.ref || op.value?.ref || op.id || "Object") + " · " + (op.path?.join(".") || op.op);
+      const docId = op.target === "document" ? (op.op === "add" ? op.value?.id : op.id) : op.document;
+      const doc = proj?.documents?.find(d => d.id === docId);
+      const item = op.target === "item" ? doc?.items?.find(i => i.id === op.id) : null;
+      const label = (item?.ref || (op.target === "document" ? (doc?.name || op.value?.name) : null) || op.value?.ref || op.id || "Object") + " · " + (op.path?.join(".") || op.op);
       const row = K.el("div", "agent-proposal-op");
       row.setAttribute("role", "listitem");
       const cb = K.checkbox(label, {checked: turn.enabledOps.has(index), disabled: turn.proposal !== "pending" || isWholeOnly,

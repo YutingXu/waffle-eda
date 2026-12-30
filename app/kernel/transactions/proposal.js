@@ -482,5 +482,12 @@ globalThis.WaffleProposal = (() => {
     const accepted = edit(() => committed(p, proposal, () => { count = once(p, touch); if (validate) validate(p); }), undefined, () => (unknown ? undefined : hintsOf(p, byDoc, fs, library)), scope);
     return accepted === false ? 0 : count;
   }
-  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  const WHOLE_ONLY_FIELDS = Object.freeze(new Set(["x", "y", "angle", "points", "mirror", "layer", "refAt", "valueAt", "boardLabels"]));
+  function isWholeOnly(proposal) {
+    if (proposal?.editor_source) return true;
+    const ops = proposal?.ops || [];
+    if (ops.some(op => op.op !== "set" || op.path?.[0] === "points")) return true;
+    return ops.length > 1 && ops.some(op => WHOLE_ONLY_FIELDS.has(op.path?.[0]));
+  }
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, isWholeOnly, CODE_FIELDS, V1_FIELDS});
 })();

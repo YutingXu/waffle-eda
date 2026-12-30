@@ -155,4 +155,16 @@ assert.ok(lite.notes.some(n => /not fitted/.test(n)));
   assert.equal(busD.applied, null, "diode on multi-part shared unknown bus has non-computable current");
   assert.equal(busD.status, "unknown");
 }
+
+// ---- S3 #3: stress.js never silently swallows WaffleHierarchy.compile errors -----------------
+{
+  const schProj = WaffleParts.example();
+  const prevCompile = WaffleHierarchy.compile;
+  WaffleHierarchy.compile = () => { throw Error("boom-stress-hierarchy"); };
+  try {
+    assert.throws(() => T.check(schProj, {}), /boom-stress-hierarchy/, "stress check propagates hierarchy compile error");
+  } finally {
+    WaffleHierarchy.compile = prevCompile;
+  }
+}
 console.log("stress ok");

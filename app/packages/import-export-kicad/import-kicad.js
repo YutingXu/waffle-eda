@@ -2247,10 +2247,42 @@ globalThis.WaffleKiCadImport = (() => {
   // themselves. A plain name has no expression; one that could take unbounded time to match has `skipped`.
   function netPattern(text) {
     if (!/[\\^$.|?*+()[\]]/.test(text)) return {plain: true};
-    const repeats = (text.match(/[*+]/g) || []).length;
+    if (text.length > 512) return {skipped: true};
     let expression;
     try { expression = new RegExp("^" + text.replace(/[{}]/g, "\\$&") + "$"); } catch { return {}; } // silent: probe. What is no expression is still a wildcard.
-    return repeats > 2 || /\)[*+]|\(\?|\\[1-9k]/.test(text) ? {skipped: true} : {expression, repeats};
+    if (text.length > 256) return {skipped: true};
+    let repeats = 0, optionals = 0, topAlts = 1, altGroups = 0, branchProduct = 1, inClass = false;
+    const groupBranches = [];
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === "\\") {
+        if (!inClass && /[1-9k]/.test(text[i + 1] || "")) return {skipped: true};
+        i++;
+        continue;
+      }
+      if (inClass) { if (ch === "]") inClass = false; continue; }
+      if (ch === "[") { inClass = true; continue; }
+      if (ch === "(") {
+        if (text[i + 1] === "?") return {skipped: true};
+        groupBranches.push(1);
+        continue;
+      }
+      if (ch === ")") {
+        const g = groupBranches.pop() || 1;
+        if (g > 1) { altGroups++; branchProduct = Math.min(1e9, branchProduct * g); }
+        if (/[*+?]/.test(text[i + 1] || "")) return {skipped: true};
+        continue;
+      }
+      if (ch === "|") {
+        if (groupBranches.length) groupBranches[groupBranches.length - 1]++;
+        else topAlts++;
+        continue;
+      }
+      if (ch === "*" || ch === "+") repeats++;
+      else if (ch === "?") optionals++;
+    }
+    if (repeats > 2 || optionals > 4 || altGroups > 3 || branchProduct > 64 || topAlts > 32) return {skipped: true};
+    return {expression, repeats, branches: (1 << optionals) * topAlts * branchProduct};
   }
   // The board's nets of each class. A net is in every class that an assignment or a pattern gives it; both name the net
   // as KiCad stores it.
@@ -2265,10 +2297,13 @@ globalThis.WaffleKiCadImport = (() => {
     for (const [name, cls] of project.assignments) if (join(name, cls)) evidence?.assignments.add(name);
     try {
       for (const p of project.patterns) {
-        const {plain, skipped, expression, repeats} = netPattern(p.pattern);
+        const {plain, skipped, expression, repeats, branches = 1} = netPattern(p.pattern);
         let used = plain && join(p.pattern, p.netclass);
         if (!plain) for (const name of byName.keys()) {
-          if (expression) cost.steps += (name.length + 1) ** repeats;
+          if (expression) {
+            cost.steps += (name.length + 1) ** repeats * branches;
+            if (cost.steps > cost.max) throw F().fatal("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps).");
+          }
           if (F().wildcard(p.pattern, name, cost) || expression?.test(name)) used = join(name, p.netclass) || used;
         }
         if (used) evidence?.patterns.add(p);
