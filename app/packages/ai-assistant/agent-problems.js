@@ -1,13 +1,14 @@
 "use strict";
 // How the agent is told of problems (WaffleAgentProblems), alike by every tool: the findings that the app lists and counts
 // (WaffleFindings, WaffleChecks), so a total here is the number that the user sees for the same objects. Headless.
-//   told(findings, {limit, offset, most}, designs) -> {total, by_severity, by_type, items, next_offset}
-//     total and the counts are of all findings. items: a page of them, most: at most so many of each rule
+//   told(findings, {limit, offset, most, fit}, designs) -> {total, by_severity, by_type, items, next_offset}
+//     total and the counts are of all findings. items: a page of them, most: at most so many of each rule, fit: in at most so many characters
+//   LONG               the characters of a list that an answer has room for
 //   worst(findings)    the worst first
 //   typeOf(check)      the type by which run_drc and run_erc take it: "unrouted" of layout.unrouted, "cross.sync" as it is
 //   names(designs)     {object(ID) -> {name, own}, document(ID)}: from the first of these designs that has it. own: the name alone tells it
 globalThis.WaffleAgentProblems = (() => {
-  const G = globalThis, EACH = 5;
+  const G = globalThis, EACH = 5, LONG = 16000;
   const typeOf = check => check.replace(/^(layout|schematic)\./, "");
   // Copper that joins two nets, and pads that nothing joins, are what a board fails by. Then the severity, then the order of the rules.
   const WORST = ["short", "unrouted"];
@@ -38,11 +39,17 @@ globalThis.WaffleAgentProblems = (() => {
     return {type: typeOf(v.check), severity: v.severity, title: v.text, ...(v.detail && {detail: v.detail}), ...(m?.actual != null && {actual: round(m.actual), required: round(m.required), limit: m.limit, unit: m.unit}),
       document_id: v.doc == null ? null : document(v.doc), ...(at && {at: at.map(round)}), objects: of};
   }
-  function told(findings, {limit = 20, offset = 0, most = Infinity} = {}, designs) {
-    const seen = new Map(), next = offset + limit, rows = ranked(findings).filter(v => { const rule = v.ruleId || v.check, n = (seen.get(rule) || 0) + 1; seen.set(rule, n); return n <= most; });
-    const called = names(designs), severities = Map.groupBy(findings, v => v.severity);
+  function told(findings, {limit = 20, offset = 0, most = Infinity, fit = Infinity} = {}, designs) {
+    const seen = new Map(), rows = ranked(findings).filter(v => { const rule = v.ruleId || v.check, n = (seen.get(rule) || 0) + 1; seen.set(rule, n); return n <= most; });
+    const called = names(designs), severities = Map.groupBy(findings, v => v.severity), items = [];
+    for (let size = 0; items.length < limit && offset + items.length < rows.length; ) {
+      const item = row(rows[offset + items.length], called);
+      if ((size += JSON.stringify(item).length) > fit && items.length) break;
+      items.push(item);
+    }
+    const next = offset + items.length;
     return {total: findings.length, ...(findings.length && {by_severity: Object.fromEntries(G.WaffleFindings.TIERS.filter(t => severities.has(t)).map(t => [t, severities.get(t).length])),
-      by_type: Object.fromEntries(groups(findings).map(({type, of}) => [type, of.length]))}), items: rows.slice(offset, next).map(v => row(v, called)), ...(next < rows.length && {next_offset: next})};
+      by_type: Object.fromEntries(groups(findings).map(({type, of}) => [type, of.length]))}), items, ...(next < rows.length && {next_offset: next})};
   }
-  return Object.freeze({told, worst, typeOf, names});
+  return Object.freeze({told, worst, typeOf, names, LONG});
 })();

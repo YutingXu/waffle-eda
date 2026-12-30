@@ -16,7 +16,7 @@
 globalThis.WaffleDraftTools = (() => {
   const A = globalThis.Waffle, P = globalThis.WaffleProposal, H = globalThis.WaffleHeadless, D = H.draft;
   const MAX_OPS = 5000, ROWS = 20, SHOWN = 100, EACH = 5, CHECKED = 10000;   // operations of a draft, findings of a check, for the user and of each type in turn, objects of a document that each step checks
-  const LISTED = [40, 15, 5], LONG = 16000, ALL = 1e9;   // rows of the lists of an answer: the first number that keeps it under so many characters
+  const LISTED = [40, 15, 5], Problems = globalThis.WaffleAgentProblems, {LONG} = Problems, ALL = 1e9;   // rows of the lists of an answer: the first number that keeps it under so many characters
   const refuse = message => { throw Object.assign(Error(message), {refused: true}); };
   const defsOf = p => new Map(p.library.map(d => [d.id, d])), up = s => String(s ?? "").trim().toUpperCase();
   const round = v => Math.round(v * 1e4) / 1e4 + 0, point = at => at ? [round(at[0]), round(at[1])] : null;
@@ -140,7 +140,8 @@ globalThis.WaffleDraftTools = (() => {
   // The engines refuse with a plain Error. Another kind is a fault of the program.
   const plain = error => error?.constructor === Error;
   // What they say to a person at the editor or to a server, for an agent: it has no tool that unlocks.
-  const worded = ({reason, message}) => (reason || message).replace(/ Generate a fresh proposal\.$/, "").replace(/ (is|are) locked\b(?!\.$)[^]*$/, (_, verb) => " " + verb + " locked. Only the user can unlock " + (verb === "is" ? "it." : "them."));
+  const worded = ({reason, message}) => (reason || message).replace(/ Generate a fresh proposal\.$/, "").replace(/ (is|are) locked\b(?!\.$)[^]*$/,
+    (_, verb) => " " + verb + " locked. Only the user can unlock " + (verb === "is" ? "it." : "them."));
 
   // ---------------------------------------------------------------- what a step stands on
   const COPPER = new Set(["track", "via", "arc"]);
@@ -226,7 +227,8 @@ globalThis.WaffleDraftTools = (() => {
   const nameOf = WaffleDraftTitles.object, seen = () => D.design(), docOf = d => WaffleDraftTitles.document(seen(), d);
   // The corners of a track between its ends, and the way it bends there: what a picture was needed for.
   const CORNERS = 20, course = i => i.points.length < 3 || i.kind !== "track" && i.kind !== "wire" ? null : i.points.length <= CORNERS ? {points: i.points.map(point)} : {corners: i.points.length - 2};
-  const facts = (doc, i) => ({id: i.id, document_id: docOf(doc), kind: i.kind, name: nameOf(i), ...(netOf(i) && {net: netOf(i)}), ...(i.layer ? {layer: i.layer} : i.kind === "part" && doc.kind === "pcb" && {layer: "Top"}), ...(i.value && {value: i.value}),
+  const facts = (doc, i) => ({id: i.id, document_id: docOf(doc), kind: i.kind, name: nameOf(i), ...(netOf(i) && {net: netOf(i)}),
+    ...(i.layer ? {layer: i.layer} : i.kind === "part" && doc.kind === "pcb" && {layer: "Top"}), ...(i.value && {value: i.value}),
     ...(Number.isFinite(i.x) ? {at: point([i.x, i.y])} : i.points?.length && {from: point(i.points[0]), to: point(i.points.at(-1)), ...course(i)}), ...(i.width && {width: i.width}), ...(i.locked && {locked: true})});
   // The answer of an analysis, short enough to read: a longer list ends with how many more there are, and a document goes by its name.
   // What tells how the solver ran, and what was asked, says nothing of the design. Nor does a via or series part without current.
@@ -244,13 +246,15 @@ globalThis.WaffleDraftTools = (() => {
   // ---------------------------------------------------------------- reads
   /** The pins of a part with their nets: [{at, size, number, name?, net}]. graph: of a sheet. all: with the vias of its thermal pads, as the library part lists them. */
   function pinsOf(doc, part, defs, graph, all) {
-    return A.pins(part, defs.get(part.def), doc.kind).filter(x => all || !x.thermalVia).map(x => ({at: point(x.at), ...(doc.kind === "pcb" && {size: [round(x.w || x.diameter || 0), round(x.h || x.diameter || 0)]}), number: String(x.number), ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : part.pinNets?.[x.number]) || null}));
+    return A.pins(part, defs.get(part.def), doc.kind).filter(x => all || !x.thermalVia)
+      .map(x => ({at: point(x.at), ...(doc.kind === "pcb" && {size: [round(x.w || x.diameter || 0), round(x.h || x.diameter || 0)]}), number: String(x.number),
+      ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : part.pinNets?.[x.number]) || null}));
   }
   const pickFull = ({mpn, parameters}, description) => ({...(description && {description}), ...(mpn && {mpn}), ...(Object.keys(parameters).length && {parameters})});
   /** What a part is ordered by and its parameters, its own before those of its library part. A part of an imported board can have them on its sheet alone. */
   function data(p, part, defs) {
     const of = i => { const all = Object.entries(A.partParameters.parameters(i, defs.get(i.def))).filter(([, v]) => v != null && v !== ""); return {mpn: numbersOf(i, defs.get(i.def)), parameters: Object.fromEntries(all)}; };
-    const own = of(part), sheet = part.link && (!own.mpn || !Object.keys(own.parameters).length) && p.documents.flatMap(d => d.kind === "schematic" ? d.items : []).find(i => i.kind === "part" && i.link === part.link);
+    const own = of(part), sheet = part.link && p.documents.flatMap(d => d.kind === "schematic" ? d.items : []).find(i => i.kind === "part" && i.link === part.link);
     return sheet ? {mpn: own.mpn || of(sheet).mpn, parameters: {...of(sheet).parameters, ...own.parameters}} : own;
   }
   const numbersOf = (...of) => of.map(x => x && WaffleAuthorV2.partNumbers(x).map(n => n.value).join(", ")).find(Boolean) || "";
@@ -263,8 +267,10 @@ globalThis.WaffleDraftTools = (() => {
       const def = defs.get(part.def), rows = pinsOf(d, part, defs, graphOf(d, defs));
       const usual = [...Map.groupBy(rows, x => String(x.size)).values()].sort((a, b) => b.length - a.length)[0]?.[0].size;   // what most of its pads measure
       const fits = other.flatMap(([variant, rows]) => rows.filter(r => r.key === A.partParameters.keyOf(part)).map(({key, part: _, ...r}) => ({variant, ...r})));
-      return {...facts(d, part), document_kind: d.kind, ...(fits.length && {variants: fits}), ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0, ...(d.kind === "pcb" && {side: part.layer || "Top"}),
-        library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs), def?.description)), ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
+      return {...facts(d, part), document_kind: d.kind, ...(fits.length && {variants: fits}), ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0,
+        ...(d.kind === "pcb" && {side: part.layer || "Top"}),
+        library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs), def?.description)),
+          ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
         pins: rows.map(({at, size, ...pin}) => ({...pin, ...(size && {at}), ...(size && String(size) !== String(usual) && {size})}))};
     }))};
   }
@@ -286,18 +292,25 @@ globalThis.WaffleDraftTools = (() => {
     const p = seen(), defs = defsOf(p), docs = document_id != null ? [documentOf(p, document_id)] : p.documents, on = same => docs.map(d => netOn(d, same, defs)).filter(f => f.pins.length || f.items.length);
     let found = on(name => name === net);
     if (!found.length) found = on(name => up(name) === up(net));
-    if (!found.length) refuse("No net " + net + " is " + (document_id != null ? "on " + docs[0].name : "in the project") + "." + near(docs.flatMap(d => netOn(d, name => !!name, defs)).flatMap(f => [...f.items.map(netOf), ...f.pins.map(x => x.pin.net)]), net));
+    if (!found.length) {
+      const nets = docs.flatMap(d => netOn(d, name => !!name, defs)).flatMap(f => [...f.items.map(netOf), ...f.pins.map(x => x.pin.net)]);
+      refuse("No net " + net + " is " + (document_id != null ? "on " + docs[0].name : "in the project") + "." + near(nets, net));
+    }
     // Of a large net the parts with the most pins first: those that make the net, before what hangs on it.
     // The pins of one part are one row.
-    const pins = f => [...Map.groupBy(f.pins, x => x.part)].map(([part, rows]) => ({part, all: rows[0].all, pins: rows.map(x => x.pin)})).sort((a, b) => b.all.length - a.all.length || up(a.part.ref).localeCompare(up(b.part.ref), "en", {numeric: true})).map(({part, pins, all}) => {
+    const pins = f => [...Map.groupBy(f.pins, x => x.part)].map(([part, rows]) => ({part, all: rows[0].all, pins: rows.map(x => x.pin)}))
+      .sort((a, b) => b.all.length - a.all.length || up(a.part.ref).localeCompare(up(b.part.ref), "en", {numeric: true})).map(({part, pins, all}) => {
       const other = all.length < 4 && new Set(all.filter(x => x.net && x.net !== pins[0].net).map(x => x.net)), names = [...new Set(pins.map(x => x.name).filter(Boolean))];
-      return {part: part.ref, ...(pins.length > 1 ? {pins: pins.map(x => x.number)} : {pin: pins[0].number}), ...(names.length && {name: names.join(", ")}), ...(part.value && {value: part.value}), ...(other?.size === 1 && {other_net: [...other][0]})};
+      return {part: part.ref, ...(pins.length > 1 ? {pins: pins.map(x => x.number)} : {pin: pins[0].number}), ...(names.length && {name: names.join(", ")}),
+        ...(part.value && {value: part.value}), ...(other?.size === 1 && {other_net: [...other][0]})};
     });
     const places = found.map(f => {
       const {doc: d, items} = f, of = kind => items.filter(i => i.kind === kind), tracks = of("track"), each = (rows, k) => [...new Set(rows.map(i => i[k]).filter(Boolean))];
       const open = d.kind === "pcb" ? WaffleConnectivity.inspect(d, defs, undefined, {project: p}).airwires.filter(w => up(w.net) === up(net)) : [];
       return {document_id: docOf(d), document_kind: d.kind, pins: {total: f.pins.length, items: more(pins(f), 40)},
-        ...(d.kind === "pcb" && {tracks: {total: tracks.length, ...(tracks.length && {length: round(tracks.reduce((n, t) => n + A.pathLength(t), 0)), widths: each(tracks, "width").map(round).sort((a, b) => a - b), layers: each(tracks, "layer")})},
+        ...(d.kind === "pcb" && {tracks: {total: tracks.length,
+          ...(tracks.length && {length: round(tracks.reduce((n, t) => n + A.pathLength(t), 0)), widths: each(tracks, "width").map(round).sort((a, b) => a - b),
+          layers: each(tracks, "layer")})},
           vias: of("via").length, pours: of("polygon").filter(i => !i.cutout).map(i => ({id: i.id, layer: i.layer})),
           open_connections: more(open.map(w => ({from: w.fromLabel, to: w.toLabel, from_at: point(w.from), to_at: point(w.to)})), 20)})};
     });
@@ -319,7 +332,8 @@ globalThis.WaffleDraftTools = (() => {
     const key = f => /^(mpn|part[_ ]?number)$/i.test(f) ? "mpn" : /^param(eter)?s$/i.test(f) ? "parameters" : null, own = (given.fields || []).filter(key);
     let fields = given.fields?.filter(f => !key(f) && !IN_ROW.test(f));
     // A region is a condition like others: a part, pad or via lies there by its centre, a track by any piece of it.
-    const [x0, y0, x1, y1] = region || [], within = region && `x >= ${Math.min(x0, x1)} mm and x <= ${Math.max(x0, x1)} mm and y >= ${Math.min(y0, y1)} mm and y <= ${Math.max(y0, y1)} mm`, source = within ? `(${query}) and ${within}` : query;
+    const [x0, y0, x1, y1] = region || [], within = region && `x >= ${Math.min(x0, x1)} mm and x <= ${Math.max(x0, x1)} mm and y >= ${Math.min(y0, y1)} mm and y <= ${Math.max(y0, y1)} mm`,
+      source = within ? `(${query}) and ${within}` : query;
     const ask = async more => {
       let out = call(op, {...args, args: {limit: LISTED[0], ...given, source, ...(fields && {fields}), ...(doc && {documentId: doc.id}), ...more}});
       while (out.pendingButter) { await null; out = call("butter_result", {id: out.pendingButter}); }
@@ -335,7 +349,8 @@ globalThis.WaffleDraftTools = (() => {
     const unmeasured = !error && !result.complete && result.diagnostic?.code === "measurement" && result.rows;
     const wrong = error || !result.complete && !unmeasured && result.diagnostic?.message;
     if (wrong) refuse("query: " + wrong);
-    if (unmeasured) notes.push("Objects without a shape that can be measured, such as a text or a pad without copper, are not in this answer." + (result.rows.length < result.lowerBound ? " Only the first " + result.rows.length + " are listed: narrow the query for the others." : ""));
+    if (unmeasured) notes.push("Objects without a shape that can be measured, such as a text or a pad without copper, are not in this answer."
+      + (result.rows.length < result.lowerBound ? " Only the first " + result.rows.length + " are listed: narrow the query for the others." : ""));
     const total = unmeasured ? result.lowerBound : result.count;
     // A layer, net or part that the design does not have finds nothing, and that must not read as an answer.
     const unknown = WaffleQueryLint.lint(query, {project: p, doc, context: "read"}).issues.filter(i => ["unknown-reference", "case-mismatch", "part-net"].includes(i.code)).map(i => i.message);
@@ -344,22 +359,33 @@ globalThis.WaffleDraftTools = (() => {
       await testable(query, doc, ask);
       if (/=\s*"[^"]*[*?]/.test(query)) notes.push("= takes * and ? as they are written. like finds a pattern: designator like \"C*\".");
     }
-    const docs = new Map(p.documents.map(d => [d.id, d])), shown = new Set(result.rows.map(row => row.id)), items = new Map(p.documents.flatMap(d => d.items.filter(i => shown.has(i.id)).map(i => [i.id, i])));
+    const docs = new Map(p.documents.map(d => [d.id, d]));
     // A quantity by its magnitude and unit, and a pad with the part it belongs to.
     const told = v => v?.unit != null && Number.isFinite(v.magnitude) ? quantity(v.magnitude, v.unit) : v, defs = defsOf(p), pads = new Map();
     const padOf = (d, owner, pin, index) => { const of = pads.get(owner) || pads.set(owner, pinsOf(d, owner, defs, graphOf(d, defs), true)).get(owner); return of[index] ?? of.find(x => x.number === String(pin)); };
-    const rows = result.rows.map(({documentId, id, kind, ownerId, padIndex, padId, fields: read, ...row}) => {
-      const d = docs.get(documentId), item = items.get(id), owner = ownerId && d?.items.find(i => i.id === ownerId), pad = owner && padOf(d, owner, row.pin, padIndex);
-      const values = {...Object.fromEntries(Object.entries(read || {}).map(([k, v]) => [k, told(v)])), ...Object.fromEntries((item || owner)?.kind === "part" ? own.map(f => [f, data(p, item || owner, defs)[key(f)] || null]) : [])};
-      const where = d && item ? facts(d, item) : owner ? {document_id: docOf(d), kind, part: nameOf(owner), pin: row.pin || null, ...(pad?.net && {net: pad.net}), ...(pad && {at: pad.at}), ...(pad?.size && {size: pad.size})} : {id, document_id: d ? docOf(d) : documentId, kind, ...row};
-      if (!given.fields) return where;
-      // With fields named, a row is what it is called and these.
-      const names = ["id", "document_id", ...(where.name ? ["name"] : ["part", "pin"]), ...(given.fields.some(f => IN_ROW.test(f)) ? ["at", "from", "to", "points", "corners"] : [])];
-      return {...Object.fromEntries(names.filter(k => where[k] != null).map(k => [k, where[k]])), fields: values};
-    });
-    // What a part has under one number, such as the drain of a transistor in pieces, is one row: the largest, and how many there are.
-    const area = row => row.size ? row.size[0] * row.size[1] : 0;
-    const list = [...Map.groupBy(rows, (row, i) => row.part && !row.fields ? [row.document_id, row.part, row.kind, row.pin, row.net].join("/") : i).values()].map(same => same.length > 1 ? {...same.reduce((a, b) => area(b) > area(a) ? b : a), pads: same.length} : same[0]);
+    const rowsOf = found => {
+      const shown = new Set(found.map(row => row.id)), items = new Map(p.documents.flatMap(d => d.items.filter(i => shown.has(i.id)).map(i => [i.id, i])));
+      const rows = found.map(({documentId, id, kind, ownerId, padIndex, padId, fields: read, ...row}) => {
+        const d = docs.get(documentId), item = items.get(id), owner = ownerId && d?.items.find(i => i.id === ownerId), pad = owner && padOf(d, owner, row.pin, padIndex);
+        const values = {...Object.fromEntries(Object.entries(read || {}).map(([k, v]) => [k, told(v)])), ...Object.fromEntries((item || owner)?.kind === "part" ? own.map(f => [f, data(p, item || owner, defs)[key(f)] || null]) : [])};
+        const where = d && item ? facts(d, item) : owner ? {document_id: docOf(d), kind, part: nameOf(owner), pin: row.pin || null, ...(pad?.net && {net: pad.net}),
+          ...(pad && {at: pad.at}), ...(pad?.size && {size: pad.size})} : {id, document_id: d ? docOf(d) : documentId, kind, ...row};
+        if (!given.fields) return where;
+        // With fields named, a row is what it is called and these.
+        const names = ["id", "document_id", ...(where.name ? ["name"] : ["part", "pin"]), ...(given.fields.some(f => IN_ROW.test(f)) ? ["at", "from", "to", "points", "corners"] : [])];
+        return {...Object.fromEntries(names.filter(k => where[k] != null).map(k => [k, where[k]])), fields: values};
+      });
+      // What a part has under one number, such as the drain of a transistor in pieces, is one row: the largest, and how many there are.
+      const area = row => row.size ? row.size[0] * row.size[1] : 0;
+      return [...Map.groupBy(rows, (row, i) => row.part && !row.fields ? [row.document_id, row.part, row.kind, row.pin, row.net].join("/") : i).values()]
+        .map(same => same.length > 1 ? {...same.reduce((a, b) => area(b) > area(a) ? b : a), pads: same.length} : same[0]);
+    };
+    let list = rowsOf(result.rows);
+    const size = JSON.stringify(list).length;
+    if (size > LONG && result.rows.length > 1) {   // so many as there is room for; the cursor goes on from there
+      const few = await ask({limit: Math.max(1, Math.floor(result.rows.length * LONG / size))});
+      if (few.result?.rows) { result = few.result; list = rowsOf(result.rows); }
+    }
     const hints = result.summaries?.flatMap(x => [...x.hints, ...(x.suggestions || [])]) || [];
     return {total, rows: list, ...(result.cursor && {cursor: result.cursor}), ...(hints.length && {hints}), ...([...unknown, ...notes].length && {notes: [...unknown, ...notes]})};
   }
@@ -386,7 +412,7 @@ globalThis.WaffleDraftTools = (() => {
     return x.filter(v => { const n = left.get(key(v)) || 0; if (n) left.set(key(v), n - 1); return !n; });
   }
   // ---------------------------------------------------------------- the problems, as the app lists and counts them
-  const Problems = globalThis.WaffleAgentProblems, listings = new WeakMap();   // of the open design, by its boards
+  const listings = new WeakMap();   // of the open design, by its boards
   /** The problems of design p that the app lists (WaffleChecks): of the project, its sheets and these boards, waived ones left out. all: with the checks that an imported board leaves out. */
   function listed(p, boards, all = false) {
     const key = [...boards].sort().join() + "|" + all + "|" + hinted, known = p === D.reading(D.base()) ? listings.get(p) || listings.set(p, new Map()).get(p) : null;
@@ -404,11 +430,13 @@ globalThis.WaffleDraftTools = (() => {
   /** The problems of the draft, those of the open design before it, and by their difference what the draft brought and solved. */
   function weighed(boards, all) {
     const now = listed(D.reading(seen()), boards, all), was = listed(D.reading(D.base()), boards, all);
-    return {now, brought: minus(now.open, was.open, v => v.key), solved: minus(was.open, now.open, v => v.key), compared: !minus(now.gaps, was.gaps, text => text).length};
+    // Several findings can be told by one cause (WaffleECOFindings): one more of them, or one less, is no change of it.
+    const cause = v => v.raw?.same, other = (x, y) => { const there = new Set(y.map(cause)); return minus(x, y, v => v.key).filter(v => !cause(v) || !there.has(cause(v))); };
+    return {now, brought: other(now.open, was.open), solved: other(was.open, now.open), compared: !minus(now.gaps, was.gaps, text => text).length};
   }
   /** What run_drc and run_erc answer of them. on: a test of a finding. */
-  function judged({now, brought, solved, compared}, on, {limit = ROWS, offset, most, mine_only}) {
-    const designs = [seen(), D.base()], told = (rows, page) => Problems.told(rows.filter(on), {limit, ...page}, designs), few = rows => pick(told(rows), "total", "items"), open = told(now.open, {offset, most});
+  function judged({now, brought, solved, compared}, on, {limit = ROWS, offset, most, fit = LONG, mine_only}) {
+    const designs = [seen(), D.base()], told = (rows, page) => Problems.told(rows.filter(on), {limit, fit, ...page}, designs), few = rows => pick(told(rows), "total", "items"), open = told(now.open, {offset, most});
     return {introduced: few(brought), resolved: few(solved), open: mine_only ? pick(open, "total", "by_severity", "by_type") : open,
       // What a check could not judge, and whether that is as it was: then the comparison with the open design holds.
       ...(now.gaps.length && {not_checked: more(now.gaps, ROWS)}), ...(!compared && {compared})};
@@ -437,14 +465,17 @@ globalThis.WaffleDraftTools = (() => {
     const p = seen(), doc = documentOf(p, document_id, d => d.kind === "pcb", "The project has no board.");
     if (doc.kind !== "pcb") refuse(called_(doc) + " is not a board.");
     const here = v => v.doc === doc.id, tests = [...about(p, doc, {part, net, region}), ...(rules ? [ofChecks(rules, none => call("drc", {document_id: doc.id, rules: none, limit: 1}))] : [])];
-    const found = weighed(new Set([doc.id]), !!(all_checks || rules));
-    return {document_id: docOf(doc), [tests.length ? "whole_board_passed" : "passed"]: passes(found.now, here, ["fatal", "error", "warning"]), ...judged(found, v => here(v) && tests.every(test => test(v)), {...page, most})};
+    const found = weighed(new Set([doc.id]), !!(all_checks || rules)), later = WaffleRules.onlyInBatch(doc, {project: p});
+    return {document_id: docOf(doc), ...(later.length && {check_design_only: later}),
+      [tests.length ? "whole_board_passed" : "passed"]: passes(found.now, here, ["fatal", "error", "warning"]),
+      ...judged(found, v => here(v) && tests.every(test => test(v)), {...page, most})};
   }
   const CLASSES = {Fatal: "fatal", Error: "error", Warning: "warning", Info: "hint"};
   function runErc({document_id: sheet, classes, checks, ...page}) {
     const boards = new Set(seen().documents.filter(d => d.kind === "pcb").map(d => d.id)), here = v => sheet ? v.doc === sheet : !boards.has(v.doc);
     const known = () => WaffleFindings.checks().map(c => c.id).filter(id => !id.startsWith("layout.")).map(Problems.typeOf);
-    const tests = [here, ...(classes ? [v => classes.some(c => CLASSES[c] === v.severity)] : []), ...(checks ? [ofChecks(checks, none => refuse("run_erc has no check " + none.join(", ") + ". Its checks are " + known().join(", ") + "."))] : [])];
+    const tests = [here, ...(classes ? [v => classes.some(c => CLASSES[c] === v.severity)] : []),
+      ...(checks ? [ofChecks(checks, none => refuse("run_erc has no check " + none.join(", ") + ". Its checks are " + known().join(", ") + "."))] : [])];
     const found = weighed(new Set());
     return {passed: passes(found.now, here, ["fatal", "error"]), ...judged(found, v => tests.every(test => test(v)), page)};
   }
@@ -460,7 +491,8 @@ globalThis.WaffleDraftTools = (() => {
       doc = hit.doc; marked.push(hit.part.id);
       around(A.itemPoints(hit.part, defs.get(hit.part.def), doc.kind), doc.kind === "pcb" ? 2 : 5);
     } else if (a.net != null) {
-      const same = net => up(net) === up(a.net), found = [A.boardSelection(p, {}).board, ...p.documents].filter(d => d && (a.document_id == null || d.id === a.document_id)).map(d => netOn(d, same, defs)).find(f => f.pins.length || f.items.length);
+      const same = net => up(net) === up(a.net), found = [A.boardSelection(p, {}).board, ...p.documents].filter(d => d && (a.document_id == null || d.id === a.document_id))
+        .map(d => netOn(d, same, defs)).find(f => f.pins.length || f.items.length);
       if (!found) refuse("No net " + a.net + " is " + (a.document_id != null ? "on " + documentOf(p, a.document_id).name : "in the project") + ".");
       doc = found.doc;
       const {items, pins} = found;
@@ -473,14 +505,17 @@ globalThis.WaffleDraftTools = (() => {
       marked.push(...hits.map(i => i.id));
     }
     const {body, ...head} = call("render", {document_id: doc.id, format: "png", encoded: true, width: a.width || 1200, highlight: marked, ...(region && {region}), ...pick(a, "side", "hidden_layers", "airwires")});
-    return {document_id: docOf(doc), ...pick(head, "kind", "width", "height", "region"), ...(a.side === "Bottom" && {note: "Seen from below, so left and right are exchanged. region is in the coordinates of the board."}), _mcpImage: {mimeType: "image/png", data: body}};
+    return {document_id: docOf(doc), ...pick(head, "kind", "width", "height", "region"),
+      ...(a.side === "Bottom" && {note: "Seen from below, so left and right are exchanged. region is in the coordinates of the board."}), _mcpImage: {mimeType: "image/png", data: body}};
   }
   /** The copper and the insulation of a board from the top, in mm: [{layer, thickness}, {material, thickness, er}]. */
-  const stackOf = (doc, defs) => WaffleStackup.get(doc, defs).layers.filter(l => l.thickness > 0).map(l => ({...(l.key ? {layer: l.key} : {material: l.material || l.type}), thickness: round(l.thickness), ...(l.er && !l.key && {er: l.er})}));
+  const stackOf = (doc, defs) => WaffleStackup.get(doc, defs).layers.filter(l => l.thickness > 0)
+    .map(l => ({...(l.key ? {layer: l.key} : {material: l.material || l.type}), thickness: round(l.thickness), ...(l.er && !l.key && {er: l.er})}));
   /** What the variants fit otherwise than the base design, which the sheets and the board show: Map(name, [{key, part, not_fitted | value, number, description}]). */
   function otherwise(p) {
     const told = ({value, params}) => ({value, number: numbersOf({parameters: params}), description: Object.entries(params).find(([k]) => /^description$/i.test(k))?.[1]});
-    return new Map((p.variants || []).map(v => [v.name, WaffleVariants.compare(p, null, v.id).map(({key, ref, b}) => ({key, part: ref, ...(b.fitted ? Object.fromEntries(Object.entries(told(b)).filter(([, x]) => x)) : {not_fitted: true})}))]));
+    return new Map((p.variants || []).map(v => [v.name, WaffleVariants.compare(p, null, v.id)
+      .map(({key, ref, b}) => ({key, part: ref, ...(b.fitted ? Object.fromEntries(Object.entries(told(b)).filter(([, x]) => x)) : {not_fitted: true})}))]));
   }
   /** The supply pins of the ICs with the nearest capacitor to ground, and the capacitors with their nearest supply pin, the farthest first. */
   function decoupling({component, document_id, limit = ROWS}) {
@@ -490,25 +525,34 @@ globalThis.WaffleDraftTools = (() => {
     const list = rows => { const mine = rows.filter(r => !only || r.part.id === only.id); return {total: mine.length, too_far: mine.filter(r => !(r.d <= far)).length, items: mine.slice(0, limit)}; };
     const of = (rows, row) => { const out = list(rows); return {...out, items: out.items.map(row)}; };
     if (only && ![...pins, ...caps].some(r => r.part.id === only.id)) refuse(only.ref + " is not between a supply net and ground, nor an IC with a supply pin. Supply nets: " + (supplies.join(", ") || "none") + ".");
-    return {document_id: docOf(doc), advised_mm: far, supply_nets: supplies, capacitors: of(caps, r => ({part: r.part.ref, value: r.part.value, net: r.net, side: side(r.part), ...(r.to ? {nearest: r.to.ref + "-" + r.pin.number, distance: round(r.d)} : {nearest: null})})),
+    return {document_id: docOf(doc), advised_mm: far, supply_nets: supplies,
+      capacitors: of(caps, r => ({part: r.part.ref, value: r.part.value, net: r.net, side: side(r.part),
+      ...(r.to ? {nearest: r.to.ref + "-" + r.pin.number, distance: round(r.d)} : {nearest: null})})),
       supply_pins: of(pins, r => ({part: r.part.ref, pin: String(r.pin.number), net: r.net, at: point(r.pin.at), side: side(r.part), ...(r.cap ? {nearest: r.cap.ref, distance: round(r.d)} : {nearest: null})}))};
   }
   function getContext() {
     const p = seen(), defs = defsOf(p), other = otherwise(p);
-    return {project: p.name, released: WaffleRevisionRecord.locked(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, parts: d.items.filter(i => i.kind === "part").length, objects: d.items.length, ...(d.kind === "pcb" && {stack: stackOf(d, defs)})})),
-      ...(other.size && {variants: [...other].map(([name, rows]) => ({name, changes: more([...Map.groupBy(rows, ({key, part, ...r}) => JSON.stringify(r)).values()].map(([{key, part, ...r}, ...same]) => ({parts: [part, ...same.map(x => x.part)].join(", "), ...r})), SHOWN)})),
+    return {project: p.name, released: WaffleRevisionRecord.locked(p),
+      documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, parts: d.items.filter(i => i.kind === "part").length, objects: d.items.length,
+      ...(d.kind === "pcb" && {stack: stackOf(d, defs)})})),
+      ...(other.size && {variants: [...other].map(([name, rows]) => ({name,
+        changes: more([...Map.groupBy(rows, ({key, part, ...r}) => JSON.stringify(r)).values()]
+        .map(([{key, part, ...r}, ...same]) => ({parts: [part, ...same.map(x => x.part)].join(", "), ...r})), SHOWN)})),
         variants_note: "The sheets, the board and the tools are of the base design. inspect_part also tells what a variant fits, and stress_check takes a variant."}), steps: list.map(brief)};
   }
   // What the steps change of the open design, without making the draft: it also tells of steps that no longer fit.
   function compare(steps, base) {
     const ops = steps.flatMap(s => s.ops), docs = new Map(base.documents.map(d => [d.id, new Map(d.items.map(i => [i.id, i]))])), rows = new Map(), names = new Map(base.documents.map(d => [d.id, docOf(d)]));
     for (const o of ops) if (o.target === "item") {
-      const id = o.op === "add" ? o.value.id : o.id, item = o.value || docs.get(o.document)?.get(id) || o.before, row = rows.get(id) || rows.set(id, {id, document_id: names.get(o.document) ?? o.document, kind: item?.kind, change: o.op === "set" ? "changed" : o.op === "add" ? "added" : "removed", name: item?.kind ? nameOf(item) : id}).get(id);
+      const id = o.op === "add" ? o.value.id : o.id, item = o.value || docs.get(o.document)?.get(id) || o.before, change = {set: "changed", add: "added", remove: "removed"}[o.op];
+      const row = rows.get(id) || rows.set(id, {id, document_id: names.get(o.document) ?? o.document, kind: item?.kind, change, name: item?.kind ? nameOf(item) : id}).get(id);
       if (o.op === "set") (row.fields ||= []).push({field: o.path.join("."), before: o.before ?? null, after: o.after ?? null});
       else if (o.op === "remove") { if (row.change === "added") rows.delete(id); else Object.assign(row, {change: "removed", fields: undefined}); }
     }
     const {documents, ...summary} = P.summarize(ops);
-    return {steps: steps.map(s => ({...brief(s), needs: s.needs})), summary: {...summary, documents: Object.fromEntries(Object.entries(documents).map(([id, x]) => [names.get(id) ?? id, x]))}, objects: page([...rows.values()].sort((a, b) => (b.kind === "part") - (a.kind === "part")), {limit: 200})};   // parts first: a list can be cut
+    return {steps: steps.map(s => ({...brief(s), needs: s.needs})),
+      summary: {...summary, documents: Object.fromEntries(Object.entries(documents).map(([id, x]) => [names.get(id) ?? id, x]))},
+      objects: page([...rows.values()].sort((a, b) => (b.kind === "part") - (a.kind === "part")), {limit: 200})};   // parts first: a list can be cut
   }
   const READS = {get_context: getContext, find_objects: findObjects, inspect_part: inspectPart, inspect_net: inspectNet, decoupling, run_drc: runDrc, run_erc: runErc, show_picture: showPicture};
 
@@ -618,7 +662,11 @@ globalThis.WaffleDraftTools = (() => {
       const turned = new Set(rows.filter(row => row.layer || row.ref || row.show_ref).map(row => row.component_id));
       for (const d of p.documents) if (d.kind === "pcb") notes.push(...tidy(d.id, d.items.filter(i => turned.has(i.id)).map(i => i.id)));
       notes.push(...(warnings || []));
-      for (const [id, was] of orders) if (was && were.get(id).value !== rows.findLast(row => row.component_id === id && row.value != null).value && partNumbers(seen(), id) === was) { stale.set(seen().documents.flatMap(d => d.items).find(i => i.id === id).ref, was); ordered[id] = was; }
+      for (const [id, was] of orders) {
+        if (!was || were.get(id).value === rows.findLast(row => row.component_id === id && row.value != null).value || partNumbers(seen(), id) !== was) continue;
+        stale.set(seen().documents.flatMap(d => d.items).find(i => i.id === id).ref, was);
+        ordered[id] = was;
+      }
       if (stale.size) notes.push([...stale].map(([ref, number]) => ref + " is still ordered as " + number).join(", ") + ". Set the part number for the new value in its parameters, or tell the user.");
     }
     if (others.length) edit(q => {
@@ -630,7 +678,8 @@ globalThis.WaffleDraftTools = (() => {
       }
     });
     // One value for all of them is in the title.
-    const [{component_id: _, designator: __, object_id: ___, ...first}] = changes, [[field, value] = [], ...rest] = Object.entries(first), same = ["value", "width"].includes(field) && !rest.length && changes.every(row => row[field] === value);
+    const [{component_id: _, designator: __, object_id: ___, ...first}] = changes, [[field, value] = [], ...rest] = Object.entries(first), same = ["value", "width"].includes(field)
+      && !rest.length && changes.every(row => row[field] === value);
     if (alike.length && alike.length === changes.length && new Set(alike).size === 1) return {parts: names, ids, notes, value: alike[0]};
     return {parts: names, objects: objects.map(titled), ids, notes, ...(stale.size && {ordered}), ...(same && {value: field === "width" ? value + " mm" : value})};
   }
@@ -710,7 +759,8 @@ globalThis.WaffleDraftTools = (() => {
     finish(id, had, true);
     const now = seen().documents.find(d => d.id === id).items.filter(i => !had.has(i.id)), tracks = now.filter(i => i.kind === "track"), layers = [...new Set(tracks.map(i => i.layer))];
     const open = q => WaffleConnectivity.inspect(q.documents.find(d => d.id === id), defsOf(q), undefined, {project: q}).airwires.filter(w => w.net === made.net).length;
-    return {nets: [made.net], ids, notes: [count(tracks.length, "track") + (layers.length ? " on " + layers.join(" and ") : "") + " and " + count(now.filter(i => i.kind === "via").length, "via") + ", " + round(tracks.reduce((l, i) => l + A.pathLength(i), 0)) + " mm.",
+    return {nets: [made.net], ids, notes: [count(tracks.length, "track") + (layers.length ? " on " + layers.join(" and ") : "") + " and "
+      + count(now.filter(i => i.kind === "via").length, "via") + ", " + round(tracks.reduce((l, i) => l + A.pathLength(i), 0)) + " mm.",
       ...notes, ...(open(seen()) >= open(p) ? ["This closes no open connection of " + made.net + ": its ends were connected already, or it stops short of a pad."] : [])]};
   }
   function autorouteNets(a) {
@@ -720,7 +770,8 @@ globalThis.WaffleDraftTools = (() => {
     if (narrow.length) {
       const again = route({nets: narrow});
       routed += again.routed;
-      if (again.routed) notes.push(count(again.routed, "connection") + " of " + narrow.slice(0, EACH).join(", ") + (narrow.length > EACH ? " and others" : "") + " had no room for the net's usual width and got the width that the rules prefer.");
+      if (again.routed) notes.push(count(again.routed, "connection") + " of " + narrow.slice(0, EACH).join(", ") + (narrow.length > EACH ? " and others" : "")
+        + " had no room for the net's usual width and got the width that the rules prefer.");
       r = {...again, failures: [...r.failures.filter(f => !widths[f.net]), ...again.failures], tracks: r.tracks + again.tracks, vias: r.vias + again.vias, modified: r.modified + again.modified};
     }
     const lost = r.failures.map(f => f.net + ", " + f.from + " to " + f.to + ": " + f.reason + ".");
@@ -744,7 +795,10 @@ globalThis.WaffleDraftTools = (() => {
   }
   /** The nets that these pins were on, and the one they are on now. */
   function inspectNames(p, {pins}, net) {
-    const defs = defsOf(p), was = pins.flatMap(x => p.documents.filter(d => d.kind === "schematic").flatMap(d => { const graph = A.connectivity(d, defs); return called(d, x.designator).flatMap(part => pinsOf(d, part, defs, graph).filter(pin => up(pin.number) === up(x.pin) || up(pin.name) === up(x.pin)).map(pin => pin.net)); }));
+    const defs = defsOf(p), was = pins.flatMap(x => p.documents.filter(d => d.kind === "schematic").flatMap(d => {
+      const graph = A.connectivity(d, defs), asked = pin => up(pin.number) === up(x.pin) || up(pin.name) === up(x.pin);
+      return called(d, x.designator).flatMap(part => pinsOf(d, part, defs, graph).filter(asked).map(pin => pin.net));
+    }));
     return [...new Set([net, ...was.filter(Boolean)])];
   }
   // A mark that a pin is left open on purpose (No ERC).
@@ -861,7 +915,8 @@ globalThis.WaffleDraftTools = (() => {
   function problems(ops, documents) {
     if (seen().documents.some(d => d.items.length > CHECKED && (documents.has(d.id) || d.kind === "schematic"))) return null;
     const boards = boardsOf(ops), {introduced, resolved, open, compared} = judged(weighed(boards), () => true, {limit: 3});
-    if ([...boards].some(id => refilled.has(id) && !list.some(s => s.ops.some(o => o.document === id)))) followed.push("The pours that came with the imported board are filled again, as with every first change of it. What that alone brings or clears is not counted as introduced or resolved.");
+    if ([...boards].some(id => refilled.has(id) && !list.some(s => s.ops.some(o => o.document === id))))
+      followed.push("The pours that came with the imported board are filled again, as with every first change of it. What that alone brings or clears is not counted as introduced or resolved.");
     if (compared === false) followed.push("Not everything could be checked. " + (boards.size ? "run_drc" : "run_erc") + " says what.");
     return {introduced: introduced.total, resolved: resolved.total, open: open.total, ...(introduced.total && {new: introduced.items.map(wrong)})};
   }
@@ -880,7 +935,8 @@ globalThis.WaffleDraftTools = (() => {
       try { A.validate(now, {normalize: false}); }   // a step that would not fit is no step
       catch (error) { if (plain(error)) error.message = "The design would not be valid after this. " + error.message; throw error; }
       if (total > MAX_OPS) refuse("A draft holds at most " + MAX_OPS + " changes, and this would make " + total + ". Hand over what is ready first, or change less at once.");
-      const step = {id: "s" + (serial + 1), title: WaffleDraftTitles.title(tool, {...pick(did, "action", "parts", "nets", "objects", "value"), count: did.ids.length || ops.length}), tool, needs: needs(tool, ops, did.ids, list, now), ops, ...pick(did, "ordered")};
+      const step = {id: "s" + (serial + 1), title: WaffleDraftTitles.title(tool, {...pick(did, "action", "parts", "nets", "objects", "value"), count: did.ids.length || ops.length}), tool,
+        needs: needs(tool, ops, did.ids, list, now), ops, ...pick(did, "ordered")};
       const added = ops.filter(o => o.op === "add" && o.target === "item").map(o => facts(now.documents.find(d => d.id === o.document), o.value));
       const said = brief(step), found = problems(ops, new Set(P.footprint({version: 2, ops}).documents)), notes = [...(did.notes || []), ...new Set(followed)].filter(Boolean).map(text).slice(0, 20);
       if (!found) notes.push("The document is large. Check it with run_drc or run_erc.");
@@ -908,7 +964,7 @@ globalThis.WaffleDraftTools = (() => {
     if (large.length) return {notes: ["Its problems were not looked for here, since " + large.map(called_).join(" and ") + (large.length > 1 ? " are" : " is") + " large. Check it with run_drc or run_erc."]};
     held = null;
     try {
-      const found = changed(base, ops), {introduced, resolved} = judged(found, () => true, {limit: SHOWN});
+      const found = changed(base, ops), {introduced, resolved} = judged(found, () => true, {limit: SHOWN, fit: Infinity});
       return {problems: {introduced, resolved: {...resolved, items: resolved.items.slice(0, ROWS)}, ...(!complete(found) && {complete: false})}};
     } catch (error) {
       if (error.shapes || !plain(error)) throw error;

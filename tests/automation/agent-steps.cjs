@@ -6,6 +6,9 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
   "eco", "sch-author", "undo-store", "proposal", "commit", "headless-keeper", "ai", "i18n-core", "generic-parts", "change-titles", "agent-steps"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+// The page side of the draft, whose worker is not asked for anything here.
+Object.assign(globalThis, {WaffleJobs: {work() {}, kind() {}}, WaffleDesignCopy: {}, WaffleAgentTools: {}});
+require(require("../support/app-source-paths.cjs").appFile("agent-draft.js"));
 const A = Waffle, P = WaffleProposal, S = WaffleAgentSteps, U = WaffleUndoStore, W = WaffleSchAuthor;
 const base = WaffleParts.example(), of = (p, kind) => p.documents.find(d => d.kind === kind);
 let seed = Number(process.argv[2]) || 1;
@@ -82,8 +85,8 @@ for (let round = 0; round < 60; round++) {
     try { assert.equal(WaffleAI.apply(ctxOf(live), proposal, on.size === proposal.ops.length ? undefined : [...on]), on.size); } catch (e) { e.message = told() + ": " + e.message; throw e; }
     assert.deepEqual(JSON.parse(JSON.stringify(live)), restricted(base, steps, draft, new Set([...on].map(i => tickOf(proposal.ops[i], steps)))), told());
     // The draft of the next question, which goes on from these ticks, is the same design.
-    const next = A.clone(base);
-    for (const {ops} of S.goOn({from: {enabledOps: on, result: {proposal, draft: steps}}}).steps) P.apply(next, P.guarded(next, "test", S.placed(ops, next)));
+    globalThis.WaffleNavHost = {project: () => base};
+    const next = WaffleAgentDraft.open(S.goOn({from: {enabledOps: on, proposal: "pending", result: {proposal, draft: steps}}})).project();
     assert.deepEqual(sorted(next), sorted(live), told());
     U.checkpoint(history, future, mark); WaffleJournal.record(live);
     assert.equal(history.length, 1);
@@ -125,6 +128,10 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   S.tick(proposal, old.enabledOps, 1, false); S.replace(later, {proposal: later.result.proposal});
   assert.deepEqual([old.proposal, S.rows(later.result.proposal).filter(r => !S.isOn(r, later.enabledOps)).map(r => r.title)], ["replaced", [rows[1].title]]);
   assert.equal(S.goOn({from: {...turn, proposal: "applied"}}).waits(), false);
+  // Write mode applies what is made in it, and nothing that still waited for the user before: that stays theirs until it is taken back.
+  const [first, second] = [{waits: true}, {}].map(more => { const made = {from: {...waiting(), ...more}, result: {draft: steps}}; S.goOn(made); return made; });
+  assert.deepEqual([S.undecided(first), S.undecided(second), S.undecided({...second, result: {draft: [{...steps[0], id: "s9"}]}})], [false, true, false]);
+  assert.equal(S.offered({...second, waits: true}).size, second.offered.size, "a later question in Write mode makes it no more accepted");
   S.tick(proposal, on, 3, true); delete turn.result.draft;
   // An edit of the user elsewhere leaves the suggestion as it is, also where it takes away the neighbour that a new object stood
   // behind: that one goes to the end, and to its own place again after Undo.
@@ -190,6 +197,29 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
     S.tick(proposal, on, n, yes); assert.equal(rows.map(r => Number(S.isOn(r, on))).join(""), ticks);
     if (on.size) P.apply(p, S.picked({result: {proposal}, enabledOps: on}, live).proposal, {select: [...on]});
     assert.equal(open(p), open(live), "in step with " + ticks);
+  }
+}
+// ---- The row of a part names every kind of change that it makes, and another library part is one choice with its value ----
+{
+  const live = A.clone(base), docs = p => p.documents.map(d => ({d, part: ref => d.items.find(i => i.ref === ref)})), std = live.library.find(d => d.id === "std-c");
+  live.library.push({...A.clone(std), id: "cap-22n", name: "C 22n", parameters: {MPN: "CL10B223KB8"}}, {...A.clone(std), id: "std-c-m", mirrorOf: "std-c"});
+  const rowsOf = change => { const next = A.clone(live); change(next, docs(next)); return S.rows(S.suggestion({steps: [{id: "s", tool: "set_values", title: "Change it", needs: [], ops: P.diff(live, next)}]}, live, {}, "mm")).map(r => r.title.replace(/\u00a0/g, " ")); };
+  const both = change => (p, on) => { for (const {d, part} of on) change(part, d); };
+  for (const [change, rows] of [
+    [both(part => Object.assign(part("C1"), {value: "22 nF", def: "cap-22n"})), ["C1 10 nF to 22 nF, part number CL10B223KB8"]],
+    [both((part, d) => { Object.assign(part("C1"), {value: "22 nF", def: "cap-22n"}); if (d.kind === "pcb") part("C1").x += 1; }), ["C1 10 nF to 22 nF, part number CL10B223KB8, moved 1 mm"]],
+    [both(part => { for (const ref of ["C1", "R1"]) part(ref).def = "cap-22n"; }), ["R1 to CL10B223KB8", "C1 to CL10B223KB8"]],
+    [both(part => Object.assign(part("C1"), {value: "15 nF", dnp: true})), ["C1 10 nF to 15 nF, not fitted"]],
+    [both((part, d) => { part("C1").x += d.kind === "pcb" ? 1 : 20; }), ["Move C1 1 mm, moved on its sheet"]],
+    [both((part, d) => { part("R1").ref = "R9"; if (d.kind === "pcb") part("R9").x += 1; }), ["Move R1 1 mm, now R9"]],
+    [both(part => { part("C1").parameters = {Tolerance: "5%"}; }), ["C1 Tolerance to 5%"]],
+    [both(part => { part("C1").parameters = {MPN: "ABC-1"}; }), ["C1 part number ABC-1"]],
+    [both((part, d) => { part("R1").value = d.kind === "pcb" ? "1 kΩ" : "47 kΩ"; }), [/^R1 .* to (1 kΩ and 47 kΩ|47 kΩ and 1 kΩ)$/]],
+    [both((part, d) => { if (d.kind === "pcb") Object.assign(part("C1"), {def: "std-c-m", layer: "Bottom"}); }), ["Move C1 to the bottom"]]
+  ]) {
+    const told = rowsOf(change);
+    assert.equal(told.length, rows.length, told.join(" | "));
+    rows.forEach((row, i) => row instanceof RegExp ? assert.match(told[i], row) : assert.equal(told[i], row));
   }
 }
 console.log("agent-steps ok: " + subsets + " sets, " + partly + " partial");

@@ -982,7 +982,7 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await row("Reroute FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 track removed");
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
-    assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), C1 and U1 \(\d+\) and \d+ more\./);
+    assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), an open connection between C1 and U1 \(\d+\) and \d+ more\./);
     await problems.getByRole("button", {name:"C1 and U1"}).click();
     await page.waitForFunction(() => WaffleNavHost.selection().length === 2);
     await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.act("fit"); });
@@ -995,7 +995,7 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await page.evaluate(() => { const {proposal, enabledOpIds} = WaffleAgentOverlay.state().preview; return proposal.steps.map(s => Number(s.ops.every(n => enabledOpIds.has(n)))).join(""); }), "0110");
     // R2 changes on the sheet only, so the board is out of step with it: a problem of the app's own list.
     await page.waitForFunction(() => /^1 new problem/.test(document.querySelector(".agent-change-problems").textContent));
-    assert.equal(await words(problems), "1 new problem: R2.");
+    assert.equal(await words(problems), "1 new problem: Out of Sync at R2.");
     await row(/^R2/).locator("input").uncheck();
     await problems.getByText("No new problems.").waitFor();
     await row(/^R2/).locator("input").check();
@@ -1156,6 +1156,25 @@ async function stepsWalk(browser, profile, shots) {
     await last.getByRole("button", {name:"Undo"}).click();
     await last.getByText("Undone.").waitFor();
 
+    // Another library part is one choice with its value and its order number, and the review names it as it is ordered, not by its ID.
+    await suggest(`step("Change C1", (all, next) => { next.library.push({...Waffle.clone(next.library.find(d => d.id === all.find(i => i.ref === "C1").def)), id:"cap-22n", name:"C 22n", parameters:{MPN:"CL10B223KB8"}}); for (const i of all) if (i.ref === "C1") Object.assign(i, {value:"22 nF", def:"cap-22n"}); });`);
+    assert.equal(await words(last.locator(".agent-change-row")), "C1part number CL10B223KB810→22 nF");
+    await last.getByRole("button", {name:"Review…"}).click();
+    const listed = page.locator("dialog[open].intel-review-dialog");
+    assert.match(await words(listed), /Library part.*CL10B223KB8/); assert.doesNotMatch(await words(listed), /cap-22n|std-c/);
+    await listed.getByRole("button", {name:"Cancel"}).click();
+    // Of a change of two boards each has its own preview, and keeps it while the other is asked: a 3D view draws again only for a new one.
+    assert.deepEqual(await page.evaluate(() => {
+      const h = WaffleNavHost, O = WaffleAgentOverlay, one = h.project().documents.find(d => d.kind === "pcb"), two = {...Waffle.clone(one), id:"board-two", items:Waffle.clone(one.items).map(i => ({...i, id:"two-" + i.id}))};
+      h.edit(p => { h.project().documents.push(two); }, "Two boards");
+      const ops = [one, two].map(d => { const c = d.items.find(i => i.ref === "C1"); return {op:"set", target:"item", document:d.id, id:c.id, path:["x"], before:c.x, after:c.x + 3}; });
+      O.setProposalPreview({format:"atrium-ai", version:2, ops}, null);
+      const first = O.drafted(one), second = O.drafted(two), kept = O.drafted(one) === first && O.drafted(two) === second;
+      O.clearProposalPreview(); const gone = O.drafted(one);
+      h.act("undo");
+      return [!!first && !!second && first !== second, kept, gone];
+    }), [true, true, null]);
+
     // A large suggestion on a large board: a row that is pointed at or ticked answers at once.
     await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG" + Math.floor(i % 200 / 10), layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));
       h.edit(() => { doc.items.push(...items); }, "Add", [{doc, items:items.map(i => i.id), fields:[]}]); });
@@ -1167,6 +1186,8 @@ async function stepsWalk(browser, profile, shots) {
     });
     console.log("  a row of " + cost.ops + " operations on 50,000 tracks: " + ["enter", "leave", "tick"].map(k => k + " " + cost[k].toFixed(1) + " ms").join(", "));
     assert.ok(cost.ops === 5000 && cost.enter < 50 && cost.leave < 50 && cost.tick < 150, JSON.stringify(cost));
+    const lie = await last.locator(".agent-change-row").evaluateAll(rows => rows.map(row => row.getBoundingClientRect()).map(({top, bottom}) => [top, bottom]));
+    assert.ok(lie.length === 20 && lie.every(([top], n) => !n || top >= lie[n - 1][1]), "no row lies over another: " + JSON.stringify(lie));
     // A long thread says from where on the agent gets the answers too.
     await page.evaluate(() => { WaffleAskUI.turns.push(...Array.from({length:50}, (_, i) => ({prompt:"Question " + i, kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", context:"Sensor board", reads:[], artifacts:[],
       result:{status:"answered", text:"The long answer. ".repeat(200), citations:[]}}))); return WaffleAskUI.refresh(); });

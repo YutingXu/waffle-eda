@@ -52,7 +52,7 @@
 .agent-change-count,.agent-change-doc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
 .agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
-.agent-change-list {display:grid;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
+.agent-change-list {display:grid;grid-auto-rows:max-content;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
 /* The preview is drawn on the flat board: over the 3D view its bar says so, and what that view says stands above it. */
 .agent-preview-3d {display:none}
 :has(> .v3d) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}

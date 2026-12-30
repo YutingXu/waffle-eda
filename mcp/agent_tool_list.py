@@ -141,10 +141,11 @@ UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "ref
 POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
 DRAFT_ABOUT = {
     "find_objects": ABOUT["find_objects"] + " A part is on no net itself, its pads are: pad in net GND. = matches a text with its capitals, like ignores them. "
-        "A track comes with its ends and corners, a pad with its net, place and size; fields also takes parameters and mpn. total counts all matches; ask for fields or the next page only when you need them.",
+        "A track comes with its ends and corners, a pad with its net, place and size; fields also takes parameters and mpn. total counts all matches, and a long answer is cut: cursor goes on from there. Ask for fields or the next page only when you need them.",
     "inspect_part": "Read a placed part on the sheet and on the board: its value, parameters, order number, place, library part and footprint, and each pin with its net and the place of its pad.",
-    "run_drc": "Check a board of your draft: its design rules and what else the app lists for a board, such as hints and what is out of date with the schematic. The totals are complete and count as the user's list does. "
+    "run_drc": "Check a board of your draft: its design rules and what else the app lists for a board, such as hints and what is out of date with the schematic. The totals are complete. "
         "introduced and resolved are what your draft brought or solved. open counts all by severity and type, and items lists the first of each type and then more of each, shorts and open connections first, with what was found and what the rule asks for. "
+        "check_design_only names the checks of an imported board that the user's list lacks until they run Check Design: the totals here have them. "
         "passed: no error or warning; hints do not count. rules narrows it to types, rule names or rule IDs, also of rules that an imported board leaves out; part, net and region to what is about them; offset pages on.",
     "run_erc": "Check the schematics of your draft: the electrical rules and what else the app lists for sheets. The totals are complete and count as the user's list does. introduced and resolved are what your draft brought or solved. "
         "open counts all by severity and type and lists the first of each type, then more of each. checks narrows it to types; offset pages on. passed: no error.",

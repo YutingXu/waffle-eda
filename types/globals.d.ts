@@ -182,6 +182,7 @@ interface WaffleModelAPI {
     paramKey(key: unknown): string;
     parameters(item?: {parameters?: unknown} | null, def?: {parameters?: unknown} | null): Record<string, string>;
     fieldOf(params: Record<string, string>): Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", string>;
+    orderNumber(def?: {name?: string, parameters?: unknown} | null, item?: {parameters?: unknown} | null): string;
     FIELD_KEYS: Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", RegExp>;
     fallbackParameters(params: Record<string, string>, fallback?: Record<string, string>): Record<string, string>;
     isDnp(item: object, def?: object): boolean;

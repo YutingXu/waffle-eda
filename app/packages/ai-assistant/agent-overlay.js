@@ -187,6 +187,14 @@ globalThis.WaffleAgentOverlay = (() => {
     previewBarProposal = null; previewBarTitleEl = null; previewBarTextEl = null; previewBarApplyEl = null;
   }
 
+  /** Forgets the preview, with its bar, what was read for it and the layers that it was drawn on. */
+  function dropPreview() {
+    preview = null; previewGuard = null;
+    read.clear();
+    for (const layer of layers.splice(0)) layer.width = 0;
+    removePreviewBar();
+  }
+
   function previewTargetsDoc(doc) {
     return !!(preview?.proposal && doc && preview.proposal.ops?.some(op => op.target === "item" && op.document === doc.id));
   }
@@ -467,13 +475,18 @@ globalThis.WaffleAgentOverlay = (() => {
     g.lineCap = g.lineJoin = "round";
     return g;
   }
-  /** Lays it over the view. edge: {color, by} a line round all that is drawn on it, by so many pixels. */
+  /** Lays it over the view. edge: {color, by} a line round all that is drawn on it, by so many pixels: its outline in that colour, on the second layer, a step out to every side. */
   function lay(ctx, {canvas}, {alpha = 1, edge = null, mode = "source-over"} = {}) {
+    let rim = null;
+    if (edge) {
+      rim = layerFor(ctx, 1);
+      lay(rim, {canvas});
+      rim.setTransform(1, 0, 0, 1, 0, 0); rim.globalCompositeOperation = "source-in"; rim.fillStyle = edge.color; rim.fillRect(0, 0, canvas.width, canvas.height);
+    }
     ctx.save();
     try {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = mode;
-      for (let k = 0; edge && k < 8; k++) { ctx.shadowColor = edge.color; ctx.shadowOffsetX = edge.by * Math.cos(k * Math.PI / 4); ctx.shadowOffsetY = edge.by * Math.sin(k * Math.PI / 4); ctx.drawImage(canvas, 0, 0); }
-      ctx.shadowColor = "transparent";
+      for (let k = 0; rim && k < 8; k++) ctx.drawImage(rim.canvas, edge.by * Math.cos(k * Math.PI / 4), edge.by * Math.sin(k * Math.PI / 4));
       ctx.drawImage(canvas, 0, 0);
     } finally { ctx.restore(); }
   }
@@ -710,16 +723,19 @@ globalThis.WaffleAgentOverlay = (() => {
   }
   /** What the preview makes of a board, for its 3D view (view3d-draft.js), or null. The same object until it or the design changes. */
   const drafted = doc => changesOf(doc)?.drafted || null;
-  let read = null;
+  // One for each board, since the 3D views of two of them ask in turn.
+  const read = new Map();
   function changesOf(doc) {
     const {preview: shown} = state(), proposal = shown?.proposal;
     if (!proposal || !previewTargetsDoc(doc)) return null;
-    const key = [doc.id, host.revision?.(), ...shown.enabledOpIds || ["all"]].join();
-    if (read?.key === key && read.proposal === proposal) return read;
+    const key = [host.revision?.(), ...shown.enabledOpIds || ["all"]].join(), known = read.get(doc.id);
+    if (known?.key === key && known.proposal === proposal) return known;
     const defs = defsWith(host.defs?.() || new Map(), proposal), pairs = pairGhosts(projectProposalGhosts(host.project(), doc, defs, proposal, shown.enabledOpIds).ghosts);
     const stands = pairs.filter(p => p.after && p.same !== "place" && !isPour(p.after.item)).map(p => p.after.item), isPart = p => (p.after || p.before).item.kind === "part";
     const moved = pairs.filter(p => isPart(p) && p.before && p.after && !p.same).map(p => ({from: p.before.item, to: p.after.item})), gone = pairs.filter(p => isPart(p) && !p.after).map(p => p.before.item.id);
-    return read = {key, proposal, pairs, drafted: stands.length || gone.length ? {items: stands, added: pairs.filter(p => isPart(p) && !p.before).map(p => p.after.item), moved, gone, defs} : null};
+    const changes = {key, proposal, pairs, drafted: stands.length || gone.length ? {items: stands, added: pairs.filter(p => isPart(p) && !p.before).map(p => p.after.item), moved, gone, defs} : null};
+    read.set(doc.id, changes);
+    return changes;
   }
   // The mark has the name of its object, and none where it stands for a place or for several.
   function nameOf(mark) {
@@ -824,7 +840,7 @@ globalThis.WaffleAgentOverlay = (() => {
     .reduce((box, {at: [x, y], w = 0, h = 0}) => { const r = Math.min(w, h) / 2; return unionBox(box, [x - r, y - r, x + r, y + r]); }, null);
   const FEW = 4; // so many changes are each told on the canvas, however full it is
   function paintProposal(ctx, doc, defs, px, env, tokens) {
-    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); return; }
+    if (previewGuard && !previewGuard()) { dropPreview(); return; }
     if (!preview?.proposal) return;
     const project = host?.project?.();
     defs = defsWith(defs, preview.proposal);
@@ -898,7 +914,7 @@ globalThis.WaffleAgentOverlay = (() => {
   function hasWork(doc) {
     if (!doc) return false;
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; }
-    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); }
+    if (previewGuard && !previewGuard()) dropPreview();
     if (inDoc(pointed, doc) || inDoc(halo, doc)) return true;
     if (preview?.proposal?.ops?.some(op => op.target === "item" && op.document === doc.id)) return true;
     return false;
@@ -935,8 +951,7 @@ globalThis.WaffleAgentOverlay = (() => {
     offDrop?.(); offDrop = null;
     offLeft?.(); offLeft = null;
     halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null; stay();
-    preview = null; previewGuard = null;
-    removePreviewBar();
+    dropPreview();
     host = null;
   }
 
@@ -1009,24 +1024,22 @@ globalThis.WaffleAgentOverlay = (() => {
   }
 
   function clearProposalPreview() {
-    removePreviewBar();
-    if (!preview) return;
-    preview = null; previewGuard = null;
-    repaint();
+    const shown = !!preview;
+    dropPreview();
+    if (shown) repaint();
   }
 
   function clearAll() {
-    removePreviewBar();
     const dirty = !!(halo || preview || pointed);
     halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null;
     clearTimeout(lookTimer); G.WaffleSplitFollow.visitBack();
-    preview = null; previewGuard = null;
+    dropPreview();
     if (dirty) repaint();
   }
 
   function state() {
     if (haloGuard && !haloGuard()) { halo = null; haloGuard = null; }
-    if (previewGuard && !previewGuard()) { preview = null; previewGuard = null; removePreviewBar(); }
+    if (previewGuard && !previewGuard()) dropPreview();
     return {halo: halo ? {...halo} : null, preview: preview ? {...preview} : null};
   }
 

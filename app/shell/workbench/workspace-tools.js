@@ -140,8 +140,15 @@ globalThis.WaffleIntelUI = (() => {
     const fields = Object.entries(record);
     return fields.length && fields.length < 4 && fields.every(([, v]) => v !== null && typeof v !== "object") ? fields.map(field => field.join(" ")).join(", ") : "Record";
   }
-  /** The before and after values of one operation, a length in the project's unit. */
-  const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
+  /** The before and after values of one operation, a length in the project's unit and a library part by its order number. ops: those that it is one of, which may bring the part along. */
+  function opDiff(op, ops = []) {
+    const say = value => {
+      if (op.path?.[0] !== "def" || value === undefined) return short(value, op.path?.at(-1));
+      const def = host().project().library.find(d => d.id === value) ?? ops.find(o => o.target === "library" && o.op === "add" && o.value.id === value)?.value;
+      return Waffle.partParameters.orderNumber(def) || "Another part";
+    };
+    return K.diff(say(op.before), say(op.after));
+  }
   const isRecord = value => !!value && typeof value === "object" && !Array.isArray(value);
   /** An operation on a record (the parameters of a part) as one for each entry that it changes. */
   function entries(op) {
@@ -151,14 +158,17 @@ globalThis.WaffleIntelUI = (() => {
   }
   function changeRows(rows, all = rows) {
     const where = new Map(new Set(all.map(({op}) => op.document)).size > 1 ? host().project().documents.map(d => [d.id, d.name]) : []);
-    return rows.flatMap(row => entries(row.op).map(op => ({...row, op}))).map(row => {
+    const {isRecord, isBeside} = G.WaffleProposal, ops = all.map(row => row.op), beside = new Set();
+    // The texts beside a part are one row of it: each of their coordinates is no change that anyone reads.
+    const told = rows.filter(({op}) => !isRecord(op) && !(isBeside(op) && beside.size === beside.add(op.document + "\0" + op.id).size));
+    return told.flatMap(row => isBeside(row.op) ? [row] : entries(row.op).map(op => ({...row, op}))).map(row => {
       const op = row.op, whole = op.op !== "set", one = whole ? op.value ?? op.before : null;
       const d = op.target === "item" && describe({documentId:op.document, id:op.id}, one);
       const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : one?.name || String(row.label).split(" · ")[0];
       // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
-      const path = (op.path?.[0] === "parameters" ? op.path.slice(-1) : op.path)?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
+      const path = isBeside(op) ? "texts" : op.path?.[0] === "def" ? "library part" : (op.path?.[0] === "parameters" ? op.path.slice(-1) : op.path)?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
-        opDiff(op);
+        isBeside(op) ? K.badge("Moved") : opDiff(op, ops);
       return K.row({title:object, detail:[d && whole ? "" : field, where.get(op.document)].filter(Boolean).join(" · "), meta:change, role:"listitem"});
     });
   }

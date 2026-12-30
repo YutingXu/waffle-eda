@@ -75,7 +75,10 @@ globalThis.WaffleAgentChange = (() => {
       if (typeof raw?.then !== "function") appliedRev = U.authored(h);
       count = await raw;
     } finally { offRev(); }
-    if (count) Object.assign(turn, {proposal: "applied", problems: null, applied: count, brought: turn.problems?.introduced?.total || 0, appliedRevision: appliedRev ?? U.authored(h)});
+    if (count) {
+      const {introduced, resolved, complete} = turn.problems || {}; // solved: only where all was checked, for the record of the thread
+      Object.assign(turn, {proposal: "applied", problems: null, applied: count, brought: introduced?.total || 0, solved: complete ? resolved || 0 : null, appliedRevision: appliedRev ?? U.authored(h)});
+    }
     return count;
   }
 
@@ -128,12 +131,13 @@ globalThis.WaffleAgentChange = (() => {
     }
 
     /** A new suggestion, first held against the design of now. unasked(): whether it is applied by itself, unless it brings
-     *  problems or cannot be checked. That is asked again once the check has ended: the user may have changed the mode. */
+     *  problems, cannot be checked or holds steps that only the user may apply. That is asked again once the check has ended: the user may have changed the mode. */
     async function arrived(turn, unasked) {
       const moved = refit([turn]); // then what is left is for the user to see first
       if (turn.proposal !== "pending") return;
       if (page.follows() || document.activeElement?.closest('[data-tool-surface="agent"]')) Overlay.goToProposal(true); // one who works on the canvas meanwhile keeps the view
       if (moved || !unasked()) { void check(turn); return; }
+      if (Steps.undecided(turn)) { turn.waits = true; render(); void check(turn); return; }
       turn.applying = true; render(); // what is asked next waits for it
       do await check(turn); while (turn.proposal === "pending" && !turn.problems && unasked()); // again where an edit came between
       turn.applying = false;

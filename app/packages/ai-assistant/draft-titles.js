@@ -27,8 +27,8 @@ globalThis.WaffleDraftTitles = (() => {
     if (names.length && new Set(all).size === all.length && (objects.length < 2 || parts.length)) return listed(names);
     if (parts.length) return t("draft.more", {names: parts.slice(0, NAMES).map(short).join(", "), count: parts.length + objects.length - Math.min(parts.length, NAMES)});
     // Many objects are told by their number, their kind and their nets.
-    const kinds = new Set(objects.map(o => COUNTED[o.kind])), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))];
-    const said = t(kinds.size === 1 && [...kinds][0] || "draft.objects", {count: all.length || count});
+    const kinds = Map.groupBy(objects, o => COUNTED[o.kind]), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))];
+    const said = kinds.size && !kinds.has(undefined) ? [...kinds].map(([kind, of]) => t(kind, {count: of.length})).join(", ") : t("draft.objects", {count: all.length || count});
     return on.length ? t("draft.onNet", {what: said, net: listed(on)}) : said;
   }
   const TITLES = {

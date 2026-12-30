@@ -69,6 +69,8 @@ globalThis.Waffle = (() => {
     for (const src of [item?.parameters, def?.parameters]) if (src && typeof src === "object") for (const k of parameterKeys(src)) { const key = paramKey(k), v = src[k]; if (key && !(key in out) && typeof v !== "object") out[key] = clean(v); }
     return out;
   }
+  /** What a library part is ordered by, or its name where it has no order number. item: a part that has parameters of its own. */
+  const orderNumber = (def, item) => fieldOf(parameters(item, def)).mpn || def?.name || "";
   const fallbackParameters = (params, fb) => { if (fb) for (const k of Object.keys(fb)) if (!(k in params)) params[k] = fb[k]; return params; };
   const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v)), falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
   const dnpKeys = ["DNP", "DNI", "DNF", "DO NOT POPULATE", "DONOTPOPULATE", "DO NOT FIT", "NOT FITTED", "NOTFITTED", "NO POP", "NOPOP", "NO STUFF"];
@@ -128,7 +130,7 @@ globalThis.Waffle = (() => {
     if (links.size || ids.size) for (const item of leftOutByDesignator(proj, excluded, i => i.dnp === false || override?.(i) === false)) (item.link ? links : ids).add(keyOf(item));
     return links.size ? item => excluded(item) || links.has(channelSource(item)) && !direct.get(channelSource(item))?.has(item.link) : excluded;
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, orderNumber, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // ---- Numbers, via sizes, snap, units ----
   const TENS = Array.from({length: 23}, (_, p) => Number("1e" + p));
   function projectNumber(n) {

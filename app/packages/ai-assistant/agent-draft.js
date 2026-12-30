@@ -83,7 +83,7 @@ globalThis.WaffleAgentDraft = (() => {
       const open = G.WaffleNavHost.project(), P = G.WaffleProposal, steps = now();
       if (!steps.length) return open;
       const made = G.Waffle.clone(open);
-      for (const {ops} of steps) P.apply(made, P.guarded(made, WORK, ops));
+      for (const {ops} of steps) P.apply(made, P.guarded(made, WORK, G.WaffleAgentSteps.placed(ops, made)));
       return made;
     }
     const changed = () => now().map(s => s.id).join() !== (waits() ? [...started].join() : "");
