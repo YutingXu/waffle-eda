@@ -20,6 +20,7 @@ require("../../app/kernel/transactions/proposal.js");
 require("../../app/shared/parsers/ndjson-stream.js");
 require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
+require("../../app/shell/navigation/split-follow.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/packages/ai-assistant/agent-artifact.js");
 require("../../app/packages/ai-assistant/agent-store.js");
@@ -123,7 +124,7 @@ require("../support/async-suite.cjs")(async () => {
 
     // An old name is the same tool, and the mark is on the open document though the answer names it.
     assert.equal((await call(session, "inspect_component", {component_id: "U3"})).answer.places.length, 2);
-    assert.deepEqual(events, [{type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"], label: "U3"}]);
+    assert.deepEqual(events, [{type: "canvas_highlight", docId: "doc-pcb-1", itemIds: ["p1"]}]);
     const context = (await call(session, "get_selection")).answer;
     assert.deepEqual([context.open.name, context.selected.items[0].name, context.mode, context.may_change], ["Sensor.wpcb", "U3", "read", false]);
 
@@ -263,7 +264,7 @@ require("../support/async-suite.cjs")(async () => {
       redraw: () => { redraws++; }, addRenderer: () => () => {}, on: () => () => {}
     };
     Overlay.attach(mockHost);
-    Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "Agent · inspecting U3"});
+    Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"]});
     Overlay.setProposalPreview(proposal, null);
     // Invalid scales skip cleanly without unbalancing save/restore
     Overlay.paint(fakeCtx, {scale: 0}, badDoc);
@@ -304,12 +305,12 @@ require("../support/async-suite.cjs")(async () => {
       };
       const fireReplace = next => { projNow = next; epoch++; for (const fn of [...replaceListeners]) fn(); };
       Overlay.attach(switchHost);
-      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "First"});
-      assert.equal(Overlay.state().halo.label, "First");
+      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"]});
+      assert.equal(Overlay.state().halo.itemIds[0], "p1");
       fireReplace(makeProject({id: "pB"}));
       assert.equal(Overlay.state().halo, null, "1st project switch clears halo");
-      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p1"], label: "Second"});
-      assert.equal(Overlay.state().halo.label, "Second");
+      Overlay.setInspectionHalo({docId: "doc-pcb-1", itemIds: ["p2"]});
+      assert.equal(Overlay.state().halo.itemIds[0], "p2");
       fireReplace(makeProject({id: "pC"}));
       assert.equal(Overlay.state().halo, null, "2nd project switch clears re-armed halo (no one-shot leak)");
       Overlay.detach();
@@ -593,7 +594,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!extracted.text.includes("waffle-artifact") && extracted.text.includes("Check U3."));
 
     assert.deepEqual(Artifact.validateProbeTarget({ref: "U3", net: "VIN", bounds: [1, 2, 3, 4], label: "Buck IC"}), {
-      ref: "U3", net: "VIN", label: "Buck IC", bounds: [1, 2, 3, 4]
+      ref: "U3", net: "VIN", bounds: [1, 2, 3, 4]
     });
     assert.equal(Artifact.validateProbeTarget({}), null);
     assert.equal(Artifact.validateProbeTarget({bounds: [NaN, 0, 1, 1]}), null);

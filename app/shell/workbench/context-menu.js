@@ -44,7 +44,7 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
     "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})",
-    "ctx.ask_agent": "Ask Agent about {target}…"
+    "ctx.ask_agent": "Ask agent about {target}…"
   }) || ((k, a) => k + " " + Object.values(a || {}).join(" "));
   const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
@@ -58,7 +58,7 @@ globalThis.WaffleContextMenu = (() => {
   const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}];
   const CROSS_SELECT = ["cross-select", {check:() => !!XP()?.crossSelect?.()}];
   const COMMENT = ["comment-add", {run:addComment}];
-  const ASK_AGENT = ["Ask Agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => t("ctx.ask_agent", {target:ctx.item?.ref || ctx.net || "selection"}), run:askAgent}];
+  const ASK_AGENT = ["Ask agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => t("ctx.ask_agent", {target:ctx.item?.ref || ctx.net || "selection"}), run:askAgent}];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -158,7 +158,7 @@ globalThis.WaffleContextMenu = (() => {
     marker: [
       ["Fix", "drc-fix", {enabled:ctx => fixable(ctx.marker), label:ctx => fixable(ctx.marker) ? "Fix…" : "Fix (no automatic fix)"}],
       ["Explain", "drc-explain"],
-      ["Ask Agent…", "agent-toggle", {borrowed:true, label:() => "Ask Agent about this violation…", run:askAgent}],
+      ["Ask agent…", "agent-toggle", {borrowed:true, label:() => "Ask agent about this violation…", run:askAgent}],
       ["Ignore until next check", "drc-ignore"],
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
@@ -187,7 +187,7 @@ globalThis.WaffleContextMenu = (() => {
         ["view-planning", {kind:"pcb"}], ["view-2d", {kind:"pcb"}], ["view-3d", {kind:"pcb"}],
         ["view-config", {kind:"pcb"}], ["layer-sets", {kind:"pcb", when:hasAction}], SEP,
         ["grid", {check:checked}], ["sch-hop-overs", {kind:"schematic", check:checked}],
-        ["unrouted", {kind:"pcb", check:checked}], ["drc-markers", {kind:"pcb", check:checked}],
+        ["unrouted", {kind:"pcb", check:checked}], ["drc-markers", {kind:"schematic pcb", check:checked}],
         ["timing-vision", {kind:"pcb", check:checked}], ["rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
       SEP,
       ["select-all", {whole:true}], ["query-panel", {whole:true, check:checked, when:hasAction}], ["navigator-panel", {whole:true, check:checked, when:hasAction}],

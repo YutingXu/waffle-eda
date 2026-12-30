@@ -21,9 +21,9 @@
 //   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
 //        opts: {toId, point, highlight, instanceId, hierarchy}; point picks the pin under a click; hierarchy: the
 //        compiled project nets and pins come from (WaffleCrossProbe.resolve), omitted it compiles
-//   WaffleSplitFollow.inView(box, cam, w, h, kind)                    -> true when no camera move is needed
+//   WaffleSplitFollow.inView(box, cam, w, h, kind, least)             -> true when no camera move is needed
 //   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
-//   WaffleSplitFollow.glide(pane, box, {kind, level, force})          -> "moved" | "jumped" | "in-view" | null
+//   WaffleSplitFollow.glide(pane, box, {kind, level, force, near, to}) -> "moved" | "jumped" | "in-view" | null
 globalThis.WaffleSplitFollow = (() => {
   const G = globalThis;
   const X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
@@ -34,6 +34,7 @@ globalThis.WaffleSplitFollow = (() => {
   const MARGIN = .3;           // fraction of the pane left around a fitted target
   const COMFORT = .08;         // a target inside this inset counts as in view
   const MIN_PX = 14;           // ... unless it is drawn smaller than this
+  const NEAR_PX = 40;          // ... or than this, when the user asked to go to it
   const base = l => G.WaffleMultichannel?.baseLink ? G.WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0];
   const partLink = i => base(i?.link || i?.sourceLink || "");
   const upper = s => String(s || "").trim().toUpperCase();
@@ -196,14 +197,14 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- camera (pure)
   function span(cam, w, h) {return [w / cam.scale, h / cam.scale];}
-  function inView(box, cam, w, h, kind = "pcb") {
+  function inView(box, cam, w, h, kind = "pcb", least = MIN_PX) {
     if (!box || !cam || !(cam.scale > 0)) return false;
     const [sw, sh] = span(cam, w, h), ix = sw * COMFORT, iy = sh * COMFORT;
     const l = cam.cx - sw / 2 + ix, r = cam.cx + sw / 2 - ix, t = cam.cy - sh / 2 + iy, b = cam.cy + sh / 2 - iy;
     if (box[0] < l || box[2] > r || box[1] < t || box[3] > b) return false;
     // In view but drawn tiny (zoomed far out on a big board): worth a zoom, unless that is as close as Follow goes.
     const px = Math.max(box[2] - box[0], box[3] - box[1]) * cam.scale;
-    if (px >= MIN_PX) return true;
+    if (px >= least) return true;
     const want = cameraFor(box, w, h, cam, kind);
     return want.scale <= cam.scale * 1.05;
   }
@@ -221,17 +222,17 @@ globalThis.WaffleSplitFollow = (() => {
   const samePane = (a, b) => a.view === b.view && a.docId === b.docId && a.active === b.active;
   const ownsPane = pane => host?.ownsPane?.(pane) ?? panes().some(p => samePane(p, pane));
   function level(o) {return o?.level || M()?.level?.() || "full";}
-  // Ease the pane's camera onto box. The pane is {view, canvas}; repaint(view) asks for a frame.
-  function glide(pane, box, {kind = "pcb", force = false, repaint = null, done = null, level: lv = null} = {}) {
+  // Ease the pane's camera onto box, or to a camera that it had (to). near: the user asked to go there. The pane is {view, canvas}; repaint(view) asks for a frame.
+  function glide(pane, box, {kind = "pcb", to: home = null, force = !!home, near = false, repaint = null, done = null, level: lv = null} = {}) {
     const view = pane?.view;
-    if (!view || !box) return null;
+    if (!view || !box && !home) return null;
     const current = () => !host || pane.docId == null || ownsPane(pane);
     if (!current()) return null;
     const w = pane.canvas?.clientWidth || 800, h = pane.canvas?.clientHeight || 600;
     const from = view.camera();
     cancelGlide(view);
-    if (!force && inView(box, from, w, h, kind)) {done?.("in-view"); return "in-view";}
-    const to = cameraFor(box, w, h, from, kind), L = level({level: lv});
+    if (!force && inView(box, from, w, h, kind, near ? NEAR_PX : MIN_PX)) {done?.("in-view"); return "in-view";}
+    const to = home ?? cameraFor(box, w, h, from, kind), L = level({level: lv});
     const paint = () => {try {if (repaint) repaint(view); else host?.repaintPane?.(pane);} catch (e) {G.console?.error?.(e);}};
     const Mo = M(), camera = G.WaffleCamera;
     camera?.takeCamera?.(view);
@@ -252,6 +253,32 @@ globalThis.WaffleSplitFollow = (() => {
     return "moved";
   }
   function cancelGlide(view) {const f = flights.get(view); if (f) {f.handle.cancel(); flights.delete(view); view.settle?.();}}
+
+  // ---------------------------------------------------------------- a look at something, and back
+  // Each view that was sent off for a moment: {docId, home, at}. home: where the user had it. at: where it was sent, null on
+  // the way. Whoever moves it meanwhile keeps the new place.
+  const visits = new Map();
+  function visiting(view) {
+    const v = visits.get(view), now = view.camera();
+    return v && panes().some(p => p.view === view && p.docId === v.docId) && (v.at ? ["cx", "cy", "scale"].every(k => Math.abs(v.at[k] - now[k]) < 1e-6) : flights.has(view)) ? v : null;
+  }
+  /** Where the user has the view, also while it looks at something. */
+  const placeOf = view => visiting(view)?.home ?? view.camera();
+  /** As glide(), until visitBack(). */
+  function visit(pane, box, options) {
+    const {view} = pane, was = visiting(view), v = {docId: pane.docId, home: was?.home ?? view.camera(), at: null};
+    const how = glide(pane, box, {...options, done: () => {v.at = view.camera();}});
+    if (was || how && how !== "in-view") visits.set(view, v);
+  }
+  function visitBack() {
+    for (const [view, {docId, home}] of visits) {
+      const pane = visiting(view) && panes().find(p => p.view === view && p.docId === docId), back = {docId, home, at: null};
+      visits.set(view, back);
+      if (!pane || !glide(pane, null, {to: home, done: () => visits.delete(view)})) visits.delete(view);
+    }
+  }
+  /** The views stay where they are now. */
+  const stay = () => visits.clear();
 
   // ---------------------------------------------------------------- state
   let host = null, follow = true, timer = 0, pending = null, lastClick = null, down = false, deferred = false, lastKey = "";
@@ -471,7 +498,7 @@ globalThis.WaffleSplitFollow = (() => {
   }
   N()?.ready?.(attach);
 
-  return Object.freeze({counterpartFor, followTarget, inView, cameraFor, glide, cancelGlide, decorate, sync, attach,
+  return Object.freeze({counterpartFor, followTarget, inView, cameraFor, glide, placeOf, visit, visitBack, stay, gliding: view => flights.has(view), cancelGlide, decorate, sync, attach,
     setFollow, follow: () => follow, enabled, counterpart, MIN_SPAN,
     _run: run, _state: () => ({timer, lastKey, deferred, down})});
 })();

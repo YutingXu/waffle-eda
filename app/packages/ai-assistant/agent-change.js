@@ -10,7 +10,7 @@ globalThis.WaffleAgentChange = (() => {
 
   /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads.
    *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, or nothing. */
-  function problemsOf({turns, point}) {
+  function problemsOf({turns}) {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
     let looking = null, soon = 0;
@@ -32,17 +32,7 @@ globalThis.WaffleAgentChange = (() => {
       clearTimeout(soon); looking?.abort();
       if (turn) soon = setTimeout(check, 400, turn);
     }
-    /** The place of a problem on its document, with what is there already selected: the rest is still a suggestion. */
-    async function show({document_id, objects, at}) {
-      const h = host(), current = G.WaffleProjectSession.capture(h, {object: false}), doc = h.project().documents.find(d => d.id === document_id), ids = new Set(objects.map(o => o.id));
-      point(null);
-      if (!doc) return;
-      if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-      if (!current() || h.currentId() !== doc.id) return;
-      h.select(doc.items.filter(i => ids.has(i.id)).map(i => i.id));
-      if (at) { const m = doc.kind === "pcb" ? 3 : 10; h.zoomTo([at[0] - m, at[1] - m, at[0] + m, at[1] + m]); }
-    }
-    return {check, checkSoon, show, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) checkSoon(turn); }};
+    return {check, checkSoon, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) checkSoon(turn); }};
   }
 
   /** What applying a turn's change needs, or null where the design moved on meanwhile. */
@@ -60,9 +50,9 @@ globalThis.WaffleAgentChange = (() => {
   }
 
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
-   *   mine:() => boolean, point:(target:any) => void, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
+   *   mine:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
-    const {turns, render, focusIn} = page, {check, checkSoon, show, draw} = problemsOf(page);
+    const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 
     /** The canvas shows the newest change that waits, while the conversation is open. focused: the operations that stand
      *  out; told: View.describe() of it, where the caller has it. */
@@ -192,7 +182,7 @@ globalThis.WaffleAgentChange = (() => {
 
     // What the drawn change can do.
     const acts = {
-      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, show,
+      apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, go: page.go,
       focus: (turn, ops) => { if (turn.proposal === "pending" && !Overlay.focusProposal(turn.result.proposal, ops)) preview(turn, ops); },
       ticked: (turn, ...about) => { preview(turn, ...about); checkSoon(turn); },
       problems: draw,

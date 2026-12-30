@@ -25,7 +25,7 @@ globalThis.WaffleAgentBridge = (() => {
     {token: "#IsPad", detail: "All pads"},
     {token: "#IsPolygon", detail: "All copper polygon pours"},
     {token: "#InNet('GND')", detail: "Objects belonging to a named net"},
-    {token: "#OnLayer('F.Cu')", detail: "Objects on Top copper layer"},
+    {token: "#OnLayer('F.Cu')", detail: "Objects on the top copper layer"},
     {token: "#Locked", detail: "Locked objects"}
   ]);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -285,15 +285,15 @@ globalThis.WaffleAgentBridge = (() => {
     return answer;
   }
 
-  /** What an answer is about, for the mark on the canvas: {docId, itemIds?, net?, bounds?, label}, on the open document where it can. */
+  /** What an answer is about, for the mark on the canvas: {docId, itemIds?, net?, bounds?}, on the open document where it can. */
   function subject(name, input, a, {documents}, open) {
     const idOf = key => G.Waffle.findDocument({documents}, key)?.id;   // an answer names a document
     const near = rows => rows?.find(r => idOf(r.document_id) === open) ?? rows?.[0], on = (row, more) => row && {docId: idOf(row.document_id), ...more(row)};
-    if (name === "inspect_part") return on(near(a.places), place => ({itemIds: [place.id], label: place.name}));
-    if (name === "inspect_net" || name === "show_picture" && input.net) return on(near(a.places) ?? a, () => ({net: a.net ?? input.net, label: a.net ?? input.net}));
-    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).map(r => r.id), label: input.query.slice(0, 60)}));
+    if (name === "inspect_part") return on(near(a.places), place => ({itemIds: [place.id]}));
+    if (name === "inspect_net" || name === "show_picture" && input.net) return on(near(a.places) ?? a, () => ({net: a.net ?? input.net}));
+    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).map(r => r.id)}));
     const found = name === "run_drc" && (a.introduced.items.find(v => v.at) || a.open.items.find(v => v.at));
-    return found ? on(a, () => ({bounds: [found.at[0] - 1, found.at[1] - 1, found.at[0] + 1, found.at[1] + 1], label: found.title})) : null;
+    return found ? on(a, () => ({bounds: [found.at[0] - 1, found.at[1] - 1, found.at[0] + 1, found.at[1] + 1]})) : null;
   }
 
   async function runTool(rt, asked, input, hear) {

@@ -34,7 +34,7 @@
 .agent-pick {flex:0 1 auto;min-inline-size:0;max-inline-size:11rem}
 .agent-trust {flex:none}
 .agent-pick-name > .ui-dot {display:inline-block;margin-inline-end:var(--s-6);vertical-align:1px}
-.agent-mention-popup {z-index:var(--z-popover);box-sizing:border-box;max-block-size:calc(11 * var(--chrome-row-height) + 2 * var(--s-4));overflow:auto}
+.agent-mention-popup {position:fixed;z-index:var(--z-popover);box-sizing:border-box;max-block-size:calc(11 * var(--chrome-row-height) + 2 * var(--s-4));overflow:auto}
 .agent-mention-popup > .ui-select-option {display:grid;inline-size:100%;grid-template-columns:var(--s-16) auto minmax(0,1fr);align-items:center;gap:var(--s-8);text-align:start}
 .agent-mention-popup > [data-sentence] {grid-template-columns:var(--s-16) minmax(0,1fr) auto}
 .agent-mention-popup .ui-row-title {min-inline-size:var(--s-24)}

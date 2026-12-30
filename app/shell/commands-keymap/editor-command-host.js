@@ -9,7 +9,7 @@
   const unsupported = message => {throw Object.assign(Error(message), {code:"unsupported_command"});};
   const writeGrant = Symbol("first-party editor command");
 
-  // The Ask AI, Query, Macros and Links surfaces (butter-intel-ui.js) load only with their flags.
+  // The Agent, Query, Macros and Links surfaces (butter-intel-ui.js) load only with their flags.
   const intel = new Set(["ai", "query", "macros", "links"]);
   function intelSurfaces(feature) {
     if (!intel.has(feature) || !enabled(feature) && !G.WaffleIntelUI) return;

@@ -232,14 +232,14 @@ globalThis.WafflePaneHost = (() => {
       if (panes[1] !== p) return;   // (A drag it put back found the document gone, and closed the split.)
       const first = panes[0], docViews = hooks.documentViews();
       if (activePane === p) {
-        if (first.state) docViews.set(first.docId, {view: first.view.camera(), ...first.state});
-        const cam = hooks.view().camera();
+        if (first.state) docViews.set(first.docId, {view: hooks.placeOf(first.view), ...first.state});
+        const cam = hooks.placeOf(hooks.view());
         hooks.resetTools();
         activePane = first;
         first.docId = hooks.currentId();
         hooks.adoptPrimaryAfterSplitClose(first, cam);
       } else if (hooks.docById(p.docId)) {
-        docViews.set(p.docId, {view: p.view.camera(), ...p.state});
+        docViews.set(p.docId, {view: hooks.placeOf(p.view), ...p.state});
       }
       adoptFloats(first.stage);
       paneObserver.unobserve?.(p.canvas);
@@ -321,7 +321,7 @@ globalThis.WafflePaneHost = (() => {
       if (p.docId !== id) {
         G.WaffleCamera?.stopWheel?.(p.view);
         const docViews = hooks.documentViews();
-        if (p.state && hooks.docById(p.docId)) docViews.set(p.docId, {view: p.view.camera(), ...p.state});
+        if (p.state && hooks.docById(p.docId)) docViews.set(p.docId, {view: hooks.placeOf(p.view), ...p.state});
         const saved = docViews.get(id); p.docId = id; p.sig = "";
         p.state = clonePaneState(saved);
         if (saved) p.view.restoreCamera(saved.view); else { p.view.fit(hooks.docById(id), hooks.defs()); p.state.refScale = p.view.scale() || 1; }

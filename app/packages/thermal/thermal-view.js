@@ -99,7 +99,7 @@ globalThis.WaffleThermalView = (() => {
           {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
         const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in messages");
-        const askAgent = button("Ask Agent", () => {
+        const askAgent = button("Ask agent", () => {
           const cur = owner.isCurrent, mod = globalThis.WaffleLazy.forAction("agent-toggle")?.[0];
           if (!mod) return;
           globalThis.WaffleLazy.need(mod).then(UI => {
@@ -109,7 +109,7 @@ globalThis.WaffleThermalView = (() => {
             const prompt = "Review the " + (view.tab === "current" ? "IPC-2152 current capacity" : "thermal temperature rise") + " analysis" + note + " and suggest cooling or copper improvements.";
             void UI.open({prompt});
           }, err => H.info?.(err.message));
-        }, "ui-button", "Open Agent workbench with this thermal summary");
+        }, "ui-button", "Ask the agent about this thermal summary");
         askAgent.dataset.variant = "quiet";
         const status = WaffleUIKit.statusLine("Steady-state estimate");
         status.setAttribute("aria-live", "polite");

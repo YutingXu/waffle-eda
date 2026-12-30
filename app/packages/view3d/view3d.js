@@ -1111,7 +1111,7 @@ void main(){
     let scene = null, built = {doc: null, revision: null, project: null, mesh: null, layers: null}, cam = null, anim = null;
     let rafId = 0, dirty = true, colorsDirty = true, sceneDirty = false;
     let renderedSize = null, renderedDpr, queuedDraw = null, openingReady = false;
-    let hover = null, selected = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
+    let hover = null, selected = new Set(), marked = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
     let lastStats = {draws: 0, ms: 0}, buildMs = 0, rebuildTimer = 0, journalTimer = 0, journalIdle = 0;
     let rendererPending = false, contextLost = false, bodyJob = null, preparing = null;
     let releaseOpening, releaseInput, inputTimer = 0;
@@ -1697,7 +1697,7 @@ void main(){
           if (!visibleInst(x)) continue;
           let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
-          if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
+          if (x.id && (selected.has(x.id) || marked.has(x.id))) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
         }
@@ -1839,9 +1839,9 @@ void main(){
 
     // ---- selection
     function syncSelection() {
-      const ids = ctx.selection?.() || [], sig = ids.join("\u0001");
+      const ids = ctx.selection?.() || [], marks = ctx.marked?.() || [], sig = [ids.join("\u0001"), ...marks].join("\u0002");
       if (sig === selSig) return false;
-      selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
+      selSig = sig; selected = new Set(ids); marked = new Set(marks); colorsDirty = true; invalidate(); return true;
     }
     // What is selected now: the editor may have changed it since the last frame.
     function selection() { syncSelection(); return selected; }

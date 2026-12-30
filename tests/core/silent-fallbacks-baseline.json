@@ -87,7 +87,7 @@
   "packages/drc/drc-inspector.js|dependency": 9,
   "packages/drc/drc-markers.js|.catch": 1,
   "packages/drc/drc-markers.js|catch": 10,
-  "packages/drc/drc-markers.js|dependency": 3,
+  "packages/drc/drc-markers.js|dependency": 2,
   "packages/drc/drc-online.js|catch": 5,
   "packages/drc/drc-pours.js|catch": 1,
   "packages/drc/drc-view.js|.catch": 12,
@@ -767,11 +767,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "packages/collab-ui/collab-crdt.js": "kernel/collab/collab-crdt.js",
-  "shell/extension-host/extension-host-worker.js": "kernel/runtime/extension-host-worker.js",
-  "shell/loader-workers/idle.js": "kernel/runtime/idle.js",
-  "shell/loader-workers/power.js": "kernel/runtime/power.js"
  }
 }

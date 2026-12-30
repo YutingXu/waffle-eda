@@ -1,5 +1,5 @@
 "use strict";
-// WebGL2-safe Canvas Region Snip for Agent Workbench (WaffleAgentSnip).
+// WebGL2-safe Canvas Region Snip for the Agent view (WaffleAgentSnip).
 // Lets the user drag (or 2-tap on touch) a bounding box over the live schematic/PCB canvas,
 // captures a WebGL2-safe thumbnail (plus optional bounded PNG crop) and exact world mm
 // bounding box + intersecting component designators and net names in O(N).
@@ -261,9 +261,7 @@ globalThis.WaffleAgentSnip = (() => {
       const result = captureRegionPNG(host, rect);
       if (result) {
         if (result.bounds) {
-          G.WaffleAgentOverlay.setInspectionHalo({
-            docId: result.docId, bounds: result.bounds, label: "Agent · " + result.label
-          });
+          G.WaffleAgentOverlay.setInspectionHalo({docId: result.docId, bounds: result.bounds});
         }
         onCapture?.(result);
       } else {

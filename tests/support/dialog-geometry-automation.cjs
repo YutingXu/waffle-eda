@@ -136,7 +136,7 @@ function cases(page) {
     {name:"Turn on Write mode of the agent", async open() {
       await openAsk("ask");
       await page.evaluate(() => { void WaffleAskUI.setTrustMode("write"); });
-      await button(modal("Enable Write mode?"), "Enable Write").waitFor();
+      await button(modal("Allow changes?"), "Allow changes").waitFor();
     }},
     {name:"Delete an agent thread that has questions", async open() {
       await openAsk("ask");
