@@ -231,7 +231,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     }
     const tags = str(S().val(t, "tags")).trim(), descr = str(S().val(t, "descr")).trim();
     const prefix = PREFIX.find(([re]) => re.test(entry))?.[1] || "U";
-    const def = {id: id(), name: entry, description: descr, category: library ? categoryOf(library) : "KiCad footprints", prefix, value: entry, footprint: fp,
+    const def = {id: id(), name: entry, description: descr, category: library ? categoryOf(library) : "KiCad footprints", prefix, value: entry, footprint: fp, layerConvention: "kicad",
       parameters: tags ? {Keywords: tags} : {}, state: "draft", source: {...sourceOf("kicad-footprint", {name: o.path || name, sha256: o.sha256}, (library ? library + ":" : "") + entry), date: today()}};
     for (const [key, value] of Object.entries(placed?.parameters || {})) if (!Object.hasOwn(def.parameters, key)) def.parameters[key] = str(value);
     if (placed?.excludeFromBOM) def.excludeFromBOM = true;

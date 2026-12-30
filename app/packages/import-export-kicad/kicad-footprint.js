@@ -105,6 +105,24 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
   // A point as written: an arc's middle settles where a reader fits the written ends back to it.
   const written = p => [+n(p[0]), +n(p[1])];
+  // A cubic Bezier path whose sampled points still match its 4 control points (under optional reflection/180-deg turn).
+  function bezierControls(o) {
+    const rel = o?.bezier?.controlPoints, ps = o?.points;
+    if (!Array.isArray(rel) || rel.length !== 4 || !Array.isArray(ps) || ps.length < 2 || !okPt(ps[0]) || !rel.every(okPt)) return null;
+    const p0 = ps[0], steps = ps.length - 1, tol = 5e-6;
+    const fits = (sx, sy) => {
+      const c = rel.map(q => [p0[0] + sx * (q[0] - rel[0][0]), p0[1] + sy * (q[1] - rel[0][1])]);
+      if (!c.every(okPt)) return null;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+        const x = w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0];
+        const y = w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1];
+        if (Math.abs(x - ps[i][0]) > tol || Math.abs(y - ps[i][1]) > tol) return null;
+      }
+      return c;
+    };
+    return fits(1, 1) || fits(-1, 1) || fits(-1, -1) || fits(1, -1);
+  }
   // A path that still follows its arc (model.js pathArc) is one KiCad arc through its start,
   // middle and end. A full circle becomes a circle record; a degenerate or unrecoverable sliver keeps its chords.
   function arcThrough(o) {
@@ -381,6 +399,8 @@ globalThis.WaffleKiCadFootprint = (() => {
     }
     const through = !o.closed && !o.fill && arcThrough(o);
     if (through) return [emit("(" + stem + "arc" + locked + " " + through, width, null, key, open)];
+    const curve = !o.closed && !o.fill && bezierControls(o);
+    if (curve) return [emit("(" + stem + "curve" + locked + " " + pts(curve), width, null, key, open)];
     // An open path whose ends meet is written as a polygon, without its last point; a polygon keeps the
     // points it has (one read from KiCad with its first point repeated reads back the same).
     const loop = ps.length > 2 && samePoint(ps[0], ps.at(-1));
@@ -562,7 +582,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     const bareHole = npth && !o.plotLand && !named && fitsHole(o) && (!WafflePCBAppearance.hasPadRows(o) || lands.every(fitsHole));
     const records = bareHole ? [{shape: slot ? "oval" : "circle", size: slot ? hole : [w, h], extra: "", offset: ""}] : lands.map(land => landRecord(file, land, o, turn, d));
     if (!records.every(Boolean)) return [];
-    const maskOnlyNpth = bareHole && o.maskExpansion === 0;
+    const maskOnlyNpth = bareHole && !given.holeOnly;
     const layers = film ? [l] : maskOnlyNpth ? [] : d > 0 ? named || ["*.Cu"] : surf && !noPaste && !apertures.length ? [l, surf + "Paste"] : [l];
     if (!film) for (const side of d > 0 ? ["F.", "B."] : surf ? [surf] : []) if (opens(side)) {
       const front = side === "F.", land = faces[front ? 0 : 1];

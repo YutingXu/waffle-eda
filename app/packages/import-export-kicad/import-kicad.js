@@ -267,7 +267,7 @@ globalThis.WaffleKiCadImport = (() => {
       return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1), exact}};
     }
     if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill} : null; }
-    if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {points: bezier(p), closed: false} : null; }
+    if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {...bezierPath(p), closed: false} : null; }
     return null;
   }
 
@@ -491,14 +491,21 @@ globalThis.WaffleKiCadImport = (() => {
   function applyBoardExpansions(doc, margins) {
     const R = globalThis.WaffleRules;
     if (!R || (margins?.mask === undefined && margins?.paste === undefined)) return false;
-    const rules = restoreRuleOrigins(R.migrate(doc.rules), doc.rules?.list);
+    const rules = restoreRuleOrigins(R.migrate(doc.rules), doc.rules?.list), omitted = [];
     for (const rule of rules.list) {
       if (!R.kit.allScope(rule.scope)) continue;
       if (!/^KiCad(Class|Board)-/.test(rule.id)) rule.origin ??= {kind: "default", key: rule.id};
-      if (rule.type === "solderMask" && margins.mask !== undefined) rule.expansion = margins.mask;
-      if (rule.type === "pasteMask" && margins.paste !== undefined) rule.expansion = margins.paste;
+      if (rule.type === "solderMask" && margins.mask !== undefined) {
+        rule.expansion = margins.mask;
+        if (margins.explicitMask === false) omitted.push(rule);
+      }
+      if (rule.type === "pasteMask" && margins.paste !== undefined) {
+        rule.expansion = margins.paste;
+        if (margins.explicitPaste === false) omitted.push(rule);
+      }
     }
     doc.rules = rules;
+    if (omitted.length) F().importerRules(doc, omitted.map(({origin, ...rest}) => rest));
     return true;
   }
   const dimension = n => typeof n === "number" && n > 0 && n <= 1000 ? F().geom.r6(n) : null;
@@ -590,8 +597,17 @@ globalThis.WaffleKiCadImport = (() => {
     const vias = classRules("viaStyle", "RoutingVias", ranked.filter(name => sized(classes[name])), name => viaFields(classes[name]));
     if (sized(defaults)) vias.push(makeRule("KiCadClass-viaStyle", named("RoutingVias (Default)"), "viaStyle", vias.length + 1, {kind: "all"}, viaFields(defaults)));
 
-    const boardWide = set.list.filter(r => r.type !== "viaStyle").map(r => r === base || r === wide ? {...r, priority: 1e4} : r);
-    const list = [...clearances, ...widths, ...vias, ...boardWide];
+    const dpWidth = c => dimension(c?.diffPairWidth), dpGap = c => dimension(c?.diffPairGap);
+    const dpFields = c => {
+      const wp = dpWidth(c), gp = dpGap(c);
+      return {widthMin: wp != null ? Math.min(least, wp) : least, widthPreferred: wp, widthMax: null, gapMin: 0, gapPreferred: gp, gapMax: 1000, maxUncoupled: null};
+    };
+    const hasDp = c => dpWidth(c) != null || dpGap(c) != null;
+    const diffPairs = classRules("diffPairsRouting", "DiffPairs", ranked.filter(name => hasDp(classes[name])), name => dpFields(classes[name]));
+    if (hasDp(defaults)) diffPairs.push(makeRule("KiCadClass-diffPairsRouting", named("DiffPairs (Default)"), "diffPairsRouting", diffPairs.length + 1, {kind: "all"}, dpFields(defaults)));
+
+    const boardWide = set.list.filter(r => r.type !== "viaStyle" && !(hasDp(defaults) && r.type === "diffPairsRouting" && R.kit.allScope(r.scope))).map(r => r === base || r === wide ? {...r, priority: 1e4} : r);
+    const list = [...clearances, ...widths, ...vias, ...diffPairs, ...boardWide];
     if (objects) for (const rule of list) if (rule.type === "clearance") rule.objects = {...objects};
     F().setClassRules(doc, defaults, {}, audit, restoreRuleOrigins(R.normalize({...set, list}), list));
     applyBoardExpansions(doc, boardExpansions.get(doc));
@@ -603,7 +619,7 @@ globalThis.WaffleKiCadImport = (() => {
   function boardLimits(board, project) {
     const R = globalThis.WaffleRules, previous = R.migrate(board.rules), limits = project?.limits ?? {};
     const origins = board.rules?.list ?? previous.list.map(r => ({id: r.id, origin: {kind: "default", key: r.id}}));
-    const list = previous.list.filter(r => !["holeSize", "holeToHole", "annularRing", "diffPairsRouting"].includes(r.type) || !R.kit.allScope(r.scope)).map(r =>
+    const list = previous.list.filter(r => !["holeSize", "holeToHole", "annularRing", "diffPairsRouting"].includes(r.type) || !R.kit.allScope(r.scope) || r.id === "KiCadClass-diffPairsRouting").map(r =>
       r.type === "silkToMask" ? {...r, gap: SILK_CONTACT} : r.type === "silkToSilk" ? {...r, gap: Math.max(limits.silkClearance ?? 0, SILK_CONTACT)} : r);
     const add = (type, name, fields) => {
       if (Object.values(fields).some(v => v > 0)) list.push(makeRule("KiCadBoard-" + type, name, type, 1e4, {kind: "all"}, fields));
@@ -723,6 +739,7 @@ globalThis.WaffleKiCadImport = (() => {
     const roughOpenings = new Set();
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
+    if (!libraryFootprint) doc.layerConvention = "kicad";
     const L = layerTable(t), netOf = netTable(t, notes), edges = [];
     storedNets.set(doc, netOf.stored);
     const maskWeb = num(val(one(t, "setup"), "solder_mask_min_width"), 0);
@@ -745,7 +762,7 @@ globalThis.WaffleKiCadImport = (() => {
     };
     function commitFootprint({fp, item, fpName, fpId, about, footprint, attrs, children, pads}) {
       const shared = defs.add({id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
-        value: fpName, footprint, sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
+        value: fpName, footprint, layerConvention: "kicad", sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
       item.def = shared.id;
       if (audit) {
         if (!libraryFootprint) {
@@ -777,7 +794,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
-            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), roughOpenings.has(k) ? roughOpening : "", lockedOf(k) ? childLock : "");
+            const reason = reasons(curved(k) && !target.arc && !target.bezier ? tessellated : "", styleLoss(k), roughOpenings.has(k) ? roughOpening : "", lockedOf(k) ? childLock : "");
             const kind = target.kind === "text" ? "label" : "graphic";
             if (reason) audit.record(kind, "approximated", k, target, reason);
             else kept[kind].push(target);
@@ -870,7 +887,7 @@ globalThis.WaffleKiCadImport = (() => {
           const width = prim.dot ? 0 : strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
           const layer = style === "package" ? {} : {layer: l};
           shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
-            {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
+            {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), ...("bezier" in prim && prim.bezier ? {bezier: prim.bezier} : {}), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
             ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})}, opening, () => roughOpenings.add(k)));
         } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1])) {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
@@ -999,12 +1016,12 @@ globalThis.WaffleKiCadImport = (() => {
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
         doc.items.push(...openMask(isCopper(l) && !prim.fill && !closed ? {id: A.id(), ...sourceIdentity(k), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)} :
-          {id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
-          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)}, opening, () => roughOpenings.add(k)));
+          {id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc), ...("bezier" in prim && prim.bezier ? {bezier: prim.bezier} : {}),
+          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...(isCopper(l) && prim.fill && net ? {kicadNetGraphic: true} : {}), ...lockFields(k)}, opening, () => roughOpenings.add(k)));
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: L.text(String(k[1]), val(k, "layer")), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: L.text(String(k[1]), val(k, "layer")), angle: norm(-num(one(k, "at")?.[3])) || 0, size: textSize(k), layer: l,
           ...shapeStyle(k), ...knockout(k), ...lockFields(k)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
@@ -1019,7 +1036,7 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "zone") observeZone(audit, k, doc, first, storedFills, false, false);
         else {
           const kind = item?.kind || BOARD_KINDS.get(head) || (BOARD_GRAPHIC.test(head) ? "graphic" : "unknown");
-          outcome(audit, kind, k, item, item && reasons((curved(k) || head === "gr_circle") && !item.arc && tessellated, styleLoss(k), roughOpenings.has(k) && roughOpening, head === "via" && viaReason(k), loss),
+          outcome(audit, kind, k, item, item && reasons((curved(k) || head === "gr_circle") && !item.arc && !item.bezier && tessellated, styleLoss(k), roughOpenings.has(k) && roughOpening, head === "via" && viaReason(k), loss),
             !item && (["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported));
           audit.produced("pcb", k, doc.items, first);
         }
@@ -1053,7 +1070,8 @@ globalThis.WaffleKiCadImport = (() => {
       ownClasses.add(doc);
     }
     if (!libraryFootprint) {
-      if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
+      const effective = {mask: margins.mask ?? 0, paste: margins.paste ?? 0, explicitMask: margins.mask !== undefined, explicitPaste: margins.paste !== undefined};
+      if (applyBoardExpansions(doc, effective)) boardExpansions.set(doc, effective);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
     const films = [...L.artwork.values()].reduce((a, b) => a + b, 0);
@@ -1384,8 +1402,11 @@ globalThis.WaffleKiCadImport = (() => {
         return apertures;
       }
       const bare = {number: "", x, y, w: across[0], h: across[1], ...hole, shape: "round", angle, layer: "Multi", plated: false};
-      // An opening the hole's own shape, grown evenly, is the hole's mask margin.
-      const ring = G().r6((w - bare.w) / 2 + (own.mask ?? 0)), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * ((w - bare.w) / 2)) < 1e-6;
+      // An opening the hole's own shape, grown evenly, is the hole's mask margin; without its own margin it inherits
+      // footprint/board clearance as KiCad does. KiCad <9 writes 1 nm for explicit 0 against non-zero board clearance.
+      const ownMask = own.mask === 1e-6 && version < 20241229 && Math.abs(boardMargins.mask ?? 0) > 1e-9 && Math.abs(w - bare.w) < 1e-6 && Math.abs(h - bare.h) < 1e-6
+        ? 0 : (own.mask ?? fpMargins.mask ?? boardMargins.mask ?? 0);
+      const ring = G().r6((w - bare.w) / 2 + ownMask), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * ((w - bare.w) / 2)) < 1e-6;
       const tent = {...(!simple || !opened("F") ? {top: true} : {}), ...(!simple || !opened("B") ? {bottom: true} : {})};
       return [{...bare, ...padProps, ...(simple ? {maskExpansion: ring} : {}), ...(Object.keys(tent).length ? {tent} : {})},
         ...apertures.filter(p => !(simple && / mask$/.test(p.layer)))];
@@ -1407,6 +1428,12 @@ globalThis.WaffleKiCadImport = (() => {
       });
       // An unplated hole has copper past the hole alone, on the layers its pad names. On the others its land is the hole.
       const plots = !unplated || shape === "custom" || w > across[0] + 1e-6 || h > across[1] + 1e-6;
+      // A bare unplated hole with size smaller than its drill has no copper land: normalize to the drill size and fold the inset into maskExpansion so re-export converges on cycle 1.
+      if (unplated && !plots && !lands && ["round", "oval"].includes(land.shape) && !xy(drill, "offset") &&
+          (w < across[0] - 1e-6 || h < across[1] - 1e-6) && Math.abs((w - across[0]) - (h - across[1])) < 1e-6) {
+        pad.w = across[0]; pad.h = across[1]; pad.shape = "round";
+        pad.maskExpansion = G().r6((w - across[0]) / 2 + (mask ?? 0));
+      }
       const bare = unplated && plots && table.copperNames.some(name => !names.includes(name)) &&
         {shape: "round", w: across[0], h: across[1], x, y};
       if (lands || bare || placed.x !== x || placed.y !== y) {
@@ -2204,7 +2231,7 @@ globalThis.WaffleKiCadImport = (() => {
     for (const c of classes) {
       if (!className(c?.name)) continue;
       project.classes[c.name] = {clearance: size(c.clearance), trackWidth: size(c.track_width), viaDiameter: size(c.via_diameter), viaDrill: size(c.via_drill),
-        priority: Number.isFinite(c.priority) ? c.priority : -1};
+        diffPairWidth: size(c.diff_pair_width), diffPairGap: size(c.diff_pair_gap), priority: Number.isFinite(c.priority) ? c.priority : -1};
       for (const n of Array.isArray(c.nets) ? c.nets : []) project.assignments.push([String(n), c.name]);
     }
     if (ns.netclass_assignments && typeof ns.netclass_assignments === "object")
@@ -2265,7 +2292,7 @@ globalThis.WaffleKiCadImport = (() => {
     const last = new Map(sourceClasses.map((c, i) => [c?.name, i]));
     const validRule = v => dimension(+v)!=null;
     const assignment = (ref, used) => outcome(audit, "netclass-assignment", ref, null, "", !used && "No selected board net uses this assignment.");
-    const ruleFields=["clearance","track_width","via_diameter","via_drill"], knownFields=new Set(["name","nets",...ruleFields]);
+    const ruleFields=["clearance","track_width","via_diameter","via_drill","diff_pair_width","diff_pair_gap"], knownFields=new Set(["name","nets",...ruleFields]);
     sourceClasses.forEach((c, i) => {
       const ref = "net_settings/classes/" + i;
       const hasRule=c&&ruleFields.some(k=>validRule(c[k]));
@@ -2366,8 +2393,7 @@ globalThis.WaffleKiCadImport = (() => {
     const terms=condition==null?[]:conditionTerms(condition,spelled);
     if(!terms)return null;
     const Q=globalThis.WaffleDesignQueryRecord;
-    const side=name=>{
-      const own=terms.filter(t=>t.side===name);
+    const buildSide=own=>{
       if(!own.length)return {kind:"all"};
       if(own.length===1&&own[0].selector)return own[0].selector;
       // One object type heads the query, as in Waffle's own ("pad where ..."): a rule saved and read again is the same.
@@ -2375,9 +2401,9 @@ globalThis.WaffleKiCadImport = (() => {
       const tests=rest.length===1?rest[0].alone??rest[0].query:rest.map(t=>t.query).join(" and "),source=(head?.kind??"object")+(tests&&" where "+tests);
       return source.length<=Q.sourceLimit?Q.create(source):null;
     };
-    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>t.kind!=="via");
+    const scope=buildSide(terms.filter(t=>t.side==="A")),scope2=buildSide(terms.filter(t=>t.side==="B")),rest=terms.filter(t=>t.kind!=="via");
     if(!scope||!scope2)return null;
-    const single=scope2.kind==="all"&&(rest.length?rest.length===1&&rest[0].selector:{kind:"all"});
+    const single=scope2.kind==="all"?buildSide(rest):null;
     return {scope,scope2,single:single||null,via:rest.length<terms.length};
   }
   // The rule Waffle writes below one with a smaller clearance: a zone keeps its own, which the zone itself says here.
@@ -2410,7 +2436,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
   function scopeWithLayers(Q, base, layerKeys) {
     if (!layerKeys || !layerKeys.length) return base;
-    if (Q.isAll(base)) {
+    if (base?.kind === "all" || Q.isAll(base)) {
       if (layerKeys.length === 1) return Q.selector("layer", layerKeys[0]);
       const src = "object where " + layerKeys.map(l => "on layer " + Q.quote(l)).join(" or ");
       if (src.length > Q.sourceLimit) return null;
@@ -2423,6 +2449,54 @@ globalThis.WaffleKiCadImport = (() => {
     if (!combined || combined.length > Q.sourceLimit) return null;
     const P = globalThis.WaffleDesignQueryParser;
     return P && !P.parse(combined)?.ok ? null : Q.create(combined);
+  }
+  // Extract the netclass name only when a compound query positively constrains a single netclass (never through not/or).
+  function positiveSingleClass(scope) {
+    if (!scope || scope.bindings?.length || typeof scope.source !== "string") return null;
+    const q = globalThis.WaffleDesignQueryParser?.parse(scope.source);
+    if (!q?.ok || !q.ast) return null;
+    const flat = n => n.type === "and" ? n.args.flatMap(flat) : [n];
+    const names = [...new Set(flat(q.ast).filter(p => p.type === "relation" && p.family === "netclass").map(p => p.name))];
+    return names.length === 1 ? names[0] : null;
+  }
+  // Find an existing rule matching a selector or positive single-class query scope, falling back to the board-wide rule.
+  function findRuleForScope(set, Q, scope, type) {
+    const sel = scope?.kind ? scope : Q.toSelector(scope);
+    const cls = sel?.kind === "netclass" ? sel.value : positiveSingleClass(scope);
+    const net = sel?.kind === "net" && sel.value;
+    const specific = s => sel && s?.kind === sel.kind && s.value === sel.value ||
+      cls && s?.kind === "netclass" && s.value === cls ||
+      net && s?.kind === "netclass" && set.netClasses?.[s.value]?.includes(net);
+    const rulesOfType = set.list.filter(r => r.type === type);
+    return rulesOfType.find(r => specific(Q.toSelector(r.scope))) || rulesOfType.find(r => Q.toSelector(r.scope)?.kind === "all");
+  }
+  function parseDruRange(c, R, kind) {
+    const lengths = F().dict();
+    for (const f of c.slice(2)) {
+      const length = isL(f) && f.length === 2 ? R.units.parse(f[1]) : NaN;
+      if (!Number.isFinite(length) || length < 0 || length > 1000 || f[0] === "opt" && length === 0 || !["min", "opt", "max"].includes(f[0]) || Object.hasOwn(lengths, f[0])) {
+        return {reason: "Unsupported or invalid " + kind + " range."};
+      }
+      if (length > 0 && !/[a-z"]\s*$/i.test(f[1])) return {reason: "KiCad does not apply a " + kind + " without a unit."};
+      lengths[f[0]] = length;
+    }
+    return {lengths};
+  }
+  function diffPairFields(entryWidth, dpGap, dpUncoupled, fallbackPref, minimumWidth) {
+    let wMin, wPref, wMax;
+    if (entryWidth) {
+      wMin = entryWidth.min ?? minimumWidth ?? 0;
+      wMax = entryWidth.max ?? null;
+      const rawPref = entryWidth.opt ?? (entryWidth.min != null && entryWidth.max != null && entryWidth.min === entryWidth.max ? entryWidth.min : fallbackPref);
+      wPref = rawPref != null ? Math.min(Math.max(rawPref, wMin), wMax ?? Infinity) : null;
+    } else {
+      wPref = fallbackPref;
+      wMin = wPref != null ? Math.min(minimumWidth ?? 0, wPref) : (minimumWidth ?? 0);
+      wMax = null;
+    }
+    const gapMin = dpGap?.min ?? 0, gapMax = dpGap?.max ?? 1000;
+    const gapPreferred = dpGap ? (dpGap.opt != null ? Math.min(Math.max(dpGap.opt, gapMin), gapMax) : (dpGap.min != null ? dpGap.min : null)) : null;
+    return {widthMin: wMin, widthPreferred: wPref, widthMax: wMax, gapMin, gapPreferred, gapMax, maxUncoupled: dpUncoupled ?? null};
   }
   function applyCustomRules(board,source,project) {
     const {minimumDiameter,minimumWidth,minimumHole,holeClearance}=project?.limits??{}, objects=holeCells(holeClearance);
@@ -2451,22 +2525,18 @@ globalThis.WaffleKiCadImport = (() => {
       const id="KiCadConstraint-"+priority;
       return list[list.push(makeRule(id,ruleName(name||"KiCad custom constraint "+priority),type,priority++,scope,fields))-1];
     }
+    const isAllScope=s=>s?.kind==="all"||Q.isAll(s);
     // A width constraint without a preferred width keeps the one each class routes with.
     function addWidth(scope,{min,opt,max},name){
       const floor=min??minimumWidth??0, fit=v=>v==null?null:Math.min(Math.max(v,floor),max??Infinity);
       const limits=preferred=>({min:floor,preferred:fit(preferred),max:max??null});
       const widths=set.list.filter(r=>r.type==="width");
       if(opt>0)add("width",scope,limits(opt),name);
-      else if(scope.kind==="all"){
+      else if(isAllScope(scope)){
         // Each width rule moves here, once: a later custom rule already answers for one that moved.
         for(const r of widths)if(!raised.has(r.id)){raised.add(r.id);push("width",r.scope,limits(r.preferred),name);}
       }
-      else{
-        const net=scope.kind==="net"&&scope.value, answers=s=>s?.kind==="all"||s?.kind===scope.kind&&s.value===scope.value||
-          net&&s?.kind==="netclass"&&set.netClasses?.[s.value]?.includes(net);
-        const own=widths.find(r=>answers(Q.toSelector(r.scope)));
-        add("width",scope,limits(own?.preferred),name);
-      }
+      else add("width",scope,limits(findRuleForScope(set,Q,scope,"width")?.preferred),name);
     }
     const boardCopperLayers = board ? (globalThis.WaffleStackup?.copperLayers?.(board) || ["Top", "Bottom"]) : [];
     // A hole clearance alone in a rule counts for its pairs whichever rule says their clearance: it goes into the clearance
@@ -2494,28 +2564,21 @@ globalThis.WaffleKiCadImport = (() => {
       const unsupportedScope=layerBad?"layer":severity&&severity!=="error"?"severity":!sides||all(entry,"condition").length>1?"condition":null;
       const ruleTitle=String(entry[1]??"").trim().slice(0,120).trim();
       audit?.children(entry,audit.address(entry));
-      let gapRule, holeGap;
+      let gapRule, holeGap, entryWidth, dpGap, dpUncoupled, dpScope;
       for(const c of all(entry,"constraint")){
         let reason, approximation;
         const kind=c[1], isDiameter=kind==="via_diameter", isHole=kind==="hole_size", isGap=kind==="clearance", isWidth=kind==="track_width";
-        const isHoleGap=kind==="hole_clearance", isDiffGap=kind==="diff_pair_gap";
+        const isHoleGap=kind==="hole_clearance", isDiffGap=kind==="diff_pair_gap", isDiffUncoupled=kind==="diff_pair_uncoupled", isSkew=kind==="skew";
         if(!board)reason="No uniquely matching selected .kicad_pcb board.";
-        else if(!isDiameter&&!isHole&&!isGap&&!isWidth&&!isHoleGap&&!isDiffGap)reason="Unsupported custom constraint: "+kind+".";
-        else if(unsupportedScope||!isGap&&!isHoleGap&&(!sides.single||(isWidth||isDiffGap)&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
+        else if(!isDiameter&&!isHole&&!isGap&&!isWidth&&!isHoleGap&&!isDiffGap&&!isDiffUncoupled&&!isSkew)reason="Unsupported custom constraint: "+kind+".";
+        else if(unsupportedScope||!isGap&&!isHoleGap&&(!sides.single||(isWidth||isDiffGap||isDiffUncoupled||isSkew)&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
         else if(list.length+set.list.length>=4998)reason="The native rule book limit was reached.";
         else{
-          const lengths=F().dict();
-          for(const f of c.slice(2)){
-            const length=isL(f)&&f.length===2?R.units.parse(f[1]):NaN;
-            if(!Number.isFinite(length)||length<0||length>1000||f[0]==="opt"&&length===0||!["min","opt","max"].includes(f[0])||Object.hasOwn(lengths,f[0])){
-              reason="Unsupported or invalid "+kind+" range.";break;
-            }
-            if(length>0&&!/[a-z"]\s*$/i.test(f[1])){reason="KiCad does not apply a "+kind+" without a unit.";break;}
-            lengths[f[0]]=length;
-          }
-          const {min,opt,max}=lengths;
+          const parsed=parseDruRange(c,R,kind), lengths=parsed.lengths;
+          reason=parsed.reason;
+          const {min,opt,max}=lengths||{};
           const floor=min??(isWidth?minimumWidth??0:max==null?undefined:isHole?minimumHole??0:minimumDiameter>0?minimumDiameter:undefined);
-          if(Object.keys(lengths).length===0||isHoleGap&&min==null||isGap&&min==null&&!(opt>0)||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
+          if(!reason&&(Object.keys(lengths).length===0||isHoleGap&&min==null||isGap&&min==null&&!(opt>0)||(isDiffUncoupled||isSkew)&&max==null||max!=null&&floor!=null&&floor>max))reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
             const scope1=scopeWithLayers(Q,sides.scope,layerKeys), scope2=layerKeys.length?scopeWithLayers(Q,sides.scope2,layerKeys):sides.scope2;
             const single=sides.single?scopeWithLayers(Q,sides.single,layerKeys):null;
@@ -2526,17 +2589,15 @@ globalThis.WaffleKiCadImport = (() => {
               if(min==null)approximation="KiCad optimal clearance imported as minimum clearance.";
               gapRule=add("clearance",scope1,{scope2,gap:gapVal,objects},ruleTitle);
             }
-            else if(isWidth)addWidth(single,lengths,ruleTitle);
-            else if(isDiffGap){
-              const dpGapMin=min??0, dpGapMax=max??1000;
-              const dpGapPref=opt!=null?Math.min(Math.max(opt,dpGapMin),dpGapMax):(min!=null?min:null);
-              add("diffPairsRouting",single,{widthMin:minimumWidth??0,widthPreferred:null,widthMax:null,gapMin:dpGapMin,gapPreferred:dpGapPref,gapMax:dpGapMax},ruleTitle);
-            }
+            else if(isWidth){entryWidth=lengths;addWidth(single,lengths,ruleTitle);}
+            else if(isDiffGap){dpGap=lengths;dpScope=single;}
+            else if(isDiffUncoupled){dpUncoupled=max;dpScope=single;}
+            else if(isSkew)add("matchedLengths",single,{tolerance:max},ruleTitle);
             else if(isDiameter){
               if(floor!=null||max!=null)add("viaStyle",single,{diameterMin:floor,diameterMax:max},ruleTitle);
               if(opt>0)add("viaStyle",single,{diameterPreferred:opt},ruleTitle);
             }else{
-              const holes=sides.via?Q.create(Q.fromSelector(single).source.replace(/^object/,"via")):single;
+              const holes=sides.via?Q.create(where(single).replace(/^object\b/,"via")):single;
               if(floor!=null)add("holeSize",holes,{min:floor,max:max??null},ruleTitle);
               if(opt>0)add("viaStyle",single,{holePreferred:opt},ruleTitle);
               if(!sides.via&&max!=null)approximation="Native hole maximums use the minor diameter for slots.";
@@ -2544,8 +2605,11 @@ globalThis.WaffleKiCadImport = (() => {
           }
         }
         if(audit)outcome(audit,"custom constraint",c,null,approximation,reason);
-        // A clearance left out can be an isolation distance: name it, not only its kind.
         if(reason)notes.add(isGap&&board?"Clearance rule "+JSON.stringify(String(entry[1]??""))+" ("+c.slice(2).filter(isL).map(f=>f.join(" ")).join(", ")+") was not imported: "+reason:reason);
+      }
+      if(dpScope&&(dpGap||dpUncoupled!=null)){
+        const fallbackPref=findRuleForScope(set,Q,dpScope,"diffPairsRouting")?.widthPreferred??findRuleForScope(set,Q,dpScope,"width")?.preferred??null;
+        add("diffPairsRouting",dpScope,diffPairFields(entryWidth,dpGap,dpUncoupled,fallbackPref,minimumWidth),ruleTitle);
       }
       if(holeGap!=null&&gapRule){gapRule.objects=holeCells(holeGap);settled.set(gapRule,list.length);}
       else if(holeGap!=null)alone.push({sides:{scope:scopeWithLayers(Q,sides.scope,layerKeys)||sides.scope,scope2:layerKeys.length?scopeWithLayers(Q,sides.scope2,layerKeys)||sides.scope2:sides.scope2},gap:holeGap,above:list.length,name:ruleTitle});
