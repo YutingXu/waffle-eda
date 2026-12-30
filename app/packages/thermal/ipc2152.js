@@ -509,7 +509,7 @@ globalThis.WaffleIPC2152 = (() => {
     // Pads: the narrowest copper cross-section of the pad (a neck where a track enters it).
     const fpOf = part => Waffle.placedFootprint(defs, part, doc);
     for (const it of doc.items || []) {
-      const list = it.kind === "part" ? (fpOf(it)?.pads || []).map(p => ({p, parent: it, net: it.pinNets && own(it.pinNets, p.number) ? it.pinNets[p.number] : ""}))
+      const list = it.kind === "part" ? (fpOf(it)?.pads || []).map(p => ({p, parent: it, net: WaffleResolvedLand.padNet(p, it)}))
         : it.kind === "pad" ? [{p: it, parent: null, net: it.net || ""}] : [];
       for (const {p, parent, net} of list) {
         if (!net) continue;

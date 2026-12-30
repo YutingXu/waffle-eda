@@ -705,7 +705,7 @@ globalThis.WaffleKiCad = (() => {
       const localRef=flip(item.refAt)||[(box[0]+box[2])/2,above],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,below];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
-        lines.push(...[...attributes(item,g,def),...netTies(def,g)].map(row=>"  "+row));
+        lines.push(...[...attributes(item,g,def),...netTies(def,g,item)].map(row=>"  "+row));
         // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
         for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }

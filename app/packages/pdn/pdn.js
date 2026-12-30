@@ -737,7 +737,6 @@ globalThis.WafflePDN = (() => {
     const {at,angle,mirror}=L.place(g,parent),frame={x:at[0],y:at[1],angle,mirror};
     return Float64Array.from(WaffleLandContours.outline(g).flatMap(q=>Waffle.world(q,frame)));
   }
-  function pinNet(part, p) { return part.pinNets && Object.prototype.hasOwnProperty.call(part.pinNets, p.number) ? part.pinNets[p.number] : ""; }
   // Nets with copper or pads on the board, sorted: supplies first, then grounds, then the rest.
   function nets(doc, defs) {
     const s = new Set();
@@ -1164,7 +1163,7 @@ globalThis.WafflePDN = (() => {
       else if (i.kind === "pad" && netIdx.has(i.net)) addPad(i, null, null, null, i.id, i.net);
       else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, doc);
-        for (const p of fp?.pads || []) { const pn = pinNet(i, p); if (netIdx.has(pn) && (+(p.w ?? p.diameter) > 0)) addPad(p, i, i.ref || i.id, String(p.number), i.id, pn); }
+        for (const p of fp?.pads || []) { const pn = WaffleResolvedLand.padNet(p, i); if (netIdx.has(pn) && (+(p.w ?? p.diameter) > 0)) addPad(p, i, i.ref || i.id, String(p.number), i.id, pn); }
       }
     }
     return {layers, shapes, tracks, pads, ids, termOf, notes, multiNet, copperUnverified: currency.unverified};

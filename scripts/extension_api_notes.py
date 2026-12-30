@@ -69,8 +69,8 @@ NOTES = {
         example='const {name, documents} = await api.project.info();\nconsole.log(name, documents.length + " documents");'),
     "project.netlist": dict(
         summary="The schematic netlist as JSON, or as SPICE text.",
-        params=[("options", "object", '`{format: "json" | "spice", doc}`. Without `doc`, every sheet (nets with the same name join across sheets).')],
-        returns="`{project, components: [{id, ref, value, definition, footprint, sheet, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: [\"R1.1\", …]}]}`; with `format: \"spice\"` also `text`.",
+        params=[("options", "object", '`{format: "json" | "spice", doc}`. The nets are those of the compiled project: the net scope says which names join across sheets, and a repeated sheet gives its parts once for each channel. `doc` leaves only the parts of that sheet.')],
+        returns="`{project, components: [{id, ref, value, definition, footprint, sheet, channel?, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: [\"R1.1\", …]}]}`; with `format: \"spice\"` also `text`.",
         example='const net = await api.project.netlist({format: "spice"});\nconsole.log(net.text.split("\\n")[0]);'),
     # -------------------------------------------------------------- documents
     "documents.list": dict(summary="Every document.", params=[], returns="`[{id, name, kind: \"schematic\" | \"pcb\" | …, grid, itemCount}]`",

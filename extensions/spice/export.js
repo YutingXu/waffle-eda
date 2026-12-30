@@ -52,9 +52,10 @@
   }
   const GROUND = /^(0|gnd|agnd|dgnd|pgnd|sgnd|ground|earth)$/i;
   const NON_SIM = /^(J|P|CN|CON|TP|MH|H|FID|LOGO|SW|S|K|Y|XTAL|F|FB|RV|VR|POT|T|TR|BZ|LS|MK|E|G|ANT|NT|JP)$/;
-  const NOTHING = {J: "connector", P: "connector", CN: "connector", CON: "connector", TP: "test point", MH: "mounting hole", H: "mounting hole", FID: "fiducial", LOGO: "logo", JP: "jumper", NT: "net tie", ANT: "antenna"};
+  const NOTHING = {J: "connector", P: "connector", CN: "connector", CON: "connector", TP: "test point", MH: "mounting hole", H: "mounting hole", FID: "fiducial", LOGO: "logo", JP: "jumper", ANT: "antenna"};
   const PASSIVE_LABEL = {R: "resistor ", C: "capacitor ", L: "inductor "};
   const safeName = t => String(t).replace(/[^A-Za-z0-9_.+\-]/g, "_");
+  const WHICH_PIN = "cannot tell which pin is which (name the pins or set Spice.Pins)";
   const padBulk = (letter, nodes) => (letter === "M" && nodes?.length === 3 ? [...nodes, nodes[2]] : nodes);
   const letterFromAlpha = (alpha, allowX) => (alpha === "LED" || /^(ZD|DZ)$/.test(alpha) ? "D"
     : allowX && /^(U|IC|A|OA)$/.test(alpha) ? "X" : allowX && /^(B|BT|BAT)$/.test(alpha) ? "V"
@@ -158,9 +159,10 @@
     });
     const knownModel = m => userModels.has(String(m).toUpperCase()) || Object.hasOwn(MODELS, String(m).toUpperCase());
     const modelType = m => { const u = String(m).toUpperCase(); return userModelTypes.get(u) || (userModels.has(u) ? null : (MODELS[u] || "").replace(/\(.*$/, "")); };
-    const fallbackModel = (letter, alpha, hint) => letter === "D" ? (alpha === "LED" ? "LED" : "D")
-      : letter === "Q" ? (/pnp/i.test(hint) ? "PNP" : "NPN")
-      : letter === "M" ? (/p-?ch|pmos|p-?channel/i.test(hint) ? "PMOS" : "NMOS") : "";
+    // The generic model of a part that names none known here; "" when the part does not say which kind of transistor it is.
+    const KINDS = {Q: {N: "NPN", P: "PNP"}, M: {N: "NMOS", P: "PMOS"}};
+    const fallbackModel = (letter, alpha, c, def, params) => letter === "D" ? (alpha === "LED" ? "LED" : "D") : KINDS[letter]?.[models().polarity(c, def, params)] || "";
+    const unknownKind = letter => "the part does not say whether it is " + (letter === "Q" ? "NPN or PNP" : "N-channel or P-channel") + " (add it to the value or description, or choose a model)";
 
     for (const {c, part, def, defSp, get, params, own, base} of info) {
       const ref = String(c.ref || "?"), alpha = (ref.match(/^[A-Za-z]+/)?.[0] || "").toUpperCase(), value = String(c.value ?? part.value ?? "");
@@ -272,8 +274,8 @@
         } else if (!userModels.has(modUp)) {
           if (MODELS[modUp]) { used.add("MOD:" + modUp); rung = "Generic"; label = modCand + " (library builtin)"; }
           else {
-            const fb = fallbackModel(letter, alpha, def.name + " " + value + " " + modCand);
-            if (!fb) { skip("library SPICE model " + (modCand || "(empty)") + " is not defined"); return; }
+            const fb = fallbackModel(letter, alpha, {...c, value: value + " " + modCand}, def, params);
+            if (!fb) { skip("library SPICE model " + (modCand || "(empty)") + " is not defined" + (KINDS[letter] ? ", and " + unknownKind(letter) : "")); return; }
             warnings.push(ref + ": no library model " + modCand + "; using generic " + fb + ".");
             used.add("MOD:" + fb); tail = fb; rung = "Generic"; label = fb + " (" + MODEL_INFO[fb].label + ")";
           }
@@ -303,7 +305,15 @@
 
       function legacy() {
         const model = get("model"), explicit = (get("prefix") || "").trim().toUpperCase()[0] || "";
-        const letter = explicit || letterFromAlpha(alpha, true);
+        // A net tie is copper that joins its nets, so left out it would open them.
+        if (!model && !explicit && (alpha === "NT" || /^net ?tie/i.test(part.componentKind ?? def.componentKind ?? ""))) {
+          const nets = [...new Set(pins.map(p => node(p.net)))];
+          for (let i = 1; i < nets.length; i++) elements.push({ref, line: "R" + safeName(ref) + (nets.length > 2 ? "_" + i : "") + " " + nets[0] + " " + nets[i] + " 1u", rung: "Primitive"});
+          finish("Primitive", {model: "net tie, joined by 1 µΩ", pins: pins.length + "/" + pins.length, source: "designator " + alpha}); return;
+        }
+        // A transistor is what its pins say: Q names a MOSFET as often as a bipolar one.
+        const named = explicit || letterFromAlpha(alpha, true), letter = named === "Q" && !explicit && !rolePins("Q", 3) && rolePins("M", 3) ? "M" : named;
+        if (letter === "M" && named === "Q" && /(?<![a-z])jfet(?![a-z])/i.test([def.name, value, def.description].join(" "))) { skip("no generic JFET model (add a Spice parameter)"); return; }
         if (!model && !explicit && (NON_SIM.test(alpha) || !"RCLVIDQMX".includes(letter || "?"))) {
           if (NOTHING[alpha] && !models().suggest(c, def, alpha)) { skip(NOTHING[alpha] + ": nothing to simulate", "Excluded"); return; }
           skip(letter && "EFGH".includes(letter) ? "a controlled source needs a Spice parameter" : "no simulation model (add a Spice parameter or use a generic model)"); return;
@@ -346,9 +356,11 @@
           label = (letter === "V" ? "voltage" : "current") + " source";
         } else if ("DQM".includes(letter)) {
           const need = letter === "D" ? 2 : 3;
-          nodes = padBulk(letter, roles(letter, need) || (letter !== "M" && pins.length === need ? pins : null));
+          nodes = padBulk(letter, roles(letter, need));
+          if (!nodes) { skip(WHICH_PIN); return; }
           const types = {D: ["D"], Q: ["NPN", "PNP"], M: ["NMOS", "PMOS", "VDMOS"]}[letter];
-          tail = pickModel(text || value, fallbackModel(letter, alpha, def.name + " " + value + " " + text), types, ref);
+          tail = pickModel(text || value, fallbackModel(letter, alpha, {...c, value: value + " " + text}, def, params), types, ref);
+          if (!tail) { skip(unknownKind(letter)); return; }
         } else if (letter === "X") {
           const sub = (text || value).trim().split(/\s+/)[0], up = sub.toUpperCase(), ports = userSubckts.get(up) || SUBCKTS[up]?.ports;
           if (!ports) { skip("no .subckt " + (sub || "(empty)") + (text ? " (add Spice.Lib text)" : " (add a Spice parameter or use a generic model)")); return; }
@@ -362,7 +374,7 @@
           tail = text || sub;
           [rung, label] = userSubckts.has(up) ? ["Vendor", "subcircuit " + sub + " (user model text)"] : ["Generic", "OPAMP (Generic, Waffle approximation: 100 dB, 1 MHz, no rails)"];
         } else { nodes = order || pins; tail = text; label = "controlled source"; }
-        if (!nodes || nodes.some(p => !p)) { skip("cannot tell which pin is which (name the pins or set Spice.Pins)"); return; }
+        if (!nodes || nodes.some(p => !p)) { skip(WHICH_PIN); return; }
         if ("DQM".includes(letter)) {
           const m = tail.split(/\s+/)[0].toUpperCase();
           [rung, label] = userModels.has(m) ? ["Vendor", m + " (user model text)"] : ["Generic", m + " (" + MODEL_INFO[m].label + ")"];
@@ -380,9 +392,10 @@
         if (!userModels.has(first.toUpperCase())) used.add("MOD:" + first.toUpperCase());
         return first + tail;
       }
+      if (!fallback) return "";
       if (first && !/^\d/.test(first)) warnings.push(ref + ": no model " + first + "; using the generic " + fallback + " model.");
       used.add("MOD:" + fallback);
-      return fallback + tail;
+      return [fallback, ...rest.filter(w => w.includes("="))].join(" "); // (the other words describe the part)
     }
     function sourceText(get, value) {
       const parts = [], dc = get("dc"), ac = get("ac"), ph = get("acPhase"), cv = cleanValue(value.replace(/V$|A$/i, ""));

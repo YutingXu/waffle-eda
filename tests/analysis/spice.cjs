@@ -187,9 +187,17 @@ assert.ok(Number.isNaN(S.num("abc")));
   for (const [a, b, l] of [["10 kΩ", "10k", "R"], ["2u2", "2.2u", "C"], ["4.7µF", "4.7u", "C"], ["1R5", "1.5", "R"], ["10mH", "10m", "L"], ["1.5M", "1.5meg", "R"], ["100", "100", "R"], ["abc", null, "R"]])
     assert.equal(X.cleanValue(a, l), b, a);
   const bad = X.exportNetlist({netlist: {components: [comp("q", "Q2", "", [pin(1, "1", "A"), pin(2, "2", "B")]), comp("s", "V2", "", [pin(1, "1", "A"), pin(2, "2", "GND")]),
-    comp("p", "Q3", "", [pin(1, "C", "A"), pin(2, "B", "B"), pin(3, "E", "GND")])]}, parts: [{id: "p", ref: "Q3", parameters: {"Spice.Pins": "C B X"}}]});
+    comp("p", "Q3", "NPN", [pin(1, "C", "A"), pin(2, "B", "B"), pin(3, "E", "GND")])]}, parts: [{id: "p", ref: "Q3", parameters: {"Spice.Pins": "C B X"}}]});
   assert.ok(bad.omitted.some(o => o.ref === "Q2" && /which pin/.test(o.reason)) && bad.omitted.some(o => o.ref === "V2" && /no source value/.test(o.reason)) && bad.warnings.some(w => /Spice\.Pins/.test(w)));
   assert.match(bad.elements.find(e => e.ref === "Q3").line, /^Q3 A B 0 NPN$/);
+  // A transistor is what its pins and its own words say; what they leave open is said, never guessed. A net tie joins its nets.
+  const dgs = [pin("S", "S", "GND"), pin("G", "G", "GATE"), pin("D", "D", "SW")], cbe = [pin(1, "B", "A"), pin(2, "E", "GND"), pin(3, "C", "B")];
+  const kinds = X.exportNetlist({netlist: {components: [comp("a", "Q1", "NTMFS4935NT1G", dgs), comp("b", "Q2", "AO3401 P-Channel", dgs), comp("c", "Q4", "XYZ123", dgs), comp("d", "Q5", "PNP", cbe), comp("e", "Q6", "XYZ124", cbe),
+    comp("f", "Q7", "", [pin(1, "1", "A"), pin(2, "2", "B"), pin(3, "3", "GND")]), comp("g", "NT1", "", [pin(1, "1", "GND"), pin(2, "2", "SENSE")])]},
+    parts: [{id: "a", ref: "Q1", def: "m"}], defs: [{id: "m", name: "NTMFS4935NT1G", description: "", parameters: {"FET Type": "N-Channel", Note: "drives a PNP"}}]});
+  assert.deepEqual(kinds.elements.map(e => e.line), ["MQ1 SW GATE 0 0 NMOS", "MQ2 SW GATE 0 0 PMOS", "Q5 B A 0 PNP", "RNT1 0 SENSE 1u"]);
+  assert.deepEqual(kinds.omitted.map(o => [o.ref, o.rung, /N-channel or P-channel|NPN or PNP|which pin/.exec(o.reason)?.[0]]),
+    [["Q4", "Missing", "N-channel or P-channel"], ["Q6", "Missing", "NPN or PNP"], ["Q7", "Missing", "which pin"]]);
   const roles = [{number: "1", name: "1", fn: "K", net: "GND"}, {number: "2", name: "2", fn: "A", net: "BIAS"}];
   const mapped = X.exportNetlist({netlist: {components: [comp("d", "D4", "", roles), comp("x", "U3", "", roles)]}, parts: [{id: "d", ref: "D4"}, {id: "x", ref: "U3", parameters: {Spice: "DUT", "Spice.Lib": ".subckt DUT A K\nB1 A K I=if(V(A)>1 || V(K)>1, 1m, 0)\nRpass A K 1k\n.ends DUT"}}]});
   assert.match(mapped.text, /^D4 BIAS 0 D$/m); assert.match(mapped.text, /^XU3 BIAS 0 DUT$/m); assert.ok(mapped.text.includes("V(A)>1 || V(K)>1"));

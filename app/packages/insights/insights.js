@@ -313,7 +313,7 @@ globalThis.WaffleInsights = (() => {
       for (const i of items) {
         const part = i.kind === "part" ? i : null;
         for (const pad of pcbPads(doc, defs, i)) {
-          const net = part ? part.pinNets?.[pad.number] || "" : pad.net || "";
+          const net = WaffleResolvedLand.padNet(pad, part) || "";
           if (only !== undefined && net !== only) continue;
           out.push({id:i.id, part, pad, net, number:String(pad.number ?? ""), at:WaffleResolvedLand.place(pad,part).at});
         }

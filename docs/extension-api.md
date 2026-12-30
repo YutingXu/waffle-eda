@@ -277,8 +277,8 @@ The schematic netlist as JSON, or as SPICE text.
 
 - **Permission:** read:project
 - **Parameters:**
-  - `options` (object): `{format: "json" | "spice", doc}`. Without `doc`, every sheet (nets with the same name join across sheets).
-- **Returns:** `{project, components: [{id, ref, value, definition, footprint, sheet, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: ["R1.1", …]}]}`; with `format: "spice"` also `text`.
+  - `options` (object): `{format: "json" | "spice", doc}`. The nets are those of the compiled project: the net scope says which names join across sheets, and a repeated sheet gives its parts once for each channel. `doc` leaves only the parts of that sheet.
+- **Returns:** `{project, components: [{id, ref, value, definition, footprint, sheet, channel?, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: ["R1.1", …]}]}`; with `format: "spice"` also `text`.
 
 ```js
 const net = await api.project.netlist({format: "spice"});

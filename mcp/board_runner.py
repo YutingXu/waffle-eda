@@ -483,7 +483,7 @@ MODULES = ModuleTable({
     # Each package's calls of WaffleAPI (api-calls.js). They load without their engine, which they name; a caller lists it.
     "api-calls": _app("kernel/runtime/api-calls", "model", "jobs", "proposal"),
     **{name: _app(path, "api-calls") for name, path in API_CALLS.items()},
-    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
+    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "hierarchy", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),

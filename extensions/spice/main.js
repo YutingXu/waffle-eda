@@ -108,8 +108,8 @@ exports.activate = function (api, context) {
     const [info, netlist] = await Promise.all([api.project.info(), api.project.netlist({format: "json"})]);
     const parts = [];
     for (const doc of info.documents.filter(d => d.kind === "schematic"))
-      parts.push(...await api.items.list({doc: doc.id, kind: "part", fields: ["id", "ref", "value", "def", "unit", "part", "parameters", "dnp", "doNotPopulate", "populate", "fitted", "sim"]}));
-    const defs = await api.defs.list({fields: ["id", "name", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
+      parts.push(...await api.items.list({doc: doc.id, kind: "part", fields: ["id", "ref", "value", "def", "unit", "part", "parameters", "dnp", "doNotPopulate", "populate", "fitted", "sim", "componentKind"]}));
+    const defs = await api.defs.list({fields: ["id", "name", "description", "parameters", "category", "package", "generic", "sim", "spiceModel", "models", "componentKind"]});
     const sch = new Set((netlist.components || []).map(c => c.id)), schParts = parts.filter(p => sch.has(p.id));
     let fitted = {}, variant = null, overrides = null;
     const names = new Set();

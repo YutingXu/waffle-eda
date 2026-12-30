@@ -763,7 +763,7 @@ globalThis.WaffleSI = (() => {
     const fp = (globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint, A = globalThis.Waffle;
     let out = null;
     if (fp && A?.world) for (const p of fp.pads || []) if (p.drill > 0 && p.plated !== false) {
-      const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : "";
+      const net = WaffleResolvedLand.padNet(p, i);
       if (net) (out ??= []).push({id: i.id, net, at: A.world([p.x, p.y], i), r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2, span: spanIn(p, i, order, regions, [0, last]), pad: p.number});
     }
     return out;
