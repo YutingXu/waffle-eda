@@ -72,13 +72,13 @@ function fakePane(cam, {w = 800, h = 600} = {}) {
   const ip = fakePane(start); F.glide(ip, box, {kind: "pcb", level: "full"}); pump(48);
   const mid = ip.view.camera(), other = C.itemBox(pcb, defs, part(pcb, "J1")); F.glide(ip, other, {kind: "pcb", level: "full"}); pump();
   const w2 = F.cameraFor(other, 800, 600, mid, "pcb"); assert.ok(near(ip.view.camera().cx, w2.cx) && near(ip.view.camera().cy, w2.cy));
-  // The same place asked for again at any moment of the flight: the view gets there, and does not stop where the box first shows.
+  // The same place asked for again at any moment of the flight: the view gets there, each who asked is told, and does not stop where the box first shows.
   for (let at = 1, flying = true, ends = 0; flying; at++) {
     const again = fakePane(start); let t = 0, done = 0; const step = () => { const q = frames; frames = []; t += 16; for (const f of q) f(t); };
-    F.glide(again, box, {kind: "pcb", level: "full", near: true}); for (let i = 0; i < at; i++) step();
+    let first = 0; F.glide(again, box, {kind: "pcb", level: "full", near: true, done: () => first++}); for (let i = 0; i < at; i++) step();
     flying = F.gliding(again.view); F.glide(again, box, {kind: "pcb", level: "full", near: true, done: () => done++});
     while (frames.length) step(); const c = again.view.camera(), to = F.cameraFor(box, 800, 600, start, "pcb");
-    assert.ok(near(c.cx, to.cx) && near(c.cy, to.cy) && near(c.scale, to.scale) && done === 1 && ++ends < 200, `asked again after ${at} frames`);
+    assert.ok(near(c.cx, to.cx) && near(c.cy, to.cy) && near(c.scale, to.scale) && done === 1 && first === 1 && ++ends < 200, `asked again after ${at} frames`);
   }
 }
 {

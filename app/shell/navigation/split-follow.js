@@ -231,7 +231,11 @@ globalThis.WaffleSplitFollow = (() => {
     const from = view.camera(), under = flights.get(view);
     // A view on its way is judged by where it goes, and goes on there when that shows the box: a stop here would leave it half way.
     const seen = !force && inView(box, under?.to ?? from, w, h, kind, near ? NEAR_PX : MIN_PX, size);
-    if (seen && under) {under.done = done; return "in-view";}
+    if (seen && under) {
+      const first = under.done;
+      under.done = how => {first?.(how); done?.(how);}; // each who asked is told
+      return "in-view";
+    }
     cancelGlide(view);
     if (seen) {done?.("in-view"); return "in-view";}
     const to = home ?? cameraFor(box, w, h, from, kind), L = level({level: lv});
