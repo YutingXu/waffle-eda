@@ -15,7 +15,7 @@ const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, C = WaffleConnectivity
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes, r.ties ?? null];
 
-function run(size, steps, seed, label, ties = false) {
+function run(size, steps, seed, label, ties = false, strokes = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
   const {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
   // Copper of one row band carries one net, so contacts along a row short nothing; bands that share a
@@ -80,6 +80,10 @@ function run(size, steps, seed, label, ties = false) {
       ["a tie moves", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.x += (r() - .5) * 2; return [t]; }],
       ["a tie's nets change", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.pinNets = {...t.pinNets, "2": pick(["N" + Math.floor(r() * NETS), t.pinNets["1"], ""])}; return [t]; }],
       ["a tie goes", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; d.items.splice(d.items.indexOf(t), 1); return [t]; }]] : [],
+    // The copper of an imported hatched pour (kept only while the board has none).
+    ...strokes ? [
+      ["a track is a pour's stroke, or no longer", () => { const t = pick(kinds("track")); if (t.sourcePour) delete t.sourcePour; else t.sourcePour = "hatch"; return [t]; }],
+      ["the pour's strokes go", () => { const list = kinds("track").filter(t => t.sourcePour); d.items = d.items.filter(i => !list.includes(i)); return list; }]] : [],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -124,7 +128,7 @@ function run(size, steps, seed, label, ties = false) {
   }
   console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short (" + pairs + " with several, " + bridged + " through copper of no net), " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
   assert.ok(pairs > 0 && bridged > 0, label + ": some steps short several pairs of nets, some through copper of no net");
-  assert.ok(kept > passes * (ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
+  assert.ok(kept > passes * (strokes ? .1 : ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
   if (ties) assert.ok(withTies > passes * .5 && tied > passes * .2, label + ": the board has net ties (" + withTies + " passes), most joining two nets (" + tied + ")");
   assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");
   U.reset();
@@ -571,4 +575,5 @@ run(12, quick ? 250 : 900, 4242, "small board, another seed");
 run(64, quick ? 150 : 260, 7, "board of thousands");
 run(12, quick ? 250 : 700, 77, "small board with net ties", true);
 run(64, quick ? 150 : 260, 78, "board of thousands with net ties", true);
+run(12, quick ? 250 : 700, 79, "small board with a hatched pour", false, true);
 console.log("PASS kept islands: every pass equals the full inspection");

@@ -1367,6 +1367,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // answered again (retie). null when a contact leaves the islands in hand (the pass assembles the
   // whole board).
   function update(kept,gone,come,swap){
+    for(const e of come)if(e.pour)return null;   // (copper of a pour makes no island of its own: not kept)
     const dirty=new Set(),went=new Set(),came=[],K=kept.ties,seeds=new Set();
     const touch=(N,key)=>{dirty.add(N);N.ver=(N.ver||0)+1;if(key)(N.touched||=new Set()).add(key);};
     for(const e of gone)if(e.tie){seeds.add(e.tie.tie);dropPart(K,e);}
@@ -1936,7 +1937,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // Unplated lands: groups are the ratsnest's terminals (connectivity.js terminals()); the counts take every island.
     const names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g);
     const same=(a,b)=>{if(!b||a.length!==b.length)return false;for(let k=0;k<a.length;k++){const x=a[k],y=b[k];if(x.length!==y.length)return false;for(let j=0;j<x.length;j++)if(x[j]!==y[j])return false;}return true;};
-    const air=new Map(),canKeep=!artwork.length&&delta?.seq!=null&&outer!=null&&(!linked||based);
+    const air=new Map(),canKeep=!artwork.length&&!entities.some(e=>e.pour)&&delta?.seq!=null&&outer!=null&&(!linked||based);
     let keeping=null;
     const nets=[],airwires=[];
     if(canKeep){
