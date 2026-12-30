@@ -565,13 +565,13 @@ const boardShell = (body, {
   });
   const imp1 = importSet([file("npth_inherit.kicad_pcb", pcb)]);
   const padsOf = imp => imp.project.library[0].footprint.pads;
-  assert.deepEqual(padsOf(imp1).map(p => p.maskExpansion), [0.05, 0.05, 0.05, 0], "bare NPTH inherits 0.05 board mask clearance and recognizes 1nm sentinel as 0");
+  assert.deepEqual(padsOf(imp1).map(p => p.maskExpansion), [0.05, 0.05, 0, 0], "copper NPTH inherits 0.05 board mask clearance while mask-only NPTH keeps its own margin (and 1nm sentinel -> 0)");
   const exp1 = K.exportBoard(imp1.project, imp1.board);
   const imp2 = reimportBoard(exp1);
-  assert.deepEqual(padsOf(imp2).map(p => p.maskExpansion), [0.05, 0.05, 0.05, 0], "cycle-2 re-import keeps exact 0.05 mask expansion without shrinking to 0");
+  assert.deepEqual(padsOf(imp2).map(p => p.maskExpansion), [0.05, 0.05, 0, 0], "cycle-2 re-import keeps exact 0.05 / 0 mask expansions without shrinking or inflating");
   const exp2 = K.exportBoard(imp2.project, imp2.board);
   assert.equal(exp2.content, exp1.content, "bare NPTH with inherited & explicit board-matching mask clearance reaches cycle-1 fixed-point");
-  console.log("PASS 15: bare NPTH mask margin inheritance matches KiCad and converges on cycle 1");
+  console.log("PASS 15: bare NPTH mask margin semantics match KiCad and converge on cycle 1");
 }
 
 // 16. Default net class diff_pair_width and diff_pair_gap round-trip in .kicad_pro without emitting .kicad_dru clutter.

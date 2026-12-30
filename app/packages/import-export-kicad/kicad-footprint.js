@@ -596,8 +596,11 @@ globalThis.WaffleKiCadFootprint = (() => {
     const [{shape, size, extra, offset, shift}] = records, turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
     const padAt = shift ? (() => { const rot = A.rotate(shift, Number.isFinite(o.angle) ? o.angle + turn : turn); return [p[0] + rot[0], p[1] + rot[1]]; })() : p;
     const drill = d > 0 ? " (drill " + (slot ? "oval " + point(hole) : n(d)) + offset + ")" : "";
-    const maskMargin = film || maskClosed || (bareHole && !layers.includes("*.Cu") && o.maskExpansion === 0 && (file.library || Math.abs(file.film?.mask || 0) < 1e-9))
-      ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin");
+    const maskOnlyMargin = bareHole && !layers.includes("*.Cu");
+    const maskMargin = film || maskClosed || (maskOnlyMargin && o.maskExpansion === 0 && (file.library || Math.abs(file.film?.mask || 0) < 1e-9))
+      ? "" : maskOnlyMargin && inRange(o.maskExpansion) && Math.abs(o.maskExpansion) > 1e-9
+        ? " (solder_mask_margin " + n(o.maskExpansion) + ")"
+        : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin");
     const pasteMargin = film || d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin");
     const libUnused = !kept && file.library && o.removeUnusedLayers ? " (remove_unused_layers)" + (o.keepEndLayers ? " (keep_end_layers)" : "") +
       (o.zoneLayerConnections?.length ? " (zone_layer_connections " + o.zoneLayerConnections.map(q).join(" ") + ")" : "") : "";

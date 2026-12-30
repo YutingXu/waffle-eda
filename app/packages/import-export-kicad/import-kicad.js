@@ -1402,10 +1402,10 @@ globalThis.WaffleKiCadImport = (() => {
         return apertures;
       }
       const bare = {number: "", x, y, w: across[0], h: across[1], ...hole, shape: "round", angle, layer: "Multi", plated: false};
-      // An opening the hole's own shape, grown evenly, is the hole's mask margin; without its own margin it inherits
-      // footprint/board clearance as KiCad does. KiCad <9 writes 1 nm for explicit 0 against non-zero board clearance.
+      // An opening the hole's own shape, grown evenly, is the hole's mask margin; a mask-only (!copper) NPTH pad in
+      // KiCad does not inherit board pad_to_mask_clearance. KiCad <9 writes 1 nm for explicit 0 against non-zero board clearance.
       const ownMask = own.mask === 1e-6 && version < 20241229 && Math.abs(boardMargins.mask ?? 0) > 1e-9 && Math.abs(w - bare.w) < 1e-6 && Math.abs(h - bare.h) < 1e-6
-        ? 0 : (own.mask ?? fpMargins.mask ?? boardMargins.mask ?? 0);
+        ? 0 : (own.mask ?? 0);
       const ring = G().r6((w - bare.w) / 2 + ownMask), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * ((w - bare.w) / 2)) < 1e-6;
       const tent = {...(!simple || !opened("F") ? {top: true} : {}), ...(!simple || !opened("B") ? {bottom: true} : {})};
       return [{...bare, ...padProps, ...(simple ? {maskExpansion: ring} : {}), ...(Object.keys(tent).length ? {tent} : {})},
