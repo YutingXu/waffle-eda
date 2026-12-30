@@ -22,7 +22,7 @@ const WAYS = {
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const listen = server => new Promise(done => server.listen(0, "127.0.0.1", () => done(server.address().port)));
 
-(async () => {
+require("../../tests/support/async-suite.cjs")(async () => {
   if (process.platform !== "darwin") { console.log("SKIP figures in WebKit: macOS only"); return; }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-figure-")), program = path.join(folder, "figure-webkit"), heard = new Set(), servers = [];
   const ear = async name => { const s = http.createServer((q, r) => r.end()).on("connection", () => heard.add(name)); servers.push(s); return `http://localhost:${await listen(s)}/`; };
@@ -44,4 +44,4 @@ const listen = server => new Promise(done => server.listen(0, "127.0.0.1", () =>
     assert.deepEqual(await run(outside, features), [], "and not with the features that the macOS app turns off");
     console.log("PASS figures in WebKit: " + figures.length + " ways of a click, and the early connection turned off");
   } finally { for (const s of servers) s.close(); fs.rmSync(folder, {recursive: true, force: true}); }
-})().then(() => process.exit(), e => { console.error(e); process.exit(1); });
+}, {exit: true});

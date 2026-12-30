@@ -62,9 +62,7 @@ globalThis.WaffleAIProvidersDesktop = (() => {
     function close() { policyListeners.delete(check); for (const off of unsubscribe) off?.(); }
     const selection = (context.selection ?? []).slice(0,8).filter(id => doc.items.some(item => item.id === id));
     const sources = ["erc","drc"].filter(source => policy.tools.includes("run_" + source));
-    const F = G.WaffleFindings, own = v => v.doc === documentId && sources.includes(v.source ?? F.check(v.check)?.source);
-    const listed = sources.length ? G.WaffleChecks?.listed(project) : null, severities = listed && [...listed.findings.filter(own).map(v => v.severity), ...listed.review.filter(own).map(() => "warning")];
-    const findingCounts = severities && {...Object.fromEntries(F.TIERS.map(tier => [tier, severities.filter(s => s === tier).length])), total:severities.length};
+    const findingCounts = sources.length ? G.WaffleChecks?.listed(project, {documents:[documentId],sources}).counts : null;
     return {
       close,
       async prepare() {

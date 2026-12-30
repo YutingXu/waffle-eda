@@ -1212,4 +1212,4 @@ function checkDraft() {
   });
 }
 
-checkDraft().then(() => console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, a suggestion in 3D, and guards."));
+require("../support/async-suite.cjs")(() => checkDraft().then(() => console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, a suggestion in 3D, and guards.")));

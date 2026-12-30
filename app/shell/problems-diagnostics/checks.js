@@ -605,16 +605,27 @@ globalThis.WaffleChecks = (() => {
     return {total: items.length, counts, by_check, items: items.slice(off, off + lim).map(v => plainViolation(v, docs)), next_offset: off + lim < items.length ? off + lim : null};
   }
   const plainStale = w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc});
-  /** The problems as the user counts them: the total of the status bar, and what it is made of. review: waivers to look at again, each a
-   *  warning. unopened: the documents whose live checks have not run since they changed, and left: [{doc, checks}] those that only Check
-   *  Design runs, which the total lacks. */
-  function listed(project) {
+  /** The problems as the user counts them, for the status bar, Check Design, a provider and an agent. a: {domains, sources (the
+   *  engines that report), documents (ids)} asks for some of them. total: the count of the status bar, without an assembly's hints.
+   *  counts: the total and each severity. review: waivers to look at again, each a warning. worst, unopened (the documents whose live
+   *  checks have not run since they changed) and left ([{doc, checks}] of those that only Check Design runs, which the total lacks) are
+   *  of the whole project. */
+  function listed(project, a) {
     const report = problemReport(project), hint = v => v.domain === "assembly" && v.severity === "hint";
-    return {total: report.total - report.assemblyHints, worst: report.worst, review: report.stale, get unopened() { return unopened(project); }, get left() { return left(project); }, get findings() { return report.assemblyHints ? report.active.filter(v => !hint(v)) : report.active; }};
+    const asked = v => (!a.domains || a.domains.includes(v.domain ?? v.check?.split(".")[0])) && (!a.sources || a.sources.includes(v.source ?? F.check(v.check)?.source)) && (!a.documents || a.documents.includes(v.doc));
+    const of = list => a ? list.filter(asked) : list;
+    return {worst: report.worst, get total() { return a ? this.counts.total : report.total - report.assemblyHints; },
+      get findings() { const list = of(report.active); return report.assemblyHints ? list.filter(v => !hint(v)) : list; }, get review() { return of(report.stale); },
+      get counts() {
+        const list = of(report.active), n = {fatal: 0, error: 0, warning: 0, hint: 0}, review = this.review.length;
+        for (const v of list) n[v.severity]++;
+        n.warning += review;
+        return {...n, total: list.length + review - (report.assemblyHints && list.filter(hint).length)};
+      },
+      get unopened() { return unopened(project); }, get left() { return left(project); }};
   }
   const reviewText = r => (r.title || F.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse";
   const unopenedText = docs => t("checks.status.unopened_names", {names: docs.map(d => d.name).join(", ")});
-
   const leftText = rows => rows.map(({doc, checks}) => t("checks.status.left", {name: doc.name, checks: checks.join(", ")})).join(". ");
 
   // ---------------------------------------------------------------- going to a problem (both editors)
@@ -722,7 +733,7 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const {counts, total} = listed(p, {domains}), s = {...counts, total}, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
+    const s = listed(p, {domains}).counts, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
     if (unavailable.size) {
       s.unavailable = [...unavailable];
       const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");

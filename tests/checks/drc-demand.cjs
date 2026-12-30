@@ -178,9 +178,9 @@ async function oneCount() {
   const same = async result => {
     K.changed(); await Promise.resolve(); // (the status bar answers after the publication)
     const {active, stale, total} = K.problemReport(project), told = K.listed(project);
-    assert.deepEqual([active.length + stale.length, told.total, told.findings.length + told.review.length], [total, total, total]);
+    assert.deepEqual([active.length + stale.length, told.total, told.counts.total, told.findings.length + told.review.length], [total, total, total, total]);
     if (result) assert.equal(result.total, total, "the batch report and the status bar count the same");
-    assert.equal(badge["aria-label"], K.t("checks.status.open", {summary:K.t(total === 1 ? "checks.status.one" : "checks.status.many", {count:total})}));
+    assert.equal(badge["aria-label"], K.t("checks.status.open", {summary:[K.t(total === 1 ? "checks.status.one" : "checks.status.many", {count:total}), K.leftText(told.left)].filter(Boolean).join(". ")}));
     return told;
   };
   let result = await V.run();
@@ -188,8 +188,7 @@ async function oneCount() {
   for (const check of ["layout.viaStyle", "layout.width", "layout.netAntennae"]) assert.ok(told.findings.some(v => v.check === check), check);
   const hint = {key:"insights:one", check:"insights.one", source:"insights", severity:"hint", domain:"layout", doc:board.id, text:"A design hint."};
   K.publish(board.id, "insights", [hint], WaffleFindings.make);
-  const {findings} = K.listed(project);
-  assert.deepEqual([findings.length, findings.filter(v => v.source === "drc").length], [result.total + 1, result.total], "the DRC's findings can be told apart");
+  assert.deepEqual([{domains:["layout"]}, {sources:["drc"]}].map(a => K.listed(project, {documents:[board.id], ...a}).counts.total), [result.total + 1, result.total], "the DRC's findings can be asked for alone");
   K.publish(board.id, "insights", [], WaffleFindings.make);
   WaffleDRCWaivers.add(board, result.violations.find(v => v.type === "viaStyle"), {note:"checked with the fab"});
   J.record(project);
