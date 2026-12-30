@@ -1864,7 +1864,7 @@ globalThis.WafflePCB = (() => {
   // A body record belongs to the placement, not just the package name. Altium stores
   // its outline and STEP origin in absolute board coordinates even when it has an owner.
   function componentBodies(doc, parts, streams, ascii, notes, inline = null, evidence) {
-    const models = new Map(), used = new Map(), payloads = new Map(), counts = {extruded: 0, step: 0, missing: 0, unsupported: 0};
+    const models = new Map(), used = new Map(), payloads = new Map(), counts = {extruded: 0, step: 0, missing: 0, unsupported: 0, undrawn: 0};
     let total = 0, compressed = 0, vertices = 0;
     for (const dir of inline ? ["library/models", "library/modelsnoembed"] : ["models", "modelsnoembed"]) {
       const meta = records(streams?.get(dir + "/data"));
@@ -1924,7 +1924,8 @@ globalThis.WafflePCB = (() => {
       ((item || doc).bodies3d ||= []).push(body);
       counts[body.type]++;
       if (unionIndex(p)) counts.union = (counts.union || 0) + 1;
-      const mapped = body.type !== "unsupported";
+      const mapped = body.type !== "unsupported" || Waffle.isUprightCylinder(body);
+      if (!mapped) counts.undrawn++;
       evidence?.("3D body", sourceRecord, mapped ? "kept" : "approximated", body,
         mapped ? undefined : "Placement and outline retained without an editable model of this type.");
       if (shapeRecord) evidence?.("3D body contour", shapeRecord, "kept", body);
@@ -2030,7 +2031,7 @@ globalThis.WafflePCB = (() => {
     if (used.size) doc.bodyModels = [...used.values()];
     if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + (counts.step === 1 ? " STEP reference)." : " STEP references)."));
     if (counts.missing) notes.push(counts.missing + (counts.missing === 1 ? " STEP body reference needs" : " STEP body references need") + " a matching project model.");
-    if (counts.unsupported) notes.push(counts.unsupported + (counts.unsupported === 1 ? " body record uses" : " body records use") + " an unsupported 3D model type.");
+    if (counts.undrawn) notes.push(counts.undrawn + (counts.undrawn === 1 ? " body record uses" : " body records use") + " an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
   function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
@@ -2050,7 +2051,7 @@ globalThis.WafflePCB = (() => {
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
-    const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),pours=[];
+    const counts=new Map(),notes=[],library=[],placedFrom=new Set(),parts=new Map(),nets=new Map(),pours=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
     const coverlayDropped=src=>{
@@ -2161,6 +2162,7 @@ globalThis.WafflePCB = (() => {
       if(!isLib){
         const kind=R.componentKind(p);if(kind)part.item.componentKind=kind;
         // Fields of the component record Waffle has no place for, counted in the notes.
+        placedFrom.add(R.libraryPart(p.SOURCECOMPONENTLIBRARY,p.SOURCELIBREFERENCE));
         if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
         if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));
         if(p.NAMEAUTOPOSITION!=null||p.COMMENTAUTOPOSITION!=null)report("Components with an Altium designator or comment autoposition, which Waffle does not keep");
@@ -2840,7 +2842,7 @@ globalThis.WafflePCB = (() => {
     for(const [label,n] of counts)notes.push(label+" ("+n+").");
     notes.push((doc.bodyModelVersion ? "PCB import includes 3D bodies. " : "PCB import projects 2D geometry. ") + "Layer-specific pad stacks, pours and manufacturing settings require review in the source design.");
     doc.notes=notes.slice();
-    return {documents:isLib?[]:[doc],library,notes,...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
+    return {documents:isLib?[]:[doc],library,notes,placedFrom:[...placedFrom],...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
   }
   // Two net records are two nets, also where their stored names read the same: the second is "NAME (2)", or the next
   // number that no net of the board has as its own name, as classes and rules name a net by that. names: "" for a

@@ -80,7 +80,7 @@ function checkCylinders() {
   const read = WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row("Post", ""), row("Roll", "|MODEL.3D.ROTX=90")].join("\r\n")));
   const drawn = S.model(projectFor(read), read.documents[0], {deterministic: true}).parts.filter(p => p.body);
   assert.deepEqual(drawn.map(p => [p.body.z0, p.body.z1].map(z => +z.toFixed(3))), [[1, 4]]);
-  assert.equal(read.notes.filter(n => /2 body records use an unsupported 3D model type/.test(n)).length, 1, read.notes.join("\n"));
+  assert.equal(read.notes.filter(n => /^1 body record uses an unsupported 3D model type/.test(n)).length, 1, read.notes.join("\n"));
 }
 
 // Newer files end a flat body with its authored contour. It is the same body, drawn once.

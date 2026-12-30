@@ -134,9 +134,6 @@ globalThis.WafflePartBody = (() => {
     return null;
   }
 
-  /** An Altium cylinder that stands upright is its outline between its heights, as an extruded body is. */
-  const isUprightCylinder = b => b.modelType === "2" && !b.rotation[0] && !b.rotation[1];
-
   // Whether nothing stands where a part is: it is left out of the bill of materials, or a net tie, and has no body, no model and
   // no height (a fiducial, a test point). shown: its bodySource.
   function isEmpty(part, shown) {
@@ -496,6 +493,6 @@ globalThis.WafflePartBody = (() => {
     };
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, isUprightCylinder, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
     L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, polySetIndex, matchPolySet, itemBatch});
 })();

@@ -272,6 +272,8 @@ globalThis.WafflePCBText = (() => {
       letters: sameStyle && item[sourceLetters] || null,
       letterSize: native ? sourceBox.size : height,
       sourceFrame: native && sourceBox.mode === "frame" ? sourceBox : null,
+      // The frame still holds what the file laid out in it.
+      framedAsRead: sameStyle && sourceBox.mode === "frame" && sourceBox.text === item.text && Math.abs(sourceBox.size - height) < 1e-6,
       width: pen,
       strokeFont,
       family: typeof item.family === "string" && item.family.trim() ? item.family.trim() : "Arial",
@@ -294,7 +296,7 @@ globalThis.WafflePCBText = (() => {
     return [text, text.includes("\\") && negate() ? +globalThis.WaffleSchAppearance.singleNegation() : "", p.font, p.height, p.fontWidth, p.width, p.strokeFont, p.family, p.bold, p.italic, p.justify, p.mirrored, p.lineSpacing,
       p.inverted, p.frame, p.margin, p.barcode ? JSON.stringify(p.barcode) : "",
       p.sourceMode,p.projectGrid,p.letters?letterKeys.get(p.letters):"",p.letterSize,p.sourceBox ? [p.sourceBox.width,p.sourceBox.height,p.sourceBox.size].join(",") : "",
-      p.sourceFrame ? [p.sourceFrame.width,p.sourceFrame.height,p.sourceFrame.margin || 0].join(",") : ""].join("\u0001");
+      p.sourceFrame ? [p.sourceFrame.width,p.sourceFrame.height,p.sourceFrame.margin || 0,p.framedAsRead].join(",") : ""].join("\u0001");
   }
 
   // ---------------------------------------------------------------------------

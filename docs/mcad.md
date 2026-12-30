@@ -121,7 +121,7 @@ Files are named after the board. Two boards of one name get their id in the name
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
   - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part. The board's placement has the ID of the board document.
   - A 3D model that a KiCad part only names is read from the KiCad 3D model folders you chose (see [importing](importing.md#kicad)). The preview names a file that was not found, and a body drawn from the footprint stands in for it.
-  - A part that names no 3D model is drawn from the body outline of its footprint, or from the courtyard round its terminals. Where the footprint has neither, as for a hole, a fiducial, a test point or a connector of pads alone, the 3D view and STEP show the pads and no body, as Altium does, and the STEP preview names the part.
+  - A part that names no 3D model is drawn from the body outline of its footprint, or from the courtyard round its terminals. Where the footprint has neither, as for a hole, a fiducial, a test point or a connector of pads alone, the 3D view and STEP show the pads and no body, as Altium does. The 3D view says how many parts have no 3D body, and the STEP preview names them.
   - A STEP file holds a model at any size, but not stretched by a different amount in each direction. A box of the stretched size stands in for such a model, and the preview says so. The 3D view and GLB show it stretched.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 

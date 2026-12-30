@@ -94,7 +94,7 @@ globalThis.WaffleDesignReader = (() => {
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
     if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
     // The report tells of a board's own rules as they are once it has opened (prepare, WaffleImportRules).
-    const rules = files.some(f => /\.pcbdoc$/i.test(f.name)) && await WaffleLazy.need("WaffleImportRules");
+    const rules = files.some(f => /\.pcbdoc$/i.test(f.name)) && (globalThis.WaffleImportRules || await WaffleLazy.need("WaffleImportRules"));
     const source_rules = rules && await rules.mode() === "use" ? "after" : "keep";
     work.check();
     const result = await client.import(input, {source_rules, ...options, signal: work.signal, onProgress(p) {

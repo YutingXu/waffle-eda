@@ -959,6 +959,8 @@ globalThis.WaffleAltiumRecords = (() => {
   const COMPONENT_KIND_FROM_CODE = Object.freeze([null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
   // The kind of a component of a board, null for a standard one. Kinds from Standard (No BOM) on have a field of their own,
   // for programs that do not know them.
+  // The part of a library that a placed component names as its source, as one key; null when it names none.
+  const libraryPart = (library, part) => library && part ? (String(library).split(/[\\/]/).pop() + "\n" + part).toLowerCase() : null;
   const componentKind = r => COMPONENT_KIND_FROM_CODE[Number(r.COMPONENTKINDVERSION3 ?? r.COMPONENTKINDVERSION2 ?? r.COMPONENTKIND)] || null;
   function componentKindFields(kind) {
     const code = COMPONENT_KIND_TO_CODE[kind] || 0;
@@ -1061,7 +1063,7 @@ globalThis.WaffleAltiumRecords = (() => {
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
-    pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE, componentKind, componentKindFields,
+    pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE, componentKind, libraryPart, componentKindFields,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
     typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord

@@ -48,7 +48,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
   // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
   const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, ringTester, bodyRingIndex,
-    paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, isUprightCylinder, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
+    paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
   // Board outline, cutouts, flex regions and drill holes.
@@ -563,7 +563,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           lacks(common, reason); record(base, "missing", told + " It is left out.");
           if (o.instead) parts.push(...solids("envelope"));
         };
-        if (b.type === "extruded" || envelope || isUprightCylinder(b)) {
+        if (b.type === "extruded" || envelope || globalThis.Waffle.isUprightCylinder(b)) {
           const drawn = solids(envelope ? "envelope" : "extruded");
           if (!drawn.length) { lost(UNDRAWN, "a 3D body has no closed outline or no thickness."); continue; }
           record(base, envelope ? "simplified" : "real");
@@ -1495,6 +1495,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, NO_BODY, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
     loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, placement, matrixPlacement, eulerPlacement, limits: reader.LIMITS});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

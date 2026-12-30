@@ -241,9 +241,11 @@ globalThis.WaffleTranslatorAdapters = (() => {
     for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
     // An integrated library beside a design is where its parts came from, not one of its documents: only the parts placed from it join.
-    const placed = new Set(docs.flatMap(d => d.items).filter(i => i.kind === "part").map(i => i.def));
+    // The sheets and boards draw their own copies, and name the library and the part that each was placed from.
+    const placed = new Set(all.flatMap(r => r.placedFrom || []).filter(Boolean)), defs = new Map(p.library.map(d => [d.id, d]));
     for (const e of docs.length ? entries.filter(e => /\.intlib$/i.test(e.name)) : []) {
-      const unused = new Set(e.library.filter(id => !placed.has(id)));
+      const key = id => WaffleAltiumRecords.libraryPart(e.name, defs.get(id).name), unused = new Set(e.library.filter(id => !placed.has(key(id))));
+      if (unused.size < e.library.length) sink.add("Library part","kept",{file:fileName(e)},undefined,e.library.length - unused.size);
       if (!unused.size) continue;
       p.library = p.library.filter(d => !unused.has(d.id)); e.library = e.library.filter(id => !unused.has(id));
       provenance.identityBindings = provenance.identityBindings?.filter(([, id]) => !unused.has(id));
@@ -260,13 +262,16 @@ globalThis.WaffleTranslatorAdapters = (() => {
       // basename only when the file and the requested basename are each unambiguous.
       const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
       const base = n => key(n).split("/").pop();
-      const refs = [...manifest.paths,...(manifest.modelPaths || [])];
+      const refs = [...manifest.paths,...(manifest.modelPaths || [])], integrated = manifest.integratedLibraries || [];
       const counts = new Map();
-      for (const ref of refs) counts.set(base(ref),(counts.get(base(ref))||0)+1);
+      for (const ref of [...refs,...integrated]) counts.set(base(ref),(counts.get(base(ref))||0)+1);
       const exact = new Map(), flat = new Map();
       for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
+      const selected = ref => exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+      for (const ref of integrated) sink.add("Project member",selected(ref)?"kept":"dropped",{file:fileName(manifestFile),object:ref},
+        selected(ref) ? undefined : "The library was not in the selection. The design has its own copies of the parts that it uses.");
       for (const ref of refs) {
-        const found = exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+        const found = selected(ref);
         sink.add("Project member",found?"kept":"dropped",{file:fileName(manifestFile),object:ref},found ? undefined : "Referenced file was not in the selection.");
         if (!found) notes.push("Referenced file could not be opened: " + ref);
       }

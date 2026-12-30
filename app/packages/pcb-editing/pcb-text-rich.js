@@ -163,10 +163,11 @@ globalThis.WafflePCBTextRich = (() => {
     const s = h / (p.sourceMode ? m.cell || 1 : m.cap);
     if (p.sourceFrame) {
       const maxWidth = Math.max(0,p.sourceFrame.width - 2 * (p.sourceFrame.margin || 0));
-      // A font that is not installed may run wider than the file's own. A frame too low for a second line held each line whole, and
-      // any frame held its longest word: the letters are condensed to do so again.
-      const whole = p.sourceFrame.height < 1.6 * p.sourceFrame.size, held = whole ? lines.map(line => line.trimEnd()) : lines.flatMap(line => line.split(/\s+/));
-      if (maxWidth) fit = Math.min(1, maxWidth / Math.max(1e-9, ...held.map(run => source().advance(key, run) * s)));
+      // The font here may run wider than the file's own, for which another stands in when it is not installed. A frame too low for a
+      // second line held each line whole, and any frame held its longest word: the letters are condensed to do so again. Text that
+      // was edited since wraps at its own width.
+      const whole = p.framedAsRead && p.sourceFrame.height < 1.6 * p.sourceFrame.size, held = whole ? lines.map(line => line.trimEnd()) : lines.flatMap(line => line.split(/\s+/));
+      if (maxWidth && p.framedAsRead) fit = Math.min(1, maxWidth / Math.max(1e-9, ...held.map(run => source().advance(key, run) * s)));
       if (!whole) lines = lines.flatMap(line => {
         const wrapped = [];
         let run = "";

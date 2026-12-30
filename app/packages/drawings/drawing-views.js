@@ -239,24 +239,19 @@ globalThis.WaffleDrawingViews = (() => {
     for (const t of tris) for (const p of t.p) box = box ? [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])] : [p[0], p[1], p[0], p[1]];
     return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length, notes: withoutModel(m)};
   }
-  // Component heights for section views (mm above the board surface), by part ID: generated bodies
-  // from the 3D export carry their height; parts with a 3D model use its bounding box.
+  // Component heights for section views (mm above the board surface), by part ID: {height, estimated}. A part that has neither a
+  // 3D body nor a height gets the height that is usual for its package, which is an estimate. Nothing stands at an empty part.
   function heights(project, board, options = {}) {
     const S = globalThis.WaffleSTEP, out = new Map();
     if (!S?.model) return out;
-    const m = S.model(project, board, {copper: false, silk: false, holes: false, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
-    for (const p of m.parts || []) {
-      let h = fin(p.height) && p.height > 0 ? p.height : p.body && fin(p.body.z1) && fin(p.body.z0) ? p.body.z1 - p.body.z0 : null;
-      if (!(h > 0) && p.model?.data) {
-        try {
-          const one = S.mesh({...m, parts: [p], board: null}, {tolerance: .2}).parts;
-          let lo = Infinity, hi = -Infinity;
-          for (const q of one) { const P = q.positions, M = q.matrix; for (let i = 0; i < P.length; i += 3) { const z = M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]; if (z < lo) lo = z; if (z > hi) hi = z; } }
-          if (hi > lo) h = hi - lo;
-        } catch { h = null; }
-      }
-      if (p.id != null && h > 0) out.set(String(p.id), r4(h));
+    const variant = options.variant !== undefined ? {variant: options.variant} : {}, unknown = [];
+    const heightOf = globalThis.WafflePartBody.heights(project, board, new Map(project.library.map(d => [d.id, d])), variant);
+    for (const i of board.items) if (i.kind === "part") {
+      const {height} = heightOf(i);
+      if (height > 0) out.set(String(i.id), {height: r4(height), estimated: false}); else unknown.push(i);
     }
+    const guesses = unknown.length ? S.model(project, board, {copper: false, silk: false, holes: false, models: false, estimates: true, items: unknown, ...variant}).parts : [];
+    for (const p of guesses) if (p.source === "generated") out.set(String(p.id), {height: p.empty ? 0 : r4(p.height), estimated: !p.empty});
     return out;
   }
 
@@ -854,7 +849,8 @@ globalThis.WaffleDrawingViews = (() => {
         if (lo > hi) [lo, hi] = [hi, lo];
         t0 = Math.max(t0, lo); t1 = Math.min(t1, hi);
       }
-      if (t1 - t0 > 1e-6) parts.push({ref: p.ref, side: p.side, t0, t1, h: H.get(String(p.id)) || 1, dnp: p.dnp});
+      const {height: h, estimated} = H.get(String(p.id)) || {height: 1, estimated: true};
+      if (h > 0 && t1 - t0 > 1e-6) parts.push({ref: p.ref, side: p.side, t0, t1, h, estimated, dnp: p.dnp});
     }
     const T = G.thickness > 0 ? G.thickness : 1.6;
     const layers = (G.stack?.layers || []).filter(l => l.thickness > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
@@ -864,7 +860,10 @@ globalThis.WaffleDrawingViews = (() => {
   }
   function sectionOf(view, ctx) {
     const key = "s|" + JSON.stringify([view.a, view.b, view.scale, view.options || {}, view.board || "", view.parent || ""]);
-    return ctx.memo ? ctx.memo(view, key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx);
+    const S = ctx.memo ? ctx.memo(view, key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx), guessed = S.parts.filter(p => p.estimated).map(p => p.ref);
+    if (guessed.length) ctx.problem?.("Section " + (view.label || "?") + "–" + (view.label || "?") + ": the design gives no height for " + guessed.slice(0, 6).join(", ") +
+      (guessed.length > 6 ? " and " + (guessed.length - 6) + " more" : "") + ". The height drawn is an estimate.");
+    return S;
   }
   function hatch(c, env, x0, y0, x1, y1, step) {
     if (x1 - x0 <= 0 || y1 - y0 <= 0) return;
