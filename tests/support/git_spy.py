@@ -59,8 +59,9 @@ os.execv(os.environ['WAFFLE_TEST_REAL_GIT'], [os.environ['WAFFLE_TEST_REAL_GIT']
 
     def git(self, root, *args):
         # Explicit setup and the final commit bypass the capture executable.
+        # After a commit Git would tidy the repository in the background and write under .git while a test compares it.
         return subprocess.check_output([self.real, "-C", str(root), "-c", "user.name=Waffle Fixture",
-                                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false",
                                         "-c", "core.hooksPath=" + os.devnull, *args], env=self.env)
 
     def initialize(self, root):
