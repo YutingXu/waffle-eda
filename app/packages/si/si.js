@@ -60,15 +60,15 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //       pairs, violations, stats); WaffleSI.steps(...) is the same as a generator (yields per net)
 //   WaffleSI.kb(geom, w, s) / WaffleSI.crosstalk({kb, kf, length, v, rise}) / broadside(...)
 //   WaffleSI.headless(args, host) (MCP si_analysis); WaffleSI.open(ctx) (dialog)
-// Options: target (default 50 Ω) and diffTarget (100 Ω) with tolerance (10 %) for nets
-//   without a profile; rise (ns, 0.5); returnRadius (1 mm); capRadius (5 mm); maxGap
+// Options: target and diffTarget (none by default) with tolerance (10 %) for nets without a
+//   profile: a net with neither has its impedance worked out and not judged; rise (ns, 0.5); returnRadius (1 mm); capRadius (5 mm); maxGap
 //   (crosstalk search, edge gap mm; default 4 h clamped to 0.25..2 mm); maxCrosstalk (5 %);
 //   antipad (1.0 mm beyond a via land); includePower (power/ground nets are skipped by default).
 globalThis.WaffleSI = (() => {
   const EPS = 1e-9, C0 = 299.792458 /* mm/ns */, SIN_PAR = Math.sin(10 * Math.PI / 180);
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
-  const DEFAULTS = Object.freeze({target: 50, diffTarget: 100, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
+  const DEFAULTS = Object.freeze({target: null, diffTarget: null, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const r2 = v => Number.isFinite(v) ? Math.round(v * 100) / 100 + 0 : v;
@@ -952,8 +952,6 @@ globalThis.WaffleSI = (() => {
   function clean(o) {
     const out = {};
     for (const k of Object.keys(DEFAULTS)) if (o[k] !== undefined && o[k] !== null && o[k] !== "") out[k] = +o[k];
-    if (o.target === null) out.target = null;
-    if (o.diffTarget === null) out.diffTarget = null;
     return out;
   }
   // Answers worked out once per context. Those that read the layer stack and the layers that carry
@@ -974,7 +972,7 @@ globalThis.WaffleSI = (() => {
       try { c = pair ? ctx.q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stack || undefined}) : ctx.q?.("width", {net, layer: key, stack: stack || undefined}); } catch { c = null; }
       if (c?.impedance) return {target: c.impedance.target, tolerance: c.impedance.tolerance, profile: c.impedance.profile, diff: !!pair, source: "profile", gapMax: c.gapMax ?? null, gap: c.impedance.gap ?? null, maxUncoupled: c.maxUncoupled ?? null};
       const t = pair ? o.diffTarget : o.target;
-      return {target: Number.isFinite(t) && t > 0 ? t : null, tolerance: o.tolerance, profile: null, diff: !!pair, source: Number.isFinite(t) && t > 0 ? "default" : "none",
+      return {target: Number.isFinite(t) && t > 0 ? t : null, tolerance: o.tolerance, profile: null, diff: !!pair, source: Number.isFinite(t) && t > 0 ? "given" : "none",
         gapMax: c?.gapMax ?? null, gap: c?.gapPreferred ?? c?.gapMin ?? null, maxUncoupled: c?.maxUncoupled ?? null};
     });
   }
@@ -1992,7 +1990,9 @@ globalThis.WaffleSI = (() => {
       }
     }
     const hatched = hatchedRefs.size ? I().hatchedReferenceNote(ctx.doc, [...hatchedRefs]) : null;
-    const out = {document_id: ctx.doc.id, nets, events, returns, crosstalk, pairs, notes: hatched ? [...ctx.notes, hatched] : [...ctx.notes], options: {...ctx.opts},
+    const open = nets.filter(n => n.segments && !n.target).length;
+    const notes = [...ctx.notes, ...(hatched ? [hatched] : []), ...(open ? [open + (open === 1 ? " net has" : " nets have") + " no impedance target: impedance shown, not judged. Give the rule of the net an impedance profile, or enter a target."] : [])];
+    const out = {document_id: ctx.doc.id, nets, events, returns, crosstalk, pairs, notes, options: {...ctx.opts},
       ...(ctx.copperUnverified ? {verdict: "unverified"} : null),
       stats: {ms: r2(ms), nets: nets.length, segments: ctx.segs.length, context_ms: r2(ctx.built)}};
     out.violations = violations(out);
@@ -3300,8 +3300,8 @@ globalThis.WaffleSI = (() => {
         const targetsInfo = el("span", null, "si-targets-info");
         const fallbackRow = band("Fallback impedance targets"); fallbackRow.hidden = true;
         fallbackRow.append(
-          makeField("target", "Z target", "Ω", 50),
-          makeField("diffTarget", "Zdiff target", "Ω", 100),
+          makeField("target", "Z target", "Ω", ""),
+          makeField("diffTarget", "Zdiff target", "Ω", ""),
           makeField("tolerance", "Tolerance", "%", 10)
         );
         const fallbackBtn = button("Fallback defaults…", () => {
@@ -3326,8 +3326,9 @@ globalThis.WaffleSI = (() => {
             }
             if (profs.length > 6) targetsInfo.append(el("span", "+" + (profs.length - 6) + " more", "ui-badge"));
           } else {
-            const z = inputs.target.value || "50", zd = inputs.diffTarget.value || "100", tol = inputs.tolerance.value || "10";
-            targetsInfo.append("No layer stack profiles, using fallback ", el("span", z + " / " + zd + " Ω ±" + tol + "\u00a0%", "ui-badge"));
+            const z = inputs.target.value, zd = inputs.diffTarget.value, tol = inputs.tolerance.value || "10";
+            if (z || zd) targetsInfo.append("No layer stack profiles, using fallback ", el("span", (z || "—") + " / " + (zd || "—") + " Ω ±" + tol + "\u00a0%", "ui-badge"));
+            else targetsInfo.append("No layer stack profiles. Impedance is shown, not judged.");
           }
         }
         refreshTargetBadges();
@@ -3515,7 +3516,7 @@ globalThis.WaffleSI = (() => {
           const mRow = (label, value, tone) => WaffleUIKit.propRow(label, tone ? WaffleUIKit.badge(value, TONES[tone]) : value);
           metrics.append(
             mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
-            mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),
+            mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "given" ? " (fallback)" : "") : "None"),
             mRow("Worst Δ", pct(n.worstDev), n.worstDev != null ? (n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok") : null),
             mRow("Length", fmt(n.length) + (n.outside > 0 ? " · " + fmt(n.outside) + " outside" : "")),
             mRow("Findings", "Reference " + n.events.length + " · Return path " + n.counts.ret + " · Crosstalk " + n.counts.xt)
@@ -3570,7 +3571,7 @@ globalThis.WaffleSI = (() => {
           if (tab === "nets") mainPane.append(table(["Net", "Status", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Reference", "num"], ["Return path", "num"]],
             sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, of: n,
               cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), statusPill(n.status), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
-                numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "default" ? "*" : "") : "—"),
+                numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "given" ? "*" : "") : "—"),
                 numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret)]})),
             n => locate(n.results.keys().next().value?.id, null, n.net), ["No routed signal nets", "Route a signal net, then analyse the board again."]));
           if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e === opened, of: e,
