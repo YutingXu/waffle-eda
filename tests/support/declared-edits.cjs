@@ -76,6 +76,9 @@ async function step(page, label, run, {steps = 1, full = 0, library = false, sen
   await idle(page);
   const before = await state(page);
   await run(page);
+  // (The input after a number field waits for its value, which waits for numeric-fields.js the first time: app/lazy.js.)
+  await page.waitForFunction(([json, steps]) => WaffleNavHost.undoSteps().history.length >= steps && JSON.stringify(WaffleNavHost.project()) !== json,
+    [before.json, before.steps + (steps ?? 0)]).catch(() => { /* the checks below say what is missing */ });
   const after = await state(page);
   assert.ok(after.json !== before.json, label + ": changed the project");
   assert.equal(after.missed, before.missed, label + ": declared everything it changed");
