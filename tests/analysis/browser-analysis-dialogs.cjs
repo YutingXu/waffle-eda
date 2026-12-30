@@ -67,7 +67,7 @@ module.exports = async function analysisDialogs(browser) {
     await paused.getByRole("button", {name: "Resume extensions", exact: true}).click();
     await paused.waitFor({state: "detached"});
     assert.equal(await page.evaluate(() => WaffleExtensions.safeMode), false, "Resume extensions resumes the extensions");
-    await page.waitForFunction(() => document.activeElement.textContent === "New bench"); // the simulation tool opens, and takes the focus once
+    await page.waitForFunction(() => document.activeElement.textContent === "New bench"); // the simulation tool opens with the focus in it
 
     // 4. PDN analyser: Analyse all rails analyses the board's rails.
     await page.evaluate(async () => {
