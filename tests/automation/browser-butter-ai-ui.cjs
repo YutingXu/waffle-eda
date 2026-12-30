@@ -984,7 +984,7 @@ async function stepsWalk(browser, profile, shots) {
     await change.waitFor();
     assert.equal(await words(change.locator(".ui-section-title")), "Move C1 3.6 mm, VDD tracks to 0.6 mm, R2 100 Ω to 220 Ω, 1 more change");
     assert.deepEqual([await ticks(), await ends()], ["1111", ["", "0.48→0.60 mm", "", "100→220 Ω"]]);
-    assert.equal(await row("Reroute FILTER").locator(".ui-row-detail").textContent(), "2 tracks, 1 via, 5.1 mm long, 1 track removed");
+    assert.equal(await row("Reroute FILTER").locator(".ui-row-detail").textContent(), "Adds 2 tracks and 1 via (5.1 mm), removes 1 track");
     // A new part tells what it is and its nets: not again the letters of its designator, nor its one net where that has a row of its own.
     assert.deepEqual(await page.evaluate(() => {
       const live = WaffleNavHost.project(), now = Waffle.clone(live), board = now.documents.find(d => d.kind === "pcb"), track = board.items.find(i => i.kind === "track" && i.net === "VDD");
@@ -996,6 +996,10 @@ async function stepsWalk(browser, profile, shots) {
     // The rules are checked for exactly the ticked steps, on the design as it is.
     const problems = change.locator(".agent-change-problems"), checked = async () => { await page.waitForFunction(() => /(\d|No) new problem/.test(document.querySelector(".agent-change-problems")?.textContent)); return words(problems); };
     assert.match(await checked(), /^\d+ new problems: a short between track FILTER and C1, a short between via GND and C1 \(\d+\), an open connection between C1 and U1 \(\d+\) and \d+ more\./);
+    assert.match(await words(bar), /\. \d+ new problems\./);
+    assert.equal(await bar.locator(".ui-dot").getAttribute("data-tone"), await problems.locator(".ui-dot").getAttribute("data-tone"));
+    // Of two pins of one part it is said which they are.
+    assert.equal(await page.evaluate(() => WaffleAgentView.newProblems({introduced:{total:1, items:[{type:"layout.unrouted", severity:"warning", title:"Net GND between U1.2 and U1.4", objects:[{id:"a", name:"U1"}, {id:"a", name:"U1"}]}]}, resolved:0, complete:true})), "1 new problem: Net GND between U1.2 and U1.4.");
     await problems.getByRole("button", {name:"C1 and U1"}).click();
     await page.waitForFunction(() => WaffleNavHost.selection().length === 2);
     await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.act("fit"); });
@@ -1166,7 +1170,7 @@ async function stepsWalk(browser, profile, shots) {
     // What it brings along is told in the receipt as well.
     const brings = (await words(last.locator(".agent-change-problems"))).match(/^\d+ new problems?/)[0];
     await last.locator(".agent-apply").click();
-    await last.getByText("1 change applied as one step. " + brings + ".").waitFor();
+    await last.locator('.ui-notice[data-tone="warning"]', {hasText:"1 change applied as one step. " + brings + "."}).waitFor();
     await last.getByRole("button", {name:"Undo"}).click();
     await last.getByText("Undone.").waitFor();
 
@@ -1177,6 +1181,48 @@ async function stepsWalk(browser, profile, shots) {
     const listed = page.locator("dialog[open].intel-review-dialog");
     assert.match(await words(listed), /Library part.*CL10B223KB8/); assert.doesNotMatch(await words(listed), /cap-22n|std-c/);
     await listed.getByRole("button", {name:"Cancel"}).click();
+    // One that a later answer took back says so.
+    await suggest(`step("Set R1 to 1k", all => { for (const i of all) if (i.ref === "R1") i.value = "1k"; });`);
+    await page.evaluate(() => { WaffleAskUI.turns.at(-1).proposal = "withdrawn"; return WaffleAskUI.refresh(); });
+    await last.getByText("A later answer took this suggestion back.").waitFor();
+    // A variant with a value of its own goes on to show that one, and the row, the canvas and the receipt say so.
+    await page.evaluate(() => WaffleAskUI.newThread());
+    await page.evaluate(async () => { const h = WaffleNavHost, V = await WaffleLazy.need("WaffleVariants"), board = h.project().documents.find(d => d.kind === "pcb"); await h.selectDocument(board.id);
+      h.edit(p => { const made = V.create(h.project(), {name:"48V"}); V.setParts(h.project(), made.id, [V.keyOf(board.items.find(i => i.ref === "R1"))], {alternate:{value:"18k"}}); V.setActive(h.project(), made.id); }, "Variant"); });
+    await suggest(`step("Set R1 to 20k", all => { for (const i of all) if (i.ref === "R1") i.value = "20k"; });`);
+    const tag = () => page.evaluate(() => WaffleAgentOverlay.state().preview.tags.filter(Boolean).map(s => s.replaceAll("\u00a0", " "))), use = name => page.evaluate(name => { const h = WaffleNavHost, V = WaffleVariants; h.edit(() => { V.setActive(h.project(), V.list(h.project()).find(v => v.name === name)?.id ?? null); }, "Variant"); }, name);
+    assert.match(await words(last.locator(".agent-change-row")), /48V keeps 18k/);
+    assert.ok((await tag()).every(s => s.endsWith("20k (48V keeps 18k)")), JSON.stringify(await tag()));
+    await use(null);
+    await waitUntil(page, () => !document.querySelector(".agent-change-row").textContent.includes("keeps"));
+    assert.ok((await tag()).every(s => s.endsWith("20k")));
+    await use("48V");
+    await last.getByText("48V keeps 18k").waitFor();
+    // A released design takes nothing: its notice stands alone and the card says why. A new revision goes on with the conversation and what waits in it.
+    const bars = () => page.locator(".agent-preview-bar").count(), floats = () => page.evaluate(() => [...document.querySelectorAll(".ui-notice[data-floating]")].filter(n => n.checkVisibility()).map(n => n.className.replace("ui-notice ", "")));
+    await bar.waitFor();
+    await page.evaluate(async () => { const h = WaffleNavHost, [R] = await WaffleLazy.need(["WaffleRevisions", "WaffleRevisionsUI"]); WaffleRevisionRecord.allow(() => h.edit(() => R.freeze(h.project(), {letter:"A"}), "Release", [{fields:["revision", "revisions", "releases"]}]), h.project()); });
+    await page.locator(".revision-banner").waitFor();
+    await waitUntil(page, () => document.querySelector(".agent-apply").disabled);
+    assert.deepEqual([await floats(), await last.getByRole("button", {name:"Review…"}).isDisabled(), await last.locator(".agent-apply").getAttribute("data-variant"), await bars()], [["revision-banner"], true, "secondary", 0]);
+    const reason = last.locator(".agent-change-problems p", {hasText:"Not checked for new problems."});
+    await reason.waitFor();
+    assert.ok(await reason.evaluate(p => p.scrollWidth <= p.clientWidth && getComputedStyle(p).whiteSpace !== "nowrap"), "the reason is read whole");
+    await shot(page, "22-released", "body");
+    await page.locator(".revision-banner").getByRole("button", {name:/^New revision/}).click();
+    await bar.waitFor();
+    await waitUntil(page, () => !document.querySelector(".agent-apply").disabled);
+    assert.deepEqual([await floats(), await page.evaluate(() => WaffleAskUI.turns.map(t => t.proposal))], [["agent-preview-bar"], ["pending"]]);
+    await shot(page, "23-new-revision", "body");
+    await last.locator(".agent-apply").click();
+    await last.getByText(/applied as one step\..* 48V keeps 18k for R1\./).waitFor();
+    // An answer that runs is of the draft that it was asked about. It ends with that one, and stays with what it wrote.
+    await input.fill("Hold, Half more.");
+    await input.press("Enter");
+    await view.locator(".ui-exchange:last-child", {hasText:"The first half"}).waitFor();
+    await page.evaluate(() => WaffleNavHost.edit(() => { WaffleRevisions.newFrom(WaffleNavHost.project(), "A", {park:true}); }, "New revision", WaffleNavHost.touchedAll));
+    await view.getByText("Stopped because another project or draft was opened.").waitFor();
+    assert.deepEqual(await page.evaluate(() => WaffleAskUI.turns.map(t => [t.prompt, t.result.text])), [["Again.", "Here it is."], ["Hold, Half more.", "The first half"]]);
     // Of a change of two boards each has its own preview, and keeps it while the other is asked: a 3D view draws again only for a new one.
     assert.deepEqual(await page.evaluate(() => {
       const h = WaffleNavHost, O = WaffleAgentOverlay, one = h.project().documents.find(d => d.kind === "pcb"), two = {...Waffle.clone(one), id:"board-two", items:Waffle.clone(one.items).map(i => ({...i, id:"two-" + i.id}))};
@@ -1353,6 +1399,29 @@ async function folderWalk(browser) {
     await page.getByText("ZZ9 is not in this project.").first().waitFor();
     assert.deepEqual(s.errors, []);
     await s.close();
+
+    // The first save opens the project again from its folder. The conversation goes on, and what waits in it can still be applied. It is there when the folder is opened again.
+    const first = await host.session(), kept = first.page.locator('[data-tool-surface="agent"]'), saved = path.join(dir, "Saved", "Demo.waffle");
+    const {document_id, id} = await first.page.evaluate(async () => { const h = WaffleNavHost; await h.openProject(WaffleParts.example()); const board = h.project().documents.find(d => d.kind === "pcb"); await h.selectDocument(board.id); return {document_id:board.id, id:board.items.find(i => i.ref === "C1").id}; });
+    await first.page.evaluate(agentHost, {edits:[{document_id, id, part:true, field:"value", value:"270 pF"}]});
+    await first.page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
+    await kept.locator("textarea").fill("Change it.");
+    await kept.locator("textarea").press("Enter");
+    await kept.locator(".agent-change").waitFor();
+    host.create(() => saved);
+    await first.page.evaluate(() => { void WaffleNavHost.act("save"); });
+    await first.page.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return f && !f.dirty; });
+    await kept.locator(".agent-change").waitFor();
+    assert.deepEqual(await first.page.evaluate(() => WaffleAskUI.turns.map(t => [t.prompt, t.proposal])), [["Change it.", "pending"]]);
+    await kept.locator(".agent-apply").click();
+    await waitUntil(first.page, () => WaffleAskUI.turns.at(-1).proposal === "applied");
+    host.pick(saved);
+    const later = await host.session({context:first.page.context()});
+    await open(later);
+    await later.page.evaluate(async () => { WafflePrefs.set("butter.ai", true); await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); });
+    await later.page.locator(".ui-exchange", {hasText:"Change it."}).waitFor();
+    assert.deepEqual([...first.errors, ...later.errors], []);
+    await later.close();
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
 

@@ -31,7 +31,7 @@ globalThis.WaffleAskUI = (() => {
   const toolName = id => TOOLS.find(([key]) => key === id)?.[1] ?? id;
   const MAX_SELECTION = 8, MAX_ANSWER = 4000, MAX_LOG = 40;
   let handle = null, surfaceCtx = null, ui = null, tab = "ask", trust = "review", followAgent = false, workspaceMode = "eda";
-  let writeConfirmed = false, confirmingWrite = false, savedEdaLayout = null, state = null, serial = 0, loadedScopeKey = null, loadedOwner = null, loadSeq = 0;
+  let writeConfirmed = false, confirmingWrite = false, savedEdaLayout = null, state = null, serial = 0, loadedScopeKey = null, loadedOwner = null, loadedDraft = null, loadSeq = 0;
   let bridgeSession = null, offBridge = null, offAgentEvents = null, offHost = [], openDocument = null;
   let mentionMenu = null, mentionItems = [], mentionIndex = 0, mentionAnchor = null, streamWindow = null, placed = 0, saveTimer = 0;
   let unseen = null; // the turn that was answered below what the user reads
@@ -44,9 +44,9 @@ globalThis.WaffleAskUI = (() => {
     ["write", "Write", "Applies each answer's changes by itself, as one Undo step, unless they bring new problems.", "Write: applies its changes by itself"]];
   const {agentName} = View;
   const currentScopeKey = () => Store.scopeKey(host());
-  /** Whether the same project and draft is still in front. */
-  function scopeHeld() {
-    const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false}), scope = currentScopeKey();
+  /** Whether the same project is still in front. draft: and the same draft of it. */
+  function scopeHeld({draft = false} = {}) {
+    const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false, object: false, draft}), scope = currentScopeKey();
     return () => (!owner || owner()) && currentScopeKey() === scope;
   }
   const isOpen = () => !!(handle && handle.isOpen());
@@ -75,7 +75,7 @@ globalThis.WaffleAskUI = (() => {
       if (!writeConfirmed) {
         if (confirmingWrite) { render(); return; }
         confirmingWrite = true;
-        const here = scopeHeld();
+        const here = scopeHeld({draft: true});
         try {
           const yes = await G.WaffleShell.confirm("In Write mode the agent's changes are applied by themselves at the end of each answer, as one Undo step, unless they bring new problems. Released revisions stay protected. A locked object stays where and what it is, but the designator, value and parameters of a locked part can change.",
             {title: "Allow changes?", confirmLabel: "Allow changes"});
@@ -99,7 +99,7 @@ globalThis.WaffleAskUI = (() => {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
   }
 
-  /** The open thread as it is stored where it belongs, also when the project or draft has just changed. None while the threads are read. */
+  /** The open thread as it is stored where it belongs, also when the project has just changed. None while the threads are read. */
   function snapshotActiveThread() {
     const thr = activeThread();
     if (!thr) return null;
@@ -133,19 +133,33 @@ globalThis.WaffleAskUI = (() => {
     saveTimer = setTimeout(() => { saveTimer = 0; void persistSnapshot(snap); }, 220);
   }
 
-  /** The project or draft of the thread goes: what runs ends with what it wrote, the thread is stored and kept for as long as the
-   *  project stays open, Write ends, and nothing of it stays in the view while the threads of the next one are read. */
-  function leaveThread(why = "project_left") {
+  /** The draft goes that was asked about: what runs ends with what it wrote, and so does Write. */
+  function leaveDraft(why = "project_left") {
     if (isWorking() && why === "project_left") host()?.info?.(agentName(turns.at(-1).providerLabel) + ": " + View.left());
     cancelAllLocalTurns(why);
     for (const turn of turns) if (turn.status === "working") failTurn(turn, why);
-    void persistActiveThread();
-    if (loadedOwner) Store.park(loadedScopeKey, threads.sort((a, b) => (b.id === activeThreadId) - (a.id === activeThreadId)), loadedOwner); // it opens on the one in view
-    queue.length = turns.length = attachments.length = 0;
-    threads = []; activeThreadId = loadedScopeKey = loadedOwner = null;
-    setDraft("");
     writeConfirmed = false;
     if (trust === "write") trust = "review";
+  }
+  /** Another draft of the same project is in front: its conversations go on in it. */
+  function followDraft() {
+    if (!loadedDraft || loadedDraft()) return;
+    leaveDraft();
+    loadedDraft = G.WaffleProjectSession.holdDraft(host());
+    resetBridge(); ensureBridge();
+    scheduleSaveThread();
+    queueMicrotask(render); // after the canvas let go of what it showed for the draft before
+  }
+
+  /** The project of the thread goes: the thread is stored and kept for as long as the project stays open, and nothing of it stays in
+   *  the view while the threads of the next one are read. */
+  function leaveThread(why) {
+    leaveDraft(why);
+    void persistActiveThread();
+    if (loadedOwner) Store.park(threads.sort((a, b) => (b.id === activeThreadId) - (a.id === activeThreadId)), loadedOwner); // it opens on the one in view
+    queue.length = turns.length = attachments.length = 0;
+    threads = []; activeThreadId = loadedScopeKey = loadedOwner = loadedDraft = null;
+    setDraft("");
   }
 
   function activateThread(thr) {
@@ -171,7 +185,7 @@ globalThis.WaffleAskUI = (() => {
     const loaded = await Store.listThreads(scope, h?.activeProjectId()).catch(() => { /* silent: optional-cache */ return []; });
     if (seq !== loadSeq || !here()) return;
     threads = loaded.length ? loaded : [makeThread(scope)];
-    loadedOwner = h && G.WaffleProjectSession.holdDraft(h);
+    if (h) { loadedOwner = G.WaffleProjectSession.hold(h); loadedDraft = G.WaffleProjectSession.holdDraft(h); }
     if (ui?.input.value) threads[0].draftText = [threads[0].draftText, ui.input.value].filter(Boolean).join("\n"); // typed meanwhile
     activateThread(threads[0]);
   }
@@ -224,7 +238,7 @@ globalThis.WaffleAskUI = (() => {
   const threadTitle = thr => (thr?.id === activeThreadId && turns.length ? Store.deriveTitle(turns) : thr?.title) || "New thread";
   function threadEntries() {
     return [...threads.map(thr => ({label: threadTitle(thr), radio: true, checked: thr.id === activeThreadId, run: () => void selectThread(thr.id)})),
-      "-", {label: "New thread", icon: "plus", run: () => void newThread()}];
+      ...(turns.length ? ["-", {label: "New thread", icon: "plus", run: () => void newThread()}] : [])]; // an empty one is a new thread already
   }
 
   function renderThreadList() {
@@ -698,7 +712,7 @@ globalThis.WaffleAskUI = (() => {
   /** What a question suggests, whether or not it was answered to the end. */
   function changePart(turn, add) {
     const {proposal, suggestionRefused: refused} = turn.result || {};
-    if (proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits], () => View.change(turn, host()?.project?.(), Change.acts));
+    if (proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits, Change.standing()], () => View.change(turn, host()?.project?.(), Change.acts));
     if (refused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: refused})));
   }
 
@@ -1237,7 +1251,7 @@ globalThis.WaffleAskUI = (() => {
         if (event === "selection" && h.currentId() === openDocument && !isWorking()) Overlay.clearInspectionHalo();
         if (event === "change") {
           Change.refitLater();
-          if (isOpen() && currentScopeKey() !== loadedScopeKey) void render(); // another draft was started
+          followDraft();
           if (detail?.source === "undo") queueMicrotask(() => { if (currentScopeKey() === loadedScopeKey && restate(U.authored(h))) { scheduleSaveThread(); render(); } }); // after the receipt that is drawn
           return;
         }
@@ -1280,6 +1294,7 @@ globalThis.WaffleAskUI = (() => {
     if (tab !== "ask") setTab("ask");
     await loadThreadsForScope();
     if (!owner() || !isOpen()) return null;
+    followDraft();
     if (shut) { Change.refit(); restate(); }
     if (finding) attachFinding(finding);
     if (attachment) addAttachment(attachment);

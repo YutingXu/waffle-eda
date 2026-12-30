@@ -690,14 +690,15 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!/<\/script|<!--/i.test(kit));
   }
 
-  // ---- 10. WaffleAgentStore: real WaffleRevisionRecord draft scoping, stale-on-persist proposals, budget cap, retention
+  // ---- 10. WaffleAgentStore: one place for all revisions of a project, stale-on-persist proposals, budget cap, retention
   {
     Store.clearMemory();
     const projDraftA = makeProject({id: "proj-A", revision: {id: "draft-A", status: "draft", letter: "A"}});
-    const projDraftB = makeProject({id: "proj-A", revision: {id: "draft-B", status: "draft", letter: "B"}});
+    const projDraftB = makeProject({id: "proj-A", revision: {id: "draft-B", status: "draft", letter: "B"}}), projOther = makeProject({id: "proj-B"});
     const scopeA = Store.scopeKey({project: projDraftA});
-    const scopeB = Store.scopeKey({project: projDraftB});
-    assert.notEqual(scopeA, scopeB, "real WaffleRevisionRecord drafts have distinct scope keys");
+    assert.equal(Store.scopeKey({project: projDraftB}), scopeA, "a new revision goes on with the threads of the project");
+    const scopeB = Store.scopeKey({project: projOther});
+    assert.notEqual(scopeA, scopeB, "another project has its own");
 
     const t1 = Store.createThreadRecord(scopeA, {draftText: "unsent note", trustMode: "review"});
     t1.turns = [
@@ -715,7 +716,7 @@ require("../support/async-suite.cjs")(async () => {
     const listA = await Store.listThreads(scopeA);
     const listB = await Store.listThreads(scopeB);
     assert.equal(listA.length, 1);
-    assert.equal(listB.length, 0, "threads are isolated per project/draft");
+    assert.equal(listB.length, 0, "threads are isolated per project");
     assert.equal(listA[0].title, "Check @U3 thermal dissipation");
     assert.equal(listA[0].draftText, "unsent note");
     assert.ok(listA[0].turns[0].enabledOps instanceof Set && listA[0].turns[0].enabledOps.has(0), "hydrates enabledOps Set");
@@ -724,6 +725,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(listA[0].turns[1].status, "failed");
     assert.equal(listA[0].turns[1].code, "cancelled", "working turn serializes safely as cancelled");
 
+    // While the project stays open its threads are there as they stand. Closed, it has what is stored.
+    let owner = {id: "open"};
+    Store.park([t1], () => owner);
+    assert.deepEqual([(await Store.listThreads(scopeA, "open"))[0], t1.turns[0].proposal, (await Store.listThreads(scopeA, "other"))[0].turns[0].proposal], [t1, "pending", "stale"]);
+    owner = null;
+    assert.equal((await Store.listThreads(scopeA, "open"))[0].turns[0].proposal, "stale");
     await Store.deleteThread(t1.id);
     assert.equal((await Store.listThreads(scopeA)).length, 0);
   }

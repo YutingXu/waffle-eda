@@ -182,8 +182,9 @@ globalThis.WaffleAgentOverlay = (() => {
   let preview = null, previewGuard = null, pointed = null;
   let previewBarEl = null, previewBarProposal = null, previewBarTitleEl = null, previewBarTextEl = null, previewBarApplyEl = null;
 
+  /** Over the canvas, what the preview is and what can be done with it, in the one place of a floating notice. */
   function removePreviewBar() {
-    if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
+    if (previewBarEl) { G.WaffleToast.notice(null, previewBarEl); previewBarEl = null; }
     previewBarProposal = null; previewBarTitleEl = null; previewBarTextEl = null; previewBarApplyEl = null;
   }
 
@@ -211,16 +212,20 @@ globalThis.WaffleAgentOverlay = (() => {
     const title = "Preview of " + (count < all ? count + " of " + all : count) + (all === 1 ? " change." : " changes.");
     const applyLabel = "Apply " + (count === 1 ? "change" : count + " changes");
     // Update in place when the same proposal remains active (avoids DOM thrash on op-row hover).
+    const told = ({summary = "", news}) => {
+      previewBarTextEl.textContent = news ? summary + ". " + news.text : summary;
+      const dot = previewBarEl.querySelector(".ui-dot");
+      if (news) dot.dataset.tone = news.tone; else delete dot.dataset.tone;
+    };
     if (previewBarEl && previewBarEl.isConnected && previewBarProposal === preview.proposal) {
       if (previewBarTitleEl) previewBarTitleEl.textContent = title;
-      if (previewBarTextEl) previewBarTextEl.textContent = preview.bar.summary || "";
       if (previewBarApplyEl) previewBarApplyEl.textContent = applyLabel;
+      told(preview.bar);
       return;
     }
-    removePreviewBar();
-    const canvas = host?.canvas?.(), container = canvas?.parentElement;
-    if (!container) return;
-    const K = G.WaffleUIKit, d = container.ownerDocument;
+    const old = previewBarEl, d = host?.canvas?.()?.ownerDocument;
+    if (!d) { removePreviewBar(); return; }
+    const K = G.WaffleUIKit;
     const guardRun = fn => () => {
       if (previewGuard && !previewGuard()) { clearProposalPreview(); return; }
       fn?.();
@@ -236,15 +241,16 @@ globalThis.WaffleAgentOverlay = (() => {
       clearProposalPreview();
       dismiss?.();
     }}));
-    previewBarTextEl = K.el("span", null, preview.bar.summary || "", d);
+    previewBarTextEl = K.el("span", null, null, d);
     const text = K.el("span", null, null, d);
     text.append(previewBarTextEl, " ", drafted(doc) || marked(doc).length ? "" : K.el("span", "agent-preview-3d", t("agentOverlay.in3d"), d)); // while the 3D view lies over the board (ai-workbench.css)
     const notice = K.notice({floating: true, title, text, actions, doc: d});
     notice.classList.add("agent-preview-bar");
-    container.append(notice);
+    G.WaffleToast.notice(notice, old);
     previewBarEl = notice;
     previewBarProposal = preview.proposal;
     previewBarTitleEl = notice.querySelector(".ui-notice-title");
+    told(preview.bar);
   }
 
   function readTokens(paper = false) {
@@ -1001,6 +1007,13 @@ globalThis.WaffleAgentOverlay = (() => {
     return preview;
   }
 
+  /** What was found of a proposal, {text, tone} or null, in the bar of its preview where that is shown. */
+  function tellPreview(proposal, news) {
+    if (!preview?.bar || preview.proposal !== proposal || preview.bar.news?.text === news?.text) return;
+    preview.bar.news = news;
+    mountPreviewBar();
+  }
+
   /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of
    *  another proposal. go: the user went to them, so the views go to what they change. */
   function focusProposal(proposal, focused, go = false) {
@@ -1053,7 +1066,7 @@ globalThis.WaffleAgentOverlay = (() => {
 
   return Object.freeze({
     attach, detach, changed, setInspectionHalo, clearInspectionHalo, point, stay, marked, drafted,
-    setProposalPreview, focusProposal, shows, goToProposal, clearProposalPreview, clearAll, state,
+    setProposalPreview, tellPreview, focusProposal, shows, goToProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, paint
   });
 })();

@@ -241,10 +241,10 @@ globalThis.WaffleIntelUI = (() => {
   const authored = (h = host()) => h?.authoredRevision?.() ?? h?.revision?.();
   // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. rest: a sentence on what was left out. Undone, here or in the
   // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply, null where it is not known.
-  function receipt(slot, {count, what = "change", rest = "", revision = authored()}, onUndo) {
+  function receipt(slot, {count, what = "change", rest = "", tone = "success", revision = authored()}, onUndo) {
     const h = host(), session = G.WaffleProjectSession.hold(h), mine = () => session()?.id === h.activeProjectId(), last = () => mine() && authored(h) === revision;
     const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step." + (rest && " " + rest);
-    const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + (revision == null ? "" : " Other edits followed: step back with Edit › Undo.")}));
+    const followed = () => slot.replaceChildren(K.notice({tone, text:text + (revision == null ? "" : " Other edits followed: step back with Edit › Undo.")}));
     if (!last()) { followed(); return; }
     let pressed = false;
     const off = h.onEdit(edit => {
@@ -260,7 +260,7 @@ globalThis.WaffleIntelUI = (() => {
       pressed = true;
       try { await h.act("undo"); } finally { pressed = false; }
     }});
-    slot.replaceChildren(K.notice({tone:"success", text, actions:[undo], live:true}));
+    slot.replaceChildren(K.notice({tone, text, actions:[undo], live:true}));
   }
   // Apply the exact reviewed guarded operations to the live project as one editor step.
   function applyOps(project, proposal, label) {

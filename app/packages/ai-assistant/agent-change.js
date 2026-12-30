@@ -16,7 +16,7 @@ globalThis.WaffleAgentChange = (() => {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
     let looking = null, soon = 0; // looking: {turn, stop}
-    function tell(turn, problems) { turn.problems = problems; keepEnd(() => lines.get(turn)?.(problems), View.resting() ? false : undefined); } // no row slides away under the pointer
+    function tell(turn, problems) { turn.problems = problems; Overlay.tellPreview(turn.result?.proposal, View.news(problems)); keepEnd(() => lines.get(turn)?.(problems), View.resting() ? false : undefined); } // no row slides away under the pointer
     function stop() { looking?.stop.abort(); looking = null; }
     /** What is known without a look: with no tick there is nothing to look for. */
     const unlooked = turn => turn.enabledOps?.size === 0 ? {nothing: true} : null;
@@ -110,9 +110,14 @@ globalThis.WaffleAgentChange = (() => {
   function create(page) {
     const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 
+    /** What else a card tells of the design: why nothing may be applied, and what the active variant keeps. stood: as it is drawn. */
+    const standing = () => [page.locked(), G.WaffleVariants?.signature(host()?.project?.())].join("\0");
+    let stood = null;
+
     /** The canvas shows the newest change that waits, while the conversation is open. focused: the operations that stand
      *  out; told: View.describe() of it, where the caller has it. */
     function preview(focusedTurn = null, focused = null, told = null) {
+      stood = standing();
       const active = page.isOpen() && (focusedTurn || turns.findLast(t => t.proposal === "pending" && !t.ghostHidden && t.result?.proposal));
       if (!active || active.proposal !== "pending" || active.ghostHidden || !active.result?.proposal) {
         Overlay.clearProposalPreview();
@@ -121,8 +126,8 @@ globalThis.WaffleAgentChange = (() => {
       const about = told ?? View.describe(active.result.proposal, host()?.project?.(), active.enabledOps);
       Overlay.setProposalPreview(active.result.proposal, active.enabledOps, {
         focused, tone: "accent", tags: about.tags,
-        bar: {
-          summary: about.title, count: about.chosen, all: about.count,
+        bar: page.locked() ? null : {
+          summary: about.title, news: View.news(active.problems), count: about.chosen, all: about.count,
           onReview: () => review(active),
           onApply: () => apply(active),
           onDismiss: () => { if (page.drawer()) page.showView(); else active.ghostHidden = true; render(); focusIn(".agent-change-preview"); }
@@ -152,7 +157,7 @@ globalThis.WaffleAgentChange = (() => {
     function refit(of = turns) {
       const h = host();
       if (!h) return false;
-      const changed = of.filter(turn => Steps.refresh(turn, h.project(), U.authored(h))).length > 0;
+      const changed = of.filter(turn => Steps.refresh(turn, h.project(), U.authored(h))).length > 0 || standing() !== stood;
       if (changed) { preview(); render(); }
       return changed;
     }
@@ -235,7 +240,7 @@ globalThis.WaffleAgentChange = (() => {
 
     // What the drawn change can do.
     const acts = {
-      apply, review, preview: togglePreview, covered: turn => !!page.drawer() || !Overlay.shows(turn.result.proposal), again: page.askAgain, point: page.point, go: page.go,
+      locked: page.locked, apply, review, preview: togglePreview, covered: turn => !!page.drawer() || !Overlay.shows(turn.result.proposal), again: page.askAgain, point: page.point, go: page.go,
       focus: (turn, ops, went) => {
         const {proposal} = turn.result;
         if (turn.proposal === "pending" && !Overlay.focusProposal(proposal, ops, went)) { preview(turn, ops); Overlay.focusProposal(proposal, ops, went); }
@@ -244,7 +249,7 @@ globalThis.WaffleAgentChange = (() => {
       problems: draw,
       undone: (turn, pressed) => { turn.proposal = "undone"; page.save(); render(); if (pressed) focusIn(".agent-change summary"); }
     };
-    return {preview, refit, refitLater, arrived, acts, leads: leadsOf(page, acts)};
+    return {preview, refit, refitLater, standing, arrived, acts, leads: leadsOf(page, acts)};
   }
 
   return Object.freeze({create});

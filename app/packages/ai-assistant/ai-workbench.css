@@ -61,8 +61,8 @@
 .agent-change-list {display:grid;grid-auto-rows:max-content;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
 /* The preview is drawn on the flat board: over the 3D view its bar says so, and what that view says stands above it. */
 .agent-preview-3d {display:none}
-:has(> .v3d) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}
-:has(> .agent-preview-bar) > .v3d > .v3d-hud {bottom:calc(var(--ctl-h-lg) + var(--s-24))}
+.editor-panes:is(:has(> .is-active > .v3d),:has(> .split-pane > .v3d):not(:has(> .is-active))) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}
+.editor-panes:has(> .agent-preview-bar) > .split-pane > .v3d > .v3d-hud {bottom:calc(var(--ctl-h-lg) + var(--s-24))}
 .agent-change-list > .agent-change-doc {padding-block:var(--s-6) var(--s-2)}
 .agent-change-list > .agent-change-doc:first-child {padding-block-start:0}
 .agent-change-row :is(.ui-row-title,.ui-row-detail) {white-space:normal;overflow-wrap:anywhere}

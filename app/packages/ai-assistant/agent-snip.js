@@ -162,7 +162,7 @@ globalThis.WaffleAgentSnip = (() => {
       text: "Drag across what the agent should see, or tap two corners.", actions: [cancelBtn], doc: d
     });
     banner.classList.add("agent-preview-bar");
-    parent.append(banner);
+    G.WaffleToast.notice(banner);
 
     let startPt = null, stopDrag = null, tapFirst = null, done = false;
     const rel = ev => {
@@ -210,7 +210,7 @@ globalThis.WaffleAgentSnip = (() => {
       d.removeEventListener("keydown", onKey, true);
       win.removeEventListener("blur", onBlur);
       shield.remove();
-      banner.remove();
+      G.WaffleToast.notice(null, banner);
       if (cancelled) onCancel?.();
     };
     const stopFn = () => cleanup(true);

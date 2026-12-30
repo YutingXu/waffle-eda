@@ -1,5 +1,5 @@
 "use strict";
-// Private per-project / per-draft persistent thread storage for the Agent view (WaffleAgentStore).
+// Private persistent thread storage of each project for the Agent view (WaffleAgentStore).
 // Uses local IndexedDB (`waffle-agent-sessions-v1`) with an automatic in-memory fallback when
 // IndexedDB is unavailable (headless tests / private mode). Never writes to .waffle project files.
 globalThis.WaffleAgentStore = (() => {
@@ -18,21 +18,11 @@ globalThis.WaffleAgentStore = (() => {
   let seq = 0;
   const memoryStore = new Map();
 
-  function scopeKey(hostOrSpec) {
-    if (typeof hostOrSpec === "string") return hostOrSpec || "default";
-    const project = typeof hostOrSpec?.project === "function" ? hostOrSpec.project() : hostOrSpec?.project;
-    const projectId = String(project?.id || hostOrSpec?.projectId || "untitled");
-    const folder = typeof hostOrSpec?.folderProject === "function" ? hostOrSpec.folderProject() : hostOrSpec?.folderProject;
-    const projectScope = folder?.path || folder?.name || folder?.rootName || (project?.filePath ? "file:" + project.filePath : "session");
-    const working = project ? G.WaffleRevisionRecord.working(project) : null;
-    const draftId = String(
-      working?.id ||
-      working?.letter ||
-      (project ? G.WaffleRevisionRecord.workingId(project) : "") ||
-      hostOrSpec?.draftId ||
-      "base"
-    );
-    return [projectScope, projectId, draftId].join("\0");
+  /** Where the threads of a project are filed: under its own ID, so all its revisions share them, and its first save keeps them. */
+  function scopeKey(hostOrId) {
+    if (typeof hostOrId === "string") return hostOrId;
+    const {project} = hostOrId ?? {};
+    return String((typeof project === "function" ? hostOrId.project() : project)?.id || "untitled");
   }
 
   function cleanStr(v, max = MAX_TEXT) {
@@ -221,16 +211,17 @@ globalThis.WaffleAgentStore = (() => {
   // The threads of a project that stays open behind another one, as they stand: what waits and what was applied there still
   // holds. The database keeps them for the next start, when no revision and no Undo step is what it was.
   const parked = new Map();
-  /** owner(): its session while the same project and draft is open (WaffleProjectSession.holdDraft). */
-  function park(key, threads, owner) {
-    for (const [other, p] of parked) if (!p.owner()) parked.delete(other);
-    parked.set(key, {threads, owner});
+  /** owner(): its session while the same project is open (WaffleProjectSession.hold). */
+  function park(threads, owner) {
+    for (const [id, p] of parked) if (!p.owner()) parked.delete(id);
+    const id = owner()?.id;
+    if (id != null) parked.set(id, {threads, owner});
   }
 
   /** The threads of a scope, the newest first. session: the project session that is in front. */
   async function listThreads(scope, session) {
-    const key = scopeKey(scope), live = parked.get(key);
-    if (live && live.owner()?.id === session) return live.threads;
+    const key = scopeKey(scope), live = parked.get(session);
+    if (live?.owner()) return live.threads;
     const rows = await rawScopeRows(key);
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
