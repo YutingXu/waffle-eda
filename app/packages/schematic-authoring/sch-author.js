@@ -356,11 +356,12 @@ globalThis.WaffleSchAuthor = (() => {
       const part = A.findPart(doc, m.component ?? fail("Name the component (designator or ID)."), (a.moves ? "moves[" + n + "]." : "") + "component" + (a.board != null ? " (in document_id)" : ""));
       if (part.locked) A.refuse(part.ref + " is locked.", "", "lock");
       if (poses.has(part)) fail(part.ref + " is listed twice.");
-      const x = num(m.x) ? m.x : part.x + (num(m.dx) ? m.dx : 0), y = num(m.y) ? m.y : part.y + (num(m.dy) ? m.dy : 0);
+      // Along an axis that nothing is said of, a part keeps its place to the last digit.
+      const to = (at, by, was) => num(at) ? round(at) : num(by) && by ? round(was + by) : was, x = to(m.x, m.dx, part.x), y = to(m.y, m.dy, part.y);
       if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
       if (m.rotation != null && !num(m.rotation)) fail("rotation is in degrees.");
       if (sheet && m.rotation % 90) fail("rotation on a sheet is a multiple of 90 degrees.");
-      poses.set(part, {x: round(x), y: round(y), ...(m.rotation != null ? {angle: round(((m.rotation % 360) + 360) % 360)} : {})});
+      poses.set(part, {x, y, ...(m.rotation != null ? {angle: round(((m.rotation % 360) + 360) % 360)} : {})});
     }
     globalThis.WafflePCBEdit.placeAll(doc, p, new Map([...poses].map(([part, pose]) => [part.id, pose])), defsOf(p));
     const moved = [...poses.keys()].map(part => ({id: part.id, at: [part.x, part.y], rotation: part.angle || 0}));
