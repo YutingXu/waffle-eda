@@ -650,8 +650,8 @@ globalThis.WaffleECO = (() => {
         sheet:r.c.sheet.id,sheetName:r.c.sheet.name,document:board.name,before:r.before,after:r.after});
       const requires=[r.addId,r.fpId,r.after&&addNets.get(r.after)].filter(Boolean);
       if(requires.length)ch.requires=requires;
-      // The board calls the net of the sheet by another name: each of its pads, and the rename, tell that one difference.
-      if(r.before&&(addNets.has(r.after)||claimed.has(r.after)))ch.sameNet=r.before+"|"+r.after;
+      // The board calls the net of the sheet by another name, which no sheet has: each of its pads, and the rename, tell that one difference.
+      if(r.before&&!schNets.has(r.before)&&(addNets.has(r.after)||claimed.has(r.after)))ch.sameNet=r.before+"|"+r.after;
       const ren=r.before&&renames.get(r.before);
       if(ren&&ren.after===r.after)ch.via=ren.id;
     }

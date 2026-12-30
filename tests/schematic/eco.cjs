@@ -536,6 +536,10 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.equal(count(),0);
   for(const i of b.items){if(i.net==="VDD")i.net="VDD_1";for(const k in i.pinNets)if(i.pinNets[k]==="VDD")i.pinNets[k]="VDD_1";}
   assert.equal(count(),1,"whatever pads the net has");
+  // Pads on a net that the sheets have as well are wired wrong, each for itself.
+  const joined=A.clone(p),wrong=joined.documents[1];let pads=0;
+  for(const i of wrong.items){if(i.net==="VDD_1")i.net="GND";for(const k in i.pinNets)if(i.pinNets[k]==="VDD_1"){i.pinNets[k]="GND";pads++;}}
+  assert.ok(pads>1);assert.equal(E.comparisonSummary(E.plan(joined,{board:wrong.id,scope:"*",direction:"pcb"})).count,1+pads,"the net, and each pad that goes to it");
   const c=W.placePart(p,{sheet:s.id,def:"std-c",x:200,y:100,snap:false});
   W.addPowerPort(p,{sheet:s.id,net:"VDD",x:c.pins[0].at[0],y:c.pins[0].at[1],snap:false});
   assert.equal(count(),1+2,"the part, and the net of its pad");
