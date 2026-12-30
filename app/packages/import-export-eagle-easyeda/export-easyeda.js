@@ -97,14 +97,43 @@ globalThis.WaffleEasyEDAExport = (() => {
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown EasyEDA export scope.");
     const selected=options.documentId==null ? null : project.documents.find(d=>d.id===options.documentId);
     if ((scope==="document" || options.documentId!=null) && (!selected || !design(selected))) throw Error("Choose a schematic or PCB for EasyEDA export.");
-    const docs=scope==="document" ? [selected] : project.documents.filter(design);
+    const defs=new Map((project.library || []).map(def=>[def.id,def]));
+    const expandHierarchy=(list)=>{
+      const H=globalThis.WaffleHierarchy;
+      if(!H)return list;
+      const wanted=new Set(list.filter(d=>d.kind==="schematic").map(d=>d.id));
+      if(!wanted.size)return list;
+      const {instances}=H.instances(project), counts=new Map();
+      for(const inst of instances)if(wanted.has(inst.doc.id))counts.set(inst.doc.id,(counts.get(inst.doc.id)||0)+1);
+      if(![...counts.values()].some(v=>v>1))return list;
+      const compiled=H.compile(project,{defs}), expanded=[];
+      for(const d of list)if(d.kind!=="schematic")expanded.push(d);
+      for(const inst of instances){
+        if(!wanted.has(inst.doc.id))continue;
+        if(counts.get(inst.doc.id)===1 && !inst.parent){expanded.push(inst.doc);continue;}
+        const byInst=compiled.byInstance.get(inst.id), tag="@"+inst.order, items=[];
+        for(const item of inst.doc.items || []){
+          if(item.kind==="sheetsymbol")continue;
+          const copy={...item,id:item.id+tag};
+          if(item.kind==="part"){
+            const resolved=item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref+inst.suffix);
+            if(resolved)copy.ref=resolved;
+            delete copy.link;
+          }else if(item.kind==="wire"){const net=byInst?.byWire?.get(item.id);if(net)copy.net=net;}
+          else if(item.kind==="netlabel" || item.kind==="port" || Waffle.isOffsheet(item)){const net=byInst?.byTag?.get(item.id);if(net)copy.text=net;}
+          items.push(copy);
+        }
+        expanded.push({...inst.doc,id:inst.id,name:inst.label?inst.doc.name+" "+inst.label:inst.doc.name,items});
+      }
+      return expanded;
+    };
+    const docs=expandHierarchy(scope==="document" ? [selected] : project.documents.filter(design));
     if (!docs.length) throw Error("There are no schematics or PCBs to export.");
     const originals=retainedFiles(options.provenance), sources=new Map(docs.map(d=>[d.id,originals(d)]));
     const inferred=new Set(docs.map(d=>sources.get(d.id)?.edition || mode(d)).filter(Boolean));
     if (!options.edition && inferred.size>1) throw Error("Choose EasyEDA Standard or Pro for a project containing both editions.");
     const edition=options.edition || [...inferred][0] || "standard";
     if (!["standard","pro"].includes(edition)) throw Error("Choose EasyEDA Standard or Pro.");
-    const defs=new Map(project.library.map(def=>[def.id,def]));
     const names=new Set(), stems=new Map();
     for (const d of docs) {
       const base=safe(d.name);let name=base, n=2;
@@ -114,8 +143,9 @@ globalThis.WaffleEasyEDAExport = (() => {
     const add=(kind,status,doc,item,reason,count)=>fidelity?.add(kind,status,{file:doc.sourceName || doc.name || project.name,object:item?.sourceRecord || item?.id || doc.id},reason,count);
     for (const [n,d] of docs.entries()) {
       const shelved=d.items.filter(i=>i.kind==="polygon" && i.shelved && !i.cutout), unowned=(d.pcbDrawing?.pours || []).filter(r=>r.polygon==null).length;
+      const hatchFill=d.items.filter(i=>i.kind==="track" && i.sourcePour!=null);
       for (const i of shelved) add(i.kind,"dropped",d,i,"A shelved pour has no copper. EasyEDA has no shelving and would fill it.");
-      if (shelved.length) docs[n]={...d,items:d.items.filter(i=>!shelved.includes(i))};
+      if (shelved.length || hatchFill.length) docs[n]={...d,items:d.items.filter(i=>!shelved.includes(i) && i.sourcePour==null)};
       if (unowned) add("Filled copper region","dropped",d,null,"EasyEDA pours are filled again, so filled copper that no polygon pour makes is not written.",unowned);
     }
     if (scope!=="document") for (const d of project.documents) if (!design(d)) add("Document "+d.kind,"dropped",d,null,"EasyEDA design files contain schematics and boards.");

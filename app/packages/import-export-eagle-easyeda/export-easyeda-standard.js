@@ -6,8 +6,29 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
   const electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
+  const DELIM_RE=/#@\$|\^\^|[~`\r\n\u0001\u0002]/g;
+  // Project-wide bijective net-name sanitizer so distinct nets with reserved delimiters never collide and short.
+  function netSanitizer(docs,defs) {
+    const raw=new Set(), map=new Map(), taken=new Set();
+    const note=v=>{if(typeof v==="string" && v)raw.add(v);};
+    for(const d of docs)for(const i of d.items || []){
+      note(i.net);
+      if(i.kind==="netlabel" || i.kind==="power" || i.kind==="port" || i.kind==="offsheet" || i.kind==="offsheetconnector")note(i.text);
+      if(i.pinNets)for(const v of Object.values(i.pinNets))note(v);
+      if(d.kind==="pcb" && i.kind==="part")for(const p of Waffle.placedFootprint(defs,i,d)?.pads || [])note(p.net);
+    }
+    const cleanStr=v=>v.replace(DELIM_RE," ");
+    // Clean names reserve themselves first so they keep their exact name.
+    for(const v of raw)if(cleanStr(v)===v){map.set(v,v);taken.add(v);}
+    for(const v of [...raw].sort())if(!map.has(v)){
+      const base=cleanStr(v);let out=base;
+      for(let k=2;taken.has(out);k++)out=base+"_"+k;
+      map.set(v,out);taken.add(out);
+    }
+    return map;
+  }
   // maskPlan: the export's compile-mask plan (WaffleSchObjects.maskedExport).
-  function documentFile(c,d,maskPlan) {
+  function documentFile(c,d,maskPlan,netMap) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
     const canvas=old?.canvas || (pcb ? "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~visible~0.5~0~0~0~yes" : "CA~1000~1000~#FFFFFF~yes~#CCCCCC~10~1000~1000~line~10~pixel~5~0~0");
     const fields=canvas.split("~"),ox=pcb ? Number(fields[16])||0 : 0,oy=pcb ? Number(fields[17])||0 : 0;
@@ -22,8 +43,14 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     const id=()=>"\u0001"+(++seq)+"\u0002";
     const add=(kind,status,reason,count)=>c.add(kind,status,d,owner,reason,count);
     const clean=value=>{
-      const v=String(value??""),s=v.replace(/#@\$|\^\^|[~`\r\n\u0001\u0002]/g," ");
+      const v=String(value??""),s=v.replace(DELIM_RE," ");
       if(v!==s)add("Text delimiter","approximated","EasyEDA Standard reserves the original delimiter inside primitive fields.");
+      return s;
+    };
+    const cleanNet=value=>{
+      const v=String(value??"");if(!v)return "";
+      const s=netMap?.get(v) ?? v.replace(DELIM_RE," ");
+      if(v!==s)add("Text delimiter","approximated","EasyEDA Standard reserves the original delimiter inside net names; renamed uniquely to prevent net shorting.");
       return s;
     };
     const row=(...args)=>args.join("~");
@@ -79,7 +106,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(i.kind==="wire" || i.kind==="bus")return row(i.kind==="wire"?"W":"B",points(i.points),i.kind==="wire"?"#008800":"#000080",i.kind==="wire"?1:2,0,"none",id(),0);
       if(i.kind==="junction")return row("J",...pt(loc(i)),2.5,"#CC0000",id(),0);
       if(i.kind==="noerc")return row("O",...pt(loc(i)),id(),"","#33CC33",0);
-      if(i.kind==="netlabel")return row("N",...pt(loc(i)),i.angle || 0,"#0000FF",clean(i.text),id(),"start",...pt(loc(i)),"Arial","7pt",0);
+      if(i.kind==="netlabel")return row("N",...pt(loc(i)),i.angle || 0,"#0000FF",cleanNet(i.text),id(),"start",...pt(loc(i)),"Arial","7pt",0);
       if(i.kind==="busentry") {
         const v=Waffle.rotate([i.size || 2.54,-(i.size || 2.54)],i.angle || 0);
         return row("BE",0,...pt(loc(i)),...pt([i.x+v[0],i.y+v[1]]),id(),0);
@@ -90,7 +117,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         const isPower=i.kind==="power", gnd=/gnd|earth/.test(i.style || ""), kind=isPower?(gnd?"part_netLabel_gnD":"part_netLabel_vcc"):"part_netLabel_netPort";
         const angle=isPower?((gnd?3:1)-(i.direction ?? (gnd?3:1)))*90:i.angle || 0;
         const hot=pt(loc(i)),base=Waffle.world([0,-2.54],{...i,angle});
-        return [row("F",kind,...hot,angle,id(),0),row(...hot),row(clean(i.text),"#000080",...pt(base),0,"start","Arial","7pt","flag",id()),
+        return [row("F",kind,...hot,angle,id(),0),row(...hot),row(cleanNet(i.text),"#000080",...pt(base),0,"start","Arial","7pt","flag",id()),
           poly([loc(i),base],false,false,.254)].join("^^");
       }
       return null;
@@ -99,13 +126,20 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return row("TEXT",role,...pt(at),n(Math.max(.1,(size || 1)*.14)),angle || 0,l===4?1:0,l,"",n(size || 1),clean(v),"",visible?"":"none",id(),0);
     }
     function pad(p,at,angle,l,net) {
-      const r=p.drill || 0, polyPad=p.poly?.length>=3, shape=polyPad?"POLYGON":({rect:"RECT",round:"ELLIPSE",oval:"OVAL",roundrect:"RECT"})[p.shape] || "RECT";
+      const r=p.drill || 0;
+      if(p.holeOnly===true && r>0){
+        if(!(p.slotLength>r))return row("HOLE",...pt(at),n(r/2),id(),0);
+        const ang=(angle || 0)+(p.slotAngle || 0), half=(p.slotLength-r)/2, v=Waffle.rotate([half,0],ang);
+        const slot=points([[at[0]-v[0],at[1]-v[1]],[at[0]+v[0],at[1]+v[1]]]);
+        return row("PAD","OVAL",...pt(at),n(p.slotLength),n(r),l,"",clean(p.number),n(r/2),"",c.round(-ang),id(),n(p.slotLength),slot,"N",0,Number.isFinite(p.pasteExpansion)?n(p.pasteExpansion):"",Number.isFinite(p.maskExpansion)?n(p.maskExpansion):"");
+      }
+      const polyPad=p.poly?.length>=3, shape=polyPad?"POLYGON":({rect:"RECT",round:"ELLIPSE",oval:"OVAL",roundrect:"RECT"})[p.shape] || "RECT";
       const sourceAngle=polyPad?angle:-angle;
       const pts=polyPad ? points(p.poly.map(v=>{const q=Waffle.rotate(v,sourceAngle);return [at[0]+q[0],at[1]+q[1]];})) : "";
       if(p.shape==="roundrect" || !polyPad && !["rect","round","oval"].includes(p.shape))add("Pad shape","approximated","Basic pad dimensions retained without a corner-radius control.");
       const half=Math.max(0,((p.slotLength || 0)-r)/2),v=Waffle.rotate([half,0],angle+(p.slotAngle || 0));
       const slot=half?points([[at[0]-v[0],at[1]-v[1]],[at[0]+v[0],at[1]+v[1]]]):"";
-      return row("PAD",shape,...pt(at),n(p.w),n(p.h),l,clean(net),clean(p.number),n(r/2),pts,c.round(sourceAngle),id(),half?n(p.slotLength):0,slot,p.plated===false?"N":"Y",0,Number.isFinite(p.pasteExpansion)?n(p.pasteExpansion):"",Number.isFinite(p.maskExpansion)?n(p.maskExpansion):"");
+      return row("PAD",shape,...pt(at),n(p.w),n(p.h),l,cleanNet(net),clean(p.number),n(r/2),pts,c.round(sourceAngle),id(),half?n(p.slotLength):0,slot,p.plated===false?"N":"Y",0,Number.isFinite(p.pasteExpansion)?n(p.pasteExpansion):"",Number.isFinite(p.maskExpansion)?n(p.maskExpansion):"");
     }
     function boardGraphic(i,abs,inside) {
       if(i.keepout || i.layer==="Keepout"){
@@ -120,11 +154,19 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(i.kind==="circle")return row("CIRCLE",...pt(abs(loc(i))),n(i.r),n(i.width || .15),l,id(),0);
       if(i.kind==="label" || i.kind==="text")return boardText("L",abs(loc(i)),i.text,(i.angle||0)+(inside?.angle||0),l,i.size);
       if(!i.points?.length)return null;
+      if(!i.closed && !i.fill){
+        const arc=Waffle.pathArc(i), sweep=arc && Waffle.arcSweep(arc);
+        if(arc && Math.abs(sweep)<359.999){
+          const a=pt(abs(i.points[0])), b=pt(abs(i.points.at(-1))), r=n(arc.r), large=Math.abs(sweep)>180?1:0, sf=sweep>0?0:1;
+          return row("ARC",n(i.width || .15),l,cleanNet(i.net),"M "+a[0]+" "+a[1]+" A "+r+" "+r+" 0 "+large+" "+sf+" "+b[0]+" "+b[1],"",id(),0);
+        }
+      }
       let ps=i.points.map(abs);
       if(i.closed && !Waffle.same(ps[0],ps.at(-1)))ps=[...ps,ps[0]];
-      if(i.fill)return row("SOLIDREGION",l,clean(i.net),path(ps)+" Z","solid",id(),"",0);
-      return row("TRACK",n(i.width || .15),l,clean(i.net),points(ps),id(),0);
+      if(i.fill)return row("SOLIDREGION",l,cleanNet(i.net),path(ps)+" Z","solid",id(),"",0);
+      return row("TRACK",n(i.width || .15),l,cleanNet(i.net),points(ps),id(),0);
     }
+    const extraBoardItems=[];
     function footprint(i,def) {
       const chosen=Waffle.placedFootprint(c.defs,i,d);if(!chosen)return null;
       // Everything here is where it stands on the board. The rotation alone counts from the footprint as drawn, which
@@ -132,10 +174,15 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const stands=Waffle.pcbMirror.framed(i,chosen,def,c.defs,i.layer==="Bottom");
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
-      const abs=p=>Waffle.world(p,i),local=p=>Waffle.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
+      const textItem=stands.item, abs=p=>Waffle.world(p,textItem), local=p=>Waffle.world(p,frame), angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
       const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-(stands.item.angle || 0),"",id(),0,"",0),
-        boardText("P",abs(i.refAt || [-2,-2]),i.ref,angle,silk,1,i.showRef!==false),boardText("N",abs(i.valueAt || [-2,2]),i.value ?? def.value ?? "",angle,silk,1,i.showValue!==false)];
+        boardText("P",abs(textItem.refAt || [-2,-2]),i.ref,textItem.angle || 0,silk,1,i.showRef!==false),boardText("N",abs(textItem.valueAt || [-2,2]),i.value ?? def.value ?? "",textItem.angle || 0,silk,1,i.showValue!==false)];
       for(const p of fp.pads || []) {
+        if(p.kind==="via"){
+          const at=local(loc(p)), diam=p.diameter ?? Math.max(p.w || 0,p.h || 0), drill=p.drill || .3;
+          extraBoardItems.push(row("VIA",...pt(at),n(diam || .6),cleanNet((p.number && i.pinNets?.[p.number]) || p.net),n(drill/2),id(),0));
+          continue;
+        }
         const l=layer(p.drill?"Multi":p.layer || i.layer || "Top");
         if(l){sub.push(pad(p,local(loc(p)),(p.angle || 0)+angle,l,i.pinNets?.[p.number] || p.net));add("Footprint pad","kept");}
         else add("Footprint pad","dropped","Unmapped pad layer.");
@@ -148,12 +195,13 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return sub.join("#@$");
     }
     function boardItem(i,def) {
+      if(i.sourcePour!=null)return null;
       if(i.kind==="part")return footprint(i,def);
-      if(i.kind==="via")return row("VIA",...pt(loc(i)),n(i.diameter),clean(i.net),n(i.drill/2),id(),0);
+      if(i.kind==="via")return row("VIA",...pt(loc(i)),n(i.diameter),cleanNet(i.net),n(i.drill/2),id(),0);
       if(i.kind==="pad"){const l=layer(i.drill?"Multi":i.layer || "Top");return l?pad(i,loc(i),i.angle || 0,l,i.net):null;}
       // A pour cutout and a keepout are both a region without copper on their layer.
       if(i.kind==="polygon" && i.cutout)return layer(i.layer)?boardGraphic({...i,closed:true,keepout:true},p=>p,null):null;
-      if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,clean(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,"",0,1,1,0,"yes"):null;}
+      if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,cleanNet(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,"",0,1,1,0,"yes"):null;}
       if(i.kind==="keepout")return boardGraphic({...i,closed:true,keepout:true},p=>p,null);
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
       return null;
@@ -188,6 +236,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     }
     owner=null;
     if(pcb){
+      if(extraBoardItems.length)out.push(...extraBoardItems);
+      if(globalThis.WaffleStackup?.copperLayers)for(const cu of WaffleStackup.copperLayers(d,c.defs))layer(cu);
       const shape=globalThis.WaffleBoardShape?.current(d), paths=shape ? WaffleBoardShape.flatten(shape) : {outline:d.outline || [],cutouts:[]};
       for(const ps of [paths.outline,...paths.cutouts])if(ps.length>=3){
         out.push(row("TRACK",1,layer("Outline"),"",points([...ps,ps[0]]),id(),0));
@@ -203,7 +253,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       for(const note of spare.notes("EasyEDA's Mechanical"))c.add("Mechanical layer","approximated",d,null,note);
       const oldLayers=new Map((old?.layers || []).map(v=>[Number(String(v).split("~")[0]),v]));
       for(const l of [1,2,3,4,10,11])usedLayers.add(l);
-      data.layers=[...usedLayers].sort((a,b)=>a-b).map(l=>oldLayers.get(l) || row(l,layerNames[l] || "Inner"+(l-20),colors[l] || "#BBBBBB","true","true","true",""));
+      const layerRow=l=>{const prev=oldLayers.get(l);return prev && (l<21 || l>52 || String(prev).split("~")[5]!=="false") ? prev : row(l,layerNames[l] || "Inner"+(l-20),colors[l] || "#BBBBBB","true","true","true","");};
+      data.layers=[...usedLayers].sort((a,b)=>a-b).map(layerRow);
       const set=c.rules(d);
       if(set) {
         const rule={},fields={clearance:["clearance","gap"],width:["trackWidth","min"],viaStyle:["viaHoleD","holeMin"]};
@@ -234,5 +285,5 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     c.add(pcb?"PCB document":"Schematic document","kept",d);
     return {name:c.stems.get(d.id)+".json",text:JSON.stringify(data,null,2)+"\n"};
   }
-  return Object.freeze({write:c=>{const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);return c.docs.map(d=>documentFile(c,d,maskPlan));}});
+  return Object.freeze({write:c=>{const allDocs=[...c.docs,...c.project.documents.filter(d=>!c.docs.some(x=>x.id===d.id))], maskPlan=WaffleSchObjects.maskedExport(allDocs,c.defs), netMap=netSanitizer(c.docs,c.defs);return c.docs.map(d=>documentFile(c,d,maskPlan,netMap));}});
 })();

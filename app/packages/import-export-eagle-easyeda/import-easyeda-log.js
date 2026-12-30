@@ -33,7 +33,7 @@ globalThis.WaffleEasyEDALog = (() => {
         number++;
         if (!line) continue;
         const body = line.slice(split + 3).replace(/\|$/, ""), head = json(line.slice(0, split + 1)), data = body ? json(body) : null;
-        if (typeof head?.type !== "string" || typeof data !== "object") { unreadable++; continue; }
+        if (typeof head?.type !== "string" || Array.isArray(head) || typeof data !== "object" || Array.isArray(data)) { unreadable++; continue; }
         if (head.type === "DOCHEAD") {
           const uuid = String(data?.uuid ?? "");
           client = String(data?.client ?? "");
@@ -89,7 +89,7 @@ globalThis.WaffleEasyEDALog = (() => {
   const upward = d => d.yAxisDirection === "up" ? y => y : y => typeof y === "number" ? -y : y;
 
   // Boards and footprints, in mil with Y up, as in V2.
-  const shapeOf = p => p?.padType === "POLYGON" ? ["POLY", p.path] : [String(p?.padType || "RECT"), p?.width, p?.height, p?.radius];
+  const shapeOf = p => p?.padType === "POLYGON" ? ["POLYGON", p.path] : [String(p?.padType || "RECT"), p?.width, p?.height, p?.radius];
   const BOARD = {
     LINE: d => [0, d.netName, d.layerId, d.startX, d.startY, d.endX, d.endY, d.width],
     ARC: d => [0, d.netName, d.layerId, d.startX, d.startY, d.endX, d.endY, d.angle, d.width],
@@ -100,9 +100,10 @@ globalThis.WaffleEasyEDALog = (() => {
     POLY: d => [0, d.netName, d.layerId, d.width, d.path],
     FILL: d => [0, d.netName, d.layerId, d.width, d.fillStyle, d.path],
     POUR: d => [0, d.netName, d.layerId, d.width, d.name, d.order, d.path],
+    REGION: d => [0, d.layerId, d.lineWidth ?? .2, d.ruleType, d.path],
     STRING: d => [0, d.layerId, d.x, d.y, d.text, d.fontFamily, d.fontSize, d.strokeWidth, 0, 0, d.origin, d.angle],
     COMPONENT: d => [0, d.layerId, d.x, d.y, d.angle, d.attrs],
-    ATTR: d => [0, d.parentId, d.layerId, d.x, d.y, d.key, d.value],
+    ATTR: d => [0, d.parentId, d.layerId, d.x, d.y, d.key, d.value, d.rotation, flag(d.valueVisible)],
     FPC_FILL: d => [0, d.layerId, d.material, d.thickness, d.path]
   };
   function boardRows(doc, row) {

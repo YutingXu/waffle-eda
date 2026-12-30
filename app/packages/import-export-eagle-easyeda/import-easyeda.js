@@ -22,7 +22,7 @@ globalThis.WaffleEasyEDAImport = (() => {
   // The importers' 0.005 mm chord tolerance in source units of `unit` mm: Pro arcs are sampled in mil
   // (or 10 mil) before they are scaled, so the tolerance must be too.
   const chordIn = unit => .005 / unit;
-  const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
+  const r4 = v => Math.round(v * 1e4) / 1e4 + 0, r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const n360 = a => ((a % 360) + 360) % 360;
   const norm = a => { const v = n360(a); return v > 180 ? v - 360 : v; };
   // A missing field reads as its default. A field that is present but not a number rejects its
@@ -31,6 +31,7 @@ globalThis.WaffleEasyEDAImport = (() => {
   const soft = (v, d = 0) => { const x = parseFloat(v); return Number.isFinite(x) ? x : d; };
   const num = (v, d = 0) => {
     if (v == null || v === "") return d;
+    if (Array.isArray(v) || typeof v === "object") throw Error("Invalid EasyEDA number.");
     const x = parseFloat(v);
     if (!Number.isFinite(x)) throw Error("Invalid EasyEDA number.");
     return x;
@@ -69,37 +70,72 @@ globalThis.WaffleEasyEDAImport = (() => {
   const has = (o, k) => o != null && Object.hasOwn(o, k);
   const pick = (o, k, d) => has(o, k) ? o[k] : d;
 
-  // SVG path subset (M L H V A C Q Z, absolute and relative) -> polylines.
+  // SVG path subset (M L H V A C S Q T Z, absolute and relative) -> polylines.
+  // Supports uppercase scientific notation ('E'), compact W3C arc flags ('01'), and smooth Beziers ('S'/'T').
   function svgPath(d, tol = .02) {
-    const text = String(d || ""), re = /[MLHVACQZmlhvacqz]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g, tokens = text.match(re) || [], out = [];
-    // Like a point list, a path with a stray token or a missing number is rejected rather than re-paired.
-    if (/[^\s,STst]/.test(text.replace(re, ""))) throw Error("Invalid EasyEDA path.");
-    let i = 0, cmd = "", cur = [0, 0], start = [0, 0], line = null;
-    const next = () => { const v = +tokens[i++]; if (!Number.isFinite(v)) throw Error("Invalid EasyEDA path."); return v; };
-    const more = () => i < tokens.length && !/^[a-z]$/i.test(tokens[i]);
-    while (i < tokens.length) {
-      if (/^[a-z]$/i.test(tokens[i])) cmd = tokens[i++];
+    const text = String(d || ""), len = text.length, out = [];
+    const numRe = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+    let pos = 0, cmd = "", prevCmd = "", cur = [0, 0], start = [0, 0], prevC = null, prevQ = null, line = null;
+    const skip = () => { while (pos < len && (text[pos] === " " || text[pos] === "\t" || text[pos] === "\n" || text[pos] === "\r" || text[pos] === ",")) pos++; };
+    const nextNum = () => {
+      skip();
+      numRe.lastIndex = pos;
+      const m = numRe.exec(text);
+      if (!m) throw Error("Invalid EasyEDA path.");
+      pos = numRe.lastIndex;
+      const v = +m[0];
+      if (!Number.isFinite(v)) throw Error("Invalid EasyEDA path.");
+      return v;
+    };
+    const nextFlag = () => {
+      skip();
+      const ch = text[pos];
+      if (ch !== "0" && ch !== "1") throw Error("Invalid EasyEDA path.");
+      pos++;
+      return ch === "1" ? 1 : 0;
+    };
+    const hasParam = () => {
+      skip();
+      if (pos >= len) return false;
+      const ch = text[pos];
+      return ch === "+" || ch === "-" || ch === "." || (ch >= "0" && ch <= "9");
+    };
+    while (true) {
+      skip();
+      if (pos >= len) break;
+      const ch = text[pos];
+      if (/[MLHVACSQTZmlhvacsqtz]/.test(ch)) { cmd = ch; pos++; }
+      else if (!cmd || !hasParam()) throw Error("Invalid EasyEDA path.");
       const rel = cmd === cmd.toLowerCase(), c = cmd.toUpperCase();
-      const pt = () => { const x = next(), y = next(); return rel ? [cur[0] + x, cur[1] + y] : [x, y]; };
-      if (c === "M") { cur = pt(); start = cur; line = [cur]; out.push(line); cmd = rel ? "l" : "L"; }
-      else if (c === "L") { cur = pt(); (line ||= (out.push([cur]), out.at(-1))).push(cur); }
-      else if (c === "H") { const x = next(); cur = [rel ? cur[0] + x : x, cur[1]]; line?.push(cur); }
-      else if (c === "V") { const y = next(); cur = [cur[0], rel ? cur[1] + y : y]; line?.push(cur); }
+      const pt = () => { const x = nextNum(), y = nextNum(); return rel ? [cur[0] + x, cur[1] + y] : [x, y]; };
+      if (c === "M") { cur = pt(); start = cur; line = [cur]; out.push(line); cmd = rel ? "l" : "L"; prevC = prevQ = null; }
+      else if (c === "L") { cur = pt(); (line ||= (out.push([cur]), out.at(-1))).push(cur); prevC = prevQ = null; }
+      else if (c === "H") { const x = nextNum(); cur = [rel ? cur[0] + x : x, cur[1]]; line?.push(cur); prevC = prevQ = null; }
+      else if (c === "V") { const y = nextNum(); cur = [cur[0], rel ? cur[1] + y : y]; line?.push(cur); prevC = prevQ = null; }
       // Z closes back to the start, unless the path already ended there.
-      else if (c === "Z") { if (line?.length && (line.at(-1)[0] !== start[0] || line.at(-1)[1] !== start[1])) line.push(start); cur = start; line = null; if (more()) i++; continue; }
+      else if (c === "Z") { if (line?.length && (line.at(-1)[0] !== start[0] || line.at(-1)[1] !== start[1])) line.push(start); cur = start; line = null; cmd = ""; prevC = prevQ = null; }
       else if (c === "A") {
-        const rx = next(), ry = next(), rot = next(), large = next(), sweep = next(), end = pt();
+        const rx = nextNum(), ry = nextNum(), rot = nextNum(), large = nextFlag(), sweep = nextFlag(), end = pt();
         line?.push(...svgArc(cur, end, rx, ry, rot, large, sweep, tol).slice(1));
-        cur = end;
-      } else if (c === "C" || c === "Q") {
-        const p = c === "C" ? [pt(), pt(), pt()] : [pt(), pt()], a = cur;
+        cur = end; prevC = prevQ = null;
+      } else if (c === "C" || c === "S") {
+        const c1 = c === "C" ? pt() : (prevCmd === "C" || prevCmd === "S") && prevC ? [2 * cur[0] - prevC[0], 2 * cur[1] - prevC[1]] : cur;
+        const c2 = pt(), end = pt(), a = cur;
         for (let k = 1; k <= 12; k++) {
           const t = k / 12, u = 1 - t;
-          line?.push(c === "C" ? [0, 1].map(j => u * u * u * a[j] + 3 * u * u * t * p[0][j] + 3 * u * t * t * p[1][j] + t * t * t * p[2][j])
-            : [0, 1].map(j => u * u * a[j] + 2 * u * t * p[0][j] + t * t * p[1][j]));
+          line?.push([0, 1].map(j => u * u * u * a[j] + 3 * u * u * t * c1[j] + 3 * u * t * t * c2[j] + t * t * t * end[j]));
         }
-        cur = p.at(-1);
-      } else i++;
+        prevC = c2; prevQ = null; cur = end;
+      } else if (c === "Q" || c === "T") {
+        const q1 = c === "Q" ? pt() : (prevCmd === "Q" || prevCmd === "T") && prevQ ? [2 * cur[0] - prevQ[0], 2 * cur[1] - prevQ[1]] : cur;
+        const end = pt(), a = cur;
+        for (let k = 1; k <= 12; k++) {
+          const t = k / 12, u = 1 - t;
+          line?.push([0, 1].map(j => u * u * a[j] + 2 * u * t * q1[j] + t * t * end[j]));
+        }
+        prevQ = q1; prevC = null; cur = end;
+      }
+      prevCmd = c;
     }
     const lines = out.filter(l => l.length >= 2);
     F().spend(lines.reduce((n, l) => n + l.length, 0));
@@ -134,7 +170,7 @@ globalThis.WaffleEasyEDAImport = (() => {
 
   // Only the report path retains these records. A library row can supply many
   // placements, but accounts for one source object at its original location.
-  const objectKinds = new Set("W B J N O BE F T LIB PL PG R E A PT I P TRACK ARC CIRCLE RECT TEXT VIA HOLE PAD COPPERAREA SOLIDREGION SVGNODE DIMENSION PROTRACTOR HEAD LAYER LINE POLY FILL POUR COMPONENT ATTR PADNET PAD_NET WIRE BUS PIN PART STRING".split(" "));
+  const objectKinds = new Set("W B J N O BE F T LIB PL PG R E A PT I P TRACK ARC CIRCLE RECT TEXT VIA HOLE PAD COPPERAREA SOLIDREGION SVGNODE DIMENSION PROTRACTOR HEAD LAYER LAYER_PHYS LINE POLY FILL POUR FPC_FILL REGION RULE COMPONENT ATTR PADNET PAD_NET WIRE BUS PIN PART STRING".split(" "));
   const metadataKinds = new Set(["invalid shape", "invalid record", "header field", "layer settings", "design rule", "document field", "project field", "project symbols", "project footprints", "project devices", "archive member"]);
   function sourceEvidence(file, sink) {
     const records = [];
@@ -396,101 +432,127 @@ globalThis.WaffleEasyEDAImport = (() => {
   }
   const ASSUMED = "The file gives no thickness for the board's layers, so the standard layer stack is assumed. Set it in the Layer stack manager";
   const INCOMPLETE = "The thicknesses in the file do not cover every copper layer and what is between them, so the standard layer stack is assumed. Set it in the Layer stack manager";
+  function arcItemPoints(arc) {
+    const fa = A.fileArc(arc), sweep = A.arcSweep(fa);
+    const n = Math.max(2, G().arcPoints([fa.c[0], -fa.c[1]], fa.r, fa.start, sweep, .005).length - 1);
+    return {arc: fa, points: A.arcProjection(fa, Math.min(6, Math.abs(sweep) / n + 1e-9))};
+  }
+  function stdShape(f, sink, frame, info, {ox, oy, mm, edges, notes, minor}) {
+    const t = f[0];
+    const pathEdges = d => { for (const line of svgPath(d)) edges.push({kind: "path", points: line.map(mm)}); };
+    if (t === "TRACK") {
+      const l = stdLayer(f[2]), p = pairs(f[4]).map(mm);
+      if (+f[2] === 10) { edges.push({kind: "path", points: p}); return; }
+      if (p.length < 2 || !l) { if (!l) notes.add("Tracks on unsupported layers omitted"); return; }
+      // Only copper carries a net: silk and mechanical lines may name EasyEDA's "$BOARDOUTLINENET".
+      sink({kind: isCopper(l) && !frame ? "track" : isCopper(l) ? "path" : "graphic", points: p, layer: l, width: r4(minor(f[1]) * U), ...(isCopper(l) ? {net: f[3] || ""} : {})});
+    } else if (t === "ARC") {
+      const l = stdLayer(f[2]);
+      if (+f[2] === 10) { pathEdges(f[4]); return; }
+      if (!l) return;
+      const width = r4(minor(f[1]) * U);
+      for (const line of svgPath(f[4])) {
+        const rawPts = line.map(p => [(p[0] - ox) * U, (p[1] - oy) * U]);
+        const fit = isCopper(l) && !frame && rawPts.length > 2 ? G().arcFrom3(rawPts[0], rawPts[rawPts.length >> 1], rawPts.at(-1)) : null;
+        const isCirc = fit && rawPts.every(p => Math.abs(Math.hypot(p[0] - fit.c[0], p[1] - fit.c[1]) - fit.r) <= 1e-3);
+        const geom = isCirc ? arcItemPoints(fit) : {points: line.map(mm)};
+        sink({kind: isCopper(l) && !frame ? "track" : isCopper(l) ? "path" : "graphic", ...geom, layer: l, width, net: f[3] || ""});
+      }
+    } else if (t === "CIRCLE") {
+      const c = mm([num(f[1]), num(f[2])]), r = num(f[3]) * U, l = stdLayer(f[5]);
+      if (+f[5] === 10) { edges.push({kind: "circle", c, r}); return; }
+      if (l && r > 0) sink({kind: "circle", c, r, layer: l, width: r4(minor(f[4]) * U)});
+    } else if (t === "RECT") {
+      const x = num(f[1]), y = num(f[2]), w = num(f[3]), h = num(f[4]), l = stdLayer(f[5]);
+      const p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].map(mm);
+      if (+f[5] === 10) { edges.push({kind: "path", points: p}); return; }
+      if (l) sink({kind: "graphic", points: p, layer: l, width: 0, closed: true, fill: true});
+    } else if (t === "TEXT") {
+      const l = stdLayer(f[7]), q = mm([num(f[2]), num(f[3])]);
+      // A hidden designator or value ("none" display) still names its footprint.
+      const hidden = f[12] === "none";
+      if (l && (f[10] || f[1]==="N" || f[1]==="P") && (!hidden || f[1] === "P" || f[1] === "N")) sink({kind: "label", x: q[0], y: q[1], text: f[10], angle: r4(norm(minor(f[5]))), size: r4(Math.max(.5, minor(f[9]) * U)), layer: l, role: f[1], ...(hidden ? {hidden: true} : {})});
+    } else if (t === "VIA") {
+      const q = mm([num(f[1]), num(f[2])]), d = num(f[3]) * U, drill = minor(f[5]) * 2 * U;
+      if (d > 0) sink({kind: "via", x: q[0], y: q[1], diameter: r4(d), drill: r4(drill || d / 2), layer: "Multi", net: f[4] || ""});
+    } else if (t === "HOLE") {
+      const q = mm([num(f[1]), num(f[2])]), d = r4(num(f[3]) * 2 * U);
+      if (d > 0) sink({kind: "pad", number: "", x: q[0], y: q[1], w: d, h: d, drill: d, rotation: 0, shape: "round", layer: "Multi", plated: false});
+    } else if (t === "PAD") {
+      // Only multi-layer pads (layer 11) are drilled: surface pads sometimes keep a stray hole radius.
+      // Position, size and a polygon outline are required; the other fields are minor.
+      const rawX = num(f[2]), rawY = num(f[3]), q = mm([rawX, rawY]), l = stdLayer(f[6]), drill = l === "Multi" ? r4(minor(f[9]) * 2 * U) : 0;
+      let w = num(f[4]) * U, h = num(f[5]) * U;
+      const shapeName = String(f[1]).toUpperCase(), turn = minor(f[11]), slot = minor(f[13]);
+      let poly = null;
+      if (shapeName === "POLYGON") {
+        // Polygon pads keep their outline relative to the pad and unrotated (at r6 to avoid round-trip drift).
+        const pts = pairs(f[10]).map(v => A.rotate([(v[0] - rawX) * U, (v[1] - rawY) * U], -turn).map(r6));
+        if (pts.length >= 3) {
+          const m = pts.reduce((e, v) => [Math.max(e[0], Math.abs(v[0])), Math.max(e[1], Math.abs(v[1]))], [0, 0]);
+          poly = pts; w = 2 * m[0]; h = 2 * m[1];
+        }
+      }
+      if (!(w > 0 && h > 0)) return;
+      // Pad and component rotations turn the other way from Waffle's angles: the outline points of
+      // 45° oval pads in real boards lie along -rotation. Polygon pads keep their exact outline.
+      const pad = {kind: "pad", number: String(f[8] || ""), x: q[0], y: q[1], w: r4(w), h: r4(h), drill: drill > 0 ? drill : 0, rotation: poly ? turn : -turn,
+        shape: shapeName === "ELLIPSE" && Math.abs(w - h) > 1e-6 ? "round" : pick(PAD_SHAPE, shapeName, "rect"), layer: l === "Multi" || drill > 0 ? "Multi" : l || "Top", net: f[7] || ""};
+      if (f[15] === "N") pad.plated = false;
+      if(Number.isFinite(parseFloat(f[17])))pad.pasteExpansion=r4(num(f[17])*U);
+      if(Number.isFinite(parseFloat(f[18])))pad.maskExpansion=r4(num(f[18])*U);
+      if (drill>0 && slot*U>drill) {
+        pad.slotLength=r4(slot*U);
+        const ends=minorPart(notes, () => pairs(f[14]), []);
+        if(ends.length>=2)pad.slotAngle=r4(norm(Math.atan2(ends[1][1]-ends[0][1],ends[1][0]-ends[0][0])*180/Math.PI-pad.rotation));
+        else if (info) info.slotFallback = true;
+      }
+      if (poly) { pad.shape = "custom"; pad.poly = poly; }
+      sink(pad);
+    } else if (t === "COPPERAREA") {
+      const l = stdLayer(f[2]), lines = svgPath(f[4]);
+      if (!isCopper(l) || !lines.length) return;
+      const pts = lines[0].map(mm);
+      if (pts.length > 1 && A.same(pts[0], pts.at(-1))) pts.pop();
+      if (pts.length < 3) return;
+      const item = {kind: "polygon", points: pts, closed: true, layer: l, net: f[3] || "", connectStyle: f[8] === "direct" ? "direct" : "relief",
+        viaConnectStyle: "direct", pourOverSameNet: true, removeDeadCopper: f[9] !== "yes", fillMode: "solid", pourIndex: 0};
+      const clearance = minor(f[5]);
+      if (clearance > 0) item.clearance = r4(clearance * U);
+      sink(item);
+      notes.add("Copper areas import as unpoured polygon pours. Repour them before fabrication");
+    } else if (t === "SOLIDREGION") {
+      const l = stdLayer(f[1]), type = f[4];
+      if (type === "npth" || +f[1] === 10 || +f[1] === 11 && type === "npth") { pathEdges(f[3]); return; }
+      for (const line of svgPath(f[3])) {
+        const p = line.map(mm);
+        if (type === "cutout") sink({kind: "graphic", points: p, layer: "Keepout", width: .1, closed: true});
+        else if (l) sink({kind: "graphic", points: p, layer: l, width: 0, closed: true, fill: true, ...(f[2] ? {net: f[2]} : {})});
+      }
+    } else if (["SVGNODE", "DIMENSION", "PROTRACTOR"].includes(t)) notes.add(t === "SVGNODE" ? "3D outlines omitted" : "Dimensions omitted");
+    else if (t) notes.add("PCB " + t + " objects omitted");
+  }
+  function usedInnerMax(doc, defList) {
+    const byId = new Map(defList.map(d => [d.id, d]));
+    let max = 0;
+    const note = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) max = Math.max(max, +m[1]); };
+    for (const i of doc.items) {
+      note(i.layer); note(i.fromLayer); note(i.toLayer);
+      if (i.kind === "part") {
+        const fp = A.placedFootprint(byId, i, doc);
+        for (const p of fp?.pads || []) { note(p.layer); note(p.fromLayer); note(p.toLayer); }
+        for (const s of fp?.shapes || []) note(s.layer);
+      }
+    }
+    return max;
+  }
   function stdBoard(name, data, notes, defs, evidence, scope) {
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard";
     const ca = String(data.canvas || "").split("~"), ox = soft(ca[16]), oy = soft(ca[17]);
     const mm = p => [r4((p[0] - ox) * U), r4((p[1] - oy) * U)], edges = [], minor = minorNum(notes);
-    const outlineRecords = evidence && [];
-    function pathEdges(d) { for (const line of svgPath(d)) edges.push({kind: "path", points: line.map(mm)}); }
-    function shape(f, sink, frame, info) {
-      const t = f[0];
-      if (t === "TRACK") {
-        const l = stdLayer(f[2]), p = pairs(f[4]).map(mm);
-        if (+f[2] === 10) { edges.push({kind: "path", points: p}); return; }
-        if (p.length < 2 || !l) { if (!l) notes.add("Tracks on unsupported layers omitted"); return; }
-        // Only copper carries a net: silk and mechanical lines may name EasyEDA's "$BOARDOUTLINENET".
-        sink({kind: isCopper(l) && !frame ? "track" : isCopper(l) ? "path" : "graphic", points: p, layer: l, width: r4(minor(f[1]) * U), ...(isCopper(l) ? {net: f[3] || ""} : {})});
-      } else if (t === "ARC") {
-        const l = stdLayer(f[2]);
-        if (+f[2] === 10) { pathEdges(f[4]); return; }
-        if (!l) return;
-        const width = r4(minor(f[1]) * U);
-        for (const line of svgPath(f[4])) sink({kind: isCopper(l) && !frame ? "track" : isCopper(l) ? "path" : "graphic", points: line.map(mm), layer: l, width, net: f[3] || ""});
-      } else if (t === "CIRCLE") {
-        const c = mm([num(f[1]), num(f[2])]), r = num(f[3]) * U, l = stdLayer(f[5]);
-        if (+f[5] === 10) { edges.push({kind: "circle", c, r}); return; }
-        if (l && r > 0) sink({kind: "circle", c, r, layer: l, width: r4(minor(f[4]) * U)});
-      } else if (t === "RECT") {
-        const x = num(f[1]), y = num(f[2]), w = num(f[3]), h = num(f[4]), l = stdLayer(f[5]);
-        const p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].map(mm);
-        if (+f[5] === 10) { edges.push({kind: "path", points: p}); return; }
-        if (l) sink({kind: "graphic", points: p, layer: l, width: 0, closed: true, fill: true});
-      } else if (t === "TEXT") {
-        const l = stdLayer(f[7]), q = mm([num(f[2]), num(f[3])]);
-        // A hidden designator or value ("none" display) still names its footprint.
-        const hidden = f[12] === "none";
-        if (l && (f[10] || f[1]==="N" || f[1]==="P") && (!hidden || f[1] === "P" || f[1] === "N")) sink({kind: "label", x: q[0], y: q[1], text: f[10], angle: r4(norm(minor(f[5]))), size: r4(Math.max(.5, minor(f[9]) * U)), layer: l, role: f[1], ...(hidden ? {hidden: true} : {})});
-      } else if (t === "VIA") {
-        const q = mm([num(f[1]), num(f[2])]), d = num(f[3]) * U, drill = minor(f[5]) * 2 * U;
-        if (d > 0) sink({kind: "via", x: q[0], y: q[1], diameter: r4(d), drill: r4(drill || d / 2), layer: "Multi", net: f[4] || ""});
-      } else if (t === "HOLE") {
-        const q = mm([num(f[1]), num(f[2])]), d = r4(num(f[3]) * 2 * U);
-        if (d > 0) sink({kind: "pad", number: "", x: q[0], y: q[1], w: d, h: d, drill: d, shape: "round", layer: "Multi", plated: false});
-      } else if (t === "PAD") {
-        // Only multi-layer pads (layer 11) are drilled: surface pads sometimes keep a stray hole radius.
-        // Position, size and a polygon outline are required; the other fields are minor.
-        const q = mm([num(f[2]), num(f[3])]), l = stdLayer(f[6]), drill = l === "Multi" ? r4(minor(f[9]) * 2 * U) : 0;
-        let w = num(f[4]) * U, h = num(f[5]) * U;
-        const shapeName = String(f[1]).toUpperCase(), turn = minor(f[11]), slot = minor(f[13]);
-        let poly = null;
-        if (shapeName === "POLYGON") {
-          // Polygon pads keep their outline, relative to the pad and unrotated.
-          const pts = pairs(f[10]).map(mm).map(v => A.rotate([v[0] - q[0], v[1] - q[1]], -turn).map(r4));
-          if (pts.length >= 3) {
-            const m = pts.reduce((e, v) => [Math.max(e[0], Math.abs(v[0])), Math.max(e[1], Math.abs(v[1]))], [0, 0]);
-            poly = pts; w = 2 * m[0]; h = 2 * m[1];
-          }
-        }
-        if (!(w > 0 && h > 0)) return;
-        // Pad and component rotations turn the other way from Waffle's angles: the outline points of
-        // 45° oval pads in real boards lie along -rotation. Polygon pads keep their exact outline.
-        const pad = {kind: "pad", number: String(f[8] || ""), x: q[0], y: q[1], w: r4(w), h: r4(h), drill: drill > 0 ? drill : 0, rotation: poly ? turn : -turn,
-          shape: shapeName === "ELLIPSE" && Math.abs(w - h) > 1e-6 ? "round" : pick(PAD_SHAPE, shapeName, "rect"), layer: l === "Multi" || drill > 0 ? "Multi" : l || "Top", net: f[7] || ""};
-        if (f[15] === "N") pad.plated = false;
-        if(Number.isFinite(parseFloat(f[17])))pad.pasteExpansion=r4(num(f[17])*U);
-        if(Number.isFinite(parseFloat(f[18])))pad.maskExpansion=r4(num(f[18])*U);
-        if (drill>0 && slot*U>drill) {
-          pad.slotLength=r4(slot*U);
-          const ends=minorPart(notes, () => pairs(f[14]), []);
-          if(ends.length>=2)pad.slotAngle=r4(norm(Math.atan2(ends[1][1]-ends[0][1],ends[1][0]-ends[0][0])*180/Math.PI-pad.rotation));
-          else if (info) info.slotFallback = true;
-        }
-        if (poly) { pad.shape = "custom"; pad.poly = poly; }
-        sink(pad);
-      } else if (t === "COPPERAREA") {
-        const l = stdLayer(f[2]), lines = svgPath(f[4]);
-        if (!isCopper(l) || !lines.length) return;
-        const pts = lines[0].map(mm);
-        if (pts.length > 1 && A.same(pts[0], pts.at(-1))) pts.pop();
-        if (pts.length < 3) return;
-        const item = {kind: "polygon", points: pts, closed: true, layer: l, net: f[3] || "", connectStyle: f[8] === "direct" ? "direct" : "relief",
-          viaConnectStyle: "direct", pourOverSameNet: true, removeDeadCopper: f[9] !== "yes", fillMode: "solid", pourIndex: 0};
-        const clearance = minor(f[5]);
-        if (clearance > 0) item.clearance = r4(clearance * U);
-        sink(item);
-        notes.add("Copper areas import as unpoured polygon pours. Repour them before fabrication");
-      } else if (t === "SOLIDREGION") {
-        const l = stdLayer(f[1]), type = f[4];
-        if (type === "npth" || +f[1] === 10 || +f[1] === 11 && type === "npth") { pathEdges(f[3]); return; }
-        for (const line of svgPath(f[3])) {
-          const p = line.map(mm);
-          if (type === "cutout") sink({kind: "graphic", points: p, layer: "Keepout", width: .1, closed: true});
-          else if (l) sink({kind: "graphic", points: p, layer: l, width: 0, closed: true, fill: true, ...(f[2] ? {net: f[2]} : {})});
-        }
-      } else if (["SVGNODE", "DIMENSION", "PROTRACTOR"].includes(t)) notes.add(t === "SVGNODE" ? "3D outlines omitted" : "Dimensions omitted");
-      else if (t) notes.add("PCB " + t + " objects omitted");
-    }
+    const outlineRecords = evidence && [], env = {ox, oy, mm, edges, notes, minor};
+    const shape = (f, sink, frame, info) => stdShape(f, sink, frame, info, env);
     const parts = new Map();
     standardShapes(data, notes, evidence, scope, (_raw, f, subs, record, index) => {
       if (f[0] !== "LIB") {
@@ -520,7 +582,7 @@ globalThis.WaffleEasyEDAImport = (() => {
           if (o.kind === "pad") {
             const c = local([o.x, o.y]);
             if (o.layer === "Bottom") bottom++; else if (o.layer === "Top") top++;
-            const pad = {number: o.number, x: c[0], y: c[1], w: o.w, h: o.h, drill: o.drill, shape: o.shape, angle: r4(norm(o.rotation - angle)), layer: o.layer, ...(o.poly ? {poly: o.poly} : {}),
+            const pad = {number: o.number, x: c[0], y: c[1], w: o.w, h: o.h, drill: o.drill, shape: o.shape, angle: r4(norm((o.rotation || 0) - angle)), layer: o.layer, ...(o.poly ? {poly: o.poly} : {}),
               ...(o.slotLength ? {slotLength:o.slotLength,slotAngle:o.slotAngle || 0}:{}),
               ...(o.maskExpansion!=null?{maskExpansion:o.maskExpansion}:{}),...(o.pasteExpansion!=null?{pasteExpansion:o.pasteExpansion}:{})};
             if (o.plated === false) pad.plated = false;
@@ -564,8 +626,17 @@ globalThis.WaffleEasyEDAImport = (() => {
     finishOutline(doc, edges, outlineRecords, notes);
     const rule = data.DRCRULE?.Default;
     if (rule && typeof rule==="object")F().setClassRules(doc,standardDimensions(rule),{},evidence);
-    const layerCount = (data.layers || []).map(l => +String(l).split("~")[0]).filter(n => n >= 21 && n <= 52).length;
-    if (layerCount) notes.add("Inner layers are named Inner 1–" + layerCount);
+    const configuredInner = [];
+    for (const l of data.layers || []) {
+      const parts = String(l).split("~"), n = +parts[0];
+      if (n >= 21 && n <= 52 && parts[5] !== "false") configuredInner.push(n - 20);
+    }
+    const layerCount = Math.min(30, Math.max(usedInnerMax(doc, defs.list), ...configuredInner, 0));
+    if (layerCount) {
+      notes.add("Inner layers are named Inner 1–" + layerCount);
+      if (globalThis.WaffleStackup) doc.stackup = WaffleStackup.build(["Signal", ...Array(layerCount).fill("Signal"), "Signal"]);
+    }
+    if (doc.items.some(i => i.kind === "polygon" && i.net)) doc.pcbDrawing = {annotations: {}, ...doc.pcbDrawing, sourceFill: "pour"};
     notes.add(ASSUMED);
     for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "EasyEDA")) notes.add(n);
     return doc;
@@ -574,7 +645,7 @@ globalThis.WaffleEasyEDAImport = (() => {
 
   // ------------------------------------------------------------ Professional
   const PRO_LAYER = {1: "Top", 2: "Bottom", 3: "Silk", 4: "Bottom silk", 5: "Top mask", 6: "Bottom mask", 7: "Top paste", 8: "Bottom paste",
-    9: "Mechanical 13", 10: "Mechanical 14", 12: "Multi", 13: "Mechanical", 14: "Mechanical"};
+    9: "Mechanical 13", 10: "Mechanical 14", 11: "Outline", 12: "Multi", 13: "Mechanical", 14: "Mechanical"};
   const proLayer = (id, names) => names.get(+id) || (+id >= 15 && +id <= 46 ? "Inner " + (+id - 14) : pick(PRO_LAYER, +id, null));
   function lines(text, evidence, member = "") {
     const result = [], input = String(text).split(/\r?\n/);
@@ -595,15 +666,16 @@ globalThis.WaffleEasyEDAImport = (() => {
     const hole = current ? r[9] : r.find((v, i) => i > 9 && Array.isArray(v) && /SLOT/i.test(String(v[0])));
     if (current && (r[17]!==r[18] || r[19]!==r[20]))return "Independent mask or paste expansion on the two sides is not represented by the native scalar.";
     if (Array.isArray(hole) && String(hole[0]).toUpperCase()==="RECT") return "Rectangular drill represented by an oblong slot.";
-    if (!Array.isArray(shape) || !/^(RECT|ELLIPSE|ROUND|CIRCLE|OVAL|POLY)$/i.test(shape[0]) || Array.isArray(r[11]) && r[11].length) return "Pad stack represented by a native basic pad shape.";
+    if (!Array.isArray(shape) || !/^(RECT|ELLIPSE|ROUND|CIRCLE|OVAL|POLY|POLYGON)$/i.test(shape[0]) || Array.isArray(r[11]) && r[11].length) return "Pad stack represented by a native basic pad shape.";
     return undefined;
   }
-  // Pro path arrays: [x, y, "L", x, y, ..., "ARC", angle, x, y, "CIRCLE", cx, cy, r, "R", x, y, w, h, ...].
+  // Pro path arrays: [x, y, "L", x, y, ..., "ARC", angle, x, y, "CIRCLE", cx, cy, r, "R", x, y, w, h, rot?, cornerRadius?].
   function proPath(a, map, depth = 0) {
     const out = [];
     if (!Array.isArray(a) || depth > 8) return out;
     if (Array.isArray(a[0])) { for (const sub of a) out.push(...proPath(sub, map, depth + 1)); return out; }
     let i = 0, line = null, cur = null;
+    const isNum = v => typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(v.trim());
     const n = () => {
       const v = a[i++], x = typeof v === "number" ? v : typeof v === "string" && v.trim() ? +v : NaN;
       if (!Number.isFinite(x)) throw Error("Invalid EasyEDA path.");
@@ -612,7 +684,30 @@ globalThis.WaffleEasyEDAImport = (() => {
     while (i < a.length) {
       const t = a[i];
       if (t === "CIRCLE") { i++; const c = [n(), n()], r = n(); out.push(G().circlePoints(c, r, chordIn(MIL)).map(map)); line = null; continue; }
-      if (t === "R") { i++; const x = n(), y = n(), w = n(), h = n(); out.push([[x, y], [x + w, y], [x + w, y - h], [x, y - h], [x, y]].map(map)); line = null; continue; }
+      if (t === "R") {
+        i++;
+        const x = n(), y = n(), w = n(), h = n();
+        const rot = i < a.length && isNum(a[i]) ? n() : 0;
+        const rad = i < a.length && isNum(a[i]) ? n() : 0;
+        const cr = Math.max(0, Math.min(rad, Math.abs(w) / 2, Math.abs(h) / 2));
+        let pts;
+        if (cr > 1e-6) {
+          const tol = chordIn(MIL), x0 = x, x1 = x + w, y0 = y - h, y1 = y;
+          const arc = (p, q, ang) => G().arcByAngle(p, q, ang, tol).slice(0, -1);
+          pts = [
+            ...arc([x0, y1 - cr], [x0 + cr, y1], -90),
+            ...arc([x1 - cr, y1], [x1, y1 - cr], -90),
+            ...arc([x1, y0 + cr], [x1 - cr, y0], -90),
+            ...arc([x0 + cr, y0], [x0, y0 + cr], -90)
+          ];
+          pts.push(pts[0]);
+        } else pts = [[x, y], [x + w, y], [x + w, y - h], [x, y - h], [x, y]];
+        if (rot) {
+          const cx = x + w / 2, cy = y - h / 2;
+          pts = pts.map(([px, py]) => { const q = A.rotate([px - cx, py - cy], rot); return [cx + q[0], cy + q[1]]; });
+        }
+        out.push(pts.map(map)); line = null; continue;
+      }
       if (t === "L") { i++; continue; }
       if (t === "ARC" || t === "CARC") {
         i++; const ang = n(), end = [n(), n()];
@@ -654,15 +749,19 @@ globalThis.WaffleEasyEDAImport = (() => {
     return stack;
   }
   // A board's layer table: {names: id -> native layer, titles: id -> the file's name of a stiffener layer or one of
-  // the designer's own, flexLayers: a stiffener layer is in use}.
+  // the designer's own, flexLayers: a stiffener layer is in use, activeInner: enabled inner copper indices}.
   function proLayers(rows) {
-    const names = new Map(), titles = new Map();
+    const names = new Map(), titles = new Map(), activeInner = new Set();
     let flexLayers = false;
     for (const r of rows) if (r[0] === "LAYER") {
       const id = +r[1], s = String(r[2] || r[3] || "").toUpperCase();
       const m = /INNER[_ ]?(\d+)/.exec(s);
       const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + +m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /^(BOARD_?)?OUTLINE/.test(s) ? "Outline" : null;
-      if (l) { names.set(id, l); used(r.fidelity, null, "Layer identity mapped to a native layer; source styling omitted."); }
+      if (l) {
+        names.set(id, l);
+        if (m && (r[4] == null || (r[4] & 1))) activeInner.add(+m[1]);
+        used(r.fidelity, null, "Layer identity mapped to a native layer; source styling omitted.");
+      }
       // The two stiffener layers and the designer's own; the flag's first bit is "in use".
       else if (/^(TOP|BOTTOM)_STIFFENER$|^CUSTOM$/.test(s)) {
         titles.set(id, String(r[3] || s));
@@ -670,26 +769,53 @@ globalThis.WaffleEasyEDAImport = (() => {
         used(r.fidelity, null, "Kept as a drawing layer under its name when something is drawn on it; source styling omitted.");
       }
     }
-    return {names, titles, flexLayers};
+    return {names, titles, flexLayers, activeInner};
   }
   function proBoard(name, rows, library, notes, defs, evidence) {
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name; doc.sourceEncoding = "easyeda-pro";
-    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], edges = [], minor = minorNum(notes);
+    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], rawMm = p => [p[0] * MIL, -p[1] * MIL], edges = [], minor = minorNum(notes);
     const outlineRecords = evidence && [], stiffeners = new Map();
-    const {names, titles, flexLayers} = proLayers(rows);
+    const {names, titles, flexLayers, activeInner} = proLayers(rows);
     const own = F().ownLayers(id => titles.get(id));
     const layerOf = id => proLayer(id, names) || (titles.has(+id) ? own.key(+id) : null);
-    const parts = new Map(), attrs = [], padNets = [];
+    const flipLayer = l => { const m = A.pcbMirror.layer(l); return m !== l ? m : A.pcbMirror.mechanicalTwin({})(l); };
+    const parts = new Map(), attrs = [], padNets = [], proRules = {};
+    const addRegion = (r, mapFn, targetList) => {
+      const rawLayers = Array.isArray(r[3]) ? r[3] : [r[3]];
+      const pathArg = Array.isArray(r[6]) ? r[6] : Array.isArray(r[5]) ? r[5] : null;
+      if (!pathArg) return;
+      const shapes = proPath(pathArg, mapFn);
+      for (const lid of rawLayers) {
+        const l = layerOf(lid);
+        for (const s of shapes) {
+          if (s.length < 3) continue;
+          if (isCopper(l)) targetList.push({id: A.id(), kind: "graphic", points: s, layer: l, width: 0, closed: true, fill: true, keepout: true});
+          else if (l === "Multi" || l === "Keepout" || +lid === 12) targetList.push({id: A.id(), kind: "graphic", points: s, layer: "Keepout", width: 0, closed: true, fill: true});
+        }
+      }
+    };
     for (const r of rows) F().guard(notes, () => {
       const t = r[0], first = doc.items.length;
       if (t === "LINE" || t === "ARC") {
         const l = layerOf(r[4]), a = [num(r[5]), num(r[6])], b = [num(r[7]), num(r[8])];
-        const pts = t === "ARC" ? G().arcByAngle(a, b, num(r[9]), chordIn(MIL)).map(mm) : [mm(a), mm(b)];
-        if (l === "Outline") { edges.push(pts.length > 2 ? {kind: "arc", a: pts[0], m: pts[pts.length >> 1], b: pts.at(-1)} : {kind: "line", a: pts[0], b: pts[1]}); outlineRecords?.push(r.fidelity); return; }
+        if (l === "Outline") {
+          if (t === "ARC") {
+            const p = rawMm(a), q = rawMm(b), arc = G().arcFromChord(p, q, num(r[9]));
+            if (arc) { const mid = (arc.start + arc.end) / 2 * Math.PI / 180; edges.push({kind: "arc", a: p, m: [arc.c[0] + arc.r * Math.cos(mid), arc.c[1] - arc.r * Math.sin(mid)], b: q}); }
+            else edges.push({kind: "line", a: p, b: q});
+          } else edges.push({kind: "line", a: rawMm(a), b: rawMm(b)});
+          outlineRecords?.push(r.fidelity); return;
+        }
         if (!l) return;
         const width = r4(minor(t === "ARC" ? r[10] : r[9]) * MIL);
-        doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", points: pts, layer: l, width, ...(isCopper(l) ? {net: String(r[3] || "")} : {})});
+        if (t === "ARC") {
+          const arc = G().arcFromChord(rawMm(a), rawMm(b), num(r[9]));
+          const geom = arc ? arcItemPoints(arc) : {points: G().arcByAngle(a, b, num(r[9]), chordIn(MIL)).map(mm)};
+          doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", ...geom, layer: l, width, ...(isCopper(l) ? {net: String(r[3] || "")} : {})});
+        } else {
+          doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", points: [mm(a), mm(b)], layer: l, width, ...(isCopper(l) ? {net: String(r[3] || "")} : {})});
+        }
       } else if (t === "STRING") {
         // (Text on the outline layer is a note on the drawing, not part of the board's edge.)
         const l = layerOf(r[3]), layer = l === "Outline" ? "Mechanical" : l;
@@ -699,15 +825,37 @@ globalThis.WaffleEasyEDAImport = (() => {
         if (d > 0) doc.items.push({id: A.id(), kind: "via", x: p[0], y: p[1], diameter: d, drill: drill > 0 && drill < d ? drill : r4(d / 2), layer: "Multi", net: String(r[3] || ""), ...(Number.isFinite(r[10]) && r[10]===r[11]?{maskExpansion:r4(r[10]*MIL)}:{})});
       } else if (t === "POLY" || t === "FILL") {
         const l = layerOf(r[4]), shapes = proPath(t === "POLY" ? r[6] : r[7], mm);
-        if (l === "Outline") {
+        if (l === "Outline" || t === "FILL" && l === "Multi" && !r[3]) {
           const edgeStart = edges.length;
           for (const s of shapes) edges.push({kind: "path", points: s});
-          outlineSource(outlineRecords, edges, edgeStart, r.fidelity, "Path converted to native outline segments.");
+          outlineSource(outlineRecords, edges, edgeStart, r.fidelity, l === "Outline" ? "Path converted to native outline segments." : "Multi-layer cutout fill converted to board outline cutout.");
           return;
         }
         if (!l) return;
         const width = r4(minor(r[5]) * MIL);
-        for (const s of shapes) doc.items.push({id: A.id(), kind: "graphic", points: s, layer: l, width, closed: t === "FILL", fill: t === "FILL", ...(t === "FILL" && r[3] ? {net: String(r[3])} : {})});
+        for (const s of shapes) {
+          const open = !A.same(s[0], s.at(-1));
+          if (t === "POLY" && isCopper(l) && width > 0 && open) {
+            doc.items.push({id: A.id(), kind: "track", points: s, layer: l, width, net: String(r[3] || "")});
+          } else {
+            doc.items.push({id: A.id(), kind: "graphic", points: s, layer: l, width, closed: t === "FILL" || !open, fill: t === "FILL", ...(r[3] && isCopper(l) ? {net: String(r[3])} : {})});
+          }
+        }
+      } else if (t === "REGION") {
+        addRegion(r, mm, doc.items);
+      } else if (t === "RULE") {
+        const ruleKind = String(r[1] ?? ""), payload = r[4];
+        if (ruleKind === "1" && Array.isArray(payload) && Array.isArray(payload[1])) {
+          const vals = payload[1].flat().filter(v => typeof v === "number" && v > 0);
+          if (vals.length) { const g = r4(Math.min(...vals) * MIL); proRules.clearance = proRules.clearance > 0 ? Math.min(proRules.clearance, g) : g; used(r.fidelity); }
+        } else if (ruleKind === "2" && payload && typeof payload === "object" && payload.holeClearance > 0) {
+          proRules.holeClearance = r4(payload.holeClearance * MIL); used(r.fidelity);
+        } else if (ruleKind === "3" && Array.isArray(payload) && typeof payload[1] === "number" && payload[1] > 0) {
+          proRules.trackWidth = r4(payload[1] * MIL); used(r.fidelity);
+        } else if (ruleKind === "4") {
+          const drillMil = Array.isArray(payload) ? payload[1] : payload?.viaDrillMin ?? payload?.drillMin;
+          if (typeof drillMil === "number" && drillMil > 0) { proRules.viaDrill = r4(drillMil * MIL); used(r.fidelity); }
+        }
       } else if (t === "FPC_FILL") {
         const l = layerOf(r[3]), shapes = l ? proPath(r[6], mm) : [];
         for (const s of shapes) doc.items.push({id: A.id(), kind: "graphic", points: s, layer: l, width: 0, closed: true, fill: true});
@@ -731,9 +879,9 @@ globalThis.WaffleEasyEDAImport = (() => {
       } else if (t === "ATTR") attrs.push(r);
       // Like ATTR, pad nets name their component by id: read them once every component is known.
       else if (t === "PADNET" || t === "PAD_NET") padNets.push(r);
-      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING","FPC_FILL"].includes(t) && r.line != null) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
+      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING","FPC_FILL","REGION"].includes(t) && r.line != null) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
       if (r.fidelity && doc.items[first]) {
-        const reason = t === "ARC" ? "Curved track sampled into segments." : t === "POUR" ? "First pour boundary imported; native fill is regenerated." :
+        const reason = t === "ARC" && !doc.items[first].arc ? "Curved track sampled into segments." : t === "POUR" ? "First pour boundary imported; native fill is regenerated." :
           t === "POLY" || t === "FILL" ? "Path geometry converted to native graphics." : t === "FPC_FILL" ? "Stiffener kept as a drawing; its material and thickness are in the notes." : t === "PAD" ? proPadApprox(r) :
           t === "VIA" && !(soft(r[7]) > 0 && soft(r[7]) < soft(r[8])) ? "Missing or invalid drill replaced by half the via diameter." : undefined;
         used(r.fidelity, doc.items[first], reason);
@@ -749,31 +897,61 @@ globalThis.WaffleEasyEDAImport = (() => {
       const part = parts.get(String(a[3]));
       if (part && typeof a[7] === "string") {
         part.attrs[a[7]] = a[8];
+        if (a[7] === "Designator" || a[7] === "Value") (part.display ||= new Map()).set(a[7], a);
         if (a.fidelity) (part.attrRows ||= new Map()).set(a[7], a.fidelity);
       }
     }
-    for (const {item, source, attrs: at, attrRows} of parts.values()) {
+    for (const {item, source, attrs: at, attrRows, display} of parts.values()) {
       item.ref = String(at.Designator || at.designator || "U?");
       const device = proDevice(library, at.Device);
       item.value = proText(at.Value ?? at.Name ?? device?.attributes?.Value ?? device?.attributes?.Name ?? device?.title ?? "", at, device);
       item.link = "easyeda-" + item.ref;
+      for (const [key, a] of display || []) {
+        const isRef = key === "Designator";
+        if (a[10] != null) item[isRef ? "showRef" : "showValue"] = !!a[10];
+        if (Number.isFinite(a[5]) && Number.isFinite(a[6])) {
+          const q = mm([a[5], a[6]]), local = A.rotate([q[0] - item.x, q[1] - item.y], -item.angle);
+          item[isRef ? "refAt" : "valueAt"] = [r4(local[0]), r4(local[1])];
+        }
+      }
       const fpKey = String(at.Footprint || at.footprint || device?.attributes?.Footprint || ""), fp = library.footprints.get(fpKey);
       const fpName = fp?.title || String(at["Footprint Name"] || fpKey || "Footprint");
       const pads = [], shapes = [], toLocal = q => [r4(q[0] * MIL), r4(-q[1] * MIL)];
+      const toBoard = q => { const p = item.layer === "Bottom" ? [q[0], -q[1]] : q; return A.world(p, item); };
       if (fp) for (const r of fp.rows) F().guard(notes, () => {
         const firstPad = pads.length, firstShape = shapes.length;
         if (r[0] === "PAD") { const p = proPad(r, toLocal, layerOf, minor); if (p) pads.push(p.pad); }
         else if (r[0] === "LINE" || r[0] === "ARC") {
           const l = layerOf(r[4]), a = [num(r[5]), num(r[6])], b = [num(r[7]), num(r[8])];
-          if (!l || l === "Outline") return;
+          if (l === "Outline") {
+            const pa = toBoard(rawMm(a)), pb = toBoard(rawMm(b));
+            if (r[0] === "ARC") {
+              const turn = item.layer === "Bottom" ? -1 : 1, arc = G().arcFromChord(pa, pb, turn * num(r[9]));
+              if (arc) { const mid = (arc.start + arc.end) / 2 * Math.PI / 180; edges.push({kind: "arc", a: pa, m: [arc.c[0] + arc.r * Math.cos(mid), arc.c[1] - arc.r * Math.sin(mid)], b: pb}); }
+              else edges.push({kind: "line", a: pa, b: pb});
+            } else edges.push({kind: "line", a: pa, b: pb});
+            outlineRecords?.push(r.fidelity);
+            return;
+          }
+          if (!l) return;
           shapes.push({kind: "path", points: r[0] === "ARC" ? G().arcByAngle(a, b, num(r[9]), chordIn(MIL)).map(toLocal) : [toLocal(a), toLocal(b)], style: l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer: l,
             width: r4(minor(r[0] === "ARC" ? r[10] : r[9]) * MIL), closed: false, fill: false});
         }
         else if (r[0] === "POLY" || r[0] === "FILL") {
           const layer = layerOf(r[4]), fill = r[0] === "FILL";
+          if (layer === "Outline" || fill && layer === "Multi" && !r[3]) {
+            const edgeStart = edges.length;
+            for (const points of proPath(r[fill ? 7 : 6], q => toBoard(rawMm(q)))) edges.push({kind: "path", points});
+            outlineSource(outlineRecords, edges, edgeStart, r.fidelity, "Footprint outline path converted to board outline.");
+            return;
+          }
           if (!layer) return;
           const width = r4(minor(r[5])*MIL);
           for (const points of proPath(r[fill?7:6],toLocal)) shapes.push({kind:"path",layer,points,style:/silk/i.test(layer)?"silk":"body",width,closed:fill || A.same(points[0],points.at(-1)),fill});
+        } else if (r[0] === "REGION") {
+          const koShapes = [];
+          addRegion(r, toLocal, koShapes);
+          for (const s of koShapes) shapes.push({kind: "path", points: s.points, layer: s.layer, style: "body", width: 0, closed: true, fill: true, ...(s.keepout ? {keepout: true} : {})});
         } else if (r[0] === "STRING") {
           const layer = layerOf(r[3]), p = toLocal([num(r[4]),num(r[5])]);
           if (layer) shapes.push({kind:"text",layer,x:p[0],y:p[1],size:r4(minor(r[8],50)*MIL),text:String(r[6] ?? ""),angle:r4(norm(-minor(r[13])))});
@@ -786,8 +964,18 @@ globalThis.WaffleEasyEDAImport = (() => {
       if (!fp) notes.add("Components whose footprint is not in the project file have no pads");
       if (!pads.length && !shapes.length) shapes.push({kind: "circle", x: 0, y: 0, r: .5, width: .1, layer: "Silk", style: "silk"});
       if (item.layer === "Bottom") {
-        for (const p of pads) { p.y = -p.y; p.angle = r4(norm(-p.angle)); if(p.slotAngle)p.slotAngle=-p.slotAngle;if(p.poly)p.poly=p.poly.map(q=>[q[0],-q[1]]);if (p.layer === "Top") p.layer = "Bottom"; }
-        for (const s of shapes) { if (s.points) s.points = s.points.map(q => [q[0], -q[1]]); else s.y = -s.y; if (s.layer === "Silk") s.layer = "Bottom silk"; }
+        for (const p of pads) {
+          p.y = -p.y; p.angle = r4(norm(-p.angle));
+          if (p.slotAngle) p.slotAngle = -p.slotAngle;
+          if (p.poly) p.poly = p.poly.map(q => [q[0], -q[1]]);
+          if (p.layer) p.layer = flipLayer(p.layer);
+        }
+        for (const s of shapes) {
+          if (s.points) s.points = s.points.map(q => [q[0], -q[1]]);
+          else s.y = -s.y;
+          if (s.kind === "text") s.angle = r4(norm(-(s.angle || 0)));
+          if (s.layer) s.layer = flipLayer(s.layer);
+        }
       }
       const def = defs.add({id: A.id(), name: fpName, category: "EasyEDA footprints", prefix: item.ref.match(/^[A-Za-z]+/)?.[0] || "U", value: fpName,
         footprint: {name: fpName, pads, shapes}, sourceName: name}, JSON.stringify([fpName, item.layer, pads, shapes]));
@@ -808,8 +996,24 @@ globalThis.WaffleEasyEDAImport = (() => {
       }
     }
     finishOutline(doc, edges, outlineRecords, notes);
+    if (proRules.clearance > 0 || proRules.trackWidth > 0 || proRules.viaDrill > 0 || proRules.holeClearance > 0) {
+      F().setClassRules(doc, {clearance: proRules.clearance ?? NaN, trackWidth: proRules.trackWidth ?? NaN, viaDrill: proRules.viaDrill ?? NaN}, {}, evidence);
+      if (proRules.holeClearance > 0 && globalThis.WaffleRules) {
+        const R = globalThis.WaffleRules, migrated = R.migrate(doc.rules);
+        const holeObjs = Object.fromEntries(R.clearanceKinds.filter(k => k.key !== "hole").map(k => [R.clearanceKey(k.key, "hole"), r6(proRules.holeClearance)]));
+        for (const r of migrated.list) if (r.type === "clearance") {
+          r.objects = {...r.objects, ...Object.fromEntries(Object.entries(holeObjs).map(([k, v]) => [k, r6(Math.max(v, r.gap || 0))]))};
+        }
+        doc.rules = migrated;
+      }
+    }
     const stack = proStack(rows, names);
-    if (stack) doc.stackup = stack; else notes.add(rows.some(r => r[0] === "LAYER_PHYS" && r[3] > 0) ? INCOMPLETE : ASSUMED);
+    if (stack) doc.stackup = stack; else {
+      const innerCount = Math.min(30, Math.max(usedInnerMax(doc, defs.list), ...activeInner, 0));
+      if (innerCount > 0 && globalThis.WaffleStackup) doc.stackup = WaffleStackup.build(["Signal", ...Array(innerCount).fill("Signal"), "Signal"]);
+      notes.add(rows.some(r => r[0] === "LAYER_PHYS" && r[3] > 0) ? INCOMPLETE : ASSUMED);
+    }
+    if (doc.items.some(i => i.kind === "polygon" && i.net)) doc.pcbDrawing = {annotations: {}, ...doc.pcbDrawing, sourceFill: "pour"};
     own.name(doc);
     if (stiffeners.size) notes.add("Stiffeners of the file: " + [...stiffeners].map(([what, n]) => what + (n > 1 ? " (" + n + ")" : "")).join(", "));
     if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer stack manager and check the materials of its layers");
@@ -824,15 +1028,29 @@ globalThis.WaffleEasyEDAImport = (() => {
   // minor (read through minor(), which defaults a malformed value with a note).
   function proPad(r, map, layerOf, minor) {
     const current = Array.isArray(r[10]) && r[10].length > 0 && typeof r[10][0] === "string";
-    const s = current ? r[10] : Array.isArray(r[9]) ? r[9] : [], shape = String(s[0] || "RECT").toUpperCase(), c = map([num(r[6]), num(r[7])]);
-    const custom=shape==="POLY"?proPath(s[1],q=>[r4(q[0]*MIL),r4(-q[1]*MIL)])[0]:null;
-    const box=custom?.length ? A.bounds(custom):null;
-    const w = box?r4(box[2]-box[0]):r4(num(s[1]) * MIL), h = box?r4(box[3]-box[1]):r4(num(s[2] ?? s[1]) * MIL);
+    const s = current ? r[10] : Array.isArray(r[9]) ? r[9] : [], shape = String(s[0] || "RECT").toUpperCase();
+    const rawX = num(r[6]), rawY = num(r[7]), c = map([rawX, rawY]), padAngle = r4(norm(-minor(r[8])));
+    let custom = null;
+    if (shape === "POLYGON") {
+      // EasyEDA Pro V2/V3 POLYGON pad paths are in board/footprint coordinates centered on (r[6], r[7]) and rotated by r[8].
+      const rawPts = proPath(s[1], q => [q[0] * MIL, -q[1] * MIL])[0];
+      if (rawPts?.length >= 3) {
+        const cx = rawX * MIL, cy = -rawY * MIL;
+        const pts = rawPts.map(q => A.rotate([q[0] - cx, q[1] - cy], -padAngle).map(r6));
+        if (pts.length > 3 && A.same(pts[0], pts.at(-1))) pts.pop();
+        if (pts.length >= 3) custom = pts;
+      }
+    } else if (shape === "POLY") {
+      const pts = proPath(s[1], q => [r4(q[0] * MIL), r4(-q[1] * MIL)])[0];
+      if (pts?.length >= 3) custom = pts;
+    }
+    const box = custom?.length ? A.bounds(custom) : null;
+    const w = box ? r4(box[2] - box[0]) : r4(num(s[1]) * MIL), h = box ? r4(box[3] - box[1]) : r4(num(s[2] ?? s[1]) * MIL);
     if (!(w > 0 && h > 0)) return null;
     const hole = current ? (Array.isArray(r[9]) && /ROUND|SLOT|CIRCLE|RECT/i.test(String(r[9][0])) ? r[9] : null) : r.find((v, i) => i > 9 && Array.isArray(v) && /ROUND|SLOT|CIRCLE/i.test(String(v[0])));
     const hw = hole ? minor(hole[1]) : 0, hh = hole ? minor(hole[2] ?? hole[1]) : 0, radius = minor(s[3]);
     const drill = hole ? r4(Math.min(hw, hh) * MIL) : 0, l = layerOf(r[4]);
-    return {pad: {number: String(r[5] ?? ""), x: c[0], y: c[1], w, h, drill, angle: r4(norm(-minor(r[8]))), layer: drill > 0 || l === "Multi" ? "Multi" : l || "Top",
+    return {pad: {number: String(r[5] ?? ""), x: c[0], y: c[1], w, h, drill, angle: padAngle, layer: drill > 0 || l === "Multi" ? "Multi" : l || "Top",
       ...(current && Number.isFinite(r[17]) && r[17]===r[18]?{maskExpansion:r4(r[17]*MIL)}:{}),
       ...(current && Number.isFinite(r[19]) && r[19]===r[20]?{pasteExpansion:r4(r[19]*MIL)}:{}),
       ...(drill > 0 && hw!==hh ? {slotLength:r4(Math.max(hw,hh)*MIL),slotAngle:r4(norm((hh>hw?90:0)-minor(r[14])))} : {}),

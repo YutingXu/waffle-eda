@@ -448,16 +448,16 @@ const plainBoard = kind => ({
       return close(t.width, w) ? HELD : lost("width " + fmt(t.width) + ", source " + fmt(w));
     },
     curve: (v, e, ctx, t) => t?.outline ? (close(t.outline.curve, n(v), .01) ? HELD : lost("arc sweep " + fmt(t.outline.curve) + ", source " + v)) : t?.arc ? HELD : lost("the curve is not a true arc in the model"),
+    ...textFields(t => t, true),
     style: (v, e, ctx, t) => lineStyle(v, t), cap: (v, e, ctx, t) => capStyle(v, t),
-    rot: (v, e, ctx, t) => corners(t),
+    rot: (v, e, ctx, t) => e.node.name === "text" ? textFields(x => x, true).rot(v, e, ctx, t) : corners(t),
     pour: (v, e, ctx, t) => !t ? lost("not found") : v === "cutout" ? (t.cutout ? HELD : lost("a cutout polygon (a hole in pours) is a " + (t.kind === "polygon" ? "copper pour" : t.kind))) :
       v === "hatch" ? same("hatched", t.fillMode, "fill") : (t.kind !== "polygon" || (t.fillMode || "solid") === "solid") ? HELD : lost("fill " + t.fillMode),
     isolate: (v, e, ctx, t) => t?.kind === "polygon" && close(t.clearance, n(v)) ? HELD : lost("isolate " + v + "; the pour clearance is " + fmt(t?.clearance)),
     thermals: (v, e, ctx, t) => t?.kind === "polygon" ? same(v === "no" ? "direct" : "relief", t.connectStyle, "pad connection") : lost("no pour to hold thermals"),
     orphans: (v, e, ctx, t) => t?.kind === "polygon" ? (t.removeDeadCopper === !yes(v) ? HELD : lost("removeDeadCopper " + t.removeDeadCopper)) : lost("no pour to hold orphans"),
     rank: (v, e, ctx, t) => t?.kind === "polygon" ? (t.pourIndex === +v ? HELD : lost("pourIndex " + t.pourIndex + ", source " + v)) : lost("no pour to hold rank"),
-    spacing: (v, e, ctx, t) => t?.kind === "polygon" && close(t.hatchPitch, n(v)) ? HELD : lost("hatch spacing " + v + "; the model pitch is " + fmt(t?.hatchPitch)),
-    ...textFields(t => t, true)
+    spacing: (v, e, ctx, t) => t?.kind === "polygon" && close(t.hatchPitch, n(v)) ? HELD : lost("hatch spacing " + v + "; the model pitch is " + fmt(t?.hatchPitch))
   },
   told: {curve: /Curves were converted/, rot: /rectangle rotation was omitted/, x1: /rectangle rotation was omitted/, y1: /rectangle rotation was omitted/,
     x2: /rectangle rotation was omitted/, y2: /rectangle rotation was omitted/, font: TOLD.font, style: TOLD.style, cap: TOLD.cap, width: TOLD.pen}
@@ -545,7 +545,12 @@ const padFields = smd => ({
     if (v === "long" || v === "offset") {
       const ex = padExpect(t.pl.facts, e.fields, false);
       if (!close(Math.max(p.w, p.h), ex.w)) return lost(v + " pad length " + fmt(Math.max(p.w, p.h)) + "; Eagle's elongation " + t.pl.facts.elongation[v] + "% makes " + fmt(ex.w));
-      if (v === "offset") return lost("offset pads extend to one side of the drill; the model centres the land on it");
+      if (v === "offset") {
+        const top = p.stackMode === "tmb" ? p.padStack?.Top : null, aRad = rad(rot(e.fields.rot).angle), shift = (ex.w - ex.h) / 2;
+        const wantLand = t.pl.world([n(e.fields.x) + shift * Math.cos(aRad), n(e.fields.y) + shift * Math.sin(aRad)]);
+        const haveLand = top && Number.isFinite(top.x) && Number.isFinite(top.y) ? t.pl.model([top.x, top.y]) : null;
+        if (!closeP(haveLand, wantLand)) return lost("offset pads extend to one side of the drill; the model land centre is " + fmt(haveLand) + ", expected " + fmt(wantLand));
+      }
     }
     return HELD;
   },
@@ -733,9 +738,14 @@ rule(["board/designrules"], {
     // One value per copper layer number: the copper itself, and the isolation under it down to the next layer in use.
     mtCopper: (v, e, ctx) => stackHeld(v, e, ctx, "Signal"),
     mtIsolate: (v, e, ctx) => stackHeld(v, e, ctx, "Dielectric"),
-    mlMinCreamFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "pasteMask" && r.origin?.kind !== "default" && close(-r.expansion, n(v))) ? HELD : lost("paste reduction " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "pasteMask")?.expansion))
+    mlMinCreamFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "pasteMask" && r.origin?.kind !== "default" && close(-r.expansion, n(v))) ? HELD : lost("paste reduction " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "pasteMask")?.expansion)),
+    mlViaStopLimit: (v, e, ctx) => {
+      const limit = n(v), pcb = ctx.byFile.get(e.file).pcb;
+      const vias = pcb?.items.filter(i => i.kind === "via") || [];
+      return vias.every(via => via.drill > limit + 1e-9 ? via.tent?.top === false && via.tent?.bottom === false : via.tent != null) ? HELD : lost("via stop limit " + fmt(limit) + " mm not applied to via tenting");
+    }
   },
-  told: (e, name) => /^md(Wire|Pad|Via|Smd)/.test(name) ? /Pair-specific/ : /^r[vl]/.test(name) ? /rule itself was not retained/ : name === "layerSetup" ? /layer setup/i : name === "name" ? /design rule set name .* is not kept/ : null
+  told: (e, name) => /^md(Wire|Pad|Via|Smd)/.test(name) ? /Pair-specific/ : /^r[vl]/.test(name) || name === "mlViaStopLimit" ? /rule itself was not retained/ : name === "layerSetup" ? /layer setup/i : name === "name" ? /design rule set name .* is not kept/ : null
 });
 rule(["board/autorouter/pass"], {find: () => null});
 
@@ -1075,6 +1085,7 @@ const symShape = {
     },
     curve: (v, e, ctx, t) => t?.hit?.arc ? HELD : lost("the curve is not a true arc"),
     style: (v, e, ctx, t) => lineStyle(v, t?.hit), cap: (v, e, ctx, t) => capStyle(v, t?.hit),
+    ...textFields(t => t?.hit?.field ? null : t?.hit),
     rot: (v, e, ctx, t) => {
       if (t?.power) return HELD;
       if (!t?.hit) return lost(t?.missing);
@@ -1085,7 +1096,6 @@ const symShape = {
     columns: (v, e, ctx, t) => lost("frame columns " + v + " (the reference grid) are not kept"),
     rows: (v, e, ctx, t) => lost("frame rows " + v + " are not kept"),
     ...Object.fromEntries(["border-left", "border-right", "border-top", "border-bottom"].map(k => [k, (v) => dflt(v, "yes", k + "=" + v + " is not kept")])),
-    ...textFields(t => t?.hit?.field ? null : t?.hit),
     "#text": (v, e, ctx, t) => t?.power || t?.hit?.field ? HELD : t?.hit ? same(v, t.hit.text, "text") : lost(t?.missing || "text not found")
   },
   told: (e, name) => ({curve: /Curves were converted/, ...Object.fromEntries(["x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])),
@@ -1328,11 +1338,11 @@ const schPlain = {
     layer: (v, e) => [94, 97].includes(+v) ? HELD : lost("layer " + v + (+v === 98 ? " (Guide: not printed)" : "") + " has no counterpart"),
     width: (v, e, ctx, t) => !t ? lost("not found") : e.node.name === "circle" && n(v) === 0 ? (t.fill ? HELD : lost("filled disc drawn as an outline")) : close(t.width, n(v)) ? HELD : lost("width " + fmt(t.width)),
     curve: (v, e, ctx, t) => t?.arc ? HELD : lost("the curve is not a true arc"),
+    ...textFields(t => t),
     style: (v, e, ctx, t) => lineStyle(v, t), cap: (v, e, ctx, t) => capStyle(v, t),
     rot: (v, e, ctx, t) => !t ? lost("not found") : e.node.name === "text" ? (angleDiff(t.angle || 0, -rot(v).angle) < .01 ? HELD : lost("angle " + fmt(t.angle))) : corners(t),
     columns: (v) => lost("frame columns " + v + " (the reference grid) are not kept"), rows: (v) => lost("frame rows " + v + " are not kept"),
-    ...Object.fromEntries(["border-left", "border-right", "border-top", "border-bottom"].map(k => [k, (v) => dflt(v, "yes", k + "=" + v + " is not kept")])),
-    ...textFields(t => t)
+    ...Object.fromEntries(["border-left", "border-right", "border-top", "border-bottom"].map(k => [k, (v) => dflt(v, "yes", k + "=" + v + " is not kept")]))
   },
   told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])),
     ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/])),

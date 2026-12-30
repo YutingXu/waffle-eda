@@ -247,8 +247,11 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   assert.ok(!pg.boardFiles[0].some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro board never emits FILL/LINE/POLY for keepouts");
   const fooName=[...pg.files.keys()].find(n=>n.startsWith("FOOTPRINT/"));
   assert.ok(!pg.rows(fooName).some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro footprint never emits FILL/LINE/POLY for keepouts");
-  for(const koId of ["ko-layer","ko-top","ko-open","ko-kind","ko-kind-bottom"])assert.equal(proOut.report.find(r=>r.ref.object===koId).status,"dropped");
-  assert.equal(proOut.report.find(r=>r.kind==="Footprint artwork").status,"dropped");
+  assert.equal(pg.boardFiles[0].filter(r=>r[0]==="REGION").length,4,"Pro board exports closed keepouts as REGION");
+  assert.equal(pg.rows(fooName).filter(r=>r[0]==="REGION").length,1,"Pro footprint exports closed keepout as REGION");
+  for(const koId of ["ko-layer","ko-top","ko-kind","ko-kind-bottom"])assert.equal(proOut.report.find(r=>r.ref.object===koId).status,"approximated");
+  assert.equal(proOut.report.find(r=>r.ref.object==="ko-open").status,"dropped");
+  assert.equal(proOut.report.find(r=>r.kind==="Footprint artwork").status,"approximated");
   const proRe=open(proOut.files).model, proReSch=sheet(proRe);
   assert.equal(proReSch.items.filter(i=>i.kind==="part").length,2);
   assert.ok(proReSch.items.some(i=>i.kind==="part" && i.unit===2));
@@ -300,7 +303,7 @@ async function usedRulesInFirstSave() {
       assert.deepEqual(Object.keys(table(only)),["clearance"]);close(table(only).clearance*.254,.2);
       assert.deepEqual(Array.from(rows,r=>[r.kind,r.kept,r.approximated,r.dropped]),[["Board rule clearance",1,0,0]]);
       const intoPro=await prepare(reopened,"pro",evidence);
-      assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").dropped,1);
+      assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").approximated,1);
     }
     const all=await C.import([fixture("demo-easyeda-pcb.json")]),real=await prepare(all);
     assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD"]);
@@ -347,7 +350,8 @@ async function usedRulesInFirstSave() {
   const shapes=JSON.parse(std.files.find(f=>JSON.parse(f.text).head.docType==="3").text).shape.map(s=>s.split("~"));
   assert.deepEqual(shapes.filter(s=>["COPPERAREA","SOLIDREGION"].includes(s[0])).map(s=>[s[0],s[0]==="COPPERAREA"?s[2]:s[1],s[0]==="COPPERAREA"?s[3]:s[4]]),[["COPPERAREA","1","GND"],["SOLIDREGION","1","cutout"],["SOLIDREGION","1","cutout"]]);
   assert.equal(proGraph(pro.files[0].bytes).boardFiles[0].filter(r=>r[0]==="POUR").length,1);
-  for(const id of ["cutout","shelvedCutout"]) assert.deepEqual([row(std,id).status,row(pro,id).status,row(pro,id).reason],["approximated","dropped",row(pro,"cutout").reason]);
+  assert.equal(proGraph(pro.files[0].bytes).boardFiles[0].filter(r=>r[0]==="REGION").length,2);
+  for(const id of ["cutout","shelvedCutout"]) assert.deepEqual([row(std,id).status,row(pro,id).status,row(pro,id).reason],["approximated","approximated",row(pro,"cutout").reason]);
   for(const out of [std,pro]) {
     assert.match(row(out,"shelved").reason,/no copper/);assert.equal(row(out,"shelved").status,"dropped");
     assert.deepEqual(out.report.filter(r=>r.kind==="Filled copper region").map(r=>r.status),["dropped"]);
