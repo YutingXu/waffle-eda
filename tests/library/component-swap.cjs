@@ -314,4 +314,64 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   assert.equal(byRef(pcb3, "R1").footprintName, undefined, "stale PCB footprintName is cleared");
   assert.equal(byRef(sch3, "R1").footprintName, undefined, "stale schematic footprintName is cleared");
 }
+// ---------------------------------------------------------------- Review 4 #7: split cross-domain defs, footprintName sync/clear, and placed-part terminals/signature
+{
+  const fp0603 = {name: "0603", shapes: [], pads: [
+    {number: "1", x: -.8, y: 0, w: .9, h: .95, drill: 0, shape: "rect", angle: 0},
+    {number: "2", x: .8, y: 0, w: .9, h: .95, drill: 0, shape: "rect", angle: 0}
+  ]};
+  const fp0805 = {name: "0805", shapes: [], pads: [
+    {number: "1", x: -.9, y: 0, w: 1.0, h: 1.4, drill: 0, shape: "rect", angle: 0},
+    {number: "2", x: .9, y: 0, w: 1.0, h: 1.4, drill: 0, shape: "rect", angle: 0}
+  ]};
+  const symA = {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []};
+  const symB = {pins: [{number: "1", x: -7, y: 0}, {number: "2", x: 7, y: 0}], shapes: []};
+  const defSch = {id: "sym-R", name: "SchR", prefix: "R", symbol: symA, footprint: clone(fp0603)};
+  const defPcb0603 = {id: "fp-0603", name: "FP 0603", prefix: "R", footprint: clone(fp0603)};
+  const defBoth0805 = {id: "both-0805", name: "Both 0805", prefix: "R", symbol: symB, footprint: clone(fp0805)};
+  const defAltList = {id: "alt-only", name: "AltList", prefix: "R", footprints: [clone(fp0805)], activeFootprint: "0805"};
+  const p = A.project("SplitCrossSwap", [defSch, defPcb0603, defBoth0805, defAltList]);
+  const [sch, pcb] = p.documents;
+  sch.items = [{id: "s1", kind: "part", def: "sym-R", ref: "R1", value: "10k", x: 0, y: 0, angle: 0, link: "L-split"}];
+  pcb.items = [{id: "b1", kind: "part", def: "fp-0603", ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", link: "L-split", pinNets: {"1": "A", "2": "B"}}];
+
+  // 1. PCB-initiated swap to a def that ALSO has a symbol must match linked sch part (even with different def)
+  //    and update sch footprintName WITHOUT clobbering sch.def ("sym-R").
+  const plan1 = S.planVariant(pcb, defsOf(p), "b1", "both-0805", {project: p});
+  assert.equal(plan1.ok, true, plan1.message);
+  assert.deepEqual(plan1.ops.map(o => o.id).sort(), ["b1", "s1"], "targets() matches linked cross-domain part with different def");
+  S.apply(p, plan1);
+  assert.equal(byRef(pcb, "R1").def, "both-0805");
+  assert.equal(byRef(sch, "R1").def, "sym-R", "PCB-initiated swap preserves linked schematic symbol def");
+  assert.equal(byRef(sch, "R1").footprintName, "0805", "linked schematic footprintName updated to 0805");
+
+  // 2. Switching PCB back to 0603 (matching sym-R's default footprint) clears schematic footprintName.
+  const plan2 = S.planVariant(pcb, defsOf(p), "b1", "fp-0603", {project: p});
+  assert.equal(plan2.ok, true, plan2.message);
+  S.apply(p, plan2);
+  assert.equal(byRef(pcb, "R1").def, "fp-0603");
+  assert.equal(byRef(sch, "R1").def, "sym-R");
+  assert.equal(byRef(sch, "R1").footprintName, undefined, "footprintName cleared when target matches schematic def default footprint");
+
+  // 3. Target whose footprint lives in footprints[] (geom(target, "pcb")?.name) updates schematic footprintName too.
+  const plan3 = S.planLibrary(pcb, defsOf(p), "b1", "alt-only", {project: p});
+  assert.equal(plan3.ok, true, plan3.message);
+  S.apply(p, plan3);
+  assert.equal(byRef(sch, "R1").footprintName, "0805", "retarget reads geom(target, 'pcb')?.name");
+
+  // 4. libraryCandidates & planLibrary pass `part` to terminals/signature when part overrides footprintName.
+  const fp3 = {name: "SOT23_3", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .5, h: .5}, {number: "2", x: 1, y: 0, w: .5, h: .5}, {number: "3", x: 0, y: 1, w: .5, h: .5}
+  ]};
+  const multiDef = {id: "multi-fp", name: "Multi", prefix: "Q", footprint: clone(fp0603), footprints: [clone(fp0603), clone(fp3)], activeFootprint: "0603"};
+  const target3 = {id: "t3", name: "ThreePad", prefix: "Q", footprint: clone(fp3)};
+  const p4 = A.project("PartTerm", [multiDef, target3, defPcb0603]);
+  const pcb4 = p4.documents.find(d => d.kind === "pcb");
+  pcb4.items = [{id: "q1", kind: "part", def: "multi-fp", footprintName: "SOT23_3", ref: "Q1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B", "3": "C"}}];
+  const cands = S.libraryCandidates(pcb4, defsOf(p4), "q1");
+  assert.ok(cands.some(c => c.id === "t3" && c.exact), "libraryCandidates uses part's resolved 3-pad footprint");
+  assert.ok(!cands.some(c => c.id === "fp-0603"), "libraryCandidates rejects 2-pad def when placed part uses 3-pad footprintName");
+  const plan4 = S.planLibrary(pcb4, defsOf(p4), "q1", "t3", {project: p4});
+  assert.equal(plan4.ok, true, "planLibrary accepts 3-pad target for part using 3-pad footprintName");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

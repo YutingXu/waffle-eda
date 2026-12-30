@@ -716,9 +716,14 @@ globalThis.WaffleLibraryPanelUI = (() => {
       if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
       if (def) {
         made.id = def.id;
-        if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
+        if (def.symbol) {
+          made.symbol = def.symbol;
+          if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing;
+          if (def.sourceSymbolShapes) made.sourceSymbolShapes = JSON.parse(JSON.stringify(def.sourceSymbolShapes)); else delete made.sourceSymbolShapes;
+        }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
         for (const k of [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"]) if (def[k] != null) made[k] = typeof def[k] === "object" ? JSON.parse(JSON.stringify(def[k])) : def[k];
+        WafflePartBody.cloneModels(def, made);
         if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {

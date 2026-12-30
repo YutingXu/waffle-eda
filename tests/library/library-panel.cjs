@@ -549,7 +549,8 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
   assert.deepEqual(rNum.disconnected, ["R42.2/B"], "numeric part ID disconnected pin detected");
 }
 
-// P0-17a: createFootprint(replace_def_id) and Footprint Wizard (openWizard) preserve related/source/rev/generic/package/height.
+// P0-17a & Review 4 #8: createFootprint(replace_def_id) and Footprint Wizard (openWizard) preserve metadata,
+// sourceSymbolShapes (when keeping symbol), and cloneModels bodyModels.
 {
   const meta = {
     related: [{kind: "mate", id: "rel-1", note: "matching header"}],
@@ -557,19 +558,37 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
     rev: 4,
     generic: {family: "resistor", role: "standard"},
     package: "0603",
-    height: 0.55
+    height: 0.55,
+    sourceName: "ORIG_RES_0603",
+    footprintModels: [{name: "0603_extra", file: "r0603.step"}],
+    datasheet: "https://example.com/r0603.pdf",
+    mpn: "RC0603FR-0710KL",
+    manufacturer: "Yageo",
+    keywords: "resistor thick-film 0603"
   };
+  const srcShapes = [{kind: "path", style: "body", closed: true, points: [[-1, -1], [1, -1], [1, 1], [-1, 1]]}];
+  const extraBody = {id: "bm-1", file: "cap.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
   const makeProject = () => {
     const p = A.project("MetaKeep", []);
-    const base = {...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}), id: "def-meta", name: "R_Meta", ...JSON.parse(JSON.stringify(meta))};
+    const base = {
+      ...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}),
+      id: "def-meta", name: "R_Meta",
+      ...JSON.parse(JSON.stringify(meta)),
+      sourceSymbolShapes: JSON.parse(JSON.stringify(srcShapes)),
+      model3d: {file: "body.step", more: [{modelId: "bm-1", offset: [0, 0, 0], rotation: [0, 0, 0]}]}
+    };
+    base.footprint.bodyModels = [JSON.parse(JSON.stringify(extraBody))];
     p.library.push(base);
     return {p, base};
   };
   // 1. createFootprint with replace_def_id
   {
+    require(require("../support/app-source-paths.cjs").appFile("part-body"));
     const {p, base} = makeProject();
     const {def} = L.createFootprint(p, {family: "chip", preset: "0805", replace_def_id: base.id});
     for (const [k, v] of Object.entries(meta)) assert.deepEqual(def[k], v, "replace_def_id preserves " + k);
+    assert.deepEqual(def.sourceSymbolShapes, srcShapes, "replace_def_id preserves sourceSymbolShapes when keeping symbol");
+    assert.ok(def.footprint.bodyModels?.some(m => m.id === "bm-1"), "replace_def_id clones referenced bodyModels");
   }
   // 2. Footprint Wizard openWizard commit path (library-panel-ui.js)
   {
@@ -591,7 +610,9 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
       assert.ok(openedSpec && openedSpec.id === base.id);
       const saved = p.library.find(d => d.id === base.id);
       for (const [k, v] of Object.entries(meta)) assert.deepEqual(saved[k], v, "openWizard preserves " + k);
+      assert.deepEqual(saved.sourceSymbolShapes, srcShapes, "openWizard preserves sourceSymbolShapes when keeping symbol");
+      assert.ok(saved.footprint.bodyModels?.some(m => m.id === "bm-1"), "openWizard clones referenced bodyModels via WafflePartBody.cloneModels");
     } finally { globalThis.WaffleFootprintWizardUI = prevWiz; }
   }
-  console.log("PASS P0-17a: createFootprint(replace_def_id) and openWizard preserve related/source/rev/generic/package/height");
+  console.log("PASS P0-17a & Review 4 #8: createFootprint(replace_def_id) and openWizard preserve PRESERVED_DEF_FIELDS, sourceSymbolShapes, and bodyModels");
 }

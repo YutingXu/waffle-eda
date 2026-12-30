@@ -724,7 +724,7 @@ globalThis.WaffleDRCOnline = (() => {
       "routingPriority", "routingCorners", "fanoutControl", "supplyNets",
       "modifiedPolygon", "componentClearance"
     ]);
-    function rulesChange(doc, defs, rules, project, S) {
+    function rulesChange(doc, defs, rules, project, S, later = false) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
       let a, b;
@@ -738,6 +738,10 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
+      if (later) {
+        const poured = pouredTypes(rules);
+        for (const t of changed) if (poured.has(t)) return null;
+      }
       const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
       if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
       // The pair check leaves to Clearance the gap of a pair that no Clearance rule governs.
@@ -853,15 +857,16 @@ globalThis.WaffleDRCOnline = (() => {
         // The scope table of that journal makes its first step here, as with a whole-board pass.
         if (next?.stamp) E().of(doc, next, {store, defs, project:hint.project})?.scope(types(doc), scopeRules(rules, state.compiled, doc));
       };
+      const later = hint?.copper === false;
       let rulesRun = null;
       if (state.rulesSig !== rulesSig) {
-        rulesRun = rulesChange(doc, defs, rules, hint?.project, S);
+        rulesRun = rulesChange(doc, defs, rules, hint?.project, S, later);
         if (!rulesRun) return rebuild("rules changed");
         state.rulesSig = rulesSig; state.lib = defs;
       }
       // A refill refreshes the board-wide checks that read poured copper.
       // Local edit slices leave those findings to the final whole-board pass.
-      const later = hint?.copper === false, copperChanged = !later && state.copper !== deps.copper;
+      const copperChanged = !later && state.copper !== deps.copper;
       const readsPours = pouredTypes(rules, types()), poured = new Set(readsPours.keys()), onLayers = [...readsPours.keys()].filter(t => readsPours.get(t) === "layers");
       // Those that read only which layers have copper run once on the whole board when that changed (boardWide), and
       // near an edit otherwise.

@@ -255,6 +255,7 @@ globalThis.WaffleMultichannel = (() => {
   // ------------------------------------------------------------------ expanded parts
   // A view of a schematic part as one channel's component: ref and link are the channel's,
   // every other field reads and writes the schematic part.
+  const VIRTUAL = new Set(["ref", "link", "mcInstance", "mcSource", "channel"]);
   function virtual(part, inst, project) {
     if (!inst?.suffix) return part;
     const ref = inst.designator(part), link = chLink(part.link, inst);
@@ -263,14 +264,16 @@ globalThis.WaffleMultichannel = (() => {
     const readOverlay = k => !!overlay && !written?.has(k) && Object.hasOwn(overlay, k);
     return new Proxy(part, {
       get(t, k) {return k === "ref" ? ref : k === "link" ? link : k === "mcInstance" ? inst : k === "mcSource" ? t : k === "channel" ? inst.channelScope : readOverlay(k) ? overlay[k] : t[k];},
-      has(t, k) {return k === "ref" || k === "link" || k === "mcInstance" || k === "mcSource" || k === "channel" || readOverlay(k) || k in t;},
+      has(t, k) {return VIRTUAL.has(k) || readOverlay(k) || k in t;},
       ownKeys(t) {if (!overlay) return Reflect.ownKeys(t); const ks = new Set(Reflect.ownKeys(t)); for (const k of Reflect.ownKeys(overlay)) if (!written?.has(k)) ks.add(k); return [...ks];},
       getOwnPropertyDescriptor(t, k) {
+        if (k === "ref" || k === "link") { const d = Reflect.getOwnPropertyDescriptor(t, k); return d ? {...d, value: k === "ref" ? ref : link} : d; }
         if (readOverlay(k)) { const d = Object.getOwnPropertyDescriptor(overlay, k); if (d) return {...d, configurable: true}; }
         return Reflect.getOwnPropertyDescriptor(t, k);
       },
-      set(t, k, v) {if (k !== "ref" && k !== "link") { t[k] = v; if (overlay) (written ??= new Set()).add(k); } return true;},
-      deleteProperty(t, k) {if (k !== "ref" && k !== "link") { delete t[k]; if (overlay) (written ??= new Set()).add(k); } return true;}
+      set(t, k, v) {if (!VIRTUAL.has(k)) { t[k] = v; if (overlay) (written ??= new Set()).add(k); } return true;},
+      defineProperty(t, k, d) {if (VIRTUAL.has(k)) return false; const ok = Reflect.defineProperty(t, k, d); if (ok && overlay) (written ??= new Set()).add(k); return ok;},
+      deleteProperty(t, k) {if (!VIRTUAL.has(k)) { delete t[k]; if (overlay) (written ??= new Set()).add(k); } return true;}
     });
   }
   // The parts of one sheet across all its instances, or null when the sheet is not part
@@ -298,7 +301,7 @@ globalThis.WaffleMultichannel = (() => {
       const map = hier.byInstance.get(inst.id);
       for (const item of inst.doc.items) {
         if (!isPart(item)) continue;
-        const v = virtual(item, inst, project), def = defs.get(item.def);
+        const v = virtual(item, inst, project), def = defs.get(v.def);
         const pins = (A().geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
         const rows = pins.map(pin => {
           const net = map?.byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + v.ref + "_" + pin.number;
@@ -306,7 +309,7 @@ globalThis.WaffleMultichannel = (() => {
           nets.get(net).push(v.ref + "." + pin.number);
           return {number:String(pin.number), name:pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn:pin.fn} : {}), ...(pin.part ? {unit:pin.part} : {})};
         }).sort((a, b) => natural(a.number, b.number));
-        comps.push({id:item.id, ref:v.ref, value:item.value || "", definition:def?.name || "", footprint:Waffle.placedFootprint(defs, item)?.name || null, sheet:inst.doc.id,
+        comps.push({id:item.id, ref:v.ref, value:v.value || "", definition:def?.name || "", footprint:Waffle.placedFootprint(defs, v)?.name || null, sheet:inst.doc.id,
           channel:inst.suffix ? inst.suffix.slice(1) : null, pins:rows});
       }
     }

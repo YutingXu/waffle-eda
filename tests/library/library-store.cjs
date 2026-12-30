@@ -251,3 +251,75 @@ made.prefix = "R"; made.value = "10k";
   assert.notEqual(h6, h5, "syncActiveFootprint invalidates contentHash cache");
   console.log("PASS P0-17c: in-place mutations invalidate hashes and perDef caches");
 }
+{
+  // Review 4 #8: modelSha stepText mutation, untracked/dirty/editing direct mutation (no stale WeakMap),
+  // single-footprint syncActiveFootprint invalidation, journal gap() clearing definitionVersions, and symbols.js invalidate.
+  for (const m of ["undo-store", "symbols"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const U = WaffleUndoStore, J = WaffleJournal;
+  U.reset();
+
+  // 1. modelSha detects in-place m3.stepText mutation on the same object.
+  const m3 = {file: "box.step", stepText: "ISO-10303-21;\nDATA;A;ENDSEC;END-ISO-10303-21;\n"};
+  const dm = {...clone(made), id: "dm", footprint: {...clone(made.footprint), model3d: m3}};
+  const hm0 = S.contentHash(dm);
+  m3.stepText = "ISO-10303-21;\nDATA;B;ENDSEC;END-ISO-10303-21;\n";
+  const hm1 = S.contentHash(dm);
+  assert.notEqual(hm1, hm0, "modelSha recomputes when m3.stepText mutates in place");
+
+  // 2. Untracked (headless) def direct mutations never return stale contentHash or health issues.
+  const du = clone(made);
+  const hu0 = S.contentHash(du);
+  const hi0 = S.health([du]).issues.map(i => i.code);
+  assert.equal(J.definitionVersion(du), null, "untracked def has null definitionVersion");
+  du.value = "999k";
+  du.footprint.pads.push({number: "99", x: 5, y: 5, w: .5, h: .5, shape: "rect"});
+  assert.notEqual(S.contentHash(du), hu0, "untracked direct mutation updates contentHash immediately");
+  assert.ok(S.health([du]).issues.some(i => i.code === "unmapped-pad") && !hi0.includes("unmapped-pad"), "untracked direct mutation updates health immediately");
+
+  // 3. Tracked def in journal: definitionVersion is non-null when settled, null during editing/dirty,
+  //    advances across gap(), and single-footprint syncActiveFootprint & WaffleSymbols.applyPreferences invalidate.
+  const proj = A.project("TrackedCache", [clone(WaffleParts.catalogue.find(x => x.id === "std-r"))]);
+  const dt = proj.library[0];
+  delete dt.footprints; // single-footprint def (no def.footprints array)
+  U.reset(); J.touch(proj); J.sync(proj);
+  const v0 = J.definitionVersion(dt);
+  assert.equal(typeof v0, "number", "tracked settled def returns numeric definitionVersion");
+  const ht0 = S.contentHash(dt);
+  // Single-footprint syncActiveFootprint invalidates even without def.footprints.
+  dt.footprint.name = "SINGLE_FP_RENAMED";
+  S.syncActiveFootprint(dt);
+  assert.notEqual(S.contentHash(dt), ht0, "syncActiveFootprint invalidates even when def.footprints is absent");
+  // Record it, then verify duringEdit and dirty return null definitionVersion.
+  J.record(proj, {library: [dt]});
+  const v1 = J.definitionVersion(dt);
+  assert.ok(v1 > v0, "recorded library edit advances definitionVersion");
+  const ht1 = S.contentHash(dt);
+  J.duringEdit(() => {
+    assert.equal(J.definitionVersion(dt), null, "definitionVersion is null inside duringEdit");
+    dt.value = "4k7_edit";
+    assert.notEqual(S.contentHash(dt), ht1, "contentHash bypasses cache inside duringEdit");
+  });
+  J.touch(proj);
+  assert.equal(J.definitionVersion(dt), null, "definitionVersion is null while dirty");
+  J.sync(proj);
+  const v2 = J.definitionVersion(dt);
+  assert.ok(v2 > v1, "sync after dirty advances definitionVersion");
+  // symbols.js applyPreferences invalidates cached hash immediately on tracked def even before journal sync.
+  const ht2 = S.contentHash(dt);
+  const symRes = WaffleSymbols.applyPreferences(proj, {...WaffleSymbols.preferences(proj), resistor: "iec"});
+  assert.equal(symRes.changed, 1);
+  assert.notEqual(S.contentHash(dt), ht2, "WaffleSymbols.applyPreferences invalidates contentHash cache");
+  const ht3 = S.contentHash(dt);
+  WaffleSymbols.applyPreferences(proj, {...WaffleSymbols.preferences(proj), resistor: "source"});
+  assert.notEqual(S.contentHash(dt), ht3, "WaffleSymbols.applyPreferences restore invalidates contentHash cache");
+  // gap() (via U.reset()) clears definitionVersions and advances version past prior values.
+  J.sync(proj);
+  const vBeforeGap = J.definitionVersion(dt), hBeforeGap = S.contentHash(dt);
+  U.reset();
+  dt.value = "100k_after_gap";
+  J.touch(proj); J.sync(proj);
+  assert.ok(J.definitionVersion(dt) > vBeforeGap, "gap() clears definitionVersions and advances version");
+  assert.notEqual(S.contentHash(dt), hBeforeGap, "gap() prevents stale WeakMap contentHash hits");
+  U.reset();
+  console.log("PASS Review 4 #8: modelSha, untracked/dirty/gap definitionVersion, single-fp syncActiveFootprint, symbols invalidate");
+}

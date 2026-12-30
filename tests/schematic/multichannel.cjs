@@ -1177,6 +1177,45 @@ if (integrated) {
   delete vp.footprintName;
   assert.equal(realR1.footprintName, undefined, "delete persists on real schematic part");
   assert.equal(vp.footprintName, undefined, "read after delete sees undefined");
+
+  // Review 4 #6: all 5 synthetic keys are guarded in set/delete/defineProperty; getOwnPropertyDescriptor
+  // reports channel ref/link; defineProperty clears overlay shadow; netlist() uses channel-overlaid def/value/footprint.
+  for (const k of ["ref", "link", "mcInstance", "mcSource", "channel"]) {
+    vp[k] = "POISON";
+    delete vp[k];
+    assert.equal(Reflect.defineProperty(vp, k, {value: "POISON", configurable: true}), false, "defineProperty refuses synthetic key " + k);
+    assert.equal(Object.hasOwn(realR1, "mcInstance"), false);
+    assert.equal(Object.hasOwn(realR1, "mcSource"), false);
+    assert.equal(Object.hasOwn(realR1, "channel"), false);
+  }
+  assert.equal(realR1.ref, "R1", "realR1.ref untouched by synthetic key guards");
+  assert.equal(Object.getOwnPropertyDescriptor(vp, "ref").value, vp.ref, "getOwnPropertyDescriptor returns channel ref");
+  assert.equal(Object.getOwnPropertyDescriptor(vp, "link").value, vp.link, "getOwnPropertyDescriptor returns channel link");
+  // Overlay + defineProperty on a normal key writes through and marks written so overlay no longer shadows it.
+  const vp2 = M.sheetParts(p, child).find(x => x.link === ch1Link);
+  assert.equal(vp2.dnp, true);
+  Object.defineProperty(vp2, "dnp", {value: false, writable: true, enumerable: true, configurable: true});
+  assert.equal(realR1.dnp, false);
+  assert.equal(vp2.dnp, false, "defineProperty unshadows variant overlay");
+  delete realR1.dnp;
+
+  // netlist() uses channel-overlaid def, value, and placedFootprint(defs, v).
+  const {p: pN, child: childN, defs: defsN} = fourChannels();
+  const baseR1 = byRef(childN, "R1");
+  const baseDef = defsN.get(baseR1.def);
+  const altDef = A.clone(baseDef);
+  altDef.id = "alt-r-def"; altDef.name = "AltResistor"; altDef.footprint.name = "R_0805_ALT";
+  pN.library.push(altDef); defsN.set(altDef.id, altDef);
+  const instsN = M.instances(pN).instances.filter(i => i.doc === childN);
+  const ch1N = instsN[0], ch1LinkN = M.chLink(baseR1.link, ch1N);
+  pN.variantApplied = {id: "vN", name: "VN", channels: {[baseR1.id]: {[ch1LinkN]: {...baseR1, def: altDef.id, value: "47k_CH1"}}}};
+  const nl = M.netlist(pN, defsN);
+  const c1 = nl.components.find(c => c.ref === "R1_CH1"), c2 = nl.components.find(c => c.ref === "R1_CH2");
+  assert.equal(c1.value, "47k_CH1", "netlist uses channel-overlaid value");
+  assert.equal(c1.definition, "AltResistor", "netlist uses channel-overlaid def");
+  assert.equal(c1.footprint, "R_0805_ALT", "netlist uses channel-overlaid footprint");
+  assert.notEqual(c2.value, "47k_CH1", "unoverlaid channel keeps base value");
+  assert.equal(c2.definition, baseDef.name, "unoverlaid channel keeps base def");
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

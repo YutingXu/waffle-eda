@@ -446,7 +446,7 @@ globalThis.WaffleDRCFixes = (() => {
       const items = new Set(), liveTracks = new Set();
       for (const id of tracks) {
         const i = board.order.get(id);
-        if (!isTrack(i)) continue;
+        if (!isTrack(i) || (i.net || "") !== n) continue;
         liveTracks.add(id);
         const {points} = i, g = (i.width || 0) / 2 + 1e-5; items.add(i);
         for (const q of [points[0], points.at(-1)]) {
@@ -454,8 +454,8 @@ globalThis.WaffleDRCFixes = (() => {
           near(n, b, board, () => true, (other, o) => items.add(o));
         }
       }
-      for (const id of tracks) clearTrack(id);
       if (!liveTracks.size) return;
+      for (const id of liveTracks) clearTrack(id);
       const ends = danglingEnds(doc, defs, [...items], new Set([n])).filter(x => liveTracks.has(x.id));
       put(antennae(ends, id => board.order.get(id), label));
     }
@@ -499,7 +499,7 @@ globalThis.WaffleDRCFixes = (() => {
           st.own?.set(id, live ? nowBox : undefined);
           st.late.set(id, ++st.turn);
           if (nowNets.length) index(id, live, nowNets, nowBox, board);
-          if (later ? was?.kind === "track" && !live : (was?.kind === "track" || live?.kind === "track")) clearTrack(id);
+          if (later ? was?.kind === "track" && !isTrack(live) : (was?.kind === "track" || live?.kind === "track")) clearTrack(id);
           if (was?.kind === "part" || live?.kind === "part") parts.add(id);
           for (const n of wasNets) note(n, wasBox, null);
           for (const n of nowNets) note(n, nowBox, isTrack(live) ? id : null);

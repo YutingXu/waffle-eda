@@ -278,15 +278,32 @@ globalThis.WaffleSchHarness = (() => {
       if (!flat) for (const se of hn.sheetEntries) if (!repeatEntry(se.name)) for (const c of children(inst, se.symbol)) join("H:" + c.id + ":" + se.name, g);
     }
     const of = (inst, hnId) => { const r = root(id(inst, hnId)); if (!sets.has(r)) sets.set(r, new Set()); return sets.get(r); };
+    of.port = (inst, name) => sets.get(root("H:" + inst.id + ":" + name)) || new Set();
     for (const [inst, hn] of all) for (const m of [...hn.members, ...hn.types.flatMap(t => [...byType.get(t.toUpperCase()) || []])]) of(inst, hn.id).add(m);
     for (let pass = 0, changed = true; pass < 8 && changed; pass++) {
       changed = false;
-      for (const [inst, hn] of all) for (const {prefix, subNetId} of hn.nestedLinks) {
+      for (const [inst, hn] of all) {
         const set = of(inst, hn.id);
-        for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        for (const {prefix, subNetId} of hn.nestedLinks) {
+          for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        }
+        if (!flat && (hn.ports.length || hn.nestedSources.length)) {
+          for (const se of hn.sheetEntries) {
+            const base = repeatEntry(se.name);
+            if (!base) continue;
+            for (const c of children(inst, se.symbol)) {
+              const chNum = c.channel ? c.channel.number : "";
+              if (chNum === "") continue;
+              for (const m of [...of.port(c, base)]) {
+                if (set.has(m + chNum)) continue;
+                const full = base + chNum + "." + m;
+                if (!set.has(full)) { set.add(full); changed = true; }
+              }
+            }
+          }
+        }
       }
     }
-    of.port = (inst, name) => sets.get(root("H:" + inst.id + ":" + name)) || new Set();
     return of;
   }
 

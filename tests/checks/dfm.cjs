@@ -368,5 +368,26 @@ console.log("dfm: ok");
   const b4 = board([], {id: "b4", stackup: {version: 1, layers: WaffleStackup.preset("4").layers}});
   const h4 = D.headless({document_id: "b4", checks: ["minHole"]}, {project: () => ({documents: [b4], library: []})});
   assert.equal(h4.preset, "jlcpcb-4l", "headless() selects 4-layer preset for 4-layer board");
+  // 5. Review 3 #4: large pours (>32 vertices) use edgeBands.inside() instead of linear inFlatRing scan,
+  // and inner-layer pours work alongside outer-layer pours across drills() -> mask().
+  {
+    const origEB = WafflePCBPours.edgeBands, origInFlat = WaffleGeometry.inFlatRing;
+    let ebCalls = 0, flatCalls = 0;
+    WafflePCBPours.edgeBands = (...a) => { ebCalls++; return origEB(...a); };
+    WaffleGeometry.inFlatRing = (...a) => { flatCalls++; return origInFlat(...a); };
+    try {
+      const topBig = WafflePCBPours.region([rect(2, 2, 48, 38), circle(20, 20, .8, 40)], "Top", "B", {});
+      const innerBig = bigPour(.25);
+      const bBoth = board([via("v1", 10, 10, .6, .3, "A"), via("v2", 30, 30, .6, .3, "A"), smd("p1", 20, 20, 1, 1, "A")],
+        {...fourL, pcbDrawing: {pours: [innerBig, topBig]}});
+      const res = D.run(bBoth, new Map(), L, {checks: ["drillCopper", "maskTrace"]});
+      assert.ok(ebCalls >= 2, "edgeBands is built for large inner and outer pours (>32 vertices)");
+      assert.equal(flatCalls, 0, "large pours use edgeBands.inside() rather than linear inFlatRing");
+      assert.equal(res.issues.filter(i => i.check === "drillCopper").length, 2, "both antipad-tight via and inside-pour via are flagged");
+    } finally {
+      WafflePCBPours.edgeBands = origEB;
+      WaffleGeometry.inFlatRing = origInFlat;
+    }
+  }
   console.log("dfm P0-8: ok");
 }

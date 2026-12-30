@@ -1081,7 +1081,11 @@ globalThis.WaffleLibrary = (() => {
     if (a.replace_def_id) {
       const old = project.library.find(d => d.id === a.replace_def_id) || (() => { throw Error("The library has no definition " + a.replace_def_id + "."); })();
       def.id = old.id;
-      if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
+      if (old.symbol && !a.add_symbol) {
+        def.symbol = old.symbol;
+        if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing;
+        if (old.sourceSymbolShapes) def.sourceSymbolShapes = JSON.parse(JSON.stringify(old.sourceSymbolShapes)); else delete def.sourceSymbolShapes;
+      }
       if (!a.name) def.name = old.name;
       const keep = isMcp ? PRESERVED_DEF_FIELDS : [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"];
       for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
@@ -1574,7 +1578,7 @@ globalThis.WaffleLibrary = (() => {
   }
   const changedSource = () => Error("This library changed in another window. Review its current contents before saving.");
 
-  const PRESERVED_DEF_FIELDS = Object.freeze(["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", "related", "source", "rev", "generic", "package", "height"]);
+  const PRESERVED_DEF_FIELDS = Object.freeze(["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", "related", "source", "rev", "generic", "package", "height", "sourceName", "footprintModels", "datasheet", "mpn", "manufacturer", "keywords"]);
 
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,

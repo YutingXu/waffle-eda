@@ -209,5 +209,26 @@ require("../support/async-suite.cjs")(async () => {
     land(); await rest(); await answer();
     assert.equal(of("netAntennae")(current()).filter(v => v.id === "ant").length, 1, "netAntennae runs once copper settles and flags the dangling track");
   });
+  await test("Review 3 #2: impedance-controlled width rule defers on copper:false instead of running rulesChange fast path", async () => {
+    const pZ = Waffle.project("ImpWidthDefer"), dZ = pZ.documents.find(x => x.kind === "pcb");
+    dZ.outline = rect(0, 0, 30, 30);
+    dZ.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+    dZ.items = [
+      track("tw", "SIG", [5, 10], [20, 10]),
+      P.make(rect(2, 2, 28, 28), {id: "gnd_p", net: "GND", layer: "Inner 1", removeDeadCopper: false})
+    ];
+    P.apply(dZ, defs, {project: pZ, reuse: false});
+    const rZ = R.create();
+    rZ.list.push({id: "w-imp", type: "width", name: "50 ohm", enabled: true, priority: 1, scope: {languageVersion: 1, source: "object"}, min: .15, max: .5, impedanceProfile: "p50"});
+    R.store(dZ, pZ, rZ);
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(dZ, defs, rZ, {project: pZ, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.mode, "full");
+    const rZ2 = structuredClone(rZ);
+    rZ2.list.find(r => r.id === "w-imp").min = .25;
+    R.store(dZ, pZ, rZ2);
+    res = E.update(dZ, defs, rZ2, {project: pZ, from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o2", pours: 1, copper: false});
+    assert.equal(res.mode, "full", "impedance-controlled width rule change during copper:false must fall back to full (deferring poured width) instead of rulesChange fast path");
+  });
   console.log(passed + " tests of the two halves of the online check passed");
 });

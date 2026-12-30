@@ -356,6 +356,7 @@ globalThis.WaffleDFM = (() => {
     const pourGrid = want.has("drillCopper") || want.has("maskTrace") ? pourFeatures(doc, notes, errors) : null;
     yield* next("Holes");
     if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, pourGrid, edges, edgeGrid, want);
+    if (pourGrid) pourGrid.releaseInner();
     yield* next("Solder mask and silkscreen");
     const plotted = !MASK_CHECKS.some(c => want.has(c)) || !F.openings.length ? null : o.maskPolicies ? {policies: o.maskPolicies, notes: []} : o.inputs?.mask ?? maskInputs(o.project, doc);
     if (plotted) notes.push(...plotted.notes);
@@ -519,14 +520,23 @@ globalThis.WaffleDFM = (() => {
       try { rings = PC.contours(r); } catch (e) { report("A poured copper region could not be read: " + (e?.message ?? String(e))); continue; }
       if (!rings?.length) continue;
       const ringBoxes = rings.map(flatRingBox);
-      list.push({id: r.polygon || null, label: "Poured copper" + (r.layer ? " on " + r.layer : ""), net: r.net || "", layer: r.layer || "", span: [k, k], rings, ringBoxes, box: r.bounds || ringBoxes[0], segIndex: undefined});
+      list.push({id: r.polygon || null, label: "Poured copper" + (r.layer ? " on " + r.layer : ""), net: r.net || "", layer: r.layer || "", span: [k, k], rings, ringBoxes, box: r.bounds || ringBoxes[0], segIndex: undefined, bands: undefined, total: undefined});
     }
-    return list.length ? grid(list, 4) : null;
+    return list.length ? Object.assign(grid(list, 4), {releaseInner() { for (const pr of list) if (pr.span[0] > 0 && pr.span[1] < 127) { pr.segIndex = undefined; pr.bands = undefined; } }}) : null;
   }
   function pourGap(f, pr, need) {
+    if (pr.total === undefined) {
+      let total = 0;
+      for (const ring of pr.rings) total += ring.length >> 1;
+      pr.total = total;
+    }
+    if (pr.bands === undefined) {
+      pr.bands = pr.total > 32 && globalThis.WafflePCBPours?.edgeBands ? globalThis.WafflePCBPours.edgeBands(pr.rings, 0, pr.box) : null;
+    }
     const p0 = f.core[0];
     let inside = false;
-    for (let k = 0; k < pr.rings.length; k++) {
+    if (pr.bands) inside = pr.bands.inside(p0[0], p0[1]);
+    else for (let k = 0; k < pr.rings.length; k++) {
       const rb = pr.ringBoxes[k];
       if (p0[0] >= rb[0] && p0[0] <= rb[2] && p0[1] >= rb[1] && p0[1] <= rb[3] && globalThis.WaffleGeometry.inFlatRing(p0[0], p0[1], pr.rings[k])) inside = !inside;
     }
@@ -537,9 +547,7 @@ globalThis.WaffleDFM = (() => {
     }
     let d = Infinity;
     if (pr.segIndex === undefined) {
-      let total = 0;
-      for (const ring of pr.rings) total += ring.length >> 1;
-      if (total > 32) {
+      if (pr.total > 32) {
         const segs = [];
         for (const ring of pr.rings) {
           const n = ring.length >> 1;

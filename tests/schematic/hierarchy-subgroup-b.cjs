@@ -546,6 +546,42 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
     assert.notEqual(pinNet(compB, chIsB[0], cResB, "1"), pinNet(compB, chIsB[1], cResB, "1"));
     console.log("PASS P0-15: Repeat() harness sheet entries preserve channel connections");
   }
+
+  // Review 4 #5: nested Repeat() harness blocks propagate child port members upward through ports and nestedSources.
+  {
+    const topN = A.sheet("schematic", "TopNestedRep"), midN = A.sheet("schematic", "MidNestedRep"), leafN = A.sheet("schematic", "LeafNestedRep");
+    const pN = hierProj("NestedRepHarness", [topN, midN, leafN], "hierarchical", [rD]);
+    // Leaf sheet: port SIG connected to harness connector (SCK, MOSI) wired to leaf resistor.
+    const lPort = SO.make("port", [10, 20], {text: "SIG", io: "bidirectional"});
+    const lHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const lRes = A.instantiate(pN, rD, [90, 20]);
+    leafN.items.push(lPort, lHc, sigH([lPort.x, lPort.y], SH.pinPoint(lHc)), lRes, ...wireToHC(lRes, lHc));
+    // Mid sheet: Repeat(LEAF,1,2) with Repeat(SIG) connected via signal harness directly to upward port OUT.
+    const mSym = SO.make("sheetsymbol", [60, 20], {name: "Repeat(LEAF,1,2)", sheet: leafN.id,
+      entries: [{id: "em1", name: "Repeat(SIG)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const mPort = SO.make("port", [10, 20], {text: "OUT", io: "bidirectional"});
+    midN.items.push(mSym, mPort, sigH([mPort.x, mPort.y], SO.entryPoint(mSym, mSym.entries[0])));
+    // Top sheet: Repeat(MID,1,2) with Repeat(OUT) connected via signal harness, and netlabels OUT1.SIG1.SCK .. OUT2.SIG2.SCK.
+    const tSym = SO.make("sheetsymbol", [60, 20], {name: "Repeat(MID,1,2)", sheet: midN.id,
+      entries: [{id: "et1", name: "Repeat(OUT)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const epT = SO.entryPoint(tSym, tSym.entries[0]);
+    const tRes = [];
+    for (let i = 0; i < 4; i++) tRes.push(A.instantiate(pN, rD, [0, 60 + i * 20]));
+    topN.items.push(tSym, sigH([epT[0] - 10, epT[1]], epT), ...tRes,
+      ...stub(A.pins(tRes[0], rD, "schematic")[0].at, -5, "OUT1.SIG1.SCK"),
+      ...stub(A.pins(tRes[1], rD, "schematic")[0].at, -5, "OUT1.SIG2.SCK"),
+      ...stub(A.pins(tRes[2], rD, "schematic")[0].at, -5, "OUT2.SIG1.SCK"),
+      ...stub(A.pins(tRes[3], rD, "schematic")[0].at, -5, "OUT2.SIG2.SCK"));
+    const compN = H.compile(pN, {defs: defsFor(pN)});
+    const topIN = compN.instances.find(i => i.doc.id === topN.id);
+    const leafIs = compN.instances.filter(i => i.doc.id === leafN.id);
+    assert.equal(leafIs.length, 4, "2x2 nested Repeat creates 4 leaf instances");
+    const leafNets = leafIs.map(inst => pinNet(compN, inst, lRes, "1"));
+    assert.equal(new Set(leafNets).size, 4, "all 4 leaf channels stay isolated");
+    const topNets = tRes.map(r => pinNet(compN, topIN, r, "1"));
+    assert.deepEqual(topNets, leafNets, "Top OUT{1,2}.SIG{1,2}.SCK connects to all 4 nested leaf channels");
+    console.log("PASS Review 4 #5: nested Repeat() harness blocks propagate members upward");
+  }
 }
 
 console.log("hierarchy-subgroup-b: ALL CHECKS PASSED");

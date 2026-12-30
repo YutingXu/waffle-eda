@@ -57,6 +57,37 @@ test("P0-9: cross.pinMatrix headless (without WaffleChecks UI state) compiles hi
   } finally { globalThis.WaffleChecks = prevChecks; }
 });
 
+test("Review 3 #3: cross.pinMatrix guards missing WaffleHierarchy, catches pinConflicts errors, and passes publish:false", () => {
+  const p = design();
+  // 1. Missing WaffleHierarchy without precomputed conflicts records engine-failed instead of throwing.
+  const prevH = globalThis.WaffleHierarchy;
+  globalThis.WaffleHierarchy = undefined;
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /hierarchy/i.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { globalThis.WaffleHierarchy = prevH; }
+  // 2. Throwing pinConflicts routes to fail(notes, diagnostics, ...) before resolveHierarchy.
+  const prevClashes = WaffleERC.pinClashes;
+  WaffleERC.pinClashes = () => { throw Error("clashes boom"); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /clashes boom/.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { WaffleERC.pinClashes = prevClashes; }
+  // 3. Headless compileCached receives {publish: false} and never mutates published editor hierarchy cache.
+  const origCompileCached = WaffleHierarchy.compileCached;
+  let seenOpts = null;
+  WaffleHierarchy.invalidatePublished?.(p);
+  WaffleHierarchy.compileCached = (proj, opts) => { seenOpts = opts; return origCompileCached(proj, opts); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 1);
+    assert.equal(seenOpts?.publish, false, "compileCached must be called with publish: false");
+    assert.equal(WaffleHierarchy.peek?.(p), null, "headless pinMatrix must not publish into editor cache");
+  } finally { WaffleHierarchy.compileCached = origCompileCached; }
+});
+
 test("sync differences: what Update PCB would change", () => {
   const p = design();
   p.documents[0].items.push({kind: "part", id: "su3", def: "drv", ref: "U3", x: 80, y: 0, angle: 0});

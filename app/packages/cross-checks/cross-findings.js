@@ -190,7 +190,7 @@ globalThis.WaffleCrossFindings = (() => {
     }
     try {
       const defs = defsOf(p);
-      return {ok: true, hier: H.compileCached ? H.compileCached(p, {defs}) : H.compile(p, {defs})};
+      return {ok: true, hier: H.compileCached ? H.compileCached(p, {defs, publish: false}) : H.compile(p, {defs})};
     } catch (e) {
       fail(notes, diagnostics, null, "cross.pinMatrix: " + (e?.message ?? String(e)));
       return {ok: false, hier: null};
@@ -203,11 +203,19 @@ globalThis.WaffleCrossFindings = (() => {
     if (!p.documents.some(d => d.kind === "pcb") || !p.documents.some(d => d.kind === "schematic")) return {list: [], notes, diagnostics};
     if (want("cross.sync") && !online) sync(p, out, notes, diagnostics);
     if (want("cross.pinMatrix")) {
-      const list = conflicts || pinConflicts(p);
-      if (list.length) {
-        const ercHier = online ? (hierarchy ?? K()?.state?.("erc")?.hierarchy) : null;
-        const resolved = resolveHierarchy(p, ercHier, notes, diagnostics);
-        if (resolved.ok) pinMatrix(list, resolved.hier, out);
+      if (!conflicts && !G.WaffleHierarchy) {
+        fail(notes, diagnostics, null, "cross.pinMatrix: sheet hierarchy is not loaded.");
+      } else {
+        let list = conflicts;
+        if (!list) {
+          try { list = pinConflicts(p); }
+          catch (e) { fail(notes, diagnostics, null, "cross.pinMatrix: " + (e?.message ?? String(e))); list = null; }
+        }
+        if (list?.length) {
+          const ercHier = online ? (hierarchy ?? K()?.state?.("erc")?.hierarchy) : null;
+          const resolved = resolveHierarchy(p, ercHier, notes, diagnostics);
+          if (resolved.ok) pinMatrix(list, resolved.hier, out);
+        }
       }
     }
     if (want("cross.intent")) intent(p, out, notes, diagnostics);
