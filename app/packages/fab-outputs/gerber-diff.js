@@ -41,15 +41,29 @@ globalThis.WaffleGerberDiff = (() => {
     };
     const normName = n => String(n || "").split("/").pop().toLowerCase();
     const normBase = n => normName(n).replace(/\.[^.]+$/, "");
+    const GENERIC_LAYER_RE = /^(?:GBR|GBX|TXT|DRL|XLN|NCD)$/i;
+    const specificLayer = l => !!(l && !GENERIC_LAYER_RE.test(l));
+    const layersConflict = (x, y) => {
+      if (!specificLayer(x.layer) || !specificLayer(y.layer) || x.layer === y.layer) return false;
+      // Allow a legacy span-less through-hole drill file ("Plated") to pair with an X2 through-hole PTH file,
+      // while never pairing blind/buried/microvia/backdrill spans against through-hole or each other.
+      if (x.group === "Drill" && y.group === "Drill" && (x.layer === "Plated" || y.layer === "Plated")
+          && x.layer.startsWith("Plated") && y.layer.startsWith("Plated")
+          && !/Blind|Buried|Microvia|BackDrill|ViaFill/i.test(x.layer)
+          && !/Blind|Buried|Microvia|BackDrill|ViaFill/i.test(y.layer)) return false;
+      return true;
+    };
 
     // Multi-pass pairing so an unmatched layer (e.g. Board.GM1) never steals another layer's match (Board.GTL)
+    // and distinct coverlay/stiffener/Other/HDI-drill files never cross-pair.
     const passes = [
-      (x, y) => x.pcbLayer && x.pcbLayer === y.pcbLayer && (!x.group || !y.group || x.group === y.group),
-      (x, y) => x.layer && x.layer === y.layer,
-      (x, y) => normName(x.name) === normName(y.name),
+      (x, y) => x.pcbLayer && x.pcbLayer === y.pcbLayer && specificLayer(x.layer) && x.layer === y.layer && (!x.group || !y.group || x.group === y.group),
+      (x, y) => specificLayer(x.layer) && x.layer === y.layer,
+      (x, y) => normName(x.name) === normName(y.name) && !layersConflict(x, y),
+      (x, y) => x.pcbLayer && x.pcbLayer === y.pcbLayer && (!x.group || !y.group || x.group === y.group) && !layersConflict(x, y),
       (x, y) => x.group && x.group === y.group && normBase(x.name) === normBase(y.name)
         && !(x.pcbLayer && y.pcbLayer && x.pcbLayer !== y.pcbLayer)
-        && !(x.layer && y.layer && x.layer !== y.layer)
+        && !layersConflict(x, y)
     ];
     for (const pred of passes) {
       for (let i = 0; i < beforeEntries.length; i++) {
@@ -886,7 +900,7 @@ globalThis.WaffleGerberDiff = (() => {
       state.project = project;
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
-      const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
+      const cam = (pkg?.files || []).filter(f => parser.isFabCamFile(f));
       return loadFilesFor(sideKey, cam, doc.name + " (PCB)", { signal, current });
     }
 

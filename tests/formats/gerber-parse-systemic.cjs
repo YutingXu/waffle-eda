@@ -159,7 +159,8 @@ function assertAllShapesFinite(parsed, label) {
   assert.equal(P.classifyLayer("board-In2_Cu.g3", null, "gerber").pcbLayer, "Inner 2");
   assert.equal(P.classifyLayer("board-In4_Cu.g5", null, "gerber").pcbLayer, "Inner 4");
   assert.equal(P.classifyLayer("board_copper_inner_l1.g2", null, "gerber").pcbLayer, "Inner 1");
-  assert.equal(P.classifyLayer("board_copper_inner_l2.gbr", null, "gerber").pcbLayer, "Inner 2");
+  assert.equal(P.classifyLayer("board_copper_inner_l2.gbr", null, "gerber").pcbLayer, "Inner 1");
+  assert.equal(P.classifyLayer("board_copper_inner_l3.gbr", null, "gerber").pcbLayer, "Inner 2");
   assert.equal(P.classifyLayer("dir\\In1_Cu.g2", null, "gerber").pcbLayer, "Inner 1", "Windows backslash directory prefix stripped");
   assert.equal(P.layerOf("C:\\fab\\In2_Cu.g3", null), "Copper,Inner2", "layerOf strips Windows backslash prefix");
 

@@ -137,6 +137,7 @@ globalThis.WaffleIPC356 = (() => {
 
     // ---- copper flash index (for pad dimensions, offsets, and stacked microvia identity)
     const padFlashBySourceLayer = new Map();
+    const padFlashByPosLayer = new Map();
     const padFlashByRefPinLayer = new Map();
     const padFlashByKey = new Map();
     const viaFlashBySourceLayer = new Map();
@@ -165,9 +166,10 @@ globalThis.WaffleIPC356 = (() => {
           if (sk != null && !padFlashBySourceLayer.has(sk + "\0" + layerKey)) {
             padFlashBySourceLayer.set(sk + "\0" + layerKey, f);
           }
+          const k = padKey(fRef, f.pin, f.at, f.instance);
+          if (!padFlashByPosLayer.has(k + "\0" + layerKey)) padFlashByPosLayer.set(k + "\0" + layerKey, f);
           const rplk = refPinLayerKey(fRef, f.pin, layerKey);
           if (rplk && !padFlashByRefPinLayer.has(rplk)) padFlashByRefPinLayer.set(rplk, f);
-          const k = padKey(fRef, f.pin, f.at, f.instance);
           if (!padFlashByKey.has(k)) padFlashByKey.set(k, f);
           if (!anyFlashByPos.has(ipk)) anyFlashByPos.set(ipk, f);
         }
@@ -261,11 +263,11 @@ globalThis.WaffleIPC356 = (() => {
 
     function findPadFlashOnLayer(hit, layerKey) {
       const sk = sourceKey(hit);
-      if (sk != null) {
-        const bySrc = padFlashBySourceLayer.get(sk + "\0" + layerKey);
-        if (bySrc) return bySrc;
-      }
+      if (sk != null) return padFlashBySourceLayer.get(sk + "\0" + layerKey) || null;
       const hRef = hit.ref || "";
+      const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
+      const byPos = padFlashByPosLayer.get(pk + "\0" + layerKey);
+      if (byPos) return byPos;
       const rplk = refPinLayerKey(hRef, hit.pin, layerKey);
       if (rplk) {
         const byRP = padFlashByRefPinLayer.get(rplk);
@@ -310,6 +312,8 @@ globalThis.WaffleIPC356 = (() => {
     };
     const componentRefs = new Set();
 
+    const regions = globalThis.WaffleLayers?.regionsOf?.(doc) || null;
+
     // 1. Drilled features (THT pads, through vias, blind/buried vias, NPTH holes)
     for (const hit of model.drills) {
       if (hit.backdrill) {
@@ -321,6 +325,11 @@ globalThis.WaffleIPC356 = (() => {
       const sk = sourceKey(hit);
       const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
       const slotDims = slotDimsOf(hit);
+      const localCu = regions?.regionAt?.(hit.at)?.copper;
+      const topKey = localCu?.length ? localCu[0] : (model.stack[0] || "Top");
+      const botKey = localCu?.length ? localCu[localCu.length - 1] : (model.stack[lastLayer] || "Bottom");
+      const topIdx = stackIndex.get(topKey) ?? 0;
+      const botIdx = stackIndex.get(botKey) ?? lastLayer;
 
       if (!hit.plated) {
         if (!isVia) {
@@ -335,8 +344,8 @@ globalThis.WaffleIPC356 = (() => {
         }
         const ref = sanitizeIdent(hRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(hit.pin, 4, "Pin number", truncated) : "";
-        const topFlash = findPadFlashOnLayer(hit, "Top");
-        const botFlash = findPadFlashOnLayer(hit, "Bottom");
+        const topFlash = findPadFlashOnLayer(hit, topKey);
+        const botFlash = findPadFlashOnLayer(hit, botKey);
         const [cx, cy] = toCam(hit.at);
         const topOpen = isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at]);
         const botOpen = isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at]);
@@ -373,9 +382,9 @@ globalThis.WaffleIPC356 = (() => {
       const bd = isVia ? backdrillInfoFor(hit, span) : null;
       const effStart = bd?.top ? Math.min(lastLayer, Math.max(span[0], bd.topStop)) : span[0];
       const effEnd = bd?.bottom ? Math.max(effStart, Math.min(span[1], bd.bottomStop)) : span[1];
-      const topReach = effStart === 0 && !bd?.top;
-      const botReach = effEnd === lastLayer && !bd?.bottom;
-      const isThrough = span[0] === 0 && span[1] === lastLayer;
+      const topReach = effStart <= topIdx && !bd?.top;
+      const botReach = effEnd >= botIdx && !bd?.bottom;
+      const isThrough = span[0] <= topIdx && span[1] >= botIdx;
       const isBuried = !topReach && !botReach;
 
       if (isBuried && !includeBuriedVias) {
@@ -398,8 +407,8 @@ globalThis.WaffleIPC356 = (() => {
       if (isVia) {
         flash = findViaFlash(hit, span);
       } else {
-        topFlash = findPadFlashOnLayer(hit, "Top");
-        botFlash = findPadFlashOnLayer(hit, "Bottom");
+        topFlash = findPadFlashOnLayer(hit, topKey);
+        botFlash = findPadFlashOnLayer(hit, botKey);
         flash = (topReach && topFlash) || (botReach && botFlash) || topFlash || botFlash
           || padFlashByKey.get(pk)
           || anyFlashByPos.get(instPosKey(hit.at, hit.instance)) || null;
@@ -438,7 +447,6 @@ globalThis.WaffleIPC356 = (() => {
     }
 
     // 2. SMD pads & outer-layer copper lands of unplated holes (including exposed rigid-flex outer inner layers)
-    const regions = globalThis.WaffleLayers?.regionsOf?.(doc) || null;
     const drillCentres = regions ? new Map(model.drills.map(h => [h.sourceId + "\0" + (h.instance ?? ""), h.at])) : null;
     const facesOf = (layerKey, f) => {
       if (layerKey === "Top" || layerKey === "Bottom") return [layerKey];
@@ -454,9 +462,11 @@ globalThis.WaffleIPC356 = (() => {
         const fRef = f.ref || "";
         const sk = sourceKey(f);
         const k = padKey(fRef, f.pin, f.at, f.instance);
-        if (sk != null && platedDrilledSources.has(sk)) continue;
-        if (platedDrilledPadKeys.has(k)) continue;
+        if (sk != null) {
+          if (platedDrilledSources.has(sk)) continue;
+        } else if (platedDrilledPadKeys.has(k)) continue;
         if (f.fn === "ComponentPad") {
+          if (platedDrilledPadKeys.has(k)) continue;
           const rpk = refPinKey(fRef, f.pin);
           const isUnplatedLand = (sk != null && unplatedDrilledSources.has(sk))
             || unplatedDrilledPadKeys.has(k)

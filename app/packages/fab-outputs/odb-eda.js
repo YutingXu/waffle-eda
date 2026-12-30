@@ -169,8 +169,17 @@ globalThis.WaffleODBData = (() => {
     const {Waffle:A,WaffleFabOutputs:F}=G;
     const {parameters,fieldOf}=A.partParameters;
     const readParams=G.WaffleVariants?.appliedParameters(model.project,model.defs)||parameters;
-    const cmps={T:[],B:[]}, packages=new Map(), parcelFast=new Map(), packageNames=new Set(), toes=new Map(), nets=new Map();
-    const surfacePads=new Map(), drilledPads=new Map(), holePoints=[];
+    const cmps={T:[],B:[]}, packages=new Map(), parcelFast=new Map(), packageNames=new Set(), toes=new Map(), toesByPad=new Map(), nets=new Map();
+    const surfacePads=new Map(), drilledPads=new Map(), drilledSources=new Map(), holePoints=[];
+    const regions=G.WaffleLayers?.regionsOf?.(model.doc)||null;
+    const stackIndex=new Map(model.stack.map((k,i)=>[k,i]));
+    const sourceKey=obj=>obj?.sourceId!=null?(obj.instance==null?"":String(obj.instance)+"\0")+String(obj.sourceId):null;
+    const padIdentityKey=(inst,partId,padIndex)=>partId!=null&&padIndex!=null?(inst==null?"":String(inst)+"\0")+String(partId)+"\0"+String(padIndex):null;
+    const drillCentres=regions?new Map(model.drills.map(h=>[sourceKey(h),h.at]).filter(([k])=>k!=null)):null;
+    const localCopperAt=pt=>{
+      const reg=regions?.regionAt?.(pt);
+      return reg?.copper?.length?reg.copper:model.stack;
+    };
     const maskOpts=settings||F.settle({}), maskFilms={T:[],D:[]};
     for (const layer of schema.layers) {
       if (layer.type!=="SOLDER_MASK") continue;
@@ -204,14 +213,15 @@ globalThis.WaffleODBData = (() => {
       }
       if (ring.length>1 && ring[0][0]===ring[ring.length-1][0] && ring[0][1]===ring[ring.length-1][1]) ring.pop();
       if (ring.length<3) return null;
-      let twice=0;
+      const ox=BigInt(Math.round(ring[0][0])), oy=BigInt(Math.round(ring[0][1]));
+      let twice=0n;
       for (let i=0; i<ring.length; i++) {
         const a=ring[i], b=ring[(i+1)%ring.length];
-        twice+=a[0]*b[1]-b[0]*a[1];
+        twice+=(BigInt(Math.round(a[0]))-ox)*(BigInt(Math.round(b[1]))-oy)-(BigInt(Math.round(b[0]))-ox)*(BigInt(Math.round(a[1]))-oy);
       }
-      if (twice===0) return null;
+      if (twice===0n) return null;
       // ODB++ 8.1: island CT contours must be CW in Y-up (signed area < 0).
-      if (twice>0) ring.reverse();
+      if (twice>0n) ring.reverse();
       let start=0;
       for (let i=1; i<ring.length; i++) {
         if (ring[i][0]<ring[start][0] || (ring[i][0]===ring[start][0] && ring[i][1]<ring[start][1])) start=i;
@@ -219,26 +229,27 @@ globalThis.WaffleODBData = (() => {
       const ordered=start ? [...ring.slice(start),...ring.slice(0,start)] : ring;
       return text(["CT","OB "+pos(ordered[0])+" I",...ordered.slice(1).map(q=>"OS "+pos(q)),"OS "+pos(ordered[0]),"OE","CE"]).trimEnd();
     }
-    function isElectricalPad(pad,parent) {
-      if (pad.kind==="via"||pad.thermalVia) return false;
-      const d=pad.drill||0, w=pad.w||pad.diameter||d, h=pad.h||pad.diameter||d;
-      if (!(w>0&&h>0) || !(Number(xy.dimension(w))>0 && Number(xy.dimension(h))>0)) return false;
-      const L=G.WaffleLayers, RL=G.WaffleResolvedLand;
-      const layer=L.padLayer(parent,pad);
-      if (layer!=="Multi" && !model.stack.includes(layer)) return false;
-      if (d>0 && RL && !RL.padPlated(pad,parent,layer)) {
-        const layers=layer==="Multi" ? model.stack : [layer];
-        return layers.some(l=>RL.film(pad,l,model.stack)!=null);
-      }
-      return true;
+    function resolvedPadLand(pad,side) {
+      const RL=G.WaffleResolvedLand;
+      if (!RL?.geometry) return pad;
+      const layer=!pad.layer||pad.layer==="Multi"?(side||"Top"):pad.layer;
+      return RL.film(pad,layer,model.stack)||RL.geometry(pad,layer,model.stack)||pad;
     }
-    function padOutlineData(pad) {
-      const w=pad.w||pad.diameter||pad.drill, h=pad.h||pad.diameter||pad.drill;
+    function isElectricalPad(pad,parent) {
+      if (!F.isElectricalPad(model,pad,parent)) return false;
+      const g0=resolvedPadLand(pad,parent?.layer==="Bottom"?"Bottom":"Top");
+      const d=pad.drill||0, w=g0.w||g0.diameter||pad.w||pad.diameter||d, h=g0.h||g0.diameter||pad.h||pad.diameter||d;
+      return w>0&&h>0&&Number(xy.dimension(w))>0&&Number(xy.dimension(h))>0;
+    }
+    function padOutlineData(pad,side="Top") {
+      const g0=resolvedPadLand(pad,side);
+      const w=g0.w||g0.diameter||pad.drill, h=g0.h||g0.diameter||pad.drill;
       if (!(w>0&&h>0)) return null;
-      const shape=F.padShape(pad.shape,w,h)||"rect", g=F.padGeom(shape,w,h,pad.angle||0,pad);
-      const rotated=F.padOutline(g).map(q=>A.rotate(q,g.angle)).map(q=>[q[0]+pad.x,q[1]+pad.y]);
-      const outline=shape==="circle" ? (Number(xy.dimension(w/2))>0 ? "CR "+pos(xy.local([pad.x,pad.y]))+" "+xy.dimension(w/2) : null) : surface(rotated);
-      return outline ? {rotated,outline} : null;
+      const px=g0.x??pad.x, py=g0.y??pad.y, pa=g0.angle??pad.angle??0;
+      const shape=F.padShape(g0.shape,w,h)||"rect", g=F.padGeom(shape,w,h,pa,g0);
+      const rotated=F.padOutline(g).map(q=>A.rotate(q,g.angle)).map(q=>[q[0]+px,q[1]+py]);
+      const outline=shape==="circle" ? (Number(xy.dimension(w/2))>0 ? "CR "+pos(xy.local([px,py]))+" "+xy.dimension(w/2) : null) : surface(rotated);
+      return outline ? {rotated,outline,center:[px,py]} : null;
     }
     function parcel(part) {
       const {def,fp:own,item}=part, M=A.pcbMirror, base=M.original(def,model.defs), bottom=part.side==="Bottom";
@@ -250,11 +261,11 @@ globalThis.WaffleODBData = (() => {
       for (let idx=0; idx<(fp.pads||[]).length; idx++) {
         const pad=fp.pads[idx], srcPad=own.pads?.[idx]||pad;
         if (!isElectricalPad(srcPad,item)) continue;
-        const data=padOutlineData(pad);
+        const data=padOutlineData(pad,"Top");
         if (!data) continue;
         points.push(...data.rotated);
-        const rawNumber=pad.number==null?"":String(pad.number);
-        pins.push({pin:pad, srcIdx:idx, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline:data.outline});
+        const rawNumber=pad.number==null?"":String(pad.number).trim();
+        pins.push({pin:pad, srcIdx:idx, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline:data.outline,center:data.center});
       }
       for (const shape of fp.shapes||[]) {
         if (shape.kind==="circle" && shape.r>0) points.push([shape.x-shape.r,shape.y-shape.r],[shape.x+shape.r,shape.y+shape.r]);
@@ -266,7 +277,8 @@ globalThis.WaffleODBData = (() => {
       for (const row of pins) {
         const p=row.pin, drilled=p.drill>0, blind=drilled&&p.fromLayer&&p.toLayer&&(p.fromLayer!=="Top"||p.toLayer!=="Bottom");
         const fhs=drilled ? xy.dimension(p.drill) : "0";
-        body.push("PIN "+row.number+" "+(blind?"B":drilled?"T":"S")+" "+pos(xy.local([p.x,p.y]))+" "+fhs+" E "+(drilled?"T":"S"),row.outline);
+        const pinPos=drilled ? [p.x,p.y] : (row.center||[p.x,p.y]);
+        body.push("PIN "+row.number+" "+(blind?"B":drilled?"T":"S")+" "+pos(xy.local(pinPos))+" "+fhs+" E "+(drilled?"T":"S"),row.outline);
       }
       const key=base.id+"\0"+(own.name||"")+"\0"+box.join(" ")+"\0"+body.join("\n");
       let pkg=packages.get(key);
@@ -305,24 +317,41 @@ globalThis.WaffleODBData = (() => {
       }
       const byNumber=new Map();
       for (const pad of part.fp.pads||[]) {
-        if (!isElectricalPad(pad,item) || !padOutlineData(pad)) continue;
-        const id=String(pad.number??"");
+        if (!isElectricalPad(pad,item) || !padOutlineData(pad,side)) continue;
+        const id=String(pad.number??"").trim();
         if (!byNumber.has(id)) byNumber.set(id,[]);
         byNumber.get(id).push(pad);
       }
+      const RL=G.WaffleResolvedLand, L=G.WaffleLayers;
       for (const [i,{pin,srcIdx,number:pinName}] of pkg.pins.entries()) {
-        const rawId=String(pin.number??"");
+        const rawKey=String(pin.number??""), rawId=rawKey.trim();
         const direct=part.fp.pads?.[srcIdx];
-        const p=(direct && isElectricalPad(direct,item) && String(direct.number??"")===rawId && padOutlineData(direct))
+        const p=(direct && isElectricalPad(direct,item) && String(direct.number??"").trim()===rawId && padOutlineData(direct,side))
           ? direct
           : (byNumber.get(rawId)?.length ? byNumber.get(rawId).shift() : pin);
-        const at=A.world([p.x,p.y],item);
-        const net=netOf(item.pinNets?.[rawId]??p.net);
+        const padLyr=L.padLayer(item,p), isDrilled=p.drill>0;
+        const drillAt=A.world([p.x,p.y],item);
+        const padLayers=padLyr==="Multi"?model.stack:(model.stack.includes(padLyr)?[padLyr]:[]);
+        const layerCenters=[];
+        for (const l of padLayers) {
+          if (!L.onLayer(padLyr,l,p)) continue;
+          const land=RL?.film?RL.film(p,l,model.stack):null;
+          if (land) layerCenters.push({layer:l,at:RL.place(land,item).at});
+        }
+        const at=isDrilled?drillAt:((layerCenters.find(c=>c.layer===side)||layerCenters[0])?.at||drillAt);
+        const net=netOf(item.pinNets?.[rawKey]??item.pinNets?.[rawId]??p.net);
         const sub=subnet(net,"TOP "+[boardSide,number,i].join(" "));
-        const tk=padKey({ref:item.ref,pin:rawId},pointKey(at));
-        let list=toes.get(tk);
-        if (!list) toes.set(tk,list=[]);
-        list.push({sub,layer:G.WaffleLayers.padLayer(item,p),pad:p,drill:p.drill>0});
+        const pidKey=padIdentityKey(part.instance,item.id,srcIdx);
+        if (pidKey) toesByPad.set(pidKey,sub);
+        const addToe=(pt,lyr)=>{
+          const tk=padKey({ref:item.ref,pin:rawId},pointKey(pt));
+          let list=toes.get(tk);
+          if (!list) toes.set(tk,list=[]);
+          list.push({sub,layer:lyr,pad:p,drill:isDrilled});
+        };
+        const atKey=pointKey(at);
+        addToe(at,padLyr);
+        for (const lc of layerCenters) if (pointKey(lc.at)!==atKey) addToe(lc.at,lc.layer);
         component.row.push("TOP "+[i,pos(xy.raw(at)),rotation,orientation,net.number,sub.index,rawId?field(rawId,pinName):"$NONE$"].join(" "));
       }
       items.push(component);
@@ -350,11 +379,15 @@ globalThis.WaffleODBData = (() => {
       if (end===first) return;
       if (!schema.copper.has(layer.key) || f.fn==="NonConductor" || f.polarity==="clear" || f.t==="clear") return;
       const net=netOf(f.net);
-      const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), toe=key&&pickToe(key,layer.key,false);
+      const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), sk=sourceKey(f);
+      const pidKey=padIdentityKey(f.instance,f.partId,f.padIndex);
+      const toe=(pidKey&&toesByPad.get(pidKey))||(key&&pickToe(key,layer.key,false));
       if (f.t==="flash" && f.use==="pad" && !f.thermalVia) {
-        const type=layer.key==="Top"?"T":layer.key==="Bottom"?"D":"I";
-        const location=JSON.stringify([key,layer.number,net.number]);
-        if (!surfacePads.has(location)) surfacePads.set(location,{at,place:f.at,source:f,net,type,layer,key});
+        const regPt=(sk&&drillCentres?.get(sk))||f.at;
+        const localCu=localCopperAt(regPt);
+        const type=layer.key===localCu[0]?"T":layer.key===localCu[localCu.length-1]?"D":"I";
+        const location=JSON.stringify([pidKey||key,layer.number,net.number]);
+        if (!surfacePads.has(location)) surfacePads.set(location,{at,place:f.at,source:f,net,type,layer,key,sk});
       }
       if (f.use==="via"||f.thermalVia) {appendRefs(viaSubnet(net,at),"C",layer,first,end);return;}
       if (toe) {appendRefs(toe,"C",layer,first,end);return;}
@@ -366,19 +399,27 @@ globalThis.WaffleODBData = (() => {
     function hole(hit,layer,first,end) {
       if (end===first || hit.backdrill) return;
       if (!hit.plated) return;
-      const at=pointKey(hit.at), key=padKey(hit,at), isVia=Boolean(hit.via||hit.thermalVia);
+      const at=pointKey(hit.at), key=padKey(hit,at), sk=sourceKey(hit), isVia=Boolean(hit.via||hit.thermalVia);
       if (!isVia) {
-        let spanned=drilledPads.get(key);
-        if (!spanned) drilledPads.set(key,spanned=new Set());
         const [a,b]=hit.span||[0,model.stack.length-1];
-        for (let i=a;i<=b;i++) if (model.stack[i]) spanned.add(model.stack[i]);
+        const mark=(map,k)=>{
+          if (!k) return;
+          let spanned=map.get(k);
+          if (!spanned) map.set(k,spanned=new Set());
+          for (let i=a;i<=b;i++) if (model.stack[i]) spanned.add(model.stack[i]);
+        };
+        mark(drilledPads,key);
+        mark(drilledSources,sk);
       }
-      const net=netOf(hit.net), toe=pickToe(key,null,true);
+      const net=netOf(hit.net), pidKey=padIdentityKey(hit.instance,hit.partId,hit.padIndex);
+      const toe=(pidKey&&toesByPad.get(pidKey))||pickToe(key,null,true);
       const sub=!isVia&&toe ? toe : (isVia?viaSubnet(net,at):(net.trace??=subnet(net,"TRC")));
       appendRefs(sub,"H",layer,first,end);
       const backdrill=isVia ? backdrills.get(at) : null;
-      const top=hit.span[0]===0&&!backdrill?.has("top");
-      const bottom=hit.span[1]===model.stack.length-1&&!backdrill?.has("bottom");
+      const localCu=localCopperAt(hit.at);
+      const localTop=stackIndex.get(localCu[0])??0, localBot=stackIndex.get(localCu[localCu.length-1])??(model.stack.length-1);
+      const top=hit.span[0]<=localTop&&!backdrill?.has("top");
+      const bottom=hit.span[1]>=localBot&&!backdrill?.has("bottom");
       // CADNET points describe contacts accessible in the finished board.
       // Buried holes remain linked to their copper in eda/data.
       if (!top && !bottom) return;
@@ -401,7 +442,7 @@ globalThis.WaffleODBData = (() => {
       const layers=schema.layers.map(l=>l.name);
       const netList=[...nets.values()];
       netNames(netList);
-      const points=[...[...surfacePads.values()].filter(pad=>!drilledPads.get(pad.key)?.has(pad.layer.key)),...holePoints];
+      const points=[...[...surfacePads.values()].filter(pad=>!drilledPads.get(pad.key)?.has(pad.layer.key)&&!(pad.sk&&drilledSources.get(pad.sk)?.has(pad.layer.key))),...holePoints];
       files.set(root+"eda/data",text([xy.units,"LYR "+layers.join(" "),
         ...netList.flatMap(n=>["NET "+n.name,...n.subnets.flatMap(s=>["SNT "+s.label,...s.refs])]),
         ...[...packages.values()].flatMap(p=>p.record)]));

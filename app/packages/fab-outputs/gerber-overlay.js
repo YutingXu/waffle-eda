@@ -83,7 +83,7 @@ globalThis.WaffleGerberOverlay = (() => {
         const byPcb = new Map();
         const byLayer = new Map();
         for (const f of pkg.files || []) {
-          if (!P().isCamFilename(f.name) || typeof f.content !== "string") continue;
+          if (!P().isFabCamFile(f)) continue;
           const entry = P().parseFile(f.name, f.content);
           if (entry.pcbLayer && !byPcb.has(entry.pcbLayer)) byPcb.set(entry.pcbLayer, entry);
           if (entry.layer && !byLayer.has(entry.layer)) byLayer.set(entry.layer, entry);
@@ -393,7 +393,7 @@ globalThis.WaffleGerberOverlay = (() => {
       return [];
     }
     const pkg = FAB().build(project, doc);
-    const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
+    const cam = (pkg?.files || []).filter(f => P().isFabCamFile(f));
     return loadRawFiles(cam, current);
   }
 

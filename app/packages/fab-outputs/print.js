@@ -58,7 +58,7 @@ globalThis.WafflePrint = (() => {
   // A CanvasRenderingContext2D that records device-space display lists, so
   // WaffleCanvas renders print pages unmodified. Arcs become bounded-error cubic Béziers.
   const TAU = Math.PI * 2, {rgba, fontOf, runs, NAMES, NARGS, radius} = PDF, REC = PDF.paths, G = PDF.glyph.scale;
-  const N = v => Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "0";
+  const okCoord = v => Number.isFinite(v) && Math.abs(v) <= 1e12, N = v => okCoord(v) ? String(Math.round(v * 100) / 100) : "0";
   const FIELDS = ["fillStyle", "strokeStyle", "lineWidth", "lineCap", "lineJoin", "globalAlpha", "lineDashOffset", "font", "textAlign", "textBaseline", "miterLimit"];
   const images = new WeakMap();
   function recorder(width, height, opt = {}) {
@@ -71,7 +71,7 @@ globalThis.WafflePrint = (() => {
       dash: [], lineDashOffset: 0, font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", miterLimit: 10, clip: null});
     let s = fresh();
     const stack = [];
-    const fin = Number.isFinite;
+    const fin = okCoord;
     const T = (x, y) => { const m = s.m; return [k0 * (m[0] * x + m[2] * y + m[4]), k0 * (m[1] * x + m[3] * y + m[5])]; };
     const scaleOf = () => k0 * (Math.sqrt(Math.abs(s.m[0] * s.m[3] - s.m[1] * s.m[2])) || 1);
     function move(x, y) { if (!fin(x) || !fin(y)) return; const p = T(x, y); if (fin(p[0]) && fin(p[1])) { path.push(0, p[0], p[1]); cx = sx = x; cy = sy = y; open = true; } }
@@ -299,7 +299,7 @@ globalThis.WafflePrint = (() => {
     for (let i = 0; i < d.length;) {
       const k = d[i++]; if (k === 3) { if (ok) s += "Z"; continue; }
       const n = k === 2 ? 6 : 2, c = d.slice(i, i += n), cmd = k === 0 ? "M" : k === 1 ? (ok ? "L" : "M") : (ok ? "C" : "");
-      if (cmd && c.length === n && c.every(Number.isFinite)) { s += cmd + c.map(N).join(" "); ok = true; }
+      if (cmd && c.length === n && c.every(okCoord)) { s += cmd + c.map(N).join(" "); ok = true; }
     }
     return s;
   }
@@ -319,10 +319,10 @@ globalThis.WafflePrint = (() => {
         clip = op.clip;
       }
       const alpha = op.a < 1 ? " opacity=\"" + N(op.a) + "\"" : "";
-      if (op.k === "i") { if (op.m?.every(Number.isFinite)) body.push("<image href=\"" + esc(op.img.src || "") + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\" transform=\"matrix(" + [op.m[0], op.m[1], -op.m[2], -op.m[3], op.m[2] + op.m[4], op.m[3] + op.m[5]].map(v => Math.round(v * 1e4) / 1e4).join(" ") + ")\"" + alpha + "/>"); continue; }
-      if (op.k === "math") { if (!op.m || op.m.every(Number.isFinite)) body.push(WaffleMathPDF.svg(op,defs,mathGlyphs,css(op.c),alpha,esc)); continue; }
+      if (op.k === "i") { if (op.m?.every(okCoord)) body.push("<image href=\"" + esc(op.img.src || "") + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\" transform=\"matrix(" + [op.m[0], op.m[1], -op.m[2], -op.m[3], op.m[2] + op.m[4], op.m[3] + op.m[5]].map(v => Math.round(v * 1e4) / 1e4).join(" ") + ")\"" + alpha + "/>"); continue; }
+      if (op.k === "math") { if (!op.m || op.m.every(okCoord)) body.push(WaffleMathPDF.svg(op,defs,mathGlyphs,css(op.c),alpha,esc)); continue; }
       if (op.k === "t") {
-        if (!op.m?.every(Number.isFinite)) continue; const m = [op.m[0] / 100, op.m[1] / 100, -op.m[2] / 100, -op.m[3] / 100, op.m[4], op.m[5]].map(v => +v.toFixed(5));
+        if (!op.m?.every(okCoord)) continue; const m = [op.m[0] / 100, op.m[1] / 100, -op.m[2] / 100, -op.m[3] / 100, op.m[4], op.m[5]].map(v => +v.toFixed(5));
         const face=globalThis.WafflePDFFonts?.typeface?.(op.f);
         let family=FAMILY[op.f[0]];
         if (face) {
@@ -635,49 +635,47 @@ globalThis.WafflePrint = (() => {
   function drillPage(job, ctx) {
     const [, model] = fab(ctx), {o, doc} = ctx, Ah = A(), FAB = globalThis.WaffleDrawingFab;
     if (!FAB?.analyzeDrills || !FAB?.drillTableData) throw Error("Drill drawings need the fabrication drawing module.");
-    const {holes, backdrills, drill, backdrillGroups} = FAB.analyzeDrills(model, doc, globalThis.WaffleStackup?.get?.(doc, model.defs) || null);
-    const td = FAB.drillTableData({holes, backdrills, drill, backdrillGroups, model}), hd = td.head || [];
-    const ip = hd.indexOf("Layer pair"), it = hd.findIndex(x => x === "Type" || x === "Plating"), ic = hd.indexOf("Count"), showPair = ip >= 0;
-    const outline = doc.outline?.length >= 3 ? doc.outline : model.outline;
-    let box = Ah.bounds(outline.length ? outline : model.drills.map(h => h.at)) || [0, 0, 50, 40];
+    const baseStack = globalThis.WaffleStackup?.get?.(doc, model.defs) || null;
+    const stack = model.flex?.resolved?.flexBoard && globalThis.WaffleRigidFlex?.builtStack ? WaffleRigidFlex.builtStack(doc, model.defs, baseStack) : baseStack;
+    const {holes, backdrills, drill, backdrillGroups} = FAB.analyzeDrills(model, doc, stack), td = FAB.drillTableData({holes, backdrills, drill, backdrillGroups, model}), hd = td.head || [];
+    const ip = hd.indexOf("Layer pair"), it = hd.findIndex(x => x === "Type" || x === "Plating"), ic = hd.indexOf("Count"), idet = hd.indexOf("Details"), showPair = ip >= 0, showDetails = idet >= 0;
+    const symColW = Math.max(22, (td.symbolMeta?.reduce((m, s) => Math.max(m, 1 + (s?.also?.length || 0)), 1) || 1) * 10 + 8);
+    const outline = doc.outline?.length >= 3 ? doc.outline : model.outline; let box = Ah.bounds(outline.length ? outline : model.drills.map(h => h.at)) || [0, 0, 50, 40];
     const m = Math.max(1, (box[2] - box[0]) * .03); box = [box[0] - m, box[1] - m, box[2] + m, box[3] + m];
-    const [W, H] = pageSize(o, (box[2] - box[0]) / (box[3] - box[1]) * 1.3), area = areaOf(W, H, o, false), table = showPair ? 245 : 195;
+    const [W, H] = pageSize(o, (box[2] - box[0]) / (box[3] - box[1]) * 1.3), area = areaOf(W, H, o, false);
+    const table = Math.min((showPair ? 245 : 195) + (showDetails ? 95 : 0) + Math.max(0, symColW - 22), Math.max(195, (area[2] - area[0]) * .48));
     const ar = [area[0], area[1] + 22, area[2] - table - 12, area[3]], s = fit(box, ar, o);
     const ox = (ar[0] + ar[2]) / 2 - (box[0] + box[2]) / 2 * s, oy = (ar[1] + ar[3]) / 2 - (box[1] + box[3]) / 2 * s, P = p => [ox + p[0] * s, oy + p[1] * s];
-    const rec = PDF.recorder(W, H, {ink: inkFor(o, false)}), c = rec.ctx;
     const sub = holes.length + (holes.length === 1 ? " hole" : " holes") + (backdrills.length ? " (+" + backdrills.length + " back-drill" + (backdrills.length === 1 ? "" : "s") + ")" : "");
+    const spec = [["Sym", symColW], ["Size (mm)", showDetails ? 64 : showPair ? 70 : 66], ...(showPair ? [["Layer pair", 36], ["Type", showDetails ? 62 : 72], ["Count", showDetails ? 32 : 35]] : [["Count", showDetails ? 32 : 34], ["Type", showDetails ? 62 : 60]]), ...(showDetails ? [["Details", 95]] : [])];
+    const sumW = spec.reduce((a, [, w]) => a + w, 0), rowVals = r => [...(showPair ? [r[1], r[ip], r[it], r[ic]] : [r[1], r[ic], r[it]]), ...(showDetails ? [r[idet]] : [])];
+    const drawSlice = (c, tx, right, y0, y1, from) => {
+      const xs = []; let cur = tx, y = y0, ri = from; for (const [, w] of spec) { xs.push(cur); cur += w * (right - tx) / sumW; }
+      c.fillStyle = c.strokeStyle = "#000"; c.font = "bold 7.5px Helvetica"; c.textBaseline = "middle"; c.textAlign = "left";
+      spec.forEach(([t], i) => c.fillText(t, xs[i] + 2, y + 6, (xs[i + 1] ?? right) - xs[i] - 4));
+      c.lineWidth = .5; c.beginPath(); c.moveTo(tx, y + 12); c.lineTo(right, y + 12); c.stroke(); y += 12;
+      for (; ri < td.rows.length; ri++) {
+        if (y + 14 + (ri === td.rows.length - 1 ? 16 : 0) > y1 && ri > from) break;
+        const r = td.rows[ri], meta = td.symbolMeta?.[ri] || null; c.lineWidth = .45;
+        [[+r[0], meta], ...(meta?.also || [])].forEach(([sn, sm], k) => symbol(c, +sn, xs[0] + 6 + k * 9, y + 7, 3.2, sm));
+        c.textAlign = "left"; c.textBaseline = "middle"; c.font = "7.5px Helvetica";
+        rowVals(r).forEach((v, i) => c.fillText(String(v ?? ""), xs[i + 1] + 2, y + 7, (xs[i + 2] ?? right) - xs[i + 1] - 4)); y += 14;
+      }
+      if (ri >= td.rows.length) { c.lineWidth = .5; c.beginPath(); c.moveTo(tx, y + 2); c.lineTo(right, y + 2); c.stroke(); c.font = "bold 7.5px Helvetica"; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText("Total", xs[1] + 2, y + 9); c.fillText(String(td.foot?.[ic] || holes.length), xs[showPair ? 4 : 2] + 2, y + 9); }
+      return ri;
+    };
+    const rec = PDF.recorder(W, H, {ink: inkFor(o, false)}), c = rec.ctx;
     c.fillStyle = "#000"; c.font = "bold 12px Helvetica"; c.textBaseline = "top"; c.fillText(doc.name + " — Drill drawing", area[0], area[1]);
     c.font = "7.5px Helvetica"; c.fillText("Viewed from top · Scale " + ratio(s) + " · " + sub + " · dimensions in mm", area[0], area[1] + 14);
     c.save(); clipTo(c, ar, 1);
-    if (outline.length >= 3) {
-      c.beginPath();
-      if (model.boardShape) { c.save(); c.translate(ox, oy); c.scale(s, s); for (const contour of WaffleBoardShape.profileContours(model.boardShape)) WaffleBoardShape.traceContour(c, contour, true); c.restore(); }
-      else { outline.forEach((p, i) => i ? c.lineTo(...P(p)) : c.moveTo(...P(p))); c.closePath(); }
-      c.strokeStyle = "#000"; c.lineWidth = .8; c.stroke();
-    }
-    c.lineWidth = .45; c.strokeStyle = "#000"; c.fillStyle = "#000";
-    for (const h of holes) {
-      if (h.slot && Array.isArray(h.endpoints) && h.endpoints.length === 2) {
-        const p0 = P(h.endpoints[0]), p1 = P(h.endpoints[1]), rad = Math.max(1, h.d / 2 * s), ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
-        c.beginPath(); c.arc(p0[0], p0[1], rad, ang + Math.PI / 2, ang + Math.PI * 1.5); c.arc(p1[0], p1[1], rad, ang - Math.PI / 2, ang + Math.PI / 2); c.closePath(); c.stroke();
-      }
-      symbol(c, h.symbol, ...P(h.at), Math.max(2, Math.min(5, h.d * s * .8)));
-    }
+    if (outline.length >= 3) { c.beginPath(); if (model.boardShape) { c.save(); c.translate(ox, oy); c.scale(s, s); for (const contour of WaffleBoardShape.profileContours(model.boardShape)) WaffleBoardShape.traceContour(c, contour, true); c.restore(); } else { outline.forEach((p, i) => i ? c.lineTo(...P(p)) : c.moveTo(...P(p))); c.closePath(); } c.strokeStyle = "#000"; c.lineWidth = .8; c.stroke(); }
+    c.lineWidth = .45; c.strokeStyle = c.fillStyle = "#000";
+    for (const h of holes) { if (h.slot && h.endpoints?.length === 2) { const p0 = P(h.endpoints[0]), p1 = P(h.endpoints[1]), rad = Math.max(1, h.d / 2 * s), ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]); c.beginPath(); c.arc(p0[0], p0[1], rad, ang + Math.PI / 2, ang + Math.PI * 1.5); c.arc(p1[0], p1[1], rad, ang - Math.PI / 2, ang + Math.PI / 2); c.closePath(); c.stroke(); } symbol(c, h.symbol, ...P(h.at), Math.max(2, Math.min(5, h.d * s * .8))); }
     for (const bd of backdrills) symbol(c, bd.symbol, ...P(bd.at), Math.max(3, Math.min(6, bd.d / 2 * s)), {backdrill: true, label: bd.bdLabel});
-    c.restore();
-    const tx = area[2] - table, cols = showPair ? [tx + 10, tx + 32, tx + 102, tx + 138, tx + 210] : [tx + 10, tx + 36, tx + 102, tx + 136];
-    let y = area[1] + 22; c.font = "bold 7.5px Helvetica"; c.textBaseline = "middle"; c.textAlign = "left";
-    (showPair ? ["Sym", "Size (mm)", "Layer pair", "Type", "Count"] : ["Sym", "Size (mm)", "Count", "Type"]).forEach((t, i) => c.fillText(t, cols[i] - (i ? 0 : 8), y + 6));
-    c.lineWidth = .5; c.beginPath(); c.moveTo(tx, y + 12); c.lineTo(area[2], y + 12); c.stroke(); y += 12;
-    td.rows.forEach((r, ri) => {
-      if (y > area[3] - 24) return;
-      c.lineWidth = .45; symbol(c, +r[0], cols[0], y + 7, 3.5, td.symbolMeta?.[ri]); c.textAlign = "left"; c.textBaseline = "middle"; c.font = "7.5px Helvetica";
-      const vals = showPair ? [r[1], r[ip], r[it], r[ic]] : [r[1], r[ic], r[it]];
-      vals.forEach((v, i) => c.fillText(String(v ?? ""), cols[i + 1], y + 7, (cols[i + 2] ?? area[2]) - cols[i + 1] - (i < vals.length - 1 ? 4 : 0))); y += 14;
-    });
-    c.lineWidth = .5; c.beginPath(); c.moveTo(tx, y + 2); c.lineTo(area[2], y + 2); c.stroke(); c.font = "bold 7.5px Helvetica"; c.textAlign = "left"; c.textBaseline = "middle";
-    c.fillText("Total", cols[1], y + 9); c.fillText(String(td.foot?.[ic] || holes.length), showPair ? cols[4] : cols[2], y + 9);
-    return {w: W, h: H, list: rec.list, scale: s, area: ar, map: P};
+    c.restore(); let nextRow = drawSlice(c, area[2] - table, area[2], area[1] + 22, area[3], 0);
+    const pages = [{w: W, h: H, list: rec.list, scale: s, area: ar, map: P}];
+    while (nextRow < td.rows.length) { const r2 = PDF.recorder(W, H, {ink: inkFor(o, false)}), c2 = r2.ctx; c2.fillStyle = "#000"; c2.font = "bold 12px Helvetica"; c2.textBaseline = "top"; c2.fillText(doc.name + " — Drill table (continued)", area[0], area[1]); c2.font = "7.5px Helvetica"; c2.fillText(sub + " · dimensions in mm", area[0], area[1] + 14); const after = drawSlice(c2, area[0], area[2], area[1] + 24, area[3], nextRow); pages.push({w: W, h: H, list: r2.list, scale: s, area}); if (after <= nextRow) break; nextRow = after; }
+    return pages.length === 1 ? pages[0] : pages;
   }
 
   // Presentation jobs reuse the same vector canvas and Smart PDF annotations as print.

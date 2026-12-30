@@ -167,8 +167,9 @@ globalThis.WafflePDF = (() => {
   const {REC, NAMES, NARGS, radius} = globalThis.WafflePathRecord;
 
   // ------------------------------------------------------------ PDF writer
-  const N = v => Number.isFinite(v) ? String(Math.round(v * 100) / 100) : "0";
-  const C3 = v => Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : "0";
+  const okCoord = v => Number.isFinite(v) && Math.abs(v) <= 1e12;
+  const N = v => okCoord(v) ? String(Math.round(v * 100) / 100) : "0";
+  const C3 = v => okCoord(v) ? String(Math.round(v * 1000) / 1000) : "0";
   const latin1 = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
   const lit = s => "(" + s.replace(/[\\()]/g, "\\$&").replace(/[\x00-\x1f]/g, c => "\\" + c.charCodeAt(0).toString(8).padStart(3, "0")) + ")";
   const utf16 = s => { let h = "FEFF"; for (let i = 0; i < s.length; i++) h += s.charCodeAt(i).toString(16).padStart(4, "0"); return "<" + h + ">"; };
@@ -184,7 +185,7 @@ globalThis.WafflePDF = (() => {
       let ok = i + n <= d.length;
       for (let j = 0; j < n; j++) {
         const v = d[i++];
-        if (!Number.isFinite(v)) ok = false;
+        if (!okCoord(v)) ok = false;
         else a.push(curve ? String(Math.round(v * 1e6) / 1e6) : N(v));
       }
       if (!ok) continue;
@@ -246,7 +247,7 @@ globalThis.WafflePDF = (() => {
         out.push("/Span << /ActualText " + utf16(span.text) + " >> BDC");
       }
       if (op.k === "i") {
-        if (!op.m?.every(Number.isFinite)) continue;
+        if (!op.m?.every(okCoord)) continue;
         res.img.has(op.img) || res.img.set(op.img, "I" + (res.img.size + 1));
         alpha(op.a); out.push("q " + op.m.map(N).join(" ") + " cm /" + res.img.get(op.img) + " Do Q"); continue;
       }
@@ -254,13 +255,13 @@ globalThis.WafflePDF = (() => {
       alpha(op.a);
       if (op.k === "math") {
         if (!mathHandler) throw Error("Math PDF renderer is not registered.");
-        if (op.m && !op.m.every(Number.isFinite)) continue;
+        if (op.m && !op.m.every(okCoord)) continue;
         set("f", rgb, rgb + " rg");
         mathHandler.content(op,res,out,utf16);
         continue;
       }
       if (op.k === "t") {
-        if (!op.m?.every(Number.isFinite)) continue;
+        if (!op.m?.every(okCoord)) continue;
         const tm = op.m.map(v => String(Math.round(v * 1e4) / 1e4)).join(" ") + " Tm ";
         if (op.g) {
           // Embedded font: hex glyph IDs (Identity-H). Bold is fill plus a thin stroke of the same ink.

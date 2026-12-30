@@ -76,8 +76,10 @@ globalThis.WaffleGerberComponents = (() => {
   }
 
   function projectIdOf(model, o) {
-    const revision = o.revision ?? WaffleRevisionRecord.working(model.project)?.letter.trim() ?? "";
-    return {Name: field(model.doc.name) ? model.doc.name : "Board", GUID: WaffleUUID.v5(model.doc.id), Revision: revision};
+    const stripCtrl = s => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
+    const name = stripCtrl(model.doc.name);
+    const revision = stripCtrl(o.revision ?? WaffleRevisionRecord.working(model.project)?.letter.trim() ?? "");
+    return {Name: field(name) ? name : "Board", GUID: WaffleUUID.v5(model.doc.id), Revision: revision};
   }
   function materialStackup(board, model, round) {
     if (!WaffleStackup.stored?.(board)) return null;

@@ -76,9 +76,9 @@ globalThis.WaffleBOM = (() => {
     if (pairedMate && (pairedMate.item?.virtual === true || pairedMate.item?.power === true || pairedMate.def?.virtual === true || pairedMate.def?.power === true)) return true;
     const ref = clean(item?.ref);
     if (/^#/.test(ref) || /\*{2,}/.test(ref)) return true; // KiCad-style #PWR, #FLG, G***, REF**
+    if (hasFootprint) return graphicFootprint(item, def, mate);
     const symPins = def?.symbol?.pins?.length ? def.symbol.pins : pairedMate?.def?.symbol?.pins;
     if (symPins?.length && symPins.every(p => p.electrical === 7)) return true; // Altium power pins
-    if (hasFootprint) return graphicFootprint(item, def, mate);
     const pins = def?.symbol?.pins || [];
     if (!pins.length) return true; // graphic-only symbol
     if (/\b(power|virtual|graphic|logo|title|frame|flag)\b/i.test(clean(def?.category))) return true;
@@ -273,12 +273,15 @@ globalThis.WaffleBOM = (() => {
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
       const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
+      const hasItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0;
       if (top) {
-        const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
+        const preferItemChoices = hasItemChoices && !varOverrides;
         for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
       } else if (choices.length > 0 && !varOverrides && choices.some(c => !c.derived)) {
-        // Explicit stored partChoices exist and every choice is marked do-not-use: suppress stale fallback MPN/supplier fields.
-        for (const f of SOURCING) e[f] = "";
+        // Explicit stored partChoices exist and every choice is marked do-not-use: suppress stale fallback MPN/supplier fields,
+        // while keeping explicit instance-level parameter overrides when only def.partChoices is all do-not-use.
+        const ownFields = !hasItemChoices && e.item?.parameters ? fieldOf(parameters(e.item, null)) : null;
+        for (const f of SOURCING) if (hasItemChoices || !ownFields?.[f]) e[f] = "";
       }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
@@ -777,6 +780,86 @@ globalThis.WaffleBOM = (() => {
     return null;
   }
   const dnpValue = value => value !== "" && !falsy(value) && !/^fitted$/i.test(value);
+  const SOURCING_KEYS = new Set(["mpn", "manufacturer", "supplier", "supplierPn"]);
+  const normMpnKey = v => clean(v).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const choicePairKey = (mpn, manufacturer) => normMpnKey(mpn) + "|" + clean(manufacturer || "").toUpperCase();
+  function primaryChoiceIndex(raw) {
+    if (!Array.isArray(raw) || !raw.length) return -1;
+    const tagged = raw.map((e, i) => {
+      const r = e?.rank == null ? i + 1 : Number(e.rank);
+      const rank = Number.isFinite(r) ? r : i + 1;
+      const status = e?.status == null || e.status === "" ? (rank === 1 ? "preferred" : "alternate") : String(e.status).trim().toLowerCase();
+      return {i, rank, status};
+    });
+    tagged.sort((a, b) => (a.rank - b.rank) || (a.i - b.i));
+    const hit = tagged.find(x => x.status !== "do-not-use");
+    return hit ? hit.i : -1;
+  }
+  function setChoiceFields(entry, edits) {
+    const copy = {...entry};
+    let changed = false;
+    for (const k of SOURCING_KEYS) {
+      if (!own(edits, k)) continue;
+      const before = own(copy, k) ? copy[k] : undefined;
+      const after = edits[k] || undefined;
+      if (before === after) continue;
+      changed = true;
+      if (after === undefined) delete copy[k];
+      else copy[k] = after;
+    }
+    return {copy, changed};
+  }
+  function applyPartChoicesBatch(raw, edits) {
+    if (!Array.isArray(raw) || !raw.length) return {changed: false, next: raw};
+    const idx = primaryChoiceIndex(raw);
+    if (idx >= 0) {
+      if (own(edits, "mpn") && !edits.mpn) {
+        const rest = raw.filter((_, i) => i !== idx).map((c, i) => ({...c, rank: i + 1}));
+        return {changed: true, next: rest.length ? rest : undefined};
+      }
+      if (own(edits, "mpn") || own(edits, "manufacturer")) {
+        const nextMpn = own(edits, "mpn") ? edits.mpn : raw[idx].mpn;
+        const nextMfr = own(edits, "manufacturer") ? edits.manufacturer : (raw[idx].manufacturer || "");
+        const targetKey = choicePairKey(nextMpn, nextMfr);
+        const dup = raw.findIndex((c, i) => i !== idx && choicePairKey(c.mpn, c.manufacturer) === targetKey);
+        if (dup >= 0) {
+          const base = {...raw[dup], status: raw[dup].status === "do-not-use" ? "preferred" : raw[dup].status};
+          const {copy: promoted} = setChoiceFields(base, edits);
+          const next = [promoted, ...raw.filter((_, i) => i !== dup).map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+          return {changed: true, next};
+        }
+      }
+      const {copy, changed} = setChoiceFields(raw[idx], edits);
+      if (!changed) return {changed: false, next: raw};
+      return {changed: true, next: raw.map((c, i) => i === idx ? copy : {...c})};
+    }
+    // All stored choices are do-not-use: editing MPN to a non-empty value promotes a matching entry or prepends a new preferred choice.
+    if (own(edits, "mpn") && edits.mpn) {
+      const hasMfr = own(edits, "manufacturer");
+      const exactKey = choicePairKey(edits.mpn, hasMfr ? edits.manufacturer : "");
+      let match = raw.findIndex(c => choicePairKey(c.mpn, c.manufacturer) === exactKey);
+      if (match < 0 && !hasMfr) {
+        const nk = normMpnKey(edits.mpn);
+        match = raw.findIndex(c => normMpnKey(c.mpn) === nk);
+      }
+      let next;
+      if (match >= 0) {
+        const {copy: promoted} = setChoiceFields({...raw[match], status: "preferred"}, edits);
+        next = [promoted, ...raw.filter((_, i) => i !== match).map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+      } else {
+        const {copy: fresh} = setChoiceFields({id: "pc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8), mpn: edits.mpn, rank: 1, status: "preferred"}, edits);
+        next = [fresh, ...raw.map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+      }
+      return {changed: true, next};
+    }
+    return {changed: false, next: raw};
+  }
+  function planPartChoicesEdit(target, key, value, out) {
+    const raw = target?.item?.partChoices;
+    if (!Array.isArray(raw) || !raw.length || !SOURCING_KEYS.has(key)) return;
+    if (!applyPartChoicesBatch(raw, {[key]: value}).changed) return;
+    out.push({doc: target.docId, id: target.item.id, ref: target.ref, path: ["partChoices", "primary", key], before: raw, after: value});
+  }
   // Changes that set column `key` to `text` on every part (and its board copy).
   function planEdit(parts, key, text) {
     if (!editableKey(key)) throw Error("This column can't be edited.");
@@ -804,7 +887,12 @@ globalThis.WaffleBOM = (() => {
       const label = key.startsWith("p:") ? titleCase(key.slice(2)) : FIELD_LABEL[key];
       const spelling = paramSpelling(e.item, e.def, key) || label;
       set(e, ["parameters", spelling], value);
-      if (e.mate) { const m = paramSpelling(e.mate.item, null, key); if (m) set(e.mate, ["parameters", m], value); }
+      planPartChoicesEdit(e, key, value, out);
+      if (e.mate) {
+        const m = paramSpelling(e.mate.item, null, key);
+        if (m) set(e.mate, ["parameters", m], value);
+        planPartChoicesEdit(e.mate, key, value, out);
+      }
     }
     return out;
   }
@@ -823,15 +911,47 @@ globalThis.WaffleBOM = (() => {
     const plan = changes.map(c => {
       const item = items.get(c.doc + "\u0001" + c.id);
       if (!item) throw Error(c.ref + " is no longer in the design.");
-      const [k, sub] = c.path;
-      const cur = sub == null ? (own(item, k) ? item[k] : undefined) : (own(item.parameters, sub) ? item.parameters[sub] : undefined);
+      const [k, sub, field] = c.path;
+      let cur;
+      if (k === "partChoices" && sub === "primary" && field != null) {
+        cur = own(item, "partChoices") ? item.partChoices : undefined;
+      } else if (k === "partChoices" && field != null) {
+        cur = Array.isArray(item.partChoices) && sub >= 0 && sub < item.partChoices.length && own(item.partChoices[sub], field) ? item.partChoices[sub][field] : undefined;
+      } else {
+        cur = sub == null ? (own(item, k) ? item[k] : undefined) : (own(item.parameters, sub) ? item.parameters[sub] : undefined);
+      }
       if (cur !== c.before) throw Error(c.ref + " changed. Reopen the bill of materials.");
       return [item, c];
     });
+    const pcBatches = new Map();
     for (const [item, c] of plan) {
-      const [k, sub] = c.path;
-      if (sub == null) item[k] = c.after;
-      else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
+      const [k, sub, field] = c.path;
+      if (k === "partChoices" && sub === "primary" && field != null) {
+        let edits = pcBatches.get(item);
+        if (!edits) pcBatches.set(item, edits = {});
+        edits[field] = c.after;
+      } else if (k === "partChoices" && field != null) {
+        if (!Array.isArray(item.partChoices) || sub < 0 || sub >= item.partChoices.length) continue;
+        item.partChoices = item.partChoices.map((x, i) => {
+          if (i !== sub) return x;
+          const copy = {...x};
+          if (c.after === "" || c.after === undefined) delete copy[field];
+          else copy[field] = c.after;
+          return copy;
+        });
+      } else if (sub == null) {
+        if (c.after === undefined) delete item[k];
+        else item[k] = Array.isArray(c.after) ? c.after.map(x => (x && typeof x === "object" ? {...x} : x)) : c.after;
+      } else {
+        if (!item.parameters || typeof item.parameters !== "object") item.parameters = {};
+        item.parameters[sub] = c.after;
+      }
+    }
+    for (const [item, edits] of pcBatches) {
+      const res = applyPartChoicesBatch(item.partChoices, edits);
+      if (!res.changed) continue;
+      if (res.next === undefined) delete item.partChoices;
+      else item.partChoices = res.next;
     }
     partsTouched(project, plan, touched);
     return plan.length;

@@ -247,18 +247,21 @@ globalThis.WaffleODB = (() => {
     for (const [i,ring] of rings.entries()) strokeContour(t,ring,xy,aperture,";"+drill+"=1,"+chain+"="+(i+1));
   }
   function quantizedArea(pts) {
-    let twice=0;
+    if (pts.length<3) return 0;
+    const refX=BigInt(Math.round(pts[0][0])), refY=BigInt(Math.round(pts[0][1]));
+    let twice=0n;
     for (let i=0, n=pts.length; i<n; i++) {
       const a=pts[i], b=pts[(i+1)%n];
-      twice+=a[0]*b[1]-b[0]*a[1];
+      twice+=(BigInt(Math.round(a[0]))-refX)*(BigInt(Math.round(b[1]))-refY)-(BigInt(Math.round(b[0]))-refX)*(BigInt(Math.round(a[1]))-refY);
     }
-    return twice;
+    return twice===0n ? 0 : Number(twice);
   }
   function contourPlanArea(plan) {
+    const refX=plan.first[0], refY=plan.first[1];
     let area=0, prev=plan.first;
     for (const op of plan.ops) {
       const q=op.q;
-      area+=(prev[0]*q[1]-q[0]*prev[1])/2;
+      area+=((prev[0]-refX)*(q[1]-refY)-(q[0]-refX)*(prev[1]-refY))/2;
       if (op.kind==="arc") {
         const c=op.c, dir=op.ccw?1:-1;
         const r=(Math.hypot(prev[0]-c[0],prev[1]-c[1])+Math.hypot(q[0]-c[0],q[1]-c[1]))/2;
@@ -418,8 +421,10 @@ globalThis.WaffleODB = (() => {
     if (info.outlineSelfCross) {
       onlyOutline=nonSliver(P.union([outerPts]));
       if (!onlyOutline.length) throw Error("The ODB++ board shape is degenerate.");
-      if (onlyOutline.length!==1 || onlyOutline[0].holes.length>0 ||
-          Math.abs(Math.abs(S.polyArea(onlyOutline[0].outline))-Math.abs(S.polyArea(outerPts)))>1e-3)
+      const realHoles=onlyOutline[0].holes.filter(h=>Math.abs(S.polyArea(h))>=1e-4);
+      const netArea=Math.abs(S.polyArea(onlyOutline[0].outline))-realHoles.reduce((s,h)=>s+Math.abs(S.polyArea(h)),0);
+      if (onlyOutline.length!==1 || realHoles.length>0 ||
+          Math.abs(netArea-Math.abs(S.polyArea(outerPts)))>1e-3)
         throw Error(selfCrossError);
     }
 
@@ -562,9 +567,11 @@ globalThis.WaffleODB = (() => {
       return;
     }
     const outer=quantized(f.points);
+    const island=simple(outer,"I");
+    if (!island.length) return;
     const holes=f.holes?.length ? F.cutIns(outer,f.holes.map(quantized)) : {contained:[],failed:[]};
     // ODB holes must be inside their island. Gerber's unattachable voids are explicit clears.
-    surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")),polarity);
+    surface(t,island,holes.contained.map(h=>simple(h,"H")),polarity);
     for (const hole of holes.failed) surface(t,simple(hole,"I"),[],"N");
   }
   function symbolOf(g,xy,library) {
@@ -618,14 +625,16 @@ globalThis.WaffleODB = (() => {
     } else if (f.t==="circle") {
       const d=xy.aperture(f.width);
       if (!(Number(d)>0)) return;
-      const at=xy.raw([f.c[0]+f.r,f.c[1]]);
-      t.add("A "+pos(at)+" "+pos(at)+" "+pos(xy.raw(f.c))+" "+t.symbol("r"+d)+" "+polarity+" 0 "+direction({ccw:true}));
+      const c=xy.raw(f.c), at=xy.raw([f.c[0]+f.r,f.c[1]]);
+      if (same(at,c)) t.add("P "+pos(c)+" "+t.symbol("r"+d)+" "+polarity+" 0 0");
+      else t.add("A "+pos(at)+" "+pos(at)+" "+pos(c)+" "+t.symbol("r"+d)+" "+polarity+" 0 "+direction({ccw:true}));
     } else if (f.t==="region") plotRegion(t,f,xy,polarity);
     else if (f.t==="pour") {
       const [outer,...holes]=G.WafflePCBPours.contourSegments(f, f.rings).map((ring,i)=>{
         const cut=!!f.cut?.has(i), type=cut ? "H" : "I";
         return {cut, rows:ring.some(g => g.kind === "arc") ? contour(ring,xy.raw,type,xy.fits) : pointRing(ring.map(g => g.a),xy.raw,type)};
       });
+      if (!outer?.rows?.length) return;
       surface(t,outer.rows,holes.filter(h=>h.cut).map(h=>h.rows));
       for (const hole of holes) if (!hole.cut) surface(t,hole.rows,[],"N");
     }

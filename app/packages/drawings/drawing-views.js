@@ -881,39 +881,71 @@ globalThis.WaffleDrawingViews = (() => {
       const m = [a[0] + u[0] * (t0 + t1) / 2, a[1] + u[1] * (t0 + t1) / 2];
       if (G.outline.length >= 3 && inside(G.outline, m) && !inAnyCutout(m)) { const last = solid.at(-1); if (last && Math.abs(last[1] - t0) < 1e-6) last[1] = t1; else solid.push([t0, t1]); }
     }
+    const T = G.thickness > 0 ? G.thickness : 1.6;
+    const layers = (G.stack?.layers || []).filter(l => l.thickness > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
+    const sum = layers.reduce((n, l) => n + l.thickness, 0), scaleZ = sum > 0 ? T / sum : 1;
+    const cuZ = [];
+    {
+      let z = 0;
+      for (const l of layers) {
+        const th = l.thickness * scaleZ;
+        if (COPPER.has(l.type)) cuZ.push([z, z + th]);
+        z += th;
+      }
+    }
+    const lastCu = Math.max(0, (G.model?.stack?.length || cuZ.length || 2) - 1);
+    const circleInterval = (p, r) => {
+      const rx = p[0] - a[0], ry = p[1] - a[1], along = rx * u[0] + ry * u[1], perp = Math.abs(rx * u[1] - ry * u[0]);
+      if (perp >= r || along < -r || along > L + r) return null;
+      const half = Math.sqrt(r * r - perp * perp);
+      return [along - half, along + half];
+    };
+    const capsuleInterval = (e0, e1, r) => {
+      let lo = Infinity, hi = -Infinity;
+      const add = iv => { if (iv) { if (iv[0] < lo) lo = iv[0]; if (iv[1] > hi) hi = iv[1]; } };
+      add(circleInterval(e0, r));
+      add(circleInterval(e1, r));
+      const dx = e1[0] - e0[0], dy = e1[1] - e0[1], sl = Math.hypot(dx, dy);
+      if (sl > 1e-9) {
+        const vx = dx / sl, vy = dy / sl, nx = -vy, ny = vx;
+        const qx = a[0] - e0[0], qy = a[1] - e0[1];
+        let r0 = -Infinity, r1 = Infinity;
+        const clipSlab = (c0, c1, min, max) => {
+          if (Math.abs(c1) < 1e-12) return c0 >= min && c0 <= max;
+          let a0 = (min - c0) / c1, a1 = (max - c0) / c1;
+          if (a0 > a1) [a0, a1] = [a1, a0];
+          if (a0 > r0) r0 = a0;
+          if (a1 < r1) r1 = a1;
+          return r0 <= r1;
+        };
+        if (clipSlab(qx * vx + qy * vy, u[0] * vx + u[1] * vy, 0, sl) &&
+            clipSlab(qx * nx + qy * ny, u[0] * nx + u[1] * ny, -r, r) && r1 > r0) {
+          add([r0, r1]);
+        }
+      }
+      return hi > lo + 1e-9 && hi > 0 && lo < L ? [lo, hi] : null;
+    };
     const cuts = [];
     for (const h of G.holes) {
-      const rx = h.at[0] - a[0], ry = h.at[1] - a[1], along = rx * u[0] + ry * u[1], perp = Math.abs(rx * u[1] - ry * u[0]), r = h.d / 2;
-      if (perp >= r || along < -r || along > L + r) continue;
-      const half = Math.sqrt(r * r - perp * perp);
-      cuts.push({t0: along - half, t1: along + half, plated: h.plated});
+      const r = h.d / 2;
+      const iv = h.slot && Array.isArray(h.endpoints) && h.endpoints.length === 2
+        ? capsuleInterval(h.endpoints[0], h.endpoints[1], r)
+        : circleInterval(h.at, r);
+      if (!iv) continue;
+      const span = Array.isArray(h.span) && h.span.length === 2 ? [Math.min(h.span[0], h.span[1]), Math.max(h.span[0], h.span[1])] : [0, lastCu];
+      const through = span[0] <= 0 && span[1] >= lastCu;
+      let z0 = 0, z1 = T;
+      if (!through && cuZ.length) {
+        z0 = span[0] <= 0 ? 0 : (cuZ[span[0]] ? cuZ[span[0]][0] : (span[0] / Math.max(1, lastCu)) * T);
+        z1 = span[1] >= lastCu ? T : (cuZ[span[1]] ? cuZ[span[1]][1] : ((span[1] + 1) / Math.max(1, lastCu + 1)) * T);
+      } else if (!through) {
+        z0 = span[0] <= 0 ? 0 : (span[0] / Math.max(1, lastCu)) * T;
+        z1 = span[1] >= lastCu ? T : ((span[1] + 1) / Math.max(1, lastCu + 1)) * T;
+      }
+      cuts.push({t0: iv[0], t1: iv[1], plated: h.plated, through, span, z0, z1});
     }
     cuts.sort((x, y) => x.t0 - y.t0);
-    if (cuts.length && solid.length) {
-      const merged = [];
-      for (const k of cuts) {
-        const last = merged.at(-1);
-        if (last && k.t0 <= last[1] + 1e-6) { if (k.t1 > last[1]) last[1] = k.t1; }
-        else merged.push([k.t0, k.t1]);
-      }
-      const next = [];
-      let ci = 0;
-      for (const [s0, s1] of solid) {
-        let cur = s0, touched = false;
-        while (ci < merged.length && merged[ci][1] <= cur) ci++;
-        for (let j = ci; j < merged.length && merged[j][0] < s1; j++) {
-          touched = true;
-          const [c0, c1] = merged[j];
-          if (c0 - cur > 1e-6) next.push([cur, c0]);
-          if (c1 > cur) cur = c1;
-          if (cur >= s1) break;
-          if (c1 <= s1) ci = j + 1;
-        }
-        if (!touched) next.push([s0, s1]);
-        else if (s1 - cur > 1e-6) next.push([cur, s1]);
-      }
-      solid = next;
-    }
+    solid = subtractCuts1D(solid, cuts.filter(k => k.through));
     const H = ctx.heights ? ctx.heights(view) : new Map(), parts = [];
     for (const p of G.parts) {
       // The line's parameter interval inside the part's box (slab clipping).
@@ -926,11 +958,9 @@ globalThis.WaffleDrawingViews = (() => {
       }
       if (t1 - t0 > 1e-6) parts.push({ref: p.ref, side: p.side, t0, t1, h: H.get(String(p.id)) || 1, dnp: p.dnp});
     }
-    const T = G.thickness > 0 ? G.thickness : 1.6;
-    const layers = (G.stack?.layers || []).filter(l => l.thickness > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
     const Ht = Math.max(0, ...parts.filter(p => p.side !== "Bottom").map(p => p.h)), Hb = Math.max(0, ...parts.filter(p => p.side === "Bottom").map(p => p.h));
-    const k = s * zs, sum = layers.reduce((n, l) => n + l.thickness, 0);
-    return {a, b, u, L, s, zs, k, solid, cuts, parts, layers, scaleZ: sum > 0 ? T / sum : 1, T, Ht, Hb, top: Ht * k, w: L * s, h: (Ht + T + Hb) * k};
+    const k = s * zs;
+    return {a, b, u, L, s, zs, k, solid, cuts, parts, layers, scaleZ, T, Ht, Hb, top: Ht * k, w: L * s, h: (Ht + T + Hb) * k};
   }
   function sectionOf(view, ctx) {
     const key = "s|" + JSON.stringify([view.a, view.b, view.scale, view.options || {}, view.board || "", view.parent || ""]);
@@ -944,29 +974,94 @@ globalThis.WaffleDrawingViews = (() => {
     for (let x = x0 - hgt; x < x1; x += step) { c.moveTo(x, y1); c.lineTo(x + hgt, y0); }
     c.stroke(); c.restore();
   }
+  function subtractCuts1D(base, cutList) {
+    if (!cutList.length || !base.length) return base;
+    const merged = [];
+    for (const k of cutList) {
+      const last = merged.at(-1);
+      if (last && k.t0 <= last[1] + 1e-6) { if (k.t1 > last[1]) last[1] = k.t1; }
+      else merged.push([k.t0, k.t1]);
+    }
+    const next = [];
+    let ci = 0;
+    for (const [s0, s1] of base) {
+      let cur = s0, touched = false;
+      while (ci < merged.length && merged[ci][1] <= cur) ci++;
+      for (let j = ci; j < merged.length && merged[j][0] < s1; j++) {
+        touched = true;
+        const [c0, c1] = merged[j];
+        if (c0 - cur > 1e-6) next.push([cur, c0]);
+        if (c1 > cur) cur = c1;
+        if (cur >= s1) break;
+        if (c1 <= s1) ci = j + 1;
+      }
+      if (!touched) next.push([s0, s1]);
+      else if (s1 - cur > 1e-6) next.push([cur, s1]);
+    }
+    return next;
+  }
   function paintSection(c, view, ctx, env) {
     const P = parentOf(view, ctx), b = box(view, ctx);
     if (!P) { text(c, env, "Section view: its parent view is gone.", view.x, view.y + 4, TEXT, {ink: env.dnp || "#c0281e"}); return; }
     const S = sectionOf(view, ctx), x0 = view.x, top = view.y + S.top, k = S.k, s = S.s, bottom = top + S.T * k;
     const X = t => x0 + t * s;
+    const partial = S.cuts.filter(h => !h.through);
     c.strokeStyle = env.ink; c.fillStyle = env.ink; c.lineJoin = "miter"; c.lineCap = "butt";
-    for (const [t0, t1] of S.solid) {
-      const xa = X(t0), xb = X(t1);
+    if (!partial.length) {
+      for (const [t0, t1] of S.solid) {
+        const xa = X(t0), xb = X(t1);
+        if (S.layers.length) {
+          let z = top;
+          for (const l of S.layers) {
+            const th = l.thickness * S.scaleZ * k;
+            if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
+            else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
+            else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
+            z += th;
+          }
+        } else hatch(c, env, xa, top, xb, bottom, 1);
+        c.lineWidth = lw(env, LW.thick); c.strokeRect(xa, top, xb - xa, bottom - top);
+      }
+    } else {
       if (S.layers.length) {
-        let z = top;
+        let zMm = 0;
         for (const l of S.layers) {
-          const th = l.thickness * S.scaleZ * k;
-          if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
-          else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
-          else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
-          z += th;
+          const thMm = l.thickness * S.scaleZ, z = top + zMm * k, th = thMm * k;
+          const bandCuts = partial.filter(h => h.z0 < zMm + thMm - 1e-6 && h.z1 > zMm + 1e-6);
+          const segs = bandCuts.length ? subtractCuts1D(S.solid, bandCuts) : S.solid;
+          for (const [t0, t1] of segs) {
+            const xa = X(t0), xb = X(t1);
+            if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
+            else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
+            else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
+          }
+          zMm += thMm;
         }
-      } else hatch(c, env, xa, top, xb, bottom, 1);
-      c.lineWidth = lw(env, LW.thick); c.strokeRect(xa, top, xb - xa, bottom - top);
+      } else {
+        for (const [t0, t1] of S.solid) hatch(c, env, X(t0), top, X(t1), bottom, 1);
+      }
+      c.lineWidth = lw(env, LW.thick);
+      const topOpen = partial.filter(h => h.z0 <= 1e-6), botOpen = partial.filter(h => h.z1 >= S.T - 1e-6);
+      c.beginPath();
+      for (const [t0, t1] of subtractCuts1D(S.solid, topOpen)) { c.moveTo(X(t0), top); c.lineTo(X(t1), top); }
+      for (const [t0, t1] of subtractCuts1D(S.solid, botOpen)) { c.moveTo(X(t0), bottom); c.lineTo(X(t1), bottom); }
+      for (const [t0, t1] of S.solid) { c.moveTo(X(t0), top); c.lineTo(X(t0), bottom); c.moveTo(X(t1), top); c.lineTo(X(t1), bottom); }
+      c.stroke();
     }
-    // Plated holes: the copper barrel at each side of the cut hole.
+    // Plated holes (and partial-span cavity walls): clipped to each hole's Z-span [z0, z1].
     c.lineWidth = lw(env, LW.medium); c.beginPath();
-    for (const h of S.cuts) if (h.plated) for (const t of [h.t0, h.t1]) if (t > 0 && t < S.L) { c.moveTo(X(t), top); c.lineTo(X(t), bottom); }
+    for (const h of S.cuts) {
+      if (!h.plated && h.through) continue;
+      const y0 = top + (h.z0 ?? 0) * k, y1 = top + (h.z1 ?? S.T) * k;
+      for (const t of [h.t0, h.t1]) if (t > 0 && t < S.L) { c.moveTo(X(t), y0); c.lineTo(X(t), y1); }
+      if (!h.through) {
+        const xa = X(Math.max(0, h.t0)), xb = X(Math.min(S.L, h.t1));
+        if (xb > xa) {
+          if (h.z0 > 1e-6) { c.moveTo(xa, y0); c.lineTo(xb, y0); }
+          if (h.z1 < S.T - 1e-6) { c.moveTo(xa, y1); c.lineTo(xb, y1); }
+        }
+      }
+    }
     c.stroke();
     // Components the cut crosses, standing on their side of the board.
     c.lineWidth = lw(env, LW.medium);

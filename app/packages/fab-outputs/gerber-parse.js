@@ -23,13 +23,26 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
       return a;
     }
+    const isFinitePt = p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+    function isFiniteShape(s) {
+      if (!s) return false;
+      if (s.k === "circle") return Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.r) && s.r >= 0;
+      if (s.k === "capsule") return Number.isFinite(s.x1) && Number.isFinite(s.y1) && Number.isFinite(s.x2) && Number.isFinite(s.y2) && Number.isFinite(s.r) && s.r >= 0;
+      if (s.k === "arc") return Number.isFinite(s.x1) && Number.isFinite(s.y1) && Number.isFinite(s.x2) && Number.isFinite(s.y2) && Number.isFinite(s.cx) && Number.isFinite(s.cy) && Number.isFinite(s.R) && Number.isFinite(s.a0) && Number.isFinite(s.da) && Number.isFinite(s.r) && s.r >= 0;
+      if (s.k === "poly") return Array.isArray(s.rings) && s.rings.length > 0 && s.rings.every(r => Array.isArray(r) && r.length > 0 && r.every(isFinitePt));
+      if (s.k === "group") return Array.isArray(s.shapes) && s.shapes.every(isFiniteShape);
+      return false;
+    }
     // Chords needed to follow an arc of radius R through `sweep` radians within `chord` of it.
     function arcSteps(R, sweep, chord) {
+      if (!Number.isFinite(R) || !Number.isFinite(sweep) || !(R > 0)) return 1;
       const step = 2 * Math.acos(Math.max(-1, 1 - Math.min(chord, R) / R));
       return Math.max(1, Math.ceil(sweep / Math.max(step, 1e-4)));
     }
-    function circlePoly(cx, cy, r, chord) {
-      const n = Math.max(16, arcSteps(r, 2 * Math.PI, chord));
+    function circlePoly(cx, cy, r, chord, maxSteps) {
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || !(r >= 0)) return [];
+      const rawN = Math.max(16, arcSteps(r, 2 * Math.PI, chord));
+      const n = maxSteps ? Math.min(rawN, maxSteps) : rawN;
       const out = [];
       for (let k = 0; k < n; k++) { const a = 2 * Math.PI * k / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
       return out;
@@ -46,6 +59,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // Points along an arc from a to b around c; cw = clockwise. Full circle when a == b in G75 mode.
     function arcPoints(a, b, c, cw, full, chord) {
       const r = Math.hypot(a[0] - c[0], a[1] - c[1]), r2 = Math.hypot(b[0] - c[0], b[1] - c[1]);
+      if (!Number.isFinite(r) || !Number.isFinite(r2)) return {points: [], radius: NaN, radiusMismatch: Infinity, a0: 0, da: 0};
       const a0 = Math.atan2(a[1] - c[1], a[0] - c[0]), a1 = Math.atan2(b[1] - c[1], b[0] - c[0]);
       let sweep = cw ? a0 - a1 : a1 - a0;
       while (sweep < 0) sweep += 2 * Math.PI;
@@ -84,7 +98,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     const CHORD = 0.0005;
     // Repetition (step and repeat, block flashes, drill repeat codes) stops past this many objects, so
     // a damaged count cannot exhaust memory. The largest corpus film holds about 2e4.
-    const MAX_OBJECTS = 5e6, MAX_MOIRE_RINGS = 256, MAX_MOIRE_VERTS = 65536;
+    const MAX_OBJECTS = 5e6, MAX_BLOCK_OBJECTS = 200000, MAX_AB_DEPTH = 32, MAX_MOIRE_RINGS = 256, MAX_MOIRE_VERTS = 65536, MAX_GROUP_CIRCLE_STEPS = 256;
     const IMG_MI_RE = /^MI(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
     const IMG_OF_RE = /^OF(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
     const IMG_SF_RE = /^SF(?:A([+-]?(?:\d+\.?\d*|\.\d+)))?(?:B([+-]?(?:\d+\.?\d*|\.\d+)))?$/;
@@ -133,6 +147,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return on(a, b, c) || on(a, b, d) || on(c, d, a) || on(c, d, b);
     }
     function ringsTouch(r1, r2) {
+      if (r1.length * r2.length > 262144) return true;
       for (let i = 0; i < r1.length; i++) {
         const a = r1[i], b = r1[(i + 1) % r1.length];
         for (let j = 0; j < r2.length; j++) if (segsTouch(a, b, r2[j], r2[(j + 1) % r2.length])) return true;
@@ -161,10 +176,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return true;
     }
     function triangulateCCW(ring) {
+      if (ring.length > 1024) return [];
       const pts = ring.slice(), tris = [];
       const cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
       const inTri = (p, a, b, c) => cr(a, b, p) >= -1e-11 && cr(b, c, p) >= -1e-11 && cr(c, a, p) >= -1e-11;
-      let guard = pts.length * pts.length + 10;
+      let guard = Math.min(pts.length * pts.length + 10, 500000);
       while (pts.length > 3 && guard-- > 0) {
         let cut = false;
         for (let i = 0; i < pts.length; i++) {
@@ -189,24 +205,35 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       return out;
     }
-    function subtractRingFromPiece(piece, cutter, cBox, depth = 0) {
+    function subtractRingFromPiece(piece, cutter, cBox, depth = 0, cCircle = null) {
       if (!(Math.abs(ringArea2(cutter)) > 1e-11) || !boxesOverlap(piece.box, cBox)) return [piece];
       const [outer, ...holes] = piece.rings;
-      if (ringStrictlyInside(outer, cutter)) return [];
-      if (ringStrictlyInside(cutter, outer)) {
-        const kept = [];
-        let crossesHole = false;
-        for (const h of holes) {
-          const hCCW = h.slice().reverse();
-          if (ringStrictlyInside(cutter, hCCW)) return [piece];
-          if (ringStrictlyInside(hCCW, cutter)) continue;
-          if (ringsTouch(cutter, hCCW)) { crossesHole = true; break; }
-          kept.push(h);
+      if (piece.circle && cCircle) {
+        const d = Math.hypot(cCircle.x - piece.circle.x, cCircle.y - piece.circle.y);
+        if (d + piece.circle.r < cCircle.r - 1e-9) return [];
+        if (d >= piece.circle.r + cCircle.r - 1e-9) return [piece];
+        if (d + cCircle.r < piece.circle.r - 1e-9 && !holes.length) {
+          return [{rings: [outer, cutter.slice().reverse()], box: piece.box, circle: piece.circle}];
         }
-        if (!crossesHole) return [{rings: [outer, ...kept, cutter.slice().reverse()], box: piece.box}];
       }
-      if (depth > 8) return [piece];
+      if (outer.length * cutter.length <= 262144) {
+        if (ringStrictlyInside(outer, cutter)) return [];
+        if (ringStrictlyInside(cutter, outer)) {
+          const kept = [];
+          let crossesHole = false;
+          for (const h of holes) {
+            const hCCW = h.slice().reverse();
+            if (ringStrictlyInside(cutter, hCCW)) return [piece];
+            if (ringStrictlyInside(hCCW, cutter)) continue;
+            if (ringsTouch(cutter, hCCW)) { crossesHole = true; break; }
+            kept.push(h);
+          }
+          if (!crossesHole) return [{rings: [outer, ...kept, cutter.slice().reverse()], box: piece.box, ...(piece.circle ? {circle: piece.circle} : {})}];
+        }
+      }
+      if (depth > 8 || cutter.length > 512) return [piece];
       const parts = isConvexCCW(cutter) ? [cutter] : triangulateCCW(cutter);
+      if (!parts.length) return [piece];
       let rings = [outer];
       for (const cvx of parts) {
         const next = [];
@@ -225,28 +252,47 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     // Flatten a macro group by compositing exposure-on and exposure-off primitives into hole-punched
     // polygons carrying s.dark, so %LPC*% flashes never paint phantom dark ink and holes stay transparent.
-    function flattenGroup(s) {
-      let pieces = [];
-      for (const p of s.shapes) {
-        let rings;
+    const localFlatMemo = new WeakMap();
+    function flattenGroupRaw(shapes) {
+      let pieces = [], vertBudget = 0;
+      for (const p of shapes) {
+        let rings, circle = null;
         if (p.k === "circle") {
-          if (!(p.r > 0)) continue;
-          rings = [circlePoly(p.x, p.y, p.r, CHORD)];
+          if (!(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.r) && p.r > 0)) continue;
+          const ring = circlePoly(p.x, p.y, p.r, CHORD, MAX_GROUP_CIRCLE_STEPS);
+          if (ring.length < 3 || !ring.every(isFinitePt)) continue;
+          rings = [ring];
+          circle = {x: p.x, y: p.y, r: p.r};
         } else if (p.k === "poly" && p.rings?.length) {
+          if (!p.rings.every(r => Array.isArray(r) && r.length >= 3 && r.every(isFinitePt))) continue;
           const norm = p.rings.map((r, idx) => (idx === 0 ? ringArea2(r) < 0 : ringArea2(r) > 0) ? r.slice().reverse() : r);
           if (!(Math.abs(ringArea2(norm[0])) > 1e-11)) continue;
           rings = [norm[0], ...norm.slice(1).filter(r => Math.abs(ringArea2(r)) > 1e-11)];
         } else continue;
+        const addVerts = rings.reduce((sum, r) => sum + r.length, 0);
+        if (vertBudget + addVerts > MAX_MOIRE_VERTS) break;
+        vertBudget += addVerts;
         if (p.dark) {
-          pieces.push({rings, box: ringBox(rings[0])});
+          pieces.push({rings, box: ringBox(rings[0]), ...(circle ? {circle} : {})});
         } else if (pieces.length) {
           const cutter = rings[0], cBox = ringBox(cutter), next = [];
-          for (const piece of pieces) next.push(...subtractRingFromPiece(piece, cutter, cBox));
+          for (const piece of pieces) next.push(...subtractRingFromPiece(piece, cutter, cBox, 0, circle));
           pieces = next;
         }
       }
+      return pieces.map(p => ({k: "poly", rings: p.rings, dark: true}));
+    }
+    function flattenGroup(s) {
       const meta = {...(s.apCode ? {apCode: s.apCode} : {}), ...(s.attrs ? {attrs: s.attrs} : {})};
-      return pieces.map(p => ({k: "poly", rings: p.rings, dark: s.dark, ...meta}));
+      if (s._local && Number.isFinite(s._ox) && Number.isFinite(s._oy)) {
+        let base = localFlatMemo.get(s._local);
+        if (!base) { base = flattenGroupRaw(s._local); localFlatMemo.set(s._local, base); }
+        return base.map(p => {
+          const moved = moveShape(p, s._ox, s._oy);
+          return {...moved, dark: s.dark, ...meta};
+        }).filter(isFiniteShape);
+      }
+      return flattenGroupRaw(s.shapes).map(p => ({...p, dark: s.dark, ...meta})).filter(isFiniteShape);
     }
     function flatShape(s) {
       if (s.k === "arc") return arcChords(s);
@@ -365,7 +411,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     function moveShape(s, dx, dy) {
       if (s.k === "circle") return {...s, x: s.x + dx, y: s.y + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       if (s.k === "capsule") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
-      if (s.k === "group") return {...s, shapes: s.shapes.map(p => moveShape(p, dx, dy)), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
+      if (s.k === "group") {
+        const nextOx = s._local ? s._ox + dx : undefined, nextOy = s._local ? s._oy + dy : undefined;
+        const local = s._local && Number.isFinite(nextOx) && Number.isFinite(nextOy) ? {_local: s._local, _ox: nextOx, _oy: nextOy} : {};
+        return {...s, shapes: s.shapes.map(p => moveShape(p, dx, dy)), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined, ...local};
+      }
       if (s.k === "arc") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, cx: s.cx + dx, cy: s.cy + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       return {...s, rings: s.rings.map(r => r.map(p => [p[0] + dx, p[1] + dy])), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
     }
@@ -424,6 +474,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       });
       const ctxStack = [makeCtx(null)];
       const ctx = () => ctxStack[ctxStack.length - 1];
+      let abSkipDepth = 0, totalBlockObjects = 0;
+      const macroLocalCache = new WeakMap();
 
       const apAttrs = Object.create(null);
       const objAttrs = Object.create(null);
@@ -514,7 +566,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
               break;
             }
             const maxRingSteps = Math.floor(MAX_MOIRE_VERTS / 4);
-            const rawSteps = Math.max(24, arcSteps(ro * unitScale, 2 * Math.PI, chord));
+            const scaledRo = ro * unitScale;
+            if (!Number.isFinite(scaledRo) || !Number.isFinite(ro * unitScale * ls)) throw Error("moire coordinate overflow");
+            const rawSteps = Math.max(24, arcSteps(scaledRo, 2 * Math.PI, chord));
             const steps = Math.min(rawSteps, maxRingSteps);
             if (rawSteps > maxRingSteps)
               report(ap.code + ":6s", "aperture D" + ap.code + " (" + ap.name + "): moire ring steps " + rawSteps + " clamped to " + maxRingSteps);
@@ -539,6 +593,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           if (v.length < 5 || !(v[2] > 0 && v[3] >= 0 && v[4] >= 0 && v[2] > v[3]))
             throw Error("invalid thermal parameters");
           const [cx, cy, od, id, gap, r = 0] = v, ro = od / 2, ri = id / 2, g = gap / 2, out = [];
+          if (!Number.isFinite(ro * unitScale * ls) || !Number.isFinite(ri * unitScale * ls)) throw Error("thermal coordinate overflow");
           if (g * Math.SQRT2 >= ro) return out;
           // Each quadrant is the annulus outside the gap's cross. When the gap's corner lies outside
           // the inner circle (g√2 ≥ ri) the inner edge is that corner, not an arc.
@@ -563,6 +618,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const hasXf = lm !== "N" || lr !== 0 || ls !== 1;
         const Tloc = q => hasXf ? transformPt(q, x, y, lm, lr, ls) : [x + q[0], y + q[1]];
         const pushShape = sh => {
+          if (!isFiniteShape(sh)) {
+            report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+            return;
+          }
           sh.apCode = a.code;
           if (attrs) sh.attrs = attrs;
           out.push(sh);
@@ -573,60 +632,102 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         // that reaches the aperture's inscribed radius is invalid, warned once and not drawn.
         const holed = (outer, h, inscribed) => {
           if (!(h > 0)) return false;
+          if (!Number.isFinite(h) || !Number.isFinite(inscribed) || !Number.isFinite(h / 2 * ls)) {
+            report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+            return true;
+          }
           if (h / 2 >= inscribed) {
             report(a.code, "aperture D" + a.code + ": hole does not fit inside the aperture; its flashes are not drawn");
             return true;
           }
           const ring = outer(), hole = circlePoly(x, y, h / 2 * ls, chord);
+          if (!ring.length || !hole.length) {
+            report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+            return true;
+          }
           if (ringArea2(ring) < 0) ring.reverse();
           pushShape({k: "poly", rings: [ring, hole.reverse()], dark: isDark});
           return true;
         };
         if (a.type === "C") {
-          if (!holed(() => circlePoly(x, y, p[0] / 2 * ls, chord), p[1], p[0] / 2)) pushShape({k: "circle", x, y, r: p[0] / 2 * ls, dark: isDark});
+          const rad = p[0] / 2 * ls;
+          if (!Number.isFinite(rad)) report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+          else if (!holed(() => circlePoly(x, y, rad, chord), p[1], p[0] / 2)) pushShape({k: "circle", x, y, r: rad, dark: isDark});
         } else if (a.type === "R") {
           const w = p[0] / 2, h = p[1] / 2, ring = () => [Tloc([-w, -h]), Tloc([w, -h]), Tloc([w, h]), Tloc([-w, h])];
-          if (!holed(ring, p[2], Math.min(w, h))) pushShape({k: "poly", rings: [ring()], dark: isDark});
+          if (!Number.isFinite(w) || !Number.isFinite(h)) report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+          else if (!holed(ring, p[2], Math.min(w, h))) pushShape({k: "poly", rings: [ring()], dark: isDark});
         } else if (a.type === "O") {
-          const w = p[0], h = p[1], r = Math.min(w, h) / 2;
-          const a1 = w >= h ? Tloc([-(w / 2 - r), 0]) : Tloc([0, -(h / 2 - r)]);
-          const a2 = w >= h ? Tloc([w / 2 - r, 0]) : Tloc([0, h / 2 - r]);
-          const ring = () => hull([...circlePoly(a1[0], a1[1], r * ls, chord), ...circlePoly(a2[0], a2[1], r * ls, chord)]);
-          if (!holed(ring, p[2], r)) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
+          const w = p[0], h = p[1], r = Math.min(w, h) / 2, sr = r * ls;
+          if (!Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(sr)) {
+            report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+          } else {
+            const a1 = w >= h ? Tloc([-(w / 2 - r), 0]) : Tloc([0, -(h / 2 - r)]);
+            const a2 = w >= h ? Tloc([w / 2 - r, 0]) : Tloc([0, h / 2 - r]);
+            const ring = () => hull([...circlePoly(a1[0], a1[1], sr, chord), ...circlePoly(a2[0], a2[1], sr, chord)]);
+            if (!holed(ring, p[2], r)) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: sr, dark: isDark});
+          }
         } else if (a.type === "P") {
           const R = p[0] / 2, n = polygonVertices(a.params[1]), r0 = a.params[2] || 0, ring = [];
-          for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
-          if (!holed(() => ring, (a.params[3] || 0) * unitScale, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
+          if (!Number.isFinite(R)) report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+          else {
+            for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
+            if (!holed(() => ring, (a.params[3] || 0) * unitScale, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
+          }
         } else if (a.type === "M") {
           // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
           // such primitive the flash is one group whose primitives keep their exposure as `dark`.
-          const vars = [0, ...a.params], parts = [];
-          const T = (q, r) => {
-            const t = rot(q, r);
-            return Tloc([t[0] * unitScale, t[1] * unitScale]);
-          };
-          for (const prim of a.macro || []) {
-            // A malformed primitive is left out of the flash; the rest of the file still reads.
-            try {
-              if (prim.assign) { vars[prim.assign] = evalExpr(prim.expr, vars); continue; }
-              const v = prim.args.map(e => evalExpr(e, vars)), code = prim.code;
-              if (code === 0) continue;
-              // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
-              const exp = code === 6 || code === 7 || v[0] !== 0;
-              const make = PRIMITIVES[code];
-              if (make) parts.push(...make(v, T, exp, ls, unitScale, a));
-              else warnings.push("macro primitive " + code + " is not supported");
-            } catch (e) {
-              if (prim.assign) vars[prim.assign] = NaN;
-              report(a.code + ":" + (prim.code ?? "$" + prim.assign), "aperture D" + a.code + " (" + a.name + "): " +
-                (e instanceof RangeError ? "macro expression is too deeply nested" : e.message) + "; that primitive is not drawn");
+          const xfKey = lm + " " + lr + " " + ls + " " + unitScale;
+          let byXf = macroLocalCache.get(a);
+          if (!byXf) macroLocalCache.set(a, byXf = new Map());
+          let localParts = byXf.get(xfKey);
+          if (!localParts) {
+            const vars = [0, ...a.params];
+            localParts = [];
+            const T0 = (q, r) => {
+              const t = rot(q, r);
+              const u = [t[0] * unitScale, t[1] * unitScale];
+              return hasXf ? transformPt(u, 0, 0, lm, lr, ls) : u;
+            };
+            for (const prim of a.macro || []) {
+              // A malformed primitive is left out of the flash; the rest of the file still reads.
+              try {
+                if (prim.assign) { vars[prim.assign] = evalExpr(prim.expr, vars); continue; }
+                const v = prim.args.map(e => evalExpr(e, vars)), code = prim.code;
+                if (code === 0) continue;
+                // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
+                const exp = code === 6 || code === 7 || v[0] !== 0;
+                const make = PRIMITIVES[code];
+                if (make) {
+                  for (const sh of make(v, T0, exp, ls, unitScale, a)) {
+                    if (isFiniteShape(sh)) localParts.push(sh);
+                    else report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+                  }
+                } else warnings.push("macro primitive " + code + " is not supported");
+              } catch (e) {
+                if (prim.assign) vars[prim.assign] = NaN;
+                report(a.code + ":" + (prim.code ?? "$" + prim.assign), "aperture D" + a.code + " (" + a.name + "): " +
+                  (e instanceof RangeError ? "macro expression is too deeply nested" : e.message) + "; that primitive is not drawn");
+              }
             }
+            byXf.set(xfKey, localParts);
           }
+          const parts = [];
+          for (const lp of localParts) {
+            const moved = moveShape(lp, x, y);
+            if (isFiniteShape(moved)) parts.push(moved);
+            else report("overflow:ap:" + a.code, "aperture D" + a.code + " coordinate overflow; object dropped");
+          }
+          if (!parts.length) return out;
           if (parts.every(sh => sh.dark)) for (const sh of parts) { sh.dark = isDark; pushShape(sh); }
-          else pushShape({k: "group", shapes: parts, dark: isDark});
+          else pushShape({k: "group", shapes: parts, dark: isDark, _local: localParts, _ox: x, _oy: y});
         } else if (a.type === "B") {
           for (const s of a.block.shapes) {
             const sh = transformShape(s, x, y, lm, lr, ls, isDark ? s.dark : !s.dark, mergeAttrs(s.attrs, attrs));
+            if (!isFiniteShape(sh)) {
+              report("overflow:ab:" + a.code, "block aperture D" + a.code + " coordinate overflow; object dropped");
+              continue;
+            }
             if (!sh.apCode) sh.apCode = a.code;
             out.push(sh);
           }
@@ -647,43 +748,60 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const p = a.params.map(v => v * apertureUnit(a));
         const hasXf = c.lm !== "N" || c.lr !== 0 || c.ls !== 1;
         const T = q => hasXf ? transformPt(q, 0, 0, c.lm, c.lr, c.ls) : q;
-        if (a.type === "C") return {r: p[0] / 2 * c.ls};
-        if (a.type === "R") { const w = p[0] / 2, h = p[1] / 2; return {poly: [[-w, -h], [w, -h], [w, h], [-w, h]].map(T)}; }
+        if (a.type === "C") { const r = p[0] / 2 * c.ls; return Number.isFinite(r) ? {r} : null; }
+        if (a.type === "R") {
+          const w = p[0] / 2, h = p[1] / 2, poly = [[-w, -h], [w, -h], [w, h], [-w, h]].map(T);
+          return poly.every(isFinitePt) ? {poly} : null;
+        }
         if (a.type === "O") {
           const r = Math.min(p[0], p[1]) / 2;
+          if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(r)) return null;
           const pts = [...circlePoly(-(p[0] / 2 - r), 0, r, chord), ...circlePoly(p[0] / 2 - r, 0, r, chord)].map(q => p[0] >= p[1] ? q : [q[1], q[0]]).map(T);
-          return {poly: hull(pts)};
+          return pts.length && pts.every(isFinitePt) ? {poly: hull(pts)} : null;
         }
         warnings.push("drawing with a non-circular, non-rectangular aperture: swept as its bounding circle");
-        return {r: Math.max(p[0] || 0, p[1] || 0) / 2 * c.ls};
+        const r = Math.max(p[0] || 0, p[1] || 0) / 2 * c.ls;
+        return Number.isFinite(r) ? {r} : null;
       }
       const sweepWidth = (a, c) => (a.type === "C" ? a.params[0] : Math.min(a.params[0] || 0, a.params[1] ?? a.params[0] ?? 0)) * apertureUnit(a) * (c?.ls ?? 1);
       function segment(a, b, c) {
-        if (!c.ap) { warnings.push("draw without an aperture"); return; }
+        if (!c.ap) { warnings.push("draw without an aperture"); return false; }
         const s = sweepOf(c.ap, c);
+        if (!s) { report("overflow:draw", "draw coordinate overflow; object dropped"); return false; }
         const base = s.r != null
           ? {k: "capsule", x1: a[0], y1: a[1], x2: b[0], y2: b[1], r: s.r, dark: c.dark, apCode: c.ap.code}
           : {k: "poly", rings: [hull([...s.poly.map(q => [a[0] + q[0], a[1] + q[1]]), ...s.poly.map(q => [b[0] + q[0], b[1] + q[1]])])], dark: c.dark, apCode: c.ap.code};
+        if (!isFiniteShape(base)) { report("overflow:draw", "draw coordinate overflow; object dropped"); return false; }
         if (st.objAttrs) base.attrs = st.objAttrs;
         c.shapes.push(base);
+        return true;
       }
       function arcTo(to, ij, c) {
         const cw = c.interp === "G02";
         let center;
-        if (c.quadrant === "G75") center = [c.cur[0] + ij[0], c.cur[1] + ij[1]];
-        else {
+        if (c.quadrant === "G75") {
+          center = [c.cur[0] + ij[0], c.cur[1] + ij[1]];
+          if (!isFinitePt(center)) { report("overflow:arc", "arc coordinate overflow; object dropped"); return null; }
+        } else {
           let best = null;
           for (const sx of [1, -1]) for (const sy of [1, -1]) {
             const cc = [c.cur[0] + sx * Math.abs(ij[0]), c.cur[1] + sy * Math.abs(ij[1])];
+            if (!isFinitePt(cc)) continue;
             const r1 = Math.hypot(c.cur[0] - cc[0], c.cur[1] - cc[1]), r2 = Math.hypot(to[0] - cc[0], to[1] - cc[1]);
+            if (!Number.isFinite(r1) || !Number.isFinite(r2)) continue;
             const a0 = Math.atan2(c.cur[1] - cc[1], c.cur[0] - cc[0]), a1 = Math.atan2(to[1] - cc[1], to[0] - cc[0]);
             let sw = cw ? a0 - a1 : a1 - a0; while (sw < 0) sw += 2 * Math.PI;
             const e = Math.abs(r1 - r2) + (sw > Math.PI / 2 + 1e-6 ? 1e3 : 0);
             if (!best || e < best.e) best = {e, cc};
           }
+          if (!best) { report("overflow:arc", "arc coordinate overflow; object dropped"); return null; }
           center = best.cc;
         }
         const arc = arcPoints(c.cur, to, center, cw, c.quadrant === "G75", chord);
+        if (!Number.isFinite(arc.radius) || !arc.points.length || !arc.points.every(isFinitePt)) {
+          report("overflow:arc", "arc coordinate overflow; object dropped");
+          return null;
+        }
         if (options.verifyArcs) {
           const tick = Math.hypot(10 ** -st.fmt.x[1], 10 ** -st.fmt.y[1]) * st.toMM;
           if (!arc.radius || !arc.points.length || arc.radiusMismatch > 2 * tick + 1e-9)
@@ -704,19 +822,48 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           warnings.push("step and repeat " + sr.x + "x" + sr.y + " is too large to expand; drawn once");
           return;
         }
+        let addedRegions = 0, addedDraws = 0, addedFlashCmds = 0;
         for (let xi = 0; xi < sr.x; xi++) for (let yi = 0; yi < sr.y; yi++) {
           if (!xi && !yi) continue;
-          const dx = xi * sr.i, dy = yi * sr.j, moved = new Map();
-          for (const s of block) { const m = moveShape(s, dx, dy); moved.set(s, m); c.shapes.push(m); }
+          const dx = xi * sr.i, dy = yi * sr.j;
+          if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+            report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped");
+            continue;
+          }
+          const moved = new Map();
+          for (const s of block) {
+            const m = moveShape(s, dx, dy);
+            if (isFiniteShape(m)) { moved.set(s, m); c.shapes.push(m); }
+            else report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped");
+          }
           // A flash's shapes are the film's own shapes (block children excepted): its copies are too.
-          for (const f of fl) c.flashes.push({...f, x: f.x + dx, y: f.y + dy, shapes: f.shapes.map(s => moved.get(s) ?? moveShape(s, dx, dy))});
-          for (const d of dr) c.draws.push({...d, points: d.points.map(p => [p[0] + dx, p[1] + dy])});
-          for (const r of rg) c.regions.push({...r, ring: r.ring.map(p => [p[0] + dx, p[1] + dy])});
+          for (const f of fl) {
+            const fx = f.x + dx, fy = f.y + dy;
+            if (!Number.isFinite(fx) || !Number.isFinite(fy)) { report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped"); continue; }
+            const fShapes = [];
+            let ok = true;
+            for (const s of f.shapes) {
+              const m = moved.get(s) ?? moveShape(s, dx, dy);
+              if (isFiniteShape(m)) fShapes.push(m); else { ok = false; break; }
+            }
+            if (!ok) { report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped"); continue; }
+            c.flashes.push({...f, x: fx, y: fy, shapes: fShapes});
+            if (!f.fromBlock) addedFlashCmds++;
+          }
+          for (const d of dr) {
+            const pts = d.points.map(p => [p[0] + dx, p[1] + dy]);
+            if (pts.every(isFinitePt)) { c.draws.push({...d, points: pts}); addedDraws++; }
+            else report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped");
+          }
+          for (const r of rg) {
+            const ring = r.ring.map(p => [p[0] + dx, p[1] + dy]);
+            if (ring.every(isFinitePt)) { c.regions.push({...r, ring}); addedRegions++; }
+            else report("overflow:sr", "step and repeat coordinate overflow; overflowing copies dropped");
+          }
         }
-        const flashCmds = fl.filter(f => !f.fromBlock).length;
-        c.regionCount += (sr.x * sr.y - 1) * rg.length;
-        c.drawCount += (sr.x * sr.y - 1) * dr.length;
-        c.flashCount += (sr.x * sr.y - 1) * flashCmds;
+        c.regionCount += addedRegions;
+        c.drawCount += addedDraws;
+        c.flashCount += addedFlashCmds;
       }
       function flushAllSR(c) {
         while (c.srStack.length) endSR(c);
@@ -773,6 +920,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }],
         [h => h.startsWith("AB"), (head, c) => {
           if (head === "AB") {
+            if (abSkipDepth > 0) { abSkipDepth--; return; }
             if (ctxStack.length > 1) {
               flushAllSR(c);
               if (c.region) warnings.push("aperture block ended inside a region");
@@ -784,6 +932,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           }
           const m = /^ABD(\d+)$/.exec(head);
           if (!m) { warnings.push("bad AB " + head); return; }
+          if (abSkipDepth > 0 || ctxStack.length >= MAX_AB_DEPTH) {
+            abSkipDepth++;
+            report("ab:depth", "aperture block nesting exceeded " + MAX_AB_DEPTH + " levels; inner blocks skipped");
+            return;
+          }
           ctxStack.push(makeCtx(+m[1]));
         }],
         [h => h.startsWith("LP"), (head, c) => { c.dark = head[2] !== "C"; }],
@@ -795,14 +948,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           const m = /^SRX(\d+)Y(\d+)(?:I([+-]?(?:\d+\.?\d*|\.\d+)))?(?:J([+-]?(?:\d+\.?\d*|\.\d+)))?$/.exec(head);
           if (!m) { warnings.push("bad SR " + head); return; }
           const rx = +m[1], ry = +m[2], si = m[3] != null ? +m[3] : 0, sj = m[4] != null ? +m[4] : 0;
-          if (!(rx >= 1 && ry >= 1 && Number.isFinite(si) && Number.isFinite(sj) && (rx === 1 || m[3] != null) && (ry === 1 || m[4] != null))) {
+          const stepI = si * (st.toMM || 1), stepJ = sj * (st.toMM || 1);
+          if (!(rx >= 1 && ry >= 1 && Number.isFinite(stepI) && Number.isFinite(stepJ) && (rx === 1 || m[3] != null) && (ry === 1 || m[4] != null))) {
             warnings.push("bad SR repeat " + head);
             return;
           }
           // Per Gerber 2024.05 4.10.2, %SR blocks never nest: a new %SR closes the previous one first.
           endSR(c);
           if (rx === 1 && ry === 1) return;
-          c.srStack.push({x: rx, y: ry, i: si * (st.toMM || 1), j: sj * (st.toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
+          c.srStack.push({x: rx, y: ry, i: stepI, j: stepJ, start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
         }],
         [h => h.startsWith("TF"), head => { const [k, ...v] = head.slice(2).split(","); attributes.file[k] = v.join(","); }],
         [h => h.startsWith("TA"), head => {
@@ -837,6 +991,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       function extended(cmds, c) {
         for (let ci = 0; ci < cmds.length; ci++) {
           const head = cmds[ci];
+          if (abSkipDepth > 0 && !head.startsWith("AB")) continue;
           if (EXTENDED.find(([test]) => test(head))[1](head, c, cmds.slice(ci + 1))) break;
         }
       }
@@ -849,12 +1004,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           closeRegion(c);
           if (c.contours.length) {
             for (const ring of c.contours) {
+              if (!ring.every(isFinitePt)) { report("overflow:region", "region coordinate overflow; object dropped"); continue; }
               const sh = {k: "poly", rings: [ring], dark: c.dark};
               if (st.objAttrs) sh.attrs = st.objAttrs;
               c.shapes.push(sh);
               c.regions.push({ring, dark: c.dark, ...(st.objAttrs ? {attrs: st.objAttrs} : {})});
+              c.regionCount++;
             }
-            c.regionCount += c.contours.length;
           }
           c.region = false; c.contours = [];
         } else if (code === 70) setUnits("in");
@@ -869,41 +1025,77 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (c.region) {
           if (!c.contour) c.contour = [c.cur.slice()];
           if (c.interp === "G01") c.contour.push(to.slice());
-          else { c.arcRegionCount++; c.contour.push(...arcTo(to, ij, c).points); }
+          else {
+            const arc = arcTo(to, ij, c);
+            if (!arc) return;
+            c.arcRegionCount++;
+            c.contour.push(...arc.points);
+          }
           return;
         }
         if (c.apInvalid) return;
-        c.drawCount++;
         const attrs = st.objAttrs;
         if (c.interp === "G01") {
-          segment(c.cur, to, c);
-          c.draws.push({points: [c.cur.slice(), to.slice()], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, ...(attrs ? {attrs} : {})});
+          if (!segment(c.cur, to, c)) return;
+          c.drawCount++;
+          const w = c.ap ? sweepWidth(c.ap, c) : 0;
+          if (Number.isFinite(w)) c.draws.push({points: [c.cur.slice(), to.slice()], ap: c.ap, width: w, dark: c.dark, ...(attrs ? {attrs} : {})});
           return;
         }
-        c.arcDrawCount++;
-        const arc = arcTo(to, ij, c), pts = arc.points;
+        const arc = arcTo(to, ij, c);
+        if (!arc) return;
+        const pts = arc.points;
         const s = c.ap && sweepOf(c.ap, c);
+        if (!s) { report("overflow:draw", "draw coordinate overflow; object dropped"); return; }
+        c.drawCount++;
+        c.arcDrawCount++;
         // A round pen on a true circle stays one arc shape; anything else is swept chord by chord.
-        if (s?.r != null && arc.radiusMismatch <= chord) {
+        if (s.r != null && arc.radiusMismatch <= chord) {
           const sh = {k: "arc", x1: c.cur[0], y1: c.cur[1], x2: to[0], y2: to[1], cx: arc.centre[0], cy: arc.centre[1], R: arc.radius, a0: arc.a0, da: arc.da, r: s.r, dark: c.dark, apCode: c.ap.code};
-          if (attrs) sh.attrs = attrs;
-          c.shapes.push(sh);
+          if (isFiniteShape(sh)) {
+            if (attrs) sh.attrs = attrs;
+            c.shapes.push(sh);
+          } else report("overflow:arc", "arc coordinate overflow; object dropped");
         } else {
           let p0 = c.cur;
           for (const q of pts) { segment(p0, q, c); p0 = q; }
         }
-        c.draws.push({points: [c.cur.slice(), ...pts], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, arc: true, ...(attrs ? {attrs} : {})});
+        const w = c.ap ? sweepWidth(c.ap, c) : 0;
+        if (Number.isFinite(w)) c.draws.push({points: [c.cur.slice(), ...pts], ap: c.ap, width: w, dark: c.dark, arc: true, ...(attrs ? {attrs} : {})});
       }
       // D03: flash the current aperture; a block aperture also records its flashes, draws and regions.
       function flash(to, c) {
         if (c.apInvalid) return;
         if (!c.ap) { warnings.push("flash without an aperture"); return; }
-        if (c.ap.type === "B" && c.shapes.length + c.ap.block.shapes.length > MAX_OBJECTS) {
-          report("B" + c.ap.code, "block aperture D" + c.ap.code + " flashed too often to expand; later flashes are not drawn");
-          return;
+        if (c.ap.type === "B") {
+          const b = c.ap.block;
+          const add = 1 + b.shapes.length + b.flashes.length + b.draws.length + b.regions.length;
+          const curWork = c.shapes.length + c.flashes.length + c.draws.length + c.regions.length;
+          if (curWork + add > MAX_BLOCK_OBJECTS || totalBlockObjects + add > MAX_BLOCK_OBJECTS) {
+            report("B" + c.ap.code, "block aperture D" + c.ap.code + " flashed too often to expand; later flashes are not drawn");
+            return;
+          }
+          totalBlockObjects += add;
         }
         const attrs = st.objAttrs;
-        const s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
+        const shapeMap = c.ap.type === "B" ? new Map() : null;
+        let s;
+        if (c.ap.type === "B") {
+          s = [];
+          for (const bs of c.ap.block.shapes) {
+            const sh = transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, mergeAttrs(bs.attrs, attrs));
+            if (!isFiniteShape(sh)) {
+              report("overflow:ab:" + c.ap.code, "block aperture D" + c.ap.code + " coordinate overflow; object dropped");
+              continue;
+            }
+            if (!sh.apCode) sh.apCode = c.ap.code;
+            shapeMap.set(bs, sh);
+            s.push(sh);
+          }
+        } else {
+          s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
+          if (!s.length && warned.has("overflow:ap:" + c.ap.code)) return;
+        }
         if (c.shapes.length + s.length > MAX_OBJECTS) {
           report("O" + c.ap.code, "aperture D" + c.ap.code + " exceeded maximum object count; later flashes are not drawn");
           return;
@@ -915,21 +1107,36 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const b = c.ap.block;
         for (const bf of b.flashes) {
           const p = transformPt([bf.x, bf.y], to[0], to[1], c.lm, c.lr, c.ls);
+          if (!isFinitePt(p)) { report("overflow:ab:" + c.ap.code, "block aperture D" + c.ap.code + " coordinate overflow; object dropped"); continue; }
           const fAttrs = mergeAttrs(bf.attrs, attrs);
-          const fShapes = bf.shapes.map(bs => transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, fAttrs));
+          const fShapes = [];
+          let ok = true;
+          for (const bs of bf.shapes) {
+            const mapped = shapeMap.get(bs);
+            if (mapped) { fShapes.push(mapped); continue; }
+            const ts = transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, fAttrs);
+            if (isFiniteShape(ts)) fShapes.push(ts); else { ok = false; break; }
+          }
+          if (!ok) { report("overflow:ab:" + c.ap.code, "block aperture D" + c.ap.code + " coordinate overflow; object dropped"); continue; }
           c.flashes.push({x: p[0], y: p[1], ap: bf.ap, shapes: fShapes, dark: c.dark ? bf.dark : !bf.dark, fn: bf.fn, fromBlock: true, ...(fAttrs ? {attrs: fAttrs} : {})});
         }
         for (const bd of b.draws) {
           const dAttrs = mergeAttrs(bd.attrs, attrs);
-          c.draws.push({...bd, points: bd.points.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), width: bd.width * c.ls, dark: c.dark ? bd.dark : !bd.dark, ...(dAttrs ? {attrs: dAttrs} : {})});
+          const pts = bd.points.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls));
+          const w = bd.width * c.ls;
+          if (!pts.every(isFinitePt) || !Number.isFinite(w)) { report("overflow:ab:" + c.ap.code, "block aperture D" + c.ap.code + " coordinate overflow; object dropped"); continue; }
+          c.draws.push({...bd, points: pts, width: w, dark: c.dark ? bd.dark : !bd.dark, ...(dAttrs ? {attrs: dAttrs} : {})});
         }
         for (const br of b.regions) {
           const rAttrs = mergeAttrs(br.attrs, attrs);
-          c.regions.push({ring: br.ring.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), dark: c.dark ? br.dark : !br.dark, ...(rAttrs ? {attrs: rAttrs} : {})});
+          const ring = br.ring.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls));
+          if (!ring.every(isFinitePt)) { report("overflow:ab:" + c.ap.code, "block aperture D" + c.ap.code + " coordinate overflow; object dropped"); continue; }
+          c.regions.push({ring, dark: c.dark ? br.dark : !br.dark, ...(rAttrs ? {attrs: rAttrs} : {})});
         }
       }
       // One word command; true at M02 (end of file).
       function word(w, c) {
+        if (abSkipDepth > 0) return false;
         if (w === "M02" || w === "M00" || w === "M01") return w === "M02";
         let g;
         while ((g = /^G(\d+)/.exec(w))) { gCode(+g[1], c); w = w.slice(g[0].length); }
@@ -951,6 +1158,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           return;
         }
         const to = c.incremental ? [c.cur[0] + (dx ?? 0), c.cur[1] + (dy ?? 0)] : [dx ?? c.cur[0], dy ?? c.cur[1]];
+        if (!isFinitePt(to)) {
+          report("overflow:coord", "coordinate overflow; object dropped");
+          return;
+        }
         const ij = [ix, iy];
         if (m[5]) c.lastD = +m[5];
         const d = m[5] ? +m[5] : (m[1] != null || m[2] != null ? c.lastD : 0);
@@ -994,10 +1205,27 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // writes it, and says so whenever that choice changes a coordinate (a short, non-zero coordinate
     // without a decimal point). Nothing outside the corpus settles the default: from memory, and not
     // checked, gerbv guesses the mode from the digit counts when the header is silent.
+    function parseExcellonComment(t, st) {
+      const ff = /FILE_FORMAT=(\d):(\d)/.exec(t); if (ff) st.fmt = [+ff[1], +ff[2]];
+      const kf = /FORMAT=\{(\d):(\d)\/[^/}]*\/[^/}]*\/\s*(suppress leading zeros|suppress trailing zeros|keep zeros)/i.exec(t);
+      if (kf) { st.fmt = [+kf[1], +kf[2]]; st.zeros ||= /leading/i.test(kf[3]) ? "TZ" : /trailing/i.test(kf[3]) ? "LZ" : "KEEP"; }
+      const ty = /TYPE=(PLATED|NON_PLATED)/.exec(t); if (ty) st.plated = ty[1] === "PLATED";
+      const x2ff = /#@!\s*TF\.FileFunction,(.+)$/.exec(t);
+      if (x2ff) {
+        const val = x2ff[1].trim();
+        st.fileAttrs[".FileFunction"] = val;
+        if (/^(Plated|NonPlated)(?:,|$)/.test(val)) st.plated = val.startsWith("Plated");
+      } else {
+        const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(t); if (x2) st.plated = x2[1] === "Plated";
+      }
+    }
+
     function parseExcellon(text) {
-      const warnings = [], tools = {}, hits = [], slots = [], missingTools = new Set();
-      let units = null, zeros = null, fmt = null, header = false, tool = null, cur = [0, 0], plated = null, route = false, routeStart = null, incremental = false;
-      let motion = 1, radius = null, ended = false, zerosAssumed = false;
+      const warnings = [], tools = {}, hits = [], slots = [], missingTools = new Set(), warned = new Set();
+      const st = {fmt: null, zeros: null, plated: null, fileAttrs: {}};
+      const report = (k, msg) => { if (!warned.has(k)) { warned.add(k); warnings.push(msg); } };
+      let units = null, header = false, tool = null, cur = [0, 0], route = false, routeStart = null, incremental = false;
+      let motion = 1, radius = null, ended = false, zerosAssumed = false, repeatSteps = 0;
       const scale = () => units === "in" ? MM_PER_IN : 1;
       function selectedTool() {
         const cutter = tools[tool];
@@ -1010,12 +1238,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       function num(s) {
         if (s == null) return null;
         if (s.includes(".")) return +s * scale();
-        const f = fmt || (units === "in" ? [2, 4] : [3, 3]), neg = s.startsWith("-"), dg = s.replace(/^[+-]/, "");
-        if (!zeros && dg.length < f[0] + f[1] && +dg) zerosAssumed = true;
-        const v = zeros === "LZ" ? +dg.padEnd(f[0] + f[1], "0") / 10 ** f[1] : +dg / 10 ** f[1];
+        const f = st.fmt || (units === "in" ? [2, 4] : [3, 3]), neg = s.startsWith("-"), dg = s.replace(/^[+-]/, "");
+        if (!st.zeros && dg.length < f[0] + f[1] && +dg) zerosAssumed = true;
+        const v = st.zeros === "LZ" ? +dg.padEnd(f[0] + f[1], "0") / 10 ** f[1] : +dg / 10 ** f[1];
         return (neg ? -v : v) * scale();
       }
-      // The point a set of X/Y words names from `from`; null when a coordinate is not a number.
       function target(w, from) {
         const x = w.X != null ? num(w.X) : null, y = w.Y != null ? num(w.Y) : null;
         const p = incremental ? [from[0] + (x ?? 0), from[1] + (y ?? 0)] : [x ?? from[0], y ?? from[1]];
@@ -1023,10 +1250,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       function slot(a, b, arc) {
         const cutter = selectedTool();
-        if (cutter) slots.push({a, b, d: cutter.d, tool, plated: cutter.plated ?? plated, ...(arc ? {arc} : {})});
+        if (cutter) slots.push({a, b, d: cutter.d, tool, plated: cutter.plated ?? st.plated, ...(arc ? {arc} : {})});
       }
-      // The arc from a to b: centre from I/J (offset from a) or, for the A radius, on the side that
-      // keeps the sweep within a half turn.
       function routedArc(a, b, w, cw) {
         let c;
         if (w.I != null || w.J != null) c = [a[0] + (num(w.I) ?? 0), a[1] + (num(w.J) ?? 0)];
@@ -1040,59 +1265,46 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         if (!c.every(Number.isFinite)) { warnings.push("invalid routed arc"); return null; }
         const {radius: R, a0, da} = arcPoints(a, b, c, cw, true, CHORD);
+        if (!Number.isFinite(R) || !Number.isFinite(a0) || !Number.isFinite(da)) { warnings.push("invalid routed arc"); return null; }
         return {cx: c[0], cy: c[1], R, a0, da};
       }
       const WORDS = /^(?:[A-Z][+-]?[\d.]*)+$/;
       for (const raw of text.split(/\r?\n/)) {
         const t = raw.trim();
         if (!t) continue;
-        if (t.startsWith(";")) {
-          const ff = /FILE_FORMAT=(\d):(\d)/.exec(t); if (ff) fmt = [+ff[1], +ff[2]];
-          const kf = /FORMAT=\{(\d):(\d)\/[^/}]*\/[^/}]*\/\s*(suppress leading zeros|suppress trailing zeros|keep zeros)/i.exec(t);
-          if (kf) { fmt = [+kf[1], +kf[2]]; zeros ||= /leading/i.test(kf[3]) ? "TZ" : /trailing/i.test(kf[3]) ? "LZ" : "KEEP"; }
-          const ty = /TYPE=(PLATED|NON_PLATED)/.exec(t); if (ty) plated = ty[1] === "PLATED";
-          const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(t); if (x2) plated = x2[1] === "Plated";
-          continue;
-        }
+        if (t.startsWith(";")) { parseExcellonComment(t, st); continue; }
         const l = t.replace(/\s*;.*$/, "");
         if (l === "%") { header = false; continue; }
         const u = /^(INCH|METRIC)(?:,(LZ|TZ))?(?:,(0*)\.(0*))?/.exec(l);
-        if (u) { units = u[1] === "INCH" ? "in" : "mm"; if (u[2]) zeros = u[2]; if (u[3] != null && u[4] != null && (u[3].length || u[4].length)) fmt = [u[3].length, u[4].length]; continue; }
+        if (u) { units = u[1] === "INCH" ? "in" : "mm"; if (u[2]) st.zeros = u[2]; if (u[3] != null && u[4] != null && (u[3].length || u[4].length)) st.fmt = [u[3].length, u[4].length]; continue; }
         if (l === "ICI,ON") { incremental = true; continue; }
         if (l === "ICI,OFF") { incremental = false; continue; }
         if (/^(FMAT,\d|VER,\d|DETECT,ON|ATC,ON)$/.test(l)) continue;
         if (!WORDS.test(l)) { warnings.push("unparsed drill line " + l.slice(0, 24)); continue; }
-        // G and M codes act in line order; X/Y words before a G85 are the slot start, after it the end.
         let w = {}, start = null, known = true;
         const codes = [];
         for (const [, c, v] of l.matchAll(/([A-Z])([+-]?[\d.]*)/g)) {
           if (c === "G" && +v === 85) { start = w; w = {}; }
           else if (c === "G" || c === "M") codes.push(c + String(+v).padStart(2, "0"));
-          else if ("XYIJARCFST".includes(c) || (w.T != null && "BHZ".includes(c))) w[c] = v; // tool line T#C#F#S#B#H#Z#
+          else if ("XYIJARCFST".includes(c) || (w.T != null && "BHZ".includes(c))) w[c] = v;
           else known = false;
         }
         for (const code of codes) {
-          if (code === "M48") header = true;
-          else if (code === "M95") header = false;
-          else if (code === "M72") units = "in";
-          else if (code === "M71") units = "mm";
-          else if (code === "G90") incremental = false;
-          else if (code === "G91") incremental = true;
-          else if (code === "G00") { route = true; motion = 1; }
-          else if (code === "G01") { route = false; motion = 1; }
+          if (code === "M48") header = true; else if (code === "M95") header = false;
+          else if (code === "M72") units = "in"; else if (code === "M71") units = "mm";
+          else if (code === "G90") incremental = false; else if (code === "G91") incremental = true;
+          else if (code === "G00") { route = true; motion = 1; } else if (code === "G01") { route = false; motion = 1; }
           else if (code === "G02" || code === "G03") { route = false; motion = +code[2]; }
           else if (code === "G05") { routeStart = null; route = false; motion = 1; }
-          else if (code === "M15") routeStart = cur.slice();
-          else if (code === "M16" || code === "M17") routeStart = null;
-          else if (code === "M30" || code === "M00") ended = true;
-          else known = false;
+          else if (code === "M15") routeStart = cur.slice(); else if (code === "M16" || code === "M17") routeStart = null;
+          else if (code === "M30" || code === "M00") ended = true; else known = false;
         }
         if (!known) { warnings.push("unparsed drill line " + l.slice(0, 24)); continue; }
         if (w.T != null) {
           const id = +w.T;
           if (w.C != null) {
             const d = +w.C * scale();
-            if (Number.isFinite(d) && d > 0) tools[id] = {d, plated};
+            if (Number.isFinite(d) && d > 0) tools[id] = {d, plated: st.plated};
             else { delete tools[id]; warnings.push("T" + id + " has an invalid diameter"); }
             if (!header) tool = id;
           } else tool = id || null;
@@ -1101,17 +1313,23 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (start) {
           const a = target(start, cur), b = a && target(w, a);
           if (!b) { warnings.push("invalid slot coordinate"); continue; }
-          slot(a, b);
-          cur = b; continue;
+          slot(a, b); cur = b; continue;
         }
         if (w.R != null) {
           const n = Math.round(+w.R), dx = num(w.X) ?? 0, dy = num(w.Y) ?? 0;
           if (!(n >= 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) { warnings.push("invalid drill repeat"); continue; }
-          if (hits.length + n > MAX_OBJECTS) { warnings.push("drill repeat R" + w.R + " is too large to expand"); continue; }
           const cutter = selectedTool();
+          if (!cutter) {
+            const end = [cur[0] + n * dx, cur[1] + n * dy];
+            if (!end.every(Number.isFinite)) { report("overflow:repeat", "drill repeat coordinate overflow; skipped"); continue; }
+            cur = end; continue;
+          }
+          if (hits.length + n > MAX_OBJECTS || repeatSteps + n > MAX_OBJECTS) { warnings.push("drill repeat R" + w.R + " is too large to expand"); continue; }
+          repeatSteps += n;
           for (let k = 1; k <= n; k++) {
-            cur = [cur[0] + dx, cur[1] + dy];
-            if (cutter) hits.push({x: cur[0], y: cur[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
+            const next = [cur[0] + dx, cur[1] + dy];
+            if (!next.every(Number.isFinite)) { report("overflow:repeat", "drill repeat coordinate overflow; truncated"); break; }
+            cur = next; hits.push({x: cur[0], y: cur[1], d: cutter.d, tool, plated: cutter.plated ?? st.plated});
           }
           continue;
         }
@@ -1124,15 +1342,14 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           cur = p; continue;
         }
         cur = p;
-        // An arc is a routing move: outside a route (no M15) it only moves the point.
         if (motion > 1) { warnings.push("routed arc outside a route (no M15) is not drilled"); continue; }
         if (route) { route = false; continue; }
         const cutter = selectedTool();
-        if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
+        if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? st.plated});
       }
       if (zerosAssumed) warnings.push("drill file states neither LZ nor TZ; coordinates were read with leading zeros omitted (TZ)");
       if (!ended) warnings.push("no M30 at the end of the drill file; it may be truncated");
-      return {units, tools, hits, slots, warnings};
+      return {units, tools, hits, slots, warnings, attributes: {file: st.fileAttrs}};
     }
 
     // A drill slot as a shape: an arc stroke for a routed arc, a capsule otherwise.
@@ -1534,23 +1751,38 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return out;
     }
 
-    // Layer mapping from a file name (Altium / Protel extensions, Altium GerberX2, KiCad names) or X2 file function.
+    // Layer mapping from a file name (Altium / Protel extensions, Altium GerberX2, KiCad, Eagle/Fusion names) or X2 file function.
     const EXT_LAYERS = {GTL: "Copper,Top", GBL: "Copper,Bot", GTO: "Legend,Top", GBO: "Legend,Bot", GTS: "Soldermask,Top", GBS: "Soldermask,Bot",
-      GTP: "Paste,Top", GBP: "Paste,Bot", GKO: "Profile", GM1: "Profile", GML: "Profile", GD1: "Drillmap"};
-    const INNER_NAME_RE = /(?:^|[_.-])(?:In(\d+)[_.-]?Cu|Copper[_.-]?Inner[_.-]?L(\d+)|Inner[_.-]?(\d+))(?:[_.-]|\.)/i;
+      GTP: "Paste,Top", GBP: "Paste,Bot", GKO: "Profile", GM1: "Profile", GML: "Profile", MIL: "Profile", GD1: "Drillmap",
+      GCT: "Other,CoverlayTop", GCB: "Other,CoverlayBot", GSTT: "Other,StiffenerTop", GSTB: "Other,StiffenerBot"};
+    const INNER_STACK_RE = /(?:^|[_.-])Copper[_.-]?Inner[_.-]?(?:L(\d+)|(\d+))(?:[_.-]|\.)/i;
+    const INNER_REL_RE = /(?:^|[_.-])(?:In(\d+)[_.-]?Cu|Inner[_.-]?Layer[_.-]?(\d+)|Inner[_.-]?(\d+))(?:[_.-]|\.)/i;
+    function innerNumFromName(base) {
+      const mStack = INNER_STACK_RE.exec(base);
+      if (mStack) return Math.max(1, +(mStack[1] || mStack[2]) - 1);
+      const mRel = INNER_REL_RE.exec(base);
+      if (mRel) return +(mRel[1] || mRel[2] || mRel[3]);
+      return null;
+    }
     function layerOf(name, parsed) {
       const base = String(name || "").split(/[\\/]/).pop();
       const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
       if (EXT_LAYERS[ext]) return EXT_LAYERS[ext];
       if (/^GP(\d+)$/.test(ext)) return "Copper,Plane" + ext.slice(2);
+      const mEagleInr = /^G(\d+)L$/.exec(ext);
+      if (mEagleInr) return +mEagleInr[1] === 1 ? "Copper,Top" : "Copper,Inner" + Math.max(1, +mEagleInr[1] - 1);
       if (/^G\d+$/.test(ext)) {
-        const mInr = INNER_NAME_RE.exec(base);
-        return "Copper,Inner" + (mInr ? (mInr[1] || mInr[2] || mInr[3]) : ext.slice(1));
+        const num = innerNumFromName(base);
+        return "Copper,Inner" + (num ?? ext.slice(1));
       }
       if (/^GD\d+$/.test(ext)) return "Drillmap";
       if (/^GM\d+$/.test(ext)) return "Mechanical" + ext.slice(2);
       const ff = parsed?.attributes?.file?.[".FileFunction"];
-      if (ff) return ff.replace(/,L\d+/, "").replace(/,(Signal|Plane|Mixed)$/, "");
+      if (ff) {
+        const mCu = /^Copper,L(\d+),(Top|Bot|Inr)(?:,(?:Signal|Plane|Mixed|Hatched))?$/.exec(ff);
+        if (mCu) return mCu[2] === "Top" ? "Copper,Top" : mCu[2] === "Bot" ? "Copper,Bot" : "Copper,Inner" + Math.max(1, +mCu[1] - 1);
+        return ff.replace(/,L\d+/, "").replace(/,(Signal|Plane|Mixed|Hatched)$/, "");
+      }
       return ext || name;
     }
 
@@ -1561,11 +1793,30 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       "Paste,Top": "Top paste", "Paste,Bot": "Bottom paste",
       "Profile": "Mechanical", "Profile,NP": "Mechanical", "Profile,P": "Mechanical",
       "Keep-out,Top": "Keepout", "Keep-out,Bot": "Keepout", "Keep-out": "Keepout",
-      "Drillmap": "Drill drawing"
+      "Drillmap": "Drill drawing",
+      "Other,CoverlayTop": "Top coverlay", "Other,CoverlayBot": "Bottom coverlay",
+      "Other,StiffenerTop": "Top stiffener", "Other,StiffenerBot": "Bottom stiffener",
+      "OtherDrawing,BoardRegions": "Board regions"
+    };
+    const GROUP_MAP = {
+      "Other,CoverlayTop": "Coverlay", "Other,CoverlayBot": "Coverlay",
+      "Other,StiffenerTop": "Stiffener", "Other,StiffenerBot": "Stiffener",
+      "OtherDrawing,BoardRegions": "Drawing"
     };
     const mechanical = n => +n === 1 ? "Mechanical" : "Mechanical " + n;
     // The film of each side for the X2 file functions that name one. No board layer holds a component file.
     const SIDED = {Soldermask: ["Top mask", "Bottom mask"], Legend: ["Silk", "Bottom silk"], Paste: ["Top paste", "Bottom paste"], Component: ["Top components", "Bottom components"]};
+    function drillLayerFromFilename(base) {
+      const nonPlated = /non[-_]?plated|npth/i.test(base);
+      const mKind = /-(Plated|NonPlated|Microvia|BackDrill|ViaFill)(?:-([^.]+))?\.txt$/i.exec(base);
+      if (mKind) {
+        const tag = mKind[1], rest = mKind[2] ? "," + mKind[2] : "";
+        if (/^nonplated$/i.test(tag)) return {layer: "NonPlated" + rest, nonPlated: true};
+        if (/^plated$/i.test(tag)) return {layer: "Plated" + rest, nonPlated: false};
+        return {layer: tag + rest, nonPlated: /^backdrill$/i.test(tag)};
+      }
+      return {layer: nonPlated ? "NonPlated" : "Plated", nonPlated};
+    }
     function classifyLayer(name, parsed, kind) {
       const base = String(name || "").split(/[\\/]/).pop();
       const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
@@ -1578,42 +1829,45 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           const pcbLayer = mCu[2] === "Top" ? "Top" : mCu[2] === "Bot" ? "Bottom" : "Inner " + Math.max(1, +mCu[1] - 1);
           return {layer: layerOf(base, parsed), pcbLayer, group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
         }
-        const mPl = /^(Plated|NonPlated),\d+,\d+/.exec(ff);
-        if (mPl) return {layer: mPl[1], pcbLayer: mPl[1] === "Plated" ? "Drill guide" : "Drill drawing", group: "Drill", polarity: filePol || "Positive"};
+        const mPl = /^(Plated|NonPlated)(?:,(\d+),(\d+)(?:,(.*))?)?$/.exec(ff);
+        if (mPl) {
+          const isPlated = mPl[1] === "Plated";
+          return {layer: ff, pcbLayer: isPlated ? "Drill guide" : "Drill drawing", group: "Drill", polarity: filePol || "Positive"};
+        }
         const sided = /^(Soldermask|Legend|Paste|Component)(?:,L\d+)?,(Top|Bot)/.exec(ff);
         if (sided) return {layer: sided[1] + "," + sided[2], pcbLayer: SIDED[sided[1]][sided[2] === "Top" ? 0 : 1], group: sided[1], polarity: filePol || (sided[1] === "Soldermask" ? "Negative" : "Positive")};
         if (/^Profile(?:,|$)/.test(ff)) return {layer: "Profile", pcbLayer: "Mechanical", group: "Profile", polarity: filePol || "Positive"};
+        if (PCB_LAYER_MAP[ff]) return {layer: ff, pcbLayer: PCB_LAYER_MAP[ff], group: GROUP_MAP[ff] || ff.split(",")[0], polarity: filePol || "Positive"};
       }
       if (kind === "excellon" || /\.(?:drl|xln|ncd)$/i.test(base) || (kind !== "gerber" && /\.txt$/i.test(base))) {
-        const nonPlated = /non[-_]?plated|npth/i.test(base);
-        return {layer: nonPlated ? "NonPlated" : "Plated", pcbLayer: nonPlated ? "Drill drawing" : "Drill guide", group: "Drill", polarity: "Positive"};
+        const dl = drillLayerFromFilename(base);
+        return {layer: dl.layer, pcbLayer: dl.nonPlated ? "Drill drawing" : "Drill guide", group: "Drill", polarity: "Positive"};
       }
       const l = layerOf(base, parsed);
-      if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
+      if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: GROUP_MAP[l] || l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
       if (/^Copper,Plane(\d+)$/.test(l)) return {layer: l, pcbLayer: "Plane " + l.slice(12), group: "Copper", polarity: filePol || "Negative"};
       if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
       if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: mechanical(l.slice(10)), group: "Mechanical", polarity: filePol || "Positive"};
-      // KiCad / Altium GerberX2 / generic filename heuristics when FileFunction isn't standard
-      if (/F[_.-]?Cu|Copper_Signal_Top|Top[_.-]?Copper/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
-      if (/B[_.-]?Cu|Copper_Signal_Bot|Bottom[_.-]?Copper/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: filePol || "Positive"};
-      const mInr = INNER_NAME_RE.exec(base);
-      if (mInr) {
-        const num = mInr[1] || mInr[2] || mInr[3];
-        return {layer: "Copper,Inner" + num, pcbLayer: "Inner " + num, group: "Copper", polarity: filePol || "Positive"};
+      // KiCad / Altium GerberX2 / Eagle / Fusion 360 / generic filename heuristics when FileFunction isn't standard
+      if (/F[_.-]?Cu|Copper[_.-]?(?:Signal[_.-]?)?Top|Top[_.-]?Copper|Cu[_.-]?Top/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
+      if (/B[_.-]?Cu|Copper[_.-]?(?:Signal[_.-]?)?Bot(?:tom)?|Bottom[_.-]?Copper|Cu[_.-]?Bot(?:tom)?/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: filePol || "Positive"};
+      const numInr = innerNumFromName(base);
+      if (numInr != null) {
+        return {layer: "Copper,Inner" + numInr, pcbLayer: "Inner " + numInr, group: "Copper", polarity: filePol || "Positive"};
       }
-      if (/F[_.-]?Silk|Legend_Top|Top[_.-]?Silk/i.test(base)) return {layer: "Legend,Top", pcbLayer: "Silk", group: "Legend", polarity: filePol || "Positive"};
-      if (/B[_.-]?Silk|Legend_Bot|Bottom[_.-]?Silk/i.test(base)) return {layer: "Legend,Bot", pcbLayer: "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
-      if (/F[_.-]?Mask|Soldermask_Top|Top[_.-]?Mask/i.test(base)) return {layer: "Soldermask,Top", pcbLayer: "Top mask", group: "Soldermask", polarity: filePol || "Negative"};
-      if (/B[_.-]?Mask|Soldermask_Bot|Bottom[_.-]?Mask/i.test(base)) return {layer: "Soldermask,Bot", pcbLayer: "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
-      if (/F[_.-]?Paste|Paste_Top|Top[_.-]?Paste/i.test(base)) return {layer: "Paste,Top", pcbLayer: "Top paste", group: "Paste", polarity: filePol || "Positive"};
-      if (/B[_.-]?Paste|Paste_Bot|Bottom[_.-]?Paste/i.test(base)) return {layer: "Paste,Bot", pcbLayer: "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
+      if (/F[_.-]?Silk|Legend[_.-]?Top|Top[_.-]?Silk|Silk(?:screen)?[_.-]?Top/i.test(base)) return {layer: "Legend,Top", pcbLayer: "Silk", group: "Legend", polarity: filePol || "Positive"};
+      if (/B[_.-]?Silk|Legend[_.-]?Bot(?:tom)?|Bottom[_.-]?Silk|Silk(?:screen)?[_.-]?Bot(?:tom)?/i.test(base)) return {layer: "Legend,Bot", pcbLayer: "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
+      if (/F[_.-]?Mask|Solder[_.-]?Mask[_.-]?Top|Top[_.-]?(?:Solder[_.-]?)?Mask|Mask[_.-]?Top/i.test(base)) return {layer: "Soldermask,Top", pcbLayer: "Top mask", group: "Soldermask", polarity: filePol || "Negative"};
+      if (/B[_.-]?Mask|Solder[_.-]?Mask[_.-]?Bot(?:tom)?|Bottom[_.-]?(?:Solder[_.-]?)?Mask|Mask[_.-]?Bot(?:tom)?/i.test(base)) return {layer: "Soldermask,Bot", pcbLayer: "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
+      if (/F[_.-]?Paste|(?:Solder[_.-]?)?Paste[_.-]?Top|Top[_.-]?(?:Solder[_.-]?)?Paste/i.test(base)) return {layer: "Paste,Top", pcbLayer: "Top paste", group: "Paste", polarity: filePol || "Positive"};
+      if (/B[_.-]?Paste|(?:Solder[_.-]?)?Paste[_.-]?Bot(?:tom)?|Bottom[_.-]?(?:Solder[_.-]?)?Paste/i.test(base)) return {layer: "Paste,Bot", pcbLayer: "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
       if (/Edge[_.-]?Cuts|Profile|Board[_.-]?Outline|(?:^|[_.-])Outline(?:[_.-]|\.)/i.test(base)) return {layer: "Profile", pcbLayer: "Mechanical", group: "Profile", polarity: filePol || "Positive"};
       if (/Keep-?out/i.test(base)) return {layer: "Keepout", pcbLayer: "Keepout", group: "Other", polarity: filePol || "Positive"};
       if (/NPTH[_.-]?Drill|Non[-_]?Plated/i.test(base)) return {layer: "NonPlated", pcbLayer: "Drill drawing", group: "Drill", polarity: "Positive"};
       if (/PTH[_.-]?Drill|Drill/i.test(base)) return {layer: "Plated", pcbLayer: "Drill guide", group: "Drill", polarity: "Positive"};
       const mech = /Mechanical_?(\d+)/i.exec(base);
       if (mech) return {layer: "Mechanical" + mech[1], pcbLayer: mechanical(mech[1]), group: "Mechanical", polarity: filePol || "Positive"};
-      return {layer: l, pcbLayer: "Mechanical", group: "Other", polarity: filePol || "Positive"};
+      return {layer: l, pcbLayer: null, group: "Other", polarity: filePol || "Positive"};
     }
 
     // -----------------------------------------------------------------------
@@ -1713,10 +1967,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 
     // -----------------------------------------------------------------------
     // Unified file detection, parsing, hit-inspection, archive loading, and worker offload.
-    const CAM_ACCEPT = ".gbr,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
-    const GERBER_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+)$/i;
-    const CAM_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
+    const CAM_ACCEPT = ".gbr,.gbx,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.g2l,.g3l,.g4l,.g5l,.g6l,.g7l,.g8l,.g9l,.g15l,.gct,.gcb,.gstt,.gstb,.mil,.drl,.xln,.ncd,.txt,.zip";
+    const GERBER_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+l?|gct|gcb|gstt|gstb|mil)$/i;
+    const CAM_EXT_RE = /\.(?:gbr|gbx|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+l?|gct|gcb|gstt|gstb|mil|drl|xln|ncd)$/i;
     const CAM_DOC_IGNORE_RE = /(?:^|[\s._-])(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)(?:[\s._-]|\.txt$|$)/i;
+    const NON_CAM_EXT_RE = /\.(?:json|gbrjob|csv|tsv|html?|pdf|svg|png|jpe?g|gif|webp|zip|gz|tar|tgz|md|xml|ipc|d?356|step|stp|dxf|idf|idx|xlsx?|pos|cpl|bom|net|log|ini|cfg|yml|yaml|kicad_\w+|waffle)$/i;
     const EXCELLON_M48_RE = /^\s*M48\s*$/m;
     const EXCELLON_UNIT_RE = /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?(?:,\d+\.\d+)?\s*(?:;.*)?$/m;
     const EXCELLON_TOOL_RE = /^\s*T0*\d+(?:[FS]\d+(?:\.\d+)?)*C(?:\d+(?:\.\d+)?|\.\d+)\s*(?:;.*)?$/m;
@@ -1726,16 +1981,22 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const head = String(text || "").slice(0, 4096);
       if (/^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction/m.test(head)) return false;
       if (EXCELLON_M48_RE.test(head) || EXCELLON_UNIT_RE.test(head) || EXCELLON_TOOL_RE.test(head)) return true;
-      return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(name);
+      return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|non[-_]?plated|microvia|backdrill|viafill)(?:[-_][^.]*)?\.txt$/i.test(name);
     }
     function isCamFilename(name) {
       const base = String(name || "").split(/[\\/]/).pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
       if (CAM_EXT_RE.test(base)) return true;
       if (CAM_DOC_IGNORE_RE.test(base)) return false;
-      return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(base)
+      return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated|microvia|backdrill|viafill)(?:[-_][^.]*)?\.txt$/i.test(base)
         || /(?:round|slot|rect)holes\.txt$/i.test(base)
         || /^drill(?:[-_]?(?:pth|npth|plated|non[-_]?plated))?\.txt$/i.test(base);
+    }
+    function isFabCamFile(f) {
+      if (!f || typeof f.content !== "string") return false;
+      if (f.kind === "gerber" || f.kind === "drill" || f.kind === "drillmap") return true;
+      if (f.kind === "components") return /\.gbr$/i.test(f.name || "");
+      return !f.kind && isCamFilename(f.name);
     }
     function parseFile(name, content, options = {}) {
       const text = decodeText(content);
@@ -1744,7 +2005,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const parsed = parseExcellon(text);
         const shapes = excellonShapes(parsed), bbox = bboxOf(shapes);
         const info = classifyLayer(name, parsed, "excellon");
-        return {name, kind, text, parsed, shapes, bbox, contentBox: bbox, warnings: parsed.warnings, attributes: {file: {}}, ...info};
+        return {name, kind, text, parsed, shapes, bbox, contentBox: bbox, warnings: parsed.warnings, attributes: parsed.attributes || {file: {}}, ...info};
       }
       const parsed = parseGerber(text, options);
       const info = classifyLayer(name, parsed, "gerber");
@@ -1890,8 +2151,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       if (isCamFilename(name)) return true;
       const base = String(name || "").split(/[\\/]/).pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
-      if (!/\.txt$/i.test(base)) return false;
-      if (CAM_DOC_IGNORE_RE.test(base)) return false;
+      if (CAM_DOC_IGNORE_RE.test(base) || NON_CAM_EXT_RE.test(base)) return false;
+      if (content == null) return false;
       const sample = content instanceof Uint8Array ? decodeText(content.subarray(0, 4096))
         : content instanceof ArrayBuffer ? decodeText(new Uint8Array(content, 0, Math.min(4096, content.byteLength)))
         : String(content || "").slice(0, 4096);
@@ -2133,7 +2394,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       parseGerber, parseExcellon, excellonShapes, parseFile, compareFiles,
       vectorDeviation, pathDeviation, drawSegments, regionSegments,
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
-      holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
+      holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isFabCamFile, isExcellonText, isGerberText,
       CAM_ACCEPT, CAM_EXT_RE, CAM_DOC_IGNORE_RE,
       paintLayerBuffer, flatShapes, createCamView, camViewportFor,
       count, evalExpr, bboxOf, shapeBox, MM_PER_IN

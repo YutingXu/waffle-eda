@@ -830,7 +830,7 @@ globalThis.WaffleFabOutputs = (() => {
       else if (sp[0] !== 0 || sp[1] !== stack.length - 1) note("Blind or buried vias are drilled from separate layer-pair files.");
       if (ipc && /^(III|IV|V|VI|VII)/.test(ipc)) note("Plugged or filled vias (IPC-4761) are tagged with their type in the drill files.");
     }
-    function pad(p, parent) {
+    function pad(p, parent, padIndex) {
       const at = PCB.padCenter(p,parent);
       if (p.kind === "via") { via(p, at, parent); return; }
       const w = p.w, h = p.h, d = p.drill || 0;
@@ -847,7 +847,9 @@ globalThis.WaffleFabOutputs = (() => {
       const fid = ++featureSeq;
       // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
       const number = p.number != null ? String(p.number).trim() : "";
-      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid, ...(p.thermalVia ? {thermalVia: true} : {})};
+      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid,
+        ...(parent?.id != null ? {partId: parent.id} : {}), ...(padIndex != null ? {padIndex} : {}),
+        ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
@@ -906,7 +908,8 @@ globalThis.WaffleFabOutputs = (() => {
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         const side = i.layer === "Bottom" ? "Bottom" : "Top";
         for (const s of fp.shapes || []) { if (trace) member = s; authoredGraphic(WaffleLayers.shapeLayer(i, s), s, i, .15); }
-        for (const p of fp.pads || []) { if (trace) member = p; pad(p, i); }
+        const fpPads = fp.pads || [];
+        for (let pi = 0; pi < fpPads.length; pi++) { const p = fpPads[pi]; if (trace) member = p; pad(p, i, pi); }
         if (trace) member = null;
         for(const {text} of PCB.partText(doc,i,def,film?.item(doc,i)||i))
           authoredGraphic(text.layer,text,null,0);
@@ -2062,10 +2065,9 @@ globalThis.WaffleFabOutputs = (() => {
     });
     return {tools, tagged, metric, scale};
   }
-  function drill(model, group, o, prepared) {
+  function drillPointEncoder(model, o) {
+    const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4;
     const origin = drillOriginFor(model, o);
-    const {tools, tagged, metric, scale} = prepared?.tools(group, o) ?? drillTools(group, o);
-    const fnAttr = drillFunction(model, group), pair = group.pair;
     let coord;
     if (o.drillFormat === "decimal") {
       const places = metric ? 4 : 5;
@@ -2084,15 +2086,22 @@ globalThis.WaffleFabOutputs = (() => {
       };
     }
     const locate = projectCam(origin, coord);
-    const point = p => { const [x, y] = locate(p); return "X" + x + "Y" + y; };
+    return p => { const [x, y] = locate(p); return "X" + x + "Y" + y; };
+  }
+  function drill(model, group, o, prepared) {
+    const {tools, tagged, metric} = prepared?.tools(group, o) ?? drillTools(group, o);
+    const fnAttr = drillFunction(model, group), pair = group.pair;
+    const point = drillPointEncoder(model, o);
     const lines = ["M48",
       ";DRILL file {Waffle " + VERSION + "} date " + isoDate(o.date),
       ";Board: " + comment(model.doc.name),
       ";FORMAT={" + (o.drillFormat === "decimal" ? "-:-" : o.drillFormat) + "/ absolute / " + (metric ? "metric" : "inch") + " / " + (o.drillFormat === "decimal" ? "decimal" : "keep zeros") + "}",
-      "; #@! TF.CreationDate," + isoDate(o.date),
-      "; #@! TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION),
-      "; #@! TF.FileFunction," + fnAttr,
-      "; #@! TF.FilePolarity,Positive",
+      ...(o.x2 !== false ? [
+        "; #@! TF.CreationDate," + isoDate(o.date),
+        "; #@! TF.GenerationSoftware,Waffle,Waffle," + x2Field(VERSION),
+        "; #@! TF.FileFunction," + fnAttr,
+        "; #@! TF.FilePolarity,Positive"
+      ] : []),
       ...(group.region ? [";SUBSTACK=" + comment(group.region.name) + " (copper " + group.region.copper.join(", ") + ")"] : []),
       ";TYPE=" + (group.plated ? "PLATED" : "NON_PLATED"),
       ";LAYER_PAIR=" + model.stack[group.stated[0]] + " - " + model.stack[group.stated[1]],
@@ -2107,7 +2116,7 @@ globalThis.WaffleFabOutputs = (() => {
       lines.push(";FILE_FORMAT=" + o.drillFormat, (metric ? "METRIC" : "INCH") + ",LZ," + "0".repeat(ip) + "." + "0".repeat(dp));
     }
     for (const t of tools) {
-      if (tagged) lines.push("; #@! TA.AperFunction," + t.function);
+      if (tagged && o.x2 !== false) lines.push("; #@! TA.AperFunction," + t.function);
       lines.push(t.code + "C" + t.label);
     }
     lines.push("%", "G90", "G05");
@@ -2169,20 +2178,23 @@ globalThis.WaffleFabOutputs = (() => {
   }
   function drillTable(model, o, prepared) {
     const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4, places = metric ? 3 : 4;
+    const point = drillPointEncoder(model, o);
+    const hasSlot = h => Boolean(h.endpoints && point(h.endpoints[0]) !== point(h.endpoints[1]));
     const rows = [];
     let n = 0;
     for (const g of drillGroups(model)) {
       const file = drillFileName(model, g, o).name, {tools} = prepared?.tools(g, o) ?? drillTools(g, o);
       for (const t of tools) {
-        if (!t.hits.some(h => h.endpoints)) {
+        if (!t.hits.some(hasSlot)) {
           rows.push({symbol: n++, group: g, tool: t, file, hits: t.hits, sizeLabel: t.label, slot: 0});
           continue;
         }
         const bySlot = new Map();
         for (const h of t.hits) {
-          const sl = h.endpoints ? Math.hypot(h.endpoints[1][0] - h.endpoints[0][0], h.endpoints[1][1] - h.endpoints[0][1]) + h.d : 0;
-          const slotLabel = sl > 0 ? fixed(sl * scale, places) : "";
-          if (!bySlot.has(slotLabel)) bySlot.set(slotLabel, {slot: sl > 0 ? +slotLabel : 0, slotLabel, hits: []});
+          const sl = hasSlot(h) ? Math.hypot(h.endpoints[1][0] - h.endpoints[0][0], h.endpoints[1][1] - h.endpoints[0][1]) + h.d : 0;
+          const rawLabel = sl > 0 ? fixed(sl * scale, places) : "";
+          const slotLabel = rawLabel && +rawLabel > +t.label ? rawLabel : "";
+          if (!bySlot.has(slotLabel)) bySlot.set(slotLabel, {slot: slotLabel ? +slotLabel : 0, slotLabel, hits: []});
           bySlot.get(slotLabel).hits.push(h);
         }
         for (const p of [...bySlot.values()].sort((a, b) => a.slot - b.slot)) {
@@ -2256,7 +2268,7 @@ globalThis.WaffleFabOutputs = (() => {
     const b = model.extents || [0, 0, 0, 0], R = .5, W = .1;
     for (const row of rows) for (const h of row.hits || row.tool.hits) {
       features.push(...symbolFeatures(row.symbol, h.at, R, W));
-      if (h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
+      if (row.slot > 0 && h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
     }
     if (model.boardShape) {
       for (const c of WaffleBoardShape.profileContours(model.boardShape)) for (const g of c) {
@@ -2420,6 +2432,7 @@ globalThis.WaffleFabOutputs = (() => {
       }
       const padPts = [];
       for (const p of fp.pads || []) {
+        if (p.kind === "via" || p.thermalVia === true) continue;
         const land=L.geometry(p,side);
         if(!land)continue;
         const outline=placeOutline(M.placedProfile(land,item),L.place(land,item).at);
@@ -2994,8 +3007,24 @@ globalThis.WaffleFabOutputs = (() => {
       return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
     };
   }
+  // Whether a footprint pad produces conductive copper on any plotted stack layer (excludes vias, thermal vias,
+  // paste/mask/mechanical-only pads, off-stack inner pads, and landless NPTH pegs).
+  function isElectricalPad(model, pad, parent) {
+    if (!pad || pad.kind === "via" || pad.thermalVia) return false;
+    const stack = model?.stack || [];
+    const layer = WaffleLayers.padLayer(parent, pad);
+    if (layer !== "Multi" && !stack.includes(layer)) return false;
+    const d = pad.drill || 0, layers = layer === "Multi" ? stack : [layer];
+    if (L?.film) {
+      const hasFilm = layers.some(l => WaffleLayers.onLayer(layer, l, pad) && L.film(pad, l, stack) != null);
+      if (hasFilm) return true;
+      return d > 0 && L.padPlated(pad, parent, layer) && ((pad.w > 0 && pad.h > 0) || pad.diameter > 0);
+    }
+    const w = pad.w || pad.diameter || d, h = pad.h || pad.diameter || d;
+    return w > 0 && h > 0;
+  }
   const filterPlan = (p, pred) => ({...p, files: p.files.filter(pred)});
-  return Object.freeze({open, setPourChecker, exposedAt, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  return Object.freeze({open, setPourChecker, exposedAt, isElectricalPad, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, maskIndex, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

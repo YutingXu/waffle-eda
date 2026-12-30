@@ -37,7 +37,7 @@ globalThis.WaffleIPC2581 = (() => {
 
   // ---------------------------------------------------------------- text helpers
   // Most values are numbers or plain names: one test, and the replacements only when needed.
-  const ESC_ANY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff&<>"]/;
+  const ESC_ANY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff&<>"\t\n\r]/;
   const XML_CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
   function cleanXml(s) {
     let out = String(s ?? "");
@@ -56,7 +56,8 @@ globalThis.WaffleIPC2581 = (() => {
     }
     return out;
   }
-  const escAll = s => cleanXml(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
+  const ESC_MAP = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "\t": "&#x9;", "\n": "&#xA;", "\r": "&#xD;"};
+  const escAll = s => cleanXml(s).replace(/[&<>"\t\n\r]/g, c => ESC_MAP[c]);
   const esc = s => typeof s === "number" ? String(s) : (s = String(s ?? ""), ESC_ANY.test(s) ? escAll(s) : s);
   const trim = (v, d) => {
     const num = +v;
@@ -65,7 +66,11 @@ globalThis.WaffleIPC2581 = (() => {
     if (s.indexOf(".") >= 0) { let e = s.length; while (s.charCodeAt(e - 1) === 48) e--; if (s.charCodeAt(e - 1) === 46) e--; s = s.slice(0, e); }
     return s === "-0" ? "0" : s;
   };
-  const norm360 = a => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-9 ? 0 : r; };
+  const norm360 = a => {
+    const raw = ((a % 360) + 360) % 360;
+    const q = Math.round(raw * 1e4) % 3600000;
+    return q / 1e4;
+  };
   const attrs = o => {
     let out = "";
     for (const [k, v] of Object.entries(o)) {
@@ -264,7 +269,9 @@ globalThis.WaffleIPC2581 = (() => {
     const rotation = a => { const r = norm360(a); return r ? tag("Xform", {rotation: trim(r, 4)}) : ""; };
     const placing = ({item, def, side}) => {
       const r = globalThis.Waffle.pcbMirror.rotation(item, model.defs, def);
-      return side === "Bottom" ? tag("Xform", {rotation: trim(norm360(180 - r), 4), mirror: "true"}) : rotation(r);
+      if (side !== "Bottom") return rotation(r);
+      const br = norm360(180 - r);
+      return tag("Xform", {...(br ? {rotation: trim(br, 4)} : {}), mirror: "true"});
     };
 
     // ---- geometry
@@ -392,14 +399,16 @@ globalThis.WaffleIPC2581 = (() => {
       // A package is the footprint as its library draws it: a bottom part's Xform turns it and then mirrors it.
       const M = A.pcbMirror, mirror = part.item.mirror === true, bottom = part.side === "Bottom";
       const baseId = M.original(part.def, model.defs).id;
-      const fastKey = part.fp === part.def.footprint ? part.def.id + "\0" + (part.fp.name || "") + "\0" + (bottom ? "B" : "T") + (mirror ? "/m" : "") : null;
+      const canFast = part.fp === part.def.footprint && !(part.fp.pads || []).some(p => p.drill > 0 && p.plated === undefined && !p.number);
+      const fastKey = canFast ? part.def.id + "\0" + (part.fp.name || "") + "\0" + (bottom ? "B" : "T") + (mirror ? "/m" : "") : null;
       if (fastKey && pkgFast.has(fastKey)) return pkgFast.get(fastKey);
       const fp = M.placed(part.item, M.drawing(part.fp, part.def, model.defs, bottom)).footprint;
       const pins = [], seen = new Set(), pinFor = new Map(), pinsByRawId = new Map(), pinByPadIdx = new Map(), pts = [];
       for (let pi = 0; pi < (fp.pads || []).length; pi++) {
-        const p = fp.pads[pi];
+        const p = fp.pads[pi], srcPad = part.fp.pads?.[pi] || p;
+        if (!FO.isElectricalPad(model, srcPad, part.item)) continue;
         const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0) || p.kind === "via" || p.thermalVia) continue;
+        if (!(w > 0 && h > 0)) continue;
         const rawId = p.number == null ? "" : String(p.number);
         const pinLayer = p.layer && p.layer !== "Multi" ? p.layer : "Top";
         const resolved = RL?.geometry?.(p, pinLayer, model.stack) || RL?.fromSource?.(p, p);
@@ -428,7 +437,11 @@ globalThis.WaffleIPC2581 = (() => {
       }
       const b = pts.length ? A.bounds(pts) : [-.5, -.5, .5, .5];
       const local = p => ({x: n(p[0]), y: n(p[1])});
-      const outline = [[b[0], -b[3]], [b[2], -b[3]], [b[2], -b[1]], [b[0], -b[1]]].map(local);
+      let [x0, y0, x1, y1] = b;
+      const padHalf = inch ? 0.0254 : 0.01;
+      if (n(x0) === n(x1)) { const cx = (x0 + x1) / 2; x0 = cx - padHalf; x1 = cx + padHalf; }
+      if (n(-y1) === n(-y0)) { const cy = (y0 + y1) / 2; y0 = cy - padHalf; y1 = cy + padHalf; }
+      const outline = [[x0, -y1], [x1, -y1], [x1, -y0], [x0, -y0]].map(local);
       const outlineXML = "<Polygon>" + tag("PolyBegin", outline[0]) + outline.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", outline[0]) + "</Polygon>";
       const sig = baseId + "\0" + (part.fp.name || "") + (mirror ? "/mirror" : "") + "\0" + outlineXML + "\0" +
         pins.map(q => q.number + "@" + n(q.at[0]) + "," + n(q.at[1]) + "," + trim(norm360(q.angle), 4) + "," + q.prim + "," + (q.thru ? 1 : 0)).join("|");
@@ -479,7 +492,7 @@ globalThis.WaffleIPC2581 = (() => {
     for (const c of comps) {
       const it = c.part.item;
       for (const p of c.part.fp.pads || []) {
-        if (p.kind === "via" || p.thermalVia) continue;
+        if (!FO.isElectricalPad(model, p, it)) continue;
         const rawId = p.number == null ? "" : String(p.number);
         collectRawNet(it.pinNets?.[rawId] ?? p.net);
       }
@@ -505,16 +518,18 @@ globalThis.WaffleIPC2581 = (() => {
 
     const logical = new Map();
     const ensureLogicalNet = net => { if (net && !logical.has(net)) logical.set(net, []); };
-    // Map each component pad by (rawRef, trimmedRawPin, worldPos, layer) so multi-pad pins and duplicate refs resolve accurately.
+    // Map each component pad by deterministic (instance, partId, padIndex) and fallback (rawRef, trimmedRawPin, worldPos, layer).
     const posTag = p => Math.round(p[0] * 1e4) + "," + Math.round(p[1] * 1e4);
-    const padByLayer = new Map(), padByPos = new Map();
+    const padIdentityKey = (inst, partId, padIndex) => partId != null && padIndex != null ? (inst == null ? "" : String(inst) + "\0") + String(partId) + "\0" + String(padIndex) : null;
+    const padByIdentity = new Map(), padByLayer = new Map(), padByPos = new Map();
     const pushMap = (map, key, val) => { let list = map.get(key); if (!list) map.set(key, list = []); list.push(val); };
     for (const c of comps) {
       const it = c.part.item, rawRef = it.ref ?? "", occ = new Map(), pinSeen = new Set();
       for (let pi = 0; pi < (c.part.fp.pads || []).length; pi++) {
         const p = c.part.fp.pads[pi];
+        if (!FO.isElectricalPad(model, p, it)) continue;
         const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0) || p.kind === "via" || p.thermalVia) continue;
+        if (!(w > 0 && h > 0)) continue;
         const rawId = p.number == null ? "" : String(p.number);
         const byIdx = c.pkg.pinByPadIdx.get(pi);
         const idx = occ.get(rawId) || 0;
@@ -528,6 +543,8 @@ globalThis.WaffleIPC2581 = (() => {
           logical.get(net).push({componentRef: c.ref, pin});
         }
         const trimmedPin = rawId.trim(), entry = {comp: c, pin, net};
+        const idKey = padIdentityKey(c.part.instance, it.id, pi);
+        if (idKey) padByIdentity.set(idKey, entry);
         const layer = globalThis.WaffleLayers?.padLayer?.(it, p) || "Top";
         const padLayers = layer === "Multi" ? model.stack : [layer];
         const baseAt = A.world([p.x, p.y], it);
@@ -543,6 +560,8 @@ globalThis.WaffleIPC2581 = (() => {
     }
     const resolvePadPin = (f, layerKey, net) => {
       if (f.use !== "pad" || f.thermalVia) return null;
+      const idKey = padIdentityKey(f.instance, f.partId, f.padIndex);
+      if (idKey && padByIdentity.has(idKey)) return padByIdentity.get(idKey);
       const rawRef = f.ref ?? "", rawPin = f.pin == null ? "" : String(f.pin), pt = posTag(f.at);
       const list = padByLayer.get(rawRef + "\0" + rawPin + "\0" + layerKey + "\0" + pt) || padByPos.get(rawRef + "\0" + rawPin + "\0" + pt);
       if (!list?.length) return null;
