@@ -16,7 +16,7 @@ To reopen a native project, select the project folder or its `.waffle` manifest.
 
 ## Altium Designer® files
 
-**File → Import → Altium project or document…** opens a file chooser for `.PrjPcb`, `.SchDoc`, `.PcbDoc`, `.SchLib` and `.PcbLib` files (binary or ASCII). In the desktop app, select the `.PrjPcb` alone. Waffle follows its references to schematic sheets, boards and libraries in the project folder and its subfolders. If a referenced file is elsewhere, select it alongside the manifest. In the browser, choose the project folder when prompted. **File → Open…** accepts the same files.
+**File → Import → Altium project or document…** opens a file chooser for `.PrjPcb`, `.SchDoc`, `.PcbDoc`, `.SchLib` and `.PcbLib` files (binary or ASCII). In the desktop app, select the `.PrjPcb` alone. Waffle follows its references to schematic sheets, boards and libraries in the project folder and its subfolders. If a referenced file is elsewhere, select it alongside the manifest. In the browser, choose the project folder when prompted. **File → Open…** accepts the same files. Files that Altium keeps beside the documents and Waffle does not read, such as `.PrjPcbVariants`, `.OutJob` and `.Harness`, may be selected too: the design opens without them, and the import report names them. Of an `.IntLib` selected with a design, the project takes the parts that the design uses, and the report counts the others. Open the library on its own to add its parts.
 
 Opening another design from the desktop file chooser gives it a separate window. Opening only a library adds it to the active project.
 

@@ -48,6 +48,17 @@ assert.ok(rule.dropped && rule.references.some(x=>x.status==="dropped" && x.sour
 assert.equal(rule.kept+rule.approximated,28);
 assert.equal(row(report,"Rule check settings").approximated,1);
 assert.ok(row(report,"Track").references[0].source.object.startsWith("tracks6/data#"));
+{ // The host that converts the rules as it opens the design has them counted as they will be. Kept as source records, none is in use.
+  const told = source_rules => { const r = row(T.import(design,{source_rules}).report,"Design rule"); return [r.kept,r.approximated,r.dropped]; };
+  assert.deepEqual(told("after"),[rule.kept,rule.approximated,rule.dropped]);assert.deepEqual(told("keep"),[0,0,41]);
+}
+{ // Files that Altium keeps beside the documents and Waffle does not read are left out and named. On their own they are refused.
+  const beside = ["PCB-PiDP11IOExpander.PrjPcbVariants","PCB-PiDP11IOExpander.PrjPcbStructure"].map(name=>encoded(name,"\u00d0\u00cf"));
+  const got = T.import([beside[0],...design,beside[1]],{source_rules:"use"});
+  assert.deepEqual(got.model.documents.map(d=>d.name),model.documents.map(d=>d.name));
+  assert.deepEqual(row(got.report,"Project member").references.filter(r=>/does not read this file/.test(r.reason)).map(r=>[r.status,r.source.file]),beside.map(f=>["dropped",f.name]));
+  assert.throws(()=>T.import(beside),/Unrecognised input: PCB-PiDP11IOExpander\.PrjPcbVariants/);
+}
 { // The reply names the pours the board's own rules stopped, and those that wait for them.
   const saved = WaffleImportRules, failed = [{id:"a",reason:"why"}], stop = more => { globalThis.WaffleImportRules = {...saved,apply:(...a)=>({...saved.apply(...a),...more})}; };
   try {

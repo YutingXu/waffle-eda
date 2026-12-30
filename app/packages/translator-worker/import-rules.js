@@ -231,5 +231,5 @@ globalThis.WaffleImportRules = (() => {
     return "use";
   }
 
-  return Object.freeze({MODES, pending, apply, applyPreAdopt, notifyUsed, offer});
+  return Object.freeze({MODES, mode, pending, apply, applyPreAdopt, notifyUsed, offer});
 })();
