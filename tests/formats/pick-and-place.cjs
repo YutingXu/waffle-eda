@@ -731,7 +731,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   const rrDefArea = 4 * 2 - (4 - Math.PI) * rrDefR * rrDefR;
   near(P.padCentroid(item, rrDefFp, "Top", {mode: "pad-area"}).local[0], -40 / (rrDefArea + 4), 1e-5, "roundrect default 0.18 corner ratio");
 
-  // 8c. Octagon pad: chamfer = 0.25 * Math.min(w, h) matching pcb-appearance.js
+  // 8c. Octagon pad: regular octagon chamfer = (1 - 1/sqrt(2)) * Math.min(w, h) matching resolved-land.js
   const octFp = {
     name: "OCT_TEST",
     pads: [
@@ -739,9 +739,9 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
       {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
     ]
   };
-  // t = 0.25 * 2 = 0.5 -> 4 cut corners of 0.5*0.5/2 = 0.125 each -> area = 8 - 0.5 = 7.5
+  // t = (1 - SQRT1_2) * 2 -> area = 8 - 2*t^2 = 8*SQRT2 - 4
   const octArea = P.padCentroid(item, octFp, "Top", {mode: "pad-area"});
-  near(octArea.local[0], -40 / (7.5 + 4), 1e-5, "octagon exact area with 0.25*min(w,h) chamfer");
+  near(octArea.local[0], -40 / ((8 * Math.SQRT2 - 4) + 4), 1e-5, "octagon exact area with regular octagon chamfer");
 
   // 8d. Custom polygon pad: asymmetric right triangle (0,0)-(6,0)-(0,3) -> area 9, centroid (2,1), bbox center (3, 1.5)
   const triFp = {

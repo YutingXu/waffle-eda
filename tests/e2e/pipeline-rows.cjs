@@ -33,7 +33,7 @@ function faceArea(f) {
   if (f.shape === "circle") return Math.PI * f.radius * f.radius;
   if (f.shape === "oblong") return f.w * f.h - (4 - Math.PI) * f.radius * f.radius;
   if (f.shape === "roundrect") return f.w * f.h - (4 - Math.PI) * f.radius * f.radius;
-  if (f.shape === "octagonal") { const c = Math.min(f.w, f.h) / 4; return f.w * f.h - 2 * c * c; }
+  if (f.shape === "octagonal") { const c = Math.min(f.w, f.h) * (1 - Math.SQRT1_2); return f.w * f.h - 2 * c * c; }
   return f.w * f.h;
 }
 // land: a custom outline's {area, at}, its centroid from the pad's origin as placed. They tell outlines of one extent apart.
