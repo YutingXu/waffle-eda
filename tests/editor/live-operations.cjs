@@ -15,9 +15,10 @@
 //  - on every board of a draft that is open, a dimension another program left behind is where its vias are;
 //  - Undo takes back each step (strict: an undeclared write throws).
 //  - what is only read late from its folder does not put a drag back;
-// ONLY=<text> runs the pairs whose "kind / way" contains it, and prints them. PART=2/4 runs the second quarter
-// of what can happen.
-// Run: node tests/editor/live-operations.cjs
+// It is longer than the time a suite has: this file runs every other way (PART=1/2), live-operations-more.cjs the rest.
+// PART=2/4 runs the second quarter of the ways. ONLY=<text> runs the pairs whose "kind / way" contains it, of all
+// ways, and prints them.
+// Run: node tests/editor/live-operations.cjs; node tests/editor/live-operations-more.cjs
 const assert = require("node:assert/strict");
 const {setup} = require("../integration/integration.cjs");
 
@@ -333,7 +334,7 @@ require("../support/async-suite.cjs")(async () => {
     }
     return out;
   }
-  const only = process.env.ONLY, [nth, parts] = (process.env.PART || "1/1").split("/").map(Number), failures = [];
+  const only = process.env.ONLY, [nth, parts] = (process.env.PART || (only ? "1/1" : "1/2")).split("/").map(Number), failures = [];
   const undisturbed = new Map();
   let pairs = 0;
   for (const [wayName, way] of Object.entries(WAYS).filter((_, k) => k % parts === nth - 1)) {

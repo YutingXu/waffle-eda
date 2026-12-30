@@ -14,12 +14,14 @@ command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
 [ -n "${WAFFLE_ASSETS_READY:-}" ] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit 2
 
-# live-operations is longer than the limit in one process: its four parts (PART) run side by side, each with the limit.
+# live-operations and live-operations-more hold half of the ways each. The quarters (PART) of a half run side by side,
+# each with the limit.
 run_live_operations() {
+  live_suite=$1; shift
   parts_dir=$(mktemp -d) || return 1
   part_pids='' parts_result=0
-  for part in 1 2 3 4; do
-    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$1" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
+  for part in "$@"; do
+    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$live_suite" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
   done
   for pid in $part_pids; do
     wait "$pid" || parts_result=$?
@@ -83,7 +85,9 @@ while IFS= read -r f <&3; do
       while IFS= read -r line; do printf '%s\n' "$line"; printf '    %s\n' "$line" >&2; done)
     rc=${out##*exit }; out=${out%exit *}
   elif [ "$n" = live-operations ]; then
-    out=$(run_live_operations "$f" 2>&1); rc=$?
+    out=$(run_live_operations "$f" 1 3 2>&1); rc=$?
+  elif [ "$n" = live-operations-more ]; then
+    out=$(run_live_operations "$f" 2 4 2>&1); rc=$?
   else
     case $f in
       *.py) set -- python3 -B "$f" ;;

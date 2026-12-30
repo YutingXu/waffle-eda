@@ -99,7 +99,7 @@ for test_path in $test_paths; do
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
     ratchet) reason="requires Node child processes and Git (the Node inventory runs it)" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
-    add-existing-live|collab-session|folder-project-editor|folder-save-every-field|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
+    add-existing-live|collab-session|folder-project-editor|folder-save-every-field|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|live-operations-more|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;
     source-copy-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc and qfsae-0.PcbDoc fixtures" ;;
     *) reason= ;;
