@@ -423,7 +423,11 @@ globalThis.WaffleNavCommon = (() => {
   const statusBar = hasDOM() && document.querySelector("footer.statusbar");
   if (statusBar) {
     const load = () => globalThis.WaffleLazy.need("WaffleStatusBar");
-    const menu = e => { e.preventDefault(); load().then(S => S.menu(e), err => globalThis.WaffleNavHost?.info(err.message)); };
+    const menu = e => {
+      // Inside an open menu of the bar (Grid) the key belongs to that menu, as before (Windows and Linux send contextmenu with it).
+      if (/** @type {Element} */ (e.target).closest?.(".menu-items,[role=menu]")) return;
+      e.preventDefault(); load().then(S => S.menu(e), err => globalThis.WaffleNavHost?.info(err.message));
+    };
     let saved = null;
     try { saved = globalThis.WafflePref.get("workbench.statusBar"); } catch {}
     if (saved) {
@@ -441,8 +445,6 @@ globalThis.WaffleNavCommon = (() => {
       P.on?.("workbench.statusBar", () => load().then(S => S.apply(), () => {})), () => {}), {once:true});
     statusBar.addEventListener("contextmenu", menu);
     statusBar.addEventListener("keydown", e => {
-      // Inside an open menu of the bar (Grid) the key belongs to that menu, as before.
-      if (/** @type {Element} */ (e.target).closest?.(".menu-items,[role=menu]")) return;
       if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) menu(e);
     });
   }

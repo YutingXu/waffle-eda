@@ -498,6 +498,10 @@ globalThis.WaffleInsightsPCB = (() => {
     const s = I().settingsFor(I().check("returnPlane"), ctx.opts);
     return {returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3};
   }
+  // What the kept analysis was started with: another answer to either starts it again.
+  const siSig = ctx => JSON.stringify([siOptions(ctx), ctx.opts.inputStamps?.get("returnPlane")]);
+  // The parts that are not fitted, which the active variant and the schematic say too.
+  const leftOut = (project, doc, defs) => G.WaffleVariants ? G.WaffleVariants.leftOut(project, doc, defs).join() : "";
   const viewOf = ctx => ({itemsIn: (b, keep, kinds, any) => ctx.itemsIn(b, keep, kinds, any), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
   // The stitching via a missing-via row suggests (return-path.js), worked out with the analysis that
   // found the row (it reads only the board and the distance, not the pass).
@@ -534,7 +538,7 @@ globalThis.WaffleInsightsPCB = (() => {
     if (!K || K.dead || !p || !change) return null;
     if (K.followed?.token === p.to) return K.followed.sets;
     let sets = null;
-    if (K.sig === JSON.stringify(siOptions(ctx)) && p.from && (K.token === p.from || K.prev === p.from)) {
+    if (K.sig === siSig(ctx) && p.from && (K.token === p.from || K.prev === p.from)) {
       // A pass that stopped before it ended left the analysis ahead of the engine's findings: it follows what
       // changed since that pass, and the nets that pass was to read again are still to be read.
       const ahead = K.token !== p.from;
@@ -564,7 +568,7 @@ globalThis.WaffleInsightsPCB = (() => {
     try {
       if (ctx.pass && SI.kept) {
         const k = SI.kept(ctx.doc, ctx.defs, {...o, suggest: suggester(ctx)});
-        k.sig = JSON.stringify(siOptions(ctx));
+        k.sig = siSig(ctx);
         k.start(ctx.doc.items);
         ctx._si = yield* reading(ctx, k, k.context());
         at(k, ctx.pass); k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
@@ -885,9 +889,9 @@ globalThis.WaffleInsightsPCB = (() => {
   // Per supply net: each IC (U…, IC…, three pads or more) with pins on it, and the capacitors (C…, two
   // pads) between it and a ground. An edit of a part or pad concerns the nets of its pins, as they
   // were and as they are; only those nets' pads are placed.
-  function decouplingOf(ctx, net, supply = ctx.isPower(net)) {
+  function decouplingOf(ctx, net, fits, supply = ctx.isPower(net)) {
     const caps = [], ics = [];
-    if (supply) for (const part of ctx.netItemsOf(net).filter(i => i.kind === "part")) {
+    if (supply) for (const part of ctx.netItemsOf(net).filter(i => i.kind === "part" && fits(i))) {
       const ref = part.ref || "", ic = /^(U|IC)\d/i.test(ref);
       if (!ic && !/^C\d/i.test(ref)) continue;
       const all = ctx.partPads(part);
@@ -912,8 +916,10 @@ globalThis.WaffleInsightsPCB = (() => {
   }
   function decapCheck(ctx, scope) {
     const s = ctx.settings, out = [];
+    if (!G.WaffleVariants) { ctx.notes.push("Decoupling capacitors were not checked (the assembly variants module is not loaded)."); return out; }
+    const fits = G.WaffleVariants.fitter(ctx.project, ctx.doc, ctx.defs);
     for (const net of scope?.nets ?? ctx.netNames()) {
-      const {caps, ics, nearest} = decouplingOf(ctx, net);
+      const {caps, ics, nearest} = decouplingOf(ctx, net, fits);
       if (!caps.length) continue;
       for (const {part, pins} of ics) {
         let worst = null;
@@ -938,9 +944,10 @@ globalThis.WaffleInsightsPCB = (() => {
   /** The decoupling of a board, the farthest first: each supply pin of an IC with its nearest capacitor, and each capacitor
    *  with its nearest supply pin. {supplies, limit, pins: [{part, pin, net, d?, cap?}], caps: [{part, pad, net, d?, to?, pin?}]}; no d: there is none on that net. */
   function decoupling(project, doc, defs) {
-    const ctx = I().context(project, doc, defs), supplies = suppliesOf(ctx), pins = [], caps = [], first = (a, b) => (b.d ?? Infinity) - (a.d ?? Infinity) || 0;
+    if (!G.WaffleVariants) throw Error("The assembly variants module is not loaded.");
+    const ctx = I().context(project, doc, defs), supplies = suppliesOf(ctx), fits = G.WaffleVariants.fitter(project, doc, defs), pins = [], caps = [], first = (a, b) => (b.d ?? Infinity) - (a.d ?? Infinity) || 0;
     for (const net of supplies) {
-      const found = decouplingOf(ctx, net, true);
+      const found = decouplingOf(ctx, net, fits, true);
       for (const {part, pins: own} of found.ics) for (const pin of own) { const best = found.nearest(pin); pins.push({part, pin, net, ...(best && {d: best.d, cap: best.c.part})}); }
       for (const {part, pad} of found.caps) {
         let best = null;
@@ -1197,7 +1204,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", dirtyKinds: ["polygon"], heavy: true, copper: true, needs: ["WafflePolygonPour"],
       defaults: {width: {low: .3, normal: .5, high: .8}, ratio: 2.5}, settings: [{key: "width", label: "Neck narrower than", unit: "mm", min: .05, max: 5, step: .05}], run: neckCheck});
     R({id: "returnPlane", kind: "pcb", severity: "advice", title: t("insights.return.title"), why: t("insights.return.why"), prefHelp: () => t("insights.return.pref_help"), learnMore: t("insights.return.learn"), scope: "net", heavy: true,
-      needs: ["WaffleSI", "WaffleReturnPath"], alsoNets: returnAlsoNets, follow: followed, copper: true,
+      needs: ["WaffleSI", "WaffleReturnPath"], schematicInputs: true, inputStamp: leftOut, alsoNets: returnAlsoNets, follow: followed, copper: true,
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});
@@ -1211,7 +1218,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "thermalCurrent", kind: "pcb", severity: "advice", title: t("insights.thermal.title"), why: t("insights.thermal.why"), prefHelp: () => t("insights.thermal.pref_help"), learnMore: t("insights.thermal.learn"), scope: "net", needs: ["WafflePolygonPour"], alsoKinds: ["part", "pad"],
       run: thermalCheck});
     R({id: "viaInPad", kind: "pcb", severity: "advice", title: t("insights.vip.title"), why: t("insights.vip.why"), prefHelp: () => t("insights.vip.pref_help"), learnMore: t("insights.vip.learn"), scope: "area", reach: 3, run: vipCheck});
-    R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "net", dirtyKinds: ["part", "pad"],
+    R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "net", dirtyKinds: ["part", "pad"], needs: ["WaffleVariants"], schematicInputs: true, inputStamp: leftOut,
       defaults: {distance: {low: 10, normal: 5, high: 3}}, settings: [{key: "distance", label: "Capacitor farther than", unit: "mm", min: .5, max: 50, step: .5}], run: decapCheck});
     R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: pairAlsoNets, follow: followed, copper: true,
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},

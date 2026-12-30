@@ -91,7 +91,7 @@ globalThis.WafflePasteSpecial = (() => {
         }
         if (o.labels === "increment" && LABEL_KINDS.has(item.kind) && typeof item.text === "string") item.text = step(src?.text ?? item.text, (k + 1) * inc);
         if (o.keepNets === false) {
-          if (item.kind === "part" && item.pinNets) item.pinNets = {};
+          if (item.kind === "part" && item.pinNets) item.pinNets = A.newPinNets(A.placedFootprint(first.defs, item, doc));
           if (typeof item.net === "string") item.net = "";
         }
         if (k && (dx || dy)) A.moveItem(item, k * dx, k * dy);

@@ -541,7 +541,7 @@ function checkField(M, e, target, normName) {
       const actualMode = Number.isInteger(target.displayMode) ? target.displayMode : (target.alt ? 1 : 0);
       return actualMode === num(f.DISPLAYMODE, 0) ? {held:true} : {lost:"display mode"};
     }
-    if (normName === "COMPONENTKIND") return def?.componentKind === COMP_KINDS[num(f.COMPONENTKIND, 0)] ? {held:true} : {lost:"component kind"};
+    if (/^COMPONENTKIND(VERSION[23])?$/.test(normName)) return def?.componentKind === (COMP_KINDS[num(f.COMPONENTKINDVERSION3 ?? f.COMPONENTKINDVERSION2 ?? f.COMPONENTKIND, 0)] ?? undefined) ? {held:true} : {lost:"component kind"};
     if (normName === "ISMIRRORED") {
       if (falsy(f.ISMIRRORED)) return !target.mirror ? {held:true} : {lost:"unexpected mirror"};
       return target.mirror ? {held:true} : {lost:"ISMIRRORED=T not imported onto component"};

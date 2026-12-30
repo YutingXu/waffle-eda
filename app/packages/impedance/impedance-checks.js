@@ -500,8 +500,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const allVias = geo.vias.map(v => ({id: v.id, net: v.net, at: v.at, r: (v.diameter || .6) / 2, span: spanOf(v)}));
       const vias = allVias.filter(v => profiledNets.has(v.net));
       const stitches = allVias.filter(v => !profiledNets.has(v.net)).map(v => ({...v, covers: k => { const i = order.get(k); return i != null && i >= v.span[0] && i <= v.span[1]; }}));
-      const caps = [];
-      for (const i of doc.items || []) if (i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
+      const caps = (doc.items || []).map(SI.capReader(env.project, doc, defs)).filter(Boolean);
       const copperCuts = (k, ax, ay, bx, by, out) => layerIdx(k).cuts(ax, ay, bx, by, out);
       found.push(...referenceCheck({tracks, values, copperAt, copperCuts, holes: vias}), ...referenceChangeCheck({vias, tracks, values, refNet, stitches, caps}, {most}));
       for (const n of local) notes?.push?.(n);

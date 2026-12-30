@@ -20,17 +20,17 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
-// The tests run as three suites, each within a suite's time limit: this file's own, tests/pcb/pour-area-kept.cjs
-// for the one that goes through a holder kept as the refill worker keeps one, and tests/pcb/pour-area-solvers.cjs for
-// the one whose solves are answered by solve workers.
+// The tests run as four suites, each within a suite's time limit: this file's own, tests/pcb/pour-area-worker.cjs for
+// the worker's jobs and the island settings, tests/pcb/pour-area-kept.cjs for the one that goes through a holder kept as
+// the refill worker keeps one, and tests/pcb/pour-area-solvers.cjs for the one whose solves are answered by solve workers.
 const part = process.env.POUR_AREA_PART || "area", walk = part === "solvers" ? require("../support/freed-rings.cjs") : null;
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "undo-store"]) require(P.appFile(m + ".js"));
 walk?.loaded();
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, I = PP._internal;
-// (This file's own suite takes the quick run's steps under JavaScriptCore: with all of them it reaches a suite's time limit there.)
-const quick = process.argv.includes("--quick") || part === "area" && !process.versions.node, large = process.argv.includes("--large");
+// (This file's own suite and the worker's take the quick run's steps under JavaScriptCore: with all of them they reach a suite's time limit there.)
+const quick = process.argv.includes("--quick") || (part === "area" || part === "worker") && !process.versions.node, large = process.argv.includes("--large");
 const arcRuns = {found: 0, tested: 0};
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
@@ -426,12 +426,12 @@ test("board of tests/pcb/pour-area.cjs (vias, relief, Remove Necks): every refil
 test("the worker's own jobs (its choice of stale pours, then the dependent pours it names): stored copper equals a full repour", async () => {
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [41, 42, ...(quick ? [] : [43, 44]), ...more(500)]) await run("board 40, worker", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true});
   for (const seed of [51, ...(quick ? [] : [52]), ...more(600)]) await run("via grid, worker", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true});
-});
+}, "worker");
 test("the board sent whole before every job, the sessions kept: stored copper equals a full repour", async () => {
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [61, 62, ...(quick ? [] : [63, 64]), ...more(700)]) await run("board 40, resent", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true, resend: true});
   for (const seed of [71, ...(quick ? [] : [72]), ...more(800)]) await run("via grid, resent", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, resend: true});
   for (const seed of [81, ...more(900)]) await run("board 40, resent, every pour", bench(40), {seed, steps: quick ? 10 : 20, resend: true});
-});
+}, "worker");
 test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced in place, the log, the signing's table of rows)", async () => {
   const before = {...prepared};
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [131, 132, ...(quick ? [] : [133, 134]), ...more(1400)]) await run("board 40, kept mirror", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 25), worker: true, kept: true});
@@ -458,14 +458,14 @@ test("which sessions the bound drops: the last refill's stay first, the largest 
   assert.equal(kept(sizes, 1, ["c", "d", "e"]), "c", "the first stays however large it is");
   assert.equal(kept(sizes, 35, []), "de", "a refill of no pour keeps the newest");
   assert.equal(kept({}, 10, ["a"]), "", "no session");
-});
+}, "worker");
 test("the worker's sessions bounded to a few pours' (live-pour-worker.js SESSION_BYTES): stored copper equals a full repour", async () => {
   const before = bounded.dropped;
   for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) await run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600000});
   for (const seed of [171, ...more(1800)]) await run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
   console.log("  sessions dropped: " + (bounded.dropped - before));
   assert.ok(bounded.dropped - before > 10, "the bound dropped sessions");
-});
+}, "worker");
 test("island settings (remove dead copper, min island area, min primitive) alone, together and beside other edits: every refill equals a full repour, the saved pour records too", async () => {
   for (const seed of [181, ...(quick ? [] : [182, 183]), ...more(1900)]) await run("board 40 + netless, islands", islandBench(), {seed, steps: quick ? 12 : 25, island: true});
   for (const seed of [191, ...(quick ? [] : [192, 193]), ...more(2000)]) await run("board 40 + netless, islands, kept mirror", islandBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
@@ -475,7 +475,7 @@ test("island settings (remove dead copper, min island area, min primitive) alone
   assert.ok(islandStats.kept >= (quick ? 4 : 15), "island-setting changes kept their preparations");
   assert.ok(islandStats.dependents > 0, "an earlier pour's island tests changed a later pour's copper");
   assert.ok(islandStats.saved > 5, "saved records compared");
-});
+}, "worker");
 test("zones of a KiCad board, their keep-outs and a rule below another: every refill equals a full repour", async () => {
   const its = /keep-out|rule|move|bend|net change|clearance|undo|redo/;
   for (const seed of [241, ...more(2400)]) await run("board 40, zones", zoneBench(), {seed, steps: quick ? 12 : 25, zones: true, kinds: its});

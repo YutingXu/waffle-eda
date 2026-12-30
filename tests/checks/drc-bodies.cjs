@@ -211,6 +211,10 @@ test("batch DRC reports wantsBodies and unfitted parts, and drops bodies without
   p.journal.record(p.doc, null, null, "1");
   assert.equal((await p.ask("batch")).wantsBodies, null);
   assert.equal(C3.letGo(Infinity), 0, "batch drops body trees when the rule is off");
+  assert.equal((await p.ask("batch")).unfit, undefined);
+  R.store(p.doc, p.project, R.migrate({...R.create(), list: [rule("Return", "returnPath", {})]}));
+  p.journal.record(p.doc, null, null, "1");
+  assert.equal((await p.ask("batch")).unfit, p.doc.items[0].id, "the return path rule reads which capacitors are fitted");
 });
 
 test("a linked KiCad model is asked for, checked, and re-evaluated when dropped after a folder change", async () => {

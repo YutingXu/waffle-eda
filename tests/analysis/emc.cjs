@@ -122,6 +122,12 @@ function cleanBoard(extraItems = [], overrideItems = null) {
   assert.ok(r.findings.some(f => f.check === "decoupling_proximity" && f.net === "VIN" && f.measured > 10),
     "must detect far decoupling cap: " + JSON.stringify(r.findings));
 
+  // A capacitor that is not fitted decouples nothing.
+  const bare = cleanBoard();
+  assert.equal(E.screen(bare, defs, {checks: ["decoupling_proximity"]}).findings.length, 0);
+  bare.items.find(i => i.id === "c1").dnp = true;
+  assert.ok(E.screen(bare, defs, {checks: ["decoupling_proximity"]}).findings.some(f => f.net === "VIN" && f.measured === null), "an unfitted capacitor is not counted");
+
   // Close cap (3 mm away) but remove nearby GND via vg1 -> must catch missing cap GND via!
   const items2 = cleanBoard().items.filter(i => i.id !== "vg1");
   const r2 = E.screen(cleanBoard([], items2), defs, {checks: ["decoupling_proximity"]});

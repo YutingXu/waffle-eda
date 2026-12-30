@@ -321,15 +321,14 @@ globalThis.WaffleProjectArchiveUI = (() => {
     host.folderProject?.()?.markSidecarsDirty?.();
     host.info("Import data discarded. Save all to update the project folder.");return true;
   }
-  async function readProjectZIP(file,{signal,install=false,reference=false}={}) {
+  async function readProjectZIP(file,{signal,install=false}={}) {
     check(file.size<=Z.bounds.totalBytes,"The selected ZIP exceeds the project archive size limit.");
     stop(signal);
     const zip=Z.zipDirectory(new Uint8Array(await file.arrayBuffer())),projects=await zip.projects({signal});
     check(projects.length,"This ZIP contains no Waffle format 2 project.");
-    if(reference && projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
-    const count=projects.length===1?"This ZIP holds one project.":"This ZIP holds "+projects.length+" projects. "+
-      (install?"Choose the one to extract into a new folder.":"Choose the one to open.");
-    const pick=await choose("Open project ZIP",count,projects.map(p=>p.prefix+p.manifest),
+    if(projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
+    const pick=await choose("Open project ZIP","This ZIP holds "+WaffleI18n.plural(projects.length,"project")+". "+
+      (install?"Choose the one to extract into a new folder.":"Choose the one to open."),projects.map(p=>p.prefix+p.manifest),
       [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]],{caption:"Project",size:"small",scope:"app"});
     if(pick?.id==="open")return Z.extract(zip,projects[pick.index],Z.verifyClosure,{signal});
   }
@@ -337,7 +336,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
   async function chooseReference() {
     const file=await G.WaffleIO.pickFile([".zip"]);
     if(!file)return null;
-    const verified=await readProjectZIP(file,{reference:true});
+    const verified=await readProjectZIP(file);
     if(!verified)return null;
     // WaffleFolderProject is defined by the WaffleFolderProjectUI module (shell/project-io-staging/folder-project.js).
     const [B]=await G.WaffleLazy.need(["WaffleBrowserProject","WaffleFolderProjectUI"]),F=G.WaffleFolderProject;

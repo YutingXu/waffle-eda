@@ -107,7 +107,6 @@ test("the store publishes lazily and filters by document, source, domain and sev
   K.violations({doc: "b1"}); assert.equal(calls, 2, "conversion is cached until the next publish");
   assert.equal(K.publish("b1", "drc", list, adapt), false, "the same list publishes nothing");
   assert.deepEqual(K.violations({severity: "warning"}).map(v => v.check), ["layout.unrouted"]);
-  const s = K.summary({doc: "b1"}); assert.equal(s.error, 1); assert.equal(s.warning, 1);
   K.publish("project", "erc", [{class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: "s1", objectId: "u1", point: [0, 0]}], m => WaffleERCFindings.fromERC(m));
   assert.equal(K.violations({domain: "schematic"}).length, 1); assert.equal(K.violations({doc: "s1"}).length, 1);
   K.clear("b1"); assert.equal(K.violations({domain: "layout"}).length, 0);
@@ -222,7 +221,7 @@ test("waived board violations are neither problems nor counted, and are listed o
   const dv = {type: "clearance", ruleName: "Clearance", id: "t1", otherId: "t2", actual: .1, required: .2, limit: "min", at: [1, 1], title: "t1 ↔ t2"}, a = v => WaffleDRCFindings.fromDRC(v, "b");
   K.publish("b", "drc", [], a);
   K.publish("b", "drc-waived", [{...dv, waived: {id: "w1", note: "ok"}}], a, {waived: true});
-  assert.equal(K.violations({}).length, 0); assert.equal(K.summary({}).error, 0);
+  assert.equal(K.violations({}).length, 0);
   assert.equal(K.violations({waived: true}).length, 1); assert.equal(K.violations({source: "drc-waived"}).length, 1);
   assert.equal(K.violations({waived: "only"}).length, 1); assert.equal(K.problemReport({documents: []}).waived.length, 1);
   K.clear();

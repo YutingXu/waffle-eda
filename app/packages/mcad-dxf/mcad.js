@@ -219,7 +219,7 @@ globalThis.WaffleMCAD = (() => {
     const S = G.WaffleSTEP, doc = {id: "x", kind: "pcb", name: "x", grid: 1, outline: [[-1, -1], [1, -1], [1, 1], [-1, 1]], items: [{id: "q", kind: "part", def: def.id, ref: "", value: "", x: 0, y: 0, angle: 0, mirror}], notes: []};
     try {
       const library = [{...def, model3d: undefined, footprint: {...def.footprint, bodies3d: undefined, model3d: undefined}}];
-      const f = S.flattenLoop(S.model({name: "p", documents: [doc], library}, "x", {holes: false, models: false}).parts[0].body.loops[0], 0.02), out = [];
+      const f = S.flattenLoop(S.model({name: "p", documents: [doc], library}, "x", {holes: false, models: false, estimates: true}).parts[0].body.loops[0], 0.02), out = [];
       for (let i = 0; i < f.length; i += 2) out.push([r4(f[i]), r4(-f[i + 1])]);
       if (out.length > 2) return out;
     } catch { /* silent: probe (a footprint nothing can be drawn from has the box below) */ }

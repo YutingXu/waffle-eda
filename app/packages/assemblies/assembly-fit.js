@@ -215,11 +215,11 @@ globalThis.WaffleAssemblyFit = (() => {
         play: {nearer: play?.nearer ?? 0, farther: play?.farther ?? 0, beside: play?.beside ?? 0, bend: play?.bend ?? 0},
         bare: false, basis: orthoBasis(dir, ref), explicitRef: !!opens.ref};
     }
-    // Check if all contacts on this interface are bare lands (free pads, contact.land, unfitted, or mechanical componentKind === 3).
+    // Check if all contacts on this interface are bare lands: free pads, those stated so, and those of a part that is not fitted or has nothing standing on the board.
     const allBare = face.contacts.length > 0 && face.contacts.every(c => {
       if (c.terminal === undefined || c.land === true) return true;
-      const it = itemOf(s, c.ownerId), d = it && defs.get(it.def);
-      if (d?.componentKind === 3) return true;
+      const it = itemOf(s, c.ownerId), shown = it?.kind === "part" && G.WafflePartBody.bodySource(s.project, doc, it, defs, s.variant?.id ?? null);
+      if (shown && G.WafflePartBody.isEmpty(it, shown)) return true;
       const pads = padsByTerminal(s, c.ownerId, c.terminal);
       return pads.length > 0 && !pads[0].fitted;
     });

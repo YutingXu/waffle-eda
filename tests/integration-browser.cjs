@@ -360,9 +360,9 @@ async function installedExtensionStartup(browser){
     }
     await page.reload();
     await waitForFunction(page,()=>globalThis.WaffleStartPage?.isOpen()&&
-      globalThis.WaffleExtensions?.list().some(row=>row.id==="test.startup-startup"&&row.status==="active"));
+      globalThis.WaffleExtensions?.list().some(row=>row.id==="test.startup-startup"&&!["inactive","activating"].includes(row.status)));
     assert.deepEqual(await page.evaluate(()=>WaffleExtensions.list().filter(row=>row.id.startsWith("test.startup-"))
-      .map(row=>[row.id,row.status])),[
+      .map(row=>[row.id,row.status,...row.errors])),[
       ["test.startup-startup","active"],["test.startup-command","inactive"],["test.startup-board","inactive"]
     ]);
     assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.startup")),"ran");

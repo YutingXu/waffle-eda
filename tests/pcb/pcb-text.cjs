@@ -207,6 +207,18 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   assert.notDeepEqual(T.layoutItem({...placed,family:"Other"}).box,fitted.box);
   const frame={...item,justify:"bottom-left",text:"H\nH",sourceTextBox:{...placed.sourceTextBox,mode:"frame",text:"H\nH",height:8,width:9}};
   const framed=T.layoutItem(frame);close(framed.box[2],.5*1.4/1.1);close(framed.box[1],-1.6*1.4/1.1);
+  // A substitute that runs wider than the file's frame is condensed to it, and is not broken over a line that the frame has no room for.
+  const tight=T.layoutItem({...frame,text:"HH HH",sourceTextBox:{...frame.sourceTextBox,text:"HH HH",width:2,height:1}});
+  assert.equal(tight.lines,1);close(tight.metrics[2]-tight.metrics[0],(2.9/3)*2);close(tight.box[3]-tight.box[1],.7*1.4/1.1);
+  // Only what the file laid out there is condensed: an edited text, size or font keeps its letters' width, and wraps.
+  const fitting={...frame,text:"HH HH",sourceTextBox:{...frame.sourceTextBox,text:"HH HH",width:2,height:1}},letter=item=>{const xs=T.layoutItem(item).polygons[0].outer.map(q=>q[0]);return (Math.max(...xs)-Math.min(...xs))/item.size;};
+  for(const change of [{text:"HH HH HH HH"},{size:2*frame.size},{family:"Other"},{bold:false}]){
+    const edited={...fitting,...change};close(letter(edited),.5/1.1);assert.ok(letter(fitting)<.4);assert.ok(T.layoutItem(edited).lines>1);
+  }
+  // The box that Altium left from another text or size is not the ink of this one.
+  const stale=(text,height,size)=>T.layoutItem({...placed,text,size,sourceTextBox:{...placed.sourceTextBox,text,mode:"ink",width:9,height,size}}).box;
+  for(const [text,height,size] of [["HHoH",5.3,2.4],["HHH",5.3,5.5]]){const b=stale(text,height,size);close(b[3]-b[1],.7*size/1.1);}
+  close(stale("HoH",1.2,1.4)[3]*2,1.2);
   const renamed={...placed,text:"HH",sourceTextBox:{...placed.sourceTextBox,mode:"ink"}};
   close(T.layoutItem(renamed).box[3]-T.layoutItem(renamed).box[1],.7*1.4/1.1);
   const cold={...placed,text:"XYZ",sourceTextBox:{...placed.sourceTextBox,text:"XYZ",mode:"ink"}};

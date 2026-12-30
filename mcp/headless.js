@@ -1129,7 +1129,7 @@ globalThis.WaffleHeadless = (() => {
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
       const on = WaffleLayers.padLayer(part, pad), layer = /^(Top|Bottom|Inner \d+)$/.test(on || "") ? on : null;
       if (named && layer && named !== layer) fail(part.ref + " pad " + pad.number + " is on " + layer + ", not on " + named + ".");
-      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: named || layer};
+      return {at: Waffle.world([pad.x, pad.y], part), net: WaffleResolvedLand.padNet(pad, part) || "", layer: named || layer};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
     return {at: [end.x, end.y], net: "", layer: named};

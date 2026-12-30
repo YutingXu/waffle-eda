@@ -196,7 +196,8 @@ globalThis.WafflePourManagerUI = (() => {
     const P = PP();
     rowsNow = doc ? rows(doc, host.defs(), {project: host.project()}) : [];
     if(rowsNow.some(r=>r.state==="pending"||r.state==="unknown")){
-      const work=P.live.prepare(doc,host.defs());
+      // (a live refill that ends with the copper as it was tells no change)
+      const work=P.live.prepare(doc,host.defs())||P.live.owes(doc)&&P.live.settled(doc);
       if(work&&work!==copperPreparation){
         copperPreparation=work;
         work.then(()=>{if(copperPreparation===work){copperPreparation=null;schedule();}});

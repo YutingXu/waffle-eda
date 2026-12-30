@@ -14,7 +14,7 @@ for (const m of [
   "rules", "viastack", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb",
   "mask-openings", "dfm", "dfa", "sch-objects", "erc", "findings", "cross-findings", "checks",
   "checks-cross", "net-intent", "net-intent-index", "insights", "insights-pcb", "insights-sch",
-  "insights-intent", "undo-store"
+  "insights-intent", "undo-store", "variants"
 ]) require(appFile(m + ".js"));
 
 const now = () => (globalThis.performance?.now ? performance.now() : Date.now());

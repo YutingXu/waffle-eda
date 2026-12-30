@@ -156,7 +156,6 @@ async function browserPan() {
         mimeType: "application/zip",
         buffer: Buffer.from(archive)
       });
-    await page.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
     await page.waitForFunction(
       () => mathPaints.seen.length > 0 && WaffleNavHost.doc().name === "Equation notebook",
       null,

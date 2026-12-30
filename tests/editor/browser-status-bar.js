@@ -286,6 +286,8 @@ async function statusBarCustomization(page) {
     "every menu has the normal ink, whatever bar it hangs from");
   await gridItem.focus();
   await page.keyboard.press("Shift+F10");
+  // (Windows and Linux send this event with the key, a Mac does not)
+  await gridItem.dispatchEvent("contextmenu", {bubbles:true, cancelable:true, composed:true});
   await page.waitForTimeout(150);
   assert.equal(await menu.count(), 0, "no Status Bar menu from inside the Grid menu");
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest("#status-grid-menu")), true, "focus stays in the Grid menu");

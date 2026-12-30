@@ -156,18 +156,23 @@ globalThis.WafflePCBTextRich = (() => {
   // vShift(top, bottom) is layout()'s vertical justification.
   function truetype(lines, p, h, pitch, hFactor, vShift) {
     const polygons = [];
-    let metricsWidth = 0;
+    let metricsWidth = 0, fit = 1;
     const key = fontKey(p), m = ttMetric(key);
     // Altium's TrueType height includes the font's ascender and descender.
     // Waffle-authored text specifies the height of a capital letter.
     const s = h / (p.sourceMode ? m.cell || 1 : m.cap);
     if (p.sourceFrame) {
       const maxWidth = Math.max(0,p.sourceFrame.width - 2 * (p.sourceFrame.margin || 0));
-      lines = lines.flatMap(line => {
+      // The font here may run wider than the file's own, for which another stands in when it is not installed. A frame too low for a
+      // second line held each line whole, and any frame held its longest word: the letters are condensed to do so again. Text that
+      // was edited since wraps at its own width.
+      const whole = p.framedAsRead && p.sourceFrame.height < 1.6 * p.sourceFrame.size, held = whole ? lines.map(line => line.trimEnd()) : lines.flatMap(line => line.split(/\s+/));
+      if (maxWidth && p.framedAsRead) fit = Math.min(1, maxWidth / Math.max(1e-9, ...held.map(run => source().advance(key, run) * s)));
+      if (!whole) lines = lines.flatMap(line => {
         const wrapped = [];
         let run = "";
         for (const word of line.match(/\S+\s*|\s+/g) || []) {
-          if (run.trim() && source().advance(key,(run+word).trimEnd())*s > maxWidth) {
+          if (run.trim() && source().advance(key,(run+word).trimEnd())*s*fit > maxWidth + 1e-9) {
             wrapped.push(run.trimEnd()); run = "";
           }
           run += word;
@@ -179,15 +184,15 @@ globalThis.WafflePCBTextRich = (() => {
     const top = -m.cap*s, bottom = (lines.length-1)*pitch;
     const dy0 = vShift(top, bottom);
     lines.forEach((line, li) => {
-      const chars = Array.from(line), width = source().advance(key, line) * s;
+      const chars = Array.from(line), width = source().advance(key, line) * s * fit;
       metricsWidth = Math.max(metricsWidth, width);
       const start = -width * hFactor, base = li * pitch + dy0;
       let prefix = "";
       for (const ch of chars) {
-        const x0 = start + source().advance(key, prefix) * s;
+        const x0 = start + source().advance(key, prefix) * s * fit;
         prefix += ch;
         for (const poly of ttGlyph(key, ch)) {
-          const map = q => [x0 + q[0] * s, base + q[1] * s];
+          const map = q => [x0 + q[0] * s * fit, base + q[1] * s];
           polygons.push({outer: poly.outer.map(map), holes: poly.holes.map(r => r.map(map))});
         }
       }

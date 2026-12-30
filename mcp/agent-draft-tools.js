@@ -248,7 +248,7 @@ globalThis.WaffleDraftTools = (() => {
   function pinsOf(doc, part, defs, graph, all) {
     return A.pins(part, defs.get(part.def), doc.kind).filter(x => all || !x.thermalVia)
       .map(x => ({at: point(x.at), ...(doc.kind === "pcb" && {size: [round(x.w || x.diameter || 0), round(x.h || x.diameter || 0)]}), number: String(x.number),
-      ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : part.pinNets?.[x.number]) || null}));
+      ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : WaffleResolvedLand.padNet(x, part)) || null}));
   }
   const pickFull = ({mpn, parameters}, description) => ({...(description && {description}), ...(mpn && {mpn}), ...(Object.keys(parameters).length && {parameters})});
   /** What a part is ordered by and its parameters, its own before those of its library part. A part of an imported board can have them on its sheet alone. */
@@ -742,7 +742,7 @@ globalThis.WaffleDraftTools = (() => {
   function routeConnection({through = [], ...a}) {
     const p = seen(), board = documentOf(p, a.document_id), id = board.id, defs = defsOf(p), ids = endsOf(p, {...a, document_id: id});
     const pads = [a.from, a.to].map(e => { const part = e.component != null && A.findPart(board, e.component), all = part ? A.placedFootprint(defs, part, board)?.pads || [] : [];
-      const pad = e.pad == null && all.length === 1 ? all[0] : all.find(x => String(x.number) === String(e.pad)); return pad && {net: part.pinNets?.[pad.number], width: Math.min(pad.w, pad.h)}; });
+      const pad = e.pad == null && all.length === 1 ? all[0] : all.find(x => String(x.number) === String(e.pad)); return pad && {net: WaffleResolvedLand.padNet(pad, part), width: Math.min(pad.w, pad.h)}; });
     const net = a.net ?? pads.find(x => x?.net)?.net, usual = a.width == null && net && widthsOf(id)[net], had = itemsOf(id), notes = [];
     // As wide as the net's other tracks, but no wider than the pads.
     const width = a.width ?? (usual ? Math.min(usual, ...pads.filter(Boolean).map(x => x.width)) : undefined), ends = [a.from, ...through.map(([x, y]) => ({x, y})), a.to];

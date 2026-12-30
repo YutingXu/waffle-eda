@@ -413,17 +413,8 @@ globalThis.WaffleSchObjects = (() => {
     return {side, offset, distance:d[side]};
   }
 
-  // ------------------------------------------------------------------ component kinds
-  // Altium's Component Type (SchDoc COMPONENTKIND 0-6), kept on the part or its definition.
-  // Graphical parts are drawings (no netlist, ERC or BOM); mechanical parts go to the board
-  // but not into nets, ERC or the BOM; net ties join nets on purpose.
-  const COMPONENT_KINDS = ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
-  function componentKind(item, def) {
-    const raw = item?.componentKind ?? def?.componentKind;
-    if (Number.isInteger(raw)) return COMPONENT_KINDS[raw] || "standard";
-    const k = String(raw ?? "").replace(/[\s_()-]+/g, "").toLowerCase();
-    return COMPONENT_KINDS.find(c => c.toLowerCase() === k) || (/^\d$/.test(k) ? COMPONENT_KINDS[+k] : null) || "standard";
-  }
+  // ------------------------------------------------------------------ component kinds (kernel/model/model.js)
+  const {COMPONENT_KINDS, componentKind} = A;
   const notElectrical = (item, def) => ["graphical", "mechanical"].includes(componentKind(item, def));
 
   // ------------------------------------------------------------------ drag to size

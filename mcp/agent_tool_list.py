@@ -85,7 +85,8 @@ ABOUT = {
     "stitch_vias": "Place stitching vias on a board: along a path of tracks (path), along the board edge (edge), over an area (area), or as return vias beside "
         "signal vias (return). Also places such a fence again (regenerate), removes it, or lists the fences (status).",
     "si_analysis": "Check the routed nets of a board for signal integrity: impedance of each piece against its target, breaks in the reference plane, missing return vias at "
-        "layer changes, estimated crosstalk, and the skew and uncoupled length of differential pairs. Lengths in mm. nets gives the detail of those nets.",
+        "layer changes, estimated crosstalk, and the skew and uncoupled length of differential pairs. A net without a target (from the impedance profile of its rule, "
+        "or given as target) has its impedance worked out, not judged. Lengths in mm. nets gives the detail of those nets.",
     "pdn_analyze": "Work out the DC voltage drop and current density of the power nets of a board, in V and A/mm². Uses the setups saved with the board unless setups is given; "
         "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the thickness of the copper, the voltage at each load, its drop against the limit, the densest "
         "place on each layer and the current of each via.",

@@ -125,7 +125,9 @@ async function workspaceWindow(page) {
       // The user edits in the main window; the change reaches this window with its refresh.
       user(edit) { edit(main.project.documents.find(d => d.id === board.id)); main.revision++; },
       refresh: () => WaffleProjectWindowClient.receive({type: "change"}),
-      track: id => board.items.find(i => i.id === id)};
+      track: id => board.items.find(i => i.id === id), said: []};
+    const status = document.getElementById("status");
+    new MutationObserver(() => main.said.push(status.textContent)).observe(status, {childList: true, characterData: true, subtree: true});
     globalThis.WaffleHost = {async workspaceWindow({operation, value}) {
       if (operation === "describe") return {writer: false, project: id, window: "second", tab: board.id};
       if (operation === "snapshot") return JSON.parse(JSON.stringify({document: value.document, revision: main.revision, epoch: "main", project: main.project}));
@@ -214,10 +216,12 @@ async function workspaceWindow(page) {
   assert.deepEqual(r.value, {applied: 1, by: 1}, "a copper refill while the callback waits leaves the transaction current");
 
   // Two quick edits of one field: the second replaces a width that is no longer there, so it is refused and says why.
+  // (What the status line says is noted as it comes: with a host, a page from disk cannot start its workers, and says so there too.)
+  await page.evaluate(() => { __main.said = []; });
   assert.deepEqual(await page.evaluate(id => [0.6, 0.9].map(width =>
     WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === id).width = width; }, "Widen")), tracks[6]), [true, true]);
   await page.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id).width === 0.6, tracks[6]);
-  assert.match(await page.evaluate(() => document.getElementById("status").textContent), /Review the current tab/);
+  assert.match((await page.evaluate(() => __main.said)).join("\n"), /Review the current tab/);
   // The user edits in this window while the script's first edit is on its way: it waits for that one and is made, and
   // the script's open transaction stops.
   r = await run(`const [a, b] = ${ids(5, 6)};

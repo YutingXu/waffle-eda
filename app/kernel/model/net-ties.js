@@ -5,8 +5,11 @@ globalThis.WaffleNetTies = (() => {
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const COPPER = /^(Top|Bottom|Multi|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const addSet = (m, k, v) => { let s = m.get(k); if (!s) m.set(k, s = new Set()); s.add(v); };
-  const flagged = g => !!g && g.netTie === true, isTieDef = d => !!d && (d.netTie === true || flagged(d.footprint) || flagged(d.symbol));
-  const tieFootprint = d => !!d?.footprint && (flagged(d.footprint) || d.netTie === true), tieSymbol = d => !!d?.symbol && (flagged(d.symbol) || d.netTie === true);
+  // A net tie is one by the mark of its definition, or by its component type, as in Altium ("Net Tie", "Net Tie (No BOM)").
+  const tieKind = (item, def) => globalThis.Waffle.componentKind(item, def).startsWith("netTie");
+  const flagged = g => !!g && g.netTie === true, marked = (g, d, item) => !!g && (flagged(g) || d.netTie === true || tieKind(item, d));
+  const isTieDef = (d, item) => !!d && (d.netTie === true || flagged(d.footprint) || flagged(d.symbol) || tieKind(item, d));
+  const tieFootprint = (d, item) => marked(d?.footprint, d, item), tieSymbol = (d, item) => marked(d?.symbol, d, item);
   function groups(def, kind = "pcb") {
     const g = kind === "pcb" ? def?.footprint : def?.symbol;
     const nums = [...new Set(((kind === "pcb" ? g?.pads : g?.pins) || []).map(p => String(p.number ?? "")).filter(Boolean))];
@@ -40,7 +43,7 @@ globalThis.WaffleNetTies = (() => {
         shapes: [path([[-half, 0], [half, 0]], "copper", {layer, width}), path([[-sx, -sy], [sx, -sy], [sx, sy], [-sx, sy]], "silk", {closed: true, width: .12})]}};
   }
   const starter = () => make(), defOf = (defs, item) => globalThis.Waffle.placedDefinition(defs, item);
-  const isTiePart = (item, defs) => item?.kind === "part" && tieFootprint(defOf(defs, item));
+  const isTiePart = (item, defs) => item?.kind === "part" && tieFootprint(defOf(defs, item), item);
   const partIds = (doc, defs) => { const out = new Set(); for (const i of doc?.items || []) if (isTiePart(i, defs)) out.add(i.id); return out.size ? out : null; };
   const padNet = (part, pad) => own(part.pinNets, pad.number) ? part.pinNets[pad.number] || "" : pad.net || "";
   function parts(doc, defs) {
@@ -179,7 +182,7 @@ globalThis.WaffleNetTies = (() => {
       };
       for (const item of g.doc.items) {
         const def = item.kind === "part" ? defs.get(item.def) : null;
-        if (!def || !tieSymbol(def) && !(isTieDef(def) && def.symbol)) continue;
+        if (!def?.symbol || !tieSymbol(def, item) && !isTieDef(def)) continue;
         ensureNets();
         const pins = A.pins(item, def, "schematic"), tied = new Set();
         for (const list of groups(def, "schematic")) {

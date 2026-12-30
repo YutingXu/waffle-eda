@@ -50,6 +50,7 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   A.validate(A.clone(p));
 }
 
+const {padNet} = require("../../app/kernel/geometry/resolved-land.js");
 // 3. Boards: keep net names (on by default) or clear them.
 {
   const p = A.project("PCB", WaffleParts.catalogue), pcb = p.documents[1];
@@ -61,6 +62,15 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   assert.deepEqual(pcb.items.map(i => i.net), ["VCC", "VCC", "VCC", "VCC"], "paste keeps nets");
   PS.build(p, pcb, clip, defsFor(p), {keepNets:false, count:2, dx:0, dy:5}).commit([20, 0]);
   assert.deepEqual(pcb.items.slice(4).map(i => i.net), ["", "", "", ""], "keep net names off clears them");
+  // An imported footprint names the nets of the part that it was read from. A new part has none of them, nor has a copy without its nets.
+  const def = A.clone(p.library.find(d => d.footprint?.pads?.length > 1)), nets = part => A.placedFootprint(defsFor(p), part, pcb).pads.map(pad => padNet(pad, part));
+  def.id = "imported"; for (const pad of def.footprint.pads) pad.net = "FOREIGN";
+  p.library.push(def);
+  const part = A.instantiate(p, def, [40, 0]), none = def.footprint.pads.map(() => "");
+  assert.deepEqual(nets(part), none);
+  part.pinNets[def.footprint.pads[0].number] = "VCC"; pcb.items.push(part);
+  PS.build(p, pcb, ES.capture(pcb, defsFor(p), new Set([part.id])), defsFor(p), {keepNets:false}).commit([60, 0]);
+  assert.deepEqual([nets(part)[0], nets(pcb.items.at(-1))], ["VCC", none]);
   A.validate(A.clone(p));
 }
 

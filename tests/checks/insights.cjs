@@ -514,6 +514,9 @@ test("decap: the nearest decoupling capacitor 20 mm from a power pin; 2 mm is fi
   const mk = x => board([part("U1", "ic8", 10, 10, {"1": "3V3", "2": "GND", "3": "SIG"}), part("C1", "c0402", x, 10, {"1": "3V3", "2": "GND"})]);
   const [d] = pair("decap", mk(30), mk(12));
   assert.match(d.message, /C1/);
+  // The near one does not count when it is not fitted.
+  const bare = mk(12); bare.items[1].dnp = true; bare.items.push(part("C2", "c0402", 30, 10, {"1": "3V3", "2": "GND"}));
+  assert.match(run(bare, "decap")[0].message, /C2/);
   // The key survives moving both parts together (a block move) and changes when the cap moves away.
   const a = mk(30), b = mk(30);
   b.items[0].id = a.items[0].id; b.items[1].id = a.items[1].id;

@@ -240,7 +240,7 @@ module.exports = async function panelsMenu(browser) {
       const tabs = [...s.querySelectorAll("[data-dock-tab]")], shown = tabs.filter(t => t.getClientRects().length);
       const font = node => parseFloat(getComputedStyle(node).fontSize);
       const cut = t => {const n = t.querySelector(".dock-tab-label"); return !!n && n.scrollWidth > n.clientWidth + .5;};
-      return {width:Math.round(box.width), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
+      return {width:Math.round(box.width), ends:Math.ceil(box.right - end.getBoundingClientRect().left), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
         inside:b.left >= box.left && b.right <= box.right + .5,
         overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent, overLabel:over.getAttribute("aria-label"),
         overInside:over.hidden || over.getBoundingClientRect().right <= b.left + .5,
@@ -274,7 +274,7 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(sch.tabH >= 28 && sch.tabFont >= sch.docFont && sch.fits && !sch.rail && !sch.edge,
       "schematic three-tab strip is usable at 1480×950: " + JSON.stringify(sch));
     assert.deepEqual([sch.cut, sch.hidden, sch.overflow], [[], [], 0], "all three schematic tabs show full labels");
-    assert.deepEqual([sch.widths.properties, sch.widths.components], [85, 98], "tabs are as wide as their labels: the × takes no room");
+    assert.ok(sch.shown.every(id => Math.abs(sch.widths[id] - sch.natural[id]) <= 1), "tabs are as wide as their labels in any font: the × takes no room " + JSON.stringify(sch));
     // Hover and selection change no width.
     const rest = sch.widths;
     const libraryTab = page.locator('[data-dock-tab="library"]');
@@ -290,13 +290,14 @@ module.exports = async function panelsMenu(browser) {
       const text = range.getBoundingClientRect(), glyph = getComputedStyle(x, "::before");
       // At rest the × is transparent but stays in the tab order and the accessibility tree.
       return {shown:getComputedStyle(x).opacity === "1" && getComputedStyle(x).visibility === "visible", mask:getComputedStyle(label).maskImage !== "none", inside:xr.left >= r.left && xr.right <= r.right,
-        // The glyph box is centred in its flex button: its centre line against the label's text box.
-        centre:+(((xr.top + xr.bottom) / 2) - (text.top + text.bottom) / 2).toFixed(2), glyph:parseFloat(glyph.height)};
+        // The glyph box is centred in its flex button: its centre line against the label's text box (half a pixel off
+        // where the font's line is an even number of pixels and the button's an odd one, as with Linux's font).
+        centred:Math.abs((xr.top + xr.bottom) / 2 - (text.top + text.bottom) / 2) <= .5, glyph:parseFloat(glyph.height)};
     }, id);
-    assert.deepEqual(await closeState("library"), {shown:false, mask:false, inside:true, centre:0, glyph:14}, "the selected tab shows no × at rest");
+    assert.deepEqual(await closeState("library"), {shown:false, mask:false, inside:true, centred:true, glyph:14}, "the selected tab shows no × at rest");
     await libraryTab.hover();
     let lib = await closeState("library");
-    assert.ok(lib.shown && lib.mask && lib.inside && Math.abs(lib.centre) <= .5, "hover shows the ×, on the label's centre line, over its faded end: " + JSON.stringify(lib));
+    assert.ok(lib.shown && lib.mask && lib.inside && lib.centred, "hover shows the ×, on the label's centre line, over its faded end: " + JSON.stringify(lib));
     await page.mouse.move(600, 500);
     await page.keyboard.press("Shift"); await libraryTab.focus();
     lib = await closeState("library");
@@ -305,11 +306,17 @@ module.exports = async function panelsMenu(browser) {
     assert.equal((await closeState("properties")).shown, false, "a tab at rest shows none");
     await wantOpen("nets", true);
     await settle();
+    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null), setRight = right => page.evaluate(right => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right}}, {quiet:true}), right);
     sch = await stripState();
+    // A wider font's four labels (Linux) can need more than the dock's own width: it gets what the labels alone lack (natural is a whole pixel, at most 1 short).
+    if (sch.cut.length) {
+      const lack = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.natural[id] + 1 - sch.widths[id]), 0);
+      await setRight(sch.width + lack); await settle(); sch = await stripState();
+    }
     assert.ok(sch.fits && !sch.hidden.length && !sch.overflow && !sch.cut.length, "a fourth schematic tab fits too, as no tab reserves room for its ×: " + JSON.stringify(sch));
     // A narrower dock: the tabs shrink, none hidden, each label ending in an ellipsis at its minimum or more.
-    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null);
-    await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:310}}, {quiet:true}));
+    const spare = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.widths[id] - sch.least), 0); // what the tabs can give up in this font
+    await setRight(sch.ends + Object.values(sch.widths).reduce((a, b) => a + b, 0) - Math.round(spare / 2));
     await settle();
     sch = await stripState();
     assert.ok(sch.fits && sch.shown.includes(sch.active) && !sch.hidden.length && !sch.overflow && !sch.outside.length && sch.cut.length > 0,

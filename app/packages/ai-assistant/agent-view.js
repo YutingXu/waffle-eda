@@ -460,7 +460,7 @@ globalThis.WaffleAgentView = (() => {
     }
     // A part is told by its value and its nets, everything else by its objects.
     function partDetail() {
-      const made = added.find(({item}) => item.value)?.item, wired = added.find(({item}) => Object.keys(item.pinNets || {}).length);
+      const made = added.find(({item}) => item.value)?.item, wired = added.find(({item}) => Object.values(item.pinNets || {}).some(Boolean));
       return [[made && newPart(made, defs), netsOf(wired?.item, told)].filter(Boolean).join(" "), ...!step.verb && valued && step.also ? [capital(step.also[0]), ...step.also.slice(1)] : []];
     }
     function thingsDetail() {

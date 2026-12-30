@@ -96,7 +96,7 @@ Files are named after the board. Two boards of one name get their id in the name
   - The STEP file is stored with the project's imports. After the project is opened again, the MCAD panel, the 3D view, a full design rule check and a release read it from there. A project folder whose `.waffle/imports` was left out needs the file to be imported again.
   - Until the enclosure is loaded, the design rule check, `run_drc` and the release check say that it was not checked, and do not pass.
 - **Clearance.** Every component body and the board are measured against the enclosure's triangles, in the MCAD panel, the design rule check and `mcad_status` alike:
-  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height.
+  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height, which the 3D view and STEP do not always draw (see below).
   - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas. A component wholly inside a wall counts as a collision.
   - The flat board may touch the enclosure it rests in, along a curved edge too. It is reported where it goes more than 0.03 mm into it.
   - The board's holes are open, so a pin or a screw post may stand in one. A mounting hole without plating, a body or a model has no part body of its own.
@@ -121,6 +121,7 @@ Files are named after the board. Two boards of one name get their id in the name
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
   - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part. The board's placement has the ID of the board document.
   - A 3D model that a KiCad part only names is read from the KiCad 3D model folders you chose (see [importing](importing.md#kicad)). The preview names a file that was not found, and a body drawn from the footprint stands in for it.
+  - A part that names no 3D model is drawn from the body outline of its footprint, or from the courtyard round its terminals. Where the footprint has neither, as for a hole, a fiducial, a test point or a connector of pads alone, the 3D view and STEP show the pads and no body, as Altium does. The 3D view says how many parts have no 3D body, and the STEP preview names them.
   - A STEP file holds a model at any size, but not stretched by a different amount in each direction. A box of the stretched size stands in for such a model, and the preview says so. The 3D view and GLB show it stretched.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 

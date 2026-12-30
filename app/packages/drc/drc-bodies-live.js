@@ -17,8 +17,7 @@ globalThis.WaffleDRCBodiesLive = (() => {
   const stateFor = d => { let s = states.get(d); if (!s) states.set(d, s = {bodies: null, reading: null, stopRead: null}); return s; };
   // The parts of a board that are not fitted. A schematic says that too, and the board's stamp does not move with it.
   function unfitted(d, project = view.project()) {
-    const fits = globalThis.WaffleVariants.includer(project);
-    return d.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id).join();
+    return globalThis.WaffleVariants.leftOut(project, d, new Map(project.library.map(x => [x.id, x]))).join();
   }
   function fitOf(d, project = view.project(), others = view.others(d)) {
     const hit = fitCache.get(d);
