@@ -867,11 +867,11 @@ const groups={
   "editor-windows":[
     "./editor/browser-command-targets.cjs",
     "./project/browser-detached-commands.cjs",
-    dialogRefresh("Board","pcb"),
     dialogRefresh("Sheet","schematic"),
   ],
+  "dialog-refresh":[dialogRefresh("Board","pcb")],
+  "live-commands":["./editor/browser-live-commands.cjs"],
   "editor-commands":[
-    "./editor/browser-live-commands.cjs",
     "./editor/browser-state-follows.cjs",
     "./editor/browser-settings-follow.cjs",
     "./editor/browser-catalogue-commands.cjs",
