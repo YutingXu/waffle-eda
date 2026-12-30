@@ -38,6 +38,12 @@ globalThis.WaffleDesignQueryParser = (() => {
         const item = operand(start, at);
         return {name:item.value, span:item.span};
       }
+      // A kind of object begins an arm of its own where its condition, another kind or the end follows it.
+      function kindAhead(index = at) {
+        if (!kinds.has(word(index))) return false;
+        const next = tokens[index+1];
+        return next.kind === "end" || [")",","].includes(next.value) || ["where","or","in","on","near"].includes(word(index+1)) && !comparison(index+1);
+      }
       function scalarEnd(stopAtCompare,afterRelation=false) {
         let depth = 0;
         for (let i = at; i < tokens.length; i++) {
@@ -102,6 +108,7 @@ globalThis.WaffleDesignQueryParser = (() => {
           at++; return arg;
         }
         if (relationAhead()) return relation();
+        if (kindAhead()) return armed(arm(depth+1));
         const start = at;
         at = scalarEnd(true);
         const left = operand(start, at);
@@ -113,35 +120,62 @@ globalThis.WaffleDesignQueryParser = (() => {
         at++;
         if (op === "like" && is("case")) { op = "like case"; at++; }
         const rightAt = at;
-        at = scalarEnd(false);
+        at = scalarEnd(false,true);
         const right = operand(rightAt,at);
-        return {type:"compare",field:left.type === "word" ? left.value : null,left,op,value:right.value,right,span:[left.span[0],right.span[1]]};
+        // A parameter whose name has spaces is quoted: "Voltage - Rated" = "25V".
+        const named = left.type === "word" || left.type === "text" && (right.type !== "word" || /^(true|false)$/i.test(right.value));
+        return {type:"compare",field:named ? left.value : null,left,op,value:right.value,right,span:[left.span[0],right.span[1]]};
       }
       function conjunction(depth) {
         const args = [unary(depth)];
-        // Adjacent relations chain with an implied "and"; a "not" covers only the relation it precedes.
-        const chained = n => ["relation","near"].includes(n.type) || n.type === "not" && chained(n.arg);
-        while (is("and") || relationAhead() && chained(args.at(-1))) {
+        // A relation needs no "and" before it; a "not" covers only the condition it precedes.
+        while (is("and") || relationAhead()) {
           if (is("and")) at++;
           args.push(unary(depth));
         }
         return args.length === 1 ? args[0] : {type:"and",args,span:[args[0].span[0],args.at(-1).span[1]]};
       }
-      function disjunction(depth) {
+      const either = args => args.length === 1 ? args[0] : {type:"or",args,span:[args[0].span[0],args.at(-1).span[1]]};
+      function disjunction(depth,ofKind=false) {
         const args = [conjunction(depth)];
-        while (is("or")) { at++; args.push(conjunction(depth)); }
-        return args.length === 1 ? args[0] : {type:"or",args,span:[args[0].span[0],args.at(-1).span[1]]};
+        while (is("or") && !(ofKind && kindAhead(at+1))) { at++; args.push(conjunction(depth)); }
+        return either(args);
       }
-      let kind = word();
-      if (!kinds.has(kind)) expected("Choose an object kind, such as part, net or track.");
-      // Schematic and board text are stored as label (Altium's IsText).
-      if (kind === "component") kind = "part";
-      else if (kind === "text") kind = "label";
-      at++;
-      if (peek().kind === "end") return {ok:true,source,kind,ast:null};
-      if (is("where")) at++;
-      else if (!relationAhead()) expected("Expected “where”, “in”, “on” or “near”.");
-      const ast = disjunction(0);
+      // One or more kinds with their condition: track or via in net GND.
+      function arm(depth) {
+        const of = [];
+        for (;;) {
+          // Schematic and board text are stored as label (Altium's IsText).
+          const t = peek(), name = word(), kind = name === "component" ? "part" : name === "text" ? "label" : name;
+          if (!kinds.has(name)) expected("Choose an object kind, such as part, net or track.");
+          at++;
+          of.push({type:"compare",field:"kind",ofKind:true,op:"=",value:kind,left:{type:"word",source:"kind",value:"kind",span:[t.start,t.end]},
+            right:{type:"text",source:t.value,value:kind,span:[t.start,t.end]},span:[t.start,t.end]});
+          // "track where … or via where …": the next kind has its own condition unless this one has none yet.
+          if (!(peek().value === "," || is("or")) || !kindAhead(at+1)) break;
+          at++;
+        }
+        if (peek().kind === "end" || peek().value === ")" || is("or") || is("and")) return {of,ast:null};
+        if (is("where")) at++;
+        else if (!relationAhead()) expected("Expected “where”, “in”, “on” or “near”.");
+        return {of,ast:disjunction(depth,true)};
+      }
+      function armed({of,ast}) {
+        const net = of.find(k => k.value === "net");
+        if (net) fail("kind","Ask for nets in a query of their own.",net.span);
+        const which = either(of);
+        return ast ? {type:"and",args:[which,ast],span:[which.span[0],ast.span[1]]} : which;
+      }
+      if (peek().value === "(") {
+        const ast = disjunction(0);
+        if (peek().kind !== "end") expected("Unexpected token “" + peek().value + "”.");
+        return {ok:true,source,kind:"object",ast};
+      }
+      const arms = [arm(0)];
+      while (is("or") && kindAhead(at+1)) { at++; arms.push(arm(0)); }
+      const named = new Set(arms.flatMap(a => a.of.map(k => k.value))), one = named.size === 1;
+      const kind = one ? [...named][0] : "object";
+      const ast = one ? arms.some(a => !a.ast) ? null : either(arms.map(a => a.ast)) : either(arms.map(armed));
       if (peek().kind !== "end") expected("Unexpected token “" + peek().value + "”.");
       return {ok:true,source,kind,ast};
     } catch (e) {

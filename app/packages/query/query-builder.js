@@ -149,7 +149,7 @@ globalThis.WaffleQueryBuilder = (() => {
       const inner = astNodeToClause(node.arg, source);
       return inner && !inner.negated ? {...inner, negated: true} : raw();
     }
-    if (node.type === "compare" && node.field) {
+    if (node.type === "compare" && node.field && node.left?.type !== "text") {
       const rt = node.right?.type;
       if (rt === "text") return {type: "compare", negated: false, field: node.field, op: node.op, value: String(node.value ?? ""), unit: "", quoted: true};
       if (rt === "word" && /^(true|false)$/i.test(String(node.right.value ?? "")))

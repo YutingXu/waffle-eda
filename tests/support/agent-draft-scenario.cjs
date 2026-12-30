@@ -53,6 +53,10 @@ module.exports = async function agentDraftScenario() {
     same(caps.map(r => r.fields), [{designator: "C1", value: "10 nF"}], "a quantity is told as an engineer writes it");
     await refusal("find_objects", {query: "capacitor where value = \"10nF\""}, /without quotes/);
     await refusal("find_objects", {query: "capacitor in net VDD"}, /pad in net VDD/);
+    const buf = await ask("find_objects", {query: "track in net BUF", region: [16, 8, 26, 12], fields: ["points", "width", "colour"]});
+    ok(buf.rows.some(r => r.points?.length > 2 && r.fields.width) && /No field colour here\. Known: .*x1/.test(buf.notes[0]), "the course of a track, and a field that is not known does not lose the others");
+    await refusal("find_objects", {query: "net where x > 5 mm"}, /No net has a value for x/);
+    ok((await ask("find_objects", {query: "object near U1 within 1 mm"})).rows.some(r => r.part === "U1" && r.at && r.size), "a pad comes with its place and size");
     await refusal("run_erc", {checks: ["shorts"]}, /no check shorts\. Its checks are .*unconnectedPins/);
     await refusal("show_picture", {highlight: ["C1", "X1"]}, /nothing on Sensor board is called X1/);
     const [track] = (await ask("find_objects", {query: "track where net = \"VOUT\"", document_id: board().id})).rows, at = part("R2").x;

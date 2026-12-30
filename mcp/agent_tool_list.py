@@ -44,7 +44,7 @@ ABOUT = {
     "find_objects": 'Find objects on boards and sheets with a design query, and read their fields. Examples: track where width < 0.2 mm; '
         'part where value = "10k"; resistor where value < 1k; via in net GND; pad on layer Top near U3 within 2 mm; net where name = "CLK"; '
         'part where designator like "C*". Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, '
-        'polygon, …), then where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field\'s unit. '
+        'polygon, …), then where field tests and in / on layer / near relations, joined by and, or, not: track in net VDD or via in net GND. x and y of a track test where it runs. A bare number takes the field\'s unit. '
         'Answers with the document, ID and kind of each match, plus the fields you name (a quantity as magnitude and unit). '
         'pad where component = "U1" with fields x, y, side, net, width, height, rotation gives each pad\'s centre and rotation on the board, and its size.',
     "inspect_part": "Read one placed part with its library definition: its fields, and its symbol pins or footprint pads.",
@@ -140,8 +140,8 @@ UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "ref
 POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
 DRAFT_ABOUT = {
     "find_objects": ABOUT["find_objects"] + " A part is on no net itself, its pads are: pad in net GND. = matches a text with its capitals, like ignores them. "
-        "total counts all matches; ask for fields or the next page only when you need them.",
-    "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
+        "A track comes with its ends and corners, a pad with its net, place and size; fields also takes parameters and mpn. total counts all matches; ask for fields or the next page only when you need them.",
+    "inspect_part": "Read a placed part on the sheet and on the board: its value, parameters, order number, place, library part and footprint, and each pin with its net and the place of its pad.",
     "run_drc": "Check a board of your draft: its design rules and what else the app lists for a board, such as hints and what is out of date with the schematic. The totals are complete and count as the user's list does. "
         "introduced and resolved are what your draft brought or solved. open counts all by severity and type, and items lists the first of each type and then more of each, shorts and open connections first, with what was found and what the rule asks for. "
         "passed: no error or warning; hints do not count. rules narrows it to types, rule names or rule IDs, also of rules that an imported board leaves out; part, net and region to what is about them; offset pages on.",
@@ -156,6 +156,7 @@ DRAFT_ABOUT = {
 }
 MINE = {"mine_only": {"type": "boolean", "description": "true lists only what your draft brought or solved."}}
 DRAFT_ARGUMENTS = {
+    "find_objects": {"region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only what lies there, on the first board unless document_id says another."}},
     "run_drc": {**MINE, "part": S(256, "Designator or ID of a part: only the findings about it.", minLength=1), "net": S(256, "Only the findings about this net.", minLength=1),
                 "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only the findings in it."}},
     "run_erc": MINE,

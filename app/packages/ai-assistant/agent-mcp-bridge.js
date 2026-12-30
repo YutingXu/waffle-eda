@@ -298,7 +298,7 @@ globalThis.WaffleAgentBridge = (() => {
     const near = rows => rows?.find(r => idOf(r.document_id) === open) ?? rows?.[0], on = (row, more) => row && {docId: idOf(row.document_id), ...more(row)};
     if (name === "inspect_part") return on(near(a.places), place => ({itemIds: [place.id]}));
     if (name === "inspect_net" || name === "show_picture" && input.net) return on(near(a.places) ?? a, () => ({net: a.net ?? input.net}));
-    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).map(r => r.id)}));
+    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).flatMap(r => r.id ?? [])}));
     const found = name === "run_drc" && [a.introduced, a.open].flatMap(l => l?.items ?? []).find(v => v.at);
     return found ? on(a, () => ({bounds: [found.at[0] - 1, found.at[1] - 1, found.at[0] + 1, found.at[1] + 1]})) : null;
   }

@@ -153,7 +153,7 @@ globalThis.WaffleDesignQuery = (() => {
       if (!d || d.type === "unavailable" || d.type === "invalid") fail(d?.diagnostic?.code || "field",d?.diagnostic?.message || "Unknown or unavailable field “" + key + "”.",span);
       if(d.id && !ctx.canReadField(d.id))fail("denied","The requested field is unavailable.",span);
       if (d.kinds && kind !== "object" && !d.kinds.some(k => k.toLowerCase() === kind) &&
-          !(["resistor","capacitor","inductor","led"].includes(kind) && d.kinds.includes("part"))) fail("field","This field does not apply to " + kind + ".",span);
+          !(partKind(kind) && d.kinds.includes("part"))) fail("field","This field does not apply to " + kind + ".",span);
       deps.add("field:" + (d.id || key));
       if (G.WaffleDesignQueryContext.signalField(d.id || key)) deps.add("derived:signals");
       return d;
@@ -254,8 +254,18 @@ globalThis.WaffleDesignQuery = (() => {
       if(node.type==="and")for(const part of node.args)conjunctLayers(part,set);
       else if(node.type==="relation" && node.family==="layer")set.add(node);
     }
+    const partKind = kind => ["resistor","capacitor","inductor","led"].includes(kind);
+    function ofKind(row,kind) {
+      if(kind==="object")return true;
+      const k = ctx.kindOf(row);
+      // A note is a text frame flagged as a note (Waffle.isNoteTextFrame) or a rich notebook frame.
+      return k === kind || kind === "part" && partKind(k) ||
+        kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
+        partKind(kind) && k === "part" && ctx.partType(row) === kind;
+    }
     function compileNode(n,positive,inherited=new Set()) {
       if (!n) return () => true;
+      if (n.ofKind) return row => ofKind(row,n.value);
       if (n.type === "and" || n.type === "or") {
         const and=n.type==="and",layers=new Set(inherited);
         if(and)conjunctLayers(n,layers);
@@ -388,7 +398,16 @@ globalThis.WaffleDesignQuery = (() => {
         terms.push(term);
         ranges.set(term,compareDeclared);
       }
+      // What is drawn through points has no place of its own: some of it lies beyond the value, or all of it does not.
+      const axis = d?.source==="builtin" ? {x:0,y:1}[d.id] : undefined;
+      const reaches = axis===undefined ? null : row => {
+        const box=ctx.extent(row), y=box && b.read(row);
+        if (!y) return null;
+        const at=[box[axis],box[axis+2]].map(v=>compare(core().quantity(v,"mm"),y)), through=at[0]<=0 && at[1]>=0;
+        return n.op==="=" ? through : n.op==="!=" ? !through : at.some(apply);
+      };
       return row => {
+        if (reaches && get(row,n.field,d) == null) return reaches(row);
         if (fastUnit) {
           const raw = get(row,n.field,d);
           if (typeof raw === "number" && Number.isFinite(raw)) return compareDeclared(raw);
@@ -406,15 +425,7 @@ globalThis.WaffleDesignQuery = (() => {
         fail("denied","The requested design scope is unavailable.",[0,record.source.length]);
       const test = compileNode(parsed.ast,true);
       if (kind !== "object") { terms.unshift({type:"kind",kind}); deps.add("kind:" + kind); }
-      const partKind = ["resistor","capacitor","inductor","led"].includes(kind);
-      function acceptsKind(row) {
-        if(kind==="object")return true;
-        const k = ctx.kindOf(row);
-        // A note is a text frame flagged as a note (Waffle.isNoteTextFrame) or a rich notebook frame.
-        return k === kind || kind === "part" && ["resistor","capacitor","inductor","led"].includes(k) ||
-          kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
-          partKind && k === "part" && ctx.partType(row) === kind;
-      }
+      const acceptsKind = row => ofKind(row,kind);
       const rowAllowed=row=>ctx.canReadDoc(row.docId || ctx.doc?.id) && (ctx.authority?.canReadItem?.(row.ownerId || row.id,row.docId || ctx.doc?.id) ?? true);
       const evaluate = row => ctx.authority && !rowAllowed(row) ? null : acceptsKind(row) ? test(row) : false;
       const plan = {source:record.source,kind,ast:parsed.ast,references,comparisons,measurements,dependencies:[...deps].sort(),indexTerms:terms,
