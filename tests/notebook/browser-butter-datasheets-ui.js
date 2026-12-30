@@ -295,7 +295,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.match(await card.textContent(), /Page \d+ · \d+ × \d+ mm/);
     await card.getByRole("button", {name:"Place on sheet"}).waitFor();
     assert.equal(await card.getByRole("button", {name:"Cancel"}).count(), 0, "a popover has no Cancel");
-    assert.deepEqual(await card.locator(".ui-split-foot-end > button").allTextContents(), ["Copy PNG", "Place on sheet"], "the primary ends the footer");
+    assert.deepEqual(await card.locator(".ui-split-foot-end > button").allTextContents(), ["Send to agent", "Copy PNG", "Place on sheet"], "the primary ends the footer");
     await card.getByRole("button", {name:"More snip actions"}).click();
     for (const name of ["Save PNG…", "Copy text", "Extract pins…"]) assert.equal(await page.getByRole("menuitem", {name, exact:true}).isEnabled(), true, name + " is in the More menu");
     await page.keyboard.press("Escape");

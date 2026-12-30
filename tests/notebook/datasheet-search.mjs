@@ -1,6 +1,6 @@
 // Datasheet text search pages losslessly: a limit hit part-way through a page resumes on that page.
 import assert from "node:assert/strict";
-import {search} from "../../app/packages/datasheets/datasheet-document.mjs";
+import {pageText, search} from "../../app/packages/datasheets/datasheet-document.mjs";
 const PAD = "x".repeat(64) + " ", vp = {width: 600, height: 800, convertToViewportPoint: (x, y) => [x, 800 - y]};
 const mockPdf = (numPages, perPage) => ({numPages, async getPage(n) {
   const items = Array.from({length: perPage(n)}, (_, i) => ({str: PAD + "p" + n + "-m" + i + " VREF", transform: [10, 0, 0, 10, 20, 760 - i * 6], width: 80, height: 10, hasEOL: true}));
@@ -20,4 +20,13 @@ const [r, mid, rest, last] = await Promise.all([[1, 0, 4], [1, 0, 3], [1, 3, 3],
 assert.deepEqual([r.matches.length, r.nextPage, r.nextOffset, mid.nextPage, mid.nextOffset, rest.matches.map(label), rest.nextPage, rest.nextOffset, last.matches.map(label), last.nextPage],
   [4, 2, 0, 1, 3, ["p1-m3", "p2-m0", "p2-m1"], 2, 2, ["p3-m2", "p3-m3"], null]);
 await assert.rejects(search(pdf3, {query: "VREF", offset: -1}), /Invalid datasheet search/);
-console.log("datasheet search paging: ok");
+// A word that the PDF sets in pieces is one word, in the text and in what is found; a hyphen, a space and a broken line are alike.
+{
+  const run = (str, x, y, more) => ({str, transform: [10, 0, 0, 10, x, y], width: str.length * 5, height: 10, ...more});
+  const items = [run("Ampli", 20, 760), run("fi", 45, 760), run("er", 55, 760), run(" ", 65, 760), run("in", 70, 760, {hasEOL: true}), run("common-", 20, 740, {hasEOL: true}), run("mode", 20, 720), run("I", 60, 720), run("Q", 66, 718)];
+  const base = mockPdf(1, () => 0), pdf = {...base, async getPage(n) { const p = await base.getPage(n); return {...p, streamTextContent() { let sent = false; return {getReader: () => ({read: async () => sent ? {done: true} : (sent = true, {value: {items}, done: false}), cancel: async () => {}})}; }}; }};
+  assert.deepEqual((await pageText(pdf, 1)).fields.map(f => f.text), ["Amplifier", "in", "common-", "mode", "I", "Q"]);
+  for (const [query, count] of [["amplifier", 1], ["AMPLIFIER IN", 1], ["common mode", 1], ["common\u2011mode", 1], ["commonmode", 1], ["modest", 0], ["(", 0], ["-", 1]])
+    assert.equal((await search(pdf, {query})).matches.length, count, query);
+}
+console.log("datasheet search: ok");

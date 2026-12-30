@@ -270,13 +270,19 @@ function textBox(item,viewport) {
     scale(Math.max(...xs),viewport.width),scale(Math.max(...ys),viewport.height)];
 }
 
+/** Whether a run is the rest of the word before it: a PDF often sets a ligature ("fi") or a kerned letter by itself. */
+function goesOn({text,box:[left,top,right,bottom]},more,box) {
+  const glyph = Math.min((right-left)/text.length,(box[2]-box[0])/more.length), line = (bottom-top)*.05;
+  return Math.abs(box[0]-right)<=glyph*.15 && Math.abs(box[1]-top)<=line && Math.abs(box[3]-bottom)<=line;
+}
+
 export async function pageText(pdf,page,{region,signal,limit=4096}={}) {
   region = regionOf(region);
   if (!Number.isInteger(limit) || limit<1 || limit>8192) throw Error("Unsupported datasheet text limit.");
   const p = await pageAt(pdf,page,signal), viewport = viewportFor(p);
   const reader = p.streamTextContent({includeMarkedContent:false,disableNormalization:false}).getReader();
   const fields = [];
-  let partial = false, total = 0;
+  let partial = false, total = 0, broken = true;
   const abort = () => {reader.cancel().catch(()=>{});};
   signal?.addEventListener("abort",abort,{once:true});
   try {
@@ -285,12 +291,14 @@ export async function pageText(pdf,page,{region,signal,limit=4096}={}) {
       const {value,done} = await reader.read();
       if (done) break;
       for (const item of value.items || []) {
-        if (!item.str?.trim()) continue;
+        if (!item.str?.trim()) {broken = true; continue;}
         const box = textBox(item,viewport);
         if (!box.every(Number.isFinite) || box[2]<=region[0] || box[0]>=region[2] || box[3]<=region[1] || box[1]>=region[3]) continue;
         if (fields.length>=limit || total+item.str.length>262144) {partial=true; break;}
         total += item.str.length;
-        fields.push({text:item.str,box,endLine:!!item.hasEOL});
+        const last = broken ? null : fields.at(-1), endLine = broken = !!item.hasEOL;
+        if (last && goesOn(last,item.str,box)) {last.text += item.str; last.box[2] = box[2]; last.endLine = endLine;}
+        else fields.push({text:item.str,box,endLine});
       }
       if (partial) break;
     }
@@ -387,8 +395,8 @@ async function searchText(pdf, page, signal) {
       ranges.push({start, end, box: f.box});
       cursor = end;
     }
-    const text = parts.join(" "), folded = text.toLowerCase();
-    entry = {text,folded,ranges,partial,size:text.length+folded.length+ranges.length*32};
+    const text = parts.join(" ");
+    entry = {text,ranges,partial,size:text.length+ranges.length*32};
     if (entry.size > SEARCH_TEXT) return entry;
     cache.size -= cache.pages.get(page)?.size || 0;
     cache.pages.delete(page);
@@ -423,6 +431,14 @@ function matchRects(ranges, matchStart, matchEnd) {
   return rects;
 }
 
+// Words are found however the page sets them: in capitals, with a hyphen or a space between them, or broken at the end of a line.
+const GAP = /[\s\u00ad\-\u2010-\u2015\u2212]+/;
+function wordsOf(query) {
+  const plain = query.normalize("NFKC").trim(), escape = c => c.replace(/[\\^$.*+?()[\]{}|/]/g,"\\$&"), words = plain.split(GAP).filter(Boolean);
+  const inWord = word => [...word].map(escape).join("(?:[\\u00ad\\u2010-]\\s)?");
+  return new RegExp(words.length ? words.map(inWord).join(GAP.source) : [...plain].map(escape).join(""),"giu");
+}
+
 // Paging is lossless: when `limit` stops a scan part-way through a page, `nextPage` stays on that
 // page and `nextOffset` counts the matches on it that were already returned, so the next call
 // with {start:nextPage, offset:nextOffset} resumes exactly where this one stopped.
@@ -432,21 +448,18 @@ export async function search(pdf,{query,start=1,offset=0,maxPages=16,limit=64},s
       !Number.isSafeInteger(offset) || offset<0 || offset>1000000 ||
       !Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>64 ||
       !Number.isSafeInteger(limit) || limit<1 || limit>200) throw Error("Invalid datasheet search.");
-  const needle = query.trim().toLowerCase(), matches = [];
+  const words = wordsOf(query), matches = [];
   let page = start, partial = false, nextOffset = 0;
   for (; page <= pdf.numPages && page < start+maxPages; page++) {
     check(signal);
-    const {text,folded,ranges,partial: incomplete} = await searchText(pdf,page,signal);
+    const {text,ranges,partial: incomplete} = await searchText(pdf,page,signal);
     partial ||= incomplete;
-    let from = 0, seen = 0;
+    let seen = 0;
     const skip = page === start ? offset : 0;
-    for (;;) {
-      const at = folded.indexOf(needle, from);
-      if (at < 0) break;
+    for (const found of text.matchAll(words)) {
       if (matches.length >= limit) { nextOffset = seen; break; }
-      from = at + Math.max(1, needle.length);
       if (seen++ < skip) continue;
-      const end = at + needle.length;
+      const at = found.index, end = at + found[0].length;
       matches.push({page, excerpt:text.slice(Math.max(0,at-48),end+48), rects:matchRects(ranges,at,end)});
     }
     if (nextOffset) break;

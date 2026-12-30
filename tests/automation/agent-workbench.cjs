@@ -700,7 +700,7 @@ require("../support/async-suite.cjs")(async () => {
   // ---- 12. WaffleAgentBridge Phase 3: what the page answers: figures, SPICE and datasheets; @datasheet & #query
   {
     const project = makeProject({
-      datasheets: {"ds-1": {id: "ds-1", title: "TPS5430 Buck Regulator", pages: 28, asset: true}},
+      datasheets: {"ds-1": {id: "ds-1", title: "TPS5430 Buck Regulator", pageCount: 28, asset: true}},
       queries: [{name: "Power nets", expression: "InNet('VIN')"}]
     });
     const host = {
@@ -751,8 +751,6 @@ require("../support/async-suite.cjs")(async () => {
       globalThis.WaffleDatasheets = {
         loadFor: () => null,
         createReader: async () => ({
-          outline: async () => [{title: "Pin Configuration", page: 4}],
-          search: async ({query}) => ({nextPage: 0, matches: [{page: 4, excerpt: "Found " + query}]}),
           text: async () => ({fields: [{text: "A".repeat(40000), endLine: true}]}),
           table: async () => ({rows: [["1", "BOOT", "Bootstrap"]], partial: false}),
           snip: async () => ({png: snipPayload}),
@@ -760,7 +758,6 @@ require("../support/async-suite.cjs")(async () => {
         })
       };
       const on = (name, args) => call(session, name, {id: "ds-1", ...args});
-      assert.equal((await on("datasheet_outline")).answer.outline[0].page, 4);
       assert.ok((await call(session, "datasheet_outline", {id: "TPS5430 Buck Regulator"})).isError, "a datasheet goes by its ID, never by its title");
       const words = (await on("datasheet_read_text", {page: 4})).answer;
       assert.ok(words.truncated && words.text.length <= 32 * 1024);
@@ -769,8 +766,16 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([snip.image.mimeType, snip.answer], ["image/png", {untrusted_design_text: true, id: "ds-1", page: 4}], "the picture is there once, and a datasheet's words are marked as others'");
       snipPayload = new Uint8Array(Bridge.MAX_SNIP_BYTES + 1);
       assert.ok((await on("datasheet_snip_image", {page: 4})).isError);
-      assert.equal(closedCount, 5, "every reader call closes its reader in finally");
+      assert.equal(closedCount, 4, "every reader call closes its reader in finally");
       assert.ok((await on("datasheet_read_text", {page: 4, region: [500, 500, 100, 100]})).isError);
+      // The reader of the app on a real PDF: its headings, and words that are found though the page writes them otherwise
+      const pages = await import("../../app/packages/datasheets/datasheet-document.mjs"), pdf = await pages.openDocument(new Uint8Array(require("../support/datasheet-pdf.cjs").fixture(4, {outline: true, multiMatch: true})));
+      globalThis.WaffleDatasheets.createReader = async () => ({info: async () => ({pages: pdf.numPages}), outline: () => pages.documentOutline(pdf), search: options => pages.search(pdf, options), close() {}});
+      assert.deepEqual((await on("datasheet_outline")).answer, {untrusted_design_text: true, id: "ds-1", pages: 4, outline: [{title: "Overview", page: 1, level: 1}, {title: "Ratings", page: 2, level: 2}, {title: "Pinout", page: 3, level: 1}]});
+      const hit = (await on("datasheet_search", {query: "vref-INPUT", max_pages: 2})).answer, none = (await on("datasheet_search", {query: "thermal pad"})).answer;
+      assert.deepEqual([hit.total, hit.matches[0].page, hit.searched, hit.next_page], [1, 1, [1, 2], 3]);
+      assert.deepEqual([none.total, none.searched], [0, [1, 4]]); assert.match(none.note, /^Pages 1 to 4 of 4 do not hold/);
+      await pdf.destroy();
     } finally {
       if (prevDS === undefined) delete globalThis.WaffleDatasheets; else globalThis.WaffleDatasheets = prevDS;
     }
