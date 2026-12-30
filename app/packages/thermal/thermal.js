@@ -1128,7 +1128,7 @@ globalThis.WaffleThermal = (() => {
       const pdn = plan ? yield* solvePdn(plan, state.getTempField(), tell, coupled) : {out: [], reports: [], notes: [], failed: []};
       const iterJob = state.buildIterJob(pdn);
       // No heat is not a cool board: nothing is known of its temperatures.
-      if (!(heatOf(iterJob.meta.sources) > 0) && !S.sinks.some(k => k.mode === "fixed" && k.rise)) throw Error(["No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN analyser's losses.", ...pdn.notes].join(" "));
+      if (!(heatOf(iterJob.meta.sources) > 0) && !S.sinks.some(k => k.mode === "fixed" && k.rise)) throw Object.assign(Error(["No heat source: give parts a \"Power Dissipation\" parameter (W) or a value in the panel, or include the PDN analyser's losses.", ...pdn.notes].join(" ")), {noHeat: pdn.notes});
       yield tell("temperatures");
       const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);
       if (!coupled) return {job: iterJob, result: res, report: state.reported(iterJob, res)};
@@ -1153,9 +1153,13 @@ globalThis.WaffleThermal = (() => {
       ...(a.power && typeof a.power === "object" ? {power: {...saved.power, ...a.power}} : {}), ...(a.packages && typeof a.packages === "object" ? {packages: {...saved.packages, ...a.packages}} : {}),
       ...(Array.isArray(a.heatsinks) ? {sinks: [...saved.sinks, ...a.heatsinks]} : {})});
     if (a.spice_losses != null) normalizeSpiceLosses(a.spice_losses, {strict: true});
-    const r = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})});
-    const R = r.report;
-    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
+    let R;
+    try { R = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})}).report; }
+    catch (e) {
+      if (!e.noHeat) throw e;
+      R = {summary: null, layers: [], hotspots: [], parts: [], boundaries: null, assumptions: [], notes: ["Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator) or spice_losses, give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.", ...e.noHeat]};
+    }
+    return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, solved: !!R.summary, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled
         ? "ESTIMATE. Coupled electro-thermal steady-state iteration (spatial ρ(T) PDN ↔ 2D/3D finite-volume thermal grid + two-resistor Tj package model)."
         : "ESTIMATE. Steady-state 2D finite-volume grid per copper layer with through-plane coupling, via-barrel I²R and two-resistor component junction temperature (Tj) model.",

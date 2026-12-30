@@ -5772,6 +5772,7 @@
   "thermal.node_cap": "Node cap",
   "thermal.none_of_its_current_is_counted": "None of its current is counted.",
   "thermal.not_analysed": "Not analysed.",
+  "thermal.not_solved_the_temperatures_are_unknown_the_boar": "Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator) or spice_losses, give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.",
   "thermal.nothing_to_report": "Nothing to report.",
   "thermal.object": "Object",
   "thermal.off": "Off",

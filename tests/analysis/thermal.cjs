@@ -76,6 +76,8 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   const setup = TH.normalize({pitch: .25, minPitch: .1, includePDN: false});
   // Without a heat source nothing is known of the temperatures: no rise of 0 is given for an answer.
   assert.throws(() => TH.analyze(board([]), new Map(), setup), /^Error: No heat source: /);
+  const cold = TH.headless({include_pdn: false}, {project: () => ({documents: [board([])], library: []}), board: p => p.documents[0], defsOf: () => new Map()});
+  assert.deepEqual([cold.solved, cold.summary, cold.hotspots, /no heat source/.test(cold.notes[0])], [false, null, [], true], "MCP says so too");
   const pw = TH.powers(board(base), defs, null, setup);
   assert.deepEqual(pw.map(p => [p.ref, p.power]), [["U1", 1.5]], "Power Dissipation counts; a resistor's Power (a rating) does not");
   assert.ok(pw.ignored.includes("R1"));
