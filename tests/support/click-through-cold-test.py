@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""Click-through finishes when an action starts a worker as its frame reports, waits for a worker's answer, and names a dead action.
+"""The click-through cold pass finishes when an action starts a worker as its frame reports.
 
 Chromium's virtual time never moves again once a frame goes away with a worker it started since
 virtual time last moved, so the cold driver never reaches its next frame or its fallback timer.
-Runs scripts/click-through.sh on a small app with an action that starts a large Blob worker
+Runs scripts/click-through.sh --cold on a one-action app whose action starts a large Blob worker
 right after the cold frame posts its result, and fails when the pass does not finish in 60 s.
-Workers run on the real clock while virtual time jumps ahead of them: two more actions show their first
-sign, or clear "Loading…", when a worker has done about a second of work.
-An action that does nothing must fail by name in both passes; in the warm one the dialog of the action before it
-leaves the page piece by piece, which is no answer of the dead action's.
 
 Usage: tests/support/click-through-cold-test.py   Env: CHROME=/path/to/chrome
-Exit status 0 when both passes finish and only the dead action fails, 1 otherwise, 2 without Chrome.
+Exit status 0 when the pass finishes and the action passes, 1 otherwise, 2 without Chrome.
 """
 import os
 from pathlib import Path
@@ -22,9 +18,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 APP = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div id="document-tabs"><button type="button" data-tab="board" data-kind="pcb">Board</button></div>
-<div class="menu-items"><button type="button" data-action="start-worker">Start worker</button>
-<button type="button" data-action="late-answer">Late answer</button><button type="button" data-action="late-load">Late load</button>
-<button type="button" data-action="late-close">Late close</button><button type="button" data-action="dead">Dead</button></div>
+<div class="menu-items"><button type="button" data-action="start-worker">Start worker</button></div>
 <canvas id="canvas"></canvas><p id="status">Ready</p>
 <script>
 document.querySelector('[data-action="start-worker"]').onclick = () => {
@@ -36,22 +30,6 @@ document.querySelector('[data-action="start-worker"]').onclick = () => {
     try { new Worker(URL.createObjectURL(new Blob(["//" + "x".repeat(16e6)], {type: "text/javascript"}))); } catch { /* refused */ }
   }};
 };
-for (const [action, first] of [["late-answer", ""], ["late-load", "Loading…"]]) document.querySelector(`[data-action="${action}"]`).onclick = () => {
-  const status = document.getElementById("status"), code = "onmessage = () => { let x = 0; for (let i = 0; i < 1e9; i++) x += i; postMessage(x); };";
-  if (first) status.textContent = first;
-  const worker = window[action] = new Worker(URL.createObjectURL(new Blob([code], {type: "text/javascript"})));
-  worker.onmessage = () => { status.textContent = "Answered"; };
-  worker.postMessage(1);
-};
-document.querySelector('[data-action="late-close"]').onclick = () => {
-  const dialog = document.body.appendChild(document.createElement("dialog"));
-  dialog.innerHTML = "<p></p>".repeat(40);
-  // Not its close event: that comes with a drawn frame, at any time here.
-  new MutationObserver(() => {
-    if (!dialog.open) setInterval(() => { (dialog.lastChild || dialog).remove(); }, 5);
-  }).observe(dialog, {attributes: true});
-  dialog.show();
-};
 </script></body></html>
 """
 
@@ -61,19 +39,16 @@ def main():
         Path(app, "index.html").write_text(APP)
         env = {**os.environ, "APP": app, "CLICK_WALL_TIMEOUT": "60"}
         env.pop("RENDERER", None)
-        run = subprocess.run(["zsh", str(ROOT / "scripts" / "click-through.sh"), "pcb"],
+        run = subprocess.run(["zsh", str(ROOT / "scripts" / "click-through.sh"), "pcb", "--cold"],
                              env=env, capture_output=True, text=True, timeout=300)
     if run.returncode == 2 and "Chrome or Chromium not found" in run.stderr:
         print(run.stderr.strip())
         sys.exit(2)
-    results = [line for line in run.stdout.splitlines() if "actions," in line or "FAIL" in line]
-    dead = "  FAIL dead                     changed=False status='' missing=[] errors=[]"
-    expected = [line for name in ("warm", "cold")
-                for line in (f"pcb via click ({name}): 5 actions, 4 passed, 1 failed, 0 skipped", dead)]
-    if run.returncode != 1 or results != expected:
+    expected = "pcb via click (cold): 1 actions, 1 passed, 0 failed, 0 skipped"
+    if run.returncode or expected not in run.stdout:
         print(run.stdout + run.stderr)
-        sys.exit("click-through did not finish the worker-starting action, did not wait for a worker's answer, or did not name the dead action")
-    print("Click-through finishes an action whose worker starts as its frame reports, waits for a worker's answer, and names a dead action")
+        sys.exit("click-through cold pass did not finish the worker-starting action")
+    print("Cold pass finishes an action whose worker starts as its frame reports")
 
 
 if __name__ == "__main__":

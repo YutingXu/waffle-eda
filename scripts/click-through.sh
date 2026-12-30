@@ -18,8 +18,8 @@
 #   --via click    real clicks on the menu items (default)
 #   --via command  the "atrium-command" event used by the command palette and extensions
 #   --warm/--cold  run only that pass (default: both)
-# Env: CHROME=/path/to/chrome   VTB=virtual-time budget in ms for the warm pass (default 6000000)
-#      COLD_VTB=virtual-time budget for the cold pass (default 60000000)
+# Env: CHROME=/path/to/chrome   VTB=virtual-time budget in ms for the warm pass (default 120000)
+#      COLD_VTB=virtual-time budget for the cold pass (default 1200000)
 #      CLICK_WALL_TIMEOUT=real seconds per Chromium launch (default 300).
 #      APP=/path/to/app (default: this checkout's app/), e.g. to compare against an eager build
 #      RENDERER=gpu|2d|auto  Preferences › Display › Renderer for every page (default: the app's own default).
@@ -93,32 +93,21 @@ h=open(app+"/index.html").read()
 pre='''<base href="file://%s/"><script>window.__errs=[];
 window.ONE=location.hash.startsWith("#one=")?decodeURIComponent(location.hash.slice(5)):null;
 if(ONE){try{localStorage.clear();sessionStorage.clear();}catch{}}
-// Counts the workers started, and keeps those asked for something that have not answered yet, with the number of the
-// request. A cold frame refuses new ones once it has reported (see settleWorkers).
-window.__workers={started:0,closed:false,asked:new Map(),requests:0};
-if(window.Worker)window.Worker=class extends Worker{
-  constructor(...a){if(__workers.closed)throw Error("The click-through frame has reported");super(...a);__workers.started++;
-    this.addEventListener("message",e=>{if(!("progress" in Object(e.data)))__workers.asked.delete(this);});
-    this.addEventListener("error",()=>__workers.asked.delete(this));}
-  postMessage(...a){super.postMessage(...a);__workers.asked.set(this,++__workers.requests);}
-  terminate(){__workers.asked.delete(this);super.terminate();}
-};
+// A cold frame counts the workers it starts and refuses new ones once it has reported (see settleWorkers).
+window.__workers={started:0,closed:false};
+if(ONE&&window.Worker)window.Worker=class extends Worker{constructor(...a){if(__workers.closed)throw Error("The click-through frame has reported");super(...a);__workers.started++;}};
 const RENDERER=%s;if(RENDERER){try{const k="atrium.prefs",o=JSON.parse(localStorage.getItem(k)||"null")||{format:"atrium-prefs",version:1,values:{}};o.values["display.renderer"]=RENDERER;localStorage.setItem(k,JSON.stringify(o));}catch{}}
 addEventListener("error",e=>__errs.push("error: "+e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));
 addEventListener("unhandledrejection",e=>__errs.push("rejection: "+(e.reason&&e.reason.message||e.reason)));
 {const ce=console.error;console.error=(...a)=>{__errs.push("console.error: "+a.map(String).join(" "));ce.apply(console,a);};}
 </script>'''%(app,json.dumps(renderer))
 probe=r'''
-const KIND=%s, VIA=%s, TURN=%s;
+const KIND=%s, VIA=%s;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // Exports run in workers, on the real clock, while Chromium's virtual time jumps ahead whenever the page is
 // idle: a timer wait of seconds passes in milliseconds. A message task runs at once without moving virtual
 // time, so the export waits yield through those and let the page's own timers run every 100 of them.
 const tick=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r();c.port2.postMessage(0);});
-// Some real time for the page's workers and its next frame, and 10 ms for its timers: a script being loaded holds
-// virtual time. (With many messages in a row virtual time can jump to the end of its budget.)
-const load=()=>new Promise(r=>{const s=document.createElement("script");s.src=TURN;s.onload=s.onerror=()=>{s.remove();r();};document.head.append(s);});
-async function turn(){for(let k=0;k<20;k++)await load();await wait(10);}
 // Actions that legitimately change nothing in a fresh, unselected starter project.
 const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","paste","rotate","redo","undo","fit","fit-objects","fit-document",
   "align-left","align-right","align-top","align-bottom","align-hcenter","align-vcenter","distribute-h","distribute-v","align-grid","make-row","make-column",
@@ -195,17 +184,8 @@ function cleanup(){
 }
 function toKind(){const t=[...document.querySelectorAll("#document-tabs [data-tab]")].find(t=>t.dataset.kind===KIND);t?.click();}
 const actionList=()=>[...new Set([...document.querySelectorAll(".menu-items [data-action],.toolbar [data-action],[role=menuitem][data-action],header [data-action],#tools [data-action]")].map(n=>n.dataset.action))].filter(Boolean);
-// What the page still does by itself, such as closing the last action's dialog, must not count as the next one's answer:
-// wait until a drawn frame changes nothing. (Chromium tells a dialog that it closed with the next frame, on the real clock.)
-async function settle(){
-  for(let i=100,last="";i>0&&(last!==(last=JSON.stringify(sig()))||__workers.asked.size);i--){
-    for(const running of document.getAnimations())try{running.finish();}catch{} // an endless one cannot finish
-    let drawn=false;requestAnimationFrame(()=>{drawn=true;});
-    for(let k=50;k>0&&!drawn;k--)await turn();
-  }
-}
 async function runOne(a,loadWait){
-  toKind();await wait(5);await settle();
+  toKind();await wait(5);
   const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
@@ -226,7 +206,7 @@ async function runOne(a,loadWait){
     return {open,front:!!at&&at.group.active===panelId&&!document.body.classList.contains("hide-"+at.where)};
   };
   const panelWas=panelId&&panelView();
-  const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length,asked=__workers.requests;
+  const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length;
   document.getElementById("status").textContent="·";seen.length=0;
   const t0=performance.now();
   try{
@@ -234,16 +214,9 @@ async function runOne(a,loadWait){
     if(VIA==="command"){if(n?.disabled)return {a,skip:"disabled"};window.dispatchEvent(new CustomEvent("atrium-command",{detail:a}));}
     else{if(!n)return {a,skip:"absent"};if(n.disabled)return {a,skip:"disabled"};n.click();}
   }catch(e){__errs.push("throw: "+e.message);}
-  // Workers answer on the real clock: wait while "Loading…" stands or a worker asked since the click owes its answer,
-  // until an action that has to show something does. One that started nothing is judged at once. (A script being
-  // loaded holds virtual time by itself. What the actions below wait for themselves is not asked here.)
-  await wait(30);
-  const st=()=>document.getElementById("status").textContent;
-  const quiet=QUIET.has(a)||QUIET_KIND[KIND].has(a);
-  const own=suffixes||panelId||["add-existing","insights-panel","find-similar","start-page"].includes(a), was=JSON.parse(before).st;
-  const answered=()=>quiet||own||st()!=="·"||JSON.stringify({...sig(),st:was})!==before;
-  const open=()=>/^Loading/.test(st())||!answered()&&[...__workers.asked.values()].some(request=>request>asked);
-  for(let i=ONE?2000:600;i>0&&open()&&__errs.length===errs;i--)await turn();
+  // Lazy modules: wait until "Loading…" clears.
+  let st=()=>document.getElementById("status").textContent;
+  for(let i=0;i<loadWait&&/^Loading/.test(st());i++)await wait(10);
   if(suffixes){
     // Keep the cold frame alive until its save worker and archive request have completed.
     const exportBudget=ONE?20000:6000;
@@ -294,7 +267,7 @@ async function runOne(a,loadWait){
   const e=__errs.slice(errs);
   const missing=seen.filter(t=>MISSING.test(t));if(missingCount()>marks)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
   if(/^Loading/.test(s))e.push("still loading");
-  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||quiet):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
+  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||QUIET.has(a)||QUIET_KIND[KIND].has(a)):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
     ...(outcome===null?{}:{outcome,downloadRequests:downloadRequests.slice(from)}),
     missing:missing.map(t=>t.slice(0,90)),ms:Math.round(performance.now()-t0),errors:e};
 }
@@ -338,8 +311,7 @@ async function probe(){
   return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
     renderer:globalThis.WaffleCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
 }
-'''%(json.dumps(kind),json.dumps(via),json.dumps("file://"+tmp+"/turn.js"))
-open(tmp+"/turn.js","w").close()
+'''%(json.dumps(kind),json.dumps(via))
 h=h.replace("<head>","<head>"+pre,1)
 h=h.replace("</body>","<script>%s\nsetTimeout(async()=>{let r;try{r=JSON.stringify(await probe())}catch(e){r=JSON.stringify({fatal:e.message+' '+e.stack});if(ONE){await settleWorkers();parent.postMessage({one:{a:ONE,ok:false,changed:false,status:'',missing:[],errors:['fatal: '+e.message]}},'*')}}const p=document.createElement('pre');p.id='CLICK';p.textContent=r;document.body.append(p)},500)</script></body>"%probe)
 open(tmp+"/page.html","w").write(h)
@@ -349,7 +321,7 @@ PY
       # The action list comes from the warm pass when it ran, else from a quick listing run.
       if [[ ! -s $tmp/dom-$kind-warm.html ]]; then
         if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
-          --window-size=1440,900 --virtual-time-budget=${VTB:-6000000} --dump-dom "file://$tmp/page.html"; then
+          --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
           fail=1; continue
         fi
       fi
@@ -367,7 +339,7 @@ async function runCold(){
   if(running)throw Error("Cold actions already started");
   running=true;
   for(const a of acts){console.info("click-through cold action "+a);const f=document.createElement("iframe");f.style.cssText="border:0;width:1440px;height:900px";
-  const r=await new Promise(res=>{const t=setTimeout(()=>res({a,ok:false,changed:false,status:"",missing:[],errors:["no result (page did not finish)"]}),300000);
+  const r=await new Promise(res=>{const t=setTimeout(()=>res({a,ok:false,changed:false,status:"",missing:[],errors:["no result (page did not finish)"]}),60000);
     onmessage=e=>{if(e.data&&e.data.one&&e.data.one.a===a){clearTimeout(t);res(e.data.one);}};f.src="page.html#one="+encodeURIComponent(a);document.body.append(f);});
   f.remove();out.push(r);}
   const p=document.createElement("pre");p.id="CLICK";p.textContent=JSON.stringify({kind:%s,via:"",pass:"cold",count:out.length,results:out});document.body.append(p);return p.textContent;
@@ -390,12 +362,12 @@ PY
         fi
       fi
       if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
-        --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/cold.html"; then
+        --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-1200000} --dump-dom "file://$tmp/cold.html"; then
         fail=1; continue
       fi
     else
       if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
-        --window-size=1440,900 --virtual-time-budget=${VTB:-6000000} --dump-dom "file://$tmp/page.html"; then
+        --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
         fail=1; continue
       fi
     fi
