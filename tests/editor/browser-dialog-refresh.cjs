@@ -33,6 +33,8 @@ const TEXT = {"import-spice-model": ".subckt RX 1 2\nR1 1 2 1k\n.ends\n"};
 
 // (The walk is long: pages of one browser share it.)
 const PAGES = 4;
+// The least a walk of one kind reaches: [surfaces, edits]. Runs reach 119 to 148 and 38 to 58.
+const LEAST = {pcb: [110, 45], schematic: [95, 30]};
 
 const def = (id, prefix) => ({id, name: prefix, category: prefix, prefix, value: "1k",
   symbol: {pins: [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], shapes: [{kind: "path", points: [[-2.54, -1], [2.54, -1], [2.54, 1], [-2.54, 1]], closed: true}]},
@@ -264,8 +266,9 @@ module.exports = async function dialogRefresh(browser, ...given) {
   }
   await Promise.all(Array.from({length: Math.min(PAGES, jobs.length)}, (_, i) => walk(browser, i ? open(browser) : first, jobs, {faults, counts, walked, say})));
   console.log(JSON.stringify(counts));
-  if (!only) assert.ok(counts.surfaces > 100 && counts.edits > 40, "the walk reached too few dialogs");
   assert.deepEqual(faults, []);
+  const least = at => kinds.reduce((sum, kind) => sum + LEAST[kind][at], 0);
+  if (!only) assert.ok(counts.surfaces > least(0) && counts.edits > least(1), "the walk reached too few dialogs");
 };
 
 // One page, taking the next command until none is left.
