@@ -114,6 +114,7 @@ globalThis.WafflePartChoices = (() => {
     const next = validate(stripDerived(list));
     if (next.length) target.partChoices = next; else delete target.partChoices;
     if (options.syncPrimary !== false && next.length) syncPrimaryParams(target, next);
+    globalThis.WaffleLibraryStore?.invalidate?.(target);
     return next;
   }
   const curList = target => Array.isArray(target?.partChoices) ? normalise(target.partChoices) : [];

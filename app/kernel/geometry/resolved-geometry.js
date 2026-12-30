@@ -542,7 +542,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function captureDefinitions(binding) {
     const versions = new Map(), defs = new Map(), changed = new Set(binding.defs?.keys()), U = G.WaffleJournal;
     for (const def of binding.project.library) {
-      const version = U?.definitionVersion?.(def) ?? 0, prior = binding.definitionSources?.get(def.id), sameDef = prior?.def === def && prior.version === version;
+      const version = U?.definitionVersion?.(def) ?? null, prior = binding.definitionSources?.get(def.id), sameDef = version != null && prior?.def === def && prior.version === version;
       versions.set(def.id, {def, version}); defs.set(def.id, sameDef ? binding.defs.get(def.id) : clone(def)); if (sameDef) changed.delete(def.id); else changed.add(def.id);
     }
     binding.definitionSources = versions; binding.defs = defs; return changed;

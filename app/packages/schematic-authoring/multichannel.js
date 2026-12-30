@@ -267,7 +267,11 @@ globalThis.WaffleMultichannel = (() => {
       has(t, k) {return VIRTUAL.has(k) || readOverlay(k) || k in t;},
       ownKeys(t) {if (!overlay) return Reflect.ownKeys(t); const ks = new Set(Reflect.ownKeys(t)); for (const k of Reflect.ownKeys(overlay)) if (!written?.has(k)) ks.add(k); return [...ks];},
       getOwnPropertyDescriptor(t, k) {
-        if (k === "ref" || k === "link") { const d = Reflect.getOwnPropertyDescriptor(t, k); return d ? {...d, value: k === "ref" ? ref : link} : d; }
+        if (k === "ref" || k === "link" || k === "channel") {
+          const val = k === "ref" ? ref : k === "link" ? link : inst.channelScope;
+          const d = Reflect.getOwnPropertyDescriptor(t, k);
+          return d ? {...d, value: val} : (k === "channel" && Reflect.isExtensible(t) ? {value: val, writable: true, enumerable: true, configurable: true} : d);
+        }
         if (readOverlay(k)) { const d = Object.getOwnPropertyDescriptor(overlay, k); if (d) return {...d, configurable: true}; }
         return Reflect.getOwnPropertyDescriptor(t, k);
       },
@@ -294,8 +298,14 @@ globalThis.WaffleMultichannel = (() => {
   }
   // JSON netlist over every channel (the format of WaffleAPI's netlist, plus channel).
   function netlist(project, defs = new Map(project.library.map(d => [d.id, d]))) {
-    if (!H() || !hasChannels(instances(project).instances)) return null;
+    if (!H()) return null;
+    const structure = instances(project);
+    const structureLimit = structure.issues?.find(issue => issue.kind === "channelLimit");
+    if (structureLimit) throw Error(structureLimit.text);
+    if (!hasChannels(structure.instances)) return null;
     const hier = H().compile(project, {defs}), insts = decorate(project, hier.instances);
+    const channelLimit = hier?.issues?.find(issue => issue.kind === "channelLimit");
+    if (channelLimit) throw Error(channelLimit.text);
     const comps = [], nets = new Map();
     for (const inst of insts) {
       const map = hier.byInstance.get(inst.id);

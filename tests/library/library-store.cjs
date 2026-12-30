@@ -322,4 +322,20 @@ made.prefix = "R"; made.value = "10k";
   assert.notEqual(S.contentHash(dt), hBeforeGap, "gap() prevents stale WeakMap contentHash hits");
   U.reset();
   console.log("PASS Review 4 #8: modelSha, untracked/dirty/gap definitionVersion, single-fp syncActiveFootprint, symbols invalidate");
+
+  // S3 #7: WaffleRelated.set and WafflePartChoices.set invalidate WaffleLibraryStore caches on tracked defs immediately.
+  for (const m of ["related-parts", "part-choices"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const proj2 = A.project("RelChoicesInv", [JSON.parse(JSON.stringify(dt))]);
+  const d2 = proj2.library[0];
+  J.touch(proj2); J.sync(proj2);
+  assert.ok(J.definitionVersion(d2) != null, "d2 is tracked and settled");
+  const hRel0 = S.contentHash(d2);
+  WaffleRelated.set(proj2, d2.id, [{kind: "alternate", mpn: "ALT-100", manufacturer: "ACME"}]);
+  const hRel1 = S.contentHash(d2);
+  assert.notEqual(hRel1, hRel0, "WaffleRelated.set invalidates WaffleLibraryStore contentHash cache immediately");
+  WafflePartChoices.set(d2, [{mpn: "MPN-200", manufacturer: "ACME", status: "preferred"}]);
+  const hPc1 = S.contentHash(d2);
+  assert.notEqual(hPc1, hRel1, "WafflePartChoices.set invalidates WaffleLibraryStore contentHash cache immediately");
+  U.reset();
+  console.log("PASS S3 #7: related-parts and part-choices invalidate WaffleLibraryStore caches");
 }

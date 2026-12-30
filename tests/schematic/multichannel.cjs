@@ -1216,6 +1216,18 @@ if (integrated) {
   assert.equal(c1.footprint, "R_0805_ALT", "netlist uses channel-overlaid footprint");
   assert.notEqual(c2.value, "47k_CH1", "unoverlaid channel keeps base value");
   assert.equal(c2.definition, baseDef.name, "unoverlaid channel keeps base def");
+
+  // S3 #2 & #3: virtual() getOwnPropertyDescriptor("channel") + channelLimit throws in netlist() and BOM.collect().
+  assert.equal(Object.getOwnPropertyDescriptor(vp, "channel")?.value, vp.channel, "getOwnPropertyDescriptor returns channelScope when absent on source");
+  realR1.channel = "stale-inline";
+  try {
+    assert.equal(Object.getOwnPropertyDescriptor(vp, "channel")?.value, vp.channel, "getOwnPropertyDescriptor returns channelScope over source own channel");
+    assert.equal(({...vp}).channel, vp.channel, "object spread copies channelScope, not stale source channel");
+  } finally { delete realR1.channel; }
+  const {p: pLim, top: topLim} = fourChannels();
+  topLim.items[0].name = "Repeat(CH,1,257)";
+  assert.throws(() => M.netlist(pLim), /256|channel/i, "WaffleMultichannel.netlist throws on channelLimit instead of truncating");
+  assert.throws(() => WaffleBOM.collect(pLim, {source: "schematic"}), /256|channel/i, "WaffleBOM.collect throws on channelLimit instead of truncating");
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

@@ -616,3 +616,60 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
   }
   console.log("PASS P0-17a & Review 4 #8: createFootprint(replace_def_id) and openWizard preserve PRESERVED_DEF_FIELDS, sourceSymbolShapes, and bodyModels");
 }
+
+// S3 #6 & #7: extended PRESERVED_DEF_FIELDS, wizard fresh package/height preservation, and cachedValidate with definitionVersion -> null.
+{
+  const extraMeta = {
+    componentKind: "Standard",
+    excludeFromBOM: true,
+    inBOM: false,
+    catalogueId: "cat-123",
+    builtin: true,
+    libRef: "RES_0603",
+    footprintName: "R_0603",
+    symbolSource: "lib-a",
+    footprintSource: "lib-b",
+    library: "MainLib",
+    libraryName: "Main Library"
+  };
+  const p = A.project("MetaS3", []);
+  const base = {
+    ...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}),
+    id: "def-s3", name: "R_S3", package: "OLD_PKG", height: 9.9,
+    ...extraMeta
+  };
+  p.library.push(base);
+  const {def} = L.createFootprint(p, {family: "chip", preset: "0805", replace_def_id: base.id});
+  for (const [k, v] of Object.entries(extraMeta)) assert.deepEqual(def[k], v, "createFootprint preserves " + k);
+
+  // openWizard preserves new fields AND does not overwrite freshly set wizard package/height with stale values.
+  const prevWiz = globalThis.WaffleFootprintWizardUI;
+  globalThis.WaffleFootprintWizardUI = {
+    open(opts) {
+      const made = WaffleFootprintWizard.generate({family: "chip", preset: "0805", symbol: false});
+      made.package = "FRESH_0805";
+      made.height = 1.25;
+      opts.commit(made, false, false);
+      return {};
+    }
+  };
+  try {
+    const ctx = {project: p, currentProject: () => p, edit: fn => { fn(); return true; }, info() {}};
+    WaffleLibraryPanelUI.openWizard(ctx, p.library[0]);
+    const saved = p.library[0];
+    for (const [k, v] of Object.entries(extraMeta)) assert.deepEqual(saved[k], v, "openWizard preserves " + k);
+    assert.equal(saved.package, "FRESH_0805", "openWizard does not overwrite fresh wizard package with stale package");
+    assert.equal(saved.height, 1.25, "openWizard does not overwrite fresh wizard height with stale height");
+  } finally { globalThis.WaffleFootprintWizardUI = prevWiz; }
+
+  // cachedValidate must not serve stale results when definitionVersion returns null.
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = {definitionVersion: () => null};
+  try {
+    const d = {id: "cv-1", name: "ValidPart", prefix: "R", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}};
+    assert.equal(L.cachedValidate(d).ok, true);
+    d.name = "";
+    assert.equal(L.cachedValidate(d).ok, false, "cachedValidate recomputes when definitionVersion is null");
+  } finally { globalThis.WaffleJournal = prevJ; }
+  console.log("PASS S3 #6 & #7: extended PRESERVED_DEF_FIELDS, fresh wizard package/height, cachedValidate null guard");
+}

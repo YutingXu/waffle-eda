@@ -157,7 +157,9 @@ globalThis.WaffleBOM = (() => {
     const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
     const read = appliedParams || parameters;
     const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
-    const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
+    const hierarchy = sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
+    const channelLimit = hierarchy?.issues?.find(issue => issue.kind === "channelLimit");
+    if (channelLimit) throw Error(channelLimit.text);
     const entry = (item, doc) => {
       const def = defs.get(item.def), e = describe(item, def, doc, read, alternateDescription);
       e.primaryDef = def?.mirrorOf ? defs.get(def.mirrorOf) || def : def;
