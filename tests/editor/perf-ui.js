@@ -92,7 +92,7 @@ globalThis.waffleUiProbe = async function(options = {}) {
     try {await L.need(m);} catch (e) {errors.push("load " + m + ": " + e.message);}
   // DRC markers (drc-markers.js) on this synthetic board number in the thousands and are budgeted
   // with their module; hidden here as in perf-canvas. MARKERS=1 (options.markers) keeps them.
-  if (!options.markers) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  if (!options.markers) globalThis.WaffleProblemMarks?.setVisible(false);
   // A first launch opens the start page (modal); close it as a user would before working.
   for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {closeDialogs(); await settle(100);}
   H().canvas().focus();

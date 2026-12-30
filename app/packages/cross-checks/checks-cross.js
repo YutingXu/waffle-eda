@@ -263,7 +263,7 @@ globalThis.WaffleChecksCross = (() => {
     return mark.detail = {...rep, count:entries.size, problems:[...entries.keys()], entries:[...entries.values()]};
   }
   function render(h, d) {
-    if (d?.kind !== "pcb") return null;
+    if (d?.kind !== "pcb" || !marks().visible()) return null;
     const list = projected(h, d);
     if (!list.length) return null;
     const overlay = (ctx, a) => {
@@ -281,7 +281,7 @@ globalThis.WaffleChecksCross = (() => {
   }
   function badgeAt(h, pane, cx, cy) {
     const d = h.docById?.(pane.docId);
-    if (!d) return null;
+    if (!d || !marks().visible()) return null;
     const list = projected(h, d);
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();

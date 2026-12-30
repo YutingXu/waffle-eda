@@ -35,7 +35,7 @@ globalThis.waffleGpuBench = async function (o = {}) {
   H().edit(() => PP.apply(H().doc(), H().defs(), {project: H().project()}));
   act("fit"); await wait(2500);
   for (let n = 0; n < 200 && PP.live.busy; n++) await wait(50);
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleProblemMarks?.setVisible(false);
   document.documentElement.setAttribute("data-motion", "off");
   const pours = H().doc().pcbDrawing?.pours || [];
   const pourVerts = pours.reduce((a, r) => a + (r.count || 0), 0);
