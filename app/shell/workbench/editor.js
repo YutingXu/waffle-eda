@@ -1024,7 +1024,7 @@
   const pressMode=()=>liveTools.find(t=>t.mode&&t.press&&t.live());
   // Whether a mode took the last press. It may have ended with it: the double click and the Mac's Ctrl+click menu that
   // the browser makes of that press are still not the canvas's.
-  let modePressed=false;
+  let modePressed=false,modeBefore=false; // (Before: the press before, for a double click whose first press ended it.)
   // A right click, or a finger's long press, in such a mode: true when it took it, and no menu opens.
   function modeBack(){const mode=pressMode();mode?.cancel();return !!mode;}
   const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
@@ -3023,7 +3023,7 @@
   }
   // own: its pane was the active one already. What a module draws to take hold of shows only there.
   function pointerDown(e,own){
-    modePressed=false;
+    modeBefore=modePressed;modePressed=false;
     if(folderAdoption||drag?.finishing||pressHeld())return;
     if(e.button===2){rightDown(e);return;}
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
@@ -3582,7 +3582,7 @@
     });
     c.addEventListener("dblclick",e=>{if(!mine())return;const p=view.screenToWorld(screen(e));
       const mode=pressMode();
-      if(mode?(mode.double?.(p,e),true):modePressed||liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
+      if(mode?(mode.double?.(p,e),true):modePressed||modeBefore||liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
       if(tool!=="select")return;
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
@@ -4082,7 +4082,7 @@
       liveTools.unshift(t);takeUp(t);
       if(t.mode){toolNewest=false;focusCanvas();}
     },
-    toolAt(p,scale,e){const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
+    toolAt(p,scale,e){if(modePressed&&e?.type==="contextmenu"&&e.button===0)return {grip:true};const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
     // For what reads the design whole, for an analysis or a file: a move in the hand has changed it and is no revision,

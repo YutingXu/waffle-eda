@@ -1375,10 +1375,11 @@ module.exports = async function liveTools(browser, share = 1, shares = 1) {
     h.edit(() => { d.items.push(...items); if (two.length) p.documents.push({...Waffle.clone(d), id:"sheet2", name:"Sheet2", items:two}); }, "x"); h.select([]); }, [items, two]); await wait(400); };
   await check("press: a mode keeps a Ctrl+double click on a net label, a finger's tap on a problem marker and an entry of a sheet", async () => {
     const label = {id:"n1", kind:"netlabel", text:"SIG", x:20, y:10}, card = () => page.locator(".sheet-connection-card").count(), sheet = () => inPage(() => WaffleNavHost.currentId());
-    // (A mode can end with the second press, as the picker does. A Mac's Ctrl+click is no click: there ⌘ makes the double click.)
-    for (const [name, begin] of Object.entries(SHEET_MODES)) for (const held of ["Control", "Meta"]) {
+    // (A mode can end with either press, as the picker does. A Mac's Ctrl+click is no click: there ⌘ makes the double click.)
+    const begins = {...SHEET_MODES, "the channel picker's second corner":async () => { await SHEET_MODES["the channel picker"](); await page.mouse.click(...await at([35, 20])); await wait(700); }};
+    for (const [name, begin] of Object.entries(begins)) for (const held of ["Control", "Meta"]) {
       await sheetWith([label], [{...label, id:"n2"}]); await begin(); const was = await sheet();
-      await page.keyboard.down(held); try { await page.mouse.dblclick(...await at([21, 9.5])); } finally { await page.keyboard.up(held); } await wait(300); assert.equal(await sheet(), was, name); assert.equal(await card(), 0, name); await key("Escape"); await key("Escape");
+      await page.keyboard.down(held); try { await page.mouse.dblclick(...await at([21, 9.5])); } finally { await page.keyboard.up(held); } await wait(300); assert.equal(await sheet(), was, name + " with " + held); assert.equal(await card(), 0, name + " with " + held); await key("Escape"); await key("Escape");
     }
     const cdp = await page.context().newCDPSession(page), shown = () => page.locator(".problem-hover").filter({visible:true}).count();
     for (const [name, begin] of [["Select", () => act("select")], ...Object.entries(SHEET_MODES)]) {
