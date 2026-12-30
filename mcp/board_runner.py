@@ -444,9 +444,10 @@ MODULES = ModuleTable({
     "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
     # The agent's draft in the page's design worker (packages/ai-assistant/agent-draft.js): this dispatcher on a private copy.
     # What the tools of the list need besides is in agent_tool_list.py (engine_modules); bundle-worker.py puts both together.
-    "agent-draft-tools": (HERE / "agent-draft-tools.js", ("model", "proposal", "copper", "draft-titles", "agent-steps"), False),
+    "agent-draft-tools": (HERE / "agent-draft-tools.js", ("model", "proposal", "copper", "draft-titles", "agent-steps", "agent-problems"), False),
+    "agent-problems": _app("packages/ai-assistant/agent-problems", "findings", "draft-titles"),
     "agent-steps": _app("packages/ai-assistant/agent-steps", "model", "proposal"),  # what a step may not change: locked objects
-    "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core"),
+    "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core", "model", "sch-objects"),
     "i18n-core": _app("shell/prefs-theme-i18n/i18n-core"),
     "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate",
                           "drc", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross", "agent-draft-tools"), False),
@@ -482,6 +483,7 @@ MODULES = ModuleTable({
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
     "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", "region-limits", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
+    "route-ends": _app("packages/pcb-routing/route-ends", "router"),
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),

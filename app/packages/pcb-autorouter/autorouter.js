@@ -329,6 +329,16 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       }
       return zoneMasks.get(key);
     }
+    // Where a via of net n would lie on a surface pad of its own, which draws the solder off it: a mask, or null.
+    const padMasks = new Map(), padVia = opt.padViaCost ?? 80;
+    function viaPadMask(n) {
+      if (!padMasks.has(n)) {
+        const pads = opt.viaInPad ? [] : job.obstacles.filter(o => o.surface && o.net === n), mask = pads.length ? new Uint8Array(N2) : null;
+        for (const S of pads) cellsNear(S, nets[n].vd / 2, cell => { mask[cell] = 1; });
+        padMasks.set(n, mask);
+      }
+      return padMasks.get(n);
+    }
     // Layers a net may not use are blocked for that net by the search itself.
 
     // ---- per-net classes
@@ -487,7 +497,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       // Preferred layers (engine v2: the fanout's escape layer): other layers cost more.
       const pref = nets[n].pref & allLayers, prefMul = 1 + (opt.prefPenalty ?? 0.5);
       const allowVia = opt.vias !== false && !limit.noVia && nets[n].vias !== false;
-      const wr = nets[n].w / 2, zoneMask = allowVia ? viaZoneMask(n) : null;
+      const wr = nets[n].w / 2, zoneMask = allowVia ? viaZoneMask(n) : null, padMask = allowVia ? viaPadMask(n) : null;
       let tx = 0, ty = 0;
       const tmap = new Map();
       for (const t of targets) { tmap.set(t.node, t); tx += t.node % W; ty += ((t.node % N2) / W | 0); }
@@ -552,7 +562,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
           if (ownVia && ownVia[cell] === ownTok) continue;
           let vr = vrep[cell];
           if (hard && vr) continue;
-          let vc = viaCost * (limit.viaMul || 1) * (1 + hist[node] * HQ) * (1 + pres * vr * 2);
+          let vc = viaCost * (limit.viaMul || 1) * (1 + hist[node] * HQ) * (1 + pres * vr * 2) + (padMask && padMask[cell] ? padVia : 0);
           for (let l2 = 0; l2 < L; l2++) {
             if (l2 === l || !(lm & (1 << l2))) continue;
             const nb = l2 * N2 + cell;
@@ -1586,8 +1596,8 @@ globalThis.WaffleAutorouter = (() => {
       let c = num(gapOf(rules.query("clearance", {net: name, net2: ""})), baseClr);
       if (!many && name) for (const other of all) { if (other !== name) { const r = gapOf(rules.query("clearance", {net: name, net2: other})); if (r > c) c = r; } }
       const wr = rules.query("width", {net: name, layer: layers[0]});
-      let w = num(options.width, num(wr?.preferred, num(wr?.min, 0.25)));
-      if (wr?.max > 0 && w > wr.max) w = wr.max;
+      let w = num(options.width, num(options.widths?.[name], num(wr?.preferred, num(wr?.min, 0.25))));
+      if (wr?.max > 0 && w > wr.max) w = wr.max; else if (options.widths?.[name] < wr?.min) w = wr.min;
       const limits = rules.viaLimits?.(name) ?? queriedViaLimits(rules,name);
       const diameter = num(options.viaDiameter,null),drill = num(options.viaDrill,null);
       const configured = {minDiameter:diameter,maxDiameter:diameter,minDrill:drill,maxDrill:drill};
@@ -1677,7 +1687,7 @@ globalThis.WaffleAutorouter = (() => {
       const lm = copperMask(o.layers, layers, layerBit, allMask);
       if (!lm && o.kind !== "hole") return;
       const id = netId.get(o.net) ?? 0;
-      const rec = {k: o.shape.k, c: o.shape.c, r: o.shape.r, lm: lm || allMask, net: o.kind === "keepout" ? 0 : id, clr: nets[id]?.c ?? baseClr};
+      const rec = {k: o.shape.k, c: o.shape.c, r: o.shape.r, lm: lm || allMask, net: o.kind === "keepout" ? 0 : id, clr: nets[id]?.c ?? baseClr, ...(o.pad && !drill && o.layers.length === 1 && {surface: true})};
       if (o.kind === "keepout" && (o.item.planeVoid || o.item.keepoutRestrictions != null)) {
         if (!At.keepoutBlocks(o.item,"track") && !At.keepoutBlocks(o.item,"via")) return;
         rec.blockTrack = At.keepoutBlocks(o.item,"track"); rec.blockVia = At.keepoutBlocks(o.item,"via");

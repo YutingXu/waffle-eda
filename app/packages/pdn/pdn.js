@@ -2329,6 +2329,31 @@ globalThis.WafflePDN = (() => {
   const analyze = (doc, defs, net, setup, opts) => J.runNow("pdn.rail", {doc, defs, net, setup, opts});
   const analyzeSystem = (doc, defs, setup, opts) => J.runNow("pdn.system", {doc, defs, setup, opts});
 
+  // The setups of a call, as a board saves them. unsaid(net): the voltage of a net that neither the call nor its name gives.
+  function setupsOf(setups, unsaid) {
+    return setups.map((s, i) => {
+      const upRaw = s?.upstream === "none" ? "none"
+        : s?.upstream && typeof s.upstream === "object" ? s.upstream
+        : s?.upstream_net === "none" ? "none"
+        : (s?.upstream_net ? {net: s.upstream_net, ref: s.upstream_ref, topology: s.upstream_topology, efficiency: s.upstream_efficiency, iq: s.upstream_iq} : null);
+      const acRaw = s?.ac && typeof s.ac === "object" ? {
+        ...s.ac,
+        ripplePct: s.ac.ripple_pct ?? s.ac.ripplePct,
+        maxTransientA: s.ac.max_transient_a ?? s.ac.maxTransientA,
+        targetOhm: s.ac.target_ohm ?? s.ac.targetOhm,
+        fMin: s.ac.f_min ?? s.ac.fMin,
+        fMax: s.ac.f_max ?? s.ac.fMax,
+        fMaxCheck: s.ac.f_max_check ?? s.ac.fMaxCheck,
+        vrmR: s.ac.vrm_r ?? s.ac.vrmR,
+        vrmL: s.ac.vrm_l ?? s.ac.vrmL
+      } : s?.ac;
+      return normalizeNet({...s, voltage: s.voltage ?? voltageOf(s.net) ?? unsaid(s.net), returnNet: s.return_net ?? s.returnNet, maxDropPct: s.max_drop_pct ?? s.maxDropPct,
+        maxDensity: s.max_density ?? s.maxDensity, viaCurrent: s.via_current ?? s.viaCurrent,
+        autoSeries: s.auto_series ?? s.autoSeries, ...(upRaw ? {upstream: upRaw} : {}), ...(acRaw ? {ac: acRaw} : {})}, i);
+    });
+  }
+  const assumedNote = net => "The voltage of " + net + " is not known: " + NET_DEFAULTS.voltage + " V is assumed. Give setups with its voltage.";
+  const copperOf = (doc, defs) => Object.fromEntries(copperStack(doc, defs).map(l => [l.key, l.t]));
   // ---------------------------------------------------------------- MCP pdn_analyze
   function headless(a, host) {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p);
@@ -2338,26 +2363,7 @@ globalThis.WafflePDN = (() => {
     const assumed = new Set(), unsaid = net => { assumed.add(net); return NET_DEFAULTS.voltage; };
     let list = setup.nets.filter(n => n.enabled);
     if (Array.isArray(a.setups) && a.setups.length) {
-      list = a.setups.map((s, i) => {
-        const upRaw = s?.upstream === "none" ? "none"
-          : s?.upstream && typeof s.upstream === "object" ? s.upstream
-          : s?.upstream_net === "none" ? "none"
-          : (s?.upstream_net ? {net: s.upstream_net, ref: s.upstream_ref, topology: s.upstream_topology, efficiency: s.upstream_efficiency, iq: s.upstream_iq} : null);
-        const acRaw = s?.ac && typeof s.ac === "object" ? {
-          ...s.ac,
-          ripplePct: s.ac.ripple_pct ?? s.ac.ripplePct,
-          maxTransientA: s.ac.max_transient_a ?? s.ac.maxTransientA,
-          targetOhm: s.ac.target_ohm ?? s.ac.targetOhm,
-          fMin: s.ac.f_min ?? s.ac.fMin,
-          fMax: s.ac.f_max ?? s.ac.fMax,
-          fMaxCheck: s.ac.f_max_check ?? s.ac.fMaxCheck,
-          vrmR: s.ac.vrm_r ?? s.ac.vrmR,
-          vrmL: s.ac.vrm_l ?? s.ac.vrmL
-        } : s?.ac;
-        return normalizeNet({...s, voltage: s.voltage ?? voltageOf(s.net) ?? unsaid(s.net), returnNet: s.return_net ?? s.returnNet, maxDropPct: s.max_drop_pct ?? s.maxDropPct,
-          maxDensity: s.max_density ?? s.maxDensity, viaCurrent: s.via_current ?? s.viaCurrent,
-          autoSeries: s.auto_series ?? s.autoSeries, ...(upRaw ? {upstream: upRaw} : {}), ...(acRaw ? {ac: acRaw} : {})}, i);
-      });
+      list = setupsOf(a.setups, unsaid);
     }
     if (a.net) { list = list.filter(n => n.net === a.net); if (!list.length) { if (voltageOf(a.net) == null) unsaid(a.net); list = [guess(doc, defs, a.net, {project: p})]; } }
     if (!list.length) fail("No PDN setup is saved with this board. Pass net (a starting setup is guessed) or setups.");
@@ -2371,11 +2377,11 @@ globalThis.WafflePDN = (() => {
       return activeKeys.flatMap(k => sampleVectors(supply, k, {maxArrows: perLayer}).map(v => ({...v, layer: k}))).slice(0, 48);
     };
     const formatRail = (r, n, resObj) => ({
-      net: r.net, nets: r.nets, return_net: r.returnNet, shared_ground: r.sharedGround, voltage: r.voltage, current: r.current, pitch_mm: r.pitch, limits: r.limits,
+      net: r.net, nets: r.nets, source: n.source, return_net: r.returnNet, shared_ground: r.sharedGround, voltage: r.voltage, current: r.current, pitch_mm: r.pitch, limits: r.limits,
       loads: r.loads.map(l => ({ref: l.ref, pins: l.pins, current: l.current, supply_v: l.supply, return_v: l.ret, voltage: l.voltage, drop_v: l.drop, drop_pct: l.dropPct, status: l.status, ...(l.derivedFrom ? {derived_from: l.derivedFrom} : {})})),
       ...(r.series?.length ? {series: r.series} : {}),
       max_density: r.density, vias: r.vias.slice(0, a.max_vias ?? 20), via_count: r.vias.length, vias_over_limit: r.vias.filter(v => v.status === "fail").length,
-      power_w: r.power, violations: r.violations, notes: [...(assumed.has(n.net) ? ["The voltage of " + n.net + " is not known: " + n.voltage + " V is assumed, so drops in % mean little. Give setups with its voltage."] : []), ...r.notes],
+      power_w: r.power, violations: r.violations, notes: [...(assumed.has(n.net) ? [assumedNote(n.net) + " Drops in % mean little."] : []), ...r.notes],
       ...(r.ac ? {ac: {z_target_ohm: r.ac.zTarget, i_transient_a: r.ac.iTransient, pass: r.ac.pass, worst: r.ac.worst, peaks: r.ac.peaks, decap_count: r.ac.decaps.length, decaps: r.ac.decaps.slice(0, 20), plane_c_nf: r4(r.ac.plane.cF * 1e9)}} : {}),
       ...(includeVectors && resObj?.supply ? {vectors: sampleAllVectors(resObj.supply)} : {}),
       stats: {supply: summaryStats(r.stats.supply), ret: r.stats.ret ? summaryStats(r.stats.ret) : null}, setup: n
@@ -2385,7 +2391,7 @@ globalThis.WafflePDN = (() => {
       const sys = analyzeSystem(doc, defs, {...setup, nets: list}, {...runOpts, autoUpstream: a.auto_upstream !== false});
       return {document_id: doc.id, units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", impedance: "Ω", frequency: "Hz"},
         model: "Multi-stage DC 2D sheet PDN (series parts, upstream current propagation, shared ground superposition, current vectors) + optional AC target impedance.",
-        temperature: setup.temperature, plating_mm: setup.plating, saved_setups: saved.nets.length,
+        temperature: setup.temperature, copper_mm: copperOf(doc, defs), plating_mm: setup.plating, saved_setups: saved.nets.length,
         stages: sys.stages, shared_grounds: sys.sharedGrounds, total_power_w: sys.power,
         results: sys.rails.map(rr => formatRail(rr.report, rr.setup, rr))};
     }
@@ -2398,7 +2404,7 @@ globalThis.WafflePDN = (() => {
     }
     return {document_id: doc.id, units: {length: "mm", voltage: "V", current: "A", density: "A/mm²", power: "W", ...(includeAC ? {impedance: "Ω", frequency: "Hz"} : {})},
       model: "DC 2D sheet model: R□ = ρ(T)/t per copper layer, adaptive quadtree grid, exact 1D tracks, via barrels ρ·Δz/(π(d+t)t), series parts, current vectors, MIC(0)-preconditioned CG.",
-      temperature: setup.temperature, plating_mm: setup.plating, saved_setups: saved.nets.length, results: out};
+      temperature: setup.temperature, copper_mm: copperOf(doc, defs), plating_mm: setup.plating, saved_setups: saved.nets.length, results: out};
   }
   const summaryStats = s => s && ({cells: s.cells, nodes: s.nodes, unknowns: s.unknowns, iterations: s.iterations, residual: s.residual, ms: r2(s.ms.total)});
 
@@ -2408,6 +2414,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, uniqueIds, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, returnNote, cutNote, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, copperOf, setupsOf, assumedNote, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, returnNote, cutNote, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     worker, coreFactory: WafflePDNCore});
 })();

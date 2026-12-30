@@ -153,7 +153,7 @@ globalThis.WaffleDesignQuery = (() => {
       if (!d || d.type === "unavailable" || d.type === "invalid") fail(d?.diagnostic?.code || "field",d?.diagnostic?.message || "Unknown or unavailable field “" + key + "”.",span);
       if(d.id && !ctx.canReadField(d.id))fail("denied","The requested field is unavailable.",span);
       if (d.kinds && kind !== "object" && !d.kinds.some(k => k.toLowerCase() === kind) &&
-          !(["resistor","capacitor","inductor","led"].includes(kind) && d.kinds.includes("part"))) fail("field","This field does not apply to " + kind + ".",span);
+          !(partKind(kind) && d.kinds.includes("part"))) fail("field","This field does not apply to " + kind + ".",span);
       deps.add("field:" + (d.id || key));
       if (G.WaffleDesignQueryContext.signalField(d.id || key)) deps.add("derived:signals");
       return d;
@@ -254,8 +254,46 @@ globalThis.WaffleDesignQuery = (() => {
       if(node.type==="and")for(const part of node.args)conjunctLayers(part,set);
       else if(node.type==="relation" && node.family==="layer")set.add(node);
     }
+    const partKind = kind => ["resistor","capacitor","inductor","led"].includes(kind);
+    function ofKind(row,kind) {
+      if(kind==="object")return true;
+      const k = ctx.kindOf(row);
+      // A note is a text frame flagged as a note (Waffle.isNoteTextFrame) or a rich notebook frame.
+      return k === kind || kind === "part" && partKind(k) ||
+        kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
+        partKind(kind) && k === "part" && ctx.partType(row) === kind;
+    }
+    function compileNear(n,positive,inherited) {
+      const anchor = bind("anchor",n.name,n.nameSpan), radius = scalar(n.radius);
+      if (!radius.constant) fail("geometry","The search radius must be independent of the candidate.",n.radius.span);
+      let mm;
+      try { mm = core().as(radius.constant,"mm"); } catch { fail("dimension","The radius needs a length.",n.radius.span); }
+      if (mm < 0) fail("geometry","The search radius must be nonnegative.",n.radius.span);
+      const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind,resolve:() => resolved("anchor",n.name,n.nameSpan).target});
+      if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
+      deps.add("geometry:" + n.mode);
+      for (const key of near.dependencies || []) deps.add(key);
+      if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
+      const absent=missing("physical geometry",n.span);
+      const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
+      measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
+        anchor:Object.freeze({id:anchor.id || anchor.itemId,docId:anchor.docId || ctx.doc?.id,instanceId:anchor.instanceId || ctx.instanceId})}));
+      if(!layers.length)return row=>near.matches(row) ?? absent;
+      return row=>{
+        const subjectKind=ctx.kindOf(row);
+        if(subjectKind!=="pad" && subjectKind!=="via")return near.matches(row) ?? absent;
+        let unmeasured=false;
+        for(const layer of layers) {
+          const v=near.matches({...row,layer});
+          if(v===true)return true;
+          if(v==null)unmeasured=true;
+        }
+        return unmeasured ? absent : false;
+      };
+    }
     function compileNode(n,positive,inherited=new Set()) {
       if (!n) return () => true;
+      if (n.ofKind) return row => ofKind(row,n.value);
       if (n.type === "and" || n.type === "or") {
         const and=n.type==="and",layers=new Set(inherited);
         if(and)conjunctLayers(n,layers);
@@ -280,34 +318,7 @@ globalThis.WaffleDesignQuery = (() => {
         if (positive) terms.push({type:"relation",family:n.family,target:safeTarget(target)});
         return row => ctx.relation(row,n.family,target) ?? null;
       }
-      if (n.type === "near") {
-        const anchor = bind("anchor",n.name,n.nameSpan), radius = scalar(n.radius);
-        if (!radius.constant) fail("geometry","The search radius must be independent of the candidate.",n.radius.span);
-        let mm;
-        try { mm = core().as(radius.constant,"mm"); } catch { fail("dimension","The radius needs a length.",n.radius.span); }
-        if (mm < 0) fail("geometry","The search radius must be nonnegative.",n.radius.span);
-        const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind,resolve:() => resolved("anchor",n.name,n.nameSpan).target});
-        if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
-        deps.add("geometry:" + n.mode);
-        for (const key of near.dependencies || []) deps.add(key);
-        if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
-        const absent=missing("physical geometry",n.span);
-        const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
-        measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
-          anchor:Object.freeze({id:anchor.id || anchor.itemId,docId:anchor.docId || ctx.doc?.id,instanceId:anchor.instanceId || ctx.instanceId})}));
-        if(!layers.length)return row=>near.matches(row) ?? absent;
-        return row=>{
-          const subjectKind=ctx.kindOf(row);
-          if(subjectKind!=="pad" && subjectKind!=="via")return near.matches(row) ?? absent;
-          let unmeasured=false;
-          for(const layer of layers) {
-            const v=near.matches({...row,layer});
-            if(v===true)return true;
-            if(v==null)unmeasured=true;
-          }
-          return unmeasured ? absent : false;
-        };
-      }
+      if (n.type === "near") return compileNear(n,positive,inherited);
       if (n.type === "boolean") {
         if (n.field.toLowerCase() === "true" || n.field.toLowerCase() === "false") return () => n.field.toLowerCase() === "true";
         const d = field(n.field,n.span);
@@ -388,7 +399,16 @@ globalThis.WaffleDesignQuery = (() => {
         terms.push(term);
         ranges.set(term,compareDeclared);
       }
+      // What is drawn through points has no place of its own: some of it lies beyond the value, or all of it does not.
+      const axis = d?.source==="builtin" ? {x:0,y:1}[d.id] : undefined;
+      const reaches = axis===undefined ? null : row => {
+        const box=ctx.extent(row), y=box && b.read(row);
+        if (!y) return null;
+        const at=[box[axis],box[axis+2]].map(v=>compare(core().quantity(v,"mm"),y)), through=at[0]<=0 && at[1]>=0;
+        return n.op==="=" ? through : n.op==="!=" ? !through : at.some(apply);
+      };
       return row => {
+        if (reaches && get(row,n.field,d) == null) return reaches(row);
         if (fastUnit) {
           const raw = get(row,n.field,d);
           if (typeof raw === "number" && Number.isFinite(raw)) return compareDeclared(raw);
@@ -406,15 +426,7 @@ globalThis.WaffleDesignQuery = (() => {
         fail("denied","The requested design scope is unavailable.",[0,record.source.length]);
       const test = compileNode(parsed.ast,true);
       if (kind !== "object") { terms.unshift({type:"kind",kind}); deps.add("kind:" + kind); }
-      const partKind = ["resistor","capacitor","inductor","led"].includes(kind);
-      function acceptsKind(row) {
-        if(kind==="object")return true;
-        const k = ctx.kindOf(row);
-        // A note is a text frame flagged as a note (Waffle.isNoteTextFrame) or a rich notebook frame.
-        return k === kind || kind === "part" && ["resistor","capacitor","inductor","led"].includes(k) ||
-          kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
-          partKind && k === "part" && ctx.partType(row) === kind;
-      }
+      const acceptsKind = row => ofKind(row,kind);
       const rowAllowed=row=>ctx.canReadDoc(row.docId || ctx.doc?.id) && (ctx.authority?.canReadItem?.(row.ownerId || row.id,row.docId || ctx.doc?.id) ?? true);
       const evaluate = row => ctx.authority && !rowAllowed(row) ? null : acceptsKind(row) ? test(row) : false;
       const plan = {source:record.source,kind,ast:parsed.ast,references,comparisons,measurements,dependencies:[...deps].sort(),indexTerms:terms,

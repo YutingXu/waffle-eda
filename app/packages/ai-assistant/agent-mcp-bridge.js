@@ -11,11 +11,12 @@ if (typeof require === "function") {
   if (!globalThis.WaffleAgentTools) require("./agent-tools.js");
   if (!globalThis.WaffleAgentSteps) require("./agent-steps.js");
   if (!globalThis.WaffleAgentArtifact) require("./agent-artifact.js");
+  if (!globalThis.WaffleAgentProblems) require("./agent-problems.js");
 }
 globalThis.WaffleAgentBridge = (() => {
   const G = globalThis, T = G.WaffleAgentTools;
   const PROTOCOL_VERSION = "2025-03-26";
-  const MAX_ROWS = 64, MAX_DATASHEET_BYTES = 32 * 1024;
+  const MAX_ROWS = 64, MAX_HEADINGS = 200, MAX_DATASHEET_BYTES = 32 * 1024;
   const MAX_SNIP_BYTES = 1_500_000, MAX_ARTIFACTS_PER_TURN = 6;
   const FULL_REGION = [0, 0, 1e6, 1e6];
   const QUERY_PRESETS = Object.freeze([
@@ -129,7 +130,7 @@ globalThis.WaffleAgentBridge = (() => {
       const slug = String(ds.title || ds.id).replace(/\s+/g, "_").slice(0, 48);
       put([ds.title, slug, "datasheet:" + slug], [ds.id], {
         kind: "datasheet", token: "@datasheet:" + slug, label: ds.title || ds.id,
-        detail: "Datasheet" + (ds.pages ? " · " + ds.pages + " pp." : ""),
+        detail: "Datasheet" + (ds.pageCount ? " · " + ds.pageCount + " pp." : ""),
         icon: "paperclip", datasheetId: ds.id
       });
     }
@@ -221,6 +222,14 @@ globalThis.WaffleAgentBridge = (() => {
         selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};
     },
+    /** The problems of the open design, as the status bar counts them and the Messages panel names them. */
+    async list_problems(rt, {document_id, type, severity, limit, offset}) {
+      const C = await need("WaffleChecks"), project = rt.current(), doc = document_id == null ? null : G.Waffle.findDocument(project, document_id) || refuse("not_found", document_id);
+      const {findings, review} = C.listed(project), unread = [C.status(), C.unchecked()?.text, C.note()].filter(Boolean);
+      const all = [...findings, ...review.map(r => ({check: r.check, severity: "warning", doc: r.doc, objects: r.objects, at: r.record?.at ? [{point: r.record.at, doc: r.doc}] : [], text: C.reviewText(r)}))];
+      const about = v => !doc || v.doc === doc.id || v.objects.some(o => o.doc === doc.id), on = v => about(v) && (!severity || v.severity === severity) && (!type || G.WaffleAgentProblems.typeOf(v.check) === type);
+      return {...G.WaffleAgentProblems.told(all.filter(on), {limit, offset}, [project]), ...(unread.length && {not_checked: unread})};
+    },
     async spice_sim(rt, {analysis = "op", ...given}) {
       const lacks = (NEEDS[analysis] || []).filter(key => given[key] == null);
       if (lacks.length) fail(analysis + " needs " + lacks.join(", ") + ".");
@@ -232,13 +241,18 @@ globalThis.WaffleAgentBridge = (() => {
       return {...answer, nodes: Object.fromEntries(Object.entries(answer.nodes).filter(([net]) => asked.has(net.toLowerCase())))};
     },
     datasheet_list(rt) {
-      const datasheets = datasheetList(rt.current()).map(r => ({id: r.id, title: r.title || r.id, pages: r.pages ?? null}));
+      const datasheets = datasheetList(rt.current()).map(r => ({id: r.id, title: r.title || r.id, ...(r.pageCount && {pages: r.pageCount})}));
       return {count: datasheets.length, datasheets};
     },
-    datasheet_outline: (rt, input) => reading(rt, input, async reader => ({outline: ((await reader.outline()) || []).slice(0, 128)})),
+    datasheet_outline: (rt, input) => reading(rt, input, async reader => {
+      const {items, truncated} = await reader.outline(), {pages} = await reader.info(), rows = (list, level) => list.flatMap(({title, page, items}) => [{title, page, level}, ...rows(items, level + 1)]), all = rows(items, 1);
+      return {pages, outline: all.slice(0, MAX_HEADINGS), ...((truncated || all.length > MAX_HEADINGS) && {truncated: true}), ...(!all.length && {note: "This PDF has no table of contents. Find the page with datasheet_search."})};
+    }),
     datasheet_search: (rt, input) => reading(rt, input, async reader => {
-      const r = await reader.search({query: input.query, start: input.start ?? 1, offset: 0, maxPages: input.max_pages ?? 8});
-      return {query: input.query, nextPage: r?.nextPage || 0, matches: (r?.matches || []).slice(0, 40).map(m => ({page: m.page, excerpt: String(m.excerpt || "").slice(0, 240)}))};
+      const start = input.start ?? 1, r = await reader.search({query: input.query, start, maxPages: input.max_pages ?? 20, limit: 40}), last = r.nextPage ? r.nextOffset ? r.nextPage : r.nextPage - 1 : r.pages;
+      return {query: input.query, pages: r.pages, searched: [start, last], total: r.matches.length, matches: r.matches.map(({page, excerpt}) => ({page, excerpt})), ...(r.nextPage && {next_page: r.nextPage}),
+        ...(r.partial && {note: "Some pages hold more text than was searched."}),
+        ...(!r.matches.length && {note: "Pages " + start + " to " + last + " of " + r.pages + " do not hold these words together. Try one word of them, or look at the page: text in a drawing is not found."})};
     }),
     datasheet_read_text: (rt, input) => reading(rt, input, async (reader, region) => {
       const fields = (await reader.text({page: input.page, region}))?.fields || [];
@@ -284,7 +298,7 @@ globalThis.WaffleAgentBridge = (() => {
     const near = rows => rows?.find(r => idOf(r.document_id) === open) ?? rows?.[0], on = (row, more) => row && {docId: idOf(row.document_id), ...more(row)};
     if (name === "inspect_part") return on(near(a.places), place => ({itemIds: [place.id]}));
     if (name === "inspect_net" || name === "show_picture" && input.net) return on(near(a.places) ?? a, () => ({net: a.net ?? input.net}));
-    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).map(r => r.id)}));
+    if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).flatMap(r => r.id ?? [])}));
     const found = name === "run_drc" && [a.introduced, a.open].flatMap(l => l?.items ?? []).find(v => v.at);
     return found ? on(a, () => ({bounds: [found.at[0] - 1, found.at[1] - 1, found.at[0] + 1, found.at[1] + 1]})) : null;
   }

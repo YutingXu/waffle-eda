@@ -27,7 +27,7 @@ from commands import COMMANDS  # noqa: E402
 from native_sample import make_sample  # noqa: E402
 from server import Server  # noqa: E402
 
-READS = {"get_context", "find_objects", "inspect_part", "inspect_net", "find_parts", "run_drc", "run_erc", "compare_draft", "show_picture",
+READS = {"get_context", "find_objects", "inspect_part", "inspect_net", "find_parts", "run_drc", "run_erc", "list_problems", "decoupling", "compare_draft", "show_picture",
          "si_analysis", "pdn_analyze", "thermal_analyze", "stress_check", "spice_sim", "datasheet_list", "datasheet_outline", "datasheet_search",
          "datasheet_read_text", "datasheet_read_table", "datasheet_snip_image", "render_artifact"}
 CHANGES = {"move_parts", "set_values", "delete_objects", "route_connection", "autoroute_nets", "place_part", "connect_pins", "update_board",

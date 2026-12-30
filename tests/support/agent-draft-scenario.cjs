@@ -25,7 +25,7 @@ module.exports = async function agentDraftScenario() {
   try {
     // ---- the findings about one thing, and pads on opposite sides
     const flipped = await change("set_values", {changes: [{designator: "R1", layer: "Bottom"}], document_id: board().id}, "Change R1", []);
-    ok(/^Un-Routed Net/.test(flipped.problems.new[0]), "the worst problem is the first: " + flipped.problems.new.join("; "));
+    ok(/^UnRoutedNet: /.test(flipped.problems.new[0]), "the worst problem is the first: " + flipped.problems.new.join("; "));
     const near = await ask("run_drc", {part: "R1", mine_only: true}), far = await ask("run_drc", {part: "J2", mine_only: true});
     ok(near.introduced.total && near.introduced.items.every(v => v.objects.some(o => o.name === "R1")) && !far.introduced.total, "only what is about the part");
     const across = await change("route_connection", {net: "FILTER", from: {component: "C1", pad: "1"}, to: {component: "R1", pad: "2"}}, "Route FILTER", ["s1"]);
@@ -46,13 +46,46 @@ module.exports = async function agentDraftScenario() {
     await ask("undo_step", {step_id: "s4"});
     same([note(), draft.steps().at(-1).id], ["Part number stays GRM-10N", "s5"], "it is told again, and the move stays");
     draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a part becomes the library part of another, on its sheet and its board
+    await change("set_values", {changes: [{designator: "C1", like: "C2"}]}, "Set C1 to 100 nF", []);
+    const libraryOf = async id => (await ask("inspect_part", {component_id: id})).places.map(x => [x.document_kind, x.value, x.library_part]);
+    same(await libraryOf("C1"), await libraryOf("C2"), "its value and its library part change together");
+    await refusal("set_values", {changes: [{designator: "C1", like: "U1"}]}, /different pin count/);
+    draft.close(); draft = WaffleAgentDraft.open();
+    // ---- a part is placed on the nets of its pins, on a wire of one too, a pin is left open on purpose, and a designator goes where it is asked for
+    const [wire] = (await ask("find_objects", {query: "wire in net VDD", document_id: sheet().id})).rows, [a0, b0] = wire.points, middle = {x: (a0[0] + b0[0]) / 2, y: (a0[1] + b0[1]) / 2};
+    const probe = await change("place_part", {def: "starter-tp-1mm", x: 200, y: 200, nets: {1: "VDD"}}, "Place TP1", []);
+    const onWire = await change("place_part", {def: "starter-tp-1mm", x: middle.x, y: middle.y - 2.54, snap: false, nets: {1: "VDD"}}, "Place TP2", ["s1"]);
+    same([probe, onWire].map(a => a.added.filter(i => i.kind === "netlabel").length), [1, 0], "one is given a net label, the other lies on the wire");
+    same((await ask("inspect_net", {net: "VDD"})).places[0].pins.items.filter(p => /^TP/.test(p.part)).map(p => p.part), ["TP1", "TP2"], "and both are on the net");
+    await change("place_part", {def: "starter-tp-1mm", x: 220, y: 200}, "Place TP3", ["s1"]);
+    await refusal("place_part", {def: "starter-tp-1mm", x: middle.x, y: middle.y - 2.54, snap: false, nets: {1: "GND"}}, /pin 1 would lie on VDD, not on GND/);
+    const open = (await ask("run_erc")).open.by_type.unconnectedPins;
+    await change("connect_pins", {pins: [{designator: "TP3", pin: 1}], no_connect: true}, "Leave pins of TP3 open", ["s3"]);
+    same((await ask("run_erc")).open.by_type.unconnectedPins, open > 1 ? open - 1 : undefined, "a pin that is marked is no problem");
+    await change("move_parts", {component: "R1", designator_side: "bottom", document_id: board().id}, "Move R1", []);
+    const led = await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}, through: [[28, 6], [30, 6]]}, "Route VOUT", []), [way] = led.added;
+    ok(led.added.length === 1 && [[28, 6], [30, 6]].every(p => way.points.some(q => String(p) === String(q))), "one track by the points that were given: " + JSON.stringify(way));
+    draft.close(); draft = WaffleAgentDraft.open();
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
+    same(context.documents[1].stack.filter(l => l.layer), [{layer: "Top", thickness: .035}, {layer: "Bottom", thickness: .035}], "how thick the copper is");
+    const caught = await ask("decoupling");
+    same([caught.capacitors.items, caught.supply_pins.items.map(r => [r.part, r.pin, r.nearest])], [[{part: "C2", value: "100 nF", net: "VDD", side: "Top", nearest: "U1-5", distance: 4.0181}], [["U1", "5", "C2"]]], "a capacitor and the supply pin it serves");
+    await refusal("decoupling", {component: "R1"}, /Supply nets: VDD/);
+    const load = {setups: [{net: "VDD", voltage: 3.3, source: {ref: "J1"}, loads: [{ref: "U1", current: .5}], return_net: "GND"}]};
+    const {copper_mm, results: [{power_w: lost, ...rail}]} = await ask("pdn_analyze", load), warm = (await ask("thermal_analyze", load)).summary;
+    same([copper_mm.Top, rail.stats, rail.setup, rail.vias.every(v => v.current)], [.035, undefined, undefined, true], "the answer without what it was asked and how it was solved");
+    ok(Math.abs(warm.pdnPower - lost.supply - lost.ret) < 1e-4 && warm.maxRise > 0, "the same setups heat the board");
     const caps = (await ask("find_objects", {query: "capacitor where value < 50nF", fields: ["designator", "value"], document_id: board().id})).rows;
     same(caps.map(r => r.fields), [{designator: "C1", value: "10 nF"}], "a quantity is told as an engineer writes it");
     await refusal("find_objects", {query: "capacitor where value = \"10nF\""}, /without quotes/);
     await refusal("find_objects", {query: "capacitor in net VDD"}, /pad in net VDD/);
+    const buf = await ask("find_objects", {query: "track in net BUF", region: [16, 8, 26, 12], fields: ["points", "width", "colour"]});
+    ok(buf.rows.some(r => r.points?.length > 2 && r.fields.width) && /No field colour here\. Known: .*x1/.test(buf.notes[0]), "the course of a track, and a field that is not known does not lose the others");
+    await refusal("find_objects", {query: "net where x > 5 mm"}, /No net has a value for x/);
+    ok((await ask("find_objects", {query: "object near U1 within 1 mm"})).rows.some(r => r.part === "U1" && r.at && r.size), "a pad comes with its place and size");
     await refusal("run_erc", {checks: ["shorts"]}, /no check shorts\. Its checks are .*unconnectedPins/);
     await refusal("show_picture", {highlight: ["C1", "X1"]}, /nothing on Sensor board is called X1/);
     const [track] = (await ask("find_objects", {query: "track where net = \"VOUT\"", document_id: board().id})).rows, at = part("R2").x;
@@ -64,7 +97,8 @@ module.exports = async function agentDraftScenario() {
     ok(drc.introduced.items.some(v => v.type === "unrouted" && v.at && v.objects.some(o => o.name === "R2")), "with its place and names");
     const {places: [, placed]} = await ask("inspect_part", {component_id: "R2"});
     same([placed.at[0], placed.pins.map(p => p.net)], [at + 1, ["BUF", "VOUT"]], "the part in the draft");
-    await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1", "s2"]);
+    const anew = await change("route_connection", {from: {component: "R2", pad: "2"}, to: {component: "J2", pad: "1"}}, "Route VOUT", ["s1", "s2"]);
+    same(anew.added.filter(i => i.kind === "track").map(i => i.width).filter(w => w !== track.width), [], "as wide as the track that was deleted");
     same((await ask("inspect_net", {net: "VOUT", document_id: board().id})).places[0].open_connections, [], "the net is whole");
     await change("autoroute_nets", {}, "Route the open connections", ["s2"]);
     ok(heard.some(e => e.tool === "autoroute_nets"), "a long route says how far it is");

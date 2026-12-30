@@ -14,7 +14,9 @@
 //      12V_IN, VIN_24V, -12V, N5V, 1800mV; VBUS = 5 V (USB); VBAT = 4.2 V (one Li-ion cell, full
 //      charge; nominal 3.7 V). Name-derived rails get the supply margin (default 0 %).
 //   Nets with no voltage: with worstCase (default on) they may sit anywhere between the lowest
-//   and the highest known rail, and the stress is evaluated at that worst case and marked so.
+//   and the highest known rail. What is over its limit there is told, and marked so. What is not is unknown, since the
+//   net can be higher than every rail with a known voltage: the row says up to what voltage the part is good.
+// The ratings are those of the part that is fitted (fittedPart).
 //
 // Checks (status ok | warn = over the derated design limit | fail = over the absolute rating |
 // unknown = stress not computable | missing = no rating to compare):
@@ -42,7 +44,7 @@ globalThis.WaffleStress = (() => {
   const r4 = v => Number.isFinite(v) ? +v.toPrecision(6) + 0 : v; // 6 significant digits
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
-  const key = k => clean(k).toUpperCase().replace(/[_\s.]+/g, " ");
+  const key = k => clean(k).toUpperCase().replace(/[_\s.-]+/g, " ");
   function fail(m) { throw Error(m); }
 
   // ------------------------------------------------------------------ parsing
@@ -95,7 +97,7 @@ globalThis.WaffleStress = (() => {
   }
   const PARAMS = {
     voltage: ["VOLTAGE", "RATED VOLTAGE", "VOLTAGE RATING", "VRATED", "V RATED", "WORKING VOLTAGE", "MAX VOLTAGE", "VDC", "VOLTAGE DC", "VOLTAGE RATED"],
-    power: ["POWER", "POWER RATING", "RATED POWER", "WATTAGE", "POWER MAX", "MAX POWER", "PD"],
+    power: ["POWER", "POWER RATING", "RATED POWER", "WATTAGE", "POWER MAX", "MAX POWER", "POWER (WATTS)", "PD"],
     current: ["CURRENT", "IF", "FORWARD CURRENT", "MAX CURRENT", "RATED CURRENT", "IF MAX", "CURRENT RATING", "IFM"],
     reverse: ["VR", "VRRM", "REVERSE VOLTAGE", "VRWM", "VOLTAGE REVERSE"],
     tolerance: ["TOLERANCE", "TOL"],
@@ -108,7 +110,7 @@ globalThis.WaffleStress = (() => {
   function capClass(text, ref) {
     if (/X[5-8][RSTPUV]|Y5V|Z5U|X7T|X6S|CLASS ?(II|2)/i.test(text)) return "class2";
     if (/C0G|COG|NP0|NPO|CLASS ?(I|1)\b/i.test(text)) return "class1";
-    if (/TANT|TA\b|POLYMER TANT/i.test(text)) return "tantalum";
+    if (/TANT|\bTA\b/i.test(text)) return "tantalum";
     if (/ELECTROLYTIC|ALUM|ELCO|E-CAP|\bECAP|POLARI[SZ]ED|\bCP\d/i.test(text) || /^CP\d/i.test(ref)) return "electrolytic";
     if (/FILM|\bPP\b|\bPET\b|POLYPROP|POLYESTER|MKT|MKP/i.test(text)) return "film";
     return "other";
@@ -123,6 +125,23 @@ globalThis.WaffleStress = (() => {
   }
 
   // ------------------------------------------------------------------ design
+  // What is known of the part that is fitted: the changes of the variant over those of the placed part over its library
+  // part. What has another part number under these is another part, and its rating and description are not this one's.
+  function fittedPart(item, def, entry) {
+    const {fieldOf, paramKey} = globalThis.Waffle.partParameters, alt = entry?.fitted !== false && entry?.alternate || null;
+    const number = src => src ? fieldOf(Object.fromEntries(Object.entries(src).map(([k, v]) => [paramKey(k), clean(v)]))).mpn : "";
+    const layers = [];
+    let mpn = "";
+    for (const src of [entry?.params, alt?.params, alt?.def && alt.def !== item.def ? null : item.parameters, def?.parameters]) {
+      const n = number(src);
+      if (mpn && n && n !== mpn) { def = null; break; }
+      mpn ||= n;
+      layers.unshift(src);
+    }
+    const read = list => { const out = {}; for (const src of list) for (const [k, v] of Object.entries(src || {})) if (v === null) delete out[key(k)]; else if (typeof v !== "object") out[key(k)] = clean(v); return out; };
+    const params = read(layers);
+    return {params, mpn, name: def?.name, description: read(def ? layers.slice(1) : layers).DESCRIPTION || clean(def?.description) || params.DESCRIPTION || ""};
+  }
   // Parts and nets from the schematics (project-wide, WaffleHierarchy), else the first board.
   function design(project, options) {
     const defs = new Map((project.library || []).map(d => [d.id, d])), A = globalThis.Waffle, notes = [];
@@ -143,11 +162,9 @@ globalThis.WaffleStress = (() => {
     const entryOf = (item, doc) => {
       const k = item.link || item.id;
       if (!parts.has(k)) {
-        const r = resolved?.[k], def = defs.get(r?.def || item.def);
-        const params = {};
-        for (const src of [def?.parameters, item.parameters, r?.params]) if (src && typeof src === "object") for (const [pk, pv] of Object.entries(src)) if (pv != null && typeof pv !== "object") params[key(pk)] = clean(pv);
+        const r = resolved?.[k], def = defs.get(r?.def || item.def), {params, description, name, mpn} = fittedPart(item, def, r && globalThis.WaffleVariants.partEntry(variant, item));
         parts.set(k, {key: k, id: item.id, docId: doc.id, ref: String(r?.ref || item.ref || ""), value: String(r?.value ?? item.value ?? ""), def, params, fitted: r ? r.fitted : !item.dnp,
-          at: [item.x, item.y], footprint: clean(def?.footprint?.name || def?.footprintName || params.FOOTPRINT || ""), pins: new Map(), pinEntries: new Map(), description: clean(def?.description || params.DESCRIPTION || "")});
+          at: [item.x, item.y], footprint: clean(def?.footprint?.name || def?.footprintName || params.FOOTPRINT || ""), pins: new Map(), pinEntries: new Map(), description, name, mpn});
       }
       return parts.get(k);
     };
@@ -214,7 +231,7 @@ globalThis.WaffleStress = (() => {
     // Largest |V(a) − V(b)| over the ranges.
     const across = (a, b) => { const A = range(a), B = range(b); if (!A || !B) return null; return {v: Math.max(Math.abs(A.hi - B.lo), Math.abs(A.lo - B.hi)), exact: A.exact && B.exact, source: A.exact && B.exact ? (A.source === B.source ? A.source : A.source + " / " + B.source) : "worst case", signed: A.exact && B.exact ? A.hi - B.hi : null}; };
     const row = (e, kind, check, extra) => {
-      const r = {id: e.id, docId: e.docId, key: e.key, ref: e.ref, kind, value: e.value, check, applied: null, rating: null, limit: null, usage: null, unit: "", status: "unknown", basis: "", nets: [...new Set(e.pins.values())], detail: "", ...extra};
+      const r = {id: e.id, docId: e.docId, key: e.key, ref: e.ref, kind, value: e.value, mpn: e.mpn, check, applied: null, rating: null, limit: null, usage: null, unit: "", status: "unknown", basis: "", nets: [...new Set(e.pins.values())], detail: "", ...extra};
       rows.push(r); return r;
     };
     const grade = (r, worst) => {
@@ -223,6 +240,11 @@ globalThis.WaffleStress = (() => {
       r.usage = r.limit > 0 ? r4(r.applied / r.limit * 100) : r.applied > 0 ? Infinity : 0;
       r.status = r.applied > r.rating * (1 + 1e-9) ? "fail" : r.applied > r.limit * (1 + 1e-9) ? "warn" : "ok";
       if (worst && r.status === "fail") { r.status = "warn"; r.worstCase = true; r.detail += " · over the rating only in the worst case (unknown net voltage)"; }
+      if (worst && r.status === "ok") {
+        // Within the limit as far as the known rails go: that says nothing of a net that may be higher.
+        const upTo = r.unit === "W" ? Math.sqrt(r.limit * r.resistance * (1 - r.tolerance)) : r.limit;
+        Object.assign(r, {status: "unknown", applied: null, usage: null, basis: "no net voltage", detail: "No voltage is known for " + r.nets.filter(n => !volts.has(n)).join(", ") + ". The part is within its limit up to " + r4(upTo) + " V across it"});
+      }
       return r;
     };
     const fitted = [...D.parts.values()].filter(e => e.fitted !== false);
@@ -230,7 +252,7 @@ globalThis.WaffleStress = (() => {
     if (unfitted) notes.push(unfitted + " part" + (unfitted === 1 ? " is" : "s are") + " not fitted in " + (D.variant ? "variant " + D.variant.name : "the base design") + " and not checked.");
     const twoNets = e => { const pins = [...e.pins.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1); return pins.length >= 2 ? [pins[0][1], pins[1][1]] : null; };
     for (const e of fitted) {
-      const text = [e.value, e.description, e.def?.name, ...Object.values(e.params)].join(" ");
+      const text = [e.value, e.description, e.name, ...Object.values(e.params).filter(v => !/:\/\/|^www\./i.test(v))].join(" ");   // an address is no property
       const kind = kindOf(e.ref, text);
       if (!kind) continue;
       const tRating = param(e.params, "temperature"), tMax = tRating != null ? maxTemp(tRating) : null;
@@ -344,7 +366,7 @@ globalThis.WaffleStress = (() => {
       rows = rows.filter(r => s.has(up(r.ref)));
     }
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
-      usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
+      ...(r.mpn && {part_number: r.mpn}), usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));

@@ -198,6 +198,13 @@ test("relayout keeps a moved part's clean designator and re-places one it now co
   assert.equal(again.stats.kept, 1);
   assert.ok(!again.moves.some(m => m.id === b.id));
   void bBefore;
+  // asDrawn: a designator that nobody placed stays where it is upright and free, and is put right where the part was turned.
+  const c = {...part("std-c", 6, 6), id: "c1", ref: "C77", boardLabels: [{field: "ref", at: [-1, -1.2], angle: 0, size: 1, layer: "Silk"}]}, plain = {...doc, items: [c]};
+  assert.deepEqual(D.relayout(plain, catalogue, ["c1"], {asDrawn: true}).moves, []);
+  c.angle = 180;
+  const turned = D.relayout(plain, catalogue, ["c1"], {asDrawn: true});
+  D.apply(plain, turned);
+  assert.deepEqual([c.designator.height, D.label(c, catalogue.get("std-c")).angle], [1, 0], "upright, with the height it had");
 });
 
 test("designators meet the fab preset's minimum text, and a hand-set height stays", () => {

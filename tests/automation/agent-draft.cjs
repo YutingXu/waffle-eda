@@ -19,8 +19,8 @@ globalThis.WaffleLazy = {need: async names => [].concat(names).map(n => globalTh
 
 require("../support/async-suite.cjs")(async () => {
   const {used, picture} = await require("../support/agent-draft-scenario.cjs")();
-  assert.deepEqual(used, ["autoroute_nets", "compare_draft", "connect_pins", "delete_objects", "find_objects", "find_parts", "get_context", "inspect_net", "inspect_part", "move_parts", "place_part",
-    "pour_copper", "route_connection", "run_drc", "run_erc", "set_values", "show_picture", "stitch_vias", "undo_step", "update_board"], "every tool was used");
+  assert.deepEqual(used, ["autoroute_nets", "compare_draft", "connect_pins", "decoupling", "delete_objects", "find_objects", "find_parts", "get_context", "inspect_net", "inspect_part", "move_parts", "pdn_analyze", "place_part",
+    "pour_copper", "route_connection", "run_drc", "run_erc", "set_values", "show_picture", "stitch_vias", "thermal_analyze", "undo_step", "update_board"], "every tool was used");
   // The picture is a whole PNG file: its one block of pixels opens, with a row for each line.
   const png = Buffer.from(picture, "base64"), width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png.readUInt32BE(33);
   assert.equal(inflateSync(png.subarray(41, 41 + size)).length, (width * 4 + 1) * height);

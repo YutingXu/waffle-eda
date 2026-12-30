@@ -2186,6 +2186,7 @@
   "draft.move": "Move {what}",
   "draft.objects": "{count, plural, one {# object} other {# objects}}",
   "draft.onNet": "{what} of {net}",
+  "draft.open": "Leave pins of {what} open",
   "draft.place": "Place {what}",
   "draft.pour": "Pour {what}",
   "draft.pourOrder": "Change the pour order",

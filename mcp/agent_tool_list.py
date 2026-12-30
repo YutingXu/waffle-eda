@@ -44,7 +44,7 @@ ABOUT = {
     "find_objects": 'Find objects on boards and sheets with a design query, and read their fields. Examples: track where width < 0.2 mm; '
         'part where value = "10k"; resistor where value < 1k; via in net GND; pad on layer Top near U3 within 2 mm; net where name = "CLK"; '
         'part where designator like "C*". Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, '
-        'polygon, …), then where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field\'s unit. '
+        'polygon, …), then where field tests and in / on layer / near relations, joined by and, or, not: track in net VDD or via in net GND. x and y of a track test where it runs. A bare number takes the field\'s unit. '
         'Answers with the document, ID and kind of each match, plus the fields you name (a quantity as magnitude and unit). '
         'pad where component = "U1" with fields x, y, side, net, width, height, rotation gives each pad\'s centre and rotation on the board, and its size.',
     "inspect_part": "Read one placed part with its library definition: its fields, and its symbol pins or footprint pads.",
@@ -87,12 +87,13 @@ ABOUT = {
     "si_analysis": "Check the routed nets of a board for signal integrity: impedance of each piece against its target, breaks in the reference plane, missing return vias at "
         "layer changes, estimated crosstalk, and the skew and uncoupled length of differential pairs. Lengths in mm. nets gives the detail of those nets.",
     "pdn_analyze": "Work out the DC voltage drop and current density of the power nets of a board, in V and A/mm². Uses the setups saved with the board unless setups is given; "
-        "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the voltage at each load, its drop against the limit, the densest "
+        "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the thickness of the copper, the voltage at each load, its drop against the limit, the densest "
         "place on each layer and the current of each via.",
     "thermal_analyze": "Estimate how warm a board gets, in °C, from the power of its parts (the parameters Power Dissipation, Pd or Power, or power in W by designator) "
-        "and the losses in its copper. Answers with the peak, the warmest places with the nearest part, the temperature of each part and the assumptions.",
+        "and the losses in its copper, for which setups gives the currents. Answers with the peak, the warmest places with the nearest part, the temperature of each part and the assumptions.",
     "stress_check": "Check the parts against their ratings: the voltage across capacitors, the power of resistors, the current and reverse voltage of LEDs and diodes, "
-        "and missing ratings. Net voltages come from voltages, or from power net names such as +3V3 and GND.",
+        "and missing ratings. Net voltages come from voltages, or from power net names such as +3V3 and GND. unknown counts what could not be checked, for want of a voltage above all. "
+        "Without variant it checks the variant that is active.",
 }
 
 # ---------------------------------------------------------------- the engine call of each shared tool
@@ -140,29 +141,40 @@ UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "ref
 POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
 DRAFT_ABOUT = {
     "find_objects": ABOUT["find_objects"] + " A part is on no net itself, its pads are: pad in net GND. = matches a text with its capitals, like ignores them. "
-        "total counts all matches; ask for fields or the next page only when you need them.",
-    "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
-    "run_drc": "Run the design rule check on a board. introduced and resolved are the violations that your draft brought or solved. open counts all of them by type, shorts and open connections first, "
-        "and lists the first of each type and then more of each, with what was found and what the rule asks for. Without rules, all of them; rules narrows it to rule types, names or IDs; part, net and region to what is about them; and offset pages on.",
-    "run_erc": "Run the electrical rules check on the schematics. introduced and resolved are the messages that your draft brought or solved. open counts all of them by type and lists the first few of each. "
-        "checks or limit gives more.",
+        "A track comes with its ends and corners, a pad with its net, place and size; fields also takes parameters and mpn. total counts all matches; ask for fields or the next page only when you need them.",
+    "inspect_part": "Read a placed part on the sheet and on the board: its value, parameters, order number, place, library part and footprint, and each pin with its net and the place of its pad.",
+    "run_drc": "Check a board of your draft: its design rules and what else the app lists for a board, such as hints and what is out of date with the schematic. The totals are complete and count as the user's list does. "
+        "introduced and resolved are what your draft brought or solved. open counts all by severity and type, and items lists the first of each type and then more of each, shorts and open connections first, with what was found and what the rule asks for. "
+        "passed: no error or warning; hints do not count. rules narrows it to types, rule names or rule IDs, also of rules that an imported board leaves out; part, net and region to what is about them; offset pages on.",
+    "run_erc": "Check the schematics of your draft: the electrical rules and what else the app lists for sheets. The totals are complete and count as the user's list does. introduced and resolved are what your draft brought or solved. "
+        "open counts all by severity and type and lists the first of each type, then more of each. checks narrows it to types; offset pages on. passed: no error.",
     "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text). "
         "where can choose such objects too, all of one kind.",
     "show_picture": ABOUT["show_picture"] + " part or net frames that part, or all of that net, and brings it out.",
+    "route_connection": ABOUT["route_connection"] + " through chooses the way. Without width a track is as wide as the net's other tracks, or as the rules prefer. The answer has the corners of each track.",
+    "autoroute_nets": ABOUT["autoroute_nets"] + " A net that has tracks keeps their width.",
     "pour_copper": "Pour copper on a board, or change its polygon pours. action add makes a pour on the net and layer in settings, inside points or on the whole board. "
         "With polygon_ids, settings changes those pours, and action shelves them, restores them or moves them in the pour order. "
         "Your draft fills them again by itself. Lengths in mm.",
 }
 MINE = {"mine_only": {"type": "boolean", "description": "true lists only what your draft brought or solved."}}
+BESIDE = {"designator_side": {"enum": ["top", "bottom", "left", "right", "auto"], "description": "Board: where its designator goes, upright and on a free place. Without x and y the part itself stays. After a move or turn the designator is put right by itself where it has to be."}}
 DRAFT_ARGUMENTS = {
+    "find_objects": {"region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only what lies there, on the first board unless document_id says another."}},
     "run_drc": {**MINE, "part": S(256, "Designator or ID of a part: only the findings about it.", minLength=1), "net": S(256, "Only the findings about this net.", minLength=1),
                 "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm: only the findings in it."}},
     "run_erc": MINE,
+    "move_parts": BESIDE,
+    "place_part": {"nets": {"type": "object", "minProperties": 1, "maxProperties": 200, "additionalProperties": S(256, "Net name.", minLength=1), "description": "Net of each pin, by pin number or name: {\"1\": \"VBUS\"}. The pins are connected in the same step. A pin placed on a wire of its net is on it already."}},
+    "route_connection": {"through": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Points [x, y] in mm that the route passes in this order, to choose its way in one step."}},
+    "connect_pins": {"no_connect": {"type": "boolean", "description": "true, instead of net: marks the pins as left open on purpose, so that run_erc does not report them."}},
     "set_values": {"all_documents": {"type": "boolean", "description": "true changes the part on every sheet and board that has it."}},
     "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
     "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
 }
+DRAFT_MODULES = {"set_values": ("component-swap", "designator-plan"), "move_parts": ("designator-plan",), "route_connection": ("route-ends",), "autoroute_nets": ("route-ends",)}  # what these arguments need of the app
 MM = {"type": "number", "minimum": 0.01, "maximum": 1000}
+LIKE = {"like": S(256, "Designator of another part, or a library part that find_parts lists as in the project: the part becomes that library part on its sheet and board, so value, description, ratings, parameters and order number change together. Alone in its row.", minLength=1)}
 OBJECT_VALUES = {"object_id": S(256, "ID of a track, via, pour, text or net label (find_objects gives it).", minLength=1), "layer": S(64, "Top or Bottom for a part, any layer of the board for another object."),
                  "net": S(256, "Net name."), "width": dict(MM, description="Width in mm."), "diameter": dict(MM, description="Diameter of a via in mm."), "drill": dict(MM, description="Hole of a via in mm."),
                  "size": dict(MM, description="Height of a text in mm."), "text": S(4096, "The text."), "name": S(200, "Its name.")}
@@ -191,8 +203,8 @@ SAYS = {
     "target": "Impedance of a single track, in ohm.", "diff_target": "Impedance of a pair, in ohm.", "tolerance": "In %.", "rise_time_ns": "Rise time of the signals, in ns.",
     "return_radius": "How far a return via may be, in mm.", "cap_radius": "How far a return capacitor may be, in mm.", "max_gap": "Longest break in the reference plane, in mm.",
     "max_crosstalk_pct": "Limit of the crosstalk, in %.", "detail": "true adds each piece of each net.", "h_top": "Heat transfer from the top, in W/m²K.", "h_bottom": "Heat transfer from the bottom, in W/m²K.",
-    "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
-    "setups": "One for each power net: its voltage in V, its source and its loads in A.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
+    "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets. Needs setups, or those that are saved with the board.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
+    "setups": "One for each power net: its voltage in V, its source and its loads in A. pdn_analyze and thermal_analyze take the same.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
     "resistor_margin": "Highest share of the rated power, in %.", "supply_margin": "How far a supply may be off, in %.", "worst_case": "Use the tolerance limits.",
     "action": "What to do.", "kind": "What the fence follows.", "settings": "Settings of the pours. Lengths in mm, island_area in mm².", "changes": "One entry for each part, or for each query.",
     "show_ref": "Show the designator.", "show_value": "Show the value.", "designator_height": "Height of the designator on the board, in mm.", "stamp": "stamp from component_review.", "targetStamp": "The target's stamp from component_review.",
@@ -244,9 +256,18 @@ Lead with the figure that answers the question, then one chart or drawing, at mo
 APP_ONLY = [
     ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
         "Call it first.", {}, []),
+    ("list_problems", "read", "List the problems of the open design just as the user has them: the total is the number in the status bar, and each title is a row of the Messages panel. "
+        "Use it when the user asks about their problems, or names one. Your draft is not in it: run_drc and run_erc check that.",
+        {"document_id": S(256, DOCUMENT + " Default: the whole project."), "type": S(100, "Only this type, by its name in by_type.", minLength=1),
+         "severity": {"enum": ["fatal", "error", "warning", "hint"], "description": "Only this severity."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."}, "offset": {"type": "integer", "minimum": 0, "maximum": 1000000}}, []),
     ("inspect_net", "read", "Read one net by name, on every sheet and board that has it: its pins with the value of their part and the net at its other end, the length, width and layers of its tracks, its vias and pours, "
         "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
         {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
+    ("decoupling", "read", "Read how far the decoupling of a board is from the ICs, in mm between the centres of the pads, the farthest first: each capacitor from a supply net to ground with the nearest supply pin of an IC, "
+        "and each supply pin with the nearest such capacitor. too_far counts what is farther than advised_mm, or has none at all.",
+        {"document_id": S(256, DOCUMENT + " Default: the first board."), "component": S(256, "Only this capacitor or IC, by its designator or ID.", minLength=1),
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Rows of each list. Default 20."}}, []),
     ("compare_draft", "read", "Compare your draft with the open design: your steps so far, and the objects they add, change and delete. "
         "problems lists the new problems that the user sees beside it, by every check of the app. Call it before you hand over.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
@@ -260,10 +281,10 @@ APP_ONLY = [
              ("tstop", "Length of tran, in s."), ("tstep", "Step of tran, in s."), ("fstart", "First frequency of ac, in Hz."), ("fstop", "Last frequency of ac, in Hz."), ("temp", "Temperature in °C. Default 27."))},
          "points": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Points of ac for each decade. Default 20."}}, []),
     ("datasheet_list", "read", "List the PDF datasheets saved in the project, with their IDs and page counts.", {}, []),
-    ("datasheet_outline", "read", "Read the table of contents of a datasheet.", {"id": SHEET_ID}, ["id"]),
-    ("datasheet_search", "read", "Search the text of a datasheet. Answers with pages and excerpts, and the page to go on from.",
+    ("datasheet_outline", "read", "Read the table of contents of a datasheet: each heading with its page and level.", {"id": SHEET_ID}, ["id"]),
+    ("datasheet_search", "read", "Search the text of a datasheet. The words must stand together; capitals, hyphens and line breaks do not matter. Answers with pages and excerpts, which pages it searched, and next_page where there are more.",
         {"id": SHEET_ID, "query": S(256, "Words to find.", minLength=1), "start": dict(PAGE_NO, description="First page to search. Default 1."),
-         "max_pages": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Pages to search. Default 8."}}, ["id", "query"]),
+         "max_pages": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Pages to search. Default 20."}}, ["id", "query"]),
     ("datasheet_read_text", "read", "Read the text of one page of a datasheet, or of a region of it. At most 32 KB.", {"id": SHEET_ID, "page": PAGE_NO, "region": REGION}, ["id", "page"]),
     ("datasheet_read_table", "read", "Read a table on a page of a datasheet as rows, such as a pin table or the electrical limits. At most 120 rows.",
         {"id": SHEET_ID, "page": PAGE_NO, "region": REGION}, ["id", "page"]),
@@ -299,9 +320,15 @@ def _agent_schema(name, props, required, hidden):
     required = [k for k in required if isinstance(k, str) and k in props]
     if name == "find_objects":  # the server's tool also keeps the saved queries
         required, needs = ["query"], {}
+    elif name == "connect_pins":
+        required, needs = ["pins"], {"anyOf": [{"required": ["net"]}, {"required": ["no_connect"]}]}
     elif name == "set_values":
         change = props["changes"]["items"]
-        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES}))
+        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={**{k: v for k, v in change["properties"].items() if k not in UNSET}, **OBJECT_VALUES, **LIKE}))
+    elif name == "move_parts":
+        row, side = props["moves"]["items"], [{"required": ["component", "designator_side"]}]
+        props["moves"] = dict(props["moves"], items=dict(row, properties={**row["properties"], **BESIDE}, anyOf=row["anyOf"] + side))
+        needs["anyOf"] = needs["anyOf"] + side
     elif name == "pour_copper":  # a lock is the user's, and the draft fills by itself
         settings = props["settings"]
         props["settings"] = dict(settings, properties={k: v for k, v in settings["properties"].items() if k != "locked"})
@@ -350,6 +377,8 @@ def agent_tools():
                 engine = {"op": ENGINE[name].op, "modules": ENGINE[name].modules, **({"set": {"format": "png"}} if name == "show_picture" else {})}
             else:
                 engine = None  # the page answers
+            if engine and name in DRAFT_MODULES:
+                engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *DRAFT_MODULES[name])))
             if engine and "where" in props:
                 engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *WHERE_MODULES)))
             out.append(_row(name, mode, DRAFT_ABOUT.get(name, ABOUT[name]), object_schema(props, [*required, *([needs] if needs else [])]), published, engine))
