@@ -432,7 +432,7 @@ globalThis.WaffleSCH = (() => {
           const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
-            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
+            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),paramExact:Object.create(null),refExact:false,prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
           if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
@@ -443,7 +443,8 @@ globalThis.WaffleSCH = (() => {
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
         const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
-        const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
+        const componentWide=c && (t===34 || (t===41 && (libraryStream || owner===c.index)));
+        const partMatch=c && (gates || componentWide || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
           if(inactive && doc && !libraryStream && recMode===c.mode)inactive.set(idx,[c,ownerPart]);
@@ -529,17 +530,35 @@ globalThis.WaffleSCH = (() => {
           }
           if(c && (libraryStream || owner===c.index)){
             kept();
+            const exactPart=gates || ownerPart<=0 || ownerPart===c.activePart;
             // Names keep Altium's spelling ("Manufacturer Part Number"); lookups match them in any case.
             const field=(r.NAME||"").toUpperCase(),key=c.paramNames[field]??=r.NAME||"";
-            if(t===34){c.ref=r.TEXT||"";c.prefix=c.ref.match(/^[^0-9?]+/)?.[0]||"U";c.refAt=local(position);c.showRef=!isTrue(r.ISHIDDEN);if(appearance)c.refPaint=textPaint(r,fonts,"#000080",c.angle);}
-            else {
+            if(t===34){
+              if(exactPart || !c.refExact){
+                c.ref=r.TEXT||"";c.prefix=c.ref.match(/^[^0-9?]+/)?.[0]||"U";c.refAt=local(position);c.showRef=!isTrue(r.ISHIDDEN);if(appearance)c.refPaint=textPaint(r,fonts,"#000080",c.angle);
+                if(exactPart)c.refExact=true;
+              }
+            }else if(exactPart || !c.paramExact[field]){
               c.params[key]=r.TEXT||"";
-              if(appearance && textPlacement && doc && !isTrue(r.ISHIDDEN) && r.NAME && r.TEXT)
+              if(exactPart)c.paramExact[field]=true;
+              c.captions=c.captions.filter(x=>x.field!==field);
+              if(appearance && textPlacement && doc && !isTrue(r.ISHIDDEN) && r.NAME && r.TEXT){
                 c.captions.push({name:r.NAME,field,key,text:r.TEXT,at:local(position),paint:textPaint(r,fonts,"#000080",c.angle),showName:isTrue(r.SHOWNAME)});
+              }
               if(field==="VALUE"||field==="COMMENT"){
                 const visible=!isTrue(r.ISHIDDEN);
-                if(visible || !c.valueAt){c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);}
-                c.showValue=Boolean(c.showValue)||visible;
+                // Prioritize exact part > visible > Comment > Value so a hidden Value parameter never clobbers Comment's placement/font.
+                const rank=(exactPart?4:0)|(visible?2:0)|(field==="COMMENT"?1:0);
+                if(rank>(c.valueRank??-1) || (rank===c.valueRank && c.valueField===field)){
+                  c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);
+                  c.valueRank=rank;c.valueField=field;
+                }
+                if(exactPart){
+                  c.showValue=c.valueExact ? (Boolean(c.showValue) || visible) : visible;
+                  c.valueExact=true;
+                }else if(!c.valueExact){
+                  c.showValue=Boolean(c.showValue) || visible;
+                }
               }
             }
           }
@@ -1022,10 +1041,32 @@ globalThis.WaffleSCH = (() => {
       parse(records,false,"FileHeader",main);
     }else{
       if(!streams?.has("fileheader"))throw Error("Missing SchLib FileHeader stream.");
-      libGrid=schLibSettings(schLibHeader(streams,null));
-      for(const [key,bytes] of streams){
-        if(!/^[^/]+\/data$/i.test(key))continue;
-        const records=decodeBinary(bytes);
+      const headerRec=schLibHeader(streams,null);
+      libGrid=schLibSettings(headerRec);
+      const sectionMap=new Map(),skBytes=streams.get("sectionkeys");
+      if(skBytes?.length){
+        try{
+          const sk=R.frame(skBytes,0,4,["Incomplete SectionKeys header.","SectionKeys extends beyond stream."]);
+          const skProps=sk.flag===0?R.propertyRecord(sk.payload,true,false):null;
+          const kCount=Math.min(Math.max(0,numeric(skProps?.KEYCOUNT)),100000);
+          for(let k=0;k<kCount;k++){
+            const ref=skProps["LIBREF"+k],sec=skProps["SECTIONKEY"+k];
+            if(ref&&sec)sectionMap.set(String(ref).toLowerCase(),String(sec).toLowerCase());
+          }
+        }catch{/* silent: probe (corrupt SectionKeys falls back to stream scan) */}
+      }
+      const ordered=[],seenKeys=new Set();
+      const compCount=Math.min(Math.max(0,numeric(headerRec?.COMPCOUNT)),100000);
+      for(let k=0;k<compCount;k++){
+        const ref=headerRec?.["LIBREF"+k];if(!ref)continue;
+        const low=String(ref).toLowerCase(),storage=sectionMap.get(low)||low,streamKey=storage+"/data";
+        if(streams.has(streamKey)&&!seenKeys.has(streamKey)){seenKeys.add(streamKey);ordered.push(streamKey);}
+      }
+      for(const key of streams.keys()){
+        if(/^[^/]+\/data$/i.test(key)&&!seenKeys.has(key)){seenKeys.add(key);ordered.push(key);}
+      }
+      for(const key of ordered){
+        const records=decodeBinary(streams.get(key));
         if(records.some(r=>Number(r.RECORD)===1))parse(records,true,key);
       }
       if(!library.length)throw Error("No supported library symbols were found.");

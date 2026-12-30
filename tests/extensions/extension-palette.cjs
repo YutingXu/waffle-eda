@@ -159,6 +159,13 @@ const run = async () => {
   invalid({searchProviders:[{...tests.searchProviders[0],hosts:["unapproved.example"]}]}, /hosts/);
   invalid({searchProviders:[{...tests.searchProviders[0],module:"../other.js"}]}, /packaged/);
   invalid({paletteCommands:[{...tests.paletteCommands[0],command:"waffle.delete"}]}, /extension-owned/);
+  for (const badCmd of ["butter.run", "assist.ask", "power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "save", "delete", "export", "doc-tab-1", "theme-toggle", "escape-done", "route-suggest-accept"])
+    invalid({paletteCommands:[{...tests.paletteCommands[0],command:badCmd}]}, /extension-owned/);
+  {
+    const dynPal = keymap.registerCommand({id: "palette.dyn.host", title: "Dyn Host", run() {}});
+    try { invalid({paletteCommands:[{...tests.paletteCommands[0],command:"palette.dyn.host"}]}, /extension-owned/); }
+    finally { dynPal.dispose(); }
+  }
   invalid({mathFunctions:[{...declaration,id:"other.vout"}]}, /package-qualified/);
   const hyphenated = {...JSON.parse(bundle["waffle-extension.json"]), id:"vendor-tools.regulator", contributes:{mathFunctions:[{...declaration,id:"vendor-tools.regulator.divider-out"}]}};
   assert.equal(X.validateManifest(hyphenated,bundle),hyphenated);

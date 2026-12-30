@@ -43,10 +43,32 @@ globalThis.WaffleFormat2 = (() => {
     return a.length < b.length ? -1 : 1;
   }
   const keyRank = k => k === "kind" ? 0 : k === "formatVersion" ? 1 : k === "id" ? 2 : 3, keyOrder = (a, b) => keyRank(a) - keyRank(b) || compare(a, b);
-  const writtenKeys = val => { const ks = Object.keys(val); for (let i = 1; i < ks.length; i++) if (keyOrder(ks[i - 1], ks[i]) > 0) return ks.sort(keyOrder); return ks; };
   let repairs = 0;
   const textRepairs = () => repairs, textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
-  const repaired = v => /[\ud800-\udfff]/.test(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : v;
+  const hasSurrogate = v => /[\ud800-\udfff]/.test(v);
+  const repaired = v => hasSurrogate(v) && /[\ud800-\udfff]/u.test(v) ? v.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : v;
+  function writtenEntries(val) {
+    const ks = Object.keys(val);
+    let surrogate = false;
+    for (let i = 0; i < ks.length; i++) if (hasSurrogate(ks[i])) { surrogate = true; break; }
+    if (!surrogate) {
+      for (let i = 1; i < ks.length; i++) if (keyOrder(ks[i - 1], ks[i]) > 0) { ks.sort(keyOrder); break; }
+      return ks;
+    }
+    const pairs = new Array(ks.length), seen = new Set();
+    let delta = 0;
+    for (let i = 0; i < ks.length; i++) {
+      const raw = ks[i];
+      let name = raw;
+      if (/[\ud800-\udfff]/u.test(raw)) name = raw.replace(/[\ud800-\udfff]/gu, () => { delta++; return "\ufffd"; });
+      if (seen.has(name)) invalid("Repaired object keys collide: " + JSON.stringify(name) + ".");
+      seen.add(name);
+      pairs[i] = [name, raw];
+    }
+    repairs += delta;
+    pairs.sort((a, b) => keyOrder(a[0], b[0]));
+    return pairs;
+  }
   function quote(v) {
     if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/.test(v)) return '"' + v + '"';
     v = repaired(v);
@@ -63,7 +85,16 @@ globalThis.WaffleFormat2 = (() => {
       case "number": if (!Number.isSafeInteger(v)) invalid("Native JSON numbers must be safe integers."); parts.push(v || 0); return;
       case "object":
         if (Array.isArray(v)) { parts.push("["); for (let i = 0; i < v.length; i++) { if (i) parts.push(","); write(v[i], depth + 1, parts); } parts.push("]"); return; }
-        if (object(v)) { let sep = "{"; for (const k of writtenKeys(v)) { parts.push(sep, quote(k), ":"); write(v[k], depth + 1, parts); sep = ","; } parts.push(sep === "{" ? "{}" : "}"); return; }
+        if (object(v)) {
+          let sep = "{";
+          const entries = writtenEntries(v);
+          if (entries.length && Array.isArray(entries[0])) {
+            for (const [name, raw] of entries) { parts.push(sep, quote(name), ":"); write(v[raw], depth + 1, parts); sep = ","; }
+          } else {
+            for (const k of entries) { parts.push(sep, quote(k), ":"); write(v[k], depth + 1, parts); sep = ","; }
+          }
+          parts.push(sep === "{" ? "{}" : "}"); return;
+        }
     }
     invalid("A native value must be JSON.");
   }
@@ -159,8 +190,8 @@ globalThis.WaffleFormat2 = (() => {
       let copy = v; for (let i = 0; i < v.length; i++) { const p = asWritten(v[i], depth + 1); if (copy === v && !Object.is(p, v[i])) copy = v.slice(0, i); if (copy !== v) copy[i] = p; } return copy;
     }
     if (!object(v)) { canonical(v, depth); invalid("A native value must be JSON."); }
-    const copy = {};
-    for (const k of writtenKeys(v)) { const name = repaired(k), p = asWritten(v[k], depth + 1); if (name === "__proto__") Object.defineProperty(copy, name, {value: p, writable: true, enumerable: true, configurable: true}); else copy[name] = p; }
+    const copy = {}, entries = writtenEntries(v), paired = entries.length > 0 && Array.isArray(entries[0]);
+    for (const e of entries) { const name = paired ? e[0] : e, raw = paired ? e[1] : e, p = asWritten(v[raw], depth + 1); if (name === "__proto__") Object.defineProperty(copy, name, {value: p, writable: true, enumerable: true, configurable: true}); else copy[name] = p; }
     return copy;
   }
   function freezeCompactASCII(val, depth = 0) {
@@ -234,9 +265,23 @@ globalThis.WaffleFormat2 = (() => {
         if (ids.size === entries.length) return "[" + val.map(x => { const e = ids.get(x.id); return e ? append(e, prev[e.key], x) : canonical(x); }).join(",") + "]";
       }
       for (const e of entries) { if (!own(val, e.key)) continue; seen.add(e.key); surviving.push(append(e, prev[e.key], val[e.key])); }
-      const added = (array ? Array.from(val, (_, i) => i) : Object.keys(val)).filter(k => !seen.has(k));
-      if (keyed) added.sort(keyOrder);
-      for (const k of added) surviving.push((keyed ? quote(k) + ":" : "") + canonical(val[k]));
+      if (keyed) {
+        const added = [];
+        let delta = 0;
+        for (const raw of Object.keys(val)) {
+          if (seen.has(raw)) continue;
+          let name = raw;
+          if (hasSurrogate(raw) && /[\ud800-\udfff]/u.test(raw)) name = raw.replace(/[\ud800-\udfff]/gu, () => { delta++; return "\ufffd"; });
+          if (seen.has(name)) invalid("Repaired object keys collide: " + JSON.stringify(name) + ".");
+          seen.add(name);
+          added.push([name, raw]);
+        }
+        repairs += delta;
+        added.sort((a, b) => keyOrder(a[0], b[0]));
+        for (const [name, raw] of added) surviving.push(quote(name) + ":" + canonical(val[raw]));
+      } else {
+        for (let i = 0; i < val.length; i++) if (!seen.has(i)) surviving.push(canonical(val[i]));
+      }
       return !surviving.length && !entries.length ? unchanged() : (keyed ? "{" : "[") + surviving.join(",") + (keyed ? "}" : "]");
     }
     const root = before.syntax; return readRow(text.slice(0, root.start) + render(root, before.record, next) + text.slice(root.end, -1), header ? 1 : 2, options);

@@ -150,9 +150,18 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(WaffleAssemblyLive.status(), "Assembly not checked", "before first read -> Assembly not checked");
 
       // Run Check Design / WaffleAssemblyLive.check: reads children, publishes assembly + assembly-space layers
+      const loadOpts = [];
+      const origWrappedLoad = wrappedReader.load;
+      wrappedReader.load = (product, opts) => { loadOpts.push({...opts}); return origWrappedLoad(product, opts); };
       const res = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
       assert.ok(res && res.report, "check() returned report");
       assert.equal(loadCalls, 1, "check() read children once");
+      assert.equal(loadOpts[0].fresh, true, "explicit check() passes fresh: true to reader.load");
+      // S4-7: second explicit check() with unchanged parent rows must still pass fresh: true to re-read children modified on disk!
+      const res2 = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
+      assert.ok(res2 && res2.report, "second check() returned report");
+      assert.equal(loadCalls, 2, "second explicit check() re-reads children even when parent sourcesKey is unchanged");
+      assert.equal(loadOpts[1].fresh, true, "second explicit check() passes fresh: true");
       assert.equal(WaffleAssemblyLive.status(), null, "clean 0-pose check -> status() is null");
       assert.match(WaffleAssemblyLive.note() || "", /no positions/i, "0-pose product exposes informational note()");
 

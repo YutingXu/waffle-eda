@@ -124,9 +124,11 @@ function standard(name, scale) {
 }
 
 function contourArea(points) {
+  if (!points.length) return 0;
+  const [ox, oy] = points[0];
   let twiceArea = 0;
   for (let i = 1; i < points.length; i++)
-    twiceArea += points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1];
+    twiceArea += (points[i - 1][0] - ox) * (points[i][1] - oy) - (points[i][0] - ox) * (points[i - 1][1] - oy);
   return twiceArea / 2;
 }
 

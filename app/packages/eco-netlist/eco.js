@@ -253,9 +253,8 @@ globalThis.WaffleECO = (() => {
     if(!board||!all.length)throw Error("Choose a schematic and a board from this project.");
     const inScope=A.scopeSheets(project,scope,board),sheets=all.filter(d=>inScope.has(d.id));
     const defs=new Map(project.library.map(d=>[d.id,d])),issues=new Set();
-    let hier=null;
     // Manual and background plans reuse the shared, journal-certified sheet graphs.
-    try{hier=globalThis.WaffleHierarchy?.compileCached(project,{defs})||null;}catch{hier=null;}
+    const hier=globalThis.WaffleHierarchy?globalThis.WaffleHierarchy.compileCached(project,{defs}):null;
     const channelLimit=hier?.issues.find(issue=>issue.kind==="channelLimit");
     if(channelLimit)throw Error(channelLimit.text);
     const conflicted=hier?new Set(hier.nets.filter(n=>n.conflict).map(n=>n.name)):null,boardName=conflicted?.size?boardNames(hier.nets,board,defs):new Map();

@@ -181,14 +181,17 @@ globalThis.WaffleSwap = (() => {
   const SIZES=["0201","0402","0603","0805","1206","1210","2512"],CODE=/(^|[^0-9])(0201|0402|0603|0805|1206|1210|2512)(?![0-9])/;
   const codeOf=name=>CODE.exec(String(name||""))?.[2]||null;
   const familyOf=name=>String(name||"").replace(/[_-]?\d{4}Metric/i,"").replace(CODE,"$1#");
-  const fpName=def=>def?.footprint?.name||def?.name||"";
+  const fpName=def=>geom(def,"pcb")?.name||def?.name||"";
+  const sameFpName=(a,b)=>String(a||"").trim().toUpperCase()===String(b||"").trim().toUpperCase();
   const baseId=id=>String(id).replace(/@(0201|0402|0603|0805|1206|1210|2512)$/,"");
   function rename(text,code){
     return String(text).replace(CODE,"$1"+code).replace(/\d{4}Metric/i,CHIP[code].metric+"Metric");
   }
   // A clone of a two-pad chip part with the land pattern of another size.
   function synthesize(def,code){
-    const c=CHIP[code],out=JSON.parse(JSON.stringify(def)),pads=out.footprint.pads;
+    const c=CHIP[code],out=JSON.parse(JSON.stringify(def)),srcFp=geom(out,"pcb");
+    if(!out.footprint&&srcFp)out.footprint=JSON.parse(JSON.stringify(srcFp));
+    const pads=out.footprint.pads;
     const [a,b]=pads,alongX=Math.abs(a.x-b.x)>=Math.abs(a.y-b.y),mid=[(a.x+b.x)/2,(a.y+b.y)/2];
     for(const p of pads){
       const s=Math.sign(alongX?p.x-mid[0]:p.y-mid[1])||1;
@@ -207,14 +210,18 @@ globalThis.WaffleSwap = (() => {
   // the library; they are created when chosen.
   function variants(doc,defs,id){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&primaryDef(defs.get(part.def),defs);
-    if(!def?.footprint)return [];
-    const sig=signature(def,"pcb"),name=fpName(def),code=codeOf(name),fam=familyOf(name),out=[];
+    const placed=part&&A().placedFootprint(defs,part,doc),defFp=def&&geom(def,"pcb");
+    if(!placed||!defFp)return [];
+    const sig=signature(def,"pcb",part),hasOverride=!!part.footprintName&&!sameFpName(part.footprintName,fpName(def));
+    const name=String(part.footprintName||placed.name||fpName(def)).trim(),code=codeOf(name),fam=familyOf(name),out=[];
     for(const d of defs.values()){
-      if(!d.footprint||primaryDef(d,defs)!==d||signature(d,"pcb")!==sig)continue;
+      const dfp=geom(d,"pcb");
+      if(!dfp||primaryDef(d,defs)!==d||signature(d,"pcb")!==sig)continue;
       const n=fpName(d),c=codeOf(n),family=!!(code&&c&&familyOf(n)===fam);
-      out.push({id:d.id,name:d.name,footprint:n,code:family?c:null,family,current:d.id===def.id,synthetic:false});
+      const current=hasOverride?sameFpName(part.footprintName,n):d.id===def.id;
+      out.push({id:d.id,name:d.name,footprint:n,code:family?c:null,family,current,synthetic:false});
     }
-    if(code&&def.footprint.pads.length===2){
+    if(code&&(placed.pads||[]).length===2&&(defFp.pads||[]).length===2){
       for(const c of SIZES)if(!out.some(o=>o.family&&o.code===c)){
         const sid=baseId(def.id)+"@"+c;if(defs.has(sid))continue;
         out.push({id:sid,name:synthesize(def,c).name,footprint:rename(name,c),code:c,family:true,current:false,synthetic:true});
@@ -232,13 +239,14 @@ globalThis.WaffleSwap = (() => {
   function resolveDef(doc,defs,id,defId){
     if(defs.has(defId))return {def:primaryDef(defs.get(defId),defs),added:null};
     const part=doc.items.find(i=>i.id===id),def=primaryDef(defs.get(part?.def),defs),code=/@(\d{4})$/.exec(defId)?.[1];
-    if(def&&code&&CHIP[code]&&baseId(defId)===baseId(def.id)&&def.footprint?.pads.length===2){const made=synthesize(def,code);return {def:made,added:made};}
+    if(def&&code&&CHIP[code]&&baseId(defId)===baseId(def.id)&&geom(def,"pcb")?.pads?.length===2){const made=synthesize(def,code);return {def:made,added:made};}
     return {def:null,added:null};
   }
   // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
   // when the definitions' numbers match, else in order.
   function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
-    if(signature(fromDef,kind)===signature(toDef,kind)){
+    const sigOf=list=>list.map(p=>String(p.number)).sort().join(",");
+    if(sigOf(a)===sigOf(b)){
       const byNum=new Map();
       for(let j=0;j<b.length;j++){const k=String(b[j].number);if(!byNum.has(k))byNum.set(k,j);}
       return a.map((p,i)=>[i,byNum.get(String(p.number))??-1]);
@@ -247,23 +255,36 @@ globalThis.WaffleSwap = (() => {
   }
   function remapNets(item,fromDef,toDef){
     if(!item.pinNets)return undefined;
-    const a=terminals(fromDef,"pcb"),b=terminals(toDef,"pcb"),pairs=pairing(fromDef,toDef,"pcb");
-    if(signature(fromDef,"pcb")===signature(toDef,"pcb"))return undefined;
+    const a=terminals(fromDef,"pcb",item),b=terminals(toDef,"pcb"),pairs=pairing(fromDef,toDef,"pcb",a,b);
+    if(signature(fromDef,"pcb",item)===signature(toDef,"pcb"))return undefined;
     const next={};
     for(const [i,j] of pairs){const n=item.pinNets[a[i].number];if(n!==undefined&&b[j])next[b[j].number]=n;}
     return next;
   }
   // Edits that point `items` (in their documents) at `target`, keeping nets.
-  function retarget(docs,defs,entries,target,valueFrom){
+  function retarget(docs,defs,entries,target,valueFrom,origin){
     const ops=[],wires=[];
+    const originFrom=origin?primaryDef(defs.get(origin.part.def),defs):null;
+    const pcbInitiated=origin?.doc?.kind==="pcb";
+    const targetFpName=geom(target,"pcb")?.name;
     for(const doc of docs){
       const docItems=new Set(doc.items),mine=entries.filter(e=>docItems.has(e));if(!mine.length)continue;
       const moves=[],startOp=ops.length;
       for(const item of mine){
-        const from=defs.get(item.def),set={def:target.id};
-        if(!geom(target,doc.kind))continue;
+        const from=defs.get(item.def),fromPrimary=primaryDef(from,defs);
+        if(doc.kind==="schematic"&&targetFpName&&(!geom(target,doc.kind)||(pcbInitiated&&originFrom&&fromPrimary?.id!==originFrom.id))){
+          const set={footprintName:targetFpName===geom(from,"pcb")?.name?null:targetFpName};
+          if(valueFrom&&item.value===(from?.value??from?.name))set.value=target.value??target.name;
+          ops.push({doc:doc.id,id:item.id,set});
+          continue;
+        }
+        if(!geom(target,doc.kind)){
+          return {ops,wires,error:(target.name||target.id)+" has no "+(doc.kind==="pcb"?"footprint":"symbol")+" for linked "+(item.ref||item.id)+" on "+(doc.name||doc.id)+"."};
+        }
+        const set={def:target.id};
+        if(item.footprintName!=null)set.footprintName=null;
         if(doc.kind==="pcb"){const nets=remapNets(item,from,target);if(nets)set.pinNets=nets;}
-        if(valueFrom&&item.value===(from.value??from.name))set.value=target.value??target.name;
+        if(valueFrom&&item.value===(from?.value??from?.name))set.value=target.value??target.name;
         ops.push({doc:doc.id,id:item.id,set});
         if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic",A().pins(item,from,"schematic"),A().pins(item,target,"schematic"))));
       }
@@ -275,13 +296,13 @@ globalThis.WaffleSwap = (() => {
     return {ops,wires};
   }
   // Parts that follow: the part, other ids given in opts.ids with the same def (on either side), and with
-  // opts.project, linked parts (same link and def) in other documents.
+  // opts.project, linked parts (same link and def on the same domain, or same link across domains).
   function targets(doc,defs,part,opts){
     const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[],seen=new Set();
     const links=new Set(),def=primaryDef(defs.get(part.def),defs),same=i=>i.kind==="part"&&primaryDef(defs.get(i.def),defs)===def;
     for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);seen.add(i);if(i.link)links.add(i.link);}
     if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
-      if(same(i)&&i.link&&links.has(i.link)&&!seen.has(i)){out.push(i);seen.add(i);}
+      if((d.kind===doc.kind?same(i):i.kind==="part")&&i.link&&links.has(i.link)&&!seen.has(i)){out.push(i);seen.add(i);}
     return {docs,items:out};
   }
   // Switch a placed component (and optionally its linked counterpart) to another named footprint
@@ -297,11 +318,26 @@ globalThis.WaffleSwap = (() => {
     if(current&&String(current.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase())
       return fail(part.ref+" already uses "+target.name+".");
     const {docs,items}=targets(doc,defs,part,opts),ops=[];
+    const primaryTargetDef=primaryDef(def,defs);
+    const retargetDef=A().footprintsOf(primaryTargetDef).some(f=>sameFpName(f.name,target.name))?primaryTargetDef:def;
     for(const d of docs){
       const docItems=new Set(d.items);
       for(const item of items){
         if(!docItems.has(item))continue;
-        const itemDef=defs.get(item.def),isDefault=itemDef?.footprint&&String(itemDef.footprint.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase();
+        const itemDef=defs.get(item.def);
+        const itemHasTarget=A().footprintsOf(itemDef).some(f=>sameFpName(f.name,target.name));
+        if(d.kind==="pcb"&&!itemHasTarget){
+          const itemPads=terminals(itemDef,"pcb",item),targetPads=target.pads||[];
+          if(itemPads.length&&targetPads.length!==itemPads.length)
+            return fail(target.name+" has a different pad count for linked "+(item.ref||item.id)+" on "+(d.name||d.id)+".");
+          const isDefault=retargetDef?.footprint&&sameFpName(retargetDef.footprint.name,target.name);
+          const set={def:retargetDef.id,footprintName:isDefault?null:target.name};
+          const nets=remapNets(item,itemDef,{...retargetDef,footprint:target,footprints:undefined});
+          if(nets)set.pinNets=nets;
+          ops.push({doc:d.id,id:item.id,set});
+          continue;
+        }
+        const isDefault=itemDef?.footprint&&sameFpName(itemDef.footprint.name,target.name);
         const set={footprintName:isDefault?null:target.name};
         if(d.kind==="pcb"&&item.pinNets){
           const keep=new Set((target.pads||[]).map(p=>String(p.number)));
@@ -316,17 +352,19 @@ globalThis.WaffleSwap = (() => {
   }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=primaryDef(defs.get(part.def),defs),placed=Waffle.placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
+    const from=primaryDef(defs.get(part.def),defs),placed=A().placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
     const {def:target,added}=resolveDef(doc,defs,id,defId);
-    if(!target?.footprint)return fail("Footprint "+defId+" is not available.");
-    if(target.footprint.pads.length!==placed.pads.length)return fail(fpName(target)+" has a different pad count.");
-    if(target.id===from.id)return fail(part.ref+" already uses "+fpName(target)+".");
+    const targetFp=target&&geom(target,"pcb");
+    if(!targetFp)return fail("Footprint "+defId+" is not available.");
+    if((targetFp.pads||[]).length!==(placed.pads||[]).length)return fail(fpName(target)+" has a different pad count.");
+    if(target.id===from.id&&(!part.footprintName||sameFpName(part.footprintName,targetFp.name)))
+      return fail(part.ref+" already uses "+fpName(target)+".");
     const all=new Map(defs);if(added)all.set(added.id,added);
-    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,all,items,target,false);
+    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,all,items,target,false,{doc,part});
     if(edit.error)return fail(edit.error);
-    const refs=[...new Set(items.map(i=>i.ref))];
+    const refs=[...new Set(items.map(i=>i.ref))],actualFp=String(part.footprintName||placed.name||fpName(from)||"").trim();
     return {ok:true,action:"variant",ops:edit.ops,wires:edit.wires,addDefs:added?[added]:[],def:target.id,
-      message:refs.join(", ")+": "+(placed.name||fpName(from))+" → "+fpName(target)+"."};
+      message:refs.join(", ")+": "+actualFp+" → "+fpName(target)+"."};
   }
 
   // ------------------------------------------------------------ library replacement
@@ -340,9 +378,9 @@ globalThis.WaffleSwap = (() => {
   };
   function libraryCandidates(doc,defs,id){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&primaryDef(defs.get(part.def),defs);if(!def)return [];
-    const n=terminals(def,doc.kind).length,out=[];
+    const n=terminals(def,doc.kind,part).length,sig=signature(def,doc.kind,part),out=[];
     for(const d of defs.values())if(d.id!==def.id&&!d.mirrorOf&&isPlaceableDef(d,defs)&&geom(d,doc.kind)&&terminals(d,doc.kind).length===n)
-      out.push({id:d.id,name:d.name,footprint:fpName(d),category:d.category||"",exact:signature(d,doc.kind)===signature(def,doc.kind)});
+      out.push({id:d.id,name:d.name,footprint:fpName(d),category:d.category||"",exact:signature(d,doc.kind)===sig});
     return out.sort((a,b)=>(b.exact-a.exact)||a.name.localeCompare(b.name));
   }
   function planLibrary(doc,defs,id,defId,opts={}){
@@ -350,8 +388,8 @@ globalThis.WaffleSwap = (() => {
     const from=defs.get(part.def),target=primaryDef(defs.get(defId),defs);
     if(!target||!geom(target,doc.kind))return fail("That part has no "+(doc.kind==="pcb"?"footprint":"symbol")+".");
     if(!isPlaceableDef(target,defs))return fail(obsoleteMessage(target,defs));
-    if(terminals(target,doc.kind).length!==terminals(from,doc.kind).length)return fail(target.name+" has a different pin count.");
-    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true);
+    if(terminals(target,doc.kind).length!==terminals(from,doc.kind,part).length)return fail(target.name+" has a different pin count.");
+    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true,{doc,part});
     if(edit.error)return fail(edit.error);
     return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,
       message:[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+"."};
@@ -438,7 +476,7 @@ globalThis.WaffleSwap = (() => {
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
       const list=libraryCandidates(doc,defs,part.id);
-      if(!list.length){const n=terminals(defs.get(part.def),doc.kind).length;ctx.info("No library parts with "+n+(n===1?" pin.":" pins."));return false;}
+      if(!list.length){const n=terminals(defs.get(part.def),doc.kind,part).length;ctx.info("No library parts with "+n+(n===1?" pin.":" pins."));return false;}
       return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
         async id=>{
           const def=ctx.defs.get(id);

@@ -249,6 +249,10 @@ globalThis.WafflePartBody = (() => {
     return a;
   }
   const reverseLoop = loop => loop.slice().reverse().map(s => s.c ? ARC(s.c, s.r, s.b, s.a, !s.ccw) : L(s.b, s.a));
+  // A loop without area: a line, or arcs that go back on themselves.
+  const degenerateLoop = loop => Math.abs(loopArea(loop)) < 1e-10 && (loop.some(s => s.c) || (() => {
+    const a = loop[0].a, f = loop.reduce((b, s) => dist(a, s.a) > dist(a, b) ? s.a : b, a), span = dist(a, f);
+    return span < 1e-9 || loop.every(s => Math.abs((f[0] - a[0]) * (s.a[1] - a[1]) - (f[1] - a[1]) * (s.a[0] - a[0])) < Math.max(1e-7 * span, 2e-10)); })());
   const orient = (loop, ccw) => (loopArea(loop) > 0) === ccw ? loop : reverseLoop(loop);
   function polyLoop(points) {
     const p = points.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
@@ -494,5 +498,5 @@ globalThis.WafflePartBody = (() => {
   }
 
   return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
-    L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, polySetIndex, matchPolySet, itemBatch});
+    L, ARC, dist, up, sweep, circleLoop, loopArea, degenerateLoop, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, polySetIndex, matchPolySet, itemBatch});
 })();

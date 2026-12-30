@@ -526,7 +526,7 @@ globalThis.WaffleAssemblySource = (() => {
         checkAlive();
       }
     } else {
-      const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => !release || e.release || !e.hasImports).map(([k]) => k) : null;
+      const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => (!release || e.release || !e.hasImports) && (!compare || e.compared)).map(([k]) => k) : null;
       if (fresh || !ctx.currentLoad) {
         ctx.currentLoad = G.WaffleUUID.next();
         ctx.loaded.clear();
@@ -589,9 +589,29 @@ globalThis.WaffleAssemblySource = (() => {
     return {load: ctx.currentLoad, read, missing};
   }
 
+  const LOAD_WORKS = Object.freeze(new Set(["assembly.begin", "assembly.needs", "assembly.missing"]));
+
   async function askWorker(ctx, work, input = {}, {signal, progress} = {}) {
     const isCurrent = G.WaffleProjectSession.capture(ctx.host, {object: false}), checkAlive = makeGuard(ctx, isCurrent, signal);
     checkAlive();
+    if (!LOAD_WORKS.has(work)) {
+      let pending = ctx.loadChain;
+      while (pending) {
+        if (signal) {
+          let onAbort;
+          const aborted = new Promise((_, reject) => {
+            onAbort = () => reject(abortError("Cancelled."));
+            if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, {once: true});
+          });
+          try { await Promise.race([pending, aborted]); }
+          finally { signal.removeEventListener("abort", onAbort); }
+        } else {
+          await pending;
+        }
+        checkAlive();
+        pending = ctx.loadChain !== pending ? ctx.loadChain : null;
+      }
+    }
     const send = () => ctx.jobs.ask(work, {...input, load: ctx.currentLoad}, {signal, progress});
     try {
       const result = await send();

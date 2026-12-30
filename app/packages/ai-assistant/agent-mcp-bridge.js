@@ -2,9 +2,11 @@
 // Live-Editor MCP / Agent Bridge Foundation (DOM-free, headless-safe).
 // Single owner of live MCP tool metadata, permission gating, @mention/finding tokens,
 // WaffleProjectSession guards, canvas_highlight events, and revision-guarded WaffleProposal v2.
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 if (!globalThis.WaffleProposal && typeof require === "function") require("../../kernel/transactions/proposal.js");
+if (!globalThis.WafflePCBEdit && typeof require === "function") require("../pcb-editing/pcb-edit.js");
 globalThis.WaffleAgentBridge = (() => {
   const G = globalThis;
   const PROTOCOL_VERSION = "2025-03-26";
@@ -204,36 +206,33 @@ globalThis.WaffleAgentBridge = (() => {
     if (field === "ref" && !value.trim()) throw rpcErr("Component designator ref cannot be empty.", -32602, "invalid_arguments");
   }
 
-  function stageFieldOp(project, doc, item, field, value, defs) {
-    validateFieldEdit(item, field, value);
-    if (item[field] === value) return [];
-    if (item.kind === "part" && (field === "x" || field === "y" || field === "angle") && G.WafflePCBEdit?.placeAll) {
-      const after = deepClone(doc);
-      const lib = defs instanceof Map ? defs : new Map((project.library || []).map(d => [d.id, d]));
-      G.WafflePCBEdit.placeAll(after, project, new Map([[item.id, {[field]: value}]]), lib);
-      return G.WaffleProposal.diff({documents: [doc]}, {documents: [after]});
-    }
-    const op = {op: "set", target: "item", document: doc.id, id: item.id, path: [field], after: value};
-    if (own(item, field)) op.before = item[field];
-    return [op];
+  const opDocId = op => op.target === "document" ? op.id : op.document;
+  const isWholeOnlyProposal = proposal => G.WaffleProposal.isWholeOnly(proposal);
+  function stagedDocument(project, doc, docOps) {
+    const copy = deepClone(doc);
+    if (!docOps.length) return copy;
+    const trial = {name: project.name ?? "", documents: [copy], library: project.library || []};
+    G.WaffleProposal.apply(trial, {
+      format: "atrium-ai", version: 2, project: trial.name,
+      document_ids: [doc.id], ops: docOps.map(deepClone)
+    }, {designators: false});
+    return copy;
   }
-
-  function mergeStagedOps(stagedOps, nextOps) {
-    const opKey = op => op.op === "set" ? [op.target, op.document ?? "", op.id ?? "", ...(op.path || [])].join("\0") : null;
-    for (const op of nextOps) {
-      const key = opKey(op);
-      if (!key) { stagedOps.push(op); continue; }
-      const idx = stagedOps.findIndex(prev => opKey(prev) === key);
-      if (idx < 0) { stagedOps.push(op); continue; }
-      const merged = {...stagedOps[idx]};
-      if (own(op, "after")) merged.after = op.after;
-      else delete merged.after;
-      // Multi-op placeAll diffs can move a field back to its base value; drop net no-ops.
-      const sameBeforeAfter = own(merged, "before") === own(merged, "after") &&
-        JSON.stringify(merged.before) === JSON.stringify(merged.after);
-      if (sameBeforeAfter) stagedOps.splice(idx, 1);
-      else stagedOps[idx] = merged;
+  function stageCumulativeOps(project, doc, docStagedOps, itemId, field, value, defs) {
+    const after = stagedDocument(project, doc, docStagedOps);
+    const stagedItem = after.items.find(i => i.id === itemId);
+    if (!stagedItem) throw rpcErr("Item not found in staged state: " + itemId, -32002, "not_found");
+    validateFieldEdit(stagedItem, field, value);
+    if (stagedItem[field] === value) return {unchanged: true, ops: docStagedOps};
+    if (stagedItem.kind === "part" && (field === "x" || field === "y" || field === "angle")) {
+      if (!G.WafflePCBEdit?.placeAll) throw rpcErr("Part placement engine is unavailable.", -32000, "unavailable");
+      const lib = defs instanceof Map ? defs : new Map((project.library || []).map(d => [d.id, d]));
+      try { G.WafflePCBEdit.placeAll(after, project, new Map([[stagedItem.id, {[field]: value}]]), lib); }
+      catch (error) { throw rpcErr(error.message || "Move refused.", -32602, "invalid_arguments"); }
+    } else {
+      stagedItem[field] = value;
     }
+    return {unchanged: false, ops: G.WaffleProposal.diff({documents: [doc]}, {documents: [after]})};
   }
 
   function ensureCurrent(guard) {
@@ -303,18 +302,26 @@ globalThis.WaffleAgentBridge = (() => {
       if (item.locked === true || G.Waffle?.locks?.is?.(item)) {
         throw rpcErr((item.ref || item.id) + " is locked and cannot be edited.", -32003, "locked_object");
       }
+      if (["x", "y", "angle"].includes(input.field)) {
+        const refusal = G.Waffle?.locks?.group?.(doc.items || [], {moves: new Set([item.id])})?.refusal;
+        if (refusal) throw rpcErr(refusal, -32003, "locked_object");
+      }
       rt.pruneStaleStaged();
-      const ops = stageFieldOp(project, doc, item, input.field, input.value, rt.host.defs?.());
+      const docStagedOps = rt.stagedOps.filter(op => opDocId(op) === doc.id);
+      const otherOps = rt.stagedOps.filter(op => opDocId(op) !== doc.id);
+      const {unchanged, ops: nextDocOps} = stageCumulativeOps(project, doc, docStagedOps, item.id, input.field, input.value, rt.host.defs?.());
       ensureCurrent(guard);
-      if (!ops.length) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
-      if (!rt.stagedOps.length) {
+      if (unchanged) return {staged: 0, totalStaged: rt.stagedOps.length, note: "Value is already " + input.value + "."};
+      const wasEmpty = !rt.stagedOps.length;
+      rt.stagedOps.splice(0, rt.stagedOps.length, ...otherOps, ...nextDocOps);
+      if (!rt.stagedOps.length) rt.stagedGuard = null;
+      else if (wasEmpty) {
         rt.stagedRevision = rt.host.revision?.() ?? 0;
         rt.stagedGuard = rt.captureStageGuard();
       }
-      mergeStagedOps(rt.stagedOps, ops);
       const proposal = rt.buildProposal({tool: "agent.propose_edit", summary: "Staged agent edits"});
-      if (proposal) rt.emit({type: "proposal_staged", proposal, opsCount: rt.stagedOps.length});
-      return {staged: ops.length, totalStaged: rt.stagedOps.length, documentId: doc.id, itemId: item.id};
+      rt.emit({type: "proposal_staged", proposal, opsCount: rt.stagedOps.length});
+      return {staged: nextDocOps.length, totalStaged: rt.stagedOps.length, documentId: doc.id, itemId: item.id};
     }
   };
 
@@ -406,7 +413,7 @@ globalThis.WaffleAgentBridge = (() => {
           format: "atrium-ai",
           version: 2,
           project: host.project()?.name ?? "",
-          document_ids: [...new Set(rt.stagedOps.map(op => op.document).filter(Boolean))],
+          document_ids: [...new Set(rt.stagedOps.map(opDocId).filter(Boolean))],
           tool,
           summary,
           revision: rt.stagedRevision,
@@ -429,5 +436,5 @@ globalThis.WaffleAgentBridge = (() => {
     });
   }
 
-  return Object.freeze({PROTOCOL_VERSION, TOOLS, isToolAllowed, findingToken, createSession, mentionCandidates, extractMentions});
+  return Object.freeze({PROTOCOL_VERSION, TOOLS, isToolAllowed, isWholeOnlyProposal, findingToken, createSession, mentionCandidates, extractMentions});
 })();

@@ -12,20 +12,108 @@ globalThis.WaffleBoardShapeSources = (() => {
   // ---------------------------------------------------------------------------
   // Chaining primitives into closed loops.
   // input: [{seg, id}], options {tolerance, closeGaps}
-  function chain(input, opt = {}) {
-    const tol = Math.max(1e-6, opt.tolerance ?? CHAIN_TOL);
-    let items = input.filter(x => validSegment(x.seg) && !(x.seg.kind === "line" && dist(x.seg.a, x.seg.b) < 1e-9));
-    // Drop duplicates (the same edge drawn on two layers, or twice), either way round.
-    const seen = new Set(), q = v => Math.round(v / tol), before = items.length;
-    items = items.filter(x => {
+  function dedup(items, tol) {
+    const seen = new Set(), q = v => Math.round(v / tol);
+    return items.filter(x => {
       const [a, b] = ends(x.seg), k1 = q(a[0]) + "," + q(a[1]), k2 = q(b[0]) + "," + q(b[1]);
       const mid = x.seg.kind === "arc" ? pointAt(x.seg.c, x.seg.r, x.seg.start + sweep(x.seg) / 2) : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       const key = (k1 < k2 ? k1 + "|" + k2 : k2 + "|" + k1) + "|" + q(mid[0]) + "," + q(mid[1]);
       if (seen.has(key)) return false;
       seen.add(key); return true;
     });
+  }
+  function splitOverlaps(items, openEnds, tol) {
+    // O(N) collinear grouping in [0, pi) with neighbor-bucket probing across angle and rho boundaries
+    // (including the 0 / pi wrap where rho flips sign) so near-horizontal and boundary-straddling overlaps split cleanly.
+    const ANG_BINS = 180, cell = tol * 2, groups = new Map(), entries = [], out = [];
+    let changed = false;
+    const splitByPoints = (x, pts, dest) => {
+      const {a, b} = x.seg, dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy, len = Math.sqrt(len2);
+      if (len <= tol * 2) { dest.push(x); return; }
+      const xmin = Math.min(a[0], b[0]) - tol, xmax = Math.max(a[0], b[0]) + tol;
+      const ymin = Math.min(a[1], b[1]) - tol, ymax = Math.max(a[1], b[1]) + tol;
+      const splits = [];
+      for (const p of pts) {
+        if (p[0] < xmin || p[0] > xmax || p[1] < ymin || p[1] > ymax) continue;
+        const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+        if (t * len <= tol || (1 - t) * len <= tol) continue;
+        if (Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)) <= tol) splits.push(t);
+      }
+      if (!splits.length) { dest.push(x); return; }
+      splits.sort((u, v) => u - v);
+      let prev = a, lastT = 0, pieces = 0;
+      for (const t of splits) {
+        if ((t - lastT) * len <= tol) continue;
+        const cur = roundPoint([a[0] + t * dx, a[1] + t * dy]);
+        if (dist(prev, cur) > 1e-9) { dest.push({seg: line(prev, cur), id: x.id}); prev = cur; lastT = t; pieces++; }
+      }
+      if (dist(prev, b) > 1e-9) { dest.push({seg: line(prev, b), id: x.id}); pieces++; }
+      if (pieces > 1) changed = true;
+    };
+    for (const x of items) {
+      if (x.seg.kind !== "line") { out.push(x); continue; }
+      const {a, b} = x.seg, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len <= tol * 2) { out.push(x); continue; }
+      let theta = Math.atan2(dx, -dy), sign = 1;
+      if (theta < 0) { theta += Math.PI; sign = -1; }
+      if (theta >= Math.PI) { theta -= Math.PI; sign = -sign; }
+      const nx = (-dy / len) * sign, ny = (dx / len) * sign;
+      const rho = nx * a[0] + ny * a[1];
+      const ang = Math.min(ANG_BINS - 1, Math.floor((theta / Math.PI) * ANG_BINS));
+      const rb = Math.floor(rho / cell), key = ang + "|" + rb;
+      const entry = {x, ang, rho, rb, box: [Math.min(a[0], b[0]) - tol, Math.min(a[1], b[1]) - tol, Math.max(a[0], b[0]) + tol, Math.max(a[1], b[1]) + tol]};
+      entries.push(entry);
+      let list = groups.get(key);
+      if (!list) groups.set(key, list = []);
+      list.push(entry);
+    }
+    const splitLines = [];
+    for (const e of entries) {
+      const pts = [], [x0, y0, x1, y1] = e.box;
+      for (let da = -1; da <= 1; da++) {
+        let a2 = e.ang + da, rCenter = e.rb;
+        if (a2 < 0) { a2 = ANG_BINS - 1; rCenter = Math.floor(-e.rho / cell); }
+        else if (a2 >= ANG_BINS) { a2 = 0; rCenter = Math.floor(-e.rho / cell); }
+        for (let dr = -1; dr <= 1; dr++) {
+          const bucket = groups.get(a2 + "|" + (rCenter + dr));
+          if (!bucket) continue;
+          for (const other of bucket) {
+            if (other === e) continue;
+            const ob = other.box;
+            if (ob[2] < x0 || ob[0] > x1 || ob[3] < y0 || ob[1] > y1) continue;
+            pts.push(other.x.seg.a, other.x.seg.b);
+          }
+        }
+      }
+      if (pts.length) splitByPoints(e.x, pts, splitLines);
+      else splitLines.push(e.x);
+    }
+    // T-junction pass for open-chain dangling endpoints (capped so large random open clouds stay O(N)).
+    if (openEnds.length && openEnds.length <= 256) {
+      for (const x of splitLines) splitByPoints(x, openEnds, out);
+    } else out.push(...splitLines);
+    return {items: out, changed};
+  }
+  function chain(input, opt = {}) {
+    const tol = Math.max(1e-6, opt.tolerance ?? CHAIN_TOL);
+    let items = input.filter(x => validSegment(x.seg) && !(x.seg.kind === "line" && dist(x.seg.a, x.seg.b) < 1e-9));
+    // Drop duplicates (the same edge drawn on two layers, or twice), either way round.
+    const before = items.length;
+    items = dedup(items, tol);
     const duplicates = before - items.length;
     let result = link(items, tol), bridged = 0;
+    if (result.open.length) {
+      const openEnds = result.open.flatMap(o => o.ends);
+      const splitRes = splitOverlaps(items, openEnds, tol);
+      const split = dedup(splitRes.items, tol);
+      if (splitRes.changed || split.length !== items.length) {
+        const next = link(split, tol);
+        const better = next.loops.length > result.loops.length ||
+          (next.loops.length === result.loops.length && next.open.length < result.open.length) ||
+          (next.loops[0]?.area || 0) > (result.loops[0]?.area || 0) + 1e-6;
+        if (better) { items = split; result = next; }
+      }
+    }
     if (opt.closeGaps > 0 && result.gaps.length) {
       const extra = [];
       for (const g of result.gaps) if (g.distance <= opt.closeGaps) { extra.push({seg: line(g.from, g.to), id: null, bridge: true}); bridged++; }
@@ -63,8 +151,22 @@ globalThis.WaffleBoardShapeSources = (() => {
       for (const e of [2 * i, 2 * i + 1]) { const l = incident.get(node[e]), k = l.indexOf(e); if (k >= 0) l.splice(k, 1); }
     }
     for (const [r, list] of incident) if (list.length > 2) branches.push({at: centre(r), count: list.length});
-    // Next unused edge leaving node r: returns {i, forward}.
-    const next = r => { for (const e of incident.get(r)) { const i = e >> 1; if (!used[i]) return {i, forward: (e & 1) === 0}; } return null; };
+    // Next unused edge leaving node r: returns {i, forward}. At a branch, prefer an edge that does not dead-end.
+    const hasOut = (r, skip) => incident.get(r).some(e => { const i = e >> 1; return i !== skip && !used[i]; });
+    const next = r => {
+      const list = incident.get(r);
+      let fallback = null;
+      for (const e of list) {
+        const i = e >> 1;
+        if (used[i]) continue;
+        const forward = (e & 1) === 0, cand = {i, forward};
+        if (list.length <= 2) return cand;
+        const other = node[2 * i + (forward ? 1 : 0)];
+        if (hasOut(other, i)) return cand;
+        if (!fallback) fallback = cand;
+      }
+      return fallback;
+    };
     for (let s = 0; s < n; s++) {
       if (used[s]) continue;
       used[s] = 1;
@@ -121,7 +223,15 @@ globalThis.WaffleBoardShapeSources = (() => {
     }
     for (let i = 0; i < dangling.length; i++) if (!taken[i]) gaps.push({from: roundPoint(dangling[i].p), to: null, at: roundPoint(dangling[i].p), distance: Infinity, ids: dangling[i].id != null ? [dangling[i].id] : []});
     gaps.sort((x, y) => x.distance - y.distance);
-    loops.sort((x, y) => y.area - x.area);
+    const qArea = v => Math.round(v * 1e6), qCoord = v => Math.round(v * 1e5);
+    const loopBounds = new Map(loops.map(l => [l, contourBounds(l.contour)]));
+    loops.sort((x, y) => {
+      const da = qArea(y.area) - qArea(x.area);
+      if (da) return da;
+      const bx = loopBounds.get(x), by = loopBounds.get(y);
+      return (qCoord(bx[0]) - qCoord(by[0])) || (qCoord(bx[1]) - qCoord(by[1])) ||
+        (qCoord(bx[2]) - qCoord(by[2])) || (qCoord(bx[3]) - qCoord(by[3])) || (y.area - x.area);
+    });
     return {loops, open, gaps, branches};
   }
   // Largest loop is the board; loops inside it are cutouts.
@@ -159,12 +269,20 @@ globalThis.WaffleBoardShapeSources = (() => {
   function fromSegments(input, opt = {}) {
     const res = chain(input, opt);
     let {shape, warnings, used} = shapeFromLoops(res.loops, opt.source || "primitives");
-    // Open primitives reaching beyond the largest loop mean the real outline
-    // is the open one: refuse rather than define a board from an inner loop.
+    // Open primitives that enclose or wrap around the largest loop mean the real outline
+    // is the open one: refuse rather than define a board from an inner cutout. Stray open
+    // markings off to one side leave the closed board outline and its cutouts intact.
     if (shape && res.open.length) {
       const b = bounds(shape), o = [Infinity, Infinity, -Infinity, -Infinity], t = (opt.tolerance ?? CHAIN_TOL) + 1e-6;
-      for (const c of res.open) contourBounds(c.segments, o);
-      if (o[0] < b[0] - t || o[1] < b[1] - t || o[2] > b[2] + t || o[3] > b[3] + t) {
+      let wraps = false;
+      for (const c of res.open) {
+        const cb = contourBounds(c.segments);
+        if (cb[0] < o[0]) o[0] = cb[0]; if (cb[1] < o[1]) o[1] = cb[1];
+        if (cb[2] > o[2]) o[2] = cb[2]; if (cb[3] > o[3]) o[3] = cb[3];
+        if ((cb[0] < b[0] - t && cb[2] > b[2] + t && ((cb[1] < b[1] - t && cb[3] > b[1] + t) || (cb[3] > b[3] + t && cb[1] < b[3] - t))) ||
+            (cb[1] < b[1] - t && cb[3] > b[3] + t && ((cb[0] < b[0] - t && cb[2] > b[0] + t) || (cb[2] > b[2] + t && cb[0] < b[2] - t)))) wraps = true;
+      }
+      if (wraps || (o[0] < b[0] - t && o[1] < b[1] - t && o[2] > b[2] + t && o[3] > b[3] + t)) {
         warnings.push("The board outline does not close: open primitives reach beyond the largest closed loop. Close the gaps, or select only the board edge.");
         shape = null;
       }
@@ -219,41 +337,85 @@ globalThis.WaffleBoardShapeSources = (() => {
     const b = boundsOf(pts.map(world));
     return {shape: rect({x: b[0], y: b[3], width: b[2] - b[0], height: b[3] - b[1]}), from: "extents", loops: 0, gaps: [], warnings: ["The footprint has no closed courtyard or body outline; its extents were used."]};
   }
+  // Split any hole arc that bulges past its endpoints at angle 0° so the true rightmost point is a vertex.
+  function splitRightmost(ring) {
+    const out = [];
+    for (const s of ring) {
+      if (s.kind !== "arc") { out.push(s); continue; }
+      const w = Math.abs(sweep(s)), rm = [s.c[0] + s.r, s.c[1]];
+      if (w >= 360 - 1e-9) { out.push({...s, start: 0, end: 0}); continue; }
+      if (within(s, 0) && dist(head(s), rm) > 1e-9 && dist(tail(s), rm) > 1e-9) {
+        out.push({...s, end: 0}, {...s, start: 0});
+      } else out.push(s);
+    }
+    return out;
+  }
   // Gerber cut-ins must be horizontal or vertical. Join each hole to the first
   // edge to its right, splitting a circular edge at the exact ray intersection.
   function cutInContours(outer, holes) {
+    const vkey = p => Math.round(p[0] * 1e6) + "," + Math.round(p[1] * 1e6);
+    const base = orient(outer, false), ends = new Set(), visits = new Map();
+    const visit = p => { const k = vkey(p); visits.set(k, (visits.get(k) || 0) + 1); };
+    for (const s of base) visit(head(s));
     const openings = holes.map(c => {
-      const ring = orient(c, true), start = ring.reduce((k,s,i) => {
+      const ring = splitRightmost(orient(c, true)), start = ring.reduce((k,s,i) => {
         const p = head(s), q = head(ring[k]); return p[0] > q[0] || p[0] === q[0] && p[1] < q[1] ? i : k;
       },0);
       return [...ring.slice(start), ...ring.slice(0,start)];
     }).sort((a,b) => head(b[0])[0]-head(a[0])[0]);
-    const path = WaffleGeometry.joinPath(orient(outer, false), openings,
+    const path = WaffleGeometry.joinPath(base, openings,
       s => s.kind === "arc" ? [s.c[1]-s.r,s.c[1]+s.r] : [Math.min(s.a[1],s.b[1]),Math.max(s.a[1],s.b[1])]);
     for (const ring of openings) {
-      const m = head(ring[0]); let g, edge = -1, x = Infinity;
+      if (ring.some(s => visits.has(vkey(head(s))))) return null;
+      const m = head(ring[0]), mx = m[0], my = m[1], mk = vkey(m);
+      if (ends.has(mk)) return null;
+      let g, edge = -1, x = Infinity, minBlocked = Infinity, minVertex = Infinity, bad = false;
       // At a point where two edges meet, the first in the path is split.
-      const hit = (s,i,v) => { if (v > m[0]+1e-9 && (v < x || v === x && edge && path.after(i)[1] === edge)) { g = s; edge = i; x = v; } };
-      path.level(m[1], (s,i) => {
-        const a = head(s), b = tail(s);
+      const hit = (s,i,v) => { if (v > mx+1e-9 && (v < x || v === x && edge >= 0 && path.after(i)[1] === edge)) { g = s; edge = i; x = v; } };
+      path.level(my, (s,i) => {
         if (s.kind === "line") {
-          if ((a[1] <= m[1]) !== (b[1] <= m[1])) hit(s, i, a[0]+(m[1]-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+          const a = s.a, b = s.b, ay = a[1], by = b[1];
+          const da = Math.abs(ay - my) <= 1e-9, db = Math.abs(by - my) <= 1e-9;
+          if (da && db) {
+            const ax = a[0], bx = b[0], hi = ax > bx ? ax : bx;
+            if (hi > mx + 1e-9) { const lo = ax < bx ? ax : bx; minBlocked = Math.min(minBlocked, lo > mx ? lo : mx); }
+            return;
+          }
+          if ((ay <= my) !== (by <= my)) {
+            const ax = a[0], bx = b[0], v = ax + (my - ay) * (bx - ax) / (by - ay);
+            if (da && ax >= mx - 1e-9) minVertex = Math.min(minVertex, ax);
+            if (db && bx >= mx - 1e-9) minVertex = Math.min(minVertex, bx);
+            if (v >= mx - 1e-9 && v <= mx + 1e-9) bad = true;
+            else hit(s, i, v);
+          } else {
+            if (da) { const ax = a[0]; if (ax >= mx - 1e-9) minVertex = Math.min(minVertex, ax); }
+            if (db) { const bx = b[0]; if (bx >= mx - 1e-9) minVertex = Math.min(minVertex, bx); }
+          }
           return;
         }
-        const dy = m[1]-s.c[1], dx2 = s.r*s.r-dy*dy;
-        if (dx2 <= 0) return;
-        for (const v of [s.c[0]-Math.sqrt(dx2),s.c[0]+Math.sqrt(dx2)]) if (within(s,angleOf(s.c,[v,m[1]]))) hit(s, i, v);
+        const dy = my-s.c[1], dx2 = s.r*s.r-dy*dy;
+        if (dx2 < -1e-12) return;
+        const dx = Math.sqrt(Math.max(0, dx2));
+        for (const v of dx < 1e-9 ? [s.c[0]] : [s.c[0] - dx, s.c[0] + dx]) {
+          if (!within(s, angleOf(s.c, [v, my]))) continue;
+          if (v >= mx - 1e-9 && v <= mx + 1e-9) bad = true;
+          else if (dx < 1e-9 && v > mx + 1e-9) minBlocked = Math.min(minBlocked, v);
+          else hit(s, i, v);
+        }
       });
-      if (edge < 0) return null;
-      const at = [x,m[1]], a = head(g), b = tail(g), angle = g.kind === "arc" ? angleOf(g.c,at) : 0;
+      if (bad || edge < 0 || minBlocked < x - 1e-9 || minVertex < x - 1e-9) return null;
+      const at = [x,m[1]], ak = vkey(at), a = head(g), b = tail(g), angle = g.kind === "arc" ? angleOf(g.c,at) : 0;
+      if (ends.has(ak) || (dist(a, at) <= 1e-9 && visits.get(vkey(a)) > 1) || (dist(b, at) <= 1e-9 && visits.get(vkey(b)) > 1)) return null;
       const split = [];
       if (dist(a,at) > 1e-9) split.push(g.kind === "arc" ? {...g,end:angle} : {kind:"line",a,b:at});
       split.push({kind:"line",a:at,b:m});
-      for (const edge of ring) split.push(edge);
+      for (const e of ring) split.push(e);
       split.push({kind:"line",a:m,b:at});
       if (dist(at,b) > 1e-9) split.push(g.kind === "arc" ? {...g,start:angle} : {kind:"line",a:at,b});
       else if (g.kind === "arc" && dist(a,at) <= 1e-9 && Math.abs(sweep(g)) === 360) split.push(g);
       path.split(edge, split);
+      ends.add(mk); ends.add(ak);
+      for (const e of ring) visit(head(e));
     }
     return path.edges();
   }

@@ -29,7 +29,7 @@ const up = s => String(s ?? "").trim().toUpperCase();
     return rawNets.map(({name, raw}) => {
       const nodes = [], issues = [];
       for (const line of raw) {
-        const ref = refs.find(r => line.length > r.length + 1 && up(line.slice(0, r.length)) === up(r) && line[r.length] === "-");
+        const ref = refs.find(r => line.length >= r.length + 1 && up(line.slice(0, r.length)) === up(r) && line[r.length] === "-");
         if (ref) { nodes.push({ref, pin: line.slice(ref.length + 1)}); continue; }
         const k = line.lastIndexOf("-");
         issues.push(k <= 0 ? "Net " + name + ": " + line + " is not REF-PIN; it is skipped." :

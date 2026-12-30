@@ -203,6 +203,15 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(X.providersAI(),[]);
   if (typeof AbortController === "function") await credentialCancellation(manifest,provider);
   await ruleCheck();
+  // S4-6: butter.ai.draft must refuse locked (released/obsolete) revisions.
+  const lockedProject = Waffle.clone(sample);
+  lockedProject.revision = {id: "rev-a", letter: "A", status: "released", date: "2026-12-30", root: "0".repeat(32)};
+  const draftSpec = {id: "draft", kind: "edit", contract: {surfaces: ["editor", "mcp"], modes: ["plan"], schema: {type: "object", properties: {componentId: {type: "string"}, documentId: {type: "string"}, field: {type: "string"}, value: {}}, required: ["componentId", "field", "value"]}}};
+  assert.throws(
+    () => WaffleButter.invoke("ai", draftSpec, {componentId, documentId, field: "value", value: "20k"}, {project: lockedProject, documentId, selection: [componentId], source: "editor", mode: "plan", revision: 1, scope: {}}, r => r),
+    err => err.code === "permission_denied" && /read-only/i.test(err.message),
+    "butter.ai.draft refuses locked revision"
+  );
   console.log("AI provider consent, scoped citations, stale/refused calls, redaction and idle termination passed.");
   console.log("Local off install/check " + offMs.toFixed(1) + " ms; isolated two-turn tool request " + callMs.toFixed(1) + " ms.");
 });

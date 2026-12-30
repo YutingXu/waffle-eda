@@ -613,3 +613,14 @@ console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse u
   assert.deepEqual(M.document(file).sync.scope,[cart.id],"Format 2 round trip");
   console.log("PASS board scope: stored on write, not on a dry run, subtrees, default plan, cleared by All schematics in one undo step, deleted sheets, Format 2");
 }
+
+// P0-14: ECO never silently swallows hierarchy compilation errors into a broken flat fallback.
+{
+  const p=WaffleParts.example(),pcb=p.documents.find(d=>d.kind==="pcb");
+  const orig=WaffleHierarchy.compileCached;
+  WaffleHierarchy.compileCached=()=>{throw Error("simulated hierarchy failure");};
+  try{
+    assert.throws(()=>E.plan(p,{board:pcb.id}),/simulated hierarchy failure/,"ECO propagates hierarchy errors");
+  }finally{WaffleHierarchy.compileCached=orig;}
+  console.log("PASS P0-14: ECO propagates hierarchy compilation errors");
+}

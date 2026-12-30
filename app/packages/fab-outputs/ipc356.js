@@ -137,6 +137,7 @@ globalThis.WaffleIPC356 = (() => {
 
     // ---- copper flash index (for pad dimensions, offsets, and stacked microvia identity)
     const padFlashBySourceLayer = new Map();
+    const padFlashByPosLayer = new Map();
     const padFlashByRefPinLayer = new Map();
     const padFlashByKey = new Map();
     const viaFlashBySourceLayer = new Map();
@@ -165,9 +166,10 @@ globalThis.WaffleIPC356 = (() => {
           if (sk != null && !padFlashBySourceLayer.has(sk + "\0" + layerKey)) {
             padFlashBySourceLayer.set(sk + "\0" + layerKey, f);
           }
+          const k = padKey(fRef, f.pin, f.at, f.instance);
+          if (!padFlashByPosLayer.has(k + "\0" + layerKey)) padFlashByPosLayer.set(k + "\0" + layerKey, f);
           const rplk = refPinLayerKey(fRef, f.pin, layerKey);
           if (rplk && !padFlashByRefPinLayer.has(rplk)) padFlashByRefPinLayer.set(rplk, f);
-          const k = padKey(fRef, f.pin, f.at, f.instance);
           if (!padFlashByKey.has(k)) padFlashByKey.set(k, f);
           if (!anyFlashByPos.has(ipk)) anyFlashByPos.set(ipk, f);
         }
@@ -175,23 +177,33 @@ globalThis.WaffleIPC356 = (() => {
     }
 
     const lastLayer = model.stack.length - 1;
+    const stackIndex = new Map(model.stack.map((k, i) => [k, i]));
     const backdrillsBySource = new Map();
     const backdrillsByPosSpan = new Map();
     const backdrillsByPos = new Map();
-    const addBackdrill = (map, key, side) => {
-      let set = map.get(key);
-      if (!set) { set = new Set(); map.set(key, set); }
-      set.add(side);
+    const addBackdrill = (map, key, h) => {
+      let info = map.get(key);
+      if (!info) { info = {top: false, bottom: false, topStop: -1, bottomStop: Infinity}; map.set(key, info); }
+      const stopIdx = h.stop != null ? stackIndex.get(h.stop) : undefined;
+      if (h.backdrill === "top") {
+        info.top = true;
+        const next = stopIdx != null ? stopIdx : (Array.isArray(h.span) ? h.span[1] + 1 : 1);
+        if (next > info.topStop) info.topStop = next;
+      } else if (h.backdrill === "bottom") {
+        info.bottom = true;
+        const next = stopIdx != null ? stopIdx : (Array.isArray(h.span) ? h.span[0] - 1 : lastLayer - 1);
+        if (next < info.bottomStop) info.bottomStop = next;
+      }
     };
     for (const h of model.drills) {
       if (!h.backdrill) continue;
       const sk = sourceKey(h);
-      if (sk != null) addBackdrill(backdrillsBySource, sk, h.backdrill);
-      if (h.viaSpan) addBackdrill(backdrillsByPosSpan, viaPosSpanKey(h.at, h.viaSpan, h.instance), h.backdrill);
-      if (sk == null && !h.viaSpan) addBackdrill(backdrillsByPos, instPosKey(h.at, h.instance), h.backdrill);
+      if (sk != null) addBackdrill(backdrillsBySource, sk, h);
+      if (h.viaSpan) addBackdrill(backdrillsByPosSpan, viaPosSpanKey(h.at, h.viaSpan, h.instance), h);
+      if (sk == null && !h.viaSpan) addBackdrill(backdrillsByPos, instPosKey(h.at, h.instance), h);
     }
 
-    function backdrillSidesFor(hit, span) {
+    function backdrillInfoFor(hit, span) {
       const sk = sourceKey(hit);
       if (sk != null && backdrillsBySource.has(sk)) return backdrillsBySource.get(sk);
       const vpsk = viaPosSpanKey(hit.at, span, hit.instance);
@@ -219,8 +231,22 @@ globalThis.WaffleIPC356 = (() => {
     function padDimsOf(flash) {
       if (!flash?.pad || !(flash.pad.w > 0) || !(flash.pad.h > 0)) return null;
       const g = flash.pad;
+      let w = g.w, h = g.h;
+      if (g.shape === "custom" && g.poly?.length > 2) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const pt of g.poly) {
+          if (pt[0] < minX) minX = pt[0];
+          if (pt[0] > maxX) maxX = pt[0];
+          if (pt[1] < minY) minY = pt[1];
+          if (pt[1] > maxY) maxY = pt[1];
+        }
+        if (Number.isFinite(minX) && maxX > minX && maxY > minY) {
+          w = maxX - minX;
+          h = maxY - minY;
+        }
+      }
       const rot = g.shape === "circle" ? 0 : norm360(-g.angle);
-      return {w: g.w, h: g.h, rot};
+      return {w, h, rot};
     }
 
     function slotDimsOf(hit) {
@@ -237,11 +263,11 @@ globalThis.WaffleIPC356 = (() => {
 
     function findPadFlashOnLayer(hit, layerKey) {
       const sk = sourceKey(hit);
-      if (sk != null) {
-        const bySrc = padFlashBySourceLayer.get(sk + "\0" + layerKey);
-        if (bySrc) return bySrc;
-      }
+      if (sk != null) return padFlashBySourceLayer.get(sk + "\0" + layerKey) || null;
       const hRef = hit.ref || "";
+      const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
+      const byPos = padFlashByPosLayer.get(pk + "\0" + layerKey);
+      if (byPos) return byPos;
       const rplk = refPinLayerKey(hRef, hit.pin, layerKey);
       if (rplk) {
         const byRP = padFlashByRefPinLayer.get(rplk);
@@ -286,6 +312,8 @@ globalThis.WaffleIPC356 = (() => {
     };
     const componentRefs = new Set();
 
+    const regions = globalThis.WaffleLayers?.regionsOf?.(doc) || null;
+
     // 1. Drilled features (THT pads, through vias, blind/buried vias, NPTH holes)
     for (const hit of model.drills) {
       if (hit.backdrill) {
@@ -297,6 +325,11 @@ globalThis.WaffleIPC356 = (() => {
       const sk = sourceKey(hit);
       const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
       const slotDims = slotDimsOf(hit);
+      const localCu = regions?.regionAt?.(hit.at)?.copper;
+      const topKey = localCu?.length ? localCu[0] : (model.stack[0] || "Top");
+      const botKey = localCu?.length ? localCu[localCu.length - 1] : (model.stack[lastLayer] || "Bottom");
+      const topIdx = stackIndex.get(topKey) ?? 0;
+      const botIdx = stackIndex.get(botKey) ?? lastLayer;
 
       if (!hit.plated) {
         if (!isVia) {
@@ -311,8 +344,8 @@ globalThis.WaffleIPC356 = (() => {
         }
         const ref = sanitizeIdent(hRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(hit.pin, 4, "Pin number", truncated) : "";
-        const topFlash = findPadFlashOnLayer(hit, "Top");
-        const botFlash = findPadFlashOnLayer(hit, "Bottom");
+        const topFlash = findPadFlashOnLayer(hit, topKey);
+        const botFlash = findPadFlashOnLayer(hit, botKey);
         const [cx, cy] = toCam(hit.at);
         const topOpen = isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at]);
         const botOpen = isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at]);
@@ -346,10 +379,12 @@ globalThis.WaffleIPC356 = (() => {
       }
 
       const span = hit.span || [0, lastLayer];
-      const bd = isVia ? backdrillSidesFor(hit, span) : null;
-      const topReach = span[0] === 0 && !bd?.has("top");
-      const botReach = span[1] === lastLayer && !bd?.has("bottom");
-      const isThrough = span[0] === 0 && span[1] === lastLayer;
+      const bd = isVia ? backdrillInfoFor(hit, span) : null;
+      const effStart = bd?.top ? Math.min(lastLayer, Math.max(span[0], bd.topStop)) : span[0];
+      const effEnd = bd?.bottom ? Math.max(effStart, Math.min(span[1], bd.bottomStop)) : span[1];
+      const topReach = effStart <= topIdx && !bd?.top;
+      const botReach = effEnd >= botIdx && !bd?.bottom;
+      const isThrough = span[0] <= topIdx && span[1] >= botIdx;
       const isBuried = !topReach && !botReach;
 
       if (isBuried && !includeBuriedVias) {
@@ -362,9 +397,9 @@ globalThis.WaffleIPC356 = (() => {
       if (topReach && botReach) access = "A00";
       else if (topReach) access = "A01";
       else if (botReach) access = "A02";
-      else access = "A" + String(Math.min(99, span[0] + 2)).padStart(2, "0");
+      else access = "A" + String(Math.min(99, Math.max(3, effStart + 2))).padStart(2, "0");
 
-      const code = isThrough ? "317" : "307";
+      const code = isThrough && !isBuried ? "317" : "307";
       const ref = isVia ? "VIA" : sanitizeIdent(hRef, 6, "Reference designator", truncated);
       const pin = isVia || !ref ? "" : sanitizeIdent(hit.pin, 4, "Pin number", truncated);
 
@@ -372,8 +407,8 @@ globalThis.WaffleIPC356 = (() => {
       if (isVia) {
         flash = findViaFlash(hit, span);
       } else {
-        topFlash = findPadFlashOnLayer(hit, "Top");
-        botFlash = findPadFlashOnLayer(hit, "Bottom");
+        topFlash = findPadFlashOnLayer(hit, topKey);
+        botFlash = findPadFlashOnLayer(hit, botKey);
         flash = (topReach && topFlash) || (botReach && botFlash) || topFlash || botFlash
           || padFlashByKey.get(pk)
           || anyFlashByPos.get(instPosKey(hit.at, hit.instance)) || null;
@@ -391,6 +426,8 @@ globalThis.WaffleIPC356 = (() => {
         drillMm: hit.d,
         plated: true,
         access,
+        startLayer: code === "307" ? effStart + 1 : null,
+        endLayer: code === "307" ? Math.max(effStart, effEnd) + 1 : null,
         xMm: cx, yMm: cy,
         padW: dims?.w ?? null,
         padH: dims?.h ?? null,
@@ -400,7 +437,7 @@ globalThis.WaffleIPC356 = (() => {
       });
       if (slotDims) slottedCount++;
       if (isVia) {
-        if (isThrough) stats.vias++;
+        if (code === "317") stats.vias++;
         else stats.blindBuriedVias++;
       } else {
         if (ref) componentRefs.add(ref);
@@ -409,57 +446,122 @@ globalThis.WaffleIPC356 = (() => {
       options.plottedFeature?.(hit, true, "ipc356");
     }
 
-    // 2. SMD pads & outer-layer copper lands of unplated holes on Top (A01) and Bottom (A02)
-    for (const [layerKey, access] of [["Top", "A01"], ["Bottom", "A02"]]) {
-      const isTop = layerKey === "Top";
-      const maskIdx = isTop ? topMask : botMask;
+    // 2. SMD pads & outer-layer copper lands of unplated holes (including exposed rigid-flex outer inner layers)
+    const drillCentres = regions ? new Map(model.drills.map(h => [h.sourceId + "\0" + (h.instance ?? ""), h.at])) : null;
+    const facesOf = (layerKey, f) => {
+      if (layerKey === "Top" || layerKey === "Bottom") return [layerKey];
+      const copper = regions?.regionAt(drillCentres.get(f.sourceId + "\0" + (f.instance ?? "")) ?? f.at)?.copper ?? model.stack;
+      return [...(copper[0] === layerKey ? ["Top"] : []), ...(copper.at(-1) === layerKey ? ["Bottom"] : [])];
+    };
+    for (const layerKey of model.stack) {
+      if (!regions && layerKey !== "Top" && layerKey !== "Bottom" && layerKey !== model.stack[0] && layerKey !== model.stack.at(-1)) continue;
       for (const f of model.layers.get(layerKey) || []) {
         if (f.t !== "flash" || f.use !== "pad" || f.thermalVia) continue;
+        const faces = facesOf(layerKey, f);
+        if (!faces.length) continue;
         const fRef = f.ref || "";
         const sk = sourceKey(f);
         const k = padKey(fRef, f.pin, f.at, f.instance);
-        if (sk != null && platedDrilledSources.has(sk)) continue;
-        if (platedDrilledPadKeys.has(k)) continue;
+        if (sk != null) {
+          if (platedDrilledSources.has(sk)) continue;
+        } else if (platedDrilledPadKeys.has(k)) continue;
         if (f.fn === "ComponentPad") {
+          if (platedDrilledPadKeys.has(k)) continue;
           const rpk = refPinKey(fRef, f.pin);
           const isUnplatedLand = (sk != null && unplatedDrilledSources.has(sk))
             || unplatedDrilledPadKeys.has(k)
             || (rpk != null && unplatedDrilledRefPins.has(rpk));
           if (!isUnplatedLand) continue;
         }
-        const smdKey = layerKey + "\0" + (sk != null ? "s:" + sk : k);
-        if (seenSmd.has(smdKey)) continue;
-        seenSmd.add(smdKey);
-
         const dims = padDimsOf(f);
         if (!dims) {
           options.plottedFeature?.(f, false, layerKey);
           continue;
         }
-        const open = isMaskOpen(maskIdx, f, [f.at]);
-        const mask = maskCodeForSides(isTop, !isTop, open, open);
         const ref = sanitizeIdent(fRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(f.pin, 4, "Pin number", truncated) : "";
         const [cx, cy] = toCam(f.at);
+        let emitted = false;
+        for (const face of faces) {
+          const isTop = face === "Top", access = isTop ? "A01" : "A02", maskIdx = isTop ? topMask : botMask;
+          const smdKey = face + "\0" + layerKey + "\0" + (sk != null ? "s:" + sk : k);
+          if (seenSmd.has(smdKey)) continue;
+          seenSmd.add(smdKey);
+          const open = isMaskOpen(maskIdx, f, [f.at]);
+          const mask = maskCodeForSides(isTop, !isTop, open, open);
+          rawRecords.push({
+            code: "327",
+            net: f.net || "",
+            ref, pin,
+            midpoint: false,
+            drillMm: null,
+            plated: false,
+            access,
+            startLayer: null,
+            endLayer: null,
+            xMm: cx, yMm: cy,
+            padW: dims.w,
+            padH: dims.h,
+            rotDeg: dims.rot,
+            mask,
+            isVia: false
+          });
+          if (ref) componentRefs.add(ref);
+          stats.smd++;
+          emitted = true;
+        }
+        if (emitted) options.plottedFeature?.(f, true, layerKey);
+      }
+    }
 
-        rawRecords.push({
-          code: "327",
-          net: f.net || "",
-          ref, pin,
-          midpoint: false,
-          drillMm: null,
-          plated: false,
-          access,
-          xMm: cx, yMm: cy,
-          padW: dims.w,
-          padH: dims.h,
-          rotDeg: dims.rot,
-          mask,
-          isVia: false
-        });
-        if (ref) componentRefs.add(ref);
-        stats.smd++;
-        options.plottedFeature?.(f, true, layerKey);
+    // ---- net-tie bare-board copper bridges (WaffleNetTies)
+    // Read from model.parts so both standalone boards and panel instances (with panel-suffixed
+    // refs and instance-prefixed nets across normal, mirrored, and mixed cells) stay in sync.
+    const tieNotes = [], tieWarnings = [], tieMerge = new Map();
+    const tieSource = Array.isArray(model.parts) ? {items: model.parts.map(p => p.item)} : doc;
+    const tieParts = globalThis.WaffleNetTies?.parts?.(tieSource, model.defs) || [];
+    if (tieParts.length) {
+      const mergeNetTies = options.mergeNetTies !== false;
+      const parent = new Map();
+      const findRoot = x => {
+        let r = x;
+        while (parent.has(r) && parent.get(r) !== r) r = parent.get(r);
+        while (parent.has(x) && parent.get(x) !== r) { const nxt = parent.get(x); parent.set(x, r); x = nxt; }
+        return r;
+      };
+      const union = (a, b) => {
+        const ra = findRoot(a), rb = findRoot(b);
+        if (ra === rb) return;
+        if (ra < rb) parent.set(rb, ra); else parent.set(ra, rb);
+      };
+      const bridges = [];
+      for (const t of tieParts) {
+        const ref = ascii(t.item.ref || t.item.id || "NetTie").trim() || "NetTie";
+        for (const groupNets of t.nets || []) {
+          const distinct = [...new Set(groupNets.filter(Boolean))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          if (distinct.length < 2) continue;
+          bridges.push({ref, nets: distinct});
+          if (mergeNetTies) {
+            for (const net of distinct) if (!parent.has(net)) parent.set(net, net);
+            for (let i = 1; i < distinct.length; i++) union(distinct[0], distinct[i]);
+          }
+        }
+      }
+      if (mergeNetTies) {
+        for (const net of parent.keys()) tieMerge.set(net, findRoot(net));
+      }
+      bridges.sort((a, b) => naturalCompare(a.ref, b.ref) || (a.nets[0] < b.nets[0] ? -1 : a.nets[0] > b.nets[0] ? 1 : 0));
+      for (const {ref, nets: group} of bridges) {
+        const target = mergeNetTies ? tieMerge.get(group[0]) : null;
+        const msg = mergeNetTies
+          ? "Net tie " + ref + " bridges " + group.join(", ") + " (merged as " + target + ")"
+          : "Net tie " + ref + " bridges " + group.join(", ") + " (kept separate)";
+        tieWarnings.push(msg + ".");
+        const clean = ascii(msg);
+        for (let i = 0; i < clean.length; i += 77) tieNotes.push("C  " + clean.slice(i, i + 77));
+      }
+      if (tieMerge.size) {
+        for (const r of rawRecords) if (r.net && tieMerge.has(r.net)) r.net = tieMerge.get(r.net);
       }
     }
 
@@ -526,6 +628,10 @@ globalThis.WaffleIPC356 = (() => {
       if (a.xMm !== b.xMm) return a.xMm - b.xMm;
       if (a.yMm !== b.yMm) return a.yMm - b.yMm;
       if (a.access !== b.access) return a.access < b.access ? -1 : 1;
+      const asl = a.startLayer ?? -1, bsl = b.startLayer ?? -1;
+      if (asl !== bsl) return asl - bsl;
+      const ael = a.endLayer ?? -1, bel = b.endLayer ?? -1;
+      if (ael !== bel) return ael - bel;
       const ad = a.drillMm ?? -1, bd = b.drillMm ?? -1;
       if (ad !== bd) return ad - bd;
       const aw = a.padW ?? -1, bw = b.padW ?? -1;
@@ -543,6 +649,7 @@ globalThis.WaffleIPC356 = (() => {
       ("C  Generated by Waffle " + VERSION + " on " + FO.isoDate(o.date)).slice(0, 80),
       ("C  Board: " + ascii(doc.name || "Board")).slice(0, 80),
       ("C  Origin: " + FO.originText(model, o, 2) + ", viewed from the top, Y up").slice(0, 80),
+      ...tieNotes,
       "P  JOB " + jobName,
       "P  CODE 00",
       "P  UNITS CUST " + (inch ? "0" : "1"),
@@ -566,12 +673,17 @@ globalThis.WaffleIPC356 = (() => {
       const pad = r.padW != null && r.padH != null
         ? formatDim("X", r.padW) + formatDim("Y", r.padH) + formatRot(r.rotDeg || 0)
         : "              ";
-      const line = r.code + netField + "   " + refField + hyph + pinField + mid + hole + r.access + xy + pad + " " + r.mask + "      ";
+      const tail = r.code === "307" && r.startLayer != null && r.endLayer != null
+        ? "L" + String(Math.min(99, r.startLayer)).padStart(2, "0") + "L" + String(Math.min(99, r.endLayer)).padStart(2, "0")
+        : "      ";
+      const line = r.code + netField + "   " + refField + hyph + pinField + mid + hole + r.access + xy + pad + " " + r.mask + tail;
       if (line.length !== 80) throw Error("Internal IPC-D-356 column alignment error (" + line.length + " chars).");
       out.push(line);
     }
 
     out.push("999");
+
+    for (const m of tieWarnings) warnings.push(m);
 
     if (slottedCount) {
       warnings.push(slottedCount + " slotted hole" + (slottedCount === 1 ? " is" : "s are") +
@@ -670,6 +782,7 @@ globalThis.WaffleIPC356 = (() => {
         const pyMatch = /^Y(\d{4})$/.exec(line.slice(62, 67));
         const rotMatch = /^R(\d{3})$/.exec(line.slice(67, 71));
         const mask = line.slice(72, 74).trim();
+        const layerMatch = /^L(\d{2})L(\d{2})$/.exec(line.slice(74, 80));
         records.push({
           line: lineNo,
           length: line.length,
@@ -685,6 +798,8 @@ globalThis.WaffleIPC356 = (() => {
           midpoint,
           drill,
           access,
+          startLayer: layerMatch ? Number(layerMatch[1]) : null,
+          endLayer: layerMatch ? Number(layerMatch[2]) : null,
           x: xMatch ? {raw: Number(xMatch[1]), mm: Number(xMatch[1]) * factor} : null,
           y: yMatch ? {raw: Number(yMatch[1]), mm: Number(yMatch[1]) * factor} : null,
           padX: pxMatch ? {raw: Number(pxMatch[1]), mm: Number(pxMatch[1]) * factor} : null,
@@ -789,7 +904,15 @@ globalThis.WaffleIPC356 = (() => {
       }
       if (line[71] !== " ") errors.push("Line " + lineNo + ": column 72 must be blank.");
       if (!/^S[0123]$/.test(line.slice(72, 74))) errors.push("Line " + lineNo + ": invalid solder mask code \"" + line.slice(72, 74) + "\" in columns 73-74.");
-      if (line.slice(74, 80) !== "      ") errors.push("Line " + lineNo + ": columns 75-80 must be blank.");
+      const tail = line.slice(74, 80);
+      if (op === "307") {
+        const m = /^L(\d{2})L(\d{2})$/.exec(tail);
+        if (!m || Number(m[1]) < 1 || Number(m[2]) < Number(m[1])) {
+          errors.push("Line " + lineNo + ": blind/buried via record (307) columns 75-80 must be LxxLyy with 01 <= xx <= yy, got \"" + tail + "\".");
+        }
+      } else if (tail !== "      ") {
+        errors.push("Line " + lineNo + ": columns 75-80 must be blank.");
+      }
 
       const netRaw = line.slice(3, 17).trim();
       if (!netRaw) errors.push("Line " + lineNo + ": signal name in columns 4-17 is empty.");

@@ -465,7 +465,10 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       btns.append(small(t("assembly.rel.check_again"), {run: async () => {
         const seq = ++checkSeq;
         try {
-          const res = await tab.reader.ask("assembly.again", {product: tab.given(), record: r}, {signal: tab.signal});
+          const product = tab.given();
+          await tab.reader.load(product, {fresh: true, signal: tab.signal});
+          if (seq !== checkSeq || tab.signal.aborted) return;
+          const res = await tab.reader.ask("assembly.again", {product, record: r}, {signal: tab.signal});
           if (seq !== checkSeq || tab.signal.aborted) return;
           msgBox.replaceChildren(K.notice({tone: res.same ? "success" : "warning", text: res.same ? t("assembly.rel.matches_children", {name: r.name}) : t("assembly.rel.differs_children", {name: r.name, count: plural(res.lines.length, "change")})}));
         } catch (e) {

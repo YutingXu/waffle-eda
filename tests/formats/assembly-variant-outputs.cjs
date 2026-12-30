@@ -282,4 +282,19 @@ assert.equal(JSON.stringify(project), original);
   const item = board.items.find(i => i.ref === "R1"), drawn = F.assembly({doc: board, outline: [], parts: [{item, fp, side: "Top"}]}, "Top", F.settle({date})).content;
   assert.equal(drawn.split('<g id="pads"')[1].split("</g>")[0].trim().split("\n").length, pads + 1);
 }
+// WaffleFabOutputs.build forwards options.variant (explicit variant and explicit base design).
+{
+  const builtLean = F.build(project, board.id, {date, variant: "lean"});
+  assert.equal(builtLean.model.project.variantApplied?.id, "lean", "build() applies requested variant");
+  const leanPnp = builtLean.files.find(f => f.kind === "pnp").content;
+  const leanAsm = builtLean.files.find(f => f.kind === "assembly" && f.name.endsWith("-Assembly-Top.svg")).content;
+  assert.ok(!/"R2"/.test(leanPnp), "build(variant: lean) omits not-fitted R2 from pick and place");
+  assert.ok(/"R1"/.test(leanPnp) && leanPnp.includes('"Standard 0805"'), "build(variant: lean) uses lean alternate for R1");
+  assert.ok(leanAsm.includes("Variant Lean"), "build(variant: lean) stamps variant in assembly drawing");
+
+  const builtBase = F.build(project, board.id, {date, variant: ""});
+  assert.equal(builtBase.model.project.variantApplied ?? null, null, "build(variant: '') fabricates base design even when another variant is active");
+  const basePnp = builtBase.files.find(f => f.kind === "pnp").content;
+  assert.ok(/"R2"/.test(basePnp) && !/"R3"/.test(basePnp), "build(variant: '') fits R2 and omits base-DNP R3");
+}
 console.log("PASS fitted descriptions, physical footprint, DNP, PCB BOM job reuse and package mismatch warnings");

@@ -930,7 +930,9 @@ globalThis.WaffleAltiumRecords = (() => {
   const PAD_SHAPE_TO_BYTE = dict({round: 1, circle: 1, oval: 1, ellipse: 1, rect: 2, rectangle: 2, octagon: 3, octagonal: 3, rounded: 9, roundrect: 9, roundedrect: 9, roundedrectangle: 9});
   function padShapeFromAltium(value) {
     const s = String(value || "").toUpperCase();
-    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round" : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
+    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round"
+      : /^(3|OCTAGON|OCTAGONAL)$/.test(s) ? "octagon"
+      : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
   }
 
   // Altium pin electrical types: 0 Input, 1 I/O, 2 Output, 3 Open Collector, 4 Passive, 5 HiZ, 6 Open Emitter, 7 Power.

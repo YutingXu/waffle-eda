@@ -213,6 +213,36 @@ function run(extra, steps, seed, label) {
   assert.equal(items(third), 1);
   U.reset();
 }
+// S3 #7: captureDefinitions must not reuse stale cloned def when definitionVersion returns null.
+{
+  const {project, doc} = board({});
+  const def = {id: "d-null-ver", name: "NullVerPart", prefix: "R", footprint: {name: "FP_NV", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, drill: 0, shape: "rect", layer: "Top", angle: 0},
+    {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, drill: 0, shape: "rect", layer: "Top", angle: 0}
+  ]}};
+  const part = {id: "p-null-ver", kind: "part", def: def.id, ref: "R99", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "VCC"}};
+  project.library.push(def);
+  doc.items.push(part);
+  U.reset(); J.touch(project); J.sync(project);
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = new Proxy({}, {get: (_, k) => k === "definitionVersion" ? () => null : J[k]});
+  try {
+    const v1 = G.readEditor(project, doc);
+    const pad1Before = [...v1.features()].find(f => f.key.owner.kind === "item" && f.key.owner.id === part.id && f.key.layer === "Top");
+    assert.ok(pad1Before);
+    const wBefore = pad1Before.bounds[2] - pad1Before.bounds[0];
+    // Mutate def pad width in place and bump library version while definitionVersion returns null.
+    def.footprint.pads[0].w += 1.0;
+    J.touch(project, {library: [def]}); J.sync(project);
+    const v2 = G.readEditor(project, doc);
+    const pad1After = [...v2.features()].find(f => f.key.owner.kind === "item" && f.key.owner.id === part.id && f.key.layer === "Top");
+    const wAfter = pad1After.bounds[2] - pad1After.bounds[0];
+    assert.ok(wAfter > wBefore + 0.5, "captureDefinitions re-clones def when definitionVersion is null (" + wBefore + " -> " + wAfter + ")");
+  } finally {
+    globalThis.WaffleJournal = prevJ;
+    U.reset();
+  }
+}
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");
 run(2500, quick ? 25 : 90, 5, "board of thousands");

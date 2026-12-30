@@ -174,6 +174,8 @@ globalThis.WafflePCBPours = (() => {
       }
       if (i.kind === "polygon") for (const f of zoneFields) if (i[f] !== undefined) { text(f); value(i[f]); }
       if (i.keepout) { text("keepout"); value(i.keepout); }
+      if (i.mirror) { text("mirror"); value(true); }
+      if (i.poly) { text("poly"); value(i.poly); }
       for (const k of ["arc", "fillRect", "sourcePour", "planeVoid"]) if (i[k] != null) { text(k); value(i[k]); }
       if (scoped) value([i.name, i.ref, i.number]);
       if (i.kind === "part" && variable) { const def = defs.get(i.def); value([i.ref, i.value, def?.name, def?.value, def?.footprintName, Waffle.placedFootprint(defs, i, doc)?.name]); }
@@ -870,7 +872,123 @@ globalThis.WafflePCBPours = (() => {
     s.outline=outlineOf(p);
     return s;
   }
-  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
+  // ---- region contact & linked-pour predicates (shared by connectivity and same-net pour anchoring) ----
+  function flatPointInRegion(x, y, rings) {
+    const inFlat = globalThis.WaffleGeometry.inFlatRing;
+    if (!rings?.length || !inFlat(x, y, rings[0])) return false;
+    for (let k = 1; k < rings.length; k++) if (inFlat(x, y, rings[k])) return false;
+    return true;
+  }
+  function contoursTouch(ringsA, boxA, ringsB, boxB, tol = 0.002) {
+    if (!ringsA?.length || !ringsB?.length) return false;
+    if (boxA[0] - tol > boxB[2] || boxA[2] + tol < boxB[0] || boxA[1] - tol > boxB[3] || boxA[3] + tol < boxB[1]) return false;
+    const a0 = ringsA[0], b0 = ringsB[0];
+    if (a0.length < 6 || b0.length < 6) return false;
+    const ax = a0[0], ay = a0[1];
+    if (ax >= boxB[0] && ax <= boxB[2] && ay >= boxB[1] && ay <= boxB[3] && flatPointInRegion(ax, ay, ringsB)) return true;
+    const bx = b0[0], by = b0[1];
+    if (bx >= boxA[0] && bx <= boxA[2] && by >= boxA[1] && by <= boxA[3] && flatPointInRegion(bx, by, ringsA)) return true;
+    const ix0 = Math.max(boxA[0], boxB[0]) - tol, iy0 = Math.max(boxA[1], boxB[1]) - tol;
+    const ix1 = Math.min(boxA[2], boxB[2]) + tol, iy1 = Math.min(boxA[3], boxB[3]) + tol;
+    const collect = rs => {
+      const out = [];
+      for (let ri = 0; ri < rs.length; ri++) {
+        const g = rs[ri], len = g.length;
+        if (len < 6) continue;
+        let x1 = g[len - 2], y1 = g[len - 1];
+        for (let i = 0; i < len; i += 2) {
+          const x2 = g[i], y2 = g[i + 1];
+          const loX = x1 < x2 ? x1 : x2, hiX = x1 < x2 ? x2 : x1;
+          const loY = y1 < y2 ? y1 : y2, hiY = y1 < y2 ? y2 : y1;
+          if (hiX >= ix0 && loX <= ix1 && hiY >= iy0 && loY <= iy1) out.push(loX, loY, hiX, hiY, x1, y1, x2, y2);
+          x1 = x2; y1 = y2;
+        }
+      }
+      return out;
+    };
+    const ea = collect(ringsA), eb = collect(ringsB);
+    const na = ea.length >> 3, nb = eb.length >> 3;
+    if (!na || !nb) return false;
+    const tol2 = tol * tol, segDist2 = globalThis.WaffleGeometry.segmentDistanceSquared;
+    const hit = (i, j) => eb[j + 1] <= ea[i + 3] + tol && eb[j + 3] >= ea[i + 1] - tol &&
+      segDist2(ea[i + 4], ea[i + 5], ea[i + 6], ea[i + 7], eb[j + 4], eb[j + 5], eb[j + 6], eb[j + 7]) <= tol2;
+    if (na * nb <= 256) {
+      for (let i = 0; i < ea.length; i += 8) {
+        const ax0 = ea[i] - tol, ax1 = ea[i + 2] + tol;
+        for (let j = 0; j < eb.length; j += 8) {
+          if (eb[j] <= ax1 && eb[j + 2] >= ax0 && hit(i, j)) return true;
+        }
+      }
+      return false;
+    }
+    const ordA = new Int32Array(na), ordB = new Int32Array(nb);
+    for (let i = 0; i < na; i++) ordA[i] = i << 3;
+    for (let j = 0; j < nb; j++) ordB[j] = j << 3;
+    ordA.sort((p, q) => ea[p] - ea[q]);
+    ordB.sort((p, q) => eb[p] - eb[q]);
+    const actA = [], actB = [];
+    let ia = 0, ib = 0;
+    while (ia < na || ib < nb) {
+      const takeA = ib >= nb || (ia < na && ea[ordA[ia]] <= eb[ordB[ib]]);
+      if (takeA) {
+        const i = ordA[ia++], cut = ea[i] - tol;
+        let w = 0;
+        for (let k = 0; k < actB.length; k++) {
+          const j = actB[k];
+          if (eb[j + 2] < cut) continue;
+          actB[w++] = j;
+          if (hit(i, j)) return true;
+        }
+        actB.length = w;
+        actA.push(i);
+      } else {
+        const j = ordB[ib++], cut = eb[j] - tol;
+        let w = 0;
+        for (let k = 0; k < actA.length; k++) {
+          const i = actA[k];
+          if (ea[i + 2] < cut) continue;
+          actA[w++] = i;
+          if (hit(i, j)) return true;
+        }
+        actA.length = w;
+        actB.push(j);
+      }
+    }
+    return false;
+  }
+  const contoursOf = (r, cache) => {
+    if (cache?.has(r)) return cache.get(r);
+    let c = null;
+    try { c = contours(r); } catch { c = null; } // silent: probe: skip unreadable stored contour
+    if (cache) cache.set(r, c);
+    return c;
+  };
+  function regionsTouch(a, b, tol = 0.002, cache = null) {
+    if (!a || !b || !Array.isArray(a.bounds) || !Array.isArray(b.bounds)) return false;
+    const ba = a.bounds, bb = b.bounds;
+    if (ba[0] - tol > bb[2] || ba[2] + tol < bb[0] || ba[1] - tol > bb[3] || ba[3] + tol < bb[1]) return false;
+    const ca = contoursOf(a, cache), cb = contoursOf(b, cache);
+    return !!ca && !!cb && contoursTouch(ca, ba, cb, bb, tol);
+  }
+  // True when stored pour regions can join at least two copper entities: either one island has
+  // >= 2 links, or >= 2 islands on the same (layer, net) each link at least one entity.
+  function hasLinkedPours(regions) {
+    if (!Array.isArray(regions) || !regions.length) return false;
+    let byLayerNet = null;
+    for (let i = 0; i < regions.length; i++) {
+      const r = regions[i], n = r?.links?.length || 0;
+      if (n > 1) return true;
+      if (r?.net && r.layer) {
+        const k = r.layer + "\u0000" + r.net;
+        const prev = (byLayerNet ||= new Map()).get(k) || 0;
+        const next = prev + (n > 0 ? 1 : 0);
+        if (next > 1) return true;
+        if (next !== prev) byLayerNet.set(k, next);
+      }
+    }
+    return false;
+  }
+  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
     table, runsOf, ringBoxes, eachRing, holdsAny, cached, copperOf, withCopper, isCopper, heldField, heldFields, dataKey, sameData, dataLength, hasData, fieldsOf, runLookup, runIds, fromRuns, runMessage, runRecord, copperRuns, copperArcs, copperBytes, copperRunSizes, copperDelta, copperText, arcsText,
     runEntries, ringsOf, sameGeometry, verticesOf, listCopy, unedited, forEachCachedRun, onRunDrop, onRelease, setWarm, setPainter, painter, setProjectProvider, setSourceScopeProvider, setDisplaySlot, displaySlot, setPaintStats,
     runStats: () => ({runs: runCache.size, vertices: runVertices, ...(paintStatsHook ? paintStatsHook() : {pathVertices: 0, lodVertices: 0, regionPaths: 0})})};

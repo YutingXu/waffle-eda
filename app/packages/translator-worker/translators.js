@@ -193,11 +193,12 @@ globalThis.WaffleTranslators = (() => {
       throw R.unrecognised(file.name);
     });
     const explicit = options.translator == null ? null : format(options.translator, "import");
+    const companionsOf = row => row.id === "kicad" ? [...new Set([...(row.companions || []), "step"])] : (row.companions || []);
     const members = [...new Set(detected)], designs = members.filter(row => row.group === "design");
-    const companionOwner = designs.find(row => members.some(member => row.companions?.includes(member.id)));
+    const companionOwner = designs.find(row => members.some(member => companionsOf(row).includes(member.id)));
     const main = explicit || members.find(row => row.id === "altium-dblib") || companionOwner || designs[0] || members[0], hasMain = members.includes(main);
     const allowed = row => row === main || main.group && (row.group === main.group ||
-      members.some(member => member.group === main.group && member.companions?.includes(row.id)));
+      members.some(member => member.group === main.group && companionsOf(member).includes(row.id)));
     if (!hasMain || !members.every(allowed)) throw Error("The selected files cannot be opened together by the " + main.label + " translator.");
     // Design sets may mix Altium, KiCad, Eagle and EasyEDA, for example a board and its
     // library. Companion STEP files are read only as references by the design importer.

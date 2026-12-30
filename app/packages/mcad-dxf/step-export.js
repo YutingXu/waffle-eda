@@ -47,7 +47,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     minHole: 0, boardColor: null, silkThickness: 0.015, deterministic: true /* byte-stable for an unchanged design: FILE_NAME carries opts.timestamp or a fixed date */};
 
   // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
-  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, ringTester, bodyRingIndex,
+  const {L, ARC, dist, up, sweep, circleLoop, loopArea, degenerateLoop, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, ringTester, bodyRingIndex,
     paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
@@ -89,8 +89,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (raw && bands.length === 1 && bands[0].area === area) return [raw];
     return bands.flatMap(({area, z}) => area.flatMap(({outer, holes}) => {
       const loop = shapeLoop(outer);
-      if (!loop) return [];
-      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(Boolean).map(h => orient(h, false))];
+      if (!loop || (artwork && degenerateLoop(loop))) return [];
+      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(h => h && !(artwork && degenerateLoop(h))).map(h => orient(h, false))];
       return (artwork ? artworkFaces(rings) : [rings]).map(loops => ({loops, z0:z[0], z1:z[1]}));
     }));
   }

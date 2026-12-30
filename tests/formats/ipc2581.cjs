@@ -217,9 +217,9 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   const out2 = X.build(p2, pcb2, {date}), chk2 = X.check(out2.content), t2 = X.parse(out2.content);
   assert.deepEqual(chk2.errors, []);
   assert.deepEqual(all(all(t2, "Package")[0], "Pin").map(pin => pin.attrs.number), ["1", "UNNUMBERED", "UNNUMBERED'"]);
-  assert.deepEqual(all(all(t2, "LogicalNet").find(n => n.attrs.name === "GND"), "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U2", "UNNUMBERED"]]);
+  assert.deepEqual(all(all(t2, "LogicalNet").find(n => n.attrs.name === "GND"), "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U2", "UNNUMBERED"], ["U2", "UNNUMBERED'"]]);
   const topPinRefs2 = all(all(t2, "LayerFeature").find(n => n.attrs.layerRef === "TOP"), "Pad").map(pad => child(pad, "PinRef")?.attrs).filter(Boolean);
-  assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED"]]);
+  assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED'"]]);
   console.log("PASS ipc2581 unnumbered exposed pad and thermalVia checks.");
 }
 

@@ -153,6 +153,46 @@ async function run() {
     await WaffleDropEditor.reference({isTrusted: true, token}, H, {kind: "sheet", id: sheet.id, point: [120, 120]});
     shows("DROP placed");
   } finally { WafflePrefs.set("butter.drop", butter); await S.removeFolder?.(routes.id); }
+
+  // S3 #7: library-ui.js statusOf() and buildRow() must not serve stale caches when definitionVersion returns null.
+  {
+    await WaffleLazy.need("WaffleLibraryDockUI");
+    const proj = H.project();
+    const srcDef = {id: "src-1", name: "UI Before", prefix: "R", value: "10k",
+      symbol: {pins: [{number: "1", name: "A", x: -2.54, y: 0}, {number: "2", name: "B", x: 2.54, y: 0}], shapes: []}};
+    const testDef = {...JSON.parse(JSON.stringify(srcDef)), id: "s3-ui-def", libraryRef: {library: "s3-src", id: "src-1", hash: WaffleLibrary.defHash(srcDef)}};
+    const srcLib = {id: "s3-src", name: "S3 Source", kind: "file", defs: [srcDef]};
+    H.edit(() => { proj.library.push(testDef); }, "Add s3-ui-def");
+    const origJ = globalThis.WaffleJournal;
+    const origSourceList = WaffleLibrary.sourceStore.sources;
+    WaffleLibrary.sourceStore.sources = () => [srcLib];
+    globalThis.WaffleJournal = new Proxy({}, {get: (_, k) => k === "definitionVersion" ? () => null : origJ[k]});
+    const panelCtx = {currentProject: () => H.project(), currentDoc: () => H.doc(), revision: () => H.revision(), edit: (...a) => H.edit(...a), info() {}, place() {}};
+    const panel = WaffleLibraryPanelUI.mountPanel(panelCtx);
+    document.body.appendChild(panel.node);
+    panel.node.hidden = false;
+    try {
+      panel.source = "project";
+      panel.search.value = "UI";
+      panel.render();
+      assert.ok(panel.node.textContent.includes("UI Before"), "initial row renders UI Before");
+      // Mutate testDef in-place while definitionVersion returns null: buildRow & statusOf must refresh!
+      testDef.name = "UI After";
+      testDef.value = "47k";
+      panel.search.value = "UI";
+      panel.render();
+      assert.ok(panel.node.textContent.includes("UI After"), "buildRow does not reuse stale row when definitionVersion is null");
+      // Verify statusOf recomputes: testDef now differs from srcLib, so status badge ("Edited") must appear on re-render.
+      const row = panel.node.querySelector('[data-def="s3-ui-def"]');
+      const rowMeta = row ? row.textContent + " " + [...row.querySelectorAll("*")].map(n => (n.getAttribute("title") || "") + " " + (n.getAttribute("aria-label") || "")).join(" ") : "";
+      assert.ok(row && /edited|✎/i.test(rowMeta), "statusOf recomputes edited status when definitionVersion is null; got: " + rowMeta);
+    } finally {
+      panel.dispose?.();
+      panel.node.remove();
+      globalThis.WaffleJournal = origJ;
+      WaffleLibrary.sourceStore.sources = origSourceList;
+    }
+  }
   console.log("PASS library dialogs in the editor: Place Placeholder, Resolve, the visual update review, Check and Import Altium DbLib");
 }
 require("../support/async-suite.cjs")(run, {exit: true});

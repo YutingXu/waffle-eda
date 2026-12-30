@@ -152,7 +152,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     if (Array.isArray(obj)) return obj.map(v => stripInstanceNoise(v, extraSkip));
     const out = {};
     for (const k of Object.keys(obj).sort()) {
-      if (k === "net" || k === "sourceDrillTool" || k === "sourceRecord" || k === "shapeRecord" || k === "sourceTextBox" || extraSkip?.has(k)) continue;
+      if (k === "net" || k === "sourceDrillTool" || k === "sourceRecord" || k === "shapeRecord" || k === "sourceTextBox" || k === "nativeId" || k === "nativeIdOwner" || k === "id" || extraSkip?.has(k)) continue;
       let v = obj[k];
       if (k === "angle" && typeof v === "number") v = mod(v, 360);
       out[k] = stripInstanceNoise(v, extraSkip);
@@ -173,6 +173,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     delete copy.ownerSide;
     if (copy.type === "extruded") {
       delete copy.angle;
+      delete copy.modelId;
     } else if (copy.type === "step") {
       const rot = Array.isArray(copy.rotation) ? copy.rotation : [0, 0, 0];
       if (Math.abs(rot[0] || 0) < 1e-4 && Math.abs(rot[1] || 0) < 1e-4) {
@@ -184,7 +185,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const rawAsset = bodyModels.get(copy.modelId);
         const actual = rawAsset?.assetId ? bodyModels.get(rawAsset.assetId) : rawAsset;
         const payload = actual?.zlib || actual?.stepText;
-        if (typeof payload === "string") copy._payloadDigest = digest(payload);
+        if (typeof payload === "string") {
+          copy._payloadDigest = digest(payload);
+          delete copy.modelId;
+        } else if (actual && (actual.file || actual.checksum != null)) {
+          copy._modelRef = [actual.file || "", actual.checksum ?? ""];
+          delete copy.modelId;
+        }
       }
     }
     return stripInstanceNoise(copy);
@@ -794,7 +801,6 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (!layerByte || !layerName) { report("Footprint graphics on unsupported layer (" + raw + ") omitted."); continue; }
         const keepOpts = {keepout: keep, keepoutRestrictions: s.keepoutRestrictions};
         if (s.kind === "text" || s.kind === "label") {
-          if (!s.text && s.kind === "text") continue;
           const wIdx = addWide(s.text || "");
           primitives.push(AR.textRecord(s, layerByte, wIdx, null, {}, AR.ticks, globalThis.WafflePCBText));
           counts.texts++;

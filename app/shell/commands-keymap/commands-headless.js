@@ -929,7 +929,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     teardrops: {run(p, a) {
       const T = need("WaffleTeardrops", "packages/pcb-editing/teardrops.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
       const sel = picked(a) ? targets(doc, a) : null;
-      const o = {scope: sel ? "selection" : "all", selection: sel || []};
+      const o = {scope: sel ? "selection" : "all", selection: sel || [], project: p};
       for (const k of ["style", "length", "width", "pads", "vias", "tjunctions", "clearance"]) if (a[k] !== undefined) o[k] = a[k];
       const plan = a.action === "remove" ? T.removePlan(doc, o) : T.plan(doc, defs, o);
       const r = T.apply(doc, plan);
@@ -963,7 +963,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     length_tune: {run(p, a) {
       const L = need("WaffleLength", "packages/pcb-routing/length-tuning.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
-      const o = {};
+      const o = {project: p};
       if (a.groups) o.keys = a.groups;
       if (a.phase) o.phase = {tolerance: a.tolerance ?? .025, distance: a.distance ?? 5};
       if (a.rounding != null) o.rounding = a.rounding;
@@ -994,13 +994,13 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
     route_gloss: {run(p, a) {
-      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids, {project: p}));
       const plan = R.gloss(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), effort: a.effort || "strong", project: p});
       if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
       return {document_id: doc.id, modified: plan.modify.length, merged: plan.remove.length, pair_tracks: [...paired], ...lockedKept(doc, ids)};
     }},
     route_retrace: {run(p, a) {
-      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids, {project: p}));
       const plan = R.retrace(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), mode: a.mode || "walkaround", width: a.width, pushVias: a.push_vias !== false, project: p});
       if (plan.modify.length) R.apply(doc, plan);
       return {document_id: doc.id, retraced: plan.modify.length - plan.pushed.length, pushed: plan.pushed, failed: plan.failed, refused: plan.refused, pair_tracks: [...paired], ...lockedKept(doc, ids)};

@@ -36,21 +36,52 @@ globalThis.WaffleIPC2581 = (() => {
   const F = () => globalThis.WaffleFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module."); })();
 
   // ---------------------------------------------------------------- text helpers
-  // Most values are numbers or plain names: one test, and the three replacements only when needed.
-  const ESC_ANY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff&<>"]/;
+  // Most values are numbers or plain names: one test, and the replacements only when needed.
+  const ESC_ANY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff&<>"\t\n\r]/;
+  const XML_CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
+  function cleanXml(s) {
+    let out = String(s ?? "");
+    if (!ESC_ANY.test(out)) return out;
+    out = out.replace(XML_CTRL, "");
+    if (/[\ud800-\udfff]/.test(out)) {
+      let clean = "";
+      for (let i = 0; i < out.length; i++) {
+        const c = out.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff) {
+          const next = out.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) { clean += out[i] + out[i + 1]; i++; }
+        } else if (c < 0xdc00 || c > 0xdfff) clean += out[i];
+      }
+      out = clean;
+    }
+    return out;
+  }
+  const ESC_MAP = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "\t": "&#x9;", "\n": "&#xA;", "\r": "&#xD;"};
+  const escAll = s => cleanXml(s).replace(/[&<>"\t\n\r]/g, c => ESC_MAP[c]);
   const esc = s => typeof s === "number" ? String(s) : (s = String(s ?? ""), ESC_ANY.test(s) ? escAll(s) : s);
-  const escAll = s => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, "")
-    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(^|[^\ud800-\udbff])[\udc00-\udfff]/g, "$1")
-    .replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
   const trim = (v, d) => {
-    let s = (+v).toFixed(d);
+    const num = +v;
+    if (!Number.isFinite(num)) return "0";
+    let s = num.toFixed(d);
     if (s.indexOf(".") >= 0) { let e = s.length; while (s.charCodeAt(e - 1) === 48) e--; if (s.charCodeAt(e - 1) === 46) e--; s = s.slice(0, e); }
     return s === "-0" ? "0" : s;
   };
-  const norm360 = a => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-9 ? 0 : r; };
-  const attrs = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => " " + k + "=\"" + esc(v) + "\"").join("");
+  const norm360 = a => {
+    const raw = ((a % 360) + 360) % 360;
+    const q = Math.round(raw * 1e4) % 3600000;
+    return q / 1e4;
+  };
+  const attrs = o => {
+    let out = "";
+    for (const [k, v] of Object.entries(o)) {
+      if (v === undefined || v === null || v === "") continue;
+      const ev = esc(v);
+      if (ev !== "") out += " " + k + "=\"" + ev + "\"";
+    }
+    return out;
+  };
   const tag = (name, o, inner) => inner == null || inner === "" ? "<" + name + attrs(o || {}) + "/>" : "<" + name + attrs(o || {}) + ">" + inner + "</" + name + ">";
-  const ident = s => String(s ?? "").replace(/[^\w.\-+]+/g, "_").replace(/^_+|_+$/g, "") || "X";
+  const ident = s => cleanXml(s).replace(/[^\w.\-+]+/g, "_").replace(/^_+|_+$/g, "") || "X";
 
   // ---------------------------------------------------------------- export
   // build(project, board, options) -> {name, content, stats, warnings, revision, model}
@@ -192,35 +223,55 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- dictionaries
     const prims = new Map(), lines = new Map();
+    let subGridOmitted = 0;
     function prim(g) {
-      const w = n(g.w), h = n(g.h);
+      const w = posStr(g.w), h = posStr(g.h);
       let key, body;
-      if (g.shape === "circle") { key = "CIRCLE_" + w; body = tag("Circle", {diameter: w}); }
-      else if (g.shape === "obround") { key = "OVAL_" + w + "x" + h; body = tag("Oval", {width: w, height: h}); }
-      else if (g.shape === "ellipse") { key = "ELLIPSE_" + w + "x" + h; body = tag("Ellipse", {width: w, height: h}); }
-      else if (g.shape === "roundrect" && g.r > 1e-9) { const r = n(g.r); key = "RECTROUND_" + w + "x" + h + "_" + r; body = tag("RectRound", {width: w, height: h, radius: r, upperRight: "true", upperLeft: "true", lowerRight: "true", lowerLeft: "true"}); }
-      else if (g.shape === "octagon" && g.t > 1e-9) { const t = n(g.t); key = "RECTCHAM_" + w + "x" + h + "_" + t; body = tag("RectCham", {width: w, height: h, chamfer: t, upperRight: "true", upperLeft: "true", lowerRight: "true", lowerLeft: "true"}); }
-      else if (g.shape === "custom" && g.poly?.length > 2) {
+      if (g.shape === "circle") {
+        if (!w) return null;
+        key = "CIRCLE_" + w; body = tag("Circle", {diameter: w});
+      } else if (g.shape === "custom" && g.poly?.length > 2) {
         // Custom polygon pads: a Contour in pad-local coordinates (Y up), rotated by the Pad's Xform.
-        const q = g.poly.map(p => ({x: n(p[0]), y: n(-p[1])})), text = q.map(p => p.x + "," + p.y).join(";");
-        let hash = 2166136261; for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
-        key = "CONTOUR_" + q.length + "_" + hash.toString(16);
-        body = "<Contour><Polygon>" + tag("PolyBegin", q[0]) + q.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", q[0]) + "</Polygon></Contour>";
+        const q = g.poly.map(p => ({x: n(p[0]), y: n(-p[1])})).filter((p, i, a) => !i || p.x !== a[i - 1].x || p.y !== a[i - 1].y);
+        if (q.length > 1 && q[0].x === q.at(-1).x && q[0].y === q.at(-1).y) q.pop();
+        if (q.length >= 3) {
+          const text = q.map(p => p.x + "," + p.y).join(";");
+          let hash = 2166136261; for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+          key = "CONTOUR_" + q.length + "_" + hash.toString(16);
+          body = "<Contour><Polygon>" + tag("PolyBegin", q[0]) + q.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", q[0]) + "</Polygon></Contour>";
+        } else if (w && h) { key = "RECT_" + w + "x" + h; body = tag("RectCenter", {width: w, height: h}); }
+        else return null;
+      } else {
+        if (!w || !h) return null;
+        if (g.shape === "obround") { key = "OVAL_" + w + "x" + h; body = tag("Oval", {width: w, height: h}); }
+        else if (g.shape === "ellipse") { key = "ELLIPSE_" + w + "x" + h; body = tag("Ellipse", {width: w, height: h}); }
+        else if (g.shape === "roundrect" && g.r > 1e-9) {
+          const r = posStr(Math.min(g.r, g.w / 2, g.h / 2));
+          if (r) { key = "RECTROUND_" + w + "x" + h + "_" + r; body = tag("RectRound", {width: w, height: h, radius: r, upperRight: "true", upperLeft: "true", lowerRight: "true", lowerLeft: "true"}); }
+          else { key = "RECT_" + w + "x" + h; body = tag("RectCenter", {width: w, height: h}); }
+        } else if (g.shape === "octagon" && g.t > 1e-9) {
+          const t = posStr(Math.min(g.t, g.w / 2, g.h / 2));
+          if (t) { key = "RECTCHAM_" + w + "x" + h + "_" + t; body = tag("RectCham", {width: w, height: h, chamfer: t, upperRight: "true", upperLeft: "true", lowerRight: "true", lowerLeft: "true"}); }
+          else { key = "RECT_" + w + "x" + h; body = tag("RectCenter", {width: w, height: h}); }
+        } else { key = "RECT_" + w + "x" + h; body = tag("RectCenter", {width: w, height: h}); }
       }
-      else { key = "RECT_" + w + "x" + h; body = tag("RectCenter", {width: w, height: h}); }
       if (!prims.has(key)) prims.set(key, body);
       return key;
     }
     function line(width) {
-      const w = n(width > 0 ? width : .1), key = "LINE_" + w;
+      const w = posStr(width > 0 ? width : .1);
+      if (!w) return null;
+      const key = "LINE_" + w;
       if (!lines.has(key)) lines.set(key, tag("LineDesc", {lineEnd: "ROUND", lineWidth: w}));
       return key;
     }
-    const lineRef = width => tag("LineDescRef", {id: line(width)});
+    const lineRef = width => { const id = line(width); return id ? tag("LineDescRef", {id}) : ""; };
     const rotation = a => { const r = norm360(a); return r ? tag("Xform", {rotation: trim(r, 4)}) : ""; };
     const placing = ({item, def, side}) => {
       const r = globalThis.Waffle.pcbMirror.rotation(item, model.defs, def);
-      return side === "Bottom" ? tag("Xform", {rotation: trim(norm360(180 - r), 4), mirror: "true"}) : rotation(r);
+      if (side !== "Bottom") return rotation(r);
+      const br = norm360(180 - r);
+      return tag("Xform", {...(br ? {rotation: trim(br, 4)} : {}), mirror: "true"});
     };
 
     // ---- geometry
@@ -242,17 +293,25 @@ globalThis.WaffleIPC2581 = (() => {
     function polyline(points, width) {
       const q = points.map(xy).filter((p, i, a) => !i || p.x !== a[i - 1].x || p.y !== a[i - 1].y);
       if (!q.length) return "";
-      if (q.length === 1) return "<Pad>" + tag("Location", q[0]) + tag("StandardPrimitiveRef", {id: prim({shape: "circle", w: width, h: width})}) + "</Pad>";
-      if (q.length === 2) return feature(tag("Line", {startX: q[0].x, startY: q[0].y, endX: q[1].x, endY: q[1].y}, lineRef(width)));
-      return feature("<Polyline>" + tag("PolyBegin", q[0]) + q.slice(1).map(p => tag("PolyStepSegment", p)).join("") + lineRef(width) + "</Polyline>");
+      if (q.length === 1) {
+        const id = prim({shape: "circle", w: width, h: width});
+        if (!id) { subGridOmitted++; return ""; }
+        return "<Pad>" + tag("Location", q[0]) + tag("StandardPrimitiveRef", {id}) + "</Pad>";
+      }
+      const lr = lineRef(width);
+      if (!lr) { subGridOmitted++; return ""; }
+      if (q.length === 2) return feature(tag("Line", {startX: q[0].x, startY: q[0].y, endX: q[1].x, endY: q[1].y}, lr));
+      return feature("<Polyline>" + tag("PolyBegin", q[0]) + q.slice(1).map(p => tag("PolyStepSegment", p)).join("") + lr + "</Polyline>");
     }
     function arcFeature(g, width) {
+      const lr = lineRef(width);
+      if (!lr) { subGridOmitted++; return ""; }
       const center = xy(g.c), sweep = A.arcSweep(g);
       const angles = Math.abs(sweep) === 360 ? [g.start, g.start + sweep / 2, g.start + sweep] : [g.start, g.end];
       return angles.slice(1).map((angle, i) => {
         const a = xy(A.arcPoint(g, angles[i])), b = xy(A.arcPoint(g, angle));
         return feature(tag("Arc", {startX:a.x, startY:a.y, endX:b.x, endY:b.y, centerX:center.x, centerY:center.y,
-          clockwise:g.ccw ? "false" : "true"}, lineRef(width)));
+          clockwise:g.ccw ? "false" : "true"}, lr));
       }).join("");
     }
     // A contour planned by WaffleFabOutputs.contourPlan on the output grid. Cutter arcs
@@ -334,27 +393,43 @@ globalThis.WaffleIPC2581 = (() => {
       }
       return null;
     };
+    const RL = globalThis.WaffleResolvedLand, pkgFast = new Map();
     function packageOf(part) {
       // A part's mirror flag reflects its footprint (pcb-appearance.js); the reflected footprint is its own package.
       // A package is the footprint as its library draws it: a bottom part's Xform turns it and then mirrors it.
-      const M = A.pcbMirror, mirror = part.item.mirror === true, key = M.original(part.def, model.defs).id + "/" + (part.fp.name || "") + (mirror ? "/mirror" : "");
-      if (packages.has(key)) return packages.get(key);
-      const fp = M.placed(part.item, M.drawing(part.fp, part.def, model.defs, part.side === "Bottom")).footprint;
-      let name = ident(fp.name || part.def.footprintName || part.def.name || part.def.id) + (mirror ? "_MIRRORED" : "");
-      while (pkgNames.has(name)) name += "_" + (pkgNames.size + 1);
-      pkgNames.add(name);
-      const pins = [], seen = new Set(), pinFor = new Map(), pts = [];
-      for (const p of fp.pads || []) {
+      const M = A.pcbMirror, mirror = part.item.mirror === true, bottom = part.side === "Bottom";
+      const baseId = M.original(part.def, model.defs).id;
+      const canFast = part.fp === part.def.footprint && !(part.fp.pads || []).some(p => p.drill > 0 && p.plated === undefined && !p.number);
+      const fastKey = canFast ? part.def.id + "\0" + (part.fp.name || "") + "\0" + (bottom ? "B" : "T") + (mirror ? "/m" : "") : null;
+      if (fastKey && pkgFast.has(fastKey)) return pkgFast.get(fastKey);
+      const fp = M.placed(part.item, M.drawing(part.fp, part.def, model.defs, bottom)).footprint;
+      const pins = [], seen = new Set(), pinFor = new Map(), pinsByRawId = new Map(), pinByPadIdx = new Map(), pts = [];
+      for (let pi = 0; pi < (fp.pads || []).length; pi++) {
+        const p = fp.pads[pi], srcPad = part.fp.pads?.[pi] || p;
+        if (!FO.isElectricalPad(model, srcPad, part.item)) continue;
         const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0) || p.kind === "via" || p.thermalVia) continue;
+        if (!(w > 0 && h > 0)) continue;
         const rawId = p.number == null ? "" : String(p.number);
-        let num = rawId || "UNNUMBERED";
+        const pinLayer = p.layer && p.layer !== "Multi" ? p.layer : "Top";
+        const resolved = RL?.geometry?.(p, pinLayer, model.stack) || RL?.fromSource?.(p, p);
+        const g = resolved ? {...resolved, angle: 0} : FO.padGeom(FO.padShape(p.shape, w, h) || "rect", w, h, 0, p);
+        const primId = prim(g);
+        if (!primId) { subGridOmitted++; continue; }
+        let num = cleanXml(rawId) || "UNNUMBERED";
         while (seen.has(num)) num += "'";
         seen.add(num);
         if (!pinFor.has(rawId)) pinFor.set(rawId, num);
-        const g = FO.padGeom(FO.padShape(p.shape, w, h) || "rect", w, h, 0);
-        pins.push({number: num, at: [p.x, -p.y], angle: -(p.angle || 0), prim: prim(g), thru: p.drill > 0});
-        pts.push([p.x - w / 2, p.y - h / 2], [p.x + w / 2, p.y + h / 2]);
+        let list = pinsByRawId.get(rawId);
+        if (!list) pinsByRawId.set(rawId, list = []);
+        list.push(num);
+        pinByPadIdx.set(pi, {rawId, num});
+        const padAngle = resolved?.angle ?? p.angle ?? 0, px = resolved?.x ?? p.x, py = resolved?.y ?? p.y;
+        pins.push({number: num, at: [px, -py], angle: -padAngle, prim: primId, thru: p.drill > 0});
+        if (g.shape === "custom" && g.poly?.length > 2) {
+          for (const v of g.poly) { const rv = A.rotate(v, padAngle); pts.push([px + rv[0], py + rv[1]]); }
+        } else {
+          pts.push([px - g.w / 2, py - g.h / 2], [px + g.w / 2, py + g.h / 2]);
+        }
       }
       for (const s of fp.shapes || []) {
         if (s.kind === "circle" && s.r > 0) pts.push([s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]);
@@ -362,11 +437,23 @@ globalThis.WaffleIPC2581 = (() => {
       }
       const b = pts.length ? A.bounds(pts) : [-.5, -.5, .5, .5];
       const local = p => ({x: n(p[0]), y: n(p[1])});
-      const outline = [[b[0], -b[3]], [b[2], -b[3]], [b[2], -b[1]], [b[0], -b[1]]].map(local);
-      const pkg = {name, pins, pinFor, thru: pins.some(p => p.thru), pinOne: pins[0]?.number, height: partHeight(null, part.def),
-        outline: "<Polygon>" + tag("PolyBegin", outline[0]) + outline.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", outline[0]) + "</Polygon>",
-        local};
-      packages.set(key, pkg);
+      let [x0, y0, x1, y1] = b;
+      const padHalf = inch ? 0.0254 : 0.01;
+      if (n(x0) === n(x1)) { const cx = (x0 + x1) / 2; x0 = cx - padHalf; x1 = cx + padHalf; }
+      if (n(-y1) === n(-y0)) { const cy = (y0 + y1) / 2; y0 = cy - padHalf; y1 = cy + padHalf; }
+      const outline = [[x0, -y1], [x1, -y1], [x1, -y0], [x0, -y0]].map(local);
+      const outlineXML = "<Polygon>" + tag("PolyBegin", outline[0]) + outline.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", outline[0]) + "</Polygon>";
+      const sig = baseId + "\0" + (part.fp.name || "") + (mirror ? "/mirror" : "") + "\0" + outlineXML + "\0" +
+        pins.map(q => q.number + "@" + n(q.at[0]) + "," + n(q.at[1]) + "," + trim(norm360(q.angle), 4) + "," + q.prim + "," + (q.thru ? 1 : 0)).join("|");
+      let pkg = packages.get(sig);
+      if (!pkg) {
+        let name = ident(fp.name || part.def.footprintName || part.def.name || part.def.id) + (mirror ? "_MIRRORED" : "");
+        while (pkgNames.has(name)) name += "_" + (pkgNames.size + 1);
+        pkgNames.add(name);
+        pkg = {name, pins, pinFor, pinsByRawId, pinByPadIdx, thru: pins.some(p => p.thru), pinOne: pins[0]?.number, height: partHeight(null, part.def), outline: outlineXML, local};
+        packages.set(sig, pkg);
+      }
+      if (fastKey) pkgFast.set(fastKey, pkg);
       return pkg;
     }
     const readParams = globalThis.WaffleVariants?.appliedParameters(model.project, model.defs) || A.partParameters?.parameters;
@@ -375,15 +462,15 @@ globalThis.WaffleIPC2581 = (() => {
     const comps = [], bomOemByKey = new Map(), usedOems = new Set();
     for (const part of model.parts) {
       const pkg = packageOf(part);
-      let ref = String(part.item.ref || "").trim() || "UNNAMED";
+      let ref = cleanXml(part.item.ref || "").trim() || "UNNAMED";
       if (refNames.has(ref)) { let i = 2; while (refNames.has(ref + "_" + i)) i++; warnings.push("Duplicate designator " + ref + " was renamed " + ref + "_" + i + " in IPC-2581."); ref += "_" + i; }
       refNames.set(ref, part);
-      const value = String(part.item.value ?? part.def.parameters?.Value ?? "").trim();
+      const value = cleanXml(part.item.value ?? part.def.parameters?.Value ?? "").trim();
       const params = readParams ? readParams(part.item, part.def) : null;
       const fields = params && fieldOf ? fieldOf(params) : {};
-      const mpn = String(fields.mpn || "").trim();
-      const manufacturer = String(fields.manufacturer || "").trim();
-      const description = String(readDesc?.(part.item, params) || params?.DESCRIPTION || part.def.description || "").trim();
+      const mpn = cleanXml(fields.mpn || "").trim();
+      const manufacturer = cleanXml(fields.manufacturer || "").trim();
+      const description = cleanXml(readDesc?.(part.item, params) || params?.DESCRIPTION || part.def.description || "").trim();
       const height = partHeight(part.item, part.def, params);
       const bomKey = JSON.stringify(revC ? [pkg.name, value, mpn, manufacturer] : [pkg.name, value, mpn]);
       let oem = bomOemByKey.get(bomKey);
@@ -399,25 +486,88 @@ globalThis.WaffleIPC2581 = (() => {
     }
     stats.components = comps.length; stats.packages = packages.size;
 
-    // ---- nets
-    // Pads name their part as the design does, before a duplicate was renamed above.
-    const logical = new Map(), compOf = new Map([...comps].reverse().map(c => [c.part.item.ref, c]));
+    // ---- nets (clean XML 1.0 control chars before dedup; preserve clean native names)
+    const rawNetSet = new Set();
+    const collectRawNet = v => { if (v != null && v !== "") rawNetSet.add(String(v)); };
     for (const c of comps) {
-      const it = c.part.item, seen = new Set();
+      const it = c.part.item;
       for (const p of c.part.fp.pads || []) {
-        if (p.kind === "via" || p.thermalVia) continue;
+        if (!FO.isElectricalPad(model, p, it)) continue;
         const rawId = p.number == null ? "" : String(p.number);
-        if (seen.has(rawId)) continue;
-        seen.add(rawId);
-        const net = it.pinNets?.[rawId] ?? p.net;
-        if (!net) continue;
-        const pin = c.pkg.pinFor.get(rawId);
-        if (!pin) continue;
-        if (!logical.has(net)) logical.set(net, []);
-        logical.get(net).push({componentRef: c.ref, pin});
+        collectRawNet(it.pinNets?.[rawId] ?? p.net);
       }
     }
-    stats.nets = logical.size;
+    for (const L of layerDefs) for (const f of model.layers.get(L.key) || []) collectRawNet(f.net);
+    for (const g of groups) for (const h of g.hits) collectRawNet(h.net);
+    const netMap = new Map(), usedCleanNets = new Set();
+    for (const raw of rawNetSet) {
+      const cleaned = cleanXml(raw);
+      if (cleaned && cleaned === raw) { netMap.set(raw, cleaned); usedCleanNets.add(cleaned); }
+    }
+    for (const raw of [...rawNetSet].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+      if (netMap.has(raw)) continue;
+      const cleaned = cleanXml(raw);
+      if (!cleaned) { netMap.set(raw, ""); continue; }
+      let name = cleaned, k = 2;
+      while (usedCleanNets.has(name)) name = cleaned + "_" + k++;
+      usedCleanNets.add(name);
+      netMap.set(raw, name);
+      if (name !== cleaned) warnings.push("Net name containing XML control characters collided with " + cleaned + " and was renamed " + name + " in IPC-2581.");
+    }
+    const netNameOf = raw => raw == null || raw === "" ? "" : (netMap.has(String(raw)) ? netMap.get(String(raw)) : cleanXml(raw));
+
+    const logical = new Map();
+    const ensureLogicalNet = net => { if (net && !logical.has(net)) logical.set(net, []); };
+    // Map each component pad by deterministic (instance, partId, padIndex) and fallback (rawRef, trimmedRawPin, worldPos, layer).
+    const posTag = p => Math.round(p[0] * 1e4) + "," + Math.round(p[1] * 1e4);
+    const padIdentityKey = (inst, partId, padIndex) => partId != null && padIndex != null ? (inst == null ? "" : String(inst) + "\0") + String(partId) + "\0" + String(padIndex) : null;
+    const padByIdentity = new Map(), padByLayer = new Map(), padByPos = new Map();
+    const pushMap = (map, key, val) => { let list = map.get(key); if (!list) map.set(key, list = []); list.push(val); };
+    for (const c of comps) {
+      const it = c.part.item, rawRef = it.ref ?? "", occ = new Map(), pinSeen = new Set();
+      for (let pi = 0; pi < (c.part.fp.pads || []).length; pi++) {
+        const p = c.part.fp.pads[pi];
+        if (!FO.isElectricalPad(model, p, it)) continue;
+        const w = p.w || p.diameter, h = p.h || p.diameter;
+        if (!(w > 0 && h > 0)) continue;
+        const rawId = p.number == null ? "" : String(p.number);
+        const byIdx = c.pkg.pinByPadIdx.get(pi);
+        const idx = occ.get(rawId) || 0;
+        occ.set(rawId, idx + 1);
+        const pin = byIdx && byIdx.rawId === rawId ? byIdx.num : (c.pkg.pinsByRawId.get(rawId)?.[idx] ?? c.pkg.pinFor.get(rawId));
+        if (!pin) continue;
+        const net = netNameOf(it.pinNets?.[rawId] ?? p.net);
+        if (net && !pinSeen.has(net + "\0" + pin)) {
+          pinSeen.add(net + "\0" + pin);
+          ensureLogicalNet(net);
+          logical.get(net).push({componentRef: c.ref, pin});
+        }
+        const trimmedPin = rawId.trim(), entry = {comp: c, pin, net};
+        const idKey = padIdentityKey(c.part.instance, it.id, pi);
+        if (idKey) padByIdentity.set(idKey, entry);
+        const layer = globalThis.WaffleLayers?.padLayer?.(it, p) || "Top";
+        const padLayers = layer === "Multi" ? model.stack : [layer];
+        const baseAt = A.world([p.x, p.y], it);
+        pushMap(padByPos, rawRef + "\0" + trimmedPin + "\0" + posTag(baseAt), entry);
+        for (const l of padLayers) {
+          const land = RL?.film?.(p, l, model.stack) || RL?.geometry?.(p, l, model.stack);
+          const at = land && RL?.place ? RL.place(land, it).at : baseAt;
+          const pt = posTag(at);
+          pushMap(padByLayer, rawRef + "\0" + trimmedPin + "\0" + l + "\0" + pt, entry);
+          if (pt !== posTag(baseAt)) pushMap(padByPos, rawRef + "\0" + trimmedPin + "\0" + pt, entry);
+        }
+      }
+    }
+    const resolvePadPin = (f, layerKey, net) => {
+      if (f.use !== "pad" || f.thermalVia) return null;
+      const idKey = padIdentityKey(f.instance, f.partId, f.padIndex);
+      if (idKey && padByIdentity.has(idKey)) return padByIdentity.get(idKey);
+      const rawRef = f.ref ?? "", rawPin = f.pin == null ? "" : String(f.pin), pt = posTag(f.at);
+      const list = padByLayer.get(rawRef + "\0" + rawPin + "\0" + layerKey + "\0" + pt) || padByPos.get(rawRef + "\0" + rawPin + "\0" + pt);
+      if (!list?.length) return null;
+      if (list.length === 1) return list[0];
+      return list.find(e => e.net === net) || list[0];
+    };
 
     // ---- impedance specs (opt-in)
     const specs = [], impedance = new Map();
@@ -440,8 +590,10 @@ globalThis.WaffleIPC2581 = (() => {
 
     const stiffeners = new Map();
     const stiffenerSpec = s => {
-      const base = "STIFFENER_" + ident(s.name).toUpperCase(), body = tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_NAME=" + s.name})) +
-        (s.material ? tag("General", {type: "MATERIAL"}, tag("Property", {text: s.material})) : "") + tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_THICKNESS_MM=" + trim(s.thickness, 4)}));
+      const sName = cleanXml(s.name || "").trim() || "Stiffener";
+      const sMat = cleanXml(s.material || "").trim();
+      const base = "STIFFENER_" + ident(sName).toUpperCase(), body = tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_NAME=" + sName})) +
+        (sMat ? tag("General", {type: "MATERIAL"}, tag("Property", {text: sMat})) : "") + tag("General", {type: "OTHER"}, tag("Property", {text: "STIFFENER_THICKNESS_MM=" + trim(s.thickness, 4)}));
       let name = base;
       for (let i = 2; stiffeners.has(name) && stiffeners.get(name) !== body; i++) name = base + "_" + i;
       stiffeners.set(name, body);
@@ -480,14 +632,16 @@ globalThis.WaffleIPC2581 = (() => {
       for (const f of list) {
         index++;
         const before = options.plottedFeature ? stats.pads + stats.contours + stats.lines : 0;
-        const clear = f.polarity === "clear", net = cu && !clear ? f.net || "" : "";
-        const artwork = () => set("art|" + net, clear ? {polarity: "NEGATIVE"} : {net: net || undefined});
+        const clear = f.polarity === "clear", net = cu && !clear ? netNameOf(f.net) : "";
+        const artwork = () => { ensureLogicalNet(net); return set("art|" + net, clear ? {polarity: "NEGATIVE"} : {net: net || undefined}); };
         if (f.t === "flash") {
           const g = FO.plotPad(f, o);
-          if (!g) { options.plottedFeature?.(f, false, L.key); continue; }
-          const at = xy(f.at), id = prim({...g, angle: 0}), use = cu ? useOf(f) : null;
-          const pin = cu && f.use === "pad" && !f.thermalVia && f.ref != null ? compOf.get(f.ref)?.pkg.pinFor.get(f.pin == null ? "" : String(f.pin)) : null;
-          const pinRef = pin ? tag("PinRef", {componentRef: compOf.get(f.ref).ref, pin}) : "";
+          const id = g ? prim({...g, angle: 0}) : null;
+          if (!id) { if (g) subGridOmitted++; options.plottedFeature?.(f, false, L.key); continue; }
+          ensureLogicalNet(net);
+          const at = xy(f.at), use = cu ? useOf(f) : null;
+          const resolvedPin = cu ? resolvePadPin(f, L.key, net) : null;
+          const pinRef = resolvedPin ? tag("PinRef", {componentRef: resolvedPin.comp.ref, pin: resolvedPin.pin}) : "";
           set("pad|" + net + "|" + use, clear ? {polarity: "NEGATIVE"} : {net: net || undefined, padUsage: use || undefined}).pads.push("<Pad>" + rotation(-g.angle) + tag("Location", at) + tag("StandardPrimitiveRef", {id}) + pinRef + "</Pad>");
           stats.pads++;
           const faces = cu && net && options.phyNets !== false ? facesOf(L.key, f) : [];
@@ -498,7 +652,9 @@ globalThis.WaffleIPC2581 = (() => {
               tag("StandardPrimitiveRef", {id})));
           }
         } else if (f.t === "clear") {
-          set("clear", {polarity: "NEGATIVE"}).pads.push("<Pad>" + tag("Location", xy(f.at)) + tag("StandardPrimitiveRef", {id: prim({shape: "circle", w: f.d, h: f.d})}) + "</Pad>");
+          const id = prim({shape: "circle", w: f.d, h: f.d});
+          if (id) set("clear", {polarity: "NEGATIVE"}).pads.push("<Pad>" + tag("Location", xy(f.at)) + tag("StandardPrimitiveRef", {id}) + "</Pad>");
+          else subGridOmitted++;
         } else if (f.t === "pour") {
           // True-arc rings as curves, as the Gerber and ODB++ writers do; the rest as polygons.
           const rings = globalThis.WafflePCBPours.contourSegments(f, f.rings).map((ring, i) => {
@@ -506,7 +662,7 @@ globalThis.WaffleIPC2581 = (() => {
             return ring.some(g => g.kind === "arc") ? shapeLoop(ring, el) : poly(ring.map(g => g.a), el);
           });
           const c = rings[0] ? "<Contour>" + rings.join("") + "</Contour>" : "";
-          if (c) { set("pour|" + net, {net: net || undefined, geometry: "POUR"}).features.push(feature(c)); stats.contours++; }
+          if (c) { ensureLogicalNet(net); set("pour|" + net, {net: net || undefined, geometry: "POUR"}).features.push(feature(c)); stats.contours++; }
         } else if (f.t === "region") {
           const p = f.contour ? shapeLoop(f.contour, "Polygon") : "";
           const c = f.contour ? (p ? "<Contour>" + p + (f.holeContours ? f.holeContours.map(h => shapeLoop(h, "Cutout")) : (f.holes || []).map(h => poly(h, "Cutout"))).join("") + "</Contour>" : "") : contour(f.points, f.holes);
@@ -520,10 +676,10 @@ globalThis.WaffleIPC2581 = (() => {
           if (!body) { options.plottedFeature?.(f, false, L.key); continue; }
           const s = artwork();
           if (body.startsWith("<Pad>")) { s.pads.push(body); stats.pads++; } else { s.features.push(body); stats.lines++; }
-          if (cu && net) { const z = zOf(net, L.key); if (z) s.specs.add(impedanceSpec(z, f.width)); }
+          if (cu && net) { const z = zOf(f.net || net, L.key); if (z) s.specs.add(impedanceSpec(z, f.width)); }
         } else if (f.t === "circle") {
-          artwork().features.push(arcFeature({c:f.c, r:f.r, start:0, end:360, ccw:true}, f.width));
-          stats.lines++;
+          const body = arcFeature({c:f.c, r:f.r, start:0, end:360, ccw:true}, f.width);
+          if (body) { artwork().features.push(body); stats.lines++; }
         }
         options.plottedFeature?.(f, f.t === "clear" || stats.pads + stats.contours + stats.lines > before, L.key);
       }
@@ -539,17 +695,24 @@ globalThis.WaffleIPC2581 = (() => {
     for (const g of groups) {
       const byNet = new Map();
       for (const h of g.hits) {
-        const net = h.net || "", status = g.backdrill || !g.plated ? "NONPLATED" : h.via || h.thermalVia ? "VIA" : "PLATED";
+        const diam = posStr(h.d);
+        if (!diam) {
+          subGridOmitted++;
+          options.plottedFeature?.(h, false, drillLayer.get(g));
+          continue;
+        }
+        const net = netNameOf(h.net), status = g.backdrill || !g.plated ? "NONPLATED" : h.via || h.thermalVia ? "VIA" : "PLATED";
+        ensureLogicalNet(net);
         const stub = revC && g.backdrill && Number.isFinite(h.stub) ? n(h.stub) : "";
         const key = net + "|" + status + (stub ? "|" + stub : "");
         if (!byNet.has(key)) byNet.set(key, {net, stub, holes: []});
         const name = "H" + ++hole, finish = {platingStatus: status, plusTol: "0", minusTol: "0"};
         byNet.get(key).holes.push(h.endpoints ? tag("SlotCavity", {name, ...finish}, slotOutline(h.endpoints, h.d))
-          : tag("Hole", {name, diameter: n(h.d), ...finish, ...xy(h.at)}));
+          : tag("Hole", {name, diameter: diam, ...finish, ...xy(h.at)}));
         stats.holes++;
         options.plottedFeature?.(h, true, drillLayer.get(g));
       }
-      const body = [...byNet.values()].map(s => {
+      const body = [...byNet.values()].filter(s => s.holes.length).map(s => {
         let specTag = "";
         if (s.stub) {
           const id = "SPEC_BACKDRILL_" + ident(drillLayer.get(g)) + "_" + ident(s.stub);
@@ -562,6 +725,8 @@ globalThis.WaffleIPC2581 = (() => {
       }).join("");
       if (body) featureXML.push(tag("LayerFeature", {layerRef: drillLayer.get(g)}, body));
     }
+    stats.nets = logical.size;
+    if (subGridOmitted) warnings.push(subGridOmitted + " feature" + (subGridOmitted === 1 ? " was" : "s were") + " omitted from IPC-2581 because a dimension rounded to zero in " + o.units + ".");
 
     // ---- rigid-flex zones and bend areas (Rev C)
     const zoneXML = [], bendXML = [];
@@ -570,7 +735,7 @@ globalThis.WaffleIPC2581 = (() => {
       const hasPrimary = stackRows.length > 0;
       const usedZoneNames = new Set(), usedBendNames = new Set();
       const uniqueLabel = (set, raw, fallback) => {
-        const base = String(raw || "").trim() || fallback;
+        const base = cleanXml(raw || "").trim() || fallback;
         let name = base, idx = 2;
         while (set.has(name)) name = base + "_" + idx++;
         set.add(name);
@@ -606,9 +771,11 @@ globalThis.WaffleIPC2581 = (() => {
         const parts = [];
         if (Number.isFinite(l.dk)) parts.push(tag("Dielectric", {type: "DIELECTRIC_CONSTANT"}, tag("Property", {value: trim(l.dk, 4)})));
         if (Number.isFinite(l.df)) parts.push(tag("Dielectric", {type: "LOSS_TANGENT"}, tag("Property", {value: trim(l.df, 5)})));
-        if (l.glassStyle) parts.push(tag("Dielectric", {type: "GLASS_STYLE"}, tag("Property", {text: l.glassStyle})));
+        const glassStyle = cleanXml(l.glassStyle || "").trim();
+        if (glassStyle) parts.push(tag("Dielectric", {type: "GLASS_STYLE"}, tag("Property", {text: glassStyle})));
         if (Number.isFinite(l.resinPct)) parts.push(tag("Dielectric", {type: "RESIN_CONTENT"}, tag("Property", {value: trim(l.resinPct, 2)})));
-        if (l.material) parts.push(tag("General", {type: "MATERIAL"}, tag("Property", {text: l.material})));
+        const material = cleanXml(l.material || "").trim();
+        if (material) parts.push(tag("General", {type: "MATERIAL"}, tag("Property", {text: material})));
         if (l.roughness) {
           const model = String(l.roughness.model || "hammerstad").toUpperCase();
           if (Number.isFinite(l.roughness.rq)) parts.push(tag("General", {type: "OTHER"}, tag("Property", {text: "COPPER_ROUGHNESS_" + model + "_RQ_UM=" + trim(l.roughness.rq, 3)})));
@@ -655,7 +822,7 @@ globalThis.WaffleIPC2581 = (() => {
     out.push("<LogisticHeader>" + tag("Role", {id: "Owner", roleFunction: "SENDER"}) + tag("Enterprise", {id: "Waffle", code: "NONE"}) +
       tag("Person", {name: "Waffle", enterpriseRef: "Waffle", roleRef: "Owner"}) + "</LogisticHeader>");
     out.push(tag("HistoryRecord", {number: "1", origination: when, software: "Waffle " + FO.VERSION, lastChange: when},
-      tag("FileRevision", {fileRevisionId: "1", comment: options.comment || "Generated by Waffle", label: options.revision || undefined},
+      tag("FileRevision", {fileRevisionId: "1", comment: cleanXml(options.comment || "").trim() || "Generated by Waffle", label: cleanXml(options.revision || "").trim() || undefined},
         tag("SoftwarePackage", {name: "Waffle", revision: FO.VERSION, vendor: "Waffle"}, tag("Certification", {certificationStatus: "SELFTEST"})))));
     if (comps.length) {
       const items = new Map();
@@ -670,8 +837,8 @@ globalThis.WaffleIPC2581 = (() => {
         }
         return list.join("");
       };
-      out.push("<Bom name=\"" + esc(bomName) + "\">" + tag("BomHeader", {assembly: stepName, revision: options.revision || "1"}, tag("StepRef", {name: stepName})) +
-        [...items].map(([oem, list]) => tag("BomItem", {OEMDesignNumberRef: oem, quantity: String(list.length), pinCount: String(list[0].pkg.pins.length), category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"},
+      out.push("<Bom name=\"" + esc(bomName) + "\">" + tag("BomHeader", {assembly: stepName, revision: cleanXml(options.revision || "").trim() || "1"}, tag("StepRef", {name: stepName})) +
+        [...items].map(([oem, list]) => tag("BomItem", {OEMDesignNumberRef: oem, quantity: String(list.filter(c => !c.dnp).length), pinCount: String(list[0].pkg.pins.length), category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"},
           list.map(c => tag("RefDes", {name: c.ref, packageRef: c.pkg.name, populate: c.dnp ? "false" : "true", layerRef: partLayer(c.part.side === "Bottom" ? "Bottom" : "Top")})).join("") +
           tag("Characteristics", {category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"}, bomTextuals(list[0])))).join("") + "</Bom>");
     }
@@ -933,9 +1100,10 @@ globalThis.WaffleIPC2581 = (() => {
         case "StackupLayer": refs.push(["layer", A.layerOrGroupRef, node]); counts.stackupLayers++; break;
         case "LogicalNet": unique(ids.net, A.name, "logical net"); counts.logicalNets++; break;
         case "PinRef": refs.push(["pin", A.componentRef + "\u0001" + A.pin, node]); break;
-        case "PhyNet": counts.phyNets++; break;
+        case "PhyNet": counts.phyNets++; refs.push(["net", A.name, node]); break;
         case "PhyNetPoint": refs.push(["layer", A.layerRef, node]); break;
         case "LayerFeature": refs.push(["layer", A.layerRef, node]); node.tally = counts.byLayer[A.layerRef] = counts.byLayer[A.layerRef] || {pads: 0, lines: 0, contours: 0, arcs: 0, holes: 0, negative: 0}; break;
+        case "Set": if (A.net != null) refs.push(["net", A.net, node]); break;
         case "Hole": case "SlotCavity": unique(ids.hole, A.name, "hole"); counts.holes++; break;
         case "Polygon": case "Cutout": {
           const pts = node.children;

@@ -192,4 +192,14 @@ assert.throws(() => N.importInto(p, kp, {board: "nope"}), /No board/);
   assert.match(reExport, /\(pin \(num "2"\) \(name "OUT"\) \(type "power_out"\)\)/, "power_out survives .net import -> export round trip");
 }
 
+// P0-14: Netlist extract never silently swallows hierarchy compilation errors into a flat fallback.
+{
+  const p = WaffleParts.example();
+  const orig = WaffleHierarchy.compile;
+  WaffleHierarchy.compile = () => { throw Error("simulated netlist hierarchy failure"); };
+  try {
+    assert.throws(() => WaffleNetlist.extract(p, {source: "schematic"}), /simulated netlist hierarchy failure/, "Netlist extract propagates hierarchy errors");
+  } finally { WaffleHierarchy.compile = orig; }
+}
+
 console.log("SHIM-OK netlist");
