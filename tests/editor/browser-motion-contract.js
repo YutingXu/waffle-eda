@@ -48,6 +48,21 @@ async function inputPolicy(page) {
   await page.mouse.click(8,8);
 }
 
+// The pane beside the first one fades in when the editor splits, and not again when the pointer follows a key.
+async function entrancesPlayOnce(page) {
+  const effects = () => page.evaluate(() => document.querySelector(".split-pane ~ .split-pane").getAnimations().length);
+  await page.evaluate(() => WaffleNavHost.act("split-counterpart"));
+  await page.waitForFunction(() => document.querySelector(".split-pane ~ .split-pane")?.getAnimations().length === 0);
+  await page.keyboard.press("Shift");
+  assert.deepEqual([await page.evaluate(() => document.documentElement.dataset.motionInput),await effects()],["keyboard",0]);
+  await page.mouse.move(700,500);
+  await page.mouse.down();
+  assert.deepEqual([await page.evaluate(() => document.documentElement.dataset.motionInput ?? "pointer"),await effects()],["pointer",0],
+    "a press after a key does not play the entrance of the second pane again");
+  await page.mouse.up();
+  await page.evaluate(() => WaffleNavHost.act("split-close"));
+}
+
 async function cameraPolicy(page) {
   await page.evaluate(() => {
     const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
@@ -400,10 +415,11 @@ module.exports = async function motionContract(browser) {
   const rulesPage = await editor(browser);
   rulesPage.on("pageerror",error=>errors.push(error.stack || error.message));
   try {
+    await entrancesPlayOnce(rulesPage);
     await ruleCloseKeepsMenu(rulesPage);
     assert.deepEqual(errors,[]);
   } finally {await rulesPage.close();}
-  console.log("PASS canvas retargeting, direct pinch and trackpad, zero post-settle frames, theme reversal, instant tools, Save status and Edit Undo after closing Rules");
+  console.log("PASS canvas retargeting, direct pinch and trackpad, zero post-settle frames, theme reversal, instant tools, Save status, entrances that play once and Edit Undo after closing Rules");
 };
 
 if (require.main === module) {

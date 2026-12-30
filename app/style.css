@@ -573,11 +573,17 @@ body > .statusbar {order:2}
 /* Off, Efficiency and keyboard actions apply their final presentation immediately. */
 :root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) {
   --motion-instant:0ms;--motion-fast:0ms;--motion-base:0ms;--motion-slow:0ms;--motion-ambient:0ms;--motion-toggle:0ms;--motion-move:0}
-:root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) *,
-:root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) *::before,
-:root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) *::after,
-:root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) ::backdrop {
+:root:is([data-motion=off],[data-efficient]) *,
+:root:is([data-motion=off],[data-efficient]) *::before,
+:root:is([data-motion=off],[data-efficient]) *::after,
+:root:is([data-motion=off],[data-efficient]) ::backdrop {
   animation:none!important;transition:none!important}
+/* A key ends what plays, but keeps it as played: with none, the next press would play every entrance on the screen again. */
+:root[data-motion-input=keyboard] *,
+:root[data-motion-input=keyboard] *::before,
+:root[data-motion-input=keyboard] *::after,
+:root[data-motion-input=keyboard] ::backdrop {
+  animation-duration:0s!important;animation-delay:0s!important;transition:none!important}
 .about-wordmark {width:min(240px,100%);aspect-ratio:1650.14/390;background:url("brand/waffle-lockup-eda-on-dark.svg") left center / contain no-repeat}
 :root:is([data-theme=light],[data-theme=classic]) .about-wordmark {background-image:url("brand/waffle-lockup-eda-on-light.svg")}
 .about-dialog .about-version {color:var(--ink)}
