@@ -1821,6 +1821,7 @@ void main(){
     }
 
     // ---- camera
+    const bound = () => anim?.to ?? cam; // where the view goes, else where it is: one asked for on the way keeps no passing angle
     function goTo(next, instant) {
       if (instant || reducedMotion() || !globalThis.requestAnimationFrame) { anim = null; cam = next; invalidate(); return; }
       anim = {from: cam, to: next, start: now(), ms: 260}; invalidate();
@@ -1828,10 +1829,10 @@ void main(){
     // To a place of the board ([x0, y0, x1, y1]) with what stands round it, from the side it is on.
     function goToPlace([x0, y0, x1, y1], side) {
       if (!scene || !cam) return;
-      const room = Math.max(6, x1 - x0, y1 - y0) * .6, low = cam.pitch < 0, turn = low === (side === "Bottom") ? cam : {yaw: -cam.yaw, pitch: -cam.pitch};
+      const at = bound(), room = Math.max(6, x1 - x0, y1 - y0) * .6, low = at.pitch < 0, turn = low === (side === "Bottom") ? at : {yaw: -at.yaw, pitch: -at.pitch};
       goTo(cameraFor([x0 - room, -y1 - room, 0, x1 + room, -y0 + room, scene.thickness || 0], aspect(), turn, cam.fov));
     }
-    function fit(angles) { if (scene) goTo(cameraFor(visibleBox(), aspect(), angles || cam, cam.fov)); }
+    function fit(angles) { if (scene) goTo(cameraFor(visibleBox(), aspect(), angles || bound(), cam.fov)); }
     function visibleBox() {
       const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       for (const bt of scene.batches) for (const x of bt.instances) if (visibleInst(x)) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], x.box[k]); b[k + 3] = Math.max(b[k + 3], x.box[k + 3]); }
@@ -2170,7 +2171,7 @@ void main(){
       e.stopPropagation();
       if (!scene || e.pointerType === "touch" || touches.size || now() - lastTouch < 700) return;
       const h = pickAt(...pos(e), true); if (!h.point) return;
-      goTo({...cam, target: h.point, dist: h.inst?.kind === "component" ? Math.max(scene.sphere.r * 0.08, len(sub(h.inst.box.slice(3), h.inst.box.slice(0, 3))) * 2.5) : cam.dist});
+      goTo({...bound(), target: h.point, dist: h.inst?.kind === "component" ? Math.max(scene.sphere.r * 0.08, len(sub(h.inst.box.slice(3), h.inst.box.slice(0, 3))) * 2.5) : bound().dist});
     });
     canvas.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation(); });
     canvas.addEventListener("wheel", e => {
@@ -2294,7 +2295,7 @@ void main(){
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
         case "view3d-bottom": goTo(cameraFor(visibleBox(), aspect(), BOTTOM, cam.fov)); return true;
-        case "view3d-flip": case "flip-board": goTo(flipped(cam)); return true;
+        case "view3d-flip": case "flip-board": goTo(flipped(bound())); return true;
         case "view3d-home": goTo(cameraFor(visibleBox(), aspect(), HOME, cam.fov)); return true;
         case "fit": case "fit-objects": case "fit-document": fit(); return true;
         case "zoom-in": case "zoom-out": case "zoom-at": {

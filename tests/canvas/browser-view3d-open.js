@@ -638,6 +638,16 @@ async function checkNavigation(page) {
     "a trusted orbit from Top changes the angle and keeps framing distance");
   await buttons.top.click();
   assert.deepEqual(await camera(), near, "Top returns to the same fitted camera");
+  // A turn that is asked for during another one starts from where that one goes, not from the angle it passes.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await buttons.flip.evaluate(async button => {
+    const pitch = () => [...Waffle3D.viewers.values()][0].camera().pitch, start = pitch();
+    button.click(); while (pitch() === start) await new Promise(requestAnimationFrame);
+    button.click();
+  });
+  await page.waitForFunction(yaw => [...Waffle3D.viewers.values()][0].camera().yaw === yaw, near.yaw + 360);
+  assert.deepEqual(await camera(), {...near, yaw:near.yaw + 360}, "two turns are none");
+  await page.emulateMedia({reducedMotion:"reduce"});
   const hidden = await page.evaluate(async () => {
     const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     let count = 0;
