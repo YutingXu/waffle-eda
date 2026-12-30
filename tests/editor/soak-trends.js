@@ -43,7 +43,9 @@ function assess(samples, seconds, model, stepLimit) {
     failures.push("undo store exceeded its configured retention bounds");
   }
   check("workers", 0);
-  check("frameP95", Math.max(2, .2 * median(early.map(s => s.frameP95))));
+  // A frame lasts whole screen refreshes, so its 95th percentile jumps between one and two on a machine near the
+  // edge, and says nothing below it. The work inside a frame shows both; the mean also has what other processes draw.
+  for (const key of ["workMean", "workP95", "frameMean"]) check(key, Math.max(2, .2 * median(early.map(s => s[key]))));
   const frameP95 = percentile(tail.flatMap(s => s.frames), .95);
   if (frameP95 > 34) failures.push("sustained " + model + " pan p95 exceeds 34 ms");
   const excess = Math.max(0, ...samples.map(s => s.undoBytes - s.undoBudget));

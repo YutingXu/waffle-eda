@@ -19,6 +19,7 @@ const {projectFromRecords} = require("../support/native-cad.cjs");
 const models = ["board", "schematic"];
 const frameCount = 24;
 const mib = 1048576;
+const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 async function openModel(browser, model, dir, pressure) {
   const state = await openSoakPage(browser, pressure), {page} = state;
@@ -253,11 +254,15 @@ async function save(s, marker) {
 async function sample(s, start) {
   const {page, cdp} = s;
   // Render the same view and alternating pan at every checkpoint, with a real refresh between moves.
-  const frames = await page.evaluate(async ({model, frameCount}) => {
+  const {frames, work} = await page.evaluate(async ({model, frameCount}) => {
     const h = WaffleNavHost;
     if (model === "schematic") h.selectDocument("sheet-s1");
     if (document.visibilityState !== "visible") throw Error("Cannot sample a hidden canvas");
     const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+    // A frame's own work ends when a message sent in it arrives, after the page has drawn. The time between
+    // two frames only comes in whole screen refreshes, which hides a slowdown or doubles it.
+    const work = [], channel = new MessageChannel();
+    channel.port1.onmessage = event => work.push(performance.now() - event.data);
     await next();
     let last = await next();
     const result = [];
@@ -266,9 +271,12 @@ async function sample(s, start) {
       h.redraw();
       const now = await next();
       result.push(Math.round((now - last) * 100) / 100);
+      channel.port2.postMessage(now);
       last = now;
     }
-    return result;
+    while (work.length < frameCount) await next();
+    channel.port1.close();
+    return {frames: result, work};
   }, {model: s.model, frameCount});
   const heapBytes = await collectHeap(cdp);
   const dom = await cdp.send("Memory.getDOMCounters");
@@ -291,7 +299,8 @@ async function sample(s, start) {
   }, s.model);
   const row = {t: (performance.now() - start) / 1000, heapMiB: heapBytes / mib,
     domNodes: dom.nodes, detachedNodes: detached, documents: dom.documents, listeners: dom.jsEventListeners,
-    workers: page.workers().length, ...u, frames, frameP95: percentile(frames, .95)};
+    workers: page.workers().length, ...u, frames, frameP95: percentile(frames, .95),
+    frameMean: mean(frames), workMean: mean(work), workP95: percentile(work, .95)};
   if (s.model === "schematic") row.settledSheets = s.visited.size;
   s.samples.push(row);
   s.counts.frames += frames.length;
@@ -308,7 +317,8 @@ async function exercise(s, round, start, ci) {
   if (phase === (s.model === "board" ? 3 : 4)) await compare(s);
   const row = await sample(s, start);
   console.log(s.model, "round", round + 1, "elapsed", row.t.toFixed(1), "heap MiB", row.heapMiB.toFixed(1),
-    "DOM", row.domNodes, "detached", row.detachedNodes, "undo bytes", row.undoBytes, "workers", row.workers, "frame p95 ms", row.frameP95);
+    "DOM", row.domNodes, "detached", row.detachedNodes, "undo bytes", row.undoBytes, "workers", row.workers, "frame p95 ms", row.frameP95,
+    "mean", row.frameMean.toFixed(1), "work", row.workMean.toFixed(1), "work p95", row.workP95.toFixed(1));
 }
 
 async function main() {
