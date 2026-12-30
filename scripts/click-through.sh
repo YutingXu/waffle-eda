@@ -374,10 +374,11 @@ async function runCold(){
 }
 %s
 </script>'''
-for page, actions in (("cold", [a for a in acts if a not in real]), ("cold-real", [a for a in acts if a in real])):
+virtual=[a for a in acts if a not in real]
+for page, actions in (("cold", virtual[::2]), ("cold-2", virtual[1::2]), ("cold-real", [a for a in acts if a in real])):
     path=Path(tmp, page+".html")
     if actions or page == "cold":
-        path.write_text(driver % (json.dumps(actions), json.dumps(kind), "runCold();" if page == "cold" else ""))
+        path.write_text(driver % (json.dumps(actions), json.dumps(kind), "" if page == "cold-real" else "runCold();"))
     else:
         path.unlink(missing_ok=True)
 PY
@@ -389,10 +390,17 @@ PY
           fail=1; continue
         fi
       fi
-      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
-        --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/cold.html"; then
-        fail=1; continue
-      fi
+      # Two browsers share the actions, side by side.
+      pids=()
+      for page in cold cold-2; do
+        [[ -f $tmp/$page.html ]] || continue
+        dump_chrome "$kind $page" "$tmp/dom-$kind-$page.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-$page \
+          --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/$page.html" &
+        pids+=$!
+      done
+      ended=0
+      for pid in $pids; do wait $pid || ended=1; done
+      if (( ended )); then fail=1; continue; fi
     else
       if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
         --window-size=1440,900 --virtual-time-budget=${VTB:-6000000} --dump-dom "file://$tmp/page.html"; then
@@ -410,8 +418,7 @@ path=Path(sys.argv[1])
 r=read_result(path)
 if "fatal" in r: print("FATAL",r["fatal"]); sys.exit(1)
 if r["pass"]=="cold":
-    real=path.with_name(path.stem+"-real.html")
-    rows=r["results"]+(read_result(real)["results"] if real.is_file() else [])
+    rows=[row for part in (path, *path.parent.glob(path.stem+"-*.html")) for row in read_result(part)["results"]]
     order=json.loads(path.with_name("cold-actions.json").read_text())
     by_action={row["a"]:row for row in rows}
     if len(by_action)!=len(rows) or by_action.keys()!=set(order):
