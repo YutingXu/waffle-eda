@@ -87,7 +87,7 @@ async function open(browser) {
     const at = p => { const c = host.canvas(), box = c.getBoundingClientRect(), [x, y] = host.view().worldToScreen(p); return [c, box.x + x, box.y + y]; };
     const click = p => { const [c, x, y] = at(p); mouse(c, "pointermove", x, y); mouse(c, "pointerdown", x, y, {buttons: 1}); mouse(c, "pointerup", x, y); };
     const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; }
-      while ([...document.querySelectorAll("dialog[open] [role=progressbar]")].some(shown)) await wait(15); };
+      for (let bar, end = performance.now() + 12000; bar = [...document.querySelectorAll("dialog[open] [role=progressbar]")].find(shown);) { if (performance.now() > end) throw Error(nameOf(bar.closest("dialog").querySelector("h1,h2,h3")) + " still shows progress"); await wait(15); } };
     const field = s => [...s.querySelectorAll("input:not([type=hidden]):not([type=radio]):not([type=file]):not([type=color]),textarea")].find(c => shown(c) && !c.disabled && !c.readOnly && !/filter|search|find/i.test(c.type + nameOf(c) + c.placeholder));
     const change = (c, text) => {
       if (c.type === "checkbox") return c.click();
