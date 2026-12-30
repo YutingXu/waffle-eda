@@ -627,9 +627,9 @@ function cases(page) {
         await page.evaluate(async files => {
           await globalThis.geometryManifestOpening;
           const zip = await WaffleLazy.need("WaffleZip");
-          const bytes = zip.create(files.map(file => ({
-            name:"Workshop/" + file.name, data:Uint8Array.from(atob(file.data), char => char.charCodeAt(0)),
-          })));
+          const bytes = zip.create(["Workshop/", "Workshop copy/"].flatMap(folder => files.map(file => ({
+            name:folder + file.name, data:Uint8Array.from(atob(file.data), char => char.charCodeAt(0)),
+          }))));
           globalThis.geometryZipResult = null;
           WaffleNavHost.openFiles([new File([bytes], "Workshop.zip")]).then(result => {
             globalThis.geometryZipResult = {result};

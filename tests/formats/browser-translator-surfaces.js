@@ -388,7 +388,6 @@ async function checkFormat2(browser) {
     const input={name:first.name,mimeType:"application/zip",buffer:first.buffer};
     await restored.goto(app);
     await pick(restored,input);
-    await restored.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
     await ready(restored);
     await restored.evaluate(()=>{
       const h=WaffleNavHost, label=h.doc().items.find(o=>o.id==="browser-save-label");
