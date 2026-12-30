@@ -44,6 +44,16 @@ module.exports = async function analysisDialogs(browser) {
     await page.evaluate(async () => { await WaffleLazy.need("WaffleStress"); WaffleNavHost.act("component-stress"); });
     const stress = dialog("Component stress"), rows = stress.locator(".stress-table tbody tr");
     await rows.first().waitFor();
+    // The demo's nets have no voltage in their names, so nothing is within its rating until the voltages are given.
+    const badge = text => rows.filter({has: page.locator(".ui-badge", {hasText: text})});
+    assert.equal(await badge(/^OK$/).count(), 0, "no part is called fine at a voltage that nobody gave");
+    await stress.getByText("Net voltages", {exact: true}).click();
+    for (const net of ["VIN", "FILTER", "BUF", "VOUT"]) {
+      const volts = stress.getByLabel("Voltage of " + net, {exact: true});
+      await volts.fill("3.3");
+      await volts.press("Tab");
+    }
+    await badge(/^OK$/).nth(1).waitFor();
     const all = await rows.count(), oks = await rows.filter({has: page.locator(".ui-badge", {hasText: /^OK$/})}).count();
     assert.ok(oks > 0 && oks < all, `the demo board has OK rows and rows that need attention (${oks} of ${all})`);
     await stress.getByRole("checkbox", {name: "Only issues", exact: true}).check();

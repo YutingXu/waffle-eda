@@ -45,6 +45,9 @@ globalThis.WaffleDraftTitles = (() => {
     return t(typeof row === "string" ? row : row[about.action], {what: what(about)});
   }
   const object = i => { const net = i.net || Waffle.netTagName(i), said = net || String(i.name || i.text || "").slice(0, 60); return i.kind === "part" ? i.ref || i.id : kind(i.kind) + (said && " " + said); };
-  const document = ({documents}, doc) => documents.some(d => d !== doc && d.name?.toLowerCase() === doc.name?.toLowerCase()) || !doc.name ? doc.id : doc.name;
+  const document = (project, doc) => {
+    try { return Waffle.findDocument(project, doc.name) === doc ? doc.name : doc.id; }
+    catch { return doc.id; }   // silent: probe: two of that name, which only the ID tells apart
+  };
   return Object.freeze({title, kind, object, document});
 })();
