@@ -137,7 +137,7 @@ test("router.gloss oracle parity on chains, reversals, loops, T-junctions, pads/
   const doc = {kind: "pcb", outline, items};
   const plan = R.gloss(doc, defs, {shortcut: false});
   assert.deepEqual(plan, glossMergeOracle(doc, defs));
-  // One gloss joins pieces two by two: a piece that has taken one in is not joined again (the shortcut step is not safe on a longer one).
+  // One gloss joins pieces two by two: a piece that has taken one in is not joined again.
   assert.deepEqual(plan.remove.filter(id => /^c|^lp/.test(id)).sort(), ["c1", "c3", "c5", "lp1", "lp3"]);
   // Pad/via/T-junction/width/lock/layer blockers still remain unmerged
   for (const id of ["tj0", "tj1", "tj2", "pb0", "pb1", "vb0", "vb1", "w0", "w1", "lk0", "lk1", "ly0", "ly1"]) {

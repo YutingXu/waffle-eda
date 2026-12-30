@@ -412,25 +412,25 @@ globalThis.WaffleConnectivity = (() => {
     return false;
   }
   const polyContains=(poly,p)=>globalThis.WaffleBoardShape?.polyContains?WaffleBoardShape.polyContains(poly,p):WaffleGeometry.inRing(p,poly);
-  function contact(a,b){
+  function touches(a,b){
     if(a.pieces||b.pieces||a.flat||b.flat){
       const na=pieceCount(a),nb=pieceCount(b);
       if(na>=BVH_MIN||nb>=BVH_MIN){
         const ba=na>=BVH_MIN?pieceBvh(a):null,bb=nb>=BVH_MIN?pieceBvh(b):null;
-        if(ba&&bb)return bvhQueryPair(ba,bb,(i,j)=>contact(pieceOnly(a,i,sideA),pieceOnly(b,j,sideB)));
+        if(ba&&bb)return bvhQueryPair(ba,bb,(i,j)=>touches(pieceOnly(a,i,sideA),pieceOnly(b,j,sideB)));
         if(ba){
           for(let j=0;j<nb;j++){
             const q=pieceBox(b,j,sideB,boxB);
-            if(finiteBox(boxB)){if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>contact(pieceOnly(a,i,sideA),q)))return true;}
-            else for(let i=0;i<na;i++)if(contact(pieceOnly(a,i,sideA),q))return true;
+            if(finiteBox(boxB)){if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>touches(pieceOnly(a,i,sideA),q)))return true;}
+            else for(let i=0;i<na;i++)if(touches(pieceOnly(a,i,sideA),q))return true;
           }
           return false;
         }
         if(bb){
           for(let i=0;i<na;i++){
             const p=pieceBox(a,i,sideA,boxA);
-            if(finiteBox(boxA)){if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>contact(p,pieceOnly(b,j,sideB))))return true;}
-            else for(let j=0;j<nb;j++)if(contact(p,pieceOnly(b,j,sideB)))return true;
+            if(finiteBox(boxA)){if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>touches(p,pieceOnly(b,j,sideB))))return true;}
+            else for(let j=0;j<nb;j++)if(touches(p,pieceOnly(b,j,sideB)))return true;
           }
           return false;
         }
@@ -440,7 +440,7 @@ globalThis.WaffleConnectivity = (() => {
         for(let j=0;j<nb;j++){
           const q=pieceAt(b,j,sideB,boxB);
           if(boxA[0]===boxA[0]&&boxB[0]===boxB[0]&&(boxA[0]>boxB[2]+EPS||boxB[0]>boxA[2]+EPS||boxA[1]>boxB[3]+EPS||boxB[1]>boxA[3]+EPS))continue;
-          if(contact(p,q))return true;
+          if(touches(p,q))return true;
         }
       }
       return false;
@@ -449,14 +449,14 @@ globalThis.WaffleConnectivity = (() => {
       const [region,other]=a.rim?[a,b]:[b,a];
       if(other.rim&&region.rim.length>=BVH_MIN&&other.rim.length>=BVH_MIN){
         const ba=rimBvh(region),bb=rimBvh(other);
-        if(ba&&bb){if(bvhQueryPair(ba,bb,(i,j)=>contact(region.rim[i],other.rim[j])))return true;}
-        else if(region.rim.some(edge=>contact(edge,other)))return true;
+        if(ba&&bb){if(bvhQueryPair(ba,bb,(i,j)=>touches(region.rim[i],other.rim[j])))return true;}
+        else if(region.rim.some(edge=>touches(edge,other)))return true;
       }else if(region.rim.length>=BVH_MIN){
         const br=rimBvh(region);
         shapeBox(other,boxB);
-        if(br&&finiteBox(boxB)){if(bvhQueryBox(br,boxB[0],boxB[1],boxB[2],boxB[3],k=>contact(region.rim[k],other)))return true;}
-        else if(region.rim.some(edge=>contact(edge,other)))return true;
-      }else if(region.rim.some(edge=>contact(edge,other)))return true;
+        if(br&&finiteBox(boxB)){if(bvhQueryBox(br,boxB[0],boxB[1],boxB[2],boxB[3],k=>touches(region.rim[k],other)))return true;}
+        else if(region.rim.some(edge=>touches(edge,other)))return true;
+      }else if(region.rim.some(edge=>touches(edge,other)))return true;
       const point=other.rim?other.core[0]:support(other,[1,0]);
       if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
       if(other.rim){const q=region.core[0];return polyContains(other.core,q)&&!other.cutouts.some(loop=>polyContains(loop,q));}
@@ -466,6 +466,10 @@ globalThis.WaffleConnectivity = (() => {
     if(inBore(a,b)||inBore(b,a))return false;
     return true;
   }
+  // Two features in contact: their copper touches, or one is a stretch of track that the other's drill of its own net takes
+  // away whole. Nothing is left of that to connect.
+  const drilledAway=(h,t)=>t.e?.kind==="track"&&!!t.e.net&&t.e.net===h.e?.net&&(h.pieces||[h]).some(p=>inBore(p,t));
+  const contact=(a,b)=>touches(a,b)||drilledAway(a,b)||drilledAway(b,a);
   // ---- where two touching features meet: a short's marker
   // A convex shape's core as corners (a view's, its core, or an ellipse's centre) and its reach from
   // the core toward direction d (its radius, or an ellipse's radius along d).
