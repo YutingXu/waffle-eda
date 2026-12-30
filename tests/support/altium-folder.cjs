@@ -10,13 +10,6 @@ for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(requir
 const M = WaffleFormat2Model, F = WaffleFormat2, P = WaffleTranslatorProvenance, S = WaffleImportSidecars;
 
 const modelStores = new WeakMap();
-// The tests reopen the same bodies again and again: each is compressed once.
-const encoded = new Map();
-function encodeModel(raw) {
-  const key = WaffleSourceFile.sha256(raw);
-  if (!encoded.has(key)) encoded.set(key,WaffleFormat2Models.encode(raw));
-  return encoded.get(key);
-}
 function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const editor = project.model || project;
   const documents = editor.documents.map(d => d.id), library = editor.library.map(d => d.id);
@@ -24,7 +17,7 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const provenance = project.provenance || {version:1, files:[input]};
   const model = project.model || P.separate(structuredClone(project), provenance);
   const imported = {model, provenance};
-  const native = M.fromEditor(imported,{encodeModel});
+  const native = M.fromEditor(imported);
   const entry = previous || {scopeId:"altium-fixture", documents, names:provenance.files.map(f=>f.name), adopted:true,
     report:project.report || {translator:"altium",version:1,kinds:[]}, provenance, residuals:native.residuals};
   // As the product does once a draft binds an import (foreign-drafts.js begin): the entry has its own scope.
