@@ -125,7 +125,7 @@
         transientGeometry:same&&!!drag?.before,routing:false,width:routeWidth,netByWire,schematicHighlightIds,...navRender(d,{active:false,same}),editorPane:true};
     },
     beforePaneSwitch:()=>settle(),
-    rememberDocumentView,
+    rememberDocumentView,placeOf,
     getLivePaneState:()=>({refScale,hidden:new Set(hidden),layer,layerMode}),
     resetTools,
     adoptActivePane:p=>{activePane=p;view=p.view;canvas=p.canvas;current=p.docId;({refScale,hidden,layer,layerMode}=p.state);layerCache=null;},
@@ -1290,9 +1290,10 @@
     syncChecks();syncToolCursor();
     if(globalThis.WaffleViewConfig){if(pcb())WaffleViewConfig.refresh();else WaffleViewConfig.close();}
   }
+  function placeOf(v){return globalThis.WaffleSplitFollow?.placeOf(v)??v.camera();} // not where it only looks at something
   function rememberDocumentView(){
     if(openFit?.view===view&&openFit.doc===doc())return;
-    documentViews.set(current,{view:view.camera(),refScale,hidden,layer,layerMode});
+    documentViews.set(current,{view:placeOf(view),refScale,hidden,layer,layerMode});
   }
   function restoreDocumentView(fitMissing=true){
     const saved=documentViews.get(current);

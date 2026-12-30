@@ -254,6 +254,32 @@ globalThis.WaffleSplitFollow = (() => {
   }
   function cancelGlide(view) {const f = flights.get(view); if (f) {f.handle.cancel(); flights.delete(view); view.settle?.();}}
 
+  // ---------------------------------------------------------------- a look at something, and back
+  // Each view that was sent off for a moment: {docId, home, at}. home: where the user had it. at: where it was sent, null on
+  // the way. Whoever moves it meanwhile keeps the new place.
+  const visits = new Map();
+  function visiting(view) {
+    const v = visits.get(view), now = view.camera();
+    return v && panes().some(p => p.view === view && p.docId === v.docId) && (v.at ? ["cx", "cy", "scale"].every(k => Math.abs(v.at[k] - now[k]) < 1e-6) : flights.has(view)) ? v : null;
+  }
+  /** Where the user has the view, also while it looks at something. */
+  const placeOf = view => visiting(view)?.home ?? view.camera();
+  /** As glide(), until visitBack(). */
+  function visit(pane, box, options) {
+    const {view} = pane, was = visiting(view), v = {docId: pane.docId, home: was?.home ?? view.camera(), at: null};
+    const how = glide(pane, box, {...options, done: () => {v.at = view.camera();}});
+    if (was || how && how !== "in-view") visits.set(view, v);
+  }
+  function visitBack() {
+    for (const [view, {docId, home}] of visits) {
+      const pane = visiting(view) && panes().find(p => p.view === view && p.docId === docId), back = {docId, home, at: null};
+      visits.set(view, back);
+      if (!pane || !glide(pane, null, {to: home, done: () => visits.delete(view)})) visits.delete(view);
+    }
+  }
+  /** The views stay where they are now. */
+  const stay = () => visits.clear();
+
   // ---------------------------------------------------------------- state
   let host = null, follow = true, timer = 0, pending = null, lastClick = null, down = false, deferred = false, lastKey = "";
   try {const v = G.sessionStorage?.getItem(KEY); if (v === "0") follow = false;} catch {}
@@ -472,7 +498,7 @@ globalThis.WaffleSplitFollow = (() => {
   }
   N()?.ready?.(attach);
 
-  return Object.freeze({counterpartFor, followTarget, inView, cameraFor, glide, gliding: view => flights.has(view), cancelGlide, decorate, sync, attach,
+  return Object.freeze({counterpartFor, followTarget, inView, cameraFor, glide, placeOf, visit, visitBack, stay, gliding: view => flights.has(view), cancelGlide, decorate, sync, attach,
     setFollow, follow: () => follow, enabled, counterpart, MIN_SPAN,
     _run: run, _state: () => ({timer, lastKey, deferred, down})});
 })();

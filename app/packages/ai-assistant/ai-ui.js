@@ -544,7 +544,8 @@ globalThis.WaffleAskUI = (() => {
     mentionItems = []; mentionIndex = 0; mentionAnchor = null;
   }
 
-  function updateMentionMenu() {
+  // stepped: the user went to the row that is active. As they type, the first one is active of itself, and the view stays.
+  function updateMentionMenu(stepped = false) {
     if (!ui?.input || ui.input.disabled) { closeMentionMenu(); return; }
     const val = ui.input.value, pos = ui.input.selectionStart ?? val.length;
     const prefix = val.slice(0, pos);
@@ -569,9 +570,9 @@ globalThis.WaffleAskUI = (() => {
       mentionMenu.setAttribute("aria-label", atHit ? "Design mentions" : "Design queries");
       G.WaffleLayer.attach(mentionMenu, ui.input, {leave: closeMentionMenu});
     }
-    View.mentionRows(mentionMenu, list, mentionIndex, {doc: d, onPick: applyMention});
-    const now = list[mentionIndex];
-    point(targetOf(now));
+    const active = targetOf(list[mentionIndex]);
+    View.mentionRows(mentionMenu, list, mentionIndex, {doc: d, onPick: applyMention, target: targetOf, point: (target, went) => point(target ?? active, went)});
+    point(active, stepped);
     // It stands on the composer and is as wide, so it never covers what is typed or attached.
     const rect = ui.composer.getBoundingClientRect();
     mentionMenu.style.inlineSize = Math.round(rect.width) + "px";
@@ -611,20 +612,25 @@ globalThis.WaffleAskUI = (() => {
   const markOf = t => ({docId: t.documentId, itemIds: t.id ? [t.ownerId ?? t.id] : [], net: t.net, bounds: t.bounds});
   const targetOf = ({docId, itemId, net, bounds, finding}) => itemId || net || bounds ? {documentId: docId, id: itemId, net: itemId ? undefined : net, bounds}
     : finding?.at ? {documentId: docId, bounds: findingBounds(finding.at)} : null;
-  /** Marks what is pointed at in the view; it selects nothing, and the canvas goes back to where it was. */
-  function point(target) { Overlay.point(target?.url ? null : target && markOf(target)); }
+  /** Marks what is pointed at in the view; it selects nothing. went: the views go to it, and back to where they were. */
+  function point(named, went) {
+    const target = View.locate(host(), named);
+    Overlay.point(target && !target.url ? markOf(target) : null, went);
+  }
   /** Goes to what is named: its document opens, and it is selected, marked and brought into view. */
-  async function go(target) {
-    if (!target) return;
+  async function go(named) {
+    if (!named) return;
+    const h = host(), owner = G.WaffleProjectSession.capture(h), target = View.locate(h, named);
+    if (!target) { h.info((named.ref || named.net || "This object") + " is not in this project."); return; }
     point(null);
+    if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
+    if (!owner()) return;
     Overlay.stay();
-    if (target.bounds && !target.id) await host().selectDocument(target.documentId);
-    else if ((await U.probe(target, {focus: !!target.url})).status !== "found") return;
+    if ((target.id || target.net || target.url) && (await U.probe(target, {focus: !!target.url})).status !== "found") return;
     if (!target.url) Overlay.setInspectionHalo({...markOf(target), followAgent: !!target.bounds});
   }
   const widgetLinks = () => {
-    const h = host(), guard = G.WaffleProjectSession.capture(h);
-    return {guard, go: t => void go(View.locate(h, t)), point: t => point(t && View.locate(h, t))};
+    return {guard: G.WaffleProjectSession.capture(host()), go, point};
   };
 
   // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
@@ -750,10 +756,9 @@ globalThis.WaffleAskUI = (() => {
   }
 
   function cancelAllLocalTurns() {
-    for (const [turnId, entry] of [...activeLocalTurns.entries()]) {
-      if (entry.turn.status === "working") { failTurn(entry.turn, "cancelled"); scheduleSaveThread(); }
-      abortLocalTurn(turnId);
-    }
+    // Also one that still waits for the project and has no program yet.
+    for (const turn of turns) if (turn.kind === "local" && turn.status === "working") { failTurn(turn, "cancelled"); scheduleSaveThread(); }
+    for (const turnId of [...activeLocalTurns.keys()]) abortLocalTurn(turnId);
   }
 
   function stopLocalAgentRuntime() {
@@ -1196,7 +1201,7 @@ globalThis.WaffleAskUI = (() => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         mentionIndex = (mentionIndex + (event.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length;
-        updateMentionMenu();
+        updateMentionMenu(true);
         return;
       }
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); applyMention(mentionItems[mentionIndex]); return; }

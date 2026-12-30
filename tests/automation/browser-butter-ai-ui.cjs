@@ -203,9 +203,9 @@ async function walk(browser, profile, shots) {
     await page.locator("dialog[open]").getByRole("button", {name:"Clear"}).click();
     await page.locator(".panel-ask .ui-empty", {hasText:"No requests yet"}).waitFor();
 
-    // The "/" palette offers Ask AI for free text; choosing it fills the composer without sending.
+    // The "/" palette offers Ask agent for free text; choosing it fills the composer without sending.
     const offered = await page.evaluate(() => WaffleIntelUI.paletteRows("How many vias are on the board?").map(r => r.label));
-    assert.deepEqual(offered, ["Ask AI: How many vias are on the board?"]);
+    assert.deepEqual(offered, ["Ask agent: How many vias are on the board?"]);
     await page.evaluate(() => WaffleIntelUI.paletteRows("How many vias are on the board?")[0].run());
     await page.waitForFunction(() => document.querySelector(".intel-composer-input")?.value);
     assert.equal(await input.inputValue(), "How many vias are on the board?");
@@ -782,13 +782,17 @@ async function folderWalk(browser) {
     await page.evaluate(agentHost, [{document_id:"pcb", component_id:"C1", field:"value", value:"270 pF"}, {document_id:"sch", component_id:"C1", field:"value", value:"270 pF"}]);
     await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
 
-    // A question is asked of the whole project: not before each of its documents is there.
-    await input.fill("Change them.");
-    await input.press("Enter");
-    await view.locator(".ui-status-line", {hasText:"Loading the project…"}).waitFor();
+    // A question is asked of the whole project: not before each of its documents is there. One that is closed before that is never asked.
+    for (const n of [1, 2]) {
+      await input.fill("Change them.");
+      await input.press("Enter");
+      await view.locator(".ui-status-line", {hasText:"Loading the project…"}).waitFor();
+      if (n === 1) await page.evaluate(async () => { WaffleAskUI.close(); await WaffleAskUI.open(); });
+    }
     assert.equal(await page.evaluate(() => globalThis.agentAsked), undefined);
     gate.release();
     await view.locator(".agent-change").waitFor();
+    assert.deepEqual(await page.evaluate(() => [agentAsked, WaffleAskUI.turns.map(t => t.code)]), [["Change them."], ["cancelled", undefined]]);
 
     const was = await values(page), now = was.map(() => "270 pF"), state = () => page.evaluate(() => WaffleAskUI.turns.at(-1).proposal);
     await view.getByRole("button", {name:/^Apply/}).last().click();
@@ -842,6 +846,62 @@ async function folderWalk(browser) {
     await name.click();
     await page.waitForTimeout(700);
     assert.deepEqual(await camera(), there, "what is in view already stays where it is");
+
+    // Only the user's own way to a name moves the view: not the focus that a palette gives back, nor a list that opens as they type.
+    const still = () => page.evaluate(() => new Promise(done => setTimeout(done, 600))).then(camera); // longer than a name is rested on
+    const away = async () => { await page.evaluate(() => { const v = WaffleNavHost.panes().find(p => p.active).view, c = v.camera(); v.restoreCamera({...c, cx:c.cx + 4000}); }); return camera(); };
+    await page.mouse.move(5, 5);
+    let place = await away();
+    await page.keyboard.press("ControlOrMeta+Shift+P");
+    await page.locator(".palette input, dialog[open] input").first().waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.textContent === "C1");
+    assert.deepEqual(await still(), place, "the focus that comes back moves nothing");
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await waitUntil(page, async () => WaffleSplitFollow.placeOf(WaffleNavHost.view()).cx !== WaffleNavHost.view().camera().cx);
+    await input.focus();
+    await input.fill("Look at @");
+    assert.deepEqual(await still(), place, "the way back, and typing moves nothing");
+    const gap = await page.evaluate(() => document.querySelector(".ui-composer").getBoundingClientRect().top - document.getElementById("agent-mention-list").getBoundingClientRect().bottom);
+    assert.ok(gap >= 0 && gap < 8, "the list stands on the composer: " + gap);
+    await input.press("ArrowDown");
+    await waitUntil(page, async () => WaffleSplitFollow.placeOf(WaffleNavHost.view()).cx !== WaffleNavHost.view().camera().cx);
+    await input.press("Escape");
+    assert.deepEqual(await still(), place);
+    await input.fill("");
+    // The place is not lost with the panel closed or another document opened while the view is there. A click opens no other
+    // document where the open one has the object, in an answer as in a widget, and a name that is nowhere says so.
+    await name.hover();
+    await waitUntil(page, async () => WaffleSplitFollow.placeOf(WaffleNavHost.view()).cx !== WaffleNavHost.view().camera().cx);
+    await page.evaluate(() => WaffleAskUI.close());
+    assert.deepEqual(await still(), place);
+    await page.mouse.move(5, 5);
+    await page.evaluate(() => WaffleAskUI.open());
+    await name.hover();
+    await waitUntil(page, async () => WaffleSplitFollow.placeOf(WaffleNavHost.view()).cx !== WaffleNavHost.view().camera().cx);
+    await page.evaluate(() => WaffleNavHost.selectDocument("pcb"));
+    await page.mouse.move(5, 5);
+    await still();
+    await page.evaluate(() => WaffleNavHost.selectDocument("sch"));
+    assert.deepEqual(await camera(), place);
+    await page.evaluate(() => { agentStream = null; return WaffleNavHost.selectDocument("pcb"); });
+    await input.fill("Stream it");
+    await input.press("Enter");
+    await page.waitForFunction(() => globalThis.agentStream);
+    await page.evaluate(() => agentCall("render_artifact", {title:"Parts", html:'<button data-probe-ref="C1">C1</button><button data-probe-ref="ZZ9">ZZ9</button>'}));
+    await page.evaluate(() => agentStream.end("Drawn."));
+    const drawn = view.frameLocator("iframe").getByRole("button");
+    for (const where of [name, drawn.first()]) {
+      place = await away();
+      await where.click();
+      await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === WaffleNavHost.selection()[0])?.ref === "C1");
+      assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), "pcb");
+      await page.waitForFunction(cx => WaffleNavHost.view().camera().cx !== cx, place[0]);
+      await page.evaluate(() => WaffleNavHost.select([]));
+    }
+    await drawn.last().click();
+    await page.getByText("ZZ9 is not in this project.").first().waitFor();
     assert.deepEqual(s.errors, []);
     await s.close();
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }

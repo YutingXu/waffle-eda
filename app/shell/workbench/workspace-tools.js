@@ -1,5 +1,5 @@
 "use strict";
-// Shared surface for the Butter intelligence features: Ask AI, Query, Macros and Links.
+// Shared surface for the Butter intelligence features: Agent, Query, Macros and Links.
 // One entry model (the "/" palette and the Command list), one dock-panel shell, one
 // cross-probe for every result, citation and link target, and one proposal review that
 // shows before and after values and applies the reviewed operations as one Undo step.
@@ -218,13 +218,13 @@ globalThis.WaffleIntelUI = (() => {
   // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. Undone, here or in the
   // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply.
   function receipt(slot, {count, what = "change", revision = authored()}, onUndo) {
-    const h = host(), session = G.WaffleProjectSession.hold(h), last = () => session()?.id === h.activeProjectId() && authored(h) === revision;
+    const h = host(), session = G.WaffleProjectSession.hold(h), mine = () => session()?.id === h.activeProjectId(), last = () => mine() && authored(h) === revision;
     const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
     const followed = () => slot.replaceChildren(K.notice({tone:"success", text:text + " Other edits followed: step back with Edit › Undo."}));
     if (!last()) { followed(); return; }
     let pressed = false;
     const off = h.onEdit(edit => {
-      if (last()) return;
+      if (slot.isConnected && (!mine() || last())) return; // an edit of another project is not one that follows
       off();
       if (!slot.isConnected) return;
       if (!pressed && edit?.source !== "undo") { followed(); return; }
@@ -232,6 +232,7 @@ globalThis.WaffleIntelUI = (() => {
       onUndo?.(pressed);
     });
     const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
+      if (!mine()) { h.info("This change is in another project. Open that project to undo it."); return; }
       pressed = true;
       try { await h.act("undo"); } finally { pressed = false; }
     }});
@@ -250,7 +251,7 @@ globalThis.WaffleIntelUI = (() => {
   // classic palette, the menus' command search and shortcuts reach it too.
   const commands = new Map(), installed = new Set();
   const SURFACES = {
-    ai:[{id:"assist.ask-ai", title:"Ask AI…", run:() => open("ai")}],
+    ai:[{id:"assist.ask-ai", title:"Ask agent…", run:() => open("ai")}],
     query:[{id:"assist.design-query", title:"Design query", run:() => open("query")}],
     macros:[{id:"assist.macros", title:"Macros", run:() => open("macros")}],
     links:[{id:"assist.open-link", title:"Open Waffle link…", run:() => view("links").then(ui => ui.openPrompt())}]
@@ -271,7 +272,7 @@ globalThis.WaffleIntelUI = (() => {
     registerPalette.done = P;
     P.registerProvider("intel", {label:"Assist", entries:() => [], stream(request, emit) { emit(paletteRows(request.query)); }});
   }
-  // Free text offers Ask AI (it only fills the composer); a pasted waffle:// address offers Open link.
+  // Free text offers Ask agent (it only fills the composer); a pasted waffle:// address offers Open link.
   function paletteRows(query) {
     const text = String(query || "").trim();
     if (!text || /^[>@:]/.test(text)) return [];
@@ -279,8 +280,8 @@ globalThis.WaffleIntelUI = (() => {
     const url = /^waffle:\/\/\S+$/i.test(text) ? text : null;
     if (url && enabled("links")) rows.push({key:"intel:link", kind:"command", source:"Links", label:"Open link", detail:url,
       run:() => probe({url}, {focus:true})});
-    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Ask AI",
-      label:"Ask AI: " + text.slice(0, 120), detail:"Opens Ask AI with this question. Nothing is sent until you choose Ask.",
+    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Agent",
+      label:"Ask agent: " + text.slice(0, 120), detail:"Opens Agent with this question. Nothing is sent until you choose Ask.",
       run:() => open("ai", {prompt:text})});
     return rows;
   }

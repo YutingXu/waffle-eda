@@ -259,18 +259,18 @@ globalThis.WaffleAgentArtifact = (() => {
       "  if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post({type:'waffle-artifact-resize',instanceId:ID,height:h});}",
       "}",
       "function schedule(){if(!raf)raf=requestAnimationFrame(measure);}",
-      "function triggerProbe(el,point){",
+      "function triggerProbe(el,type,went){",
       "  var ref=el.getAttribute('data-probe-ref')||el.getAttribute('data-waffle-probe')||'';",
       "  var net=el.getAttribute('data-probe-net')||'';",
       "  var docId=el.getAttribute('data-probe-doc')||'';",
-      "  if(ref||net)window.waffleArtifact.probe({ref:ref||undefined,net:net||undefined,documentId:docId||undefined},point);",
+      "  if(ref||net)post({type:type,instanceId:ID,target:{ref:ref||undefined,net:net||undefined,documentId:docId||undefined},went:went===true});",
       "}",
-      "var over=null;",
-      "function pointAt(node){",
+      "var over=null,gone=false;", // as pointing() in agent-view.js
+      "function pointAt(node,went){",
       "  var el=node&&node.closest?node.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
-      "  if(el===over)return;",
-      "  over=el;",
-      "  if(el)triggerProbe(el,true);else post({type:'waffle-artifact-point',instanceId:ID,target:null});",
+      "  if(el===over&&(gone||!went||!el))return;",
+      "  over=el;gone=!!el&&went;",
+      "  if(el)triggerProbe(el,'waffle-artifact-point',went);else post({type:'waffle-artifact-point',instanceId:ID,target:null});",
       "}",
       "window.waffleArtifact=Object.freeze({",
       "  probe:function(target,point){if(target&&typeof target==='object')post({type:point===true?'waffle-artifact-point':'waffle-artifact-probe',instanceId:ID,target:target});},",
@@ -287,17 +287,18 @@ globalThis.WaffleAgentArtifact = (() => {
       "});",
       "document.addEventListener('click',function(ev){",
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
-      "  if(el)triggerProbe(el);",
+      "  if(el)triggerProbe(el,'waffle-artifact-probe');",
       "});",
-      "document.addEventListener('pointerover',function(ev){if(ev.pointerType!=='touch')pointAt(ev.target);});",
-      "document.addEventListener('focusin',function(ev){pointAt(ev.target);});",
+      "document.addEventListener('pointermove',function(ev){if(ev.pointerType!=='touch')pointAt(ev.target,true);});",
+      "document.addEventListener('keyup',function(ev){if(ev.key==='Tab'&&!ev.ctrlKey&&!ev.altKey&&!ev.metaKey)pointAt(ev.target,true);});",
+      "document.addEventListener('focusin',function(ev){pointAt(ev.target,false);});",
       "document.addEventListener('focusout',function(){pointAt(null);});",
       "document.documentElement.addEventListener('pointerleave',function(){pointAt(null);});",
       "document.addEventListener('keydown',function(ev){",
       "  if(ev.key!=='Enter'&&ev.key!==' ')return;",
       "  var el=ev.target&&ev.target.closest?ev.target.closest('[data-waffle-probe],[data-probe-ref],[data-probe-net]'):null;",
       "  if(!el||el.tagName==='BUTTON'||el.tagName==='A'||el.tagName==='INPUT')return;",
-      "  ev.preventDefault();triggerProbe(el);",
+      "  ev.preventDefault();triggerProbe(el,'waffle-artifact-probe');",
       "});",
       "if(typeof ResizeObserver==='function'){",
       "  var ro=new ResizeObserver(schedule);",
@@ -401,7 +402,7 @@ globalThis.WaffleAgentArtifact = (() => {
     } else if (data.type === "waffle-artifact-probe" || data.type === "waffle-artifact-point") {
       const target = validateProbeTarget(data.target), pointed = data.type === "waffle-artifact-point";
       if (!target && !pointed || rec.guard && !rec.guard()) return;
-      if (pointed) rec.point?.(target); else rec.go?.(target);
+      if (pointed) rec.point?.(target, data.went === true); else rec.go?.(target);
     }
   }
 
@@ -478,7 +479,7 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
-  /** A figure in the conversation. go(target) and point(target or null): what its names do, {ref, net, itemId, bounds, documentId}. */
+  /** A figure in the conversation. go(target) and point(target or null, went): what its names do, {ref, net, itemId, bounds, documentId}. */
   function renderInline(rawSpec, {doc = G.document, ...links} = {}) {
     const K = G.WaffleUIKit;
     const spec = normalizeSpec(rawSpec);

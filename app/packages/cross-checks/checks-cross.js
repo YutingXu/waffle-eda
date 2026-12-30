@@ -262,9 +262,10 @@ globalThis.WaffleChecksCross = (() => {
     for (const b of group.members) for (const v of b.problems) add(v, b.label);
     return mark.detail = {...rep, count:entries.size, problems:[...entries.keys()], entries:[...entries.values()]};
   }
+  const shown = (h, d) => marks().visible() ? projected(h, d) : [];
   function render(h, d) {
-    if (d?.kind !== "pcb" || !marks().visible()) return null;
-    const list = projected(h, d);
+    if (d?.kind !== "pcb") return null;
+    const list = shown(h, d);
     if (!list.length) return null;
     const overlay = (ctx, a) => {
       const plan = boardBadgePlan(d, a, list);
@@ -281,8 +282,8 @@ globalThis.WaffleChecksCross = (() => {
   }
   function badgeAt(h, pane, cx, cy) {
     const d = h.docById?.(pane.docId);
-    if (!d || !marks().visible()) return null;
-    const list = projected(h, d);
+    if (!d) return null;
+    const list = shown(h, d);
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();
     const x = cx - b.left, y = cy - b.top;

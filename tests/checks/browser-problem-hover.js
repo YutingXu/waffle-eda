@@ -276,6 +276,11 @@ async function desktop(browser, {theme, shots}) {
       }
     });
     assert.ok(cross, "a compiled schematic issue is pickable from the board");
+    assert.equal(await page.evaluate(({x, y}) => {
+      const h = WaffleNavHost, toggle = () => h.act("drc-markers");
+      toggle();
+      try { return WaffleChecksCross.badgeAt(h, h.panes().find(p => p.active), x, y); } finally { toggle(); }
+    }, cross), null, "nor is it while the markers are hidden");
     await page.mouse.click(cross.x, cross.y);
     await page.waitForFunction(doc => WaffleNavHost.currentId() === doc, cross.doc);
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [cross.id]);

@@ -657,7 +657,7 @@ globalThis.WaffleAgentOverlay = (() => {
     return shown.nets.length ? shown.nets.reduce((box, net) => unionBox(box, resolveTargetBounds(doc, defs, {net})), null) : resolveTargetBounds(doc, defs, {itemIds, bounds});
   };
   /** The parts that are marked on a board, for its 3D view. */
-  function marked(doc) { return [halo, pointed].flatMap(mark => { const shown = inDoc(mark, doc); return shown ? partsOf(doc, shown.itemIds) : []; }); }
+  function marked(doc) { return [halo, pointed].flatMap(mark => { const shown = inDoc(mark, doc); return shown?.itemIds.length ? partsOf(doc, shown.itemIds) : []; }); }
   // The mark has the name of its object, and none where it stands for a place or for several.
   function nameOf(mark) {
     if (mark.net) return mark.net;
@@ -667,38 +667,23 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // ------------------------------------------------------------------ the views go to it
   // As Follow goes (split-follow.js): what is well in view stays where it is, and nothing comes closer than it reads.
-  // Answers the views that moved, each with where it was.
-  function bring(mark) {
-    if (host.drag?.()) return [];
-    return host.panes().filter(pane => !pane.covered).flatMap(pane => {
-      const doc = host.docById(pane.docId), shown = inDoc(mark, doc), box = shown && boxOf(shown, doc), home = pane.view.camera(), move = {pane, home, at: null};
-      if (!box) return [];
-      return G.WaffleSplitFollow.glide(pane, box, {kind: doc.kind, done: () => { move.at = pane.view.camera(); }}) === "in-view" ? [] : [move];
-    });
+  function bring(mark, go = G.WaffleSplitFollow.glide) {
+    if (host.drag?.()) return;
+    for (const pane of host.panes().filter(p => !p.covered)) {
+      const doc = host.docById(pane.docId), shown = inDoc(mark, doc), box = shown && boxOf(shown, doc);
+      if (box) go(pane, box, {kind: doc.kind});
+    }
   }
   const REST = 300, LEAVE = 200;
   let lookTimer = 0;
-  const away = new Map(); // view: {pane, home, at}
-  // A name that is passed over moves nothing; one the pointer rests on brings its object into view. Once the pointer has left
-  // the names, each view goes back to where the user had it, unless the user has moved it since.
+  // A name that is passed over moves nothing; one that the user rests on brings its object into view. Once they have left
+  // the names, each view goes back to where they had it.
   function look(mark) {
     clearTimeout(lookTimer);
-    if (!mark) { lookTimer = setTimeout(goBack, LEAVE); return; }
-    lookTimer = setTimeout(() => {
-      for (const move of bring(mark)) {
-        const {view} = move.pane;
-        move.home = away.get(view)?.home ?? move.home;
-        away.set(view, move);
-      }
-    }, REST);
-  }
-  function goBack() {
-    const same = (a, b) => ["cx", "cy", "scale"].every(k => Math.abs(a[k] - b[k]) < 1e-6);
-    for (const {pane, home, at} of away.values()) if (at ? same(at, pane.view.camera()) : G.WaffleSplitFollow.gliding(pane.view)) G.WaffleSplitFollow.glide(pane, null, {to: home});
-    away.clear();
+    lookTimer = setTimeout(mark ? () => bring(mark, G.WaffleSplitFollow.visit) : G.WaffleSplitFollow.visitBack, mark ? REST : LEAVE);
   }
   /** The views stay where they are now. */
-  function stay() { clearTimeout(lookTimer); away.clear(); }
+  function stay() { clearTimeout(lookTimer); G.WaffleSplitFollow.stay(); }
 
   const lineOf = tokens => tokens.hc ? 2.5 : 1.5;
   /** A line round what is marked: along copper and wires, on the box of anything else. */
@@ -890,11 +875,12 @@ globalThis.WaffleAgentOverlay = (() => {
     repaint();
   }
 
-  /** The object that is pointed at in the panel ({docId, itemIds, net, bounds}), or null: a ring, for as long as it is. */
-  function point(spec) {
+  /** The object that is pointed at in the panel ({docId, itemIds, net, bounds}), or null: a ring, for as long as it is.
+   *  go: the user went to its name, so the views go to it. */
+  function point(spec, go = false) {
     if (!spec && !pointed) return;
     pointed = spec ? markOf(spec) : null;
-    look(pointed);
+    look(go ? pointed : null);
     repaint();
   }
 
@@ -927,7 +913,8 @@ globalThis.WaffleAgentOverlay = (() => {
   function clearAll() {
     removePreviewBar();
     const dirty = !!(halo || preview || pointed);
-    halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null; stay();
+    halo = null; haloGuard = null; pointed = null; kept = new WeakMap(); hand = null;
+    clearTimeout(lookTimer); G.WaffleSplitFollow.visitBack();
     preview = null; previewGuard = null;
     if (dirty) repaint();
   }

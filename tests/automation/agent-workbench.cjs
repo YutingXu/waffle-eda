@@ -21,6 +21,7 @@ require("../../app/kernel/transactions/proposal.js");
 require("../../app/shared/parsers/ndjson-stream.js");
 require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
+require("../../app/shell/navigation/split-follow.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/packages/ai-assistant/agent-artifact.js");
 require("../../app/packages/ai-assistant/agent-store.js");
