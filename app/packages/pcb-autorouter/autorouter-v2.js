@@ -241,7 +241,7 @@ globalThis.WaffleAutorouterV2 = (() => {
       const tracks = out.add.filter(i => i.kind === "track" && !pairNets.has(i.net));
       let changed = 0, reverted = 0;
       try {
-        const g = R.gloss(fresh(), defs, {ids: tracks.map(t => t.id), project: options.project, budgetMs: 15, merge: false});
+        const g = R.gloss(fresh(), defs, {ids: tracks.map(t => t.id), project: options.project, budgetMs: 15, merge: false, fresh: true});
         for (const m of g.modify) {
           const it = own.get(m.id);
           if (!it) continue;

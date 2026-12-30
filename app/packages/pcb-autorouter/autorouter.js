@@ -1523,12 +1523,13 @@ globalThis.WaffleAutorouter = (() => {
       const plated = padPlated(p, parent) && !/^mechanical/i.test(layer);
       const hole = padHole(p, parent);
       const bore = (net, layers = "all") => layers.length && fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers, net, kind: "hole", id, item: p, parent, slot});
-      if (hole && !plated) { bore(""); return; }
+      if (hole && !plated) bore("");
       if(layer!=="Multi"&&!isCopper(layer))return;
       for(const key of padPlanes(p,layer,copper,parent)){
         const shape=padShape(p,parent,key), plane=key??layer;
         if(shape)fn({shape,layers:plane==="Multi"?"all":[plane],net,kind:"pad",id,item:p,parent,slot,pad:true});
       }
+      if(!plated)return;
       if(hole?.bare)bore(net);
       else if(hole)bore(net, WaffleLayers.holeBeyond(p, parent, copper(), copper.here(p, parent)));
     }

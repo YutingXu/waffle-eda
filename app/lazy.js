@@ -515,7 +515,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleRevisionReview"], "compare");
   on(["WaffleERCUI"], "compile", "erc");
   on(["WaffleDesignReview"], "connectivity", "export");
-  on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair", "route-gloss", "route-retrace", "route-gloss-effort");
+  on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair", "route-gloss-effort");
+  on(["WaffleRouter", "WafflePolygonPour"], "route-gloss", "route-retrace");
   on({pcb: ["WaffleRouter"]}, "route");
   on(["WaffleRouter"], "route-corridor");
   register("WaffleDRCView", {scripts: ["packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/drc-view.js", "packages/drc/drc-certs.js"], deps: ["WaffleChecks", "WaffleEditSummary", "WaffleFindingTable"]}, ["drc-online", "drc-check-net", "drc-clear", "drc-waivers"]);

@@ -3724,7 +3724,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(!rGrid)return (x,y)=>{for(let k=0;k<regs.length;k++)if(testOne(k,x,y))return true;return false;};
     return (x,y)=>{let hit=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;areaVisit(rGrid,pt,k=>{if(testOne(k,x,y)){hit=true;return true;}});return hit;};
   }
-  // Relief spokes that reach the stored pour, per relief pad (starved thermals).
+  // Relief spokes that reach the stored pour, per relief pad (starved thermals, gloss): `spokes`, each from the land's
+  // middle to just past the air gap.
   function thermals(doc,defs,options={}){
     const byPolygon=new Map(),out=[];
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
@@ -3752,16 +3753,16 @@ globalThis.WafflePolygonPour=(()=>{
       const items=byNet?byNet.get(P.net)||AREA_NONE:null,inside=thermalRegionTester(regs);
       connectTargets(doc,defs,P,o=>{
         const d=cx.decide(o);if(d.style!=="relief")return;
-        const pc=o.pc,base=pc.angle+(d.angle===45?45:0);let connected=0;
+        const pc=o.pc,base=pc.angle+(d.angle===45?45:0),spokes=[];
         for(let k=0;k<4;k+=d.entries===2?2:1){
           const a=(base+k*90)*Math.PI/180,u=[Math.cos(a),Math.sin(a)];
           const origin=spokeOrigin(pc,u);
           let e=0;for(const q of pc.core)e=Math.max(e,(q[0]-origin[0])*u[0]+(q[1]-origin[1])*u[1]);e+=pc.radius;
           const at=t=>[origin[0]+u[0]*t,origin[1]+u[1]*t];
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
-          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))connected++;
+          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))spokes.push([origin,beyond]);
         }
-        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
+        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected:spokes.length,spokes,minEntries:d.minEntries,at:pc.center});
       },items,memo);
     }
     return out;

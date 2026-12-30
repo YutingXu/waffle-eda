@@ -11,9 +11,11 @@ const R = WaffleRouter, SIZE = 16, GAP = .2, copy = v => JSON.parse(JSON.stringi
 
 const track = (id, net, width, ...points) => ({id, kind: "track", net, layer: "Top", width, points});
 const via = (id, net, x, y) => ({id, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"});
-const pad = (id, net, x, y, w = .4) => ({id, kind: "pad", net, x, y, w, h: w, angle: 0, drill: 0, shape: "rect", number: "1", layer: "Top"});
+const pad = (id, net, x, y, w = .4, more) => ({id, kind: "pad", net, x, y, w, h: w, angle: 0, drill: 0, shape: "rect", number: "1", layer: "Top", ...more});
 const box = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-const pour = (connectStyle, clearance = GAP, outline = box(.5, .5, 15.5, 15.5)) => WafflePolygonPour.make(outline, {id: "pour", net: "GND", layer: "Top", clearance, connectStyle, removeDeadCopper: false});
+const pour = (connectStyle, clearance = GAP, outline = box(.5, .5, 15.5, 15.5), more) => WafflePolygonPour.make(outline, {id: "pour", net: "GND", layer: "Top", clearance, connectStyle, removeDeadCopper: false, ...more});
+const NOTCHED = [[.5, .5], [15.5, .5], [15.5, 15.5], [.5, 15.5], [.5, 8.25], [1.5, 8.25], [1.5, 7.75], [.5, 7.75]], OWN = {pourOverSameNet: false};
+const arc = (id, net, width, c, r, start, end) => { const a = {kind: "arc", c, r, start, end, ccw: true}; return {...track(id, net, width, ...Waffle.arcProjection(a)), arc: a}; };
 const keepout = (id, ...at) => ({id, kind: "graphic", layer: "Keepout", closed: true, fill: true, width: 0, points: box(...at)});
 const PART = {id: "two", name: "Two pads", prefix: "R", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [-.75, .75].map((x, i) => ({number: String(i + 1), x, y: 0, w: .7, h: .9, shape: "rect", angle: 0, drill: 0}))}};
 
@@ -49,7 +51,13 @@ const CASES = {
   "a pour cut off from a pad": [track("a", "A", .25, [.8, 4.8], [.8, 1.1], [1.1, .8], [4.8, .8]), pad("p", "GND", 2, 2, .2), pad("q", "GND", 10, 10), pour("direct")],
   "the last spokes of a pad": [track("a", "A", .25, [2.75, 3.5], [1.25, 5], [1.25, 8], [.75, 8]), {id: "u", kind: "part", def: "two", ref: "R1", value: "", x: 1.5, y: 4.25, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "A"}}, pour("relief", .3)],
   "a pour cut off at its own outline": [track("a", "A", .25, [1.7, 15.2], [1.7, 10], [3.2, 8.5], [3.2, 7.5], [1.7, 6], [1.7, 4]), pad("p", "GND", 1, 12, .2), pad("q", "GND", 10, 10),
-    pour("direct", GAP, [[.5, .5], [15.5, .5], [15.5, 15.5], [.5, 15.5], [.5, 8.25], [1.5, 8.25], [1.5, 7.75], [.5, 7.75]])],
+    pour("direct", GAP, NOTCHED)],
+  "a pour that keeps off its own net, cut off from a pad": [track("a", "GND", .25, [.8, 4.8], [.8, 1.1], [1.1, .8], [4.8, .8]), pad("p", "GND", 2, 2, .2), pad("q", "GND", 10, 10), pour("direct", GAP, undefined, OWN)],
+  "a pour that keeps off its own net, cut off at its outline": [track("a", "GND", .25, [1.7, 15.2], [1.7, 10], [3.2, 8.5], [3.2, 7.5], [1.7, 6], [1.7, 4]), pad("p", "GND", 1, 12, .2), pad("q", "GND", 10, 10), pour("direct", GAP, NOTCHED, OWN)],
+  "a pour that keeps off its own net, and its spokes": [track("a", "GND", .8, [13.25, 1.25], [12.5, 1.250001], [12.252, 1.499871]), pad("p", "GND", 13.25, 1.25, .6), pour("relief", .1, box(.5, .5, 13, 15.5), {...OWN, reliefAngle: 45})],
+  "the land of an unplated hole": [track("a", "A", .15, [5, 4.5], [7.03, 4.107], [8.24, 4.154]), pad("p", "B", 8, 5.25, 1.6, {shape: "round", drill: .35, layer: "Multi", plated: false})],
+  "a track inside a drilled hole": [track("a", "A", .2, [3.502, 9.0129], [3.502, 8.5129], [3.5, 9.013]), {...via("v", "A", 3.502, 9.0129), diameter: .9}],
+  "a track that crosses the spur of another": [track("a", "A", .25, [1, 5], [8, 5], [5, 5], [5, 5.75]), track("b", "A", .25, [8, 9], [7, 9], [3, 5], [7, 1], [8, 1])],
   "a keep-out beside the straight way": [track("a", "A", .25, [9.25, 4], [10.25, 4], [10.25, 4.5], [9.25, 5.5], [9.25, 8], [7.75, 8]), keepout("k", 9.625, 7, 11.625, 8)],
 };
 const RINGS = {
@@ -57,6 +65,10 @@ const RINGS = {
   "four tracks": square.slice(1).map((p, i) => track("r" + i, "A", .25, square[i], p)),
   "a closed track of two pieces": [track("a", "A", .25, [5, 5], [7, 5], [7, 7]), track("b", "A", .25, [7, 7], [5, 7], [5, 5])],
   "a track that crosses itself": [track("a", "A", .25, [2, 5], [8, 5], [8, 9], [5, 9], [5, 2])],
+  "a spur that closes a ring": [track("a", "A", .15, [2, 2], [5, 5], [2, 2], [2, 4], [6, 4])],
+  "a spur that closes a ring with another track": [track("a", "A", .2, [15.5, 8.5], [13.5, 6.5], [12.5, 7.5], [12.5, 9.5], [12.5, 8.5]), track("b", "A", .15, [12.6, 9.1], [14.7, 7])],
+  "a small ring of wide copper": [arc("a", "A", .8, [7.748, 6.75003], 1, 90, 0), track("b", "A", .8, [8.4984, 6.00003], [9.4984, 6.01303]), track("c", "A", .8, [8.4984, 6.75003], [8.4984, 6.00003])],
+  "a ring with a side drawn twice": [track("a", "A", .8, [1.875, 2.5], [3.375, 2.5]), track("b", "A", .8, [3.375, 2.5], [3.75, 2.875]), track("c", "A", .8, [1.875, 4], [3.375, 4], [3.75, 3.625]), track("e", "A", .8, [1.5, 3.625], [1.875, 4]), track("f", "A", .8, [1.5, 3.625], [1.5, 2.875]), track("d", "A", .8, [1.875, 4], [3.375, 4], [3.75, 2.875])],
 };
 function pressed(name, items) {
   const start = filled(project(items)), was = state(start);
@@ -69,6 +81,16 @@ function pressed(name, items) {
   }
 }
 for (const [name, items] of Object.entries({...CASES, ...RINGS})) pressed(name, items);
+{
+  // The editor makes the teardrop anew, so the pad hangs on the track and not on the teardrop.
+  const tears = run(project([track("a", "A", .4, [5.502, 3], [5.50203, 6], [6.00203, 6.487]), {...via("v", "A", 5.502, 3), diameter: .5}, pad("p", "A", 5, 3.5, .6, {h: 1, shape: "ellipse", drill: .35, layer: "Multi"})]), "command", {command: "teardrops", args: {action: "add"}}).project;
+  for (const effort of ["weak", "strong"]) assert.deepEqual(worse(state(tears), state(press(tears, effort))), [], "a pad on a teardrop alone, " + effort);
+  // The pour closes round a jog straightened beside a pad, whichever way it joins the pad.
+  for (const style of ["relief", "direct", "none"]) {
+    const start = filled(project([track("a", "A", .25, [5, 5], [6, 5], [7, 6], [9, 6], [10, 5], [12, 5]), pad("p", "GND", 8, 4, .6), pour(style)])), p = press(start, "strong");
+    assert.deepEqual([length(p), worse(state(start), state(p))], [7, []], "a jog beside a pad with a " + style + " connection is straightened");
+  }
+}
 console.log("PASS " + Object.keys({...CASES, ...RINGS}).length + " small boards keep their taps, rings, pours and keep-outs");
 
 // ---- crowded boards
@@ -130,13 +152,18 @@ console.log("PASS " + BOARDS + " crowded boards stay as sound as they were, and 
 
 // ---- a route, a retrace, a slide and a drag
 function routed(items, clicks, o) {
-  const p = project(items), b = boardOf(p), s = R.begin(b, defsOf(p), {net: "A", layer: "Top", start: clicks[0], width: .25, project: p, ...o});
+  const p = filled(project(items)), b = boardOf(p), s = R.begin(b, defsOf(p), {net: "A", layer: "Top", start: clicks[0], width: .25, project: p, ...o});
   for (const q of clicks.slice(1)) { s.move(q); s.click(); }
   R.apply(b, s.commit({removeLoops: false})); R.invalidate(b); return p;
 }
 assert.ok(Math.abs(length(routed([], square, {glossEffort: "strong"})) - 40) < 1e-6, "a route back to its start stays a ring");
 assert.equal(state(routed([track("s", "A", .4, [11.25, 6.9], [11.66, 8.34], [12.54, 7.86])], [[6.75, 13.25], [12.233617, 6.703032], [6.75, 6.25], [4, 8.25]], {interactive: true})).open, 0,
   "two stretches that fall on each other still reach the click between them");
+{
+  // A loop that a pad hangs on stays, and the rest of the route is tidied.
+  const p = routed([pad("p", "A", 12, 10)], [[2, 5], [4, 8], [12, 7], [12, 12], [8, 12], [8, 3]], {glossEffort: "strong"});
+  assert.ok(state(p).open === 0 && length(p) < 27, "the route keeps the pad and loses its jogs: " + length(p).toFixed(2) + " mm");
+}
 for (const name of ["a tap over the edge", "a track across, with no end there", "a via on the track", "a pad under the edge", "a pour cut off from a pad"]) {
   const start = filled(project(CASES[name])), p = command(start, "route_retrace", {width: .25});
   assert.deepEqual(worse(state(start), state(p)), [], name + ", retraced");
@@ -153,5 +180,13 @@ for (const name of ["a tap over the edge", "a track across, with no end there", 
   const p = project([track("a", "B", .4, [7.5, 10.5], [7, 11]), track("b", "B", .4, [7.5, 10], [7.5, 10.5]), pad("p", "B", 7, 11, .6), track("s", "B", .25, [2.75, 5.5], [3.25, 5.65], [3.6, 6], [3.75, 6.5])]), b = boardOf(p);
   R.apply(b, WaffleDragReroute.dragSession(b, defsOf(p), ["p"], {project: p}).commit([-3.75, -4.25])); R.invalidate(b);
   assert.equal(state(p).open, 0, "the drop's gloss keeps the track on the copper it reached");
+}
+{
+  // A pour is filled again round new copper, so the old fill does not hold the gloss of a route or a drag back.
+  const p = filled(routed([pad("a", "A", 4.25, 3), pad("z", "A", 13, 2.5), pad("g", "GND", 10, 8.5, .6), pour("direct")], [[4.25, 3], [5.25, 14.5], [13, 2.5]], {glossEffort: "strong"}));
+  assert.deepEqual([length(p).toFixed(2), state(p).open], ["8.96", 0], "a route through a pour takes the short way");
+  const q = filled(project([track("t", "A", .25, [2.75, 3.25], [4.5, 5], [4.5, 6]), pad("z", "A", 4.5, 6), pad("g", "GND", 6, 5, .6), pour("direct")])), b = boardOf(q);
+  R.apply(b, WaffleDragReroute.dragSession(b, defsOf(q), ["z"], {project: q}).commit([2.5, -.25])); R.invalidate(b);
+  assert.deepEqual([length(q).toFixed(2), state(filled(q)).open], ["5.29", 0], "a drag through a pour takes the short way");
 }
 console.log("PASS a route, a retrace, a slide and a drag keep what the copper touches");
