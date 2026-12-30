@@ -651,8 +651,8 @@ module.exports = async function statusBar(browser) {
 
     await snapGrid(page);
     await page.evaluate(() => WaffleChecks.clear());
-    await page.waitForFunction(() => document.getElementById("status-problems").dataset.state === "ok");
-    assert.equal(await problems.textContent(), "0 problems");
+    await page.waitForFunction(() => document.getElementById("status-problems").dataset.state === "hint");
+    assert.equal(await problems.textContent(), "0 problems · 2 documents to check", "what nobody has checked is not good");
     await problems.press("Enter");
     const messages = page.getByRole("region",{name:"Messages",exact:true}), activeTab = messages.getByRole("tab",{name:"Problems",exact:true});
     await activeTab.waitFor();
@@ -667,7 +667,7 @@ module.exports = async function statusBar(browser) {
       await WaffleDRCView.run({});
     });
     await page.waitForFunction(() => document.getElementById("status-problems").dataset.state === "bad");
-    assert.match(await problems.textContent(), /^[1-9][0-9]* problems?$/);
+    assert.match(await problems.textContent(), /^[1-9][0-9]* problems?( · .+ to check)?$/);
     // The count toggles Problems (as in VS Code): the check run may have opened it already, so start closed.
     await page.evaluate(() => WaffleMessages.close());
     await problems.click();
