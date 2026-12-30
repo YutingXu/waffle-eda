@@ -1,6 +1,6 @@
 "use strict";
 // A typed place, rotation, mirror or size on a sheet follows the rules of a drag whatever the route: Properties (one and
-// several), the List, a live value, edit_components, the scripting API and the resize grip give the same sheet, the
+// several), the List, a live value, set_values, the scripting API and the resize grip give the same sheet, the
 // lines follow and the nets stay, or nothing changes and the reason is told. A sweep over random sheets holds every
 // typed edit to that, and every wire a script draws to its dots (issue 862). Then the API's layer on a board component
 // (issue 631).
@@ -42,8 +42,8 @@ const ROUTES = {
     for (let n = 0; n < 200 && (live.queued || live.pending.size || live.batch); n++) await Promise.resolve();
     return N.issue(s.p, target)?.message || "";
   },
-  edit_components(s, id, key, value) {
-    return s.at(id).kind !== "part" ? null : told(() => WaffleCommandsHeadless.run(s.p, "edit_components", {document_id: s.sch.id, changes: [{component_id: id, [key]: value}]}));
+  set_values(s, id, key, value) {
+    return s.at(id).kind !== "part" ? null : told(() => WaffleCommandsHeadless.run(s.p, "set_values", {document_id: s.sch.id, changes: [{component_id: id, [key]: value}]}));
   },
   // (A script writes a size as it is.)
   "API update"(s, id, key, value) { return sizes(key) ? null : told(() => WaffleAPI.applyOps(s.p, [{op: "update", id, set: {[key]: value}}], s.sch.id)); },
@@ -159,9 +159,9 @@ async function several() {
     assert.match(h.said, /^Nothing moved: A\.2 and C\.1 would be joined\.$/);
     assert.deepEqual(s.sch.items, items);
   });
-  await check("edit_components places all its components together", () => {
+  await check("set_values places all its components together", () => {
     const s = sheetOf([part("a", 10, 10), part("b", 14, 14), wire("w", [12, 10], [12, 14])]), before = nets(s);
-    WaffleCommandsHeadless.run(s.p, "edit_components", {document_id: s.sch.id, changes: [{component_id: "a", x: 14 * G, y: 14 * G}, {component_id: "b", x: 10 * G, y: 10 * G}]});
+    WaffleCommandsHeadless.run(s.p, "set_values", {document_id: s.sch.id, changes: [{component_id: "a", x: 14 * G, y: 14 * G}, {component_id: "b", x: 10 * G, y: 10 * G}]});
     assert.deepEqual(["a", "b"].map(id => [s.at(id).x, s.at(id).y]), [[14 * G, 14 * G], [10 * G, 10 * G]]);
     assert.ok(A.sameGroups(before, nets(s)));
   });
@@ -198,7 +198,7 @@ async function several() {
     E.setField(h, [s.at("c")], "y", 10 * G);
     assert.equal(h.said, "C inserted into the wire");
     const g = nets(s); assert.notEqual(g.get("c/1"), g.get("c/2"));
-    const t = sheetOf(items), run = more => WaffleCommandsHeadless.run(t.p, "edit_components", {document_id: t.sch.id, changes: [{component_id: "c", y: 10 * G}], ...more});
+    const t = sheetOf(items), run = more => WaffleCommandsHeadless.run(t.p, "set_values", {document_id: t.sch.id, changes: [{component_id: "c", y: 10 * G}], ...more});
     assert.throws(() => run({}), /would be joined/);
     assert.equal(run({split_wire: true}).split_wire, true);
   });

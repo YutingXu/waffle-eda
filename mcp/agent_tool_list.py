@@ -1,0 +1,290 @@
+"""The tools the MCP server and the agent in the app share: one name, one description and one engine call for each.
+
+The server's tables (automation.py, commands.py, authoring.py, server.py) keep the argument schemas. The agent's schema is
+that schema less what only a server has (a mode, a file, a digest) and what the agent may not do (move locked objects,
+choose which findings a waiver hides). scripts/agent-tool-list.py writes the agent's list for the app.
+"""
+from collections import namedtuple
+
+# The names a tool had before the server and the app shared one. The server still answers them.
+OLD_NAMES = {"query": "find_objects", "inspect_component": "inspect_part", "render": "show_picture", "move_component": "move_parts",
+             "delete_items": "delete_objects", "autoroute": "autoroute_nets", "connect": "connect_pins", "update_pcb": "update_board",
+             "pour_polygons": "pour_copper", "thermal_map": "thermal_analyze"}
+OLD_COMMANDS = {"edit_components": "set_values", "via_fence": "stitch_vias"}  # commands of run_command
+
+
+def current(name, old=OLD_NAMES):
+    """The name a tool (or, with OLD_COMMANDS, a command) has now."""
+    return old.get(name, name) if isinstance(name, str) else name
+
+
+def current_call(name, args):
+    """A call as the server runs it: the tool, the command of run_command and list_commands, and each pipeline step by
+    the name it has now. The arguments are copied where a name changes."""
+    name = current(name)
+    if not isinstance(args, dict):
+        return name, args
+    if name in ("run_command", "list_commands"):
+        command = current(args.get("command"), OLD_COMMANDS)
+        return name, args if command == args.get("command") else dict(args, command=command)
+    if name == "pipeline" and isinstance(args.get("steps"), list):
+        steps = []
+        for step in args["steps"]:
+            if isinstance(step, dict):
+                tool, inner = current_call(step.get("tool"), step.get("args"))
+                step = {**step, **({"tool": tool} if "tool" in step else {}), **({"args": inner} if "args" in step else {})}
+            steps.append(step)
+        return name, dict(args, steps=steps)
+    return name, args
+
+
+# What each shared tool is for, in the words both show. A server tool adds what only the server does.
+ABOUT = {
+    "find_objects": 'Find objects on boards and sheets with a design query, and read their fields. Examples: track where width < 0.2 mm; '
+        'part where value = "10k"; resistor where value < 1k; via in net GND; pad on layer Top near U3 within 2 mm; net where name = "CLK"; '
+        'part where designator like "C*". Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, '
+        'polygon, …), then where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field\'s unit. '
+        'Answers with the document, ID and kind of each match, plus the fields you name (a quantity as magnitude and unit). '
+        'pad where component = "U1" with fields x, y, side, net, width, height, rotation gives each pad\'s centre and rotation on the board, and its size.',
+    "inspect_part": "Read one placed part with its library definition: its fields, and its symbol pins or footprint pads.",
+    "find_parts": "Find parts that place_part can use: the project library, the starter library and the built-in parts, by words (query) or by match "
+        "(value, footprint, category, prefix, pins, part number). {} pages all of them. Answers with ID, source, footprint, the number of schematic pins and pads, "
+        "and any part numbers the library holds. Waffle never invents a part number.",
+    "run_drc": "Run the design rule check on a board. Answers with passed, the open violations with their rule, objects and location in mm, and the counts of each rule. "
+        "rules narrows it to rule types, rule names or rule IDs.",
+    "run_erc": "Run the electrical rules check on the schematics. Answers with the messages by class (Fatal, Error, Warning, Info) and the counts of each check.",
+    "show_picture": "Draw a board or sheet, or a region of it, as Waffle draws it, to look at the layout. region is in mm; highlight brings out objects by ID.",
+    "move_parts": "Move or turn placed parts on a board or sheet: x and y in mm, or dx and dy from where the part is; rotation in degrees (anticlockwise on a board). "
+        "One part with component, or several in one step with moves: all of them move, or none. On a sheet the attached wires follow, and nothing moves "
+        "where a net would change. A locked part is refused.",
+    "set_values": "Change the values of placed parts: designator (ref), value, parameters, not fitted (dnp), board side (layer) and the texts beside them. "
+        "component_id, designator or where chooses the part; ref renames it, and is refused when another part has that designator after all the changes "
+        "(two parts can trade names in one call).",
+    "delete_objects": "Delete objects by ID, parts by designator, or what a design query (where) finds in document_id. Designators need document_id, or "
+        "all_documents to delete the part on the sheet and on the board alike. A locked object is refused.",
+    "route_connection": "Route one connection on a board between two pads (or points in mm) with Waffle's router: round what is in the way, on one layer or with vias, "
+        "by the board's rules. Answers with the new tracks and vias, or with why there is no way.",
+    "autoroute_nets": "Route the open connections of nets or components (without either, of the whole board) with the autorouter. "
+        "Answers with the connections it routed and those it could not.",
+    "place_part": "Place a part on a schematic sheet, x and y in mm. Name it with def (a library ID or name, a starter part such as starter-led-0603, or a built-in part "
+        "std-r, std-c, std-opamp, std-j2, std-j3, std-tp), or find it with query and match (value, footprint, part number): the best match from the project library, "
+        "then the starter library, then the built-in parts. Use an exact definition ID to choose between similar packages. The place snaps to the sheet grid unless "
+        "the sheet's snap is off (see snap). The designator of a part with several gates places its next gate. "
+        "Answers with the new part's ID, its definition, the runners-up and the position of every pin.",
+    "connect_pins": "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires from pin to pin, with one label or "
+        "power port naming the net) or auto (power ports for names such as GND, VCC, +3V3, VBUS; labels otherwise). stub draws a short "
+        "wire out of each pin, in mm, and puts the label at its end. Answers with the new objects and with any pin that ended on another name (a conflict).",
+    "update_board": "Bring a board up to date with its schematics: add footprints for new parts beside the board edge, change designators, values, "
+        "footprints and parameters, and add, rename and remove nets. Footprints without a part on a sheet stay unless remove_extras is set, and rooms "
+        "whose channel is gone unless remove_rooms is; a locked one always stays. direction schematic goes the other way: designators, values and footprints "
+        "from the board to the sheets. dry_run only answers with what would change.",
+    "pour_copper": "Fill the polygon pours of a board again, all of them or those in polygon_ids. settings changes those pours first, lengths in mm. "
+        "Answers with every pour: its state (current, stale, failed with its reason, shelved, unpoured, cutout), islands and copper area.",
+    "stitch_vias": "Place stitching vias on a board: along a path of tracks (path), along the board edge (edge), over an area (area), or as return vias beside "
+        "signal vias (return). Also places such a fence again (regenerate), removes it, or lists the fences (status).",
+    "si_analysis": "Check the routed nets of a board for signal integrity: impedance of each piece against its target, breaks in the reference plane, missing return vias at "
+        "layer changes, estimated crosstalk, and the skew and uncoupled length of differential pairs. Lengths in mm. nets gives the detail of those nets.",
+    "pdn_analyze": "Work out the DC voltage drop and current density of the power nets of a board, in V and A/mm². Uses the setups saved with the board unless setups is given; "
+        "net alone guesses one (its regulator or connector as the source, 0.1 A for each other IC). Answers with the voltage at each load, its drop against the limit, the densest "
+        "place on each layer and the current of each via.",
+    "thermal_analyze": "Estimate how warm a board gets, in °C, from the power of its parts (the parameters Power Dissipation, Pd or Power, or power in W by designator) "
+        "and the losses in its copper. Answers with the peak, the warmest places with the nearest part, the temperature of each part and the assumptions.",
+    "stress_check": "Check the parts against their ratings: the voltage across capacitors, the power of resistors, the current and reverse voltage of LEDs and diodes, "
+        "and missing ratings. Net voltages come from voltages, or from power net names such as +3V3 and GND.",
+}
+
+# ---------------------------------------------------------------- the engine call of each shared tool
+POURED = ("stackup", "pcb-pours", "polygon-pour")
+Engine = namedtuple("Engine", "op modules")
+ENGINE = {
+    "find_parts": Engine("find_parts", ("authoring",)),
+    "run_drc": Engine("drc", ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets", "dfa", "drc", "polygon-pour", "si",
+                              "ipc2152", "drc-waivers", "drc-fixes")),
+    "run_erc": Engine("erc", ("erc", "query", "component-classes")),  # query: rules with a scope (InComponentClass(...), InNet(...))
+    "show_picture": Engine("render", ("canvas", "raster-canvas", "fab-outputs")),
+    "move_parts": Engine("move_component", ("sch-author", "sch-place")),
+    "delete_objects": Engine("delete_items", ("sch-author", "edit-selection", "channels")),
+    "route_connection": Engine("route", ("router", "pcb-appearance")),
+    "autoroute_nets": Engine("autoroute", ("autorouter", "autorouter-v2")),
+    "place_part": Engine("place_part_v2", ("authoring",)),
+    "connect_pins": Engine("connect", ("authoring",)),
+    "update_board": Engine("update_pcb", ("sch-author",)),
+    "pour_copper": Engine("pour", ("polygon-pour", "pour-manager", "board-edit")),
+    "si_analysis": Engine("si_analysis", (*POURED, "impedance", "rigid-flex", "rules", "si")),
+    "pdn_analyze": Engine("pdn_analyze", (*POURED, "pdn")),
+    "thermal_analyze": Engine("thermal_map", (*POURED, "board-shape", "variants", "pdn", "thermal")),
+    "stress_check": Engine("stress_check", ("variants", "hierarchy", "stress")),
+}
+
+# ---------------------------------------------------------------- the agent's list
+S = lambda n, text, **k: dict({"type": "string", "maxLength": n, "description": text}, **k)  # noqa: E731
+DOCUMENT = "ID of a board or sheet (get_context lists them)."
+SERVER_ONLY = {"mode", "source_sha256", "output_dir", "date"}
+# The shared tools the agent reads with and changes with, each with the arguments it does not get.
+READS = {"find_objects": ("action", "saved_query_id", "context", "count_only", "rule_id", "id", "name", "columns", "instance_id"),
+         "inspect_part": (), "find_parts": (), "run_drc": ("rule_set",), "run_erc": (),
+         "show_picture": ("format", "inline", "style", "variant"), "si_analysis": ("violations",),
+         "pdn_analyze": ("pitch", "max_cells", "max_vias", "multi_stage", "auto_upstream"), "thermal_analyze": ("pitch", "max_nodes", "spice_losses"),
+         "stress_check": ("node_voltages",)}
+CHANGES = {"move_parts": (), "set_values": ("include_locked", "split_wire"), "delete_objects": ("expect_count",), "route_connection": (),
+           "autoroute_nets": ("strategy", "engine"), "place_part": ("link", "ref_at", "value_at"), "connect_pins": ("power_style",),
+           "update_board": ("rooms", "failed_only"), "pour_copper": (), "stitch_vias": ("expect_count", "stale_only")}
+# Where a changing tool only looks: the arguments that say so.
+LOOKS = {"update_board": {"dry_run": True}, "stitch_vias": {"action": "status"}}
+# Inside set_values.changes: place and turn are move_parts, and the text places need the canvas.
+UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "refAt", "valueAt")
+
+# What an argument is for, where the server's table does not say it, or says it for a server.
+SAYS = {
+    "ids": "Object IDs (find_objects gives them).", "designators": "Designators, such as R1.", "component_id": "Designator or ID of the part.", "designator": "Designator, such as R1.",
+    "where": "Design query that finds the objects in document_id. Try it with find_objects first.", "ref": "New designator.", "value": "New value, such as 10k.",
+    "layer": "Copper layer, such as Top, Inner 1 or Bottom.", "layers": "Copper layers to use, such as Top and Bottom.", "net": "Net name.", "nets": "Net names.",
+    "components": "Designators or IDs of parts.", "parameters": "Parameter values by name; null removes one.", "dnp": "true: not fitted.", "mirror": "true mirrors the part on its sheet.",
+    "offset": "Rows to skip.", "limit": "Rows to answer with.", "rotation": "Degrees.", "width": "Width in mm.", "x": "mm", "y": "mm", "pad": "Pad number.", "unit": "Gate of the part, from 1.",
+    "category": "Kind of part, such as resistor.", "prefix": "Start of the designator, such as R.", "refs": "Designators of the parts to check.", "failing_only": "true lists only what fails.",
+    "all_documents": "true deletes the part on every sheet and board.", "polygon_ids": "IDs of the pours. Default: all.", "fence_ids": "IDs of the fences.", "repour": "Fill the pours again (default true).",
+    "name": "Its name.", "time_limit_ms": "How long the router may work, in ms.", "pins": "The pins.", "source": "What the fence follows: tracks, nets, a pour, a region or the outline.",
+    "hidden_layers": "Layers to leave out.", "highlight": "IDs of objects to bring out.", "airwires": "Draw the open connections (default true).", "side": "Side to look from.",
+    "remove_extras": "Remove footprints without a part on a sheet.", "remove_rooms": "Remove rooms whose channel is gone.", "dry_run": "true changes nothing.",
+    "direction": "pcb (default): from the sheets to the board. schematic: from the board to the sheets.", "match_decisions": "Answers to component_review of a dry_run: which part is which footprint.",
+    "rules": "Rule types, rule names or rule IDs. Default: all.", "checks": "Names of checks. Default: all.", "classes": "Classes to list. Default: all.",
+    "ambient": "Air temperature in °C.", "air": "Air flow; the number is its speed in m/s.", "temperature": "Copper temperature in °C.", "plating_um": "Copper in the via barrels, in µm.",
+    "target": "Impedance of a single track, in ohm.", "diff_target": "Impedance of a pair, in ohm.", "tolerance": "In %.", "rise_time_ns": "Rise time of the signals, in ns.",
+    "return_radius": "How far a return via may be, in mm.", "cap_radius": "How far a return capacitor may be, in mm.", "max_gap": "Longest break in the reference plane, in mm.",
+    "max_crosstalk_pct": "Limit of the crosstalk, in %.", "detail": "true adds each piece of each net.", "h_top": "Heat transfer from the top, in W/m²K.", "h_bottom": "Heat transfer from the bottom, in W/m²K.",
+    "edge": "What the board edge does.", "include_pdn": "Count the losses of the power nets.", "heatsinks": "Cooled areas of the board.", "max_hotspots": "Warmest places to list.", "max_parts": "Parts to list.",
+    "setups": "One for each power net: its voltage in V, its source and its loads in A.", "voltages": "Net voltages in V, by net name.", "derating": "Highest share of the rated voltage, in %, by dielectric.",
+    "resistor_margin": "Highest share of the rated power, in %.", "supply_margin": "How far a supply may be off, in %.", "worst_case": "Use the tolerance limits.",
+    "action": "What to do.", "kind": "What the fence follows.", "settings": "Settings of polygon_ids to change first. Lengths in mm, island_area in mm².", "changes": "One entry for each part, or for each query.",
+    "show_ref": "Show the designator.", "show_value": "Show the value.", "designator_height": "Height of the designator on the board, in mm.", "stamp": "stamp from component_review.", "targetStamp": "The target's stamp from component_review.",
+    "sources": "Where to look: the project library, the starter library, the built-in parts. Default: all.", "match": "What the part has.", "style": "How the net is drawn (default auto).",
+    "pin": "Pin number or name.", "def": "ID or name of the library part.", "from": "First end: a pad {component, pad}, or a point {x, y, layer}.", "to": "Other end, as from.",
+}
+OWN = {"where", "ids", "limit"}  # these replace the server's words
+REGION = {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1000000}, "minItems": 4, "maxItems": 4,
+          "description": "[left, top, right, bottom] in millionths of the page, from its top left. Default: the whole page."}
+SHEET_ID = S(256, "ID of the datasheet (datasheet_list).", minLength=1)
+PAGE_NO = {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Page number, from 1."}
+# The tools only the app has: (name, mode, description, arguments, required).
+APP_ONLY = [
+    ("get_context", "read", "Read what the user has open: the project, its boards and sheets with their IDs, the one on screen, the selected objects, and whether you may change the design. "
+        "Call it first.", {}, []),
+    ("inspect_net", "read", "Read one net of a board or sheet: its pins or pads, its tracks and vias with layer and width in mm, and what is not connected yet.",
+        {"net": S(256, "Net name, exactly as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: the one on screen.")}, ["net"]),
+    ("compare_draft", "read", "Compare your draft with the open design: your steps so far, the objects they add, change and delete, and the problems they solve and bring. "
+        "Call it before you hand over.", {}, []),
+    ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
+        {"step_id": S(64, "ID of the step, from the answer of the tool that made it.", minLength=1)}, []),
+    ("spice_sim", "read", "Simulate the open schematic with SPICE: op (operating point), dc (sweep), ac (frequency response) or tran (time). Needs the SPICE extension.",
+        {"analysis": {"enum": ["op", "dc", "ac", "tran"], "description": "Default op."},
+         "params": {"type": "object", "additionalProperties": False, "description": "Times in s, frequencies in Hz, voltages in V, temperature in °C.", "properties": {
+             "source": S(40, "Source to sweep, for dc."),
+             "nodes": {"type": "array", "items": S(64, "Net name."), "maxItems": 32, "description": "Nets to answer with. Default: all."},
+             **{k: {"type": "number"} for k in ("stop", "step", "fstart", "fstop", "points", "vstart", "vstop", "vstep", "temp")}}}}, []),
+    ("datasheet_list", "read", "List the PDF datasheets saved in the project, with their IDs and page counts.", {}, []),
+    ("datasheet_outline", "read", "Read the table of contents of a datasheet.", {"id": SHEET_ID}, ["id"]),
+    ("datasheet_search", "read", "Search the text of a datasheet. Answers with pages and excerpts, and the page to go on from.",
+        {"id": SHEET_ID, "query": S(256, "Words to find.", minLength=1), "start": dict(PAGE_NO, description="First page to search. Default 1."),
+         "max_pages": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Pages to search. Default 8."}}, ["id", "query"]),
+    ("datasheet_read_text", "read", "Read the text of one page of a datasheet, or of a region of it. At most 32 KB.", {"id": SHEET_ID, "page": PAGE_NO, "region": REGION}, ["id", "page"]),
+    ("datasheet_read_table", "read", "Read a table on a page of a datasheet as rows, such as a pin table or the electrical limits. At most 120 rows.",
+        {"id": SHEET_ID, "page": PAGE_NO, "region": REGION}, ["id", "page"]),
+    ("datasheet_snip_image", "read", "Look at a page of a datasheet, or a region of it, as a picture.",
+        {"id": SHEET_ID, "page": PAGE_NO, "region": REGION, "side": {"type": "integer", "minimum": 128, "maximum": 1024, "description": "Longer side in pixels. Default 640."}}, ["id", "page"]),
+    ("render_artifact", "read", "Show the user a small offline page you write, such as a chart or a table, in the conversation or in a pane beside it. An element with data-probe-ref or "
+        "data-probe-net, or window.waffleArtifact.probe({ref, net}), highlights that part or net on the canvas. At most 6 in one answer.",
+        {"html": {"type": "string", "minLength": 1, "description": "The page, with its styles and scripts inside. It has no network."},
+         "title": S(120, "Its heading."), "summary": S(240, "One sentence on what it shows."),
+         "placement": {"enum": ["inline", "pane"], "description": "In the conversation (default) or in the pane."},
+         "height": {"type": "number", "minimum": 1, "description": "Height in pixels, in the conversation."}}, ["html"]),
+]
+
+
+def _said(schema):
+    """The schema with a description on each argument it names."""
+    out = dict(schema)
+    if "properties" in schema:
+        out["properties"] = {k: _said(v if v.get("description") and k not in OWN or k not in SAYS else dict(v, description=SAYS[k])) for k, v in schema["properties"].items()}
+    if isinstance(schema.get("items"), dict):
+        out["items"] = _said(schema["items"])
+    return out
+
+
+def _needs(required):
+    return {k: v for row in required if isinstance(row, dict) for k, v in row.items()}
+
+
+def _agent_schema(name, props, required, hidden):
+    """The arguments the agent has of a server tool: (properties, required, needs)."""
+    props = {k: v for k, v in props.items() if k not in hidden and k not in SERVER_ONLY}
+    needs = {k: [b for b in v if set(b.get("required", ())) <= set(props)] for k, v in _needs(required).items()}
+    required = [k for k in required if isinstance(k, str) and k in props]
+    if name == "find_objects":  # the server's tool also keeps the saved queries
+        required, needs = ["query"], {}
+    elif name == "set_values":
+        change = props["changes"]["items"]
+        props["changes"] = dict(props["changes"], maxItems=500, items=dict(change, properties={k: v for k, v in change["properties"].items() if k not in UNSET}))
+    elif name == "pour_copper":  # the list of pours is a read, and a lock is the user's
+        settings = props["settings"]
+        props["settings"] = dict(settings, properties={k: v for k, v in settings["properties"].items() if k != "locked"})
+        props["action"] = dict(props["action"], enum=[v for v in props["action"]["enum"] if v != "list"])
+    elif name == "show_picture":
+        props["width"] = {"type": "integer", "minimum": 200, "maximum": 2400, "description": "Width in pixels. Default 1200."}
+    if "document_id" in props:
+        said = {"run_erc": " Lists only that sheet's findings; the whole project is still checked.", "show_picture": " Default: the first board."}
+        default = "" if name in ("find_objects", "inspect_part", "delete_objects", "set_values") else " Default: the first board."
+        props["document_id"] = S(256, DOCUMENT + said.get(name, default))
+    if name == "set_values":
+        props["document_id"] = S(256, DOCUMENT + " A part is on a sheet and on a board: say which one, or the change is refused.")
+    return _said({"properties": props})["properties"], required, needs
+
+
+def agent_tools():
+    """The agent's tools: [{name, mode, description, schema, needs?, looks?, engine?}]. engine is the call of headless.js: its op, its
+    modules (names of board_runner.MODULES), and how the arguments go in: set (fixed fields), under (the field that takes
+    the arguments) and names (an argument by the name the engine has for it)."""
+    import butter_commands
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import server
+    from automation import Automation, object_schema, published
+    from commands import COMMANDS, WHERE_MODULES
+
+    # The table of a server whose user allows everything. Only its declarations are read: no project, no engine.
+    host = SimpleNamespace(path=Path("project.waffle"), folder=None, foreign_source=False, read_only=False, butter_enabled=server.GRADUATED_BUTTER)
+    table = Automation(host).tools
+    rows = {**{name: (props, required) for name, _, props, required in server.TOOLS}, **{name: row[1:3] for name, row in table.items()},
+            **{name: (spec["props"], spec["required"]) for name, spec in COMMANDS.items()}}
+    out = []
+    for mode, names in (("read", READS), ("change", CHANGES)):
+        for name, hidden in names.items():
+            props, required, needs = _agent_schema(name, *rows[name], hidden)
+            if name in COMMANDS:
+                engine = {"op": "command", "set": {"command": name}, "under": "args", "modules": COMMANDS[name]["modules"]}
+            elif name == "find_objects":
+                data, spec = butter_commands.discover(host.butter_enabled)["butter.query.search"]
+                _, modules = butter_commands.module_plan(data, spec)
+                engine = {"op": "butter_command", "under": "args", "names": {"query": "source", "document_id": "documentId"}, "modules": ("butter", *modules),
+                          "set": {"feature": "query", "spec": spec, "mode": "read", "enabled": ["query"], "nested": {}}}
+            elif name in ENGINE:
+                engine = {"op": ENGINE[name].op, "modules": ENGINE[name].modules, **({"set": {"format": "png"}} if name == "show_picture" else {})}
+            else:
+                engine = None  # the page answers
+            if engine and "where" in props:
+                engine["modules"] = tuple(dict.fromkeys((*engine["modules"], *WHERE_MODULES)))
+            out.append(_row(name, mode, ABOUT[name], object_schema(props, [*required, *([needs] if needs else [])]), published, engine))
+    for name, mode, about, props, required in APP_ONLY:
+        out.append(_row(name, mode, about, object_schema(props, required), published, None))
+    return out
+
+
+def _row(name, mode, about, schema, published, engine):
+    description, shown = published(about, schema)
+    needs = {k: v for k, v in schema.items() if k not in shown}
+    return {"name": name, "mode": mode, "description": description, "schema": shown, **({"needs": needs} if needs else {}), **({"looks": LOOKS[name]} if name in LOOKS else {}), **({"engine": engine} if engine else {})}
+
+
+def engine_modules():
+    """Every engine module the agent's tools need, for the bundle of the worker that runs them."""
+    return tuple(dict.fromkeys(name for tool in agent_tools() for name in tool.get("engine", {}).get("modules", ())))

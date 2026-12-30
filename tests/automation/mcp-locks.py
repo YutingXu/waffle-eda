@@ -85,21 +85,21 @@ class LockedObjects(unittest.TestCase):
     #   no ...: what the sample lacks for the tool to run; it passes the same check as the others (dispatch in mcp/headless.js).
     #   kept: no object that was there changes a held field (the tool adds objects, or writes records of the project).
     CASES = {
-        "pour_polygons": [({"document_id": P, "polygon_ids": ["gndpour"], "settings": {"net": "VDD", "layer": "Top"}}, "refused"),
+        "pour_copper": [({"document_id": P, "polygon_ids": ["gndpour"], "settings": {"net": "VDD", "layer": "Top"}}, "refused"),
                           ({"document_id": P, "polygon_ids": ["gndpour"], "settings": {"name": "Plane"}}, "refused"),
                           ({"document_id": P, "action": "shelve"}, "refused"), ({"document_id": P, "action": "repour"}, "kept")],
         "propose_component_edits": [({"changes": [{"component_id": "b-R1", "field": "x", "value": 12}]}, "refused"), ({"changes": [{"component_id": "b-R1", "field": "value", "value": "9k"}]}, "open")],
-        "move_component": [({"component": "R1", "dx": 2, "dy": 1}, "refused")],
-        "delete_items": [({"document_id": P, "ids": ["thin"]}, "refused")],
+        "move_parts": [({"component": "R1", "dx": 2, "dy": 1}, "refused")],
+        "delete_objects": [({"document_id": P, "ids": ["thin"]}, "refused")],
         "run_script": [({"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 12}));"}, "refused"),
                        ({"code": "await api.transaction('Value', tx => tx.update('b-R1', {value: '9k'}));"}, "open")],
         "pipeline": [({"steps": [{"tool": "annotate", "args": {}}, {"tool": "pour_polygons", "args": {"document_id": P, "action": "shelve"}}]}, "refused")],
         "edit_generic_part": [({"designator": "R9", "value": "47k"}, "open"), ({"designator": "R9", "package": "0805"}, "refused")],
         "annotate": [({}, "open")], "optimise_bom": [({}, "kept")],
-        "run_command": [({"command": "edit_components", "args": {"document_id": P, "changes": [{"component_id": "b-R1", "value": "9k"}]}}, "open"),
-                        ({"command": "edit_components", "args": {"document_id": P, "changes": [{"component_id": "b-R1", "value": "9k", "x": 12}]}}, "refused"),
+        "run_command": [({"command": "set_values", "args": {"document_id": P, "changes": [{"component_id": "b-R1", "value": "9k"}]}}, "open"),
+                        ({"command": "set_values", "args": {"document_id": P, "changes": [{"component_id": "b-R1", "value": "9k", "x": 12}]}}, "refused"),
                         ({"command": "delete_document", "args": {"document_id": P}}, "deleted")],
-        "autoroute": [({"document_id": P, "time_limit_ms": 2000}, "kept")], "fanout": [({"document_id": P}, "kept")],
+        "autoroute_nets": [({"document_id": P, "time_limit_ms": 2000}, "kept")], "fanout": [({"document_id": P}, "kept")],
         "route_connection": [({"document_id": P, "from": {"component": "J1", "pad": "1"}, "to": {"component": "C2", "pad": "1"}, "net": "VDD"}, "kept")],
         "multi_route": [({"document_id": P, "starts": [{"component": "R2", "pad": "1"}, {"component": "J2", "pad": "1"}], "to": [24, 15]}, "kept")], "route_bus": [({"document_id": P, "nets": ["VDD", "VIN"], "from": [6, 4], "waypoints": [[8, 3]]}, "kept")],
         "propose_placement": [({"document_id": P, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}, "refused")], "place_support_components": [({"document_id": P}, "kept")],
@@ -108,8 +108,8 @@ class LockedObjects(unittest.TestCase):
         "place_generic_part": [({"family": "resistor", "x": 92.71, "y": 78.74, "document_id": S, "split_wire": True}, "kept")],
         "add_wire": [({"sheet": S, "points": [[92.71, 78.74], [92.71, 120.65]], "allow_join": True}, "kept")],
         "add_net_label": [({"sheet": S, "text": "VIN", "x": 92.71, "y": 78.74}, "kept")], "add_power_port": [({"sheet": S, "net": "GND", "x": 92.71, "y": 78.74}, "kept")],
-        "connect": [({"sheet": S, "net": "VIN", "pins": [{"designator": "R2", "pin": "1"}, {"designator": "C1", "pin": "1"}], "allow_join": True}, "kept")],
-        "update_pcb": [({"document_id": P}, "kept")], "import_netlist": [({"text": "[\nR1\n0603\n1k\n]\n(\nA\nR1-1\n)\n", "format": "protel"}, "kept")],
+        "connect_pins": [({"sheet": S, "net": "VIN", "pins": [{"designator": "R2", "pin": "1"}, {"designator": "C1", "pin": "1"}], "allow_join": True}, "kept")],
+        "update_board": [({"document_id": P}, "kept")], "import_netlist": [({"text": "[\nR1\n0603\n1k\n]\n(\nA\nR1-1\n)\n", "format": "protel"}, "kept")],
         "update_parts_from_library": [({"def_id": "std-r"}, "kept")], "replicate_layout": [({"document_id": P}, "no rooms")],
         "stackup_propose": [({"document_id": P, "preset": "4"}, "kept")], "set_board_outline": [({"document_id": P, "rect": [0, 0, 50, 40]}, "kept")],
         "topology": [({"document_id": P, "action": "set_order", "net": "GND", "order": ["C1.2", "C2.2"]}, "kept")], "xsignals": [({"document_id": P, "action": "add", "xsignals": [{"name": "X", "from": {"ref": "J1", "pin": "2"}, "to": {"ref": "R1", "pin": "1"}}]}, "kept")],
@@ -120,10 +120,10 @@ class LockedObjects(unittest.TestCase):
     # Tools that cannot change an object of the open design, and what they write. Those that write the project have arguments
     # that do (ReleasedDesign); <violation>, <waiver> and <comment> name records of its sample.
     ELSEWHERE = {
-        "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "export_assembly_step", "render",
+        "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "export_assembly_step", "show_picture",
                                     "export_pdf", "release", "release_assembly", "run_output_job", "export_netlist", "export_idx"},
         "records of the project or a document": {
-            "query": {"action": "save_query", "name": "Tracks", "query": "track"}, "waive": {"violation_key": "<violation>"}, "waivers": {"action": "remove", "ids": ["<waiver>"]},
+            "find_objects": {"action": "save_query", "name": "Tracks", "query": "track"}, "waive": {"violation_key": "<violation>"}, "waivers": {"action": "remove", "ids": ["<waiver>"]},
             "constraints": {"document_id": P, "action": "set", "tab": "nets", "name": "GND", "key": "widthMin", "value": 0.4},
             "propose_rule_change": {"document_id": P, "changes": [{"action": "set_net_class", "name": "Power", "nets": ["VDD"]}]},
             "apply_fab_preset": {"document_id": P, "preset": "jlcpcb-2l"}, "add_comment": {"component": "R1", "text": "Late"}, "resolve_comment": {"comment_id": "<comment>"},
@@ -380,7 +380,7 @@ class ReleasedDesign(unittest.TestCase):
             cases += [("run_command", {"command": name, "args": args}) for name, args in butter.items()]
             alone = {name for name, (_, spec) in discover(FEATURE_HANDLERS).items() if spec.get("mcpAdapter")}  # no pipeline takes them
             if engine:  # the calls that await something; the rest is the same code on either engine
-                cases = [(name, args) for name, args in cases if name in ("query", "run_script") or args.get("command") in butter]
+                cases = [(name, args) for name, args in cases if name in ("find_objects", "run_script") or args.get("command") in butter]
             unmade = [{"command": name, "args": args} for name, args, _, works in smoke if not works]  # may fail: the sample lacks what they need
             base = json.loads(Path(self.edit(released, "run_command", {"command": "set_revision_status", "args": self.OPERATIONS["set_revision_status"]}, "proposal")["proposal_file"]).read_text())["format2_base"]
 

@@ -119,7 +119,7 @@ globalThis.WaffleAuthorV2 = (() => {
     if (!a.query && !a.match) fail("Name the part with def (library ID or name), or find it with query or match.");
     const hits = search(p, a);
     if (!hits.length) {
-      if (a.match?.mpn != null) fail("No library part has the part number " + JSON.stringify(String(a.match.mpn)) + ". Waffle never invents part numbers: add it to a part's parameters, create the part (create_symbol, create_footprint) or place a generic part and set its parameters.");
+      if (a.match?.mpn != null) A.refuse("No library part has the part number " + JSON.stringify(String(a.match.mpn)) + ". Waffle never invents part numbers: add it to a part's parameters, or place a generic part and set its parameters.", "Or create the part with create_symbol and create_footprint.");
       const near = search(p, {query: words(a.query).slice(0, 1).join(" ")}).slice(0, 8).map(h => h.d.id);
       fail("No placeable library part matches" + (a.query ? " " + JSON.stringify(String(a.query)) : "") + (a.match ? " " + JSON.stringify(a.match) : "") + "." +
         (near.length ? " Close: " + near.join(", ") + "." : " Try find_parts with a shorter query."));
@@ -183,7 +183,7 @@ globalThis.WaffleAuthorV2 = (() => {
         if (stub > 0) {
           at = [round(info.at[0] + info.dir[0] * stub), round(info.at[1] + info.dir[1] * stub)];
           const onPin = placed.find(c => A.same(c.at, at));
-          if (onPin) fail(x.designator + " pin " + x.pin + "'s stub would end on " + onPin.what + " at " + at.join(", ") + ", shorting them: change the stub length, or wire this pin with add_wire and add_net_label.");
+          if (onPin) A.refuse(x.designator + " pin " + x.pin + "'s stub would end on " + onPin.what + " at " + at.join(", ") + ", shorting them: change the stub length.", "Or wire this pin with add_wire and add_net_label.");
           wire = ctx.author.add_wire({sheet: doc.id, points: [info.at, at], snap: false, ...(a.allow_join ? {allow_join: true} : {})}).id;
         }
         const m = marker(x, at);

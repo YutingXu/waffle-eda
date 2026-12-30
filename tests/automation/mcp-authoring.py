@@ -80,7 +80,7 @@ class Authoring(unittest.TestCase):
         empty_project(path)
         t = self.server(path).tool
         listed = {x["name"] for x in self.server(path).request("tools/list", {})["tools"]}
-        self.assertTrue({"find_parts", "add_library_part", "place_part", "connect", "export_netlist", "import_netlist", "multi_route"} <= listed)
+        self.assertTrue({"find_parts", "add_library_part", "place_part", "connect_pins", "export_netlist", "import_netlist", "multi_route"} <= listed)
 
         # Browse all parts with {} (no query/match required).
         all_parts = t("find_parts", {"limit": 5})
@@ -197,7 +197,7 @@ class Authoring(unittest.TestCase):
         s = self.server(path, allow_write=False)
         t = s.tool
         # No write without --allow-write: the mode is absent from the schema and refused when given.
-        for name in ("place_part", "connect", "import_netlist", "multi_route", "pipeline"):
+        for name in ("place_part", "connect_pins", "import_netlist", "multi_route", "pipeline"):
             schema = next(x for x in s.request("tools/list", {})["tools"] if x["name"] == name)["inputSchema"]
             self.assertEqual(schema["properties"]["mode"]["enum"], ["proposal"], name)
         self.assertIn("--allow-write", t("place_part", {"def": "std-r", "x": 0, "y": 0, "mode": "write"}, error=True))
@@ -364,7 +364,7 @@ class Authoring(unittest.TestCase):
         t = s.tool
         schemas = {x["name"]: x["inputSchema"] for x in s.request("tools/list", {})["tools"]}
         schemas.update((c["command"], c["schema"]) for c in t("list_commands", {"detail": "full"})["commands"])
-        for name in ("place_part", "place_generic_part", "rotate", "mirror", "edit_components"):
+        for name in ("place_part", "place_generic_part", "rotate", "mirror", "set_values"):
             self.assertEqual(schemas[name]["properties"]["split_wire"]["type"], "boolean", name)
 
         def command(name, args):

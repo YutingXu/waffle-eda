@@ -3,7 +3,7 @@
 //   1. canvas-gpu.js fillRing / bridgeHoles: O((V + H) log^2(V + H)) cutout bridging vs naive O(H * V) oracle
 //   2. save-cache.js patched(): O(R + K + P) doubly-linked region patching vs full canonical draft
 //   3. canvas.js apply(): O(N + P log P) in-place rank merge and batch tail removal vs fresh view
-//   4. commands-headless.js targets / add_items / edit_components: O(N + C + L) indexed batch edits
+//   4. commands-headless.js targets / add_items / set_values: O(N + C + L) indexed batch edits
 // Run: node tests/canvas/shell-algo-parity.cjs   (or ./scripts/test-jsc.sh shell-algo-parity)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -339,8 +339,8 @@ for (const name of [
   assert.throws(() => CH.run(project, "add_items", {document_id: pcb.id, items: [{kind: "part", def: "obs_mir", ref: "R999", value: "1k", x: 0, y: 0}]}),
     /obsolete/, "add_items resolves mirrorOf to obsolete primary");
 
-  // edit_components: batch designator swap + chained rename + component_id + where (doc order).
-  CH.run(project, "edit_components", {
+  // set_values: batch designator swap + chained rename + component_id + where (doc order).
+  CH.run(project, "set_values", {
     document_id: pcb.id,
     changes: [
       {designator: "r1", ref: "R_TMP"},
@@ -358,18 +358,18 @@ for (const name of [
   assert.equal(pcb.items[4].dnp, true);
 
   // Refusal when passing designator as component_id or unknown designator.
-  assert.throws(() => CH.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "R1", dnp: false}]}),
-    /R1 is a designator/, "edit_components identifies designator passed as component_id");
+  assert.throws(() => CH.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "R1", dnp: false}]}),
+    /R1 is a designator/, "set_values identifies designator passed as component_id");
   assert.throws(() => CH.run(project, "set_locked", {document_id: pcb.id, ids: ["R1"], locked: true}),
     /R1 is a designator/, "targets() identifies designator passed in ids");
 
   // Unscoped multi-document designator disambiguation + conflict refusal.
   sch.items.push({id: "sp1", kind: "part", def: "def0", ref: "U1", value: "IC", x: 10, y: 10, pinNets: {}});
-  const resUnscoped = CH.run(project, "edit_components", {changes: [{designator: "U1", dnp: true}]});
+  const resUnscoped = CH.run(project, "set_values", {changes: [{designator: "U1", dnp: true}]});
   assert.equal(resUnscoped.document_id, sch.id);
   assert.equal(sch.items[0].dnp, true);
   sch.items.push({id: "sp2", kind: "part", def: "def0", ref: "R1", value: "10k", x: 20, y: 10, pinNets: {}});
-  assert.throws(() => CH.run(project, "edit_components", {changes: [{designator: "R1", dnp: true}]}),
+  assert.throws(() => CH.run(project, "set_values", {changes: [{designator: "R1", dnp: true}]}),
     /More than one document holds/, "unscoped duplicate designator across docs refuses cleanly");
 
   // targets() with N designators (case-insensitive) via set_locked.

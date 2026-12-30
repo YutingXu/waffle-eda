@@ -535,7 +535,7 @@ require("../support/async-suite.cjs")(async () => {
     const track = prj => prj.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track"); const widen = proposalFor(s, changed(s, prj => { track(prj).width += .1; }));
     mcpCall("load", {digest: "saved"}, JSON.stringify(s));
     assert.deepEqual([JSON.parse(mcpCall("apply_proposal", {write: false, offset: 0, limit: 10}, JSON.stringify(widen))[0]).total,
-      JSON.parse(mcpCall("apply_proposal", {write: true}, JSON.stringify(widen))[0])], [1, {read_only_revision: READ_ONLY + " Use run_command new_revision."}]);
+      JSON.parse(mcpCall("apply_proposal", {write: true}, JSON.stringify(widen))[0])], [1, {read_only_revision: READ_ONLY + " Use run_command new_revision.", reason: READ_ONLY}]);
     assert.throws(() => mcpCall("apply_proposal", {write: true}, JSON.stringify(proposalFor(s, changed(s, prj => { prj.revisions = []; })))), /never deleted/);
     const [head, saved] = mcpCall("export", {});
     assert.deepEqual([JSON.parse(head).working, track(JSON.parse(saved)).width, runCmd(s, "set_variant", {variant: null})], [false, track(s).width, {before: null, active: null}]);

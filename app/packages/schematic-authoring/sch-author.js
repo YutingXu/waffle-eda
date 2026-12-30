@@ -347,15 +347,25 @@ globalThis.WaffleSchAuthor = (() => {
     if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
     return {shape: r.shape, corners: out};
   }
+  // Moves the part a.component to its place, or each of a.moves ({component, x, y, dx, dy, rotation}): all of them, or none.
   function moveComponent(p, a) {
-    const doc = documentOf(p, a.board, "pcb"), part = A.findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
-    if (part.locked) fail(part.ref + " is locked.");
-    const x = num(a.x) ? a.x : part.x + (num(a.dx) ? a.dx : 0), y = num(a.y) ? a.y : part.y + (num(a.dy) ? a.dy : 0);
-    if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
-    if (a.rotation != null && !num(a.rotation)) fail("rotation is in degrees.");
-    const defs = defsOf(p);
-    globalThis.WafflePCBEdit.applyField(doc, p, [part.id], "pose", {x: round(x), y: round(y), ...(a.rotation != null ? {angle: round(((a.rotation % 360) + 360) % 360)} : {})}, defs);
-    return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
+    const sheet = a.board != null && A.findDocument(p, a.board)?.kind === "schematic", doc = documentOf(p, a.board, sheet ? "schematic" : "pcb"), poses = new Map();
+    const beside = a.moves ? ["component", "x", "y", "dx", "dy", "rotation"].filter(k => a[k] != null) : [];
+    if (beside.length) fail("moves takes no " + beside.join(", ") + " beside it. Give each part its own entry in moves, with its own place.");
+    for (const [n, m] of (a.moves || [a]).entries()) {
+      const part = A.findPart(doc, m.component ?? fail("Name the component (designator or ID)."), (a.moves ? "moves[" + n + "]." : "") + "component" + (a.board != null ? " (in document_id)" : ""));
+      if (part.locked) A.refuse(part.ref + " is locked.", "", "lock");
+      if (poses.has(part)) fail(part.ref + " is listed twice.");
+      const x = num(m.x) ? m.x : part.x + (num(m.dx) ? m.dx : 0), y = num(m.y) ? m.y : part.y + (num(m.dy) ? m.dy : 0);
+      if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
+      if (m.rotation != null && !num(m.rotation)) fail("rotation is in degrees.");
+      if (sheet && m.rotation % 90) fail("rotation on a sheet is a multiple of 90 degrees.");
+      poses.set(part, {x: round(x), y: round(y), ...(m.rotation != null ? {angle: round(((m.rotation % 360) + 360) % 360)} : {})});
+    }
+    globalThis.WafflePCBEdit.placeAll(doc, p, new Map([...poses].map(([part, pose]) => [part.id, pose])), defsOf(p));
+    const moved = [...poses.keys()].map(part => ({id: part.id, at: [part.x, part.y], rotation: part.angle || 0}));
+    return a.moves ? {document_id: doc.id, moved, ref: Object.fromEntries([...poses.keys()].map(part => [part.id, part.ref]))} :
+      {...moved[0], document_id: doc.id, ref: [...poses.keys()][0].ref};
   }
   function deleteItems(p, a) {
     const ids = new Set(a.ids || []), removed = [], missing = [], Q = globalThis.WaffleQuery;
@@ -374,7 +384,7 @@ globalThis.WaffleSchAuthor = (() => {
       for (const h of hits) ids.add(h.id);
     }
     const found = new Set();
-    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
+    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) A.refuse((i.ref || i.kind) + " is locked.", "Unlock it first.", "lock"); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
     const defs = defsOf(p), row = (d, i) => ({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
@@ -382,7 +392,7 @@ globalThis.WaffleSchAuthor = (() => {
       const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
-      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
+      if (own) A.refuse(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel.", "To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
       removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }
