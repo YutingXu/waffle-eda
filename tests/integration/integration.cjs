@@ -113,9 +113,16 @@ async function setup({demo=true,coldScripts=[]}={}) {
   for(const owner of [window.Document.prototype,window.Element.prototype]){
     for(const method of ["querySelector","querySelectorAll","matches","closest"]){
       const original=owner[method];
-      if(original)owner[method]=function(selector){return original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]").replace(/:popover-open\b/g,"[data-test-popover]"));};
+      if(original)owner[method]=function(selector){return method==="querySelector"&&this===document&&/^#[\w-]+$/.test(selector)?document.getElementById(selector.slice(1)):original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]").replace(/:popover-open\b/g,"[data-test-popover]"));};
     }
   }
+  // LinkeDOM walks the page for each id. The element found last is the one while it has the id and is in the page.
+  const byId=new Map(),getElementById=document.getElementById;
+  document.getElementById=id=>{
+    let found=byId.get(id);
+    if(found?.id!==id||!found.isConnected)byId.set(id,found=getElementById.call(document,id));
+    return found;
+  };
   prototype.show=function(){this.setAttribute("open","");this.open=true;};
   prototype.showModal=function(){this.setAttribute("data-test-modal","");this.setAttribute("open","");this.open=true;};
   prototype.close=function(){
