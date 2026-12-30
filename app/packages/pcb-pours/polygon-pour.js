@@ -12478,8 +12478,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(!ids.length&&!adoptSource)return ready(report.regions);
     if(options.solve===false)return pending(ids);
     const drawing={...(doc.pcbDrawing||{annotations:{}})},view={...doc,items:[...doc.items],pcbDrawing:drawing};
-    // (The copy is not in the project, where its own rules would read otherwise.)
-    const ruled={...context,rules:pourRules(doc,context)??undefined},viewOptions=scopedBoardView(doc,defs,ruled);
+    // (The copy is not in the project: rules of its own would read otherwise there, WaffleRules.stored.)
+    const ruled=doc.rules==null?context:{...context,rules:pourRules(doc,context)??undefined},viewOptions=scopedBoardView(doc,defs,ruled);
     if(drawing.pours)drawing.pours=adoptSource?drawing.pours.map(r=>r.polygon==null?r:{...r}):[...drawing.pours];
     if(drawing.pourSignatures)drawing.pourSignatures={...drawing.pourSignatures};
     // (A report made now has verified the stamp; one that was remembered has not seen an edit nobody reported.)
