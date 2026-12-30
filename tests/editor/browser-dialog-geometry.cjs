@@ -105,6 +105,25 @@ async function openFixture(browser, profile) {
         return open.apply(this, args);
       };
     }
+    // What owes the page an answer: a worker that was asked (as in scripts/click-through.sh), and IndexedDB.
+    const owed = window.geometryOwed = new Set();
+    const settles = (target, ...ends) => {
+      for (const end of ends) target.addEventListener(end, event => { if (!("progress" in Object(event.data))) owed.delete(target); });
+      return target;
+    };
+    window.Worker = class extends Worker {
+      constructor(...args) { super(...args); settles(this, "message", "error"); }
+      postMessage(...args) { super.postMessage(...args); owed.add(this); }
+      terminate() { owed.delete(this); super.terminate(); }
+    };
+    for (const [type, name, ...ends] of [[IDBFactory, "open", "success", "error"], [IDBDatabase, "transaction", "complete", "abort"]]) {
+      const ask = type.prototype[name];
+      type.prototype[name] = function (...args) {
+        const request = settles(ask.apply(this, args), ...ends);
+        owed.add(request);
+        return request;
+      };
+    }
     const attribute = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {
       if (name === "role" && value === "dialog" && this.tagName !== "DIALOG") observe(this, "popover");
@@ -150,6 +169,8 @@ async function demo(page) {
   await ensureStartPage(page);
   await demoButton(page).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+  // The Start page goes after the project came: a command that opens it again would find it open.
+  await page.locator(".sp-dialog").waitFor({state:"hidden"});
 }
 
 async function readyPreferences(page) {
@@ -624,6 +645,29 @@ async function dismiss(page) {
   });
 }
 
+// Waits until a surface has not changed for `rest` ms and nothing is under way: a module, a worker's or IndexedDB's
+// answer (geometryOwed), what aria-busy marks, a status such as "Checking…". One that never rests, such as a running
+// log, gets 5 s.
+async function atRest(locator, rest) {
+  await locator.evaluate((node, rest) => new Promise(resolve => {
+    const began = performance.now();
+    let since = began, place;
+    const changes = new MutationObserver(() => { since = performance.now(); });
+    changes.observe(node, {subtree:true, childList:true, characterData:true, attributes:true});
+    const working = () => geometryOwed.size || WaffleLazy.pending(WaffleLazy.modules()) || node.querySelector('[aria-busy="true"]') ||
+      [...node.querySelectorAll(".ui-status-text,[role=status]")].some(status => status.textContent.endsWith("…"));
+    const look = () => {
+      const now = performance.now(), {x, y, width, height} = node.getBoundingClientRect(), last = place;
+      place = [x, y, width, height].join();
+      if (place !== last || working()) since = now;
+      if (now - since < rest && now - began < 5000) return requestAnimationFrame(look);
+      changes.disconnect();
+      resolve();
+    };
+    look();
+  }), rest);
+}
+
 async function auditDialogs(page, session, report, action, context, original) {
   const opened = (await snapshotSurfaces(page)).filter(surface => !original.has(surface.id));
   const first = report.dialogs.length;
@@ -636,18 +680,9 @@ async function auditDialogs(page, session, report, action, context, original) {
         report.dialogs.push({...surface, action, context, ...await report.audit(page, session, surface), failures:[]});
         continue;
       }
+      // The small windows are not measured after the full one here, which would have given the surface time to fill.
+      await atRest(locator, report.windows === "small" ? 500 : 100);
       if (report.windows === "small") {
-        // Nothing measures the full window first here, so the surface has not had that time to fill and take its place.
-        await locator.evaluate(node => new Promise(resolve => {
-          let last, still = 0, frames = 60;
-          const look = () => {
-            const {x, y, width, height} = node.getBoundingClientRect(), now = [x, y, width, height, node.innerHTML].join();
-            still = now === last && !WaffleLazy.pending(WaffleLazy.modules()) ? still + 1 : 0;
-            last = now;
-            if (still < 3 && frames--) requestAnimationFrame(look); else resolve();
-          };
-          look();
-        }));
         const measurements = await G.fitMinimum(page, session, locator);
         report.dialogs.push({...surface, action, context, measurements, failures:G.failures(measurements)});
         continue;
@@ -735,14 +770,14 @@ async function probeDialog(page, session, report, action, context, open, require
       return;
     }
     opened = await page.evaluate(({known, required}) => new Promise(resolve => {
-      // A command that opens a feature for the first time loads its scripts, then shows it within a few frames. Counted
-      // in frames, because a busy machine draws them late.
-      const until = performance.now() + (required ? 1500 : 0);
+      // A command that opens a feature for the first time loads its scripts, or reads what is stored, then shows it within
+      // a few frames. Counted in frames, because a busy machine draws them late.
+      const began = performance.now(), until = began + (required ? 1500 : 0);
       let frames = 8;
       const look = () => {
         if ([...document.querySelectorAll("[data-geometry-surface]")].some(node =>
           !known.includes(node.dataset.geometrySurface) && node.getClientRects().length)) return resolve(true);
-        if (WaffleLazy.pending(WaffleLazy.modules())) frames = 8;
+        if ((geometryOwed.size || WaffleLazy.pending(WaffleLazy.modules())) && performance.now() - began < 5000) frames = 8;
         if (frames-- > 0 || performance.now() < until) requestAnimationFrame(look); else resolve(false);
       };
       look();
