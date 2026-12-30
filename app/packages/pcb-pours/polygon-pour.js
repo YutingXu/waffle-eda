@@ -12478,13 +12478,14 @@ globalThis.WafflePolygonPour=(()=>{
     if(!ids.length&&!adoptSource)return ready(report.regions);
     if(options.solve===false)return pending(ids);
     const drawing={...(doc.pcbDrawing||{annotations:{}})},view={...doc,items:[...doc.items],pcbDrawing:drawing};
-    const viewOptions={...scopedBoardView(doc,defs,context),rules:pourRules(doc,context)??undefined};
+    // (The copy is not in the project, where its own rules would read otherwise.)
+    const ruled={...context,rules:pourRules(doc,context)??undefined},viewOptions=scopedBoardView(doc,defs,ruled);
     if(drawing.pours)drawing.pours=adoptSource?drawing.pours.map(r=>r.polygon==null?r:{...r}):[...drawing.pours];
     if(drawing.pourSignatures)drawing.pourSignatures={...drawing.pourSignatures};
     // (A report made now has verified the stamp; one that was remembered has not seen an edit nobody reported.)
     const publication=report===known?{}:{drawing,saved:doc.sourcePourSignature??drawing.sourceHatchSignature,verified:true};
-    if(adoptSource&&adopt(view,defs,{...context,detached:true},false,publication)){
-      ids=requested(publication.signatures?staleFromSignatures(view,publication.signatures):inspectCopper(view,defs,context).stale);
+    if(adoptSource&&adopt(view,defs,{...ruled,detached:true},false,publication)){
+      ids=requested(publication.signatures?staleFromSignatures(view,publication.signatures):inspectCopper(view,defs,ruled).stale);
       if(!ids.length)return ready(WaffleCopper.regions(view));
     }
     // Eagle has outlines only. Solve once here.
