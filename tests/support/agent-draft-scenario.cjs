@@ -26,6 +26,12 @@ module.exports = async function agentDraftScenario() {
     // ---- a part moves, its net is routed again, and what no longer holds is found
     const untouched = pages(), context = await ask("get_context");
     same([context.released, context.documents.map(d => d.kind), context.steps], [false, ["schematic", "pcb"], []], "the context");
+    const caps = (await ask("find_objects", {query: "capacitor where value < 50nF", fields: ["designator", "value"], document_id: board().id})).rows;
+    same(caps.map(r => r.fields), [{designator: "C1", value: "10 nF"}], "a quantity is told as an engineer writes it");
+    await refusal("find_objects", {query: "capacitor where value = \"10nF\""}, /without quotes/);
+    await refusal("find_objects", {query: "capacitor in net VDD"}, /pad in net VDD/);
+    await refusal("run_erc", {checks: ["shorts"]}, /no check shorts\. Its checks are .*unconnectedPins/);
+    await refusal("show_picture", {highlight: ["C1", "X1"]}, /nothing on Sensor board is called X1/);
     const [track] = (await ask("find_objects", {query: "track where net = \"VOUT\"", document_id: board().id})).rows, at = part("R2").x;
     await change("delete_objects", {ids: [track.id]}, "Delete track VOUT", []);
     const moved = await change("move_parts", {moves: [{component: "R2", dx: 1}, {component: "J2", rotation: 180}, {component: "C1", dx: 0, dy: 0}]}, "Move R2, J2", []);
@@ -47,7 +53,7 @@ module.exports = async function agentDraftScenario() {
     same([picture._mcpImage.mimeType, picture._mcpImage.data.slice(0, 11)], ["image/png", "iVBORw0KGgo"], "a picture");
     ok((await ask("show_picture", {part: "R2", document_id: sheet().id})).kind === "schematic", "and one of a sheet");
     // ---- the ticked steps alone, against the open design: all of them, or the deletion without the new route
-    const ticked = steps => WaffleAgentDraft.check(steps.flatMap(s => s.ops)), whole = await ticked(draft.steps()), alone = await ticked(draft.steps().slice(0, 1));
+    const ticked = steps => WaffleAgentDraft.check(P.compose(steps.map(s => s.ops))), whole = await ticked(draft.steps()), alone = await ticked(draft.steps().slice(0, 1));
     same([whole.introduced.items.some(v => v.type === "unrouted"), whole.complete], [false, true], "the route closes what the deletion opened");
     const opened = alone.introduced.items.find(v => v.type === "unrouted");
     ok(alone.introduced.total > 0 && opened.title && opened.at && opened.document_id === board().id && opened.objects.every(o => o.id && o.name), "a problem that can be pointed at: " + JSON.stringify(opened));
@@ -107,6 +113,34 @@ module.exports = async function agentDraftScenario() {
     same(await bring(), [["netAntennae", ["track VOUT"]]], "its open end is one");
     user(d => { d.items.find(i => i.ref === "J2").x = stood; }, [part("J2")]);
     same((await ask("undo_step")).step.id, "s19", "taken back as the first call after an edit");
+    // ---- the board update goes through locked copper, wherever its step is judged, and says what it leaves
+    const label = sheet().items.find(i => i.kind === "netlabel" && i.text === "BUF"), held = board().items.filter(i => i.kind === "track" && i.net === "BUF"), hold = locked => user(() => { for (const i of held) i.locked = locked; }, held);
+    hold(true);
+    await change("set_values", {changes: [{object_id: label.id, text: "OUT"}]}, "Change net label BUF", []);
+    await change("update_board", {}, "Update the board from the schematic", ["s18", "s20"]);
+    same([(await bring()).map(([type]) => type), (await ask("run_drc", {mine_only: true})).open.items], [["unrouted"], undefined], "the check and the replay let it through: only the deleted track is missed");
+    await refusal("delete_objects", {ids: [held[0].id]}, /is locked\. Only the user can unlock/);
+    same((await ask("undo_step", {step_id: "s20"})).undone.length, 2, "and it can be taken back");
+    hold(false);
+    const extra = {...A.clone(part("C2")), id: "extra", ref: "X9", x: 6, y: 6, link: undefined, pinNets: {}};
+    user(d => { d.items.push(extra); }, [extra]);
+    const {notes: left} = await change("update_board", {}, "Update the board from the schematic", ["s18"]);
+    same(left, ["X9 (no part on the sheets) stays on the board. remove_extras removes it."], "what is left out is told");
+    await refusal("update_board", {}, /^Nothing was updated\. X9 \(no part on the sheets\) stays on the board\. remove_extras removes it\.$/);
+    await ask("undo_step");
+    await refusal("update_board", {parts: ["R99"]}, /No part R99/);
+    user(d => { d.items.pop(); }, [extra]);
+    // ---- a board with another name for a net: a part joins it under the board's own
+    const renamed = board().items.filter(i => i.net === "VDD" || Object.values(i.pinNets || {}).includes("VDD")), name = (from, to) => user(() => {
+      for (const i of renamed) { if (i.net === from) i.net = to; for (const k in i.pinNets) if (i.pinNets[k] === from) i.pinNets[k] = to; } }, renamed);
+    name("VDD", "VDD_1");
+    await change("place_part", {def: "std-c", sheet: sheet().id, x: 180, y: 100, designator: "C7"}, "Place C7", []);
+    await change("connect_pins", {net: "VDD", pins: [{designator: "C7", pin: "1"}]}, "Connect VDD", ["s23"]);
+    await change("update_board", {parts: ["C7"]}, "Update C7 on the board", ["s23", "s24"]);
+    const joined = (await ask("inspect_net", {net: "VDD_1", document_id: board().id})).places[0].pins.items;
+    ok(joined.some(p => p.part === "C7" && p.pin === "1") && joined.some(p => p.part === "U1"), "C7 is on the net of the others: " + JSON.stringify(joined));
+    same((await ask("undo_step", {step_id: "s23"})).undone.length, 3, "all of it is taken back");
+    name("VDD_1", "VDD");
     // ---- what is refused
     user(d => { d.items.find(i => i.ref === "J1").locked = true; }, [part("J1")]);
     await refusal("move_parts", {component: "J1", dx: 1}, /^J1 is locked\. Only the user can unlock an object\.$/);
@@ -122,9 +156,13 @@ module.exports = async function agentDraftScenario() {
     user(d => { d.items.push(...many); }, many);
     await refusal("delete_objects", {ids: many.slice(0, 5000).map(v => v.id), document_id: board().id}, /at most 5000 changes/);
     ok((await ask("find_objects", {query: "via"})).total >= many.length, "and they are still in the draft");
-    same((await ask("delete_objects", {ids: many.slice(0, 20).map(v => v.id), document_id: board().id})).step.title, "Delete 20 objects", "many of one name are counted");
+    same((await ask("delete_objects", {ids: many.slice(0, 20).map(v => v.id), document_id: board().id})).step.title, "Delete 20 vias", "many of one name are counted");
+    same((await ask("set_values", {changes: [{where: "track in net VDD", width: .3}], document_id: board().id})).step.title.replace(/\d+/, "N"), "Set N tracks of VDD to 0.3 mm", "one value for many is in the title");
     H.project().revision = {...H.project().revision, id: "rev-a", letter: "A", status: "released"};
     WaffleAgentDraft.rest();   // (set past the editor, which would have told of an edit)
+    const after = await ask("run_drc", {mine_only: true});
+    ok(/released design, without the steps/.test(after.note) && draft.steps().length, "the draft can still read, and says of what");
+    await refusal("move_parts", {component: "C2", dx: 1}, /released/);
     const late = WaffleAgentDraft.open();
     try {
       same((await late.run("get_context")).released, true, "a released board is read");

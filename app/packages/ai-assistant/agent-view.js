@@ -231,7 +231,7 @@ globalThis.WaffleAgentView = (() => {
     get_context: ["read the open document", "Reading the open document"], find_objects: ["searched the design", "Searching the design"],
     find_parts: ["searched the library", "Searching the library"], list_library: ["searched the library", "Searching the library"],
     run_drc: ["checked the design rules", "Checking the design rules"], run_erc: ["checked the electrical rules", "Checking the electrical rules"],
-    show_picture: ["looked at a picture", "Drawing a picture"], compare_draft: ["compared its draft", "Comparing its draft"],
+    datasheet_list: ["looked for datasheets", "Looking for datasheets"], show_picture: ["looked at a picture", "Drawing a picture"], compare_draft: ["compared its draft", "Comparing its draft"],
     si_analysis: ["analysed signal integrity", "Analysing signal integrity"], pdn_analyze: ["analysed the power network", "Analysing the power network"],
     thermal_analyze: ["estimated temperatures", "Estimating temperatures"], stress_check: ["checked component stress", "Checking component stress"],
     spice_sim: ["ran a simulation", "Running a simulation"], evaluate_calculation: ["read the selected calculations", "Reading the calculations"],
@@ -242,7 +242,7 @@ globalThis.WaffleAgentView = (() => {
     pour_copper: ["poured copper", "Pouring copper"], stitch_vias: ["looked at the stitching vias", "Placing stitching vias"], undo_step: ["took back a step", "Taking back a step"]
   };
   const isLook = c => c.name === "inspect_part" || c.name === "inspect_net";
-  const isSheet = c => c.name.startsWith("datasheet_");
+  const isSheet = c => c.name.startsWith("datasheet_") && c.name !== "datasheet_list";
   const lookedAt = (c, project) => isLook(c) ? c.args.net || refOf(project, c.args.component_id || c.args.id) : null;
   const other = c => (DEEDS[c.name] || (isSheet(c) ? ["read the datasheet", "Reading the datasheet"] : ["used " + c.name.replaceAll("_", " "), "Using " + c.name.replaceAll("_", " ")]));
   /** The finished calls as one sentence: "Looked at C1 and VDD, drafted 5 changes". names: what was read, where the calls do
@@ -415,7 +415,7 @@ globalThis.WaffleAgentView = (() => {
   /** The line of the problems that the ticked changes would bring (WaffleAgentChange). Its names are live: the place is
    *  marked while one is pointed at, and shown when it is pressed. */
   function problemLine(line, found, {point, show}) {
-    if (!found) { line.replaceChildren(); return; }
+    if (!found || found.nothing) { line.replaceChildren(); return; }
     if (found.busy) { line.replaceChildren(K.statusLine(t("agentView.checking"), {busy: true})); return; }
     if (found.why) { line.replaceChildren(K.statusLine(t("agentView.unchecked") + " " + found.why, {tone: "warning"})); return; }
     // By the objects that meet: several problems of the same two are one place to look at, and its tooltip says what is wrong.

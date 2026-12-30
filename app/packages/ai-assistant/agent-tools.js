@@ -25,6 +25,7 @@ globalThis.WaffleAgentTools = (() => {
     "agentTools.tooLarge": "The answer is too large. Ask for less, such as a smaller region.",
     "agentTools.tooOften": "This was asked for too often in one answer.",
     "agentTools.stopped": "Stopped. The draft is as it was before this call.",
+    "agentTools.lost": "The work took too much time or memory and was ended. The draft is as it was before this call. Ask for less at once, such as fewer nets.",
     "agentTools.failed": "The tool failed and changed nothing.",
     "agentTools.findDocuments": "get_context lists the boards and sheets with their IDs.",
     "agentTools.findObjects": "find_objects finds objects by name and gives their IDs.",
@@ -38,7 +39,7 @@ globalThis.WaffleAgentTools = (() => {
     read_mode: () => t("agentTools.readMode"), mirror: () => t("agentTools.mirror"), folder: () => t("agentTools.folder"), imported: () => t("agentTools.imported"),
     stale_source: () => t("agentTools.stale"), changed: () => t("agentTools.changed"), no_document: () => t("agentTools.noDocument"),
     not_found: name => t("agentTools.notFound", {name}), unavailable: name => t("agentTools.unavailable", {name}), unknown_tool: name => t("agentTools.unknownTool", {name}),
-    payload_too_large: () => t("agentTools.tooLarge"), rate_limited: () => t("agentTools.tooOften"), stopped: () => t("agentTools.stopped")
+    payload_too_large: () => t("agentTools.tooLarge"), rate_limited: () => t("agentTools.tooOften"), stopped: () => t("agentTools.stopped"), lost: () => t("agentTools.lost")
   };
 
   /** The name a tool has now: agents and saved threads may still use an older one. */
@@ -46,6 +47,19 @@ globalThis.WaffleAgentTools = (() => {
   /** The tools of a mode ("read", "review" or "write"), as a model is told of them. */
   const list = mode => [...tools.values()].filter(tool => allowed(tool.name, mode)).map(({name, description, schema}) => ({name, description, inputSchema: schema}));
   const allowed = (name, mode) => tools.get(name)?.mode === "read" || tools.has(name) && (mode === "review" || mode === "write");
+
+  // A tool calls a part by one of these. A model gives the one it met last, and means the same.
+  const PART = ["designator", "component", "component_id", "part"];
+  /** The arguments of a call, with the part under the name that this tool has for it. */
+  function given(name, args) {
+    const read = (schema, value) => {
+      if (Array.isArray(value)) return value.map(v => read(schema?.items, v));
+      if (!value || typeof value !== "object") return value;
+      const known = schema?.properties || {}, as = key => !(key in known) && PART.includes(key) && PART.find(k => k in known && !(k in value)) || key;
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [as(key), read(known[key], v)]));
+    };
+    return read(tools.get(name)?.schema, args);
+  }
 
   /** A refusal. why is a code of REASONS (name: what it is about), or the refusal of another owner: a sentence, an error, or
    *  the engine's answer to a change of a released design. An error that crossed a worker keeps its message, reason and help. */
@@ -83,5 +97,5 @@ globalThis.WaffleAgentTools = (() => {
     return !!row && Object.entries(row).every(([key, value]) => args[key] === value);
   }
 
-  return Object.freeze({current, list, allowed, looks, check, request, refused});
+  return Object.freeze({current, given, list, allowed, looks, check, request, refused});
 })();

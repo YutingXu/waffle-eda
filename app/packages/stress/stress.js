@@ -245,7 +245,7 @@ globalThis.WaffleStress = (() => {
         grade(r, V && !V.exact);
       } else if (kind === "resistor") {
         const nets = twoNets(e), V = nets ? across(nets[0], nets[1]) : null, R = parseValue(e.value, "R");
-        const tolText = param(e.params, "tolerance"), tol = tolText != null ? Math.abs(parseFloat(tolText)) / 100 : (/(\d+(?:\.\d+)?)\s*%/.exec(e.value)?.[1] ?? null) / 100 || 0;
+        const tolText = param(e.params, "tolerance"), tol = tolText != null ? (/\d+(?:\.\d+)?/.exec(tolText)?.[0] ?? 0) / 100 : (/(\d+(?:\.\d+)?)\s*%/.exec(e.value)?.[1] ?? null) / 100 || 0;
         const pText = param(e.params, "power");
         let rated = pText != null ? parseValue(pText, "W") ?? findUnit(pText, "W") : findUnit(e.value + " " + e.description, "W"), basis = "rating";
         if (rated == null) { const pk = PACKAGE_POWER.find(([p]) => new RegExp("(^|[^0-9])" + p + "([^0-9]|$)").test(e.footprint)); if (pk) { rated = pk[1]; basis = "assumed from " + pk[0] + " package"; } }
@@ -349,7 +349,7 @@ globalThis.WaffleStress = (() => {
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
     return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
-      spice: "SPICE operating points come from the SPICE extension in the editor; give their net voltages here to use one.", ...page(items, a)};
+      spice: "SPICE operating points come from the SPICE extension in the editor; pass their net voltages in voltages to use one here.", ...page(items, a)};
   }
 
   // ------------------------------------------------------------------ dialog

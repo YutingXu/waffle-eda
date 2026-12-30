@@ -76,9 +76,9 @@ globalThis.WaffleAgentArtifact = (() => {
 
   function sanitizeHtml(raw) {
     if (typeof raw !== "string") return "";
-    // Defense-in-depth alongside CSP: strip <base>, meta refresh/CSP overrides, and external script/link tags.
+    // Beside the policy and LOCK: no frame, shadow tree, <base>, refresh, other policy or outside script and link.
     return raw
-      .replace(/<base\b[^>]*>/gi, "")
+      .replace(/<(?=\/?(?:iframe|frame|frameset|object|embed|base)\b)|\bshadowrootmode\b/gi, "&lt;")
       .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:refresh|content-security-policy)["']?[^>]*>/gi, "")
       .replace(/<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|ws:|wss:)[^>]*>[\s\S]*?<\/script>/gi, "")
       .replace(/<link\b[^>]*\bhref\s*=\s*["']?\s*(?:https?:|\/\/|file:)[^>]*>/gi, "");
@@ -103,14 +103,14 @@ globalThis.WaffleAgentArtifact = (() => {
   }
 
   // Extract ```waffle-artifact ...``` blocks from assistant prose so API and CLI models alike
-  // can emit interactive visuals without requiring custom markup tags.
-  function extractFencedArtifacts(text) {
+  // can emit interactive visuals without requiring custom markup tags. room: how many more the question may draw; the rest stays text.
+  function extractFencedArtifacts(text, room = Infinity) {
     if (typeof text !== "string" || !text.includes("```")) return {text: String(text || ""), artifacts: []};
     const artifacts = [];
     const re = /```(?:waffle-artifact|html-artifact)([^\n]*)\n([\s\S]*?)```/gi;
     const cleaned = text.replace(re, (full, metaRaw, body) => {
       const html = String(body || "").trim();
-      if (!html || utf8Bytes(html) > MAX_HTML_BYTES) return full;
+      if (!html || utf8Bytes(html) > MAX_HTML_BYTES || artifacts.length >= room) return full;
       let title = "", placement = "inline", summary = "";
       const meta = String(metaRaw || "").trim();
       if (meta.startsWith("{") && meta.endsWith("}")) {
@@ -244,6 +244,17 @@ globalThis.WaffleAgentArtifact = (() => {
     ].join("\n");
   }
 
+  // No policy stops WebRTC, and a STUN or TURN server hears what a figure tells it. So its names go before anything of the
+  // figure runs. A frame inside the figure would have them again. It loads only once the script that put it there has ended,
+  // and by then it is out: the shadow trees that would hide it, and the ways to write one, are gone as well.
+  const LOCK = `(function(){
+  function forget(o,names){Object.getOwnPropertyNames(o).forEach(function(k){if(names.test(k)&&!delete o[k])throw Error("This figure cannot be shown safely.");});}
+  forget(window,/RTC/);
+  [Element.prototype,ShadowRoot.prototype,Document.prototype,Document].forEach(function(o){forget(o,/^(attachShadow|write|writeln)$|HTMLUnsafe$/);});
+  var first=document.querySelector.bind(document),drop=Function.prototype.call.bind(Element.prototype.remove);
+  new MutationObserver(function(){var f;while((f=first("iframe,frame,object,embed")))drop(f);}).observe(document,{childList:true,subtree:true});
+})();`;
+
   function bootstrapScript(instanceId, placement) {
     const idJson = safeJsonInScript(String(instanceId));
     const isInline = placement !== "pane";
@@ -313,6 +324,7 @@ globalThis.WaffleAgentArtifact = (() => {
       '<meta name="viewport" content="width=device-width,initial-scale=1">',
       '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(CSP_POLICY) + '">',
       '<style id="waffle-artifact-theme">' + themeCssBlock(t) + "\n" + baseStyleSheet(mode) + "</style>",
+      "<script>" + LOCK + "<\/script>",
       "<script>" + bootstrapScript(instanceId, mode) + "<\/script>"
     ].join("\n");
     const themeClass = t.dark ? "dark" : "light";

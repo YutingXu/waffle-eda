@@ -1,25 +1,31 @@
 "use strict";
 // The title of a step of the agent's draft (mcp/agent-draft-tools.js), in the app's words: "Route VOUT", "Move R2, C1".
-//   title(tool, {action, parts, nets, count, value})   action: which of the tool's actions. parts, nets: the names it is
-//                                               about; else count, how many objects. value: the one value that they all get
+//   title(tool, {action, parts, objects, nets, count, value})   action: which of the tool's actions. parts, nets: the names it is
+//                                               about, objects: [{kind, name, net}]; else count, how many. value: the one that they all get
 //   kind(kind)                                  an object's kind, inside a sentence: "pour", "net label"
 globalThis.WaffleDraftTitles = (() => {
   const t = WaffleI18n.define({
     "draft.move": "Move {what}", "draft.change": "Change {what}", "draft.set": "Set {what} to {value}", "draft.delete": "Delete {what}", "draft.place": "Place {what}",
     "draft.route": "Route {what}", "draft.routeAll": "Route the open connections", "draft.connect": "Connect {what}",
-    "draft.board": "Update the board from the schematic", "draft.sheets": "Update the schematic from the board",
+    "draft.board": "Update the board from the schematic", "draft.boardParts": "Update {what} on the board", "draft.sheets": "Update the schematic from the board",
     "draft.pour": "Pour {what}", "draft.shelve": "Shelve {what}", "draft.restore": "Restore {what}", "draft.pourOrder": "Change the pour order",
     "draft.vias": "Add stitching vias for {what}", "draft.viasRemove": "Remove the stitching vias of {what}", "draft.viasAgain": "Place the stitching vias of {what} again",
     "draft.more": "{names} and {count} more", "draft.objects": "{count, plural, one {# object} other {# objects}}",
+    "draft.tracks": "{count, plural, one {# track} other {# tracks}}", "draft.viasCount": "{count, plural, one {# via} other {# vias}}", "draft.onNet": "{what} of {net}",
     "draft.kind": "{kind, select, part {part} track {track} arc {arc} via {via} pad {pad} polygon {pour} label {text} text {text} graphic {graphic} wire {wire} junction {junction} other {}}"
   });
   const NAMES = 3, short = name => String(name).length > 40 ? String(name).slice(0, 39) + "…" : String(name);
   // The schematic's own objects are named as it names them (WaffleSchObjects.LABELS).
   const kind = k => t("draft.kind", {kind: k}) || WaffleI18n.text(WaffleSchObjects.kindLabel(k, "lower")) || k;
-  function what({parts = [], nets = [], count}) {
-    const names = [...new Set([...parts, ...nets].filter(Boolean).map(short))], shown = names.slice(0, NAMES).join(", ");
-    if (!names.length || new Set(parts).size < parts.length) return t("draft.objects", {count: parts.length || count});   // names that several share do not tell how many
-    return names.length > NAMES ? t("draft.more", {names: shown, count: names.length - NAMES}) : shown;
+  const COUNTED = {track: "draft.tracks", arc: "draft.tracks", via: "draft.viasCount"};
+  const listed = names => names.length > NAMES ? t("draft.more", {names: names.slice(0, NAMES).join(", "), count: names.length - NAMES}) : names.join(", ");
+  function what({parts = [], objects = [], nets = [], count}) {
+    const all = [...parts, ...objects.map(o => o.name)].filter(Boolean), names = [...new Set([...all, ...nets].filter(Boolean).map(short))];
+    if (names.length && new Set(all).size === all.length && (objects.length < 2 || parts.length)) return listed(names);
+    // Many objects are told by their number, their kind and their nets.
+    const kinds = new Set(objects.map(o => COUNTED[o.kind])), on = [...new Set(objects.map(o => o.net).filter(Boolean).map(short))], n = all.length || count;
+    const said = t(!parts.length && kinds.size === 1 && [...kinds][0] || "draft.objects", {count: n});
+    return !parts.length && on.length ? t("draft.onNet", {what: said, net: listed(on)}) : said;
   }
   const TITLES = {
     move_parts: "draft.move", set_values: "draft.change", delete_objects: "draft.delete", place_part: "draft.place", route_connection: "draft.route", autoroute_nets: "draft.route",
@@ -30,6 +36,7 @@ globalThis.WaffleDraftTitles = (() => {
   function title(tool, about) {
     const row = TITLES[tool];
     if (tool === "autoroute_nets" && !about.nets.length && !about.parts.length) return t("draft.routeAll");
+    if (tool === "update_board" && about.parts?.length && about.action === "pcb") return t("draft.boardParts", {what: what(about)});
     if (tool === "set_values" && about.value) return t("draft.set", {what: what(about), value: short(about.value)});
     return t(typeof row === "string" ? row : row[about.action], {what: what(about)});
   }

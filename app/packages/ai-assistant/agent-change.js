@@ -8,29 +8,48 @@ globalThis.WaffleAgentChange = (() => {
   const CHANGED = "The design changed. Look at the suggestion again.";
   const host = () => G.WaffleNavHost;
 
-  /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads.
-   *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, or nothing. */
-  function problemsOf({turns, point}) {
+  /** The problems that the ticked changes bring to the design as it is now, found by the draft's worker while the user reads,
+   *  for one suggestion after another, the newest first.
+   *  turn.problems: {busy} while it looks, {introduced, resolved, complete}, {why} where it could not, {nothing} where nothing
+   *  is ticked, or null until it is checked. */
+  function problemsOf({turns, isOpen, point}) {
     const lines = new WeakMap(); // where the drawn card of a turn shows them
     const notice = why => ({why}); // the card says it
-    let looking = null, soon = 0;
+    let looking = null, soon = 0; // looking: {turn, stop}
     function tell(turn, problems) { turn.problems = problems; lines.get(turn)?.(problems); }
-    async function check(turn) {
-      clearTimeout(soon); looking?.abort();
-      const {signal} = looking = new AbortController(), project = host()?.project();
-      if (!project || turn.proposal !== "pending" || !turn.result?.proposal?.ops?.length) return;
-      const {proposal, select} = Steps.picked(turn, project), ops = select ? select.map(n => proposal.ops[n]) : proposal.ops;
-      if (!ops.length) { tell(turn, null); return; }
-      tell(turn, {busy: true});
-      let found;
-      try { const answer = await (await G.WaffleLazy.need("WaffleAgentDraft")).check(ops, {signal}); found = answer.refused ? notice(answer.reason) : answer; }
-      catch (error) { found = notice(error.message); }
-      if (!signal.aborted) tell(turn, found);
+    function stop() {
+      const was = looking;
+      looking = null; was?.stop.abort();
+      if (was?.turn.problems?.busy) tell(was.turn, null);
     }
-    // Once the ticks or the design stand still. Only the newest suggestion is checked again after an edit.
-    function checkSoon(turn = turns.findLast(t => t.proposal === "pending")) {
-      clearTimeout(soon); looking?.abort();
-      if (turn) soon = setTimeout(check, 400, turn);
+    async function check(turn) {
+      stop();
+      const run = looking = {turn, stop: new AbortController()}, project = host()?.project(), waits = project && turn.proposal === "pending" && turn.result?.proposal;
+      const {proposal, select} = waits ? Steps.picked(turn, project) : {}, ops = select ? select.map(n => proposal.ops[n]) : proposal?.ops;
+      let found = {nothing: true};
+      if (ops?.length) {
+        tell(turn, {busy: true});
+        try { const answer = await (await G.WaffleLazy.need("WaffleAgentDraft")).check(ops, {signal: run.stop.signal}); found = answer.refused ? notice(answer.reason) : answer; }
+        catch (error) { found = notice(error.message); }
+      }
+      if (run !== looking) return;
+      looking = null;
+      tell(turn, found);
+      next();
+    }
+    function next() {
+      soon ||= setTimeout(() => {
+        soon = 0;
+        const turn = !looking && isOpen() && turns.findLast(t => t.proposal === "pending" && !t.problems && t.result?.proposal);
+        if (turn) void check(turn);
+      }, 400);
+    }
+    /** What was found holds no longer: for turn, whose ticks changed, or for every suggestion, after an edit. */
+    function checkSoon(turn) {
+      const old = turn ? [turn] : turns.filter(t => t.problems);
+      if (old.includes(looking?.turn)) stop();
+      for (const t of old) tell(t, null);
+      clearTimeout(soon); soon = 0; next(); // once the ticks or the design stand still
     }
     /** The place of a problem on its document, with what is there already selected: the rest is still a suggestion. */
     async function show({document_id, objects, at}) {
@@ -42,7 +61,7 @@ globalThis.WaffleAgentChange = (() => {
       h.select(doc.items.filter(i => ids.has(i.id)).map(i => i.id));
       if (at) { const m = doc.kind === "pcb" ? 3 : 10; h.zoomTo([at[0] - m, at[1] - m, at[0] + m, at[1] + m]); }
     }
-    return {check, checkSoon, show, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) checkSoon(turn); }};
+    return {check, checkSoon, show, draw: (turn, line) => { lines.set(turn, line); line(turn.problems); if (!turn.problems) next(); }};
   }
 
   /** What applying a turn's change needs, or null where the design moved on meanwhile. */
@@ -84,14 +103,16 @@ globalThis.WaffleAgentChange = (() => {
       });
     }
 
-    /** A new suggestion. unasked: it is applied by itself, unless it brings problems or cannot be checked. */
+    /** A new suggestion, first held against the design of now. unasked(): whether it is applied by itself, unless it brings
+     *  problems or cannot be checked. That is asked again once the check has ended: the user may have changed the mode. */
     async function arrived(turn, unasked) {
+      const moved = refit([turn]); // then what is left is for the user to see first
       if (turn.proposal !== "pending") return;
-      if (!unasked) { void check(turn); return; }
+      if (moved || !unasked()) { void check(turn); return; }
       turn.applying = true; render(); // what is asked next waits for it
-      do await check(turn); while (turn.problems?.busy && turn.proposal === "pending"); // again where an edit came between
+      do await check(turn); while (turn.proposal === "pending" && (!turn.problems || turn.problems.busy) && unasked()); // again where an edit came between
       turn.applying = false;
-      if (turn.problems?.introduced?.total === 0 && turn.problems.complete) await apply(turn); else { page.save(); render(); }
+      if (turn.problems?.introduced?.total === 0 && turn.problems.complete && unasked()) await apply(turn); else { page.save(); render(); }
     }
 
     // What waits is held against the design as it is now (WaffleAgentSteps): once a run of edits is over, and before it is applied.

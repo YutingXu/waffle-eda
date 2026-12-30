@@ -3,17 +3,19 @@
 // where the MCP server's dispatcher works on it (mcp/agent-draft-tools.js). The truth is here: the steps that lead from the
 // open design to it. The worker is a cache of them, so a stop, a lost worker or an edit of the user costs a new copy, on
 // which the steps are applied again under their own guard.
-//   open() -> {run(tool, args, hear), steps(), stop(), close()}   calls run one after another
+//   open() -> {run(tool, args, hear), steps(), project(), stop(), close()}   calls run one after another
 //     run       a read answers what it found, a changing tool {step, notes?, problems?}, and a refusal is the answer
 //               {refused: true, reason}. Only a fault of the program is an error. hear({phase, done, total}): how far a long one is
 //     steps     [{id, title, tool, needs: [step IDs], ops: [WaffleProposal operations]}]: their operations, in order,
 //               lead from the open design to the draft
+//     project   the draft as a design, for what the page itself runs on it: the open one where there is no step. To read only
 //     stop      ends the call that runs and those that wait. The draft stays as it was before them
 //   check(ops, {signal}) -> {introduced: {total, items: [finding]}, resolved, complete}   the problems that these operations bring to the
 //               open design as it is now, or a refusal. A finding: {title, detail, document_id, at, objects: [{id, name}]}
 //   rest()      ends the worker. It stays for a while after its last use, for the next question or choice of steps
 globalThis.WaffleAgentDraft = (() => {
   const G = globalThis, T = G.WaffleAgentTools, WORK = "agent.draft", CHANGED = "The design changed while the draft was sent.", KEEP = 60000; // ms
+  const LOST = new Set(["worker-lost", "worker-silent", "worker-not-started"]);   // job-host.js
   G.WaffleJobs.work({id: WORK, owner: "agent", compute: () => { throw Error("The draft runs in the background."); }});
   G.WaffleJobs.kind({id: WORK, owner: "agent", name: "agent's draft", record: "workers", worker: G.WaffleDesignCopy.worker, run: function* (input) { return yield {work: WORK, input}; }});
   // One worker with one copy of the design, for whoever asks: one call after another.
@@ -29,6 +31,7 @@ globalThis.WaffleAgentDraft = (() => {
       catch (error) {
         if (signal.aborted) return T.refused("stopped");
         if (error.message === CHANGED) return T.refused("changed");
+        if (LOST.has(error.code)) { console.error(error); return T.refused("lost"); }
         throw error;
       } finally { if (!--waiting) { idle = setTimeout(rest, KEEP); idle.unref?.(); } }
     })();
@@ -68,7 +71,14 @@ globalThis.WaffleAgentDraft = (() => {
         return value.answer;
       });
     }
-    return Object.freeze({run, steps: () => steps, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
+    function project() {
+      const open = G.WaffleNavHost.project(), P = G.WaffleProposal;
+      if (!steps.length) return open;
+      const made = G.Waffle.clone(open);
+      for (const {ops} of steps) P.apply(made, P.guarded(made, WORK, ops));
+      return made;
+    }
+    return Object.freeze({run, steps: () => steps, project, stop() { stopping.abort(); stopping = new AbortController(); }, close() { closed = true; stopping.abort(); }});
   }
   const check = async (ops, {signal = new AbortController().signal} = {}) => {
     const value = await queue(signal, ask => ask({stamp: ++stamps, tool: "check_changes", ops, steps: []}));

@@ -2790,6 +2790,27 @@ globalThis.WaffleExtensions = (() => {
   }
   let escapeHatch = null;
 
+  // A command of an extension on a design that is not the open one (the agent's draft). The extension runs once more, in a
+  // worker of its own that has that design alone: it may read it, and nothing that it writes, shows or keeps outlives the answer.
+  const BESIDE = ["read:project", "ui:command", "ui:panel"];
+  async function executeOn(project, commandId, ...args) {
+    hostAdapter();
+    const e = activationOwner(commandId);
+    if (!e || safeMode() || !await acknowledge(e, "activate")) throw Error(e ? e.manifest.name + " is not available." : "Unknown command " + commandId + ".");
+    const files = await packageOf(e), id = "script:" + (++scriptCount), p = pool(id, {network: []}, id), main = norm(e.manifest.main), epoch = scriptEpoch;
+    const perms = Object.fromEntries(BESIDE.filter(k => e.perms[k]).map(k => [k, true])), front = project.documents.find(d => d.kind === "schematic") || project.documents[0];
+    const beside = {project: () => project, documentId: () => front.id, revision: () => 0, selection: () => [], units: () => project.units, info() {}, edit() { throw Error("This design is only read."); }};
+    const core = WaffleAPI.create(beside, {extension: {id, permissions: perms}, registry: WaffleAPI.createRegistry(), localCommands: new Map(), storage: new Map(), settings: () => settingsOf(e),
+      needModules: names => WaffleLazy.need(names.filter(n => !globalThis[n])), alive: () => contexts.get(id)?.core === core && !safeMode(), log: (level, a) => onLog(id, level, a.join(" "))});
+    try {
+      await start(p);
+      if (epoch !== scriptEpoch) throw Error("Stopped by the user.");
+      contexts.set(id, {core, pool: p, rate: {at: 0, calls: 0, logs: 0}, perms, onLog: (level, text) => log(e, level, text)});
+      await request(p, {t: "activate", ext: {id}, source: files[main], main, files: Object.fromEntries(Object.entries(files).filter(([k]) => k !== main && /\.(js|json)$/.test(k))), settings: settingsOf(e)}, ACTIVATE_TIMEOUT, null);
+      return await request(p, {t: "invoke", ext: id, command: commandId, args}, timeoutOf(e), null);
+    } finally { contexts.delete(id); stop(p, "The command finished."); pools.delete(id); }
+  }
+
   // ---------------------------------------------------------------- scripts
   // Console scripts: one-shot contexts in the "script" pool. Edits made by one run
   // share a single undo step when the host offers amend().
@@ -3013,7 +3034,7 @@ globalThis.WaffleExtensions = (() => {
   }
 
   const api = Object.freeze({
-    provide(given) { page = given; }, attach, notify, execute, activate, deactivate, install, uninstall, setEnabled, reload, trust, addToProject, readyNotebook,
+    provide(given) { page = given; }, attach, notify, execute, executeOn, activate, deactivate, install, uninstall, setEnabled, reload, trust, addToProject, readyNotebook,
     openManager, runScript, stopScripts, shutdown, stats, stopAll, setSafeMode, pauseAll, get safeMode() { return safeMode(); },
     installDev, unloadDev, get developerMode() { return developerMode(); },
     grant: (id, perm, value) => { const e = exts.get(id); if (!e) throw Error("Unknown extension " + id + "."); return setGrant(e, perm, value); },

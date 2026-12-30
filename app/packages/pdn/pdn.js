@@ -2334,6 +2334,8 @@ globalThis.WafflePDN = (() => {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p);
     const saved = read(doc), setup = normalize({...saved, ...(a.temperature != null ? {temperature: a.temperature} : {}), ...(a.plating_um != null ? {plating: a.plating_um / 1000} : {}),
       ...(a.pitch != null ? {pitch: a.pitch} : {}), ...(a.max_cells != null ? {maxCells: a.max_cells} : {})});
+    // A voltage that neither the call nor the name of the net gives is assumed, and the report of the net says so.
+    const assumed = new Set(), unsaid = net => { assumed.add(net); return NET_DEFAULTS.voltage; };
     let list = setup.nets.filter(n => n.enabled);
     if (Array.isArray(a.setups) && a.setups.length) {
       list = a.setups.map((s, i) => {
@@ -2352,12 +2354,12 @@ globalThis.WafflePDN = (() => {
           vrmR: s.ac.vrm_r ?? s.ac.vrmR,
           vrmL: s.ac.vrm_l ?? s.ac.vrmL
         } : s?.ac;
-        return normalizeNet({...s, returnNet: s.return_net ?? s.returnNet, maxDropPct: s.max_drop_pct ?? s.maxDropPct,
+        return normalizeNet({...s, voltage: s.voltage ?? voltageOf(s.net) ?? unsaid(s.net), returnNet: s.return_net ?? s.returnNet, maxDropPct: s.max_drop_pct ?? s.maxDropPct,
           maxDensity: s.max_density ?? s.maxDensity, viaCurrent: s.via_current ?? s.viaCurrent,
           autoSeries: s.auto_series ?? s.autoSeries, ...(upRaw ? {upstream: upRaw} : {}), ...(acRaw ? {ac: acRaw} : {})}, i);
       });
     }
-    if (a.net) { list = list.filter(n => n.net === a.net); if (!list.length) list = [guess(doc, defs, a.net, {project: p})]; }
+    if (a.net) { list = list.filter(n => n.net === a.net); if (!list.length) { if (voltageOf(a.net) == null) unsaid(a.net); list = [guess(doc, defs, a.net, {project: p})]; } }
     if (!list.length) fail("No PDN setup is saved with this board. Pass net (a starting setup is guessed) or setups.");
     const includeAC = !!a.include_ac, includeVectors = !!a.include_vectors;
     const sampleAllVectors = supply => {
@@ -2373,7 +2375,7 @@ globalThis.WafflePDN = (() => {
       loads: r.loads.map(l => ({ref: l.ref, pins: l.pins, current: l.current, supply_v: l.supply, return_v: l.ret, voltage: l.voltage, drop_v: l.drop, drop_pct: l.dropPct, status: l.status, ...(l.derivedFrom ? {derived_from: l.derivedFrom} : {})})),
       ...(r.series?.length ? {series: r.series} : {}),
       max_density: r.density, vias: r.vias.slice(0, a.max_vias ?? 20), via_count: r.vias.length, vias_over_limit: r.vias.filter(v => v.status === "fail").length,
-      power_w: r.power, violations: r.violations, notes: r.notes,
+      power_w: r.power, violations: r.violations, notes: [...(assumed.has(n.net) ? ["The voltage of " + n.net + " is not known: " + n.voltage + " V is assumed, so drops in % mean little. Give setups with its voltage."] : []), ...r.notes],
       ...(r.ac ? {ac: {z_target_ohm: r.ac.zTarget, i_transient_a: r.ac.iTransient, pass: r.ac.pass, worst: r.ac.worst, peaks: r.ac.peaks, decap_count: r.ac.decaps.length, decaps: r.ac.decaps.slice(0, 20), plane_c_nf: r4(r.ac.plane.cF * 1e9)}} : {}),
       ...(includeVectors && resObj?.supply ? {vectors: sampleAllVectors(resObj.supply)} : {}),
       stats: {supply: summaryStats(r.stats.supply), ret: r.stats.ret ? summaryStats(r.stats.ret) : null}, setup: n

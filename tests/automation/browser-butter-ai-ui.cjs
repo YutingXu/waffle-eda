@@ -280,10 +280,10 @@ async function agentWalk(browser, profile, shots) {
     await input.fill("Change them.");
     await input.press("Enter");
     await change.waitFor();
-    assert.equal(await words(change.locator(".ui-section-title")), "Set C1 to 100 nF, Change track VDD");
+    assert.equal(await words(change.locator(".ui-section-title")), "Set C1 to 100 nF, Set track VDD to 0.6 mm");
     await change.locator(".agent-change-row", {hasText:"track VDD"}).first().locator("input").uncheck();
     await change.locator(".agent-change-row", {hasText:"C1"}).last().locator("input").uncheck();
-    const some = "Set C1 to 100 nF, Change track VDD";
+    const some = "Set C1 to 100 nF, Set track VDD to 0.6 mm";
     assert.equal(await words(change.locator(".ui-section-title")), some);
     if (await bar.count()) {
       assert.match(await words(bar), new RegExp("Preview of 3 of 5 changes\\. " + some));
@@ -579,11 +579,30 @@ async function agentWalk(browser, profile, shots) {
     const kept = told(await ask("Go on.")).at(-1);
     assert.deepEqual(kept, {question:"Hold, Half of it.", answer:"The first half", unfinished:"stopped by the user"}, "the answer so far is in the record, as unfinished");
 
+    // A question goes on while the user looks at another sheet, and what it drafted is there.
+    await input.fill("Change them on every sheet.");
+    await page.evaluate(() => { const h = WaffleNavHost, off = WaffleHost.agentMcpReply; WaffleHost.agentMcpReply = (id, reply) => { WaffleHost.agentMcpReply = off; h.selectDocument(h.project().documents.find(d => d.id !== h.currentId()).id); return off(id, reply); }; });
+    await input.press("Enter");
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status !== "working");
+    assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.status, t.proposal, t.result.proposal.steps.length]; }), ["answered", "pending", 5]);
+    await page.evaluate(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id); });
+    // Write mode asks again before it applies: who went back to Review during the check decides.
+    const mode = async name => { await trust.click(); await page.getByRole("menuitemradio", {name}).click(); };
+    await mode(/^Write/);
+    await page.evaluate(() => { const real = globalThis.WaffleAgentDraft; globalThis.WaffleAgentDraft = {...real, check:async (...args) => { const found = {...await real.check(...args), introduced:{total:0, items:[]}, complete:true}; await new Promise(go => { globalThis.endCheck = go; }); globalThis.WaffleAgentDraft = real; return found; }}; });
+    const design = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents)), held = await design();
+    await ask("Change them now.");
+    await page.waitForFunction(() => globalThis.endCheck);
+    await mode(/^Review/);
+    await page.evaluate(() => endCheck());
+    await page.waitForFunction(() => !WaffleAskUI.turns.at(-1).applying);
+    assert.deepEqual([await page.evaluate(() => WaffleAskUI.turns.at(-1).proposal), await design() === held], ["pending", true]);
+
     // A new thread starts with nothing of the old one, and the old one comes back whole.
     await page.evaluate(() => WaffleAskUI.newThread());
     assert.deepEqual(told(await ask("Fresh start.")), []);
     await page.evaluate(() => { const old = [...document.querySelectorAll("[data-thread-id]")].at(-1); return WaffleAskUI.selectThread(old.dataset.threadId); });
-    assert.equal(told(await ask("Back again.")).length, asks + 2);
+    assert.equal(told(await ask("Back again.")).length, asks + 4);
 
     // Another project takes nothing of this thread, and Write is asked for again. Back here, the thread has its answer so
     // far, and what waited is in the field.
@@ -888,6 +907,14 @@ async function stepsWalk(browser, profile, shots) {
     await shot(page, "20-steps-all-out-of-date");
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await last.locator(".agent-apply").waitFor();
+    // Two that wait: an edit takes back what either card says of problems, and both are looked at again.
+    await suggest(`step("Set C2 to 1 nF", all => { for (const i of all) if (i.ref === "C2") i.value = "1 nF"; });`);
+    const lines = () => page.waitForFunction(() => { const all = [...document.querySelectorAll(".agent-change-problems")]; return all.length === 2 && all.every(e => /(\d|No) new problem|Not checked/.test(e.textContent)); });
+    await lines();
+    await edit(["GND", .7]);
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll(".agent-change-problems")]; return all.length === 2 && all.every(e => !/(\d|No) new problem|Not checked/.test(e.textContent)); }, null, {polling:20});
+    await lines();
+    await page.evaluate(() => WaffleNavHost.act("undo"));
 
     // A large suggestion on a large board: a row that is pointed at or ticked answers at once.
     await page.evaluate(() => { const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "pcb"), items = Array.from({length:50000}, (_, i) => ({id:"big-" + i, kind:"track", net:"BIG", layer:"Top", width:.2, points:[[i % 250, 40 + Math.floor(i / 250)], [i % 250 + .8, 40 + Math.floor(i / 250)]]}));

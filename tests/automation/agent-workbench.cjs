@@ -418,7 +418,7 @@ require("../support/async-suite.cjs")(async () => {
       [{toolCall: {name: "mcp__waffle__set_values"}, options: opts}, "read", false],
       [{toolCall: {name: "mcp__waffle__inspect_component"}, options: [{kind: "allow_always", optionId: "a1"}]}, "read", false],
       [{toolCall: {kind: "read", name: "mcp__waffle__inspect_component"}, options: opts}, "read", true],
-      [{toolCall: {rawInput: {tool: "waffle:set_values"}}, options: opts}, "review", true],
+      [{toolCall: {kind: "other", title: "Run a command", rawInput: {tool: "waffle:set_values"}}, options: opts}, "review", false], // the model writes rawInput
       [{toolCall: {name: "mcp__waffle__set_values"}, options: opts}, "write", true],
       [{toolCall: {kind: "other", _meta: {"gemini-cli": {mcp: {server_name: "waffle", tool_name: "query"}}}}, options: opts}, "read", true],
       [{toolCall: {kind: "other", _meta: {"gemini-cli": {mcp: {server_name: "waffle", tool_name: "set_values"}}}}, options: opts}, "read", false],
@@ -529,6 +529,13 @@ require("../support/async-suite.cjs")(async () => {
     board.items[1].value = "47k";
     assert.deepEqual(states(asked), [undefined]);
 
+    // A setting of a document and a part of the library are read like an object.
+    const wide = turn("New rules.", "Done.", {proposal: "undone", result: {text: "", proposal: {ops: [{op: "set", target: "document", id: board.id, path: ["rules", "clearance"], before: undefined, after: .2}, {op: "add", target: "library", value: {id: "lib-new", name: "New"}}]}}});
+    assert.deepEqual(states(wide), ["undone"]);
+    board.rules = {clearance: .2}; (project.library ||= []).push({id: "lib-new", name: "New"});
+    assert.deepEqual(states(wide), ["applied"], "Redo is seen");
+    delete board.rules; project.library.pop();
+
     // A question that is running is not part of it, and one without an answer says why.
     assert.equal(Brief.record([{prompt: "Now", status: "working"}], project), "");
     assert.deepEqual(line(Brief.record([{prompt: "Stop", status: "failed", code: "cancelled"}], project)), [{question: "Stop", no_answer: "stopped by the user"}]);
@@ -582,6 +589,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!styleBreakout.includes("</style><script>alert(2)"), "theme CSS strips </style> breakout");
     assert.ok(!styleBreakout.includes('"</script><script>alert(1)'), "instanceId escapes < as \\u003c in script");
 
+    const framed = Artifact.buildDocument({title: "Frames", html: '<iframe srcdoc="x"></iframe><OBJECT data=x></OBJECT><div><template shadowrootmode="closed"></template></div>'}, {instanceId: "wa-f1"});
+    assert.ok(!/<(iframe|object)\b|shadowrootmode/i.test(framed.slice(framed.indexOf("<body>"))), "a figure has no frame of its own");
+
     assert.throws(() => Artifact.normalizeSpec({html: ""}), /required/i);
     assert.throws(() => Artifact.normalizeSpec({html: "x".repeat(Artifact.MAX_HTML_BYTES + 10)}), /limit/i);
 
@@ -591,6 +601,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(extracted.artifacts[0].title, "Loss chart");
     assert.equal(extracted.artifacts[0].placement, "inline");
     assert.ok(!extracted.text.includes("waffle-artifact") && extracted.text.includes("Check U3."));
+    const over = Artifact.extractFencedArtifacts(prose + "\n" + prose, 1);
+    assert.deepEqual([over.artifacts.length, over.text.split("waffle-artifact").length], [1, 2], "a figure over the limit stays text");
 
     assert.deepEqual(Artifact.validateProbeTarget({ref: "U3", net: "VIN", bounds: [1, 2, 3, 4], label: "Buck IC"}), {
       ref: "U3", net: "VIN", label: "Buck IC", bounds: [1, 2, 3, 4]
@@ -668,8 +680,7 @@ require("../support/async-suite.cjs")(async () => {
     const events = [];
     const session = Bridge.createSession(host, {
       trustMode: () => "read",
-      onEvent: ev => events.push(ev),
-      spiceSim: async payload => ({analysis: payload.analysis, engine: payload.engine, nodes: {VIN: 12.0, VOUT: 5.0}})
+      onEvent: ev => events.push(ev)
     });
 
     // All new Phase 3 tools are read-only and listed in Read mode
@@ -687,10 +698,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await call(session, "render_artifact", {html: "<p>7th</p>"})).isError, true, "a question draws so many figures and no more");
     session.clear();
 
-    // spice_sim takes the settings of the simulation only: no other engine, no netlist
-    const spice = (await call(session, "spice_sim", {analysis: "tran", params: {stop: 1e-3, step: 1e-6}})).answer;
-    assert.deepEqual([spice.engine, spice.nodes.VOUT], ["builtin", 5]);
-    for (const params of [{engine: "ngspice"}, {netlist: ".control\nshell id\n.endc"}]) assert.ok((await call(session, "spice_sim", {analysis: "op", params})).isError);
+    // spice_sim takes the settings of the simulation only: no other engine, no netlist. A long curve is told by its range and some points
+    const ran = [];
+    globalThis.WaffleExtensions = {attached: true, executeOn: async (design, command, args) => { ran.push([design === project, command, args]); return {analysis: "tran", netlist: "* deck", x: Array.from({length: 5000}, (_, i) => i), signals: {VOUT: Float64Array.from({length: 5000}, (_, i) => i / 3)}}; }};
+    try {
+      const spice = (await call(session, "spice_sim", {analysis: "tran", tstop: 1e-3, tstep: 1e-6})).answer;
+      assert.deepEqual(ran, [[true, "spice.simulate", {tstop: 1e-3, tstep: 1e-6, analysis: "tran", engine: "builtin"}]]);
+      assert.deepEqual([spice.count, spice.x.length, spice.signals.VOUT.points.length, spice.signals.VOUT.min, spice.signals.VOUT.last, spice.netlist], [5000, 60, 60, 0, 1666.33, undefined]);
+      assert.match((await call(session, "spice_sim", {analysis: "dc", source: "V1"})).answer.reason, /dc needs start, stop, step/);
+      for (const more of [{engine: "ngspice"}, {netlist: ".control\nshell id\n.endc"}, {params: {}}]) assert.ok((await call(session, "spice_sim", {analysis: "op", ...more})).isError);
+    } finally { delete globalThis.WaffleExtensions; }
 
     // datasheet_list & reader-backed tools with 32 KiB text cap, 1.5 MiB snip cap, single-copy MCP image content & strict ID match
     assert.equal((await call(session, "datasheet_list")).answer.count, 1);
@@ -715,7 +732,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(words.truncated && words.text.length <= 32 * 1024);
       assert.equal((await on("datasheet_read_table", {page: 4})).answer.rows[0][1], "BOOT");
       const snip = await on("datasheet_snip_image", {page: 4});
-      assert.deepEqual([snip.image.mimeType, snip.answer], ["image/png", {id: "ds-1", page: 4}], "the picture is there once");
+      assert.deepEqual([snip.image.mimeType, snip.answer], ["image/png", {untrusted_design_text: true, id: "ds-1", page: 4}], "the picture is there once, and a datasheet's words are marked as others'");
       snipPayload = new Uint8Array(Bridge.MAX_SNIP_BYTES + 1);
       assert.ok((await on("datasheet_snip_image", {page: 4})).isError);
       assert.equal(closedCount, 5, "every reader call closes its reader in finally");

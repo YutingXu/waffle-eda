@@ -360,6 +360,7 @@ globalThis.WaffleDesignQuery = (() => {
         };
       }
       if (n.op.startsWith("like")) fail("type","A glob requires a text field.",n.left.span);
+      if (d && n.right.type === "text") fail("type",n.field + " of a " + kind + " is a quantity. Write it without quotes, such as " + n.field + " " + n.op + " " + (n.right.value || "1") + ".",n.right.span);
       const a = d ? {sample:declaredSample(d),read:row => typed(get(row,n.field,d),d)} : scalar(n.left);
       if (d && (kind==="net" && d.id==="length" || d.requiredMeasurement)) {
         a.required=missing(d.label || n.field,n.left.span);

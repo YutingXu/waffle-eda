@@ -78,7 +78,8 @@ ABOUT = {
     "update_board": "Bring a board up to date with its schematics: add footprints for new parts beside the board edge, change designators, values, "
         "footprints and parameters, and add, rename and remove nets. Footprints without a part on a sheet stay unless remove_extras is set, and rooms "
         "whose channel is gone unless remove_rooms is; a locked one always stays. direction schematic goes the other way: designators, values and footprints "
-        "from the board to the sheets. dry_run only answers with what would change.",
+        "from the board to the sheets. parts brings only those parts up to date: a new part joins the nets by the names they have on the board. "
+        "dry_run only answers with what would change.",
     "pour_copper": "Fill the polygon pours of a board again, all of them or those in polygon_ids. settings changes those pours first, lengths in mm. "
         "Answers with every pour: its state (current, stale, failed with its reason, shelved, unpoured, cutout), islands and copper area.",
     "stitch_vias": "Place stitching vias on a board: along a path of tracks (path), along the board edge (edge), over an area (area), or as return vias beside "
@@ -109,7 +110,7 @@ ENGINE = {
     "autoroute_nets": Engine("autoroute", ("autorouter", "autorouter-v2")),
     "place_part": Engine("place_part_v2", ("authoring",)),
     "connect_pins": Engine("connect", ("authoring",)),
-    "update_board": Engine("update_pcb", ("sch-author",)),
+    "update_board": Engine("update_pcb", ("sch-author", "eco-parts")),
     "pour_copper": Engine("pour", ("polygon-pour", "pour-manager", "board-edit")),
     "si_analysis": Engine("si_analysis", (*POURED, "impedance", "rigid-flex", "rules", "si")),
     "pdn_analyze": Engine("pdn_analyze", (*POURED, "pdn")),
@@ -131,26 +132,31 @@ CHANGES = {"move_parts": (), "set_values": ("include_locked", "split_wire"), "de
            "autoroute_nets": ("strategy", "engine"), "place_part": ("link", "ref_at", "value_at"), "connect_pins": ("power_style",),
            "update_board": ("rooms", "failed_only"), "pour_copper": (), "stitch_vias": ("expect_count", "stale_only", "repour")}
 # Where a changing tool only looks: the arguments that say so.
-LOOKS = {"update_board": {"dry_run": True}, "stitch_vias": {"action": "status"}}
+LOOKS = {"update_board": {"dry_run": True}, "stitch_vias": {"action": "status"}, "undo_step": {}}  # undo_step: it touches the draft alone
 # Inside set_values.changes: place and turn are move_parts, and the text places need the canvas.
 UNSET = ("x", "y", "angle", "expect_count", "link", "designator_placement", "refAt", "valueAt")
 
 # What the agent's tool does besides, on its draft (mcp/agent-draft-tools.js): its own words, and arguments that the server's lacks.
 POINTS = {"type": "array", "minItems": 3, "maxItems": 5000, "items": {"type": "array", "items": {"type": "number", "minimum": -10000, "maximum": 10000}, "minItems": 2, "maxItems": 2}}
 DRAFT_ABOUT = {
-    "find_objects": ABOUT["find_objects"] + " total counts all matches; ask for fields or the next page only when you need them.",
+    "find_objects": ABOUT["find_objects"] + " A part is on no net itself, its pads are: pad in net GND. = matches a text with its capitals, like ignores them. "
+        "total counts all matches; ask for fields or the next page only when you need them.",
     "inspect_part": "Read a placed part on the sheet and on the board: its value, place, library part and footprint, and each pin with its net.",
-    "run_drc": "Run the design rule check on a board. open counts all violations by type and lists the first few of each, with what was found and what the rule asks for; "
-        "introduced and resolved are those that your draft brought or solved. Without rules, all of them; rules narrows it to rule types, names or IDs, and offset pages on.",
-    "run_erc": "Run the electrical rules check on the schematics. open counts all messages by type and lists the first few of each; introduced and resolved are those that your draft brought or solved. "
+    "run_drc": "Run the design rule check on a board. introduced and resolved are the violations that your draft brought or solved. open counts all of them by type, shorts and open connections first, "
+        "and lists the first of each type and then more of each, with what was found and what the rule asks for. Without rules, all of them; rules narrows it to rule types, names or IDs, and offset pages on.",
+    "run_erc": "Run the electrical rules check on the schematics. introduced and resolved are the messages that your draft brought or solved. open counts all of them by type and lists the first few of each. "
         "checks or limit gives more.",
-    "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text).",
+    "set_values": ABOUT["set_values"] + " object_id chooses another object instead: a track (net, layer, width), a via (net, diameter, drill), a pour (net, layer, name), a text (text, layer, size) or a net label (text). "
+        "where can choose such objects too, all of one kind.",
     "show_picture": ABOUT["show_picture"] + " part or net frames that part, or all of that net, and brings it out.",
     "pour_copper": "Pour copper on a board, or change its polygon pours. action add makes a pour on the net and layer in settings, inside points or on the whole board. "
         "With polygon_ids, settings changes those pours, and action shelves them, restores them or moves them in the pour order. "
         "Your draft fills them again by itself. Lengths in mm.",
 }
+MINE = {"mine_only": {"type": "boolean", "description": "true lists only what your draft brought or solved."}}
 DRAFT_ARGUMENTS = {
+    "run_drc": MINE, "run_erc": MINE,
+    "set_values": {"all_documents": {"type": "boolean", "description": "true changes the part on every sheet and board that has it."}},
     "show_picture": {"part": S(256, "Designator or ID of the part to frame.", minLength=1), "net": S(256, "Net to frame.", minLength=1)},
     "pour_copper": {"points": dict(POINTS, description="Outline of a new pour, as [x, y] in mm. Default: the board's outline.")},
 }
@@ -159,8 +165,14 @@ OBJECT_VALUES = {"object_id": S(256, "ID of a track, via, pour, text or net labe
                  "net": S(256, "Net name."), "width": dict(MM, description="Width in mm."), "diameter": dict(MM, description="Diameter of a via in mm."), "drill": dict(MM, description="Hole of a via in mm."),
                  "size": dict(MM, description="Height of a text in mm."), "text": S(4096, "The text."), "name": S(200, "Its name.")}
 
-# What an argument is for, where the server's table does not say it, or says it for a server.
+# What an argument is for, where the server's table does not say it, or says it for a server. "tool.argument" is for that tool alone.
 SAYS = {
+    "pdn_analyze.ref": "Designator of the part at this end.", "pdn_analyze.net": "Power net. Give setups instead where its voltage is not in its name.",
+    "pdn_analyze.source": "Where the current comes from.", "update_board.source": "source from component_review: the part of the sheet.", "update_board.target": "target from component_review: the footprint, or null for none.",
+    "update_board.action": "What to do with a footprint that has no part.", "thermal_analyze.side": "Side of the board that it is on.",
+    "stitch_vias.trackIds": "IDs of the tracks to follow (find_objects gives them).", "run_erc.classes": "Classes to list. Default: all but Info.",
+    "show_picture.highlight": "Designators or IDs of objects to bring out.", "update_board.parts": "Designators of the parts to bring up to date, with nothing else. "
+        "Use it on a board that came from another program: its nets can have other names than on the sheets. Default: the whole board.",
     "ids": "Object IDs (find_objects gives them).", "designators": "Designators, such as R1.", "component_id": "Designator or ID of the part.", "designator": "Designator, such as R1.",
     "where": "Design query that finds the objects in document_id. Try it with find_objects first.", "ref": "New designator.", "value": "New value, such as 10k.",
     "layer": "Copper layer, such as Top, Inner 1 or Bottom.", "layers": "Copper layers to use, such as Top and Bottom.", "net": "Net name.", "nets": "Net names.",
@@ -201,12 +213,14 @@ APP_ONLY = [
         "Call it before you hand over. run_drc and run_erc say which problems they solve and bring.", {}, []),
     ("undo_step", "change", "Take back a step of your draft, with every later step that needs it. Without step_id, the last one.",
         {"step_id": S(64, "ID of the step, from the answer of the tool that made it.", minLength=1)}, []),
-    ("spice_sim", "read", "Simulate the open schematic with SPICE: op (operating point), dc (sweep), ac (frequency response) or tran (time). Needs the SPICE extension.",
+    ("spice_sim", "read", "Simulate the schematic of your draft with SPICE: op (operating point), dc (source is swept from start to stop by step), ac (from fstart to fstop, driven by source) "
+        "or tran (tstop long, in steps of tstep). Of a sweep, each net has its lowest and highest value, the last one and up to 60 points. Needs the SPICE extension.",
         {"analysis": {"enum": ["op", "dc", "ac", "tran"], "description": "Default op."},
-         "params": {"type": "object", "additionalProperties": False, "description": "Times in s, frequencies in Hz, voltages in V, temperature in °C.", "properties": {
-             "source": S(40, "Source to sweep, for dc."),
-             "nodes": {"type": "array", "items": S(64, "Net name."), "maxItems": 32, "description": "Nets to answer with. Default: all."},
-             **{k: {"type": "number"} for k in ("stop", "step", "fstart", "fstop", "points", "vstart", "vstop", "vstep", "temp")}}}}, []),
+         "probes": {"type": "array", "items": S(256, "Net name."), "maxItems": 32, "description": "Nets to answer with. Default: all."},
+         "source": S(40, "Designator of a source part: swept by dc, the 1 V or 1 A input of ac."),
+         **{k: {"type": "number", "description": v} for k, v in (("start", "First value of a dc sweep, in V or A."), ("stop", "Last value of a dc sweep, in V or A."), ("step", "Step of a dc sweep, in V or A."),
+             ("tstop", "Length of tran, in s."), ("tstep", "Step of tran, in s."), ("fstart", "First frequency of ac, in Hz."), ("fstop", "Last frequency of ac, in Hz."), ("temp", "Temperature in °C. Default 27."))},
+         "points": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Points of ac for each decade. Default 20."}}, []),
     ("datasheet_list", "read", "List the PDF datasheets saved in the project, with their IDs and page counts.", {}, []),
     ("datasheet_outline", "read", "Read the table of contents of a datasheet.", {"id": SHEET_ID}, ["id"]),
     ("datasheet_search", "read", "Search the text of a datasheet. Answers with pages and excerpts, and the page to go on from.",
@@ -226,13 +240,14 @@ APP_ONLY = [
 ]
 
 
-def _said(schema):
+def _said(schema, tool):
     """The schema with a description on each argument it names."""
     out = dict(schema)
     if "properties" in schema:
-        out["properties"] = {k: _said(v if v.get("description") and k not in OWN or k not in SAYS else dict(v, description=SAYS[k])) for k, v in schema["properties"].items()}
+        words = {k: SAYS.get(tool + "." + k) or ("" if v.get("description") and k not in OWN else SAYS.get(k, "")) for k, v in schema["properties"].items()}
+        out["properties"] = {k: _said(dict(v, description=words[k]) if words[k] else v, tool) for k, v in schema["properties"].items()}
     if isinstance(schema.get("items"), dict):
-        out["items"] = _said(schema["items"])
+        out["items"] = _said(schema["items"], tool)
     return out
 
 
@@ -262,8 +277,8 @@ def _agent_schema(name, props, required, hidden):
         default = "" if name in ("find_objects", "inspect_part", "delete_objects", "set_values") else " Default: the first board."
         props["document_id"] = S(256, DOCUMENT + said.get(name, default))
     if name == "set_values":
-        props["document_id"] = S(256, DOCUMENT + " A part is on a sheet and on a board: say which one, or the change is refused.")
-    return _said({"properties": props})["properties"], required, needs
+        props["document_id"] = S(256, DOCUMENT + " A part is on a sheet and on a board: say which one, or all_documents, or the change is refused.")
+    return _said({"properties": props}, name)["properties"], required, needs
 
 
 def agent_tools():

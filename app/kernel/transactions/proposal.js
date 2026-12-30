@@ -169,7 +169,7 @@ globalThis.WaffleProposal = (() => {
         checkPath(o.path); const checkCur = taken(n), hit = o.target === "item" ? items.get(o.id) : null;
         const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : hit?.d.id === o.document ? hit.i : null;
         const label = o.target === "project" ? "Project" : o.target === "document" ? owner?.name : o.target === "library" ? owner && "Library " + (owner.name || owner.id) : owner && nameOf(owner);
-        if (checkCur && !owner) fail("Operation " + (n + 1) + " refers to an object that is not in this project.");
+        if (checkCur && !owner) fail("Operation " + (n + 1) + " refers to " + (o.target === "item" ? "object" : o.target) + " " + o.id + ", which is not in this project.");
         if ((o.target === "project" || o.target === "document") && CODE_FIELDS.has(o.path[0])) fail("Operation " + (n + 1) + " edits " + o.path[0] + ", which holds code. Proposals cannot change it.");
         if (o.target === "project" && PROTECTED.has(o.path[0]) || o.target === "document" && o.path[0] === "items" || o.target !== "project" && o.path[0] === "id") fail("Operation " + (n + 1) + " edits a protected field.");
         const key = o.target + "\0" + (o.id || "") + "\0" + o.path.join("\0");

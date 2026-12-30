@@ -139,8 +139,7 @@ globalThis.WaffleCLIAdapters = (() => {
     const kind = typeof tc.kind === "string" ? tc.kind.toLowerCase() : "";
     if (kind && FORBIDDEN_ACP_KINDS.has(kind)) return {allow: false, optionId: null};
     const own = tc._meta?.["gemini-cli"]?.mcp; // Gemini CLI names the server and the tool here (docs/cli/acp-mode.md)
-    const rawName = own ? own.server_name + ":" + own.tool_name : typeof tc.name === "string" ? tc.name.trim()
-      : (typeof tc.rawInput?.tool === "string" ? tc.rawInput.tool.trim() : "");
+    const rawName = own ? own.server_name + ":" + own.tool_name : typeof tc.name === "string" ? tc.name.trim() : ""; // never from rawInput: the model writes it
     const m = /^(?:mcp__waffle__|waffle[:/])([a-z0-9_]+)$/.exec(rawName);
     if (!m || !G.WaffleAgentTools.allowed(G.WaffleAgentTools.current(m[1]), trustMode)) return {allow: false, optionId: null};
     const opt = Array.isArray(params?.options)

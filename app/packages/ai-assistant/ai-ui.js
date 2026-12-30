@@ -803,11 +803,10 @@ globalThis.WaffleAskUI = (() => {
     if (outcome.ok) {
       const rawText = outcome.result?.text || "";
       if (rawText.includes("```")) {
-        const extracted = Artifact.extractFencedArtifacts(rawText);
+        const extracted = Artifact.extractFencedArtifacts(rawText, Bridge.MAX_ARTIFACTS_PER_TURN - turn.artifacts.length);
         if (extracted.artifacts.length) {
           outcome.result = {...outcome.result, text: extracted.text};
-          if (!Array.isArray(turn.artifacts)) turn.artifacts = [];
-          for (const art of extracted.artifacts) turn.artifacts.push(art);
+          turn.artifacts.push(...extracted.artifacts);
         }
       }
       turn.result = {...outcome.result, text: (outcome.result?.text || "").slice(0, MAX_ANSWER)};
@@ -828,7 +827,7 @@ globalThis.WaffleAskUI = (() => {
     scheduleSaveThread();
     render();
     if (!wasAway) reveal(turn); // who has scrolled to read something else stays there
-    void Change.arrived(turn, trust === "write" && turn.kind === "local" && !writeLockMessage()).then(sendQueued);
+    void Change.arrived(turn, () => trust === "write" && turn.kind === "local" && isOpen() && turns.includes(turn) && !writeLockMessage()).then(sendQueued);
   }
 
   const isLiveLocalTurn = (turnId, entry) => !!(entry && activeLocalTurns.has(turnId) && entry.turn.status === "working" && entry.owner());
@@ -1033,7 +1032,7 @@ globalThis.WaffleAskUI = (() => {
     const h = host(), provider = chosen();
     h.putMoveBack?.();
     snapshotActiveThread();
-    const owner = G.WaffleProjectSession.capture(h, {document: true});
+    const owner = G.WaffleProjectSession.capture(h);
     const selection = h.selection();
     const before = briefing(provider);
     const turn = {prompt: raw, provider: provider.id, providerLabel: provider.label, kind: provider.kind || "butter", status: "working", token: ++serial,
@@ -1267,9 +1266,10 @@ globalThis.WaffleAskUI = (() => {
           if (isOpen()) { void loadThreadsForScope(true); void refresh(); }
           return;
         }
-        if (event === "document") { cancelAllLocalTurns(); Snip.cancel(); Overlay.clearInspectionHalo(); }
+        if (event === "document") { Snip.cancel(); Overlay.clearInspectionHalo(); } // a question goes on while the user looks at another sheet
         if (event === "change") {
           Change.refitLater();
+          if (isOpen() && currentScopeKey() !== loadedScopeKey) void render(); // another draft was started
           if (detail?.source === "undo" && turns.some(t => t.proposal === "undone")) { restate(U.authored(h)); render(); }
           return;
         }

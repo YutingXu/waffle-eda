@@ -56,7 +56,7 @@
                 "fstop": {"type": ["number", "string"]},
                 "sweep": {"enum": ["dec", "oct", "lin"]},
                 "points": {"type": ["integer", "string"]},
-                "source": {"type": "string"},
+                "source": {"type": "string", "description": "Name of the source: the one that dc sweeps, the input of ac (1 V, or 1 A) and noise."},
                 "outPos": {"type": "string"},
                 "outNeg": {"type": "string"},
                 "start": {"type": ["number", "string"]},

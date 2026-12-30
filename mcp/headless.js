@@ -474,7 +474,7 @@ globalThis.WaffleHeadless = (() => {
         const n = left.get(key(v)) || 0;
         if (n) left.set(key(v), n - 1); else rows.push(v);
       }
-      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.at ? {at: point(v.at)} : {})}))};
+      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
     };
     const text = g => g.type + (g.text || g.message), known = new Set([...base.diagnostics, ...base.unassessed].map(text)), more = gaps.filter(g => !known.has(text(g))).length;
     return {introduced: minus(open, base.open), resolved: minus(base.open, open), ...(more && {more_unassessed: more})};
@@ -1557,11 +1557,11 @@ globalThis.WaffleHeadless = (() => {
     // scope: "*", or one sheet or a list of sheets by ID or name, each resolved like any document argument.
     const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
       (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
-    const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
-      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
+    const all = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
+      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []}), plan = a.parts ? WaffleECOParts.of(all, a.parts, p) : all;
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
-    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_board: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
+    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_board: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO. Name parts with parts.");
     let select = null;
     if (a.only || a.exclude) {
       const only = a.only && new Set(a.only), exclude = new Set(a.exclude || []);
@@ -2601,7 +2601,7 @@ globalThis.WaffleHeadless = (() => {
   }
   // The agent's draft (agent-draft-tools.js) keeps this session: base is its copy of the open design, work what it has
   // changed. own: view, how its reads see the boards (reading), and tell, which hears how far a long route is.
-  const draft = {design, asSaved, base: () => S.base,
+  const draft = {design, asSaved, base: () => S.base, again() { S.views.delete(S.base); S.baseCache.clear(); },   // again: the base is viewed anew
     edit(change) { const out = dispatch(() => { change(mutable()); touched(); return {}; }, {}); left = {version: S.version}; return out; },
     hold(base, work, own) {
       if (S.base !== base) S.baseCache.clear();

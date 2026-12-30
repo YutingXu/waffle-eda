@@ -18,7 +18,9 @@ Evidence
 Changes
 - The tools that change work on your private draft, never on the open design. Each makes one step. Waffle hands the steps to the user as one suggestion, and the user can leave any of them out.
 - Change only what was asked for, one purpose at a time. Mention other faults instead of changing them.
-- A part is on a sheet and on a board. A new value belongs on both.
+- A part is on a sheet and on a board. A new value belongs on both. A net can have another name on each.
+- After a change on a sheet, name its parts in update_board: an imported board can differ in much more.
+- A moved part leaves its tracks behind. Delete those that no longer fit before you route again.
 - When the draft is done, check it: design rules for a board, electrical rules for a schematic. If a step brings a problem, repair it or take the step back. Say which problems are left.
 - Then say in one or two sentences what you did and why. Waffle shows the steps, so do not list them, and do not call them applied.
 - If Waffle refuses a tool or a change, say so and stop there. Do not look for a way round it.
@@ -58,10 +60,13 @@ Safety
   const chosen = turn => (turn.result?.proposal?.ops || []).filter((_, i) => !turn.enabledOps || turn.enabledOps.has(i));
   const at = (item, path) => (path || []).reduce((v, key) => v?.[key], item);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  /** Finds the objects that changes name, reading each document once. */
+  const LISTS = {document: "documents", library: "library"};
+  /** Finds what changes name, an object, a document, a library part or the project, reading each document once. */
   function finder(project) {
     const docs = new Map();
     return op => {
+      if (op.target === "project") return project;
+      if (LISTS[op.target]) return project?.[LISTS[op.target]]?.find(e => e.id === (op.id ?? op.value?.id));
       if (!docs.has(op.document)) docs.set(op.document, new Map((project?.documents?.find(d => d.id === op.document)?.items || []).map(i => [i.id, i])));
       return docs.get(op.document).get(op.id ?? op.value?.id);
     };
@@ -77,7 +82,7 @@ Safety
     };
     for (const turn of turns.filter(t => t.proposal === "applied" || t.proposal === "undone").reverse()) {
       const ops = chosen(turn), keys = ops.map(op => JSON.stringify([op.document, op.id ?? op.value?.id, op.path]));
-      if (ops.length && ops.every(op => op.target === "item") && !keys.some(key => later.has(key))) {
+      if (ops.length && !keys.some(key => later.has(key))) {
         const state = ops.every(op => holds(op, true)) ? "applied" : ops.every(op => holds(op, false)) ? "undone" : null;
         if (state) out.set(turn, state);
       }
@@ -90,7 +95,7 @@ Safety
     if (!proposal) return turn.result?.suggestionRefused ? {state: "refused: " + turn.result.suggestionRefused} : null;
     const all = proposal.ops || [], took = new Set(chosen(turn));
     const say = op => {
-      const item = find(op) || op.value || op.before, name = item?.ref || [item?.net, item?.kind || op.target].filter(Boolean).join(" ");
+      const item = find(op) || op.value || op.before, name = item?.ref || [item?.net || LISTS[op.target] && item?.name, item?.kind || op.target].filter(Boolean).join(" ");
       if (op.op !== "set") return op.op + " " + name;
       const field = (op.path || []).join(".");
       return name + " " + field + (field.startsWith("points") ? " moved" : ": " + clip(JSON.stringify(op.before) ?? "nothing", 80) + " to " + clip(JSON.stringify(op.after) ?? "nothing", 80));

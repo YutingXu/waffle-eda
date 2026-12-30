@@ -166,6 +166,9 @@ globalThis.WaffleAgentSteps = (() => {
     return [...new Set(held.map(op => items.get(op.id)))];
   }
 
+  /** The locked objects of the design that a step of a draft would change: the rule that Apply holds it to. */
+  const lockedIn = ({tool, ops}, project) => lockedBy({ops: [...ops.keys()], synced: tool === "update_board"}, ops, itemsOf(ops, project));
+
   /** Why each row does not fit the design any more, {text, short} or null where it does; or null when all of it fits together. */
   function misfits(proposal, project) {
     const all = rows(proposal), items = itemsOf(proposal.ops, project), together = whole(proposal);
@@ -213,5 +216,5 @@ globalThis.WaffleAgentSteps = (() => {
     return true;
   }
 
-  return Object.freeze({suggestion, itemsOf, rows, whole, isOn, tick, picked, refresh});
+  return Object.freeze({suggestion, itemsOf, lockedIn, rows, whole, isOn, tick, picked, refresh});
 })();

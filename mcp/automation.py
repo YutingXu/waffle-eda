@@ -1249,7 +1249,10 @@ class Automation:
                                           "uniqueItems": True, "description": "Schematic sheet ID or name, or a list of them, each with the sheets below it, or * for "
                                                                               "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
                                                                               "The result's scope is * or the sheet IDs compared; stored_scope is what the board keeps after the call."},
-                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, remove_rooms=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
+                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, remove_rooms=BOOL, rooms=BOOL,
+                  parts={"type": "array", "minItems": 1, "maxItems": 500, "uniqueItems": True, "items": {"type": "string", "minLength": 1, "maxLength": 256},
+                         "description": "Designators of the parts to bring up to date, with nothing else. Their pads join nets by the board's own names. Default: the whole board."},
+                  only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},
                                      "stamp": {"type": "string"}, "targetStamp": {"type": "string"},
@@ -3375,7 +3378,7 @@ class Automation:
             if any(owner["id"] in (a.get("sheet"), a.get("document_id")) for owner in opaque):
                 raise ToolError("This document needs the Waffle version that saved it.", "read_only_revision")
         if name == "update_board" and a.get("dry_run"):
-            return dict(self.js(op, self.args(a), modules=("sch-author",))[0], file_revision=self.server.digest)
+            return dict(self.js(op, self.args(a), modules=ENGINE[name].modules)[0], file_revision=self.server.digest)
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))

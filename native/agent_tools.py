@@ -335,7 +335,7 @@ class _McpSocketServer:
             if not first:
                 return
             hello = json.loads(first.decode("utf-8"))
-            if not isinstance(hello, dict) or not isinstance(hello.get("auth"), str) or not hmac.compare_digest(hello["auth"], self.token):
+            if not isinstance(hello, dict) or not isinstance(hello.get("auth"), str) or not hmac.compare_digest(hello["auth"].encode("utf-8", "surrogatepass"), self.token.encode()):
                 return
             while not self.closed.is_set():
                 line = self._read_line(conn, buf, LIMITS["mcp_line_bytes"])

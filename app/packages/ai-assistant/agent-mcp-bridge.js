@@ -229,6 +229,16 @@ globalThis.WaffleAgentBridge = (() => {
     return error.refusal || T.refused(error);
   }
 
+  const NEEDS = {dc: ["source", "start", "stop", "step"], ac: ["fstart", "fstop"], tran: ["tstop", "tstep"]}, POINTS = 60;
+  /** What the simulator found, short enough to read: of each curve its range, its end, and some of its points. */
+  function told({netlist, stats, x, signals, powerLoss, ...answer}) {
+    const fine = v => typeof v === "number" ? Number(v.toPrecision(6)) : Array.isArray(v) ? v.map(fine) : plain(v) ? Object.fromEntries(Object.entries(v).map(([k, y]) => [k, fine(y)])) : v;
+    if (!x) return fine(answer);
+    const last = x.length - 1, at = [...new Set(Array.from({length: Math.min(POINTS, x.length)}, (_, i) => Math.round(i * last / Math.max(1, Math.min(POINTS, x.length) - 1))))], some = list => at.map(i => list[i]);
+    const curve = list => { let min = Infinity, max = -Infinity; for (const v of list) { if (v < min) min = v; if (v > max) max = v; } return {min, max, last: list[last], points: some(list)}; };
+    return fine({...answer, count: x.length, x: some(x), signals: Object.fromEntries(Object.entries(signals || {}).map(([net, s]) => [net, Array.isArray(s) || ArrayBuffer.isView(s) ? curve([...s]) : Object.fromEntries(Object.entries(s).map(([k, v]) => [k, curve([...v])]))]))});
+  }
+
   // What only the page has: the screen, the selection and the mode, the datasheets, the simulator, and figures.
   const PAGE = {
     async get_context(rt, input) {
@@ -239,10 +249,12 @@ globalThis.WaffleAgentBridge = (() => {
         selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};
     },
-    async spice_sim(rt, {analysis = "op", params = {}}) {
-      const payload = {...params, analysis, engine: "builtin"};
-      if (rt.options.spiceSim) return rt.options.spiceSim(payload);
-      return G.WaffleExtensions?.attached ? G.WaffleExtensions.execute("spice.simulate", payload) : refuse("unavailable", "SPICE");
+    async spice_sim(rt, {analysis = "op", ...given}) {
+      const lacks = (NEEDS[analysis] || []).filter(key => given[key] == null);
+      if (lacks.length) fail(analysis + " needs " + lacks.join(", ") + ".");
+      const X = await need("WaffleExtensions"), design = rt.draft?.project() ?? rt.current();
+      if (!X.attached) refuse("unavailable", "SPICE");
+      return told(await X.executeOn(design, "spice.simulate", {...(analysis === "ac" && {points: 20}), ...given, analysis, engine: "builtin"}));
     },
     datasheet_list(rt) {
       const datasheets = datasheetList(rt.current()).map(r => ({id: r.id, title: r.title || r.id, pages: r.pages ?? null}));
@@ -292,18 +304,19 @@ globalThis.WaffleAgentBridge = (() => {
     if (name === "inspect_part") return on(near(a.places), place => ({itemIds: [place.id], label: place.name}));
     if (name === "inspect_net" || name === "show_picture" && input.net) return on(near(a.places) ?? a, () => ({net: a.net ?? input.net, label: a.net ?? input.net}));
     if (name === "find_objects") return on(near(a.rows), row => ({itemIds: a.rows.filter(r => r.document_id === row.document_id).slice(0, MAX_ROWS).map(r => r.id), label: input.query.slice(0, 60)}));
-    const found = name === "run_drc" && (a.introduced.items.find(v => v.at) || a.open.items.find(v => v.at));
+    const found = name === "run_drc" && [a.introduced, a.open].flatMap(l => l?.items ?? []).find(v => v.at);
     return found ? on(a, () => ({bounds: [found.at[0] - 1, found.at[1] - 1, found.at[0] + 1, found.at[1] + 1], label: found.title})) : null;
   }
 
-  async function runTool(rt, asked, input, hear) {
-    const name = T.current(asked), wrong = T.check(name, input, rt.mode());
+  async function runTool(rt, asked, args, hear) {
+    const name = T.current(asked), input = T.given(name, args), wrong = T.check(name, input, rt.mode());
     if (wrong) return wrong;
     const project = rt.current();
     if (!project?.documents?.length) return T.refused("no_document");
     const lock = !T.allowed(name, "read") && !T.looks(name, input) && writeLockReason(project, rt.host);
     if (lock) return T.refused(lock.message);
-    const answer = await (Object.hasOwn(PAGE, name) ? PAGE[name](rt, input) : onDraft(rt, name, input, hear));
+    // What a page reads, a datasheet above all, was written by others, as the names in a design were.
+    const answer = await (Object.hasOwn(PAGE, name) ? {...name !== "render_artifact" && {untrusted_design_text: true}, ...await PAGE[name](rt, input)} : onDraft(rt, name, input, hear));
     rt.current();
     const mark = !answer.refused && subject(name, input, answer, project, rt.host.doc?.()?.id);
     if (mark) rt.emit({type: "canvas_highlight", ...mark});
@@ -347,7 +360,7 @@ globalThis.WaffleAgentBridge = (() => {
     const listeners = new Set(options.onEvent ? [options.onEvent] : []), capture = () => G.WaffleProjectSession.capture(host, {object: false});
     const rt = {
       host, options, draft: null, artifacts: 0, isCurrent: capture(),
-      mode: () => options.trustMode?.() || "review",
+      mode: () => options.trustMode?.() || "read",
       emit: event => { for (const fn of listeners) fn(event); },
       /** The open project, while it is the one of this question. */
       current: () => rt.isCurrent() ? host.project() : refuse("stale_source")

@@ -33,7 +33,13 @@ require("../support/async-suite.cjs")(async () => {
   try {
     const {step, notes} = await draft.run("move_parts", {component, dx: 1});
     assert.equal(step?.ops, 1, "the copper that was filled again is in no step");
-    assert.ok(notes?.some(n => /filled again for the first time/.test(n)), "and the agent is told: " + notes);
+    const filled = a => (a.notes || []).filter(n => /imported board are filled again/.test(n)).length;
+    assert.equal(filled({notes}), 1, "and the agent is told");
+    assert.equal(filled(await draft.run("move_parts", {component, dx: 1})), 0, "once");
+    // The filling alone is no work of the draft: a change that touches no copper brings and solves nothing.
+    for (const _ of [1, 2]) await draft.run("undo_step");
+    const {problems} = await draft.run("set_values", {changes: [{component_id: component, value: "7"}], document_id: front.id});
+    assert.deepEqual([problems.introduced, problems.resolved], [0, 0]);
     assert.equal(JSON.stringify(front.pcbDrawing), copper, "the open board keeps its own");
   } finally { draft.close(); }
   assert.ok(MODULES.includes("mcp/agent-draft-tools.js"));
