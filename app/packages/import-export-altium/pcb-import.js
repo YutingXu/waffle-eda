@@ -613,9 +613,11 @@ globalThis.WafflePCB = (() => {
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
       if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
-    const pendingMask={};
-    Object.assign(obj,manualMaskFields(p,report,"region",pendingMask));
-    if(pendingMask.maskExpansion||pendingMask.pasteExpansion)ruleMaskPending.set(obj,pendingMask);
+    if(copper(layer)){
+      const pendingMask={};
+      Object.assign(obj,manualMaskFields(p,report,"region",pendingMask));
+      if(pendingMask.maskExpansion||pendingMask.pasteExpansion)ruleMaskPending.set(obj,pendingMask);
+    }
     return obj;
   }
   // One ring from an outline and its holes: each hole, rightmost first, joins
@@ -1073,7 +1075,29 @@ globalThis.WafflePCB = (() => {
   // layer name to the key of its position when they differ. PLANE<n>PULLBACK
   // is internal plane n's pullback from the board edge (`pullback`, mm).
   function layerStack(p) {
-    if(!p || p.LAYER1NAME==null || p.LAYER32NAME==null)return null;
+    if(!p || p.LAYER1NAME==null)return null;
+    const positive=v=>Number.isFinite(v)&&v>0;
+    const number=(v,fallback)=>{const x=Number(v);return Number.isFinite(x)&&x>0?x:fallback;};
+    function surface(side){
+      const s=side.toUpperCase(),height=p[s+"HEIGHT"]!=null?mm(p[s+"HEIGHT"]):.01016;
+      return {type:"Solder Mask",name:side+" Solder",material:p[s+"MATERIAL"]||"Solder Resist",thickness:height>=0&&height<10?height:.01016,dk:number(p[s+"CONST"],3.5)};
+    }
+    const isOneLayer = !(Number(p.LAYER1NEXT) || 0) &&
+      (p.LAYER32NAME == null || (String(p.LAYER32PREV ?? "").trim() === "1" && !(Number(p.LAYER32NEXT) || 0)));
+    if(isOneLayer){
+      const cuRaw=p.LAYER1COPTHICK!=null?mm(p.LAYER1COPTHICK):.03556;
+      const cuThick=positive(cuRaw)&&cuRaw<10?cuRaw:.03556;
+      const topCu={type:"Signal",name:String(p.LAYER1NAME).slice(0,80)||"Top",material:"Copper",thickness:cuThick,key:"Top"};
+      const height=p.LAYER1DIELHEIGHT!=null?mm(p.LAYER1DIELHEIGHT):1.524,material=p.LAYER1DIELMATERIAL||"FR-4",type=Number(p.LAYER1DIELTYPE);
+      const prepreg=type===2 || type!==1 && /pre-?preg/i.test(material);
+      const core={type:"Dielectric",name:"Dielectric 1",material,thickness:positive(height)&&height<10?height:1.524,dielectric:prepreg?"Prepreg":"Core",dk:number(p.LAYER1DIELCONST,4.8)};
+      const topOv={type:"Overlay",name:"Top Overlay",material:"",thickness:0},topMask=surface("Top");
+      const oneLayers=[topOv,topMask,topCu,core];
+      const botName=p.LAYER32NAME!=null?(String(p.LAYER32NAME).slice(0,80)||"Bottom Layer"):"Bottom Layer";
+      const masterLayers=[{...topOv},{...topMask},{...topCu},{...core},{type:"Signal",name:botName,material:"Copper",thickness:cuThick,key:"Bottom"},surface("Bottom"),{type:"Overlay",name:"Bottom Overlay",material:"",thickness:0}];
+      return {stackup:{version:1,source:"Altium",layers:masterLayers,drillPairs:[],substacks:[{id:"one",name:"1-layer",flex:false,layers:oneLayers}]},
+        keys:{},planes:{},pullback:{},ruleLayers:{},mids:[],order:["Top"]};
+    }
     const chain=[],seen=new Set();
     for(let id=1;id;id=Number(p["LAYER"+id+"NEXT"])||0){
       if(seen.has(id) || !(id>=1&&id<=32 || id>=39&&id<=54) || p["LAYER"+id+"NAME"]==null)return null;
@@ -1081,13 +1105,8 @@ globalThis.WafflePCB = (() => {
       if(id===32)break;
     }
     if(chain.at(-1)!==32 || chain.length<2 || chain.length>32)return null;
-    const n=chain.length,layers=[],keys={},planes={},pullback={},ruleLayers={},positive=v=>Number.isFinite(v)&&v>0;
+    const n=chain.length,layers=[],keys={},planes={},pullback={},ruleLayers={};
     const key=i=>i===0?"Top":i===n-1?"Bottom":"Inner "+i;
-    const number=(v,fallback)=>{const x=Number(v);return Number.isFinite(x)&&x>0?x:fallback;};
-    function surface(side){
-      const s=side.toUpperCase(),height=p[s+"HEIGHT"]!=null?mm(p[s+"HEIGHT"]):.01016;
-      return {type:"Solder Mask",name:side+" Solder",material:p[s+"MATERIAL"]||"Solder Resist",thickness:height>=0&&height<10?height:.01016,dk:number(p[s+"CONST"],3.5)};
-    }
     layers.push({type:"Overlay",name:"Top Overlay",material:"",thickness:0},surface("Top"));
     chain.forEach((id,i)=>{
       const f=s=>p["LAYER"+id+s],copper=f("COPTHICK")!=null?mm(f("COPTHICK")):.03556;
@@ -1100,7 +1119,7 @@ globalThis.WafflePCB = (() => {
           try{const pb=mm(pbRaw);if(Number.isFinite(pb)&&pb>=0&&pb<100){entry.pullback=pb;if(pb<10)pullback[name]=pb;}}catch{/* an unreadable pullback is left out */}
         }
         const pn=String(p["PLANE"+planeIdx+"NETNAME"]||"").trim();
-        if(pn && !/^\(no net\)$/i.test(pn))entry.planeNet=pn;
+        if(pn && !/^\((?:no net|multiple nets)\)$/i.test(pn))entry.planeNet=pn;
       }else if(layer(id)!==key(i))keys[layer(id)]=key(i);
       layers.push(entry);
       if(id>=39||layer(id)!==key(i))ruleLayers[key(i)]=null;
@@ -1153,6 +1172,15 @@ globalThis.WafflePCB = (() => {
       const dia=p["BACKDRILLPAIR"+k+"DIAMETER"];
       if(dia!=null&&dia!==""){try{const v=mm(dia);if(Number.isFinite(v)&&v>0&&v<100)entry.diameter=v;}catch{/* silent: probe (invalid backdrill diameter ignored) */}}
       backdrillPairs.push(entry);
+    }
+    if(!backdrillPairs.length && globalThis.WaffleAltiumStackup?.backdrillPairsFromBoard){
+      for(const bp of globalThis.WaffleAltiumStackup.backdrillPairsFromBoard(p)){
+        if(!copperOrder.has(bp.toLayer))continue;
+        const bk=bp.side+"\0"+bp.toLayer;
+        if(seenBdPairs.has(bk))continue;
+        seenBdPairs.add(bk);
+        backdrillPairs.push(bp);
+      }
     }
     // A source mid-layer number can now identify a different physical layer or an internal plane.
     Object.assign(ruleLayers,keys);
@@ -1213,11 +1241,23 @@ globalThis.WafflePCB = (() => {
   const padShape = R.padShapeFromAltium;
   // Pads6 and Vias6 record the final mask state on each outside face. Their
   // settings distinguish a manual expansion (2) from a value cached from a rule (1).
-  function binaryMask(geom,type,L) {
+  // Altium 20+ pads (length >= 125) store independent bottom solder mask expansion
+  // when geom[120] === 1 (top at int32@90, bottom at int32@121).
+  function binaryMask(geom,type,L,layerName,report) {
     const top=!!(geom[1]&32),bottom=!!(geom[1]&64),fields={};
     fields.tent={top,bottom};
     if(type===2 && geom.length>=103){
-      if(geom[102]===2)fields.maskExpansion=L(90);
+      if(geom[102]===2){
+        const unlinked=geom.length>=125 && geom[120]===1;
+        if(unlinked && (layerName==="Bottom" || geom[0]===32)){
+          fields.maskExpansion=L(121);
+        }else{
+          fields.maskExpansion=L(90);
+          if(unlinked && (layerName==="Multi" || geom[0]===74) && Math.abs(L(121)-L(90))>1e-6){
+            report?.("Multi-layer pads with separate top and bottom solder mask expansions use the top expansion");
+          }
+        }
+      }
       if(geom[101]===2 && !L(45))fields.pasteExpansion=L(86);
     }else if(type===3 && geom.length>=67 && geom[66]===2)fields.maskExpansion=L(54);
     return fields;
@@ -1398,7 +1438,7 @@ globalThis.WafflePCB = (() => {
       let land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
       if(!land && w===0 && h===0 && drill===0 && !stack && copper(l) && l!=="Multi" && (owner!==noOwner || number || net!==noOwner || isLib))land={w:0,h:0};
       if(!land){report("Pads without top geometry");return null;}
-      obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L)};
+      obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L,l,report)};
       if(rows){
         const nominal=Object.values(rows).find(r=>r.w>0)||rows.Top;
         if(nominal.shape==="roundrect")obj.roundrectRadiusRatio=nominal.roundrectRadiusRatio;
@@ -1596,7 +1636,7 @@ globalThis.WafflePCB = (() => {
     const best={maskExpansion:null,pasteExpansion:null};
     for(const line of lines||[]){
       const raw=String(line),p=props(raw),kind=String(p.RULEKIND||"").toLowerCase();
-      const field=kind==="soldermask"?"maskExpansion":kind==="pastemask"?"pasteExpansion":null;
+      const field=/^soldermask(?:expansion)?$/.test(kind)?"maskExpansion":/^pastemask(?:expansion)?$/.test(kind)?"pasteExpansion":null;
       if(!field||/^(false|f|0)$/i.test(p.ENABLED||""))continue;
       const isGlobal=(expr,side)=>{
         if(expr!=null)return /^all$/i.test(expr.trim());
@@ -1615,6 +1655,7 @@ globalThis.WafflePCB = (() => {
       if(Number.isFinite(val)&&Math.abs(val)<=100&&(!best[field]||prio<best[field].prio))best[field]={val,prio};
     }
     for(const {target,maskExpansion,pasteExpansion} of queue){
+      if(!copper(target.layer))continue;
       if(maskExpansion&&target.maskExpansion==null)target.maskExpansion=best.maskExpansion?best.maskExpansion.val:defaults.maskExpansion;
       if(pasteExpansion&&target.pasteExpansion==null)target.pasteExpansion=best.pasteExpansion?best.pasteExpansion.val:defaults.pasteExpansion;
     }
@@ -1816,7 +1857,7 @@ globalThis.WafflePCB = (() => {
       if(top||bottom)obj.fabTestpoint=top&&bottom?"Both":top?"Top":"Bottom";
       if(type==="pad"&&/^(?:false|f|0)$/i.test(p.PLATED||""))obj.plated=false;
     }
-    if(["pad","via","track","arc","fill"].includes(type)){
+    if(["pad","via","track","arc","fill"].includes(type)&&(type==="pad"||type==="via"||copper(l))){
       const pendingMask={};
       Object.assign(obj,manualMaskFields(p,report,type,pendingMask));
       if(pendingMask.maskExpansion||pendingMask.pasteExpansion)ruleMaskPending.set(obj,pendingMask);
@@ -2153,6 +2194,9 @@ globalThis.WafflePCB = (() => {
     function readStack(p){
       try{stack=layerStack(p);}catch(error){stack=null;notes.push("The layer stack could not be read: "+error.message);}
       if(stack){
+        if(stack.stackup.substacks?.length===1 && stack.stackup.substacks[0].id==="one" && !stack.stackup.regions?.length && doc.outline?.length>=3){
+          stack.stackup.regions=[{id:"board",name:"Board",stack:"one",points:doc.outline.map(pt=>[pt[0],pt[1]])}];
+        }
         doc.stackup=stack.stackup;
         if(Object.keys(stack.ruleLayers).length)doc.sourceRuleLayers=stack.ruleLayers;
       }
@@ -2630,8 +2674,8 @@ globalThis.WafflePCB = (() => {
           if(highLayers&&WaffleAltiumRecords.highMechanical(row?.obj.layer))doc.sourceLayerVersion=1;
           const missingBefore=missingFontOutlines;
           const mask=traceMasks[key]?.get(index),ruleMask=traceRuleMasks[key]?.get(index);
-          if(mask && row){Object.assign(row.obj,mask);if(key==="fills")row.recovered=true;}
-          if(ruleMask && row){ruleMaskPending.set(row.obj,ruleMask);if(key==="fills")row.recovered=true;}
+          if(mask && row && copper(row.obj.layer)){Object.assign(row.obj,mask);if(key==="fills")row.recovered=true;}
+          if(ruleMask && row && copper(row.obj.layer)){ruleMaskPending.set(row.obj,ruleMask);if(key==="fills")row.recovered=true;}
           const group=key==="texts" && row?.obj.font==="truetype" ? letters?.owners.get(index) : null;
           if(group!=null && row.obj.sourceTextBox)row.obj.sourceTextBox.letterSet=group;
           else if(drawing && textPlacement===2 && row?.obj.font==="truetype" && !row.obj.sourceTextBox){
@@ -2755,7 +2799,7 @@ globalThis.WafflePCB = (() => {
                 continue;
               }
             }
-            const obj=regionItem(kind,r.layer,g,p,report),regIdx=(shape||flat).index,mask=kind==="region"&&traceMasks.regions?.get(regIdx),ruleMask=kind==="region"&&traceRuleMasks.regions?.get(regIdx);
+            const obj=regionItem(kind,r.layer,g,p,report),regIdx=(shape||flat).index,mask=kind==="region"&&copper(r.layer)&&traceMasks.regions?.get(regIdx),ruleMask=kind==="region"&&copper(r.layer)&&traceRuleMasks.regions?.get(regIdx);
             if(mask)Object.assign(obj,mask);
             if(ruleMask)ruleMaskPending.set(obj,{...(ruleMaskPending.get(obj)||{}),...ruleMask});
             const target=put({obj,owner,net,recovered:!!(mask||ruleMask),locked:r.locked,union:unionIndex(p)},null,ref);
@@ -2931,6 +2975,13 @@ globalThis.WafflePCB = (() => {
       }
     }
     // Cutouts are read after the board record, so the regions are fitted once they are all there.
+    if(!isLib && doc.stackup?.substacks?.length===1 && doc.stackup.substacks[0].id==="one" && !doc.stackup.regions?.length){
+      if(doc.outline?.length>=3){
+        doc.stackup.regions=[{id:"board",name:"Board",stack:"one",points:doc.outline.map(pt=>[pt[0],pt[1]])}];
+      }else{
+        notes.push("Single-layer stackup imported without a board perimeter; add a board outline to bind the 1-layer region.");
+      }
+    }
     if(doc.sourceFlexVersion)notes.push(...globalThis.WaffleAltiumStackup.fitRegions(doc));
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.WafflePCBPours&&doc.items.some(i=>i.sourcePour!=null)){
@@ -2958,7 +3009,7 @@ globalThis.WafflePCB = (() => {
     // An import made before locks were read has no stamp and no locks; its Altium copy re-reads the
     // source the same way (source-copy.js passes locks: false).
     if(!locks)for(const i of doc.items)delete i.locked;
-    else if(!isLib&&doc.items.some(i=>i.locked===true))doc.sourceLockVersion=1;
+    else if(!isLib&&(streams||doc.items.some(i=>i.locked===true)))doc.sourceLockVersion=1;
     // Unions, the same way: a board with source unions is stamped, so that breaking or changing one later is a
     // change from the source; an import made before unions were read has neither (source-copy.js passes unions: false).
     if(!unions){for(const i of doc.items)delete i.unionId;counts.delete(UNION_NOTE);}

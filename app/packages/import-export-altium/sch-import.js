@@ -538,7 +538,6 @@ globalThis.WaffleSCH = (() => {
                 if(exactPart)c.refExact=true;
               }
             }else if(exactPart || !c.paramExact[field]){
-              const firstExact=exactPart && !c.paramExact[field];
               c.params[key]=r.TEXT||"";
               if(exactPart)c.paramExact[field]=true;
               c.captions=c.captions.filter(x=>x.field!==field);
@@ -547,9 +546,18 @@ globalThis.WaffleSCH = (() => {
               }
               if(field==="VALUE"||field==="COMMENT"){
                 const visible=!isTrue(r.ISHIDDEN);
-                if(visible || !c.valueAt || firstExact){c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);}
-                c.showValue=firstExact ? (Boolean(c.exactShowValue) || visible) : (Boolean(c.showValue) || visible);
-                if(exactPart)c.exactShowValue=Boolean(c.exactShowValue) || visible;
+                // Prioritize exact part > visible > Comment > Value so a hidden Value parameter never clobbers Comment's placement/font.
+                const rank=(exactPart?4:0)|(visible?2:0)|(field==="COMMENT"?1:0);
+                if(rank>(c.valueRank??-1) || (rank===c.valueRank && c.valueField===field)){
+                  c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);
+                  c.valueRank=rank;c.valueField=field;
+                }
+                if(exactPart){
+                  c.showValue=c.valueExact ? (Boolean(c.showValue) || visible) : visible;
+                  c.valueExact=true;
+                }else if(!c.valueExact){
+                  c.showValue=Boolean(c.showValue) || visible;
+                }
               }
             }
           }

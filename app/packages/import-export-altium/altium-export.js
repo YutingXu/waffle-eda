@@ -83,13 +83,37 @@ globalThis.WaffleAltiumExport = (() => {
   // A board part's SOURCEUNIQUEID as its import read it, while the part keeps the link made from it
   // (pcb-import.js). The path's last id is its schematic symbol's UNIQUEID.
   const heldPath = i => typeof i.altiumSourcePath === "string" && i.altiumSourceId && i.altiumSourceId === i.link ? i.altiumSourcePath : "";
-  // The unique id a symbol, board part and variant row name a linked part by: the source's, else one made from the link.
+  // The unique id a symbol, board part and variant row name a linked part by: the source's, else a deterministic one
+  // derived from stable semantic fields (so unlinked/mechanical parts and re-imports stay idempotent).
   function linkIds(project) {
-    const held = new Map();
+    const held = new Map(), semantic = new Map(), seen = new Map();
+    const take = base => {
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      return uniqueId(base + "\0" + n);
+    };
     for (const d of project.documents || []) for (const i of d.items || [])
       if (i.kind === "part" && heldPath(i)) held.set(i.link, heldPath(i).split(/[\\/]/).filter(Boolean).pop());
-    return key => held.get(key) || uniqueId(key);
+    for (const d of project.documents || []) if (d.kind === "schematic") {
+      const docTag = fileName(d.name, ".SchDoc");
+      for (const i of d.items || []) if (i.kind === "part") {
+        const k = i.link || i.id;
+        if (!k || held.has(k) || semantic.has(k)) continue;
+        const unit = i.unit || i.part || i.schPaint?.designatorUnit || 1;
+        semantic.set(k, take("sch-part\0" + docTag + "/" + (i.ref || "") + "/" + unit));
+      }
+    }
+    for (const d of project.documents || []) if (d.kind === "pcb") {
+      const docTag = fileName(d.name, ".PcbDoc");
+      for (const i of d.items || []) if (i.kind === "part") {
+        const k = i.link || i.id;
+        if (!k || held.has(k) || semantic.has(k)) continue;
+        semantic.set(k, take("pcb-part\0" + docTag + "/" + (i.ref || "")));
+      }
+    }
+    return key => held.get(key) || semantic.get(key) || uniqueId(key);
   }
+  const isPlaneSentinel = name => /^\((?:no net|multiple nets)\)$/i.test(String(name || "").trim());
   // The footprint names of a project: names(definition, footprint) -> {name, fullName} (altium-library-export.js). A
   // document exported alone names them as its whole project does.
   const footprintNames = (project, observer, report) => libraryExport().footprintNames(observer?.project || project, report);
@@ -102,7 +126,10 @@ globalThis.WaffleAltiumExport = (() => {
       for (const p of fp?.pads || []) if (p.net) nets.add(p.net);
       for (const s of fp?.shapes || []) if (s.net) nets.add(s.net);
     }
-    for (const l of copper || []) { if (l.planeNet) nets.add(l.planeNet); if (l.net) nets.add(l.net); }
+    for (const l of copper || []) {
+      if (l.planeNet && !isPlaneSentinel(l.planeNet)) nets.add(l.planeNet);
+      if (l.net && !isPlaneSentinel(l.net)) nets.add(l.net);
+    }
     for (const r of WaffleCopper.regions(doc)) if (r.net) nets.add(r.net);
     return nets;
   }
@@ -723,17 +750,19 @@ globalThis.WaffleAltiumExport = (() => {
       path.push(end);
       return path.join(",");
     };
+    const docKey = fileName(doc.name, ".PcbDoc");
     list.forEach((x, i) => {
       const r = raw.get(x.name), pinStr = pads(x);
       out.push(["PINPAIRNAME" + i, clean(x.name)], ["PINPAIRCOLOR" + i, String(r?.COLOR ?? 7709086)], ["PINPAIROVERRIDECOLORFORDRAW" + i, r?.OVERRIDECOLORFORDRAW ?? "FALSE"], ["PINPAIRPINS" + i, clean(pinStr)]);
       if (r?.PINUNIQUEIDS && r.PINS === pinStr) out.push(["PINPAIRPINUNIQUEIDS" + i, clean(r.PINUNIQUEIDS)]);
-      out.push(["PINPAIRGUID" + i, src.ids["xsignal:" + x.name] || "{" + uniqueId(doc.id + "/xsignal/" + x.name) + "}"]);
+      out.push(["PINPAIRGUID" + i, src.ids["xsignal:" + x.name] || "{" + uniqueId(docKey + "/xsignal/" + x.name) + "}"]);
     });
     return out;
   }
   function exportBoard(project, requested, modelFiles = new Map(), observer, names, nets) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
+    const docKey = fileName(doc.name, ".PcbDoc");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add, text = s => clean(s);
     const linkId = linkIds(project);
     names ||= footprintNames(project, observer, report);
@@ -964,9 +993,16 @@ globalThis.WaffleAltiumExport = (() => {
       if (planeNum) {
         if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))], ["LAYER" + id + "PULLBACKDISTANCE", mil(pullback.get(key))]);
         const list = planePolys.get(key) || [];
-        const planeNet = layer?.planeNet || layer?.net || (list.length === 1 && list[0].net) || "";
-        if (planeNet) planeNetByKey.set(key, planeNet);
-        board.push(["PLANE" + planeNum + "NETNAME", planeNet ? netLabel(planeNet) : "(No Net)"]);
+        const distinctNets = new Set(list.map(z => z.net).filter(Boolean));
+        const multiSplit = list.length > 1 || distinctNets.size > 1;
+        const rawPlaneNet = layer?.planeNet || layer?.net || "";
+        const cleanPlaneNet = rawPlaneNet && !isPlaneSentinel(rawPlaneNet) ? rawPlaneNet : "";
+        const planeNet = multiSplit ? "" : (cleanPlaneNet || (list.length === 1 && list[0].net) || "");
+        if (planeNet && list.length <= 1) planeNetByKey.set(key, planeNet);
+        const headerNet = distinctNets.size > 1 ? "(Multiple Nets)"
+          : (list.length > 0 && distinctNets.size === 1 && list.every(z => z.net)) ? netLabel([...distinctNets][0])
+          : planeNet ? netLabel(planeNet) : "(No Net)";
+        board.push(["PLANE" + planeNum + "NETNAME", headerNet]);
       }
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
@@ -1439,11 +1475,17 @@ globalThis.WaffleAltiumExport = (() => {
         {...g, c: world(g.c), start: turn(g.start), end: turn(g.end), ccw: mirror ? !g.ccw : g.ccw}) :
         (b.rings?.[0] || []).map(q => ({kind: "line", a: world(q)}));
       const holes = (b.rings || []).slice(1);
+      const isNativeBodyRec = s => typeof s === "string" && /^(?:(?:shapebased)?componentbodies6|footprint)\/data#\d{1,6}$/.test(s);
+      const srcRec = isNativeBodyRec(b.sourceRecord) ? b.sourceRecord : undefined;
+      const shapeRec = typeof b.shapeRecord === "string" && /^shapebasedcomponentbodies6\/data#\d{1,6}$/.test(b.shapeRecord) ? b.shapeRecord : undefined;
+      const rawModelId = b.modelId;
+      const ephemeralModelId = b.type !== "step" && typeof rawModelId === "string" && !isNativeBodyRec(rawModelId) && /^(?:body|waffle\/body)\//.test(rawModelId);
+      const modelIdOut = ephemeralModelId ? AR.guid(docKey + "/body/" + (i?.ref || "board") + "/" + (counts.bodies3d || 0)) : rawModelId;
       const fields = [["RECORD", "ComponentBody"], ["COMPONENT", owner], ["LAYER", layerOf(b.layer) || b.layer],
         ["INDEXFORSAVE", counts.bodies3d || 0], ["KIND", 0], ["SUBPOLYINDEX", -1], ["ARCRESOLUTION", "0.5mil"],
         ["ISSHAPEBASED", "TRUE"], ["MAINCONTOURVERTEXCOUNT", outer.length], ...contourFields(outer), ["HOLECOUNT", holes.length],
-        ["MODEL.MODELTYPE", b.type === "step" ? 1 : b.type === "extruded" ? 0 : b.modelType], ["MODELID", b.modelId],
-        ["WAFFLE.SOURCERECORD", b.sourceRecord], ["WAFFLE.SHAPERECORD", b.shapeRecord],
+        ["MODEL.MODELTYPE", b.type === "step" ? 1 : b.type === "extruded" ? 0 : b.modelType], ["MODELID", modelIdOut],
+        ["WAFFLE.SOURCERECORD", srcRec], ["WAFFLE.SHAPERECORD", shapeRec],
         ["BODYPROJECTION", b.side === "Bottom" ? 1 : 0], ["IDENTIFIER", (b.identifier || "").split("").map(c => c.charCodeAt(0)).join(",")],
         ["STANDOFFHEIGHT", mil(b.minZ)], ["OVERALLHEIGHT", mil(b.maxZ)],
         ["BODYCOLOR3D", b.color], ["BODYOPACITY3D", b.opacity], ...XY("MODEL.2D.X", "MODEL.2D.Y", world(b.at)),
@@ -1488,8 +1530,8 @@ globalThis.WaffleAltiumExport = (() => {
       const height = Number(i.height) || Number(m3.height) || Number(fp?.height) || Number(def?.height) || 1;
       const checksum = resolved.rawBytes && globalThis.WaffleZip?.crc32 ? globalThis.WaffleZip.crc32(resolved.rawBytes) : undefined;
       const file = m3.file || (fp?.name || def?.name || "model") + ".step";
-      const payloadKey = m3.sha256 || (resolved.key ? AR.uniqueId(resolved.key) + ":" + resolved.key.length : (m3 === i.model3d ? i.id : ""));
-      const modelId = AR.guid((def?.id || i.id) + "/model3d/" + payloadKey + "/" + file);
+      const payloadKey = m3.sha256 || (resolved.key ? AR.uniqueId(resolved.key) + ":" + resolved.key.length : (m3 === i.model3d ? (i.ref || "") : ""));
+      const modelId = AR.guid((fp?.name || def?.name || i.ref || "model") + "/model3d/" + payloadKey + "/" + file);
       let asset = nativeAssets.get(m3);
       if (!asset) { asset = {id: modelId, file, ...(checksum != null ? {checksum} : {})}; nativeAssets.set(m3, asset); }
       if (modelFiles.has(m3) && !modelFiles.has(asset)) modelFiles.set(asset, modelFiles.get(m3));
@@ -1676,7 +1718,7 @@ globalThis.WaffleAltiumExport = (() => {
         }
         /** @type {Array<[string, string | number]>} */
         const fields = [["RULEKIND", t.altium], ["NAME", text(r.name || t.altium)], ["ENABLED", TRUE(r.enabled !== false)], ["PRIORITY", r.priority], ["COMMENT", text(r.comment || "")],
-          ["UNIQUEID", uniqueId(doc.id + "/rule/" + r.id)], ["SCOPE1EXPRESSION", text(first.source)], ["SCOPE2EXPRESSION", text(second.source)],
+          ["UNIQUEID", uniqueId(docKey + "/rule/" + t.altium + "/" + (r.name || "") + "/" + r.priority + "/" + first.source + "/" + second.source)], ["SCOPE1EXPRESSION", text(first.source)], ["SCOPE2EXPRESSION", text(second.source)],
           ["LAYERKIND", "SameLayer"], ["NETSCOPE", r.type === "clearance" || r.type === "short" ? "DifferentNets" : "AnyNet"], ["DEFINEDBYLOGICALDOCUMENT", "FALSE"]];
         if (headerOnly) return new Map(fields);
         for (const [key, field] of Object.entries(FIELDS[r.type] || {})) if (Number.isFinite(r[field])) fields.push([key, mil(r[field])]);
@@ -1750,13 +1792,13 @@ globalThis.WaffleAltiumExport = (() => {
       // docs/design/altium-pairs-xsignals-format.md (Designer 26.12); xSignals go in the Board record (pinPairFields).
       const src = sourceClasses?.ids || {};
       const cls = (kind, name, members) => { push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", kind], ["SUPERCLASS", "FALSE"], ...members.map((m, k) => ["M" + k, text(m)]),
-        ["UNIQUEID", src[kind + ":" + name] || uniqueId(doc.id + "/class/" + kind + "/" + name)]]); counts.classes = (counts.classes || 0) + 1; };
+        ["UNIQUEID", src[kind + ":" + name] || uniqueId(docKey + "/class/" + kind + "/" + name)]]); counts.classes = (counts.classes || 0) + 1; };
       if (set) {
         const pairs = R.diffPairs(doc, {project}), pairClasses = {};
         for (const p of pairs) for (const c of p.classes || []) (pairClasses[c] ||= []).push(p.name);
         for (const [name, nets] of Object.entries(R.netClasses(doc, {project}))) if (!/^all nets$/i.test(name)) cls(0, name, nets.map(netLabel));
         for (const p of pairs) { push([["RECORD", "DifferentialPair"], ["NAME", text(p.name)], ["POSITIVENETNAME", netLabel(p.positive)], ["NEGATIVENETNAME", netLabel(p.negative)],
-          ["UNIQUEID", src["pair:" + p.name] || uniqueId(doc.id + "/pair/" + p.name)]]); counts.pairs = (counts.pairs || 0) + 1; }
+          ["UNIQUEID", src["pair:" + p.name] || uniqueId(docKey + "/pair/" + p.name)]]); counts.pairs = (counts.pairs || 0) + 1; }
         for (const [name, list] of Object.entries(pairClasses)) cls(6, name, list);
         const S = globalThis.WaffleSignals, M = S ? S.model(project, doc) : null;
         for (const [name, list] of Object.entries(M ? M.xSignalClasses() : {})) cls(10, name, list);
@@ -1798,7 +1840,7 @@ globalThis.WaffleAltiumExport = (() => {
         push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", 1], ["SUPERCLASS", "FALSE"],
           ...(auto ? [["AUTOGENERATEDCLASS", "TRUE"]] : []),
           ...[...members].sort(natural).map((m, k) => ["M" + k, text(m)]),
-          ["UNIQUEID", src.get("1:" + name.toLowerCase()) || uniqueId(doc.id + "/class/1/" + name)]]);
+          ["UNIQUEID", src.get("1:" + name.toLowerCase()) || uniqueId(docKey + "/class/1/" + name)]]);
         counts.classes = (counts.classes || 0) + 1;
       }
     }

@@ -11,7 +11,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // `ruleLayers` for Altium per-layer rules (MIDLAYER1_MAXWIDTH, etc.).
 globalThis.WaffleAltiumStackup = (() => {
   const OZ = 0.035;
+  const GRAMS_PER_OZ = 28.349523125;
   const TO_MM = {mm: 1, mil: 0.0254, mils: 0.0254, in: 25.4, inch: 25.4, inches: 25.4, um: 0.001, "\u00b5m": 0.001, "\u03bcm": 0.001, oz: OZ};
+  const PROFILE_TYPES_V8 = {"0": "single", "1": "diff", "2": "cpw", "3": "cpw-diff"};
   const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
   const isCopperType = t => t === "Signal" || t === "Plane";
   const keyAt = (i, n) => i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i;
@@ -80,6 +82,22 @@ globalThis.WaffleAltiumStackup = (() => {
     const factor = m[2] ? TO_MM[m[2].toLowerCase()] : 1;
     if (!factor) return null;
     return round(val * factor, 6);
+  }
+
+  function parseCopperWeightMm(text) {
+    const direct = parseLengthMm(text);
+    if (direct != null) return direct;
+    if (text == null || text === "") return null;
+    const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(?:g|gm|grams?)\s*$/i.exec(decimalComma(text));
+    if (!m) return null;
+    const val = Number(m[1]);
+    return Number.isFinite(val) && val >= 0 ? round(val / GRAMS_PER_OZ * OZ, 6) : null;
+  }
+
+  function parseMaskColor(text) {
+    if (text == null || text === "") return null;
+    const m = /^#(?:[0-9a-f]{2})?([0-9a-f]{6})$/i.exec(String(text).trim());
+    return m ? "#" + m[1].toLowerCase() : null;
   }
 
   function parseNumber(text, suffixRe) {
@@ -178,7 +196,7 @@ globalThis.WaffleAltiumStackup = (() => {
     const material = (matRaw ? String(matRaw).trim() : isCopperType(type) ? "Copper" : type === "Solder Mask" ? "Solder Resist" : "").slice(0, 80);
 
     let thickness = parseLengthMm(raw.$LSM$THICKNESS) ?? parseLengthMm(raw.COPTHICK) ?? parseLengthMm(raw.DIELHEIGHT);
-    if (thickness == null && isCopperType(type) && raw.$LSM$WEIGHT) thickness = parseLengthMm(raw.$LSM$WEIGHT);
+    if (thickness == null && isCopperType(type) && raw.$LSM$WEIGHT) thickness = parseCopperWeightMm(raw.$LSM$WEIGHT);
     if (thickness == null || (thickness <= 0 && (isCopperType(type) || type === "Dielectric" || type === "Coverlay" || type === "Adhesive" || type === "Stiffener"))) {
       const def = DEFAULT_THICKNESS[type] ?? 0.1;
       if (thickness != null || type !== "Overlay") {
@@ -189,6 +207,10 @@ globalThis.WaffleAltiumStackup = (() => {
 
     const out = {type, name, material, thickness: round(thickness, 6)};
     if (type === "Dielectric") out.dielectric = mapped.dielectric || "Core";
+    if (type === "Solder Mask") {
+      const col = parseMaskColor(raw["$LSM$MATERIAL.COLOR"] ?? raw.$LSM$COLOR);
+      if (col) out.color = col;
+    }
 
     if (hasDk(type)) {
       const dk = parseNumber(raw.$LSM$DIELECTRICCONSTANT ?? raw.DIELCONST);
@@ -263,6 +285,71 @@ globalThis.WaffleAltiumStackup = (() => {
   // CONTEXT=1 where the substack leaves it out: "No Stiffener" has 1 on both stiffeners and 0 on all else.
   const contextOf = (raw, id) => String(raw["_" + id + "CONTEXT"] ?? "").trim();
   const isMember = (raw, id) => contextOf(raw, id) !== "1" && Object.keys(raw).some(k => k.startsWith("_" + id));
+
+  function parseV8BackdrillPairs(fields, layerGuidToKey, copperKeys, warnings) {
+    const bdMap = new Map();
+    for (const [k, v] of Object.entries(fields)) {
+      const m = /^DRILLPAIR_V8_(\{[^}]+\}|[^_]+)_(\d+)(.+)$/.exec(k) || /^DRILLPAIR_V8_(\d+)([A-Z$].*)$/.exec(k);
+      if (!m) continue;
+      const pairKey = m.length === 4 ? (m[1] + "_" + m[2]) : ("_" + m[1]);
+      const prop = m.length === 4 ? m[3] : m[2];
+      let rec = bdMap.get(pairKey);
+      if (!rec) bdMap.set(pairKey, rec = Object.create(null));
+      rec[prop] = v;
+    }
+    const backdrillPairs = [], seen = new Set();
+    const add = (side, toLayer, rec) => {
+      if (!toLayer || (side === "top" ? toLayer === "Top" : toLayer === "Bottom")) return;
+      const id = side + "|" + toLayer;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const entry = {side, toLayer};
+      const sm = parseLengthMm(rec.MAXSTUBLENGTH ?? rec.STUBMAX);
+      if (sm != null && sm >= 0 && sm < 100) entry.stubMax = sm;
+      const dia = parseLengthMm(rec.DIAMETER);
+      if (dia != null && dia > 0 && dia < 100) entry.diameter = dia;
+      backdrillPairs.push(entry);
+    };
+    for (const rec of bdMap.values()) {
+      if (!parseBool(rec.BACKDRILL)) continue;
+      const firstKey = layerGuidToKey.get((rec.FIRSTLAYERID || "").trim().toUpperCase());
+      const lastKey = layerGuidToKey.get((rec.LASTLAYERID || "").trim().toUpperCase());
+      if (!firstKey || !lastKey || firstKey === lastKey) {
+        warnings?.push("Backdrill pair \"" + (rec.NAME || "Backdrill") + "\" references an unknown layer.");
+        continue;
+      }
+      let side = null, toLayer = null;
+      if (firstKey === "Top") { side = "top"; toLayer = lastKey; }
+      else if (firstKey === "Bottom") { side = "bottom"; toLayer = lastKey; }
+      else if (lastKey === "Top") { side = "top"; toLayer = firstKey; }
+      else if (lastKey === "Bottom") { side = "bottom"; toLayer = firstKey; }
+      else {
+        warnings?.push("Backdrill pair \"" + (rec.NAME || "Backdrill") + "\" does not start on an outer copper layer.");
+        continue;
+      }
+      add(side, toLayer, rec);
+      if (parseBool(rec.SYMMETRIC) && copperKeys.length >= 2) {
+        const idx = copperKeys.indexOf(toLayer);
+        const mirrorLayer = idx >= 0 ? copperKeys[copperKeys.length - 1 - idx] : null;
+        if (mirrorLayer) add(side === "bottom" ? "top" : "bottom", mirrorLayer, rec);
+      }
+    }
+    return backdrillPairs;
+  }
+
+  function backdrillPairsFromBoard(fields) {
+    if (!fields || !Object.keys(fields).some(k => k.startsWith("DRILLPAIR_V8_"))) return [];
+    const cuRows = layerRows(fields).filter(l => !isNonStackupLayer(l) && isCopperType(mapLayerType(l, []).type));
+    if (cuRows.length < 2) return [];
+    const layerGuidToKey = new Map(), copperKeys = [];
+    cuRows.forEach((raw, i) => {
+      const k = keyAt(i, cuRows.length);
+      copperKeys.push(k);
+      const guid = (raw.ID || "").trim().toUpperCase();
+      if (guid) layerGuidToKey.set(guid, k);
+    });
+    return parseV8BackdrillPairs(fields, layerGuidToKey, copperKeys, null);
+  }
 
   const parse = input => read(parseFields(decodeInput(input)));
   // `used`: the upper-case IDs of the substacks to read. The others are left out, with the layers only they hold.
@@ -402,6 +489,9 @@ globalThis.WaffleAltiumStackup = (() => {
       }
     }
 
+    // Parse DRILLPAIR_V8_*BACKDRILL=True into backdrillPairs.
+    const backdrillPairs = parseV8BackdrillPairs(fields, layerGuidToKey, copperLayers.map(l => l.key), warnings);
+
     // Parse IMPEDANCEPROFILE_V8_<i>* and TRACEIMPEDANCE_V8_<j>*.
     const rawProfiles = collectIndexed(fields, /^IMPEDANCEPROFILE_V8_(\d+)(.+)$/);
     const rawTraces = collectIndexed(fields, /^TRACEIMPEDANCE_V8_(\d+)(.+)$/);
@@ -411,13 +501,15 @@ globalThis.WaffleAltiumStackup = (() => {
       const rawId = (rp.ID || ("profile-" + (i + 1))).trim();
       const id = rawId.slice(0, 64);
       const name = (rp.NAME || ("Profile " + (i + 1))).trim().slice(0, 80);
-      const isDiff = String(rp.TYPE || "0").trim() === "1";
+      const rawType = String(rp.TYPE ?? "0").trim();
+      const type = PROFILE_TYPES_V8[rawType] || "single";
+      const isDiff = type === "diff" || type === "cpw-diff";
       const target = parseNumber(rp.IMPEDANCE, /ohm|\u03a9/gi);
       const tolerance = parseNumber(rp.TOLERANCE, /%/g);
       const profile = {
         id,
         name,
-        type: isDiff ? "diff" : "single",
+        type,
         target: target != null && target >= 1 && target <= 1000 ? target : (isDiff ? 100 : 50),
         tolerance: tolerance != null && tolerance >= 0 && tolerance <= 100 ? tolerance : 10,
         layers: {}
@@ -436,7 +528,12 @@ globalThis.WaffleAltiumStackup = (() => {
         continue;
       }
       const tlName = String(tr.TLTYPENAME || "");
-      const isCpw = /coplanar|cpw/i.test(tlName);
+      const rowDiff = parseBool(tr.DIFFERENTIAL);
+      if (rowDiff) {
+        if (profile.type === "single") profile.type = "diff";
+        else if (profile.type === "cpw") profile.type = "cpw-diff";
+      }
+      const isCpw = /coplanar|cpw/i.test(tlName) || profile.type === "cpw" || profile.type === "cpw-diff";
       if (isCpw && !profile.type.startsWith("cpw")) {
         profile.type = profile.type === "diff" ? "cpw-diff" : "cpw";
       }
@@ -450,7 +547,7 @@ globalThis.WaffleAltiumStackup = (() => {
       const width = parseLengthMm(tr.WIDTH);
       const gap = parseLengthMm(tr.GAP);
       const clearanceToPlane = parseLengthMm(tr.CLEARANCETOPLANE);
-      const isDiff = parseBool(tr.DIFFERENTIAL) || profile.type === "diff" || profile.type === "cpw-diff";
+      const isDiff = rowDiff || profile.type === "diff" || profile.type === "cpw-diff";
 
       const rawEtch = parseNumber(tr.ETCH);
       const etch = rawEtch != null && rawEtch >= 0 && rawEtch <= 100 ? round(rawEtch, 4) : 0;
@@ -468,6 +565,7 @@ globalThis.WaffleAltiumStackup = (() => {
       layers: mainLayers,
       drillPairs
     };
+    if (backdrillPairs.length) rawStackup.backdrillPairs = backdrillPairs;
     if (mainSub && (mainSub.name || mainSub.isFlex)) {
       rawStackup.main = {name: mainSub.name || "Main", flex: mainSub.isFlex};
     } else if (extraSubs.length) {
@@ -562,6 +660,7 @@ globalThis.WaffleAltiumStackup = (() => {
     try {
       stackup = globalThis.WaffleStackup.normalize({...legacy, main: parsed.stackup.main, substacks: parsed.stackup.substacks, regions, bends,
         ...(parsed.stackup.drillPairs?.length && !legacy.drillPairs?.length ? {drillPairs: parsed.stackup.drillPairs} : {}),
+        ...(parsed.stackup.backdrillPairs?.length && !legacy.backdrillPairs?.length ? {backdrillPairs: parsed.stackup.backdrillPairs} : {}),
         layers: parsed.stackup.layers.map(l => {
           if (!l.key) return l;
           const oldL = plane.get(l.key), pb = oldL?.pullback ?? l.pullback;
@@ -781,6 +880,6 @@ globalThis.WaffleAltiumStackup = (() => {
     return notes;
   }
 
-  return Object.freeze({parse, board, fitRegions});
+  return Object.freeze({parse, board, fitRegions, backdrillPairsFromBoard});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumStackup;
